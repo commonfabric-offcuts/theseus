@@ -74,7 +74,7 @@ try {
   await rows(home.id).nth(2).waitFor();
 
   await rows(home.id).first().click({ modifiers: ['Meta'] });
-  assert.equal(await bar.locator('strong').textContent(), '1 selected');
+  assert.equal(await bar.locator('strong').textContent(), '2 selected');
   await rows(home.id).last().click({ modifiers: ['Shift'] });
   assert.equal(await bar.locator('strong').textContent(), '3 selected');
   assert.equal(await rows(home.id).evaluateAll(nodes => nodes.filter(node => node.getAttribute('aria-selected') === 'true').length), 3);
@@ -118,7 +118,7 @@ try {
 
   const current = new URL(page.url()).searchParams.get('topic');
   await rows(home.id).first().click({ modifiers: ['Meta'] });
-  assert.equal(await bar.locator('strong').textContent(), '1 selected');
+  assert.equal(await bar.locator('strong').textContent(), '2 selected');
   await link(home.id, 'range-middle').click();
   await bar.waitFor({ state: 'hidden' });
   assert.equal(new URL(page.url()).searchParams.get('topic'), current);
@@ -129,7 +129,7 @@ try {
   await page.locator('body[data-ready=true]').waitFor();
 
   await rows(home.id).first().click({ modifiers: ['Meta'] });
-  assert.equal(await bar.locator('strong').textContent(), '1 selected');
+  assert.equal(await bar.locator('strong').textContent(), '2 selected');
   await rows(home.id).last().click({ modifiers: ['Shift'] });
   await pick('Move', dest.id);
   await undo.waitFor();

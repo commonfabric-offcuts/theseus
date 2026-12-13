@@ -467,6 +467,17 @@ unfinished prerequisites. The earlier items retain their places in Next,
 and landing uses its existing ordering rules. Work in Review or landing
 leaves the lane free to take the next item.
 
+For a release pipeline, the owner or coordinator records explicit slice links with
+`item-edit OUTCOME PARENT --bundle-slices N,M` or `--track-slices N,M`. Each
+child belongs to the same pipeline, and the links cannot form a cycle. An
+umbrella's release satisfies needs for its bundled slices. Those slices keep
+their own release history. A tracking item is a board entry for its slices
+and cannot start Build. It moves into Completed tracking items once all its
+slices are satisfied, including slices covered by a released bundle. A
+tracking item's completion satisfies needs for it, and the item shows the
+release that completed the last slice. The actual release's item list stays
+the same. Existing releases also count when the links are recorded.
+
 Recording the exact freeze also frees the bound lane while the frozen piece
 waits to enter Review. Once the builder's current turn ends, the runner can
 offer that hosted seat a turn if the lane is still free and Next has an
@@ -816,6 +827,33 @@ Views:
   `pipeline` view says `you_steer` too, also while there is no pipeline yet.
   The pipeline page's rail is a topic page's: the conversation, the Pipeline
   row, the topics and the Notebook pages.
+
+## Daily report
+
+`aim-next pipeline-report OUTCOME --day YYYY-MM-DD` reads the selected
+outcome's board records. Days run between consecutive midnights in
+`America/Los_Angeles`. JSON timestamps are epoch milliseconds and durations
+are elapsed milliseconds.
+
+- Shipments use the deployment date recorded in the release table, including
+  backfilled records. Wait arrivals count entries into the Wait stage.
+- Pieces started in Build use the immutable start facts. Each start lists the release
+  live at that time and the release containing each recorded prerequisite,
+  when known. The first prerequisite edit after the start supplies its prior
+  list. If an edit and a start share a timestamp, the prerequisite list is
+  unknown (`null` in JSON). The report compares the start with the last
+  prerequisite release. A negative interval means Build started early.
+- Stage medians and worst times use entries closed during the day. They
+  measure the full entry elapsed time, including entries opened earlier.
+- Forecasts are scored on the day of their recorded first push or Live
+  receipt. The report compares the original deadline and the last revision
+  recorded before that milestone with the actual time. A forecast with the
+  same timestamp counts if the clock records it before an immediate push.
+  Positive errors are late.
+
+The `pipeline_report` view takes `workspace_id` and `day`. The report uses
+outcome membership and performs no writes. An empty day has zero counts
+and zero median and worst times.
 
 ## The import
 

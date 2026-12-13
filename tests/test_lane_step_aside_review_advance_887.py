@@ -235,6 +235,43 @@ class BlockedLaneStepAsideCase(QueueWakeFixture):
         self.assertEqual(returned["builder_wake"]["reason"], "unblocked")
         self.assertEqual(returned["builder_wake"]["item"], self.next)
 
+    def link_bundle_slice(self, bundle, child):
+        item = self.store.view("owner", "pipeline_item", dict(self.workspace, number=bundle))["item"]
+        self.committed(self.command("pipeline.item_edit", {"slices": {"mode": "bundle", "children": [child]}},
+                                    dict(self.workspace, number=bundle), {"item_revision": item["version"]}))
+
+    def test_shipped_bundle_offers_build_piece_waiting_on_its_slice_back(self):
+        bundle = self.add_item("Bundle", section="later")
+        slice_item = self.add_item("Child slice", section="later")
+        self.link_bundle_slice(bundle, slice_item)
+        self.clear(BUILDER)
+        self.edit_needs(self.next, [slice_item])
+        self.assertEqual(self.handoff_record(self.original)["reason"], "blocked")
+
+        self.now += 10
+        self.record(bundle, release=1)
+
+        self.assertIsNone(self.handoff_record(self.original))
+        returned, = self.claims()
+        self.assertEqual(returned["builder_wake"]["reason"], "unblocked")
+        self.assertEqual(returned["builder_wake"]["item"], self.next)
+
+    def test_linking_shipped_bundle_offers_build_piece_waiting_on_its_slice_back(self):
+        bundle = self.add_item("Shipped bundle", section="later")
+        slice_item = self.add_item("Unlinked child slice", section="later")
+        self.record(bundle, release=1)
+        self.clear(BUILDER)
+        self.edit_needs(self.next, [slice_item])
+        self.assertEqual(self.handoff_record(self.original)["reason"], "blocked")
+
+        self.now += 10
+        self.link_bundle_slice(bundle, slice_item)
+
+        self.assertIsNone(self.handoff_record(self.original))
+        returned, = self.claims()
+        self.assertEqual(returned["builder_wake"]["reason"], "unblocked")
+        self.assertEqual(returned["builder_wake"]["item"], self.next)
+
     def test_removing_unmet_needs_via_item_edit_offers_piece_back(self):
         dep = self.add_item("Prerequisite later removed", section="later")
         self.clear(BUILDER)

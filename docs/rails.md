@@ -69,8 +69,8 @@ The left rail requests the root tree and unfiled topics in the same
 truncated. Opening a folder reads its `folder_id` directly. Unavailable
 placement metadata cannot place a row at the root. Folder changes refresh
 the outcome's list, and the folder totals are read after the primary outline
-paint. The outcome home's card grid keeps its flat topic read, with one card
-per topic even when it has aliases. See [the list and count contracts](topic-list.md#workspace_topics).
+paint. The outcome home's card grid also reads unfiled topics, with the same
+flat fallback when Core truncates the tree. See [the list and count contracts](topic-list.md#workspace_topics).
 
 Seven topic rows stay visible by default, chosen in list order so nothing
 needing the reader folds: every topic that waits on the reader (the yellow `?`
