@@ -68,3 +68,25 @@ class PipelineSlicesCase(PipelineCase):
         self.rejected(self.slices(child, "tracking", parent), "INVALID_ARGUMENT")
         self.assertNotIn("slices", self.item(child))
         self.assertTrue(self.item(waiting)["needs"][0]["shipped"])
+
+    def assert_nested_tracking_settlement(self, umbrella_first):
+        umbrella = self.add("Umbrella", section="later")
+        tracker = self.add("Tracking parent", section="later")
+        child = self.add("Tracked child", section="later")
+        self.committed(self.slices(umbrella, "bundle", tracker))
+        self.committed(self.slices(tracker, "tracking", child))
+        first, second = (umbrella, child) if umbrella_first else (child, umbrella)
+        self.record(1, first)
+        if umbrella_first:
+            self.assertIsNone(self.item(tracker)["shipped"])
+        else:
+            self.assertEqual(self.item(tracker)["shipped"]["settled_by_release"], 1)
+        self.record(2, second)
+        self.assertEqual(self.item(tracker)["shipped"], {
+            "note": "All tracked slices are complete", "settled_by_release": 2 if umbrella_first else 1})
+
+    def test_tracking_closes_when_the_covering_umbrella_ships_first(self):
+        self.assert_nested_tracking_settlement(umbrella_first=True)
+
+    def test_tracking_stays_closed_when_the_covering_umbrella_ships_last(self):
+        self.assert_nested_tracking_settlement(umbrella_first=False)

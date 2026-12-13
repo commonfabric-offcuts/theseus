@@ -43,16 +43,23 @@ def resolve(rules, releases):
     """Keep actual shipment entries intact and derive only additional completions."""
     if not rules:
         return releases
-    completed = dict(releases)
+    bundled = dict(releases)
+    tracked = {}
+    tracking_children = {number: rule["children"] for number, rule in rules.items() if rule["mode"] == "tracking"}
     while True:
-        count = len(completed)
+        before = len(bundled), len(tracked)
         for parent, rule in rules.items():
-            children = rule["children"]
-            if rule["mode"] == "bundle" and parent in completed:
-                for child in children:
-                    completed.setdefault(child, {"release": completed[parent]["release"], "bundled_in": parent})
-            elif rule["mode"] == "tracking" and parent not in completed and all(child in completed for child in children):
-                release = max(completed[child]["release"] for child in children)
-                completed[parent] = {"release": release, "tracking_done": True}
-        if len(completed) == count:
-            return completed
+            if rule["mode"] == "bundle" and parent in bundled:
+                for child in rule["children"]:
+                    bundled.setdefault(child, {"release": bundled[parent]["release"], "bundled_in": parent})
+
+        for parent, children in tracking_children.items():
+            if parent in tracked or parent in releases:
+                continue
+            completions = [tracked.get(child) if child in tracking_children and child not in releases
+                           else bundled.get(child) for child in children]
+            if all(completions):
+                tracked[parent] = {"release": max(row["release"] for row in completions), "tracking_done": True}
+
+        if before == (len(bundled), len(tracked)):
+            return {**bundled, **tracked}
