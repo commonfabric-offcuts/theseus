@@ -408,6 +408,11 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         # What shipped is listed under its release, never in its section.
         return (row for row in rows if not self._shipped(db, pipeline, row, releases))
 
+    def _prerequisite_finished(self, db, pipeline, number, completions):
+        dependency = db.execute("SELECT * FROM pipeline_items WHERE workspace_id=? AND number=?",
+                                (pipeline["workspace_id"], number)).fetchone()
+        return bool(dependency and (number in completions or self._shipped(db, pipeline, dependency, completions)))
+
     def _next_startable(self, db, pipeline, releases):
         """Use item prerequisites in the same transaction that advances the queue."""
         workspace_id = pipeline["workspace_id"]
@@ -419,10 +424,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             unfinished = []
             for number in json.loads(item["needs"]):
                 if number not in finished:
-                    dependency = db.execute("SELECT * FROM pipeline_items WHERE workspace_id=? AND number=?",
-                                            (workspace_id, number)).fetchone()
-                    finished[number] = bool(dependency and (number in releases
-                                                              or self._shipped(db, pipeline, dependency, releases)))
+                    finished[number] = self._prerequisite_finished(db, pipeline, number, releases)
                 if not finished[number]:
                     unfinished.append(number)
             if not unfinished:
@@ -1004,7 +1006,9 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             after["hands_on"] = args["hands_on"]
         if "slices" in args:
             before["slices"], after["slices"] = self._edit_item_slices(db, actor, pipeline, workspace, item, args["slices"])
-        if "needs" in args:
+        if "slices" in after and before["slices"] != after["slices"]:
+            self._sync_blocked_pieces_in_workspace(db, workspace["id"])
+        elif "needs" in args:
             piece = self._open_piece_of(db, workspace["id"], item["number"])
             if piece is not None:
                 self._sync_build_lane_handoff(db, workspace["id"], piece["id"])
