@@ -7,7 +7,7 @@ import logging
 import sqlite3
 import time
 
-from . import delivery, runner_faults
+from . import delivery, request_trace, runner_faults
 from .delegation import SUBMISSION_AUTHOR
 from .health import HEALTH_ACTOR
 from .stacks import ARCHIVED_ASIDE
@@ -126,7 +126,7 @@ def _read_plan(store, guard, runner_token):
         return timed_out
 
     try:
-        db, _ = _connect(store.path, busy_ms=int(PLAN_SECONDS * 1000))
+        db, _ = request_trace.connect(_connect, 'runner/day_cover_plan', store.path, busy_ms=int(PLAN_SECONDS * 1000))
         db.set_progress_handler(stop_at_deadline, 1000)
         db.execute("BEGIN")
         guard.verify()
