@@ -5,11 +5,12 @@ import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
 import { Api } from '../web/api.mjs';
 
-const [output, engine = 'chromium'] = process.argv.slice(2);
+const [output, engine = 'chromium', look = 'black'] = process.argv.slice(2);
+assert.ok(['black', 'paper'].includes(look));
 const { [engine]: driver } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 await mkdir(output, { recursive: true });
-const report = { revision, engine, cells: [] };
+const report = { revision, engine, look, cells: [] };
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--other-person',
   '--teardown-observations', output + '/teardown.jsonl'], { stdio: ['pipe', 'pipe', 'pipe'] });
 const channel = fixtureControl(fixture);
@@ -25,28 +26,35 @@ try {
   report.browser = browser.version();
   for (const width of [1280, 390]) {
     const phone = width === 390;
-    const topic = 'mark-done-' + width, question = 'Does this change look ready?';
+    const topic = 'mark-done-' + width, alternate = topic + '-nondefault', question = 'Does this change look ready?';
     const other = 'fixture-other-person', agent = 'fixture-notebook-agent';
     const label = 'Looks right · Mark done', options = [label, "Something's off", 'Looks right'];
+    const action = 'Looks right, and mark this dossier done';
     const title = 'Review the finished workshop schedule and the preparations for the Thursday morning group '.repeat(4).trim();
     const done = { width, commands: [], errors: [] };
     report.cells.push(done);
     const must = result => { assert.equal(result.status, 'committed', JSON.stringify(result)); return result.result; };
     const view = (name, args, actor = facts.actor) => control({ method: 'agent_view', name, args, actor });
-    const post = (key, body, props) => control({ method: 'agent_message', topic_id: topic,
+    const post = (key, body, props, destination = topic) => control({ method: 'agent_message', topic_id: destination,
       operation_id: topic + '-' + key, body, ...props }).then(must);
-    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Review decisions' }] });
-    await control({ method: 'topic_participation', topic_id: topic, operation_id: topic + '-other',
-      member: other, present: true }).then(must);
-    const ask = variant => post(variant, question + '\n\nHere is the finished work.', { join: true, whole_topic: true,
+    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Review decisions' },
+      ...(phone ? [{ id: alternate, title: 'Review decisions' }] : [])] });
+    const join = (destination, member) => control({ method: 'topic_participation', topic_id: destination,
+      operation_id: destination + '-join-' + member, member, present: true }).then(must);
+    await join(topic, other);
+    await join(topic, agent);
+    await join(topic, 'fixture-outside-agent');
+    if (phone) await join(alternate, agent);
+    const ask = (variant, defaultOption = label, destination = topic, choices = options) => post(variant, question + '\n\nHere is the finished work.', { whole_topic: true,
       post_args: { addressees: [facts.actor], intent: 'ask', go_ahead: false,
         divergence_reason: 'Separate review decision for ' + variant,
         ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: facts.actor, text: question,
-          options, default: label, reason: null, closes: 0 }] } } }).then(result => result.message_id);
+          options: choices, default: defaultOption, reason: null, closes: 0 }] } } }, destination).then(result => result.message_id);
     const makeAct = (id, kind, args, fence) => api.command({ v: 1, instance_id: facts.instance_id,
       operation_id: topic + '-' + kind + '-' + id, kind, target: { message_id: id }, args,
       expected: { authority, [fence]: 0 } }).then(must);
     const root = await ask('root');
+    const nondefault = phone ? await ask('nondefault', options[1], alternate) : null;
     await makeAct(root, 'stack.name', { name: title.slice(0, 190) }, 'name_revision');
     await makeAct(root, 'message.star', { starred: true }, 'star_revision');
     const position = async id => {
@@ -62,6 +70,7 @@ try {
     const otherBefore = await snapshot();
     const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 930 },
       deviceScaleFactor: 1, hasTouch: phone, isMobile: phone });
+    await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
     const page = await context.newPage();
     page.setDefaultTimeout(9000);
     page.on('pageerror', error => done.errors.push(error.stack));
@@ -85,9 +94,10 @@ try {
     const shelfRow = id => page.locator(`#archive-shelf .shelf-dossier[data-id="${id}"]`);
     const choice = (id, ordinal) => stack(id).locator('button.ask-choice-chip:not(.ask-choice-other)').nth(ordinal);
     const revisionOf = async id => (await position(id)).aside_revision;
-    const visit = async () => {
-      await page.goto(facts.origin + '/?topic=' + topic);
+    const visit = async (destination = topic) => {
+      await page.goto(facts.origin + '/?topic=' + destination);
       await page.locator('body[data-ready=true]').waitFor();
+      assert.equal(await page.locator('html').getAttribute('data-look'), look);
     };
     const notice = page.locator('.kept-dossier-toast').filter({ hasText: 'Marked done' });
     const undo = notice.getByRole('button', { name: /Undo/ });
@@ -108,14 +118,52 @@ try {
         await route.abort().catch(() => {});
       }
     });
+    const checkOption = async (id, isDefault) => {
+      const mark = stack(id).getByRole('button', { name: action, exact: true }).first();
+      await mark.waitFor();
+      assert.equal(await mark.getAttribute('title'), action);
+      assert.equal(await mark.getAttribute('aria-description'), isDefault ? 'Default option' : null);
+      assert.equal(await mark.locator('.ask-choice-label').textContent(), 'Looks right');
+      assert.equal(await mark.locator('[data-glyph=seat-done]').getAttribute('aria-hidden'), 'true');
+      assert.equal((await mark.locator('.ask-choice-suffix').textContent()).trim(), isDefault ? '· default' : '');
+      const inks = await mark.evaluate(button => [
+        getComputedStyle(button).color,
+        getComputedStyle(button.querySelector('.ask-choice-label')).color,
+        getComputedStyle(button.querySelector('svg path')).stroke,
+        getComputedStyle(button.querySelector('.ask-choice-suffix')).color,
+      ]);
+      assert.equal(new Set(inks).size, 1, inks.join(' / '));
+      if (isDefault) {
+        const contrast = await mark.evaluate(button => {
+          const luminance = value => {
+            const [r, g, b] = value.match(/[\d.]+/g).map(channel => Number(channel) / 255)
+              .map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+            return r * 0.2126 + g * 0.7152 + b * 0.0722;
+          };
+          const { color, backgroundColor } = getComputedStyle(button);
+          const values = [luminance(color), luminance(backgroundColor)];
+          return (Math.max(...values) + 0.05) / (Math.min(...values) + 0.05);
+        });
+        assert.ok(contrast >= 4.5, `Filled Mark done option has contrast ${contrast.toFixed(2)} in ${look}`);
+      }
+      const group = mark.locator('xpath=..');
+      await group.getByRole('button', { name: /^Something's off/ }).waitFor();
+      assert.match(await group.ariaSnapshot(), /button "Looks right, and mark this dossier done"/);
+      await group.screenshot({ path: output + '/' + width + '-' + (isDefault ? 'default' : 'nondefault') + '-choices.png' });
+      return mark;
+    };
+    if (nondefault) {
+      await visit(alternate);
+      await checkOption(nondefault, false);
+      const generic = 'Ship, then mark done';
+      const genericAsk = await ask('generic', generic, alternate, [generic, options[1]]);
+      await visit(alternate);
+      const button = stack(genericAsk).getByRole('button', { name: generic, exact: true }).first();
+      await button.waitFor();
+      assert.equal(await button.getAttribute('title'), generic);
+    }
     await visit();
-    const mark = choice(root, 0);
-    await mark.waitFor();
-    assert.match(await mark.textContent(), /Looks right · Mark done/);
-    assert.equal(await mark.locator('.ask-choice-done').textContent({ timeout: 2000 }), '· Mark done');
-    const inks = await mark.locator('.ask-choice-done').evaluate(node =>
-      [getComputedStyle(node).color, getComputedStyle(node.parentElement).color]);
-    assert.notEqual(...inks);
+    const mark = await checkOption(root, true);
     await shot('option');
     const savedAnswer = stack(root).locator('[data-done-choice-saved]')
       .filter({ hasText: 'You · ' + label, visible: true }).first();
@@ -177,6 +225,10 @@ try {
         .map(command => command.expected.aside_revision), [archived.aside_revision, archived.aside_revision + 1]);
     }
     await shot('restored');
+    await visit();
+    const chosen = stack(root).locator('.ask-choice-chip[data-result=chosen][data-marks-done]').first();
+    await chosen.waitFor();
+    assert.match(await chosen.ariaSnapshot(), /Chosen option\. Looks right\s*, and mark this dossier done/);
 
     const second = await ask('bring-back');
     await visit();
@@ -206,7 +258,7 @@ try {
     await undo.waitFor();
     const returned = await position(third);
     await post('follow-up', 'One detail has changed since the decision.', {
-      sender: 'fixture-outside-agent', join: true, reply_to: returned.aside_done.reply_id,
+      sender: 'fixture-outside-agent', reply_to: returned.aside_done.reply_id,
       addressees: [facts.actor], intent: 'tell', reply_without_quote: 'A later follow-up on the decision.' });
     await stack(third).waitFor();
     assert.equal((await position(third)).below, false);
@@ -227,8 +279,8 @@ try {
         const response = await route.fetch();
         const result = must(await response.json());
         // The live Read paints the answer while the original response remains held.
-        answerSeen = await page.waitForFunction(id => Boolean(document.querySelector(
-          `#messages [data-id="${CSS.escape(id)}"]`)), result.choice.reply_id, { timeout: 8000 }).then(() => true);
+        await page.locator(`#messages [data-id="${result.choice.reply_id}"]`).waitFor({ state: 'attached', timeout: 8000 });
+        answerSeen = true;
       } catch (error) {
         done.errors.push(error.message);
       } finally {
