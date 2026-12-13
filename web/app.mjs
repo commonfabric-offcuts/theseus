@@ -166,6 +166,7 @@ import { captureRecordFolds, animateRecordFolds } from './fold-motion.mjs';
 import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFloatingFolded, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './image-pick.mjs';
+import { PencilResearch } from './pencil-research.mjs';
 import { newestNew, rowFolded } from './stack-order.mjs';
 import { StackFeed } from './stack-feed.mjs';
 import { messagePreview } from './message-preview.mjs';
@@ -5376,6 +5377,7 @@ function pencilSearchOptions(workspaceId) {
     scopeName: () => here?.title,
     read: (...args) => readPencilSearch(workspaceId, ...args),
     open: (...args) => openPencilResult(workspaceId, ...args),
+    research: new PencilResearch({ api, bootstrap, workspaceId }),
     outcomes: readPencilOutcomes,
     actorName: displayActor,
     outcomeColor: id => outcomeColors.get(id)?.color,
