@@ -619,7 +619,7 @@ export class TopicRail {
         }
         if (aliasesTruncated) {
           const more = document.createElement('span');
-          more.className = 'ol-alias-more'; more.textContent = ' · and more';
+          more.className = 'sr-only'; more.textContent = ' Also in more folders than the rail lists.';
           title.append(more);
         }
       } else link.textContent = item.title;
@@ -628,7 +628,7 @@ export class TopicRail {
       const seen = link.title;
       if (alias) link.setAttribute('data-folder-alias', '');
       else if (this.aliasOf) link.removeAttribute('data-folder-alias');
-      link.title = [alias ?? item.title, seen, aliasesTruncated ? 'and more' : ''].filter(Boolean).join(' · ');
+      link.title = [alias ?? item.title, seen, aliasesTruncated ? 'Also in more folders than the rail lists.' : ''].filter(Boolean).join(' · ');
     }
     const waiting = validWaitCounts(item.wait_counts) ? waitTotal(item.wait_counts) : item.cover_waiting;
     if (Number.isSafeInteger(waiting) && waiting > 0) link.setAttribute('data-cover-waiting', '');

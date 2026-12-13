@@ -188,14 +188,21 @@ export class FolderSelection {
     const form = this.doc.createElement('form');
     const label = this.doc.createElement('label'), select = this.doc.createElement('select');
     label.append(title, select);
-    if (mode === 'move') select.add(new Option('Top level', ''));
-    const names = this.folderNames(outcome);
-    for (const [id, name] of names) select.add(new Option(name, id));
+    const destinations = this.destinations(outcome, mode);
+    const names = new Map(destinations.map(({ id, name }) => [id, name]));
+    for (const { id, name, here } of destinations) {
+      const option = new Option(here ? `${name} · here` : name, id ?? '');
+      option.disabled = here;
+      select.add(option);
+    }
     const cancel = this.button('Cancel', () => dialog.close());
     const confirm = this.button(mode === 'move' ? 'Move' : 'Alias');
     confirm.type = 'submit';
+    confirm.disabled = destinations.every(({ here }) => here);
     form.onsubmit = event => {
       event.preventDefault();
+      const selected = select.selectedOptions[0];
+      if (!selected || selected.disabled) return;
       const dest = select.value || null;
       dialog.close();
       this.place(mode, dest, dest ? names.get(dest) : 'top level');
@@ -208,12 +215,36 @@ export class FolderSelection {
     select.focus();
   }
 
-  folderNames(outcome) {
-    const names = new Map();
-    for (const { folder } of outcome.folders.rows.values()) {
-      names.set(folder.id, folder.parent_id === null ? folder.name : `${names.get(folder.parent_id)} / ${folder.name}`);
+  destinations(outcome, mode) {
+    const placements = new Map();
+    for (const row of this.marked) {
+      const id = row.dataset.topicId;
+      const item = this.outline.loadedTopic(row);
+      if (!row.isConnected || !this.ids.has(id) || !hasPlacement(item)) continue;
+      const known = placements.get(id) ?? { home: item.home, aliases: new Set() };
+      for (const alias of item.aliases) known.aliases.add(alias);
+      const scope = row.closest('.ol-folder')?.dataset.folderId;
+      if (scope && item.home !== scope && row.hasAttribute('data-folder-alias')) known.aliases.add(scope);
+      placements.set(id, known);
     }
-    return names;
+    const allHere = id => placements.size === this.ids.size && [...placements.values()].every(known =>
+      mode === 'move' ? known.home === id : known.aliases.has(id));
+    const children = new Map();
+    for (const { folder } of outcome.folders.rows.values()) {
+      if (!children.has(folder.parent_id)) children.set(folder.parent_id, []);
+      children.get(folder.parent_id).push(folder);
+    }
+    const destinations = [];
+    const visit = (parent, path) => {
+      for (const { id, name } of children.get(parent) ?? []) {
+        const label = path ? `${path} / ${name}` : name;
+        destinations.push({ id, name: label, here: allHere(id) });
+        visit(id, label);
+      }
+    };
+    visit(null, '');
+    if (mode === 'move') destinations.push({ id: null, name: 'Top level', here: allHere(null) });
+    return destinations;
   }
 
   envelope(handles, kind, target, args, expected = {}) {

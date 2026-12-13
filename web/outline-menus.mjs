@@ -85,12 +85,10 @@ export class OutlineMenus {
     const sameSelection = () => current() && selection.outcome === outcome && selection.ids.size === ids.length &&
       ids.every(id => selection.ids.has(id));
     const disabled = !selection.ready(this.outline.handles);
-    const names = selection.folderNames(outcome);
     const choices = (mode, label, key) => {
       if (!sameSelection()) return;
-      const destinations = [...selection.folderNames(outcome)];
-      if (mode === 'move') destinations.push([null, 'Top level']);
-      const items = destinations.map(([dest, name]) => ({ key: dest ?? 'top', label: name,
+      const items = selection.destinations(outcome, mode).map(({ id: dest, name, here }) => ({
+        key: dest ?? 'top', label: here ? `${name} · here` : name, disabled: here,
         glyph: dest ? 'dossier-closed' : 'up', act: () => {
           if (sameSelection() && (dest === null || outcome.folders.rows.has(dest))) selection.place(mode, dest, name);
         } }));
@@ -104,7 +102,7 @@ export class OutlineMenus {
         act: () => sameSelection() && selection.place('create') },
       { key: 'move', label: 'Move to', glyph: 'moveto', submenu: true, disabled,
         act: () => choices('move', 'Move to', 'move') },
-      { key: 'alias', label: 'Alias in', glyph: 'link', submenu: true, disabled: disabled || !names.size,
+      { key: 'alias', label: 'Alias in', glyph: 'link', submenu: true, disabled: disabled || !outcome.folders.rows.size,
         act: () => choices('alias', 'Alias in', 'alias') },
     ];
     const alias = this.aliasAction(row, outcome, sameSelection);
@@ -126,13 +124,14 @@ export class OutlineMenus {
     if (row.matches?.('button.ol-folder-name') && folder?.button === row) {
       const disabled = !selection.ready(handles);
       const revision = folder.folder.revision;
+      const parent = outcome.folders.rows.get(folder.folder.parent_id)?.folder.name ?? 'the top level';
       const act = mode => () => current() && folder.folder.revision === revision &&
         selection.changeFolder(mode, outcome, folder);
       this.showFolderMenu(row, at, [
         { key: 'rename-folder', label: 'Rename folder', glyph: 'pencil', disabled, act: act('rename') },
         { key: 'new-folder-inside', label: 'New folder inside', glyph: 'add', disabled, act: act('inside') },
         { key: 'delete-folder', label: 'Delete folder', glyph: 'trash', separator: true, disabled,
-          description: 'Moves home topics and subfolders to the parent.', act: act('delete') },
+          description: `Its topics and subfolders move up to ${parent}.`, act: act('delete') },
       ], 'This folder');
       return;
     }

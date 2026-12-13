@@ -24,7 +24,7 @@ try {
   const clipped = { id: 'menu-clipped', title: 'Clipped topic' };
   const unknown = { id: 'menu-unknown', title: 'Unknown placement' };
   for (const receipt of await control({ method: 'navigation_topics', topics: [alpha, beta, clipped, unknown] })) saved(receipt);
-  saved(await control({ method: 'agent_message', operation_id: 'menus921-unread', sender: agent, topic_id: alpha.id,
+  saved(await control({ method: 'agent_message', operation_id: 'menus921-unread', sender: agent, topic_id: clipped.id,
     join: true, whole_topic: true, post_args: { divergence_reason: 'Separate test subject for the folder count.' },
     body: 'Check the folder count before and after removing the alias.' }));
   const folder = (kind, args) => control({ method: 'folder', kind, args,
@@ -92,27 +92,34 @@ try {
   const disclosure = outline.locator('.ol-outcome[data-workspace-id=w1] .ol-disclosure');
   if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
   await row(clipped).waitFor();
-  assert.equal(await row(clipped).locator('.ol-alias-more').textContent(), ' · and more');
+  assert.match(await row(clipped).getAttribute('title'), /Also in more folders than the rail lists\./);
+  await row(clipped).and(page.getByRole('treeitem', { name: /Clipped topic Also in more folders than the rail lists/ })).waitFor();
+  assert.equal(await row(clipped).locator('.topic-rail-title > .sr-only').textContent(), ' Also in more folders than the rail lists.');
   assert.equal(await row(unknown).count(), 0, 'a row missing placement facts is absent from the scoped root');
   for (const id of [parent, home, other, side]) await folderHeading(id).click();
-  await row(alpha, side).waitFor();
-  const before = await locations(alpha), betaBefore = await locations(beta), countsBefore = await counts();
+  await row(clipped, side).waitFor();
+  const before = await locations(alpha), clippedBefore = await locations(clipped);
+  const betaBefore = await locations(beta), countsBefore = await counts();
   assert(report.scopedReads.includes(side), 'exact alias row came from a folder-scoped read');
 
   const modifier = await page.evaluate(() => /mac/i.test(navigator.userAgentData?.platform || navigator.platform)) ? 'Meta' : 'Control';
-  await row(alpha, side).click({ modifiers: [modifier] });
-  await right(row(alpha, side));
+  await row(clipped, side).click({ modifiers: [modifier] });
+  await right(row(clipped, side));
+  await choice('Selected topics', 'Alias in').click();
+  assert.equal(await choice('Alias in', 'Shared links · here').isDisabled(), true);
+  await page.keyboard.press('ArrowLeft');
   await choice('Selected topics', 'Remove alias').waitFor();
   await page.screenshot({ path: out + '/selected-alias.png' });
   await command('folder.place', () => choice('Selected topics', 'Remove alias').click());
-  await row(alpha, side).waitFor({ state: 'detached' });
-  assert.deepEqual(await locations(alpha), { home, aliases: [other] });
+  await row(clipped, side).waitFor({ state: 'detached' });
+  assert.deepEqual(await locations(clipped), { home: null, aliases: [other] });
+  assert.deepEqual(await locations(alpha), before);
   assert.deepEqual(await locations(beta), betaBefore);
   const countsAfter = await counts();
   assert((countsAfter[side]?.unread ?? 0) < countsBefore[side].unread);
   await command('folder.place_undo', () => undo.click());
-  await row(alpha, side).waitFor();
-  assert.deepEqual(await locations(alpha), before);
+  await row(clipped, side).waitFor();
+  assert.deepEqual(await locations(clipped), clippedBefore);
 
   await row(alpha, home).click({ modifiers: [modifier] });
   await row(beta, home).click({ modifiers: ['Shift'] });
@@ -122,6 +129,11 @@ try {
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowRight');
   await menu('Move to').waitFor();
+  assert.deepEqual(await menu('Move to').getByRole('menuitem').allTextContents(), [
+    'Projects', 'Projects / Active work · here', 'Projects / Active work / Background',
+    'Reading', 'Shared links', 'Top level', 'Back',
+  ]);
+  assert.equal(await choice('Move to', 'Projects / Active work · here').isDisabled(), true);
   await page.screenshot({ path: out + '/move-destinations.png' });
   await page.keyboard.press('ArrowLeft');
   assert.equal(await page.locator(':focus').textContent(), 'Move to▸');
@@ -156,6 +168,7 @@ try {
 
   await right(folderHeading(home));
   assert.equal(await folderHeading(home).getAttribute('aria-expanded'), 'true', 'menu leaves disclosure state intact');
+  await choice('This folder', 'Delete folder Its topics and subfolders move up to Projects.').waitFor();
   await page.screenshot({ path: out + '/folder-actions.png' });
   await choice('This folder', 'Rename folder').click();
   assert.equal(await nameEntry.inputValue(), 'Active work');
@@ -181,6 +194,7 @@ try {
   const rail = page.locator('#rail');
   if (!await rail.isVisible()) await page.locator('#rail-open').click();
   await right(folderHeading(parent));
+  await choice('This folder', 'Delete folder Its topics and subfolders move up to the top level.').waitFor();
   const phone = await menu('This folder').boundingBox();
   assert(phone && phone.x >= 0 && phone.x + phone.width <= 390 && phone.y + phone.height <= 844, JSON.stringify(phone));
   await page.screenshot({ path: out + '/folder-actions-phone.png' });

@@ -75,7 +75,6 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-topics .ol-folder-foot>.topic-group:not([open])>:not(summary){display:none}
 .ol-topics .nav-item[data-folder-alias] .topic-rail-title{color:var(--muted);font-style:italic}
 .ol-alias-arrow{color:var(--accent);font-size:.85em;font-style:normal}
-.ol-alias-more{color:var(--muted);font-size:.85em}
 .outline[data-only=new] .ol-folder:not([data-folder-fresh]):has(>.ol-folder-body[hidden]){display:none}
 .outline[data-only=waiting] .ol-folder:not([data-folder-waiting])>.ol-folder-name[aria-expanded=false]{opacity:.55}
 @media(max-width:760px),(pointer:coarse){.ol-folder-name,.ol-topics .ol-folder-foot>.topic-group>summary{min-height:44px}}
