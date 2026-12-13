@@ -104,6 +104,17 @@ A successful Undo returns `undo_of` and the resulting `folder` and
 `changes`. Retrying a command with its original request ID replays its
 receipt.
 
+The rail uses the loaded folder tree to offer valid destinations for drag,
+the Move to menu and sibling shortcuts. A move refreshes the tree and offers
+Undo through the original operation receipt.
+
+The desktop drag tag reads `folder_topic_count` with `workspace_id` and
+`folder_id` when a drag starts. The view returns those IDs, the instance,
+the folder revision, and the distinct `topic_count` in the subtree. It
+counts homes and aliases once per topic and returns null if the subtree
+exceeds 500 folders or 10,000 placements. The label can appear before
+the count arrives. Opening a topic adds no count read.
+
 ### Place a selection
 
 Supply 1 to 100 distinct ordinary topic IDs from the outcome. An open Build
