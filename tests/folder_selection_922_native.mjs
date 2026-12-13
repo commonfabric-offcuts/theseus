@@ -41,8 +41,9 @@ try {
     const steps = phone ? report.phone : report.desktop;
     const context = await browser.newContext({ viewport: { width: phone ? 390 : 1280, height: 820 },
       isMobile: phone, hasTouch: phone, colorScheme: 'dark' });
+    let page;
     try {
-      const page = await context.newPage();
+      page = await context.newPage();
       page.setDefaultTimeout(8000);
       page.on('pageerror', error => report.faults.push(error.stack));
       const folderReads = [], writes = [];
@@ -188,6 +189,7 @@ try {
       assert.equal(writes.filter(write => write.kind === 'folder.place').length, 1);
       assert.equal(writes.filter(write => write.kind === 'folder.place_undo').length, phone ? 2 : 1);
     } finally {
+      await page?.unrouteAll({ behavior: 'wait' });
       await context.close();
     }
   }
