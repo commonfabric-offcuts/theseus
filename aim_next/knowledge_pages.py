@@ -38,6 +38,12 @@ def _label(value, title):
     return " ".join(_knowledge_text(value, title, required=True).split())
 
 
+def _wiki_date(value):
+    if value is not None and (type(value) is not int or not 0 <= value < 2**63):
+        raise Refusal("INVALID_ARGUMENT", "Use a nonnegative Wiki date in milliseconds or null")
+    return value
+
+
 def _placement(row):
     return {"page_id": row["about"], "field": row["field"], "section": row["section"], "value": row["value"]}
 
@@ -130,7 +136,7 @@ class WikiPages:
         fact = self._knowledge_write_target(db, actor, envelope, ("current",))
         args = envelope["args"]
         required = {"page_id", "field", "section"}
-        if required - args.keys() or args.keys() - required - {"cardinality", "value"}:
+        if required - args.keys() or args.keys() - required - {"cardinality", "value", "date_ms"}:
             raise Refusal("INVALID_ARGUMENT", "Give the page, field and section for this fact")
         page = self._wiki_page(db, actor, args["page_id"])
         if page["workspace_id"] != fact["workspace_id"]:
@@ -143,17 +149,20 @@ class WikiPages:
         if "cardinality" in args and cardinality not in ("one", "many"):
             raise Refusal("INVALID_ARGUMENT", "Wiki field cardinality must be one or many")
         before = _placement(fact)
+        date = _wiki_date(args.get("date_ms", fact["date_ms"]))
         value = args.get("value", before["value"])
         if value is not None:
             value = _knowledge_text(value, "Field value")
         field, cardinality = self._wiki_field(db, page["topic_id"], label, cardinality)
         after = {"page_id": page["id"], "field": field, "section": section, "value": value}
+        if date != fact["date_ms"]:
+            before["date_ms"], after["date_ms"] = fact["date_ms"], date
         if before == after:
             return _knowledge_result(fact["id"], fact["revision"], False), []
         now = _now_ms()
         replaced = self._replace_wiki_value(db, actor, envelope, page, field, fact["id"], now) if cardinality == "one" else []
-        db.execute("UPDATE knowledge_facts SET about=?,field=?,section=?,value=?,revision=revision+1 WHERE id=?",
-                   (page["id"], field, section, value, fact["id"]))
+        db.execute("UPDATE knowledge_facts SET about=?,field=?,section=?,value=?,date_ms=?,revision=revision+1 WHERE id=?",
+                   (page["id"], field, section, value, date, fact["id"]))
         result, affected = self._change_knowledge_fact(db, actor, envelope, fact, "placed",
                                                        {"before": before, "after": after}, now=now)
         return result, replaced + affected

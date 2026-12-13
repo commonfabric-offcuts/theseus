@@ -106,7 +106,7 @@ class WikiProposals:
     def _command_knowledge_propose(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         required = {"subject", "words", "why", "source"}
-        if set(target) != {"wiki_id", "topic_id"} or required - args.keys() or args.keys() - required - {"placement"}:
+        if set(target) != {"wiki_id", "topic_id"} or required - args.keys() or args.keys() - required - {"placement", "task"}:
             raise Refusal("INVALID_ARGUMENT", "Give a Wiki, origin topic, fact words, why, and source")
         wiki = self._proposal_wiki(db, actor, target["wiki_id"], writer_kind="agent")
         topic = self._topic(db, actor, target["topic_id"])
@@ -119,11 +119,20 @@ class WikiProposals:
         words = _knowledge_text(args["words"], "Fact words", required=True)
         kind, ref, dossier, passage = self._proposal_source(db, actor, topic, args["source"])
         placement = self._proposed_placement(db, actor, wiki, args.get("placement"))
+        if "task" in args:
+            task = args["task"]
+            if placement[0] is None or not isinstance(task, dict) or task.keys() - {"date_ms", "owner_id"}:
+                raise Refusal("INVALID_ARGUMENT", "A task proposal names a Wiki placement and optional date and owner")
+            task_fields = self._wiki_task_fields(db, wiki["workspace_id"], task)
+        else:
+            task_fields = None
         fact_id, change = self._insert_knowledge_fact(
             db, actor, envelope["operation_id"], wiki["workspace_id"], topic["id"],
-            (dossier, "fact", subject, words, ""), {(kind, ref): ""}, 0, _now_ms(),
+            (dossier, "task" if task_fields is not None else "fact", subject, words, ""), {(kind, ref): ""}, 0, _now_ms(),
             placement=placement, state="proposed", why=why,
         )
+        if task_fields is not None:
+            self._set_wiki_task_fields(db, fact_id, *task_fields)
         if passage is not None:
             db.execute("UPDATE knowledge_sources SET revision=?,line_start=?,line_end=? WHERE fact_id=? AND kind=? AND ref=?",
                        (*passage, fact_id, kind, ref))
@@ -308,7 +317,8 @@ class WikiProposals:
         try:
             count = db.execute("SELECT count(*)" + source, params).fetchone()[0]
             rows = db.execute("SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.dossier_id,f.subject,"
-                              "f.words,f.about AS page_id,f.section,f.field,f.value,f.why,f.aside_reason,f.created_ms" +
+                              "f.words,f.about AS page_id,f.section,f.field,f.value,f.why,f.aside_reason,f.created_ms,"
+                              "f.kind,f.date_ms" +
                               source + page_filter + PROPOSAL_ORDER, params).fetchall()
         except sqlite3.OperationalError as error:
             if "query" not in args or str(error) != "interrupted":
@@ -319,9 +329,11 @@ class WikiProposals:
             if "query" in args:
                 db.set_progress_handler(None, 0)
         actor_kind = self._actor(db, actor)["kind"]
+        task_owners = self._visible_task_owners(db, wiki["workspace_id"],
+                                               [row["fact_id"] for row in rows[:limit] if row["kind"] == "task"])
         return _bounded_page(
             {"instance_id": self.instance_id, "wiki_id": wiki["id"], "count": count, "partial": False},
-            rows, limit, lambda row: self._proposal_item(db, actor, actor_kind, row),
+            rows, limit, lambda row: self._proposal_item(db, actor, actor_kind, row, task_owners),
             lambda fact: [fact["created_ms"], fact["fact_id"]],
             pack=self._group_proposals,
         )
@@ -336,11 +348,14 @@ class WikiProposals:
         page["groups"] = [{"dossier_id": dossier, "facts": facts} for dossier, facts in groups.items()]
         return page
 
-    def _proposal_item(self, db, actor, actor_kind, row):
+    def _proposal_item(self, db, actor, actor_kind, row, task_owners):
         source = db.execute("SELECT kind,ref,label,revision,line_start,line_end FROM knowledge_sources "
                             "WHERE fact_id=? ORDER BY kind,ref LIMIT 1", (row["fact_id"],)).fetchone()
         visible = self._knowledge_source(db, actor, actor_kind, source) if source else None
         item = dict(row, source=visible)
+        kind, date = item.pop("kind"), item.pop("date_ms")
+        if kind == "task":
+            item["task"] = {"date_ms": date, "owner_id": task_owners.get(row["fact_id"])}
         if item["dossier_id"] is not None:
             try:
                 self._acted_message(db, actor, {"message_id": item["dossier_id"]})
