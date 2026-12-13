@@ -763,6 +763,10 @@
 .dossier-cover{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.38rem .4rem;font-size:.9rem;line-height:1.4;color:var(--ink);text-align:left;white-space:normal;max-height:100vh;max-height:100dvh;overflow-y:auto}
 /* A clipped feed cover keeps its reading position when it releases the wheel. */
 :where(#messages .reply-stack, #team-page .agent-day-cover)>.dossier-cover{overflow:hidden;scrollbar-gutter:stable}
+/* A phone's feed scrolls through the whole cover, including its Ask field. */
+@media (max-width:760px) and (pointer:coarse) {
+  #messages .reply-stack>.dossier-cover{max-height:none;overflow:visible;scrollbar-gutter:auto}
+}
 .cover-line{display:block;grid-column:1;min-width:0}
 .cover-line>.row-pill,.cover-line>.topic-state{margin:0 .4rem 0 0}
 .cover-stands{font-size:.95rem;font-weight:550;white-space:pre-line}
