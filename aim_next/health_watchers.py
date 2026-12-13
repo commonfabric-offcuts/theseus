@@ -156,6 +156,7 @@ def owner_asks(db, workspace_id):
     the Ask record decides whether a reply, including a partial one, settled it.
     """
     from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK, ask_waits
+    from .outcome_asks import record_stage_asks, record_target_ask
 
     owner = db.execute("SELECT owner_id FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
     if owner is None:
@@ -177,10 +178,21 @@ def owner_asks(db, workspace_id):
         "WHERE ask_id=m.id AND actor_id=named.actor_id) OR EXISTS (SELECT 1 FROM outcome_target_revisions "
         "WHERE ask_message_id=m.id AND outcome IS NULL) OR EXISTS (SELECT 1 FROM pipeline_stage_entries "
         "WHERE ask_message_id=m.id AND left_ms IS NULL))",
-        (owner[0],))
+        (owner[0],)).fetchall()
+    recorded = None
+
+    def record_ask_lookup(db, message_id, workspace_id, _topic_id):
+        nonlocal recorded
+        if record_target_ask(db, message_id, workspace_id):
+            return True
+        if recorded is None:
+            recorded = record_stage_asks(db, {row["id"]: row["workspace_id"] for row in rows
+                                              if row["topic_kind"] != "conversation"})
+        return message_id in recorded
+
     return [row for row in rows if ask_waits(
         db, {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]},
-        row, row["agent_id"])]
+        row, row["agent_id"], record_ask_lookup=record_ask_lookup)]
 
 
 def red_groups(db, asks, now):

@@ -1491,6 +1491,24 @@ class ReleaseGapCase(PipelineCase):
             self.assertNotIn('owner_posts', self.store.view('agent-a', 'health', {}))
             self.assertNotIn('owner_posts', self.store.view('agent-a', 'health_light', {})['red'])
 
+    def test_owner_ask_watch_reads_stage_history_once_for_several_asks(self):
+        from aim_next.health_watchers import owner_asks
+
+        self.committed(self.on(ships_in_releases=True))
+        expected = [self.post(words, actor='owner', addressees=['agent-a'], intent='ask')
+                    for words in ('Check the release.', 'Check the receipts.', 'Check the notes.')]
+        statements = []
+        with sqlite3.connect(self.path) as db:
+            db.row_factory = sqlite3.Row
+            db.set_trace_callback(statements.append)
+            watched = owner_asks(db, 'w1')
+            db.set_trace_callback(None)
+        self.assertCountEqual([(row['id'], row['agent_id']) for row in watched],
+                              [(message, 'agent-a') for message in expected])
+        history_reads = [statement for statement in statements
+                         if 'pipeline_pieces' in statement and 'pipeline_stage_entries' in statement]
+        self.assertEqual(len(history_reads), 1)
+
     def test_owner_post_notice_waits_fifteen_minutes_and_links_to_the_source(self):
         self.committed(self.on(ships_in_releases=True))
         self.post('The last check passed.', actor='owner', addressees=['agent-a'], intent='tell')

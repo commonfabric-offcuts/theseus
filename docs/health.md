@@ -438,6 +438,10 @@ reply still appears if it is open. If its notice threshold had already passed
 at rollout, Health leaves it in the list without posting a catch-up notice.
 Private messages stay outside this notice path.
 
+Core checks historical stage Asks for the selected wait rows together in the
+same database snapshot. Target Asks, active record holds, and reply or
+closure decisions use the same Ask rules as other views.
+
 Once every 24 hours, Health sends a private notice to each outcome owner
 with open waits on them that are older than 24 hours. The notice lists one
 link per dossier across the outcomes that person owns. It uses the same

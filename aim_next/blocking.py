@@ -84,7 +84,7 @@ class AskWaits:
     _reaction_row = staticmethod(reaction_row)
     _answered_since = staticmethod(answered_since)
 
-    def ask_waits(self, db, topic, message, member, include_archived=False):
+    def ask_waits(self, db, topic, message, member, include_archived=False, *, record_ask_lookup=record_ask):
         """Whether message, an ask in topic, still waits on member: the one rule that clears an ask, read where it is kept.
 
         The topic waits on member from an ask (its topic_waiting row) only while some ask there does, so none
@@ -94,7 +94,7 @@ class AskWaits:
         conversation each ask's own wait is kept (conversation_waits). In a topic an ask an open record still
         needs waits (outcome_asks.held_ask), one a settled record answered does not, and otherwise it waits
         until a direct eligible reply, explicit decision or 👍 that answered it. Older writing retains its
-        previous answer effect."""
+        previous answer effect. A batch reader may provide the record lookup for the same snapshot."""
         if (message["intent"] != "ask" or member == message["author_id"]
                 or member not in json.loads(message["addressees"])):
             return False
@@ -113,7 +113,7 @@ class AskWaits:
             return db.execute("SELECT 1 FROM conversation_waits WHERE ask_id=? AND actor_id=?", (message["id"], member)).fetchone() is not None
         if held_ask(db, topic["id"], member) == message["id"]:
             return True
-        if record_ask(db, message["id"], topic["workspace_id"], topic["id"]):
+        if record_ask_lookup(db, message["id"], topic["workspace_id"], topic["id"]):
             return False
         return not (answered_yes(self._reaction_row(db, member, message["id"], "thumb"))
                     or self._answered_since(db, topic, member, message))

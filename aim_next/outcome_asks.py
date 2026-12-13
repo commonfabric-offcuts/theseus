@@ -30,16 +30,33 @@ def held_ask(db, topic_id, writer):
     return None
 
 
+_TARGET_ASK = "SELECT 1 FROM outcome_target_revisions WHERE workspace_id=? AND ask_message_id=?"
+
+
+def record_target_ask(db, message_id, workspace_id):
+    return db.execute(_TARGET_ASK, (workspace_id, message_id)).fetchone() is not None
+
+
 def record_ask(db, message_id, workspace_id, topic_id):
     """Whether a record names message_id as its ask, open or settled: a target wording's (D8) or an
     owner-gated stage entry's (D24). Its record answers it, so a thumbs-up never does (item 239).
 
-    A target's revisions are read by their outcome; a stage entry's ask is in its piece's topic, so only
-    the entries of that topic's pieces are read."""
+    Targets and stage entries are read by their outcome. A moved piece keeps its earlier
+    stage Ask in the topic where it was written."""
     return db.execute(
-        "SELECT 1 FROM outcome_target_revisions WHERE workspace_id=? AND ask_message_id=? "
-        "UNION ALL SELECT 1 FROM pipeline_pieces p CROSS JOIN pipeline_stage_entries e INDEXED BY piece_entries ON e.piece_id=p.id "
+        _TARGET_ASK + " UNION ALL SELECT 1 FROM pipeline_pieces p CROSS JOIN pipeline_stage_entries e INDEXED BY piece_entries ON e.piece_id=p.id "
         "WHERE p.workspace_id=? AND e.ask_message_id=? LIMIT 1", (workspace_id, message_id, workspace_id, message_id)).fetchone() is not None
+
+
+def record_stage_asks(db, candidates):
+    """Find the stage-owned IDs among this read's exact Ask and outcome pairs."""
+    rows = db.execute(
+        "WITH wanted AS (SELECT key AS ask_id,value AS workspace_id FROM json_each(?)) "
+        "SELECT e.ask_message_id,p.workspace_id FROM pipeline_pieces p "
+        "CROSS JOIN pipeline_stage_entries e INDEXED BY piece_entries ON e.piece_id=p.id "
+        "WHERE p.workspace_id IN (SELECT workspace_id FROM wanted) "
+        "AND e.ask_message_id IN (SELECT ask_id FROM wanted)", (json.dumps(candidates),))
+    return {message_id for message_id, workspace_id in rows if candidates[message_id] == workspace_id}
 
 
 def release_held(store, db, message_id):
