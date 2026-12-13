@@ -15,10 +15,11 @@ export function stackMenuItems(s, act) {
   if (s.head) items.push(choice('rename', 'Rename', 'pencil'));
   if (s.keepDossier) items.push(choice('keep-dossier', 'Close', 'close', [], { keys: s.dockShortcuts ? '⌘→' : '', showLabel: s.phone }));
   const closes = !s.below && Boolean(s.keepOnArchive) && !s.keepDossier;
-  if (s.position && !s.trashed && !(s.below && s.asideDone)) items.push(markDoneMenuItem(() => act('mark-done')));
+  const canMarkDone = s.position && !s.trashed && !(s.below && s.asideDone);
+  if (canMarkDone) items.push(markDoneMenuItem(() => act('mark-done')));
   if (s.position) items.push(choice('aside', dossierArchiveLabel(s.below, closes),
     s.below ? 'back' : closes ? 'close' : 'archive', [!s.below],
-    { keys: !s.below && !s.reader && !s.dockShortcuts ? '⌘→' : '', showLabel: closes || Boolean(s.dockShortcuts && !s.below) }));
+    { keys: !s.below && !s.reader && !s.dockShortcuts ? '⌘→' : '', showLabel: closes || Boolean(canMarkDone && !s.below) }));
   if (s.trash) items.push(choice('trash', 'Move to Trash', 'trash', [], { keys: s.reader ? '' : '⌘⌫' }));
   if (s.folded) items.push(choice('fold', 'Unfold', 'unfold', [false]));
   else items.push(choice('fold', s.starred ? `Fold — ${STARRED_FOLD_REASON}` : 'Fold', 'fold', [true], { disabled: Boolean(s.starred && !s.foldFeedback) }));

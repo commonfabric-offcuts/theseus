@@ -187,7 +187,7 @@ def _value(kind, args):
             raise Refusal("INVALID_ARGUMENT", "Choose folded or open for this dossier, or none for its default")
         return {"level": args["level"]}
     if kind == "aside":
-        through = args.get("through", False) if not set(args) - {"through", "key", "clear_new", "keep", "done"} else False
+        through = args.get("through", False) if not set(args) - {"through", "key", "clear_new", "keep", "done", "undo_done"} else False
         if through is not None and (isinstance(through, bool) or not isinstance(through, int) or through < 1):
             raise Refusal("INVALID_ARGUMENT", "Name the last observed message sequence, or none to bring the dossier back")
         if "clear_new" in args and (not isinstance(args["clear_new"], bool) or args["clear_new"] and through is None):
@@ -200,9 +200,13 @@ def _value(kind, args):
                 raise Refusal("INVALID_ARGUMENT", "Keep is true with a saved hide boundary")
             value["keep"] = True
         if "done" in args:
-            if args["done"] is not True or through is None:
-                raise Refusal("INVALID_ARGUMENT", "Mark done needs an observed archive boundary")
+            if args["done"] is not True or through is None or set(args) & {"key", "keep", "undo_done"}:
+                raise Refusal("INVALID_ARGUMENT", "Mark done needs an observed archive boundary without moving the dossier")
             value["done"] = {"manual": True}
+        if "undo_done" in args:
+            _identifier(args["undo_done"], "Done operation")
+            if set(args) - {"through", "keep", "undo_done"}:
+                raise Refusal("INVALID_ARGUMENT", "Undo restores the Done archive without moving the dossier")
         # Clear New is a reading act, separate from the saved placement.
         return value
     if kind == "star":
@@ -1194,8 +1198,9 @@ class Stacks:
         value = _value(kind, args)
         if kind == "aside" and value.get("keep") and topic["kind"] != "topic":
             raise Refusal("INVALID_ARGUMENT", "A closed dossier belongs to the Dock in a topic")
-        if kind == "aside" and value.get("done") and (self._act_value(db, message["id"], "trash", actor) or {}).get("trashed"):
-            raise Refusal("INVALID_ARGUMENT", "Bring the dossier back from Trash before marking it done")
+        if kind == "aside" and (value.get("done") or "undo_done" in args):
+            if (self._act_value(db, message["id"], "trash", actor) or {}).get("trashed"):
+                raise Refusal("REVISION_CONFLICT", "The dossier moved to Trash")
         # Dossier acts name its canonical first message as this reader's Core finds it.
         if kind in ("aside", "name", "level", "trash") and StackRoots(db, actor).root(message["id"]) != message["id"]:
             raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
@@ -1238,7 +1243,12 @@ class Stacks:
                 }
             order_after = prior.pop("order_after", None)
             hide_undo = prior.pop("hide_undo", None)
-            if "key" in value:
+            undo_done = args.get("undo_done")
+            if undo_done and (prior.get("done") or {}).get("operation_id") != undo_done:
+                raise Refusal("REVISION_CONFLICT", "The dossier is no longer marked done by this action")
+            if (value.get("done") or undo_done) and through is not None and "request" in prior:
+                value["request"] = prior["request"]
+            if "key" in value or undo_done:
                 current_order = dossier_order.rank(db, actor, message["topic_id"], message["id"])
                 moved = order_after is not None and current_order != order_after
                 boundary = prior["through"]
@@ -1269,8 +1279,8 @@ class Stacks:
         # that act or later knows that only its own act came since (docs/reply-stacks.md, item 426).
         before = _seen_acts(db, actor, message["topic_id"])
         recorded = value
-        update_order = True
-        if kind == "aside":
+        update_order = not (kind == "aside" and "undo_done" in args)
+        if kind == "aside" and update_order:
             mid, topic_id = message["id"], message["topic_id"]
             if through is None and prior.get("keep"):
                 recorded = dict(value, hide_undo={

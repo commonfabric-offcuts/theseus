@@ -2614,6 +2614,7 @@ function paintStack(section, stack, byId, context) {
   if (key !== p.coverKey) {
     const previous = p.cover;
     p.cover = cover ? coverSheet(doc, cover, coverContext, previous) : null;
+    if (p.cover) p.cover.tabIndex = -1;
     if (previous !== p.cover) previous?.remove();
     p.coverKey = key;
   }

@@ -160,6 +160,31 @@ class AskChoiceCase(fixtures.ReaderCase):
         self.assertEqual(archived["aside_revision"], 2)
         self.assertEqual(archived["aside_done"], {"manual": True, "operation_id": "manual-after-choice"})
 
+    def test_manual_done_undo_keeps_the_reset_position_and_fences_trash(self):
+        root = self.ask()
+        target = {"message_id": root}
+        args = {"topic_id": "t1", "message_ids": [root]}
+        position = lambda: self.store.view("owner", "stack_positions", args)["items"][0]["stack_position"]
+        original = position()
+        self.committed(self.command("stack.place", {"key": 42}, target, {"place_revision": 0}))
+        before = position()
+        self.assertNotEqual(before["order_key"], before["order_entry_key"])
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (root,))[0][0]
+        self.committed(self.command("stack.aside", {"through": through, "done": True}, target, {"aside_revision": 0},
+                                    op="menu-mark"))
+        undo = {"through": None, "undo_done": "menu-mark"}
+        self.committed(self.command("stack.trash", {"trashed": True}, target, {"trash_revision": 0}))
+        self.rejected(self.command("stack.aside", undo, target, {"aside_revision": 1}), "REVISION_CONFLICT")
+        self.committed(self.command("stack.trash", {"trashed": False}, target, {"trash_revision": 1}))
+        self.rejected(self.command("stack.aside", {**undo, "undo_done": "another-mark"}, target,
+                                   {"aside_revision": 1}), "REVISION_CONFLICT")
+        self.committed(self.command("stack.aside", undo, target, {"aside_revision": 1}))
+        restored = position()
+        for key in ("order_key", "order_entry_key", "order_tie"):
+            self.assertEqual(restored[key], before[key])
+        self.committed(self.command("stack.place", {"key": None}, target, {"place_revision": 1}))
+        self.assertEqual(position()["order_key"], original["order_key"])
+
     def test_direct_mark_done_keeps_a_starred_dossier_in_the_dock(self):
         root = self.ask()
         target = {"message_id": root}

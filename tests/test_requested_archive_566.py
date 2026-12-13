@@ -86,6 +86,22 @@ class RequestedArchive(StackCase):
                 self.assertIn(ask, self.open_ids("owner"))
                 self.assertNotIn(ask, self.shelf("owner"))
 
+    def test_manual_mark_done_and_undo_keep_the_requested_archive_attribution(self):
+        root = self.post("Dossier to mark done later.")
+        request = self.request("Archive %s" % root)
+        before = self.committed(self.archive(root, request))
+        target = {"message_id": root}
+        self.committed(self.command("stack.aside", {"through": before["through"], "done": True}, target,
+                                    {"aside_revision": before["aside_revision"]}, op="mark-requested-done"))
+        archived = self.shelf("owner")[root]
+        self.assertTrue(archived["aside_done"]["manual"])
+        self.assertEqual(archived["archived_by"], "agent-a")
+        self.committed(self.command("stack.aside", {"through": before["through"], "undo_done": "mark-requested-done"},
+                                    target, {"aside_revision": archived["aside_revision"]}))
+        restored = self.shelf("owner")[root]
+        self.assertEqual(restored["archived_by"], "agent-a")
+        self.assertNotIn("aside_done", restored)
+
     def test_requested_archive_clears_and_reports_only_the_requesters_unread(self):
         self.participation("other-reader", True)
         root = self.post("An addressed dossier", addressees=["owner", "other-reader"], intent="tell")
