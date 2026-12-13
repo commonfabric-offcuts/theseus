@@ -297,6 +297,13 @@ publication, Core skips that notice. Off, Undo and expiry remove the offer from
 the view. The file action remains available as an explicit request.
 An offer count may be partial if it reaches the read deadline.
 
+`wiki_dossier_wikis` takes a public root `message_id`, an optional
+`done_only` flag, and a page limit and cursor. It lists current Wikis in
+the dossier's outcome. The cursor
+contains the owning topic ID and Wiki ID. With `done_only: true`, it lists
+only the Wikis with a current Mark done offer and includes their proposed
+fact counts. This view runs on demand.
+
 The keeper makes a nightly review with an ordinary Ask. Its choices are
 Review (default), Record all and Skip tonight. Choosing Skip tonight
 answers the Ask and leaves the facts Proposed. Existing Record commands
@@ -353,6 +360,10 @@ queue scan. Tonight shows open proposals from the Wiki's recorded last
 run onward. Before the keeper records a first run, Tonight shows the open
 queue. Pass `set_aside: true` to read the set-aside queue. An optional
 search query on that queue matches only set-aside facts for this Wiki.
+Pass `dossier_id` with the public root ID to restrict the queue to facts
+from that dossier, including joined stacks. This scope includes the number
+of distinct destination pages and unplaced facts, and adds destination
+titles to the returned facts.
 The standard `search` view with `wiki_id` searches member pages and their
 current facts. `include_set_aside: true` adds the
 `knowledge_set_aside` group, which searches proposals set aside for that

@@ -83,6 +83,14 @@ class WikiDossiersCase(ReaderCase):
         self.assertEqual(self.sql("SELECT key FROM metadata WHERE key LIKE 'wiki_done_notice:%'"), [])
         self.assertEqual(self.sql("SELECT id FROM messages WHERE about_id=?", (self.root,)), [])
         self.assertIsNone(self.offer()["expires_ms"])
+        self.assertEqual(self.filing_wikis(done_only=True)["items"], [])
+        self.assertEqual([wiki["id"] for wiki in self.filing_wikis()["items"]], [self.wiki])
+
+    def filing_wikis(self, **args):
+        return self.store.view("owner", "wiki_dossier_wikis", {"message_id": self.root, **args})
+
+    def dossier_proposals(self, **args):
+        return self.store.view("owner", "knowledge_proposed", {"wiki_id": self.wiki, "dossier_id": self.root, **args})
 
     def test_done_notifies_a_nightly_keeper_once_and_offers_only_for_thirty_minutes(self):
         self.mode("nightly")
@@ -126,15 +134,53 @@ class WikiDossiersCase(ReaderCase):
 
     def test_done_offer_counts_proposals_from_a_joined_dossier(self):
         self.mode("live")
-        self.propose(self.root)
+        fact = self.propose(self.root)
+        other = self.open_topic("unrelated", "w1")
+        self.committed(self.command("knowledge.propose", {
+            "subject": "Unrelated fact", "words": "Keep this independently.", "why": "Fits Keeps",
+            "source": {"kind": "message", "ref": other},
+        }, {"wiki_id": self.wiki, "topic_id": "unrelated"}, actor="agent-a"))
         new_root = self.committed(self.command("message.post", {"body": "Related dossier."},
                                                {"topic_id": "t1"}))["message_id"]
         self.committed(self.command("stack.join", {"into": new_root}, {"message_id": self.root},
                                     {"join_revision": 0}))
         self.root = new_root
-        self.committed(self.done())
+        done = self.committed(self.done())
         self.assertEqual(self.settle_notice(), "settled")
         self.assertEqual(self.offer()["proposal_count"], 1)
+        listed = self.filing_wikis(done_only=True)
+        self.assertEqual(listed["expires_ms"], done["wiki_offer"]["expires_ms"])
+        self.assertEqual(listed["proposal_count"], 1)
+        self.assertEqual([wiki["id"] for wiki in listed["items"]], [self.wiki])
+        queue = self.dossier_proposals()
+        self.assertEqual((queue["count"], queue["page_count"], queue["unplaced_count"]), (1, 0, 1))
+        self.assertEqual([entry["fact_id"] for group in queue["groups"] for entry in group["facts"]], [fact])
+        self.committed(self.command("knowledge.record_proposed", {"facts": [{"fact_id": fact, "fact_revision": 1}]},
+                                    {"wiki_id": self.wiki}, op="file-joined"))
+        self.assertEqual(self.dossier_proposals()["count"], 0)
+        self.assertEqual(self.filing_wikis(done_only=True)["proposal_count"], 0)
+        self.committed(self.command("knowledge.record_undo", target={"wiki_id": self.wiki, "operation_id": "file-joined"}))
+        self.assertEqual(self.dossier_proposals()["count"], 1)
+        self.mode("off")
+        self.assertEqual(self.filing_wikis(done_only=True)["items"], [])
+
+    def test_filing_picker_pages_same_outcome_wikis_and_refuses_whispers(self):
+        self.open_topic("more-wikis", "w1")
+        more = [self.committed(self.command("wiki.create", {
+            "name": name, "purpose": "keeps",
+        }, {"topic_id": "more-wikis"}))["wiki_id"] for name in ("Garden", "Kitchen")]
+        ids, args = [], {"limit": 1}
+        for _ in range(3):
+            page = self.filing_wikis(**args)
+            ids.extend(wiki["id"] for wiki in page["items"])
+            args["cursor"] = page["next_cursor"]
+        self.assertIsNone(args["cursor"])
+        self.assertCountEqual(ids, [self.wiki, *more])
+        whisper = self.committed(self.command("message.post", {
+            "body": "Private detail.", "addressees": ["agent-b"], "whisper": True,
+        }, {"topic_id": "t1"}))["message_id"]
+        self.rejected(self.store.view("owner", "wiki_dossier_wikis", {"message_id": whisper}), "FORBIDDEN")
+        self.rejected(self.dossier_proposals(dossier_id=whisper), "FORBIDDEN")
 
     def choice_ask(self, options, *, closes=None):
         question = {"actor_id": "owner", "text": "Review these facts?",

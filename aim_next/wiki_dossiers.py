@@ -12,7 +12,7 @@ from .knowledge import RECALL_SECONDS
 from .removal import VISIBLE as NOT_UNSENT
 from .stacks import MEMBERS, StackRoots, _LATEST_STACK_JOIN
 from .whispers import VISIBLE
-from .wiki_proposals import PROPOSAL_FROM
+from .wiki_proposals import DOSSIER_PROPOSALS, PROPOSAL_FROM, PROPOSAL_PAGE_ACCESS
 
 
 FILING_OFFER_MS = 30 * 60 * 1000
@@ -22,8 +22,17 @@ NEXT_DONE_NOTICE = (
 )
 DONE_NOTICE_RANGE = (DONE_NOTICES, "wiki_done_notice;")
 DONE_NOTICE_DUE = "wiki_done_notice_due_ms"
-OFFER_PROPOSALS = (MEMBERS + " SELECT count(*)" + PROPOSAL_FROM
-                   + " AND f.dossier_id IN (SELECT id FROM members)")
+OFFER_PROPOSALS = MEMBERS + " SELECT count(*)" + PROPOSAL_FROM + DOSSIER_PROPOSALS
+OFFER_COUNTS = MEMBERS + """
+    SELECT link.target_id,count(*)
+    FROM knowledge_facts f INDEXED BY knowledge_workspace_recent
+    CROSS JOIN knowledge_links link ON link.fact_id=f.id
+    CROSS JOIN knowledge_wikis w ON w.id=link.target_id
+    WHERE f.workspace_id=:workspace AND f.state='proposed'
+      AND link.rel='proposed_for' AND link.target_kind='wiki'
+      AND w.workspace_id=:workspace AND w.state='current'
+      AND w.keeper_id IN (SELECT value FROM json_each(:keepers))
+""" + PROPOSAL_PAGE_ACCESS + DOSSIER_PROPOSALS + " GROUP BY link.target_id"
 
 # Seek the page's facts, then each fact's sources. A cited message can be
 # in a different dossier from the recorded origin.
@@ -59,7 +68,7 @@ ORIGIN_DOSSIERS = """
 class WikiDossiers:
     def _public_wiki_dossier(self, db, actor, wiki, message_id):
         message, topic = self._acted_message(db, actor, {"message_id": message_id})
-        if (message["private_to"] is not None or topic["workspace_id"] != wiki["workspace_id"]
+        if (message["private_to"] is not None or (wiki is not None and topic["workspace_id"] != wiki["workspace_id"])
                 or StackRoots(db, actor).root(message["id"]) != message["id"]):
             raise Refusal("FORBIDDEN", "Choose a public dossier in this Wiki’s outcome")
         return message, topic
@@ -181,33 +190,9 @@ class WikiDossiers:
         dossier, topic = self._public_wiki_dossier(db, actor, wiki, args.get("message_id"))
         answer = {"instance_id": self.instance_id, "wiki_id": wiki["id"], "dossier_id": dossier["id"],
                   "proposal_count": 0, "expires_ms": None, "partial": False}
-        aside = self._act_value(db, dossier["id"], "aside", actor) or {}
-        done = aside.get("done") or {}
         keeper = wiki["keeper_id"]
-        if not done or keeper is None:
-            return answer
-        if done.get("manual"):
-            operation = storage_id(writer_for(actor), done["operation_id"])
-            kind = "stack.aside"
-        else:
-            reply = db.execute("SELECT operation_id FROM messages WHERE id=? AND author_id=?",
-                               (done.get("reply_id"), actor)).fetchone()
-            if reply is None:
-                return answer
-            operation, kind = reply["operation_id"], "message.choose"
-        row = db.execute(
-            "SELECT outcome FROM operations WHERE actor_id=? AND id=? AND kind=?",
-            (actor, operation, kind),
-        ).fetchone()
-        offer = (json.loads(row["outcome"]).get("result") or {}).get("wiki_offer") if row else None
-        if not offer or offer["expires_ms"] <= _now_ms() or keeper not in offer["keepers"]:
-            return answer
-        if not db.execute("SELECT 1 FROM message_addressees WHERE topic_id=? AND actor_id=? AND seq="
-                          "(SELECT seq FROM messages WHERE id=?)",
-                          (topic["id"], keeper, offer["notice_id"])).fetchone():
-            return answer
-        mode = self._view_knowledge_reading_mode(db, actor, {"topic_id": topic["id"], "keeper_id": keeper})
-        if mode["mode"] == "off":
+        offer = self._current_wiki_done_offer(db, actor, topic, dossier["id"])
+        if offer is None or keeper not in offer["keepers"]:
             return answer
         deadline = time.monotonic() + RECALL_SECONDS
         db.set_progress_handler(lambda: time.monotonic() >= deadline, 250)
@@ -223,6 +208,87 @@ class WikiDossiers:
         finally:
             db.set_progress_handler(None, 0)
         return dict(answer, proposal_count=count, expires_ms=offer["expires_ms"])
+
+    def _current_wiki_done_offer(self, db, actor, topic, root):
+        aside = self._act_value(db, root, "aside", actor) or {}
+        done = aside.get("done") or {}
+        if not done:
+            return None
+        if done.get("manual"):
+            operation = storage_id(writer_for(actor), done["operation_id"])
+            kind = "stack.aside"
+        else:
+            reply = db.execute("SELECT operation_id FROM messages WHERE id=? AND author_id=?",
+                               (done.get("reply_id"), actor)).fetchone()
+            if reply is None:
+                return None
+            operation, kind = reply["operation_id"], "message.choose"
+        row = db.execute(
+            "SELECT outcome FROM operations WHERE actor_id=? AND id=? AND kind=?",
+            (actor, operation, kind),
+        ).fetchone()
+        offer = (json.loads(row["outcome"]).get("result") or {}).get("wiki_offer") if row else None
+        if not offer or offer["expires_ms"] <= _now_ms():
+            return None
+        posted = db.execute("SELECT seq FROM messages WHERE id=? AND topic_id=?",
+                            (offer["notice_id"], topic["id"])).fetchone()
+        if posted is None:
+            return None
+        keepers = []
+        for keeper in offer["keepers"]:
+            if db.execute("SELECT 1 FROM message_addressees WHERE topic_id=? AND actor_id=? AND seq=?",
+                          (topic["id"], keeper, posted["seq"])).fetchone():
+                mode = self._view_knowledge_reading_mode(db, actor, {"topic_id": topic["id"], "keeper_id": keeper})
+                if mode["mode"] != "off":
+                    keepers.append(keeper)
+        return dict(offer, keepers=keepers) if keepers else None
+
+    def _view_wiki_dossier_wikis(self, db, actor, args):
+        dossier, topic = self._public_wiki_dossier(db, actor, None, args.get("message_id"))
+        workspace = topic["workspace_id"]
+        self._workspace(db, actor, workspace)
+        done_only = args.get("done_only", False)
+        if type(done_only) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Choose whether to show only current Mark done offers")
+        limit = _page_size({"limit": 25, **args})
+        answer = {"instance_id": self.instance_id, "dossier_id": dossier["id"], "partial": False, "expires_ms": None}
+        offer = self._current_wiki_done_offer(db, actor, topic, dossier["id"]) if done_only else None
+        if (done_only and offer is None) or self._closed(db, workspace) is not None:
+            return dict(answer, items=[], next_cursor=None)
+        after_topic, after_wiki = args.get("cursor", ("", ""))
+        params = {"workspace": workspace, "root": dossier["id"], "actor": actor, "limit": limit + 1,
+                  "after_topic": after_topic, "after_wiki": after_wiki}
+        keeper_filter = ""
+        if offer is not None:
+            answer["expires_ms"] = offer["expires_ms"]
+            params["keepers"] = _json(offer["keepers"])
+            keeper_filter = " AND w.keeper_id IN (SELECT value FROM json_each(:keepers))"
+        deadline = time.monotonic() + RECALL_SECONDS
+        db.set_progress_handler(lambda: time.monotonic() >= deadline, 250)
+        try:
+            rows = db.execute("""
+                SELECT w.id,w.name,t.id AS topic_id
+                FROM topics t INDEXED BY workspace_topics CROSS JOIN knowledge_wikis w INDEXED BY knowledge_wiki_topic
+                  ON w.topic_id=t.id
+                WHERE t.workspace_id=:workspace AND t.id>=:after_topic
+                  AND (t.id>:after_topic OR w.id>:after_wiki) AND w.state='current'
+            """ + keeper_filter + " ORDER BY t.id,w.id LIMIT :limit", params).fetchall()
+            counts = {}
+            if offer is not None and rows:
+                counts = dict(db.execute(OFFER_COUNTS, params).fetchall())
+                answer["proposal_count"] = sum(counts.values())
+        except sqlite3.OperationalError as error:
+            if str(error) != "interrupted":
+                raise
+            return dict(answer, partial=True, items=[], next_cursor=None)
+        finally:
+            db.set_progress_handler(None, 0)
+
+        def wiki_item(row):
+            item = dict(row)
+            return dict(item, proposal_count=counts.get(row["id"], 0)) if offer is not None else item
+
+        return _bounded_page(answer, rows, limit, wiki_item, lambda row: [row["topic_id"], row["id"]])
 
     def _view_knowledge_page_dossiers(self, db, actor, args):
         page = self._wiki_page(db, actor, args.get("page_id"))

@@ -10,7 +10,7 @@ from .invite import name_key
 from .knowledge import RECALL_SECONDS, _knowledge_text
 from .research_wikis import QUESTION_SECTION
 from .search_query import match_expression
-from .stacks import StackRoots
+from .stacks import MEMBERS, StackRoots
 
 
 RECORD_LIMIT = 25
@@ -27,6 +27,7 @@ PROPOSAL_FROM = (" FROM knowledge_facts f INDEXED BY knowledge_workspace_recent"
                  " WHERE f.workspace_id=:workspace AND f.state=:state AND " + PROPOSAL_LINK + PROPOSAL_PAGE_ACCESS)
 PROPOSAL_ORDER = " ORDER BY f.created_ms DESC,f.id LIMIT :limit"
 PROPOSAL_AFTER = " AND f.created_ms<=:created_ms AND (f.created_ms<:created_ms OR f.id>:fact_id)"
+DOSSIER_PROPOSALS = " AND f.dossier_id IN (SELECT id FROM members)"
 SET_ASIDE_FROM = """
     FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
     CROSS JOIN knowledge_facts f ON f.id=d.source_id AND f.topic_id=d.scope_id
@@ -323,32 +324,48 @@ class WikiProposals:
         if tonight and wiki["last_run_ms"] is not None:
             params["since"] = wiki["last_run_ms"]
             source += " AND f.created_ms>=:since"
+        dossier_scope = "dossier_id" in args
+        cte, fields = "", ""
+        answer = {"instance_id": self.instance_id, "wiki_id": wiki["id"], "partial": False}
+        if dossier_scope:
+            dossier, _ = self._public_wiki_dossier(db, actor, wiki, args["dossier_id"])
+            answer["dossier_id"] = params["root"] = dossier["id"]
+            cte = MEMBERS
+            source += DOSSIER_PROPOSALS
+            fields = ",(SELECT name FROM knowledge_pages WHERE id=f.about) AS page_title"
         page_filter = ""
         if "cursor" in args:
             params["created_ms"], params["fact_id"] = args["cursor"]
             page_filter = PROPOSAL_AFTER
-        deadline = time.monotonic() + RECALL_SECONDS
-        if "query" in args:
+        timed = dossier_scope or "query" in args
+        if timed:
+            deadline = time.monotonic() + RECALL_SECONDS
             db.set_progress_handler(lambda: time.monotonic() >= deadline, 250)
         try:
-            count = db.execute("SELECT count(*)" + source, params).fetchone()[0]
-            rows = db.execute("SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.dossier_id,f.subject,"
+            counts = "count(*),count(DISTINCT f.about),count(*)-count(f.about)" if dossier_scope else "count(*)"
+            totals = db.execute(cte + " SELECT " + counts
+                                + source, params).fetchone()
+            answer["count"] = totals[0]
+            if dossier_scope:
+                answer["page_count"] = totals[1]
+                answer["unplaced_count"] = totals[2]
+            rows = db.execute(cte +
+                              " SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.dossier_id,f.subject,"
                               "f.words,f.about AS page_id,f.section,f.field,f.value,f.why,f.aside_reason,f.created_ms,"
-                              "f.kind,f.date_ms" +
+                              "f.kind,f.date_ms" + fields +
                               source + page_filter + PROPOSAL_ORDER, params).fetchall()
         except sqlite3.OperationalError as error:
-            if "query" not in args or str(error) != "interrupted":
+            if not timed or str(error) != "interrupted":
                 raise
-            return {"instance_id": self.instance_id, "wiki_id": wiki["id"], "count": None, "groups": [],
-                    "next_cursor": None, "partial": True}
+            return dict(answer, count=None, groups=[], next_cursor=None, partial=True)
         finally:
-            if "query" in args:
+            if timed:
                 db.set_progress_handler(None, 0)
         actor_kind = self._actor(db, actor)["kind"]
         task_owners = self._visible_task_owners(db, wiki["workspace_id"],
                                                [row["fact_id"] for row in rows[:limit] if row["kind"] == "task"])
         return _bounded_page(
-            {"instance_id": self.instance_id, "wiki_id": wiki["id"], "count": count, "partial": False},
+            answer,
             rows, limit, lambda row: self._proposal_item(db, actor, actor_kind, row, task_owners),
             lambda fact: [fact["created_ms"], fact["fact_id"]],
             pack=self._group_proposals,

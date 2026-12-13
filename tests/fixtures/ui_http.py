@@ -1086,6 +1086,32 @@ def main():
                                 {"topic_id": topic_id}, {"draft_revision": 1}, sender=sender)
                             created.append(command("topic.create_and_send", prefix + "-send", {"submission_id": prefix + "-submission"}, {"topic_id": topic_id}, sender=sender))
                         answer = created
+                    elif freshness and request["method"] == "wiki_filing_1024":
+                        topics = request["topics"]
+                        agent = on_team("wiki-filing")
+                        home = {"topic_id": request["home"]}
+                        wiki = command("wiki.create", "wiki-filing-wiki", {
+                            "name": "Field wiki", "purpose": "keeps", "keeper_id": agent,
+                        }, home)["result"]["wiki_id"]
+                        page = command("knowledge.page_create", "wiki-filing-page", {
+                            "name": "Field guide", "kind": "Guide",
+                        }, home)["result"]["page_id"]
+                        with sqlite3.connect(path) as db:
+                            db.execute("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,0)",
+                                       (wiki, page))
+                        for item in topics:
+                            topic = {"topic_id": item["id"]}
+                            revision = store().view(actor, "topic", topic)["topic"]["version"]
+                            command("wiki.reading_mode_set", item["id"] + "-mode",
+                                    {"keeper_id": agent, "mode": item["mode"]}, topic, {"topic_revision": revision})
+                            for index, (words, placed) in enumerate(item["facts"]):
+                                args = {"subject": "Field notes", "words": words, "why": "Fits Keeps",
+                                        "source": {"kind": "message", "ref": item["root"]}}
+                                if placed:
+                                    args["placement"] = {"page_id": page, "field": "Detail", "section": "Observations"}
+                                command("knowledge.propose", item["id"] + "-proposal-" + str(index), args,
+                                        dict(topic, wiki_id=wiki), sender=agent)
+                        answer = {"wiki_id": wiki}
                     elif freshness and request["method"] == "dossier_deep":
                         # Item 613: a topic of the shape a person met (invented words): a dossier whose first message
                         # is far up the topic, the one message waiting for the person 19 replies down it, by name,

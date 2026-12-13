@@ -41,7 +41,7 @@ export function dossierUndoNotice(doc, words, undo, label = 'Undo ⌘Z', dossier
   return notice;
 }
 
-export function showDossierUndo(doc, words, undo, title, label = 'Undo ⌘Z', { duration = DOSSIER_UNDO_MS, expired = () => {}, stack, preserveFocus = false } = {}) {
+export function showDossierUndo(doc, words, undo, title, label = 'Undo ⌘Z', { duration = DOSSIER_UNDO_MS, expired = () => {}, stack, preserveFocus = false, onNotice } = {}) {
   if (!doc?.body) return;
   const modal = doc.querySelector('dialog:modal');
   const host = modal ?? doc.body;
@@ -65,6 +65,7 @@ export function showDossierUndo(doc, words, undo, title, label = 'Undo ⌘Z', { 
   const timer = setTimeout(() => { dismiss(); expired(); }, duration);
   const container = containerIn(host);
   container.append(notice);
+  onNotice?.(notice);
   modal?.addEventListener('close', () => {
     if (notice.parentElement !== container) return;
     containerIn(doc.body).append(notice);

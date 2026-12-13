@@ -59,12 +59,13 @@ export class ArchiveShelf {
   // restore brings a dossier back; undo is the feed's one-key undo; changed says the shelf began or stopped being
   // drawn (the rail moved beside the page or away), outside any redraw of the feed.
   constructor({ doc, restore, undo = () => {}, changed = () => {}, unread = () => false, read = null, readTrash = null, readTrashCounts = null,
-    readTags = null, tagArchived = null, tagSwitches = null, tagFailed = () => {}, nameOf = id => id,
+    readTags = null, tagArchived = null, tagSwitches = null, tagFailed = () => {}, nameOf = id => id, filingItem = null,
     allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null, markDone = null, replyItem = null }) {
     this.moveToTrash = moveToTrash;
     this.markDone = markDone;
     this.replyItem = replyItem;
     this.tagArchived = tagArchived;
+    this.filingItem = filingItem;
     this.nameOf = nameOf;
     this.pickedTag = tagSwitches?.picked() ?? null;
     this.learnTagCount = tagSwitches?.learnCount;
@@ -513,6 +514,8 @@ export class ArchiveShelf {
     }
     const tags = this.tagArchived?.(id, replica);
     if (tags) items.push(tags);
+    const filing = this.filingItem?.(stack.head, anchor, title);
+    if (filing) items.push(filing);
     if (this.moveToTrash) items.push({ label: 'Move to trash', glyph: 'trash', act: () => this.moveToTrash(stack, title) });
     const menu = openMessageMenu({ anchor, at, items, label: 'Archived dossier', sheet: true, doc: this.doc, win });
     if (!menu?.root) return;
