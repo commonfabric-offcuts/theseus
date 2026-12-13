@@ -142,23 +142,29 @@ def audit_intervals(db, scope, ships_in_releases):
     times = [ms for ms, _ in shipping]
     # A first recorded transfer away also proves this pipeline shipped before it.
     initially_shipping = not shipping[0][1] if shipping else ships_in_releases
-    intervals = {}
+    intervals = []
+    opened = None
     for row in db.execute(AUDIT_TRANSITIONS, scope):
         state = json.loads(row["state"])
-        index = bisect_right(times, state["at_ms"]) - 1
-        active = shipping[index][1] if index >= 0 else initially_shipping
-        opened = state["opened_ms"]
+        source_workspace = state.get("workspace_id")
+        if source_workspace is not None and source_workspace != scope["workspace"]:
+            continue
         closed = state["closed_ms"]
-        if active and opened is not None and (closed is None or closed >= opened):
-            intervals[opened] = min(intervals.get(opened, scope["end"]),
-                                    scope["end"] if closed is None else closed)
-    merged = []
-    for opened, closed in sorted(intervals.items()):
-        if merged and opened <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], closed))
-        else:
-            merged.append((opened, closed))
-    return merged
+        # Match the close to the open already attributed to this outcome.
+        # Its timestamp can coincide with a later transfer of release shipping.
+        if closed is not None:
+            if opened is not None and state["opened_ms"] == opened:
+                if opened < closed:
+                    intervals.append((opened, closed))
+                opened = None
+            continue
+        index = bisect_right(times, state["at_ms"]) - 1
+        shipping_at_open = shipping[index][1] if index >= 0 else initially_shipping
+        if opened is None and (source_workspace is not None or shipping_at_open):
+            opened = state["opened_ms"]
+    if opened is not None:
+        intervals.append((opened, scope["end"]))
+    return intervals
 
 
 def build_to_live(store, db, scope, shipping):

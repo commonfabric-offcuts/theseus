@@ -57,6 +57,13 @@ class PipelineReportCase(PipelineCase):
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "wait", "left_outcome": "passed"},
                                     {"piece_id": piece}))
 
+    def audit_window(self, minute, opened):
+        self.at(minute)
+        target = {"workspace_id": "w1"}
+        current = self.store.view("owner", "pipeline_audit_window", target)
+        return self.committed(self.command("pipeline.audit_window_set", {"open": opened}, target,
+                                           {"audit_window_revision": current["revision"]}))
+
     def report(self, day=DAY, actor="agent-b", workspace="w1", **fields):
         return self.store.view(actor, "pipeline_report", {"day": day, "workspace_id": workspace, **fields})
 
@@ -147,14 +154,6 @@ class PipelineReportCase(PipelineCase):
         self.rejected(self.report(day="2026-3-8"), "INVALID_ARGUMENT")
 
     def test_window_keeps_lifetime_wait_and_cycle_history_and_splits_stage_time(self):
-        target = {"workspace_id": "w1"}
-
-        def audit_window(minute, opened):
-            self.at(minute)
-            current = self.store.view("owner", "pipeline_audit_window", target)
-            self.committed(self.command("pipeline.audit_window_set", {"open": opened}, target,
-                                        {"audit_window_revision": current["revision"]}))
-
         self.at(-35)
         old, old_piece = self.start("Started before the window")
         self.at(-20)
@@ -162,17 +161,19 @@ class PipelineReportCase(PipelineCase):
         self.at(5)
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"},
                                     {"piece_id": old_piece}))
-        audit_window(5, True)
+        self.audit_window(5, True)
         self.at(10)
         fresh, fresh_piece = self.start("Started at the inclusive lower bound")
-        audit_window(15, False)
+        self.audit_window(15, False)
         self.at(16)
         self.wait(old_piece)
         self.at(20)
         self.wait(fresh_piece)
-        audit_window(20, True)
-        audit_window(25, False)
-        audit_window(29, True)
+        self.audit_window(20, True)
+        self.audit_window(20, False)
+        self.audit_window(20, True)
+        self.audit_window(25, False)
+        self.audit_window(29, True)
         self.at(30)
         self.live(numbers=(fresh,), number=1)
         self.at(35)
@@ -197,6 +198,32 @@ class PipelineReportCase(PipelineCase):
         plain = self.invoke(window="00:10-00:40")
         self.assertIn("First Wait arrivals 1", plain)
         self.assertIn("Build to Live · 1 item · median 20.00 min", plain)
+
+    def assert_audit_close_survives_release_setting(self, workspace_id):
+        self.at(0)
+        _, piece = self.start("Build crossing the selected Audit slot")
+        self.audit_window(10, True)
+        close = self.audit_window(20, False)
+        self.assertEqual(close.get("workspace_id"), workspace_id)
+        self.committed(self.on(ships_in_releases=False))
+        self.at(30)
+        self.wait(piece)
+        stage = next(row for row in self.report()["stages"] if row["stage_id"] == "build")
+        self.assertEqual((stage["inside_audit_ms"], stage["outside_audit_ms"]), (10 * MINUTE, 20 * MINUTE))
+
+    def test_audit_close_and_release_setting_at_the_same_time_keep_the_closed_interval(self):
+        self.assert_audit_close_survives_release_setting("w1")
+
+    def test_legacy_audit_close_at_the_release_setting_time_keeps_the_closed_interval(self):
+        original = type(self.store)._command_pipeline_audit_window_set
+
+        def legacy(store, db, actor, envelope):
+            result, affected = original(store, db, actor, envelope)
+            result.pop("workspace_id")
+            return result, affected
+
+        with patch.object(type(self.store), "_command_pipeline_audit_window_set", legacy):
+            self.assert_audit_close_survives_release_setting(None)
 
     def test_window_is_local_and_accepts_the_next_midnight_only_as_the_end(self):
         self.assertEqual(self.report(window="00:00-24:00")["end_ms"], MIDNIGHT + 23 * 60 * MINUTE)
