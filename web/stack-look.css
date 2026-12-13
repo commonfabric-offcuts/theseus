@@ -1689,10 +1689,10 @@ a.cover-wait-source:hover{text-decoration:underline}
 }
 .cover-reader-wait button.ask-choice-chip:not([data-marks-done]) .ask-choice-suffix{color:var(--cover-wait-tag-note)}
 :root[data-look=black] .cover-wait-tagged button.ask-choice-chip[data-marks-done]{
-  --cover-wait-tag-ink:var(--ink)
+  --cover-wait-tag-ink:var(--ink);--cover-wait-tag-hover-mix:black
 }
 .cover-reader-wait :is(button.ask-choice-chip:has(.ask-choice-suffix:not(:empty)),.cover-accept,[data-answer=yes]):not(:disabled):hover{
-  background:color-mix(in srgb,var(--cover-wait-tag) 89%,var(--cover-wait-tag-ink))
+  background:color-mix(in srgb,var(--cover-wait-tag) 89%,var(--cover-wait-tag-hover-mix,var(--cover-wait-tag-ink)))
 }
 .cover-reader-waits .cover-wait-receipt{
   border-inline-start-color:var(--accent);background:color-mix(in srgb,var(--accent) 4%,transparent);

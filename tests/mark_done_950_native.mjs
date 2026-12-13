@@ -70,7 +70,11 @@ try {
     const otherBefore = await snapshot();
     const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 930 },
       deviceScaleFactor: 1, hasTouch: phone, isMobile: phone });
-    await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+    const vivid = look === 'black' && !phone;
+    await context.addInitScript(({ look, vivid }) => {
+      localStorage.setItem('theseus-look', look);
+      localStorage.setItem('theseus-agent-colors', vivid ? 'vivid' : 'quiet');
+    }, { look, vivid });
     const page = await context.newPage();
     page.setDefaultTimeout(9000);
     page.on('pageerror', error => done.errors.push(error.stack));
@@ -98,6 +102,7 @@ try {
       await page.goto(facts.origin + '/?topic=' + destination);
       await page.locator('body[data-ready=true]').waitFor();
       assert.equal(await page.locator('html').getAttribute('data-look'), look);
+      assert.equal(await page.locator('html').getAttribute('data-agent-colors'), vivid ? 'vivid' : 'quiet');
     };
     const notice = page.locator('.kept-dossier-toast').filter({ hasText: 'Marked done' });
     const undo = notice.getByRole('button', { name: /Undo/ });
@@ -134,17 +139,27 @@ try {
       ]);
       assert.equal(new Set(inks).size, 1, inks.join(' / '));
       if (isDefault) {
-        const contrast = await mark.evaluate(button => {
+        const contrastOf = () => mark.evaluate(button => {
+          const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
           const luminance = value => {
-            const [r, g, b] = value.match(/[\d.]+/g).map(channel => Number(channel) / 255)
+            pixel.clearRect(0, 0, 1, 1);
+            pixel.fillStyle = value;
+            pixel.fillRect(0, 0, 1, 1);
+            const [r, g, b, alpha] = Array.from(pixel.getImageData(0, 0, 1, 1).data, channel => channel / 255)
               .map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
-            return r * 0.2126 + g * 0.7152 + b * 0.0722;
+            return alpha === 1 ? r * 0.2126 + g * 0.7152 + b * 0.0722 : NaN;
           };
           const { color, backgroundColor } = getComputedStyle(button);
           const values = [luminance(color), luminance(backgroundColor)];
           return (Math.max(...values) + 0.05) / (Math.min(...values) + 0.05);
         });
         assert.ok(contrast >= 4.5, `Filled Mark done option has contrast ${contrast.toFixed(2)} in ${look}`);
+        if (vivid) {
+          await mark.hover();
+          const hovered = await contrastOf();
+          assert.ok(hovered >= 4.5, `Hovered Mark done option has contrast ${hovered.toFixed(2)} in Black Vivid`);
+          await page.mouse.move(0, 0);
+        }
       }
       const group = mark.locator('xpath=..');
       await group.getByRole('button', { name: /^Something's off/ }).waitFor();
