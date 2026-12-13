@@ -55,6 +55,7 @@ def register(verb):
     report = verb("pipeline-report")
     report.add_argument("report_outcome", metavar="OUTCOME")
     report.add_argument("--day", required=True)
+    report.add_argument("--window", metavar="HH:MM-HH:MM")
     item = verb("item")
     item.add_argument("outcome")
     item.add_argument("number", type=int)
@@ -200,7 +201,10 @@ class PipelineVerbs:
             self.out.plain("     %s asked you %s in %s: %s" % (ask["by"], _at(ask["since_ms"]), ask["topic_title"], _words(ask, "excerpt")[:120]))
 
     def do_pipeline_report(self):
-        answer = self.view("pipeline_report", {"workspace_id": self.options.report_outcome, "day": self.options.day})
+        args = {"workspace_id": self.options.report_outcome, "day": self.options.day}
+        if self.options.window is not None:
+            args["window"] = self.options.window
+        answer = self.view("pipeline_report", args)
         counts = answer["counts"]
 
         def stamp(ms, *, show_date=False):
@@ -213,7 +217,8 @@ class PipelineVerbs:
         def minutes(ms):
             return f"{ms / 60000:.2f} min"
 
-        self.out.plain(f"{answer['workspace_id']} · {answer['day']} ({answer['time_zone']})")
+        window = f" · {answer['window']}" if answer["window"] is not None else ""
+        self.out.plain(f"{answer['workspace_id']} · {answer['day']}{window} ({answer['time_zone']})")
         self.out.plain(f"Shipped {counts['shipped_items']} items")
         for release in answer["shipments"]:
             if release["items"]:
@@ -221,6 +226,9 @@ class PipelineVerbs:
         self.out.plain(f"Wait arrivals {counts['wait_arrivals']}")
         for wait in answer["wait_arrivals"]:
             self.out.plain(f"  {stamp(wait['entered_ms'])} · round {wait['round']} · {_and(wait['items'])}")
+        self.out.plain(f"First Wait arrivals {len(answer['first_wait_arrivals'])}")
+        for first in answer["first_wait_arrivals"]:
+            self.out.plain(f"  {stamp(first['entered_ms'])} · {first['number']}")
         self.out.plain(f"Build starts {counts['build_starts']}")
         for start in answer["build_starts"]:
             live = start["live_release"]
@@ -241,7 +249,19 @@ class PipelineVerbs:
         self.out.plain("Stage times")
         for stage in answer["stages"]:
             self.out.plain(f"  {stage['name']} · {stage['count']} closed · "
-                           f"median {minutes(stage['median_ms'])} · worst {minutes(stage['worst_ms'])}")
+                           f"median {minutes(stage['median_ms'])} · worst {minutes(stage['worst_ms'])} · "
+                           f"{minutes(stage['inside_audit_ms'])} inside Audit · "
+                           f"{minutes(stage['outside_audit_ms'])} outside Audit")
+        cycle = answer["build_to_live"]
+        unit = "item" if cycle["count"] == 1 else "items"
+        self.out.plain(f"Build to Live · {cycle['count']} {unit} · median {minutes(cycle['median_ms'])}")
+        stage_names = {row["stage_id"]: row["name"] for row in answer["stages"]}
+        for stage in cycle["stages"]:
+            name = stage_names.get(stage["stage_id"], stage["stage_id"])
+            self.out.plain(f"  {name} · {stage['share']:.1%} · {minutes(stage['duration_ms'])}")
+        if cycle["unrecorded_ms"]:
+            share = cycle["unrecorded_ms"] / cycle["total_ms"]
+            self.out.plain(f"  Unrecorded stage time · {share:.1%} · {minutes(cycle['unrecorded_ms'])}")
         self.out.plain(f"Forecasts {counts['forecasts_scored']} scored · {counts['original_forecast_misses']} "
                        f"original misses · {counts['latest_forecast_misses']} latest misses")
         for forecast in answer["forecasts"]:
