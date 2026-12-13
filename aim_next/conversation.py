@@ -590,7 +590,7 @@ class Conversation:
         parent = None
         if snapshot.get("reply_to"):
             # A message the writer cannot see is refused as one that does not exist.
-            parent = db.execute("SELECT id,seq,topic_id,author_id,private_to,intent,addressees,go_ahead FROM messages WHERE id=?",
+            parent = db.execute("SELECT id,seq,topic_id,author_id,private_to,intent,addressees,go_ahead,reply_to FROM messages WHERE id=?",
                                 (snapshot["reply_to"],)).fetchone()
             from .removal import unsent
             if not parent or parent["topic_id"] != topic_id or not whispers.visible(parent, actor) or unsent(db, snapshot['reply_to']):
@@ -695,6 +695,8 @@ class Conversation:
             counts = False
         else:
             counts = private is None or self._actor(db, actor)["kind"] == "human"
+        done_aside = (self._done_aside_for_acknowledgement(db, actor, parent, topic)
+                      if intent == "tell" and private is None and parent is not None and not record_only else None)
         message_id, sent_ms = "m-" + uuid.uuid4().hex, _now_ms()
         advisory = {}
         if (actor != HEALTH_ACTOR and (len(authored) > agent_tldr.BODY_LIMIT or "no_tldr" in snapshot)
@@ -734,7 +736,15 @@ class Conversation:
         answers = parent["author_id"] if parent else None
         positioned = {"id": message_id, "topic_id": topic_id, "seq": sequence, "author_id": actor, "private_to": private,
                       "addressees": snapshot["addressees"], "answers": answers}
-        published(db, set(self._message_readers(db, positioned, actor)) | set(audience), positioned)
+        readers = set(self._message_readers(db, positioned, actor)) | set(audience)
+        if done_aside is not None:
+            root, aside = done_aside
+            revision = self._act_revision(db, root["id"], "aside", answers) + 1
+            version = self._record_act(db, "aside", root, answers, answers, dict(aside, through=sequence), revision)
+            cover_affected.append({"kind": "acts", "id": topic_id, "version": version})
+            readers.discard(answers)
+            settled_for = (*settled_for, answers)
+        published(db, readers, positioned)
         db.executemany("INSERT INTO message_addressees VALUES (?,?,?)", [(topic_id, recipient, sequence) for recipient in snapshot["addressees"]])
         # The first post of a release that holds item 475 says where its waiting dots begin (stacks.py).
         record_wait_start(db, sequence)

@@ -197,7 +197,7 @@ export class TeamAgentDay {
     this.setupPanel.hidden = false;
     const host = element(this.doc, 'section', 'team-inline-setup');
     this.setupPanel.replaceChildren(host);
-    this.inlineSetup = this.side.setup(this.row, host, () => {
+    const opened = this.inlineSetup = this.side.setup(this.row, host, () => {
       this.setupOpen = false;
       this.inlineSetup = null;
       this.retirementPending = false;
@@ -207,6 +207,13 @@ export class TeamAgentDay {
       this.setupPanel.hidden = true;
       host.remove();
       this.gear.focus({ preventScroll: true });
+    });
+    void opened.loading.then(() => {
+      if (this.inlineSetup !== opened || !this.current() || !host.contains(this.doc.activeElement)) return;
+      const { top, bottom } = opened.done.getBoundingClientRect();
+      if (top < 0 || bottom > this.doc.defaultView.innerHeight - 48) {
+        this.setupPanel.scrollIntoView({ block: 'start', behavior: 'instant' });
+      }
     });
   }
 

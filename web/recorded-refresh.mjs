@@ -28,10 +28,11 @@ export function recordedInvalidation(windows) {
     } else {
       if (kind === 'workspace') return all();
       if (kind === 'topic') add('pipeline', 'topics', 'conversation', 'unread', 'read', 'participants', 'wakes');
+      else if (kind === 'folder') add('topics');
       else if (kind === 'memory') add('read', 'shown');
       else if (kind === 'pipeline' || kind === 'checks') add('pipeline', 'topics');
       else if (kind === 'hosted_seat') add('participants', 'seatPeople', 'wakes', 'topics');
-      else if (kind === 'folder' || kind === 'workspace_link' || kind.startsWith('tool_')) continue;
+      else if (kind === 'workspace_link' || kind.startsWith('tool_')) continue;
       else return all();
     }
   }

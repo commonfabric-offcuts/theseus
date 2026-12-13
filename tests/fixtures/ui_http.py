@@ -183,7 +183,8 @@ class FreshnessControls:
         with self.lock:
             for rule in self.faults:
                 if self.matches(rule, name) and ("source_ref" not in rule or
-                        rule["source_ref"] == (args or {}).get("source_ref")):
+                        rule["source_ref"] == (args or {}).get("source_ref")) and all(
+                            (args or {}).get(key) == value for key, value in rule.get("args_match", {}).items()):
                     rule["count"] -= 1
                     return dict(rule)
         return None
@@ -1002,6 +1003,11 @@ def main():
                         answer = {"origin": server.origin, "token": server.session_token}
                     elif freshness and request["method"] in ("read_hold", "read_release", "read_cancel", "read_delay", "read_fault", "read_fault_clear", "admission_events"):
                         answer = controls.control(request, server)
+                    elif freshness and request["method"] == "folder":
+                        kind = request["kind"]
+                        assert kind in ("folder.create", "folder.rename", "folder.place", "folder.delete"), kind
+                        answer = command(kind, request["operation_id"], request["args"],
+                                         request["target"], request.get("expected", {}))
                     elif freshness and request["method"] == "navigation_topics":
                         # Isolated fixture setup through real creation commands; each topic
                         # in w1, or in the outcome its "workspace_id" names.

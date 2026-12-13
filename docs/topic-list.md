@@ -28,6 +28,11 @@ Placement batches emit one such change for the outcome's `placements` record.
 Current topic, sidebar, and outcome projections skip that change until they
 display folders.
 
+Agents can use the [folder CLI verbs](agent-cli.md#everyday-verbs) for outcomes
+they belong to. The verbs take outcome, folder and topic IDs, and support
+`--operation ID` and `--json` for the regular outbox and Core receipt. Rename
+and delete take the last known folder revision with `--expected`.
+
 | Command | Target | Arguments | Expected |
 | --- | --- | --- | --- |
 | `folder.create` | `{workspace_id}` | `{name, parent_id?, topic_ids?}` | No folder revision |
@@ -79,6 +84,13 @@ folder creation with topics and folder deletion. Editing a folder name or
 filing a different topic leaves this reversal available. Retrying either
 command with its original request ID replays its existing receipt.
 
+### Start a topic from a message
+
+When an agent publishes an opening from a message in the same outcome, the
+new topic takes the source topic's home at publish time. Only the home is
+copied. If the source has no home in that outcome, the new topic opens at
+the outermost level. The topic, home and placement change commit together.
+
 ## Activity
 
 A topic's activity time, `activity_ms`, is the later of two facts the server
@@ -128,6 +140,11 @@ said, and for a reader outside a person's whisper that reopened the topic
   archived. With `done: true`, the done ones that are not archived. With
   `archived: true`, every archived topic, done or not: the ones not done
   first, then the done ones.
+- Topic list titles take at most 1,000 Unicode characters, including the
+  ellipsis that ends a clipped title. A clipped row carries
+  `title_truncated: true`. The same rule applies to the standing
+  Conversation row and the Build rail's `building` rows. Topic opens
+  use the stored title, and search indexes its full text.
 - An outcome's Build topics (items 297, 837) are the agent-created topics a
   piece of its pipeline is built in, a release's among them, while its pipeline
   is on; while it is off, or there is none, it has none. `build`, an optional boolean, splits the

@@ -36,6 +36,12 @@ current marked choice in the original linked dossier and outside the chooser’s
 Trash. A choice on a moved Ask still records its answer. Mark done sends
 starred dossiers to the Archived shelf and retains their stars.
 
+A public Tell by the original asker in direct reply to the Mark done
+choice leaves that person's dossier closed while the same Done archive
+still applies. Its delivery is settled for that person and the archive
+boundary advances in the same transaction. A later Ask, a different
+author, or a reply to other writing follows the ordinary return rules.
+
 The choice receipt includes `archived: {root_id, through, aside_revision}`
 when it archives the dossier. Done is recorded on the chooser’s archive
 entry. The shelf shows ✓ Done. Undo uses `stack.aside` with

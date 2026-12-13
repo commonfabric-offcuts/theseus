@@ -105,8 +105,8 @@ from .message_links import MESSAGE_LINK_SCHEMA
 from .emoji_reactions import EMOJI_UP
 from .message_design import DESIGN_UP
 from .topic_folders import FOLDER_SCHEMA, TopicFolders
-from .knowledge import KNOWLEDGE_UP
-SCHEMA_VERSION = "101"
+from .knowledge import KNOWLEDGE_HISTORY_UP, KNOWLEDGE_UP
+SCHEMA_VERSION = "102"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -206,7 +206,7 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
                               PROMPT_SCHEMA + RETIREMENT_UP + ROLE_SCHEMA + DELEGATION_UP + PASSKEY_RECORDS_UP +
                               DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP + OPERATE_UP +
                               WATCHER_UP + list(POST_ANSWER_UP) + IMAGE_EDIT_UP + MESSAGE_LINK_SCHEMA + list(EMOJI_UP) + list(DESIGN_UP) +
-                              DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA + KNOWLEDGE_UP):
+                              DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA + KNOWLEDGE_UP + KNOWLEDGE_HISTORY_UP):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))
@@ -1086,17 +1086,32 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         workspace = self._workspace(db, actor, args.get("workspace_id"))
         limit = _page_size(args)
         rows = db.execute("SELECT m.actor_id,a.kind,a.enabled,substr(CAST(a.name AS BLOB),1,1025) AS name_prefix, "
-                          + ACTOR_SEAT_ENDED + " AS seat_ended FROM workspace_members AS m JOIN actors AS a ON a.id=m.actor_id "
+                          "s.state AS seat_state,s.end_state FROM workspace_members AS m JOIN actors AS a ON a.id=m.actor_id "
+                          "LEFT JOIN hosted_seats AS s ON s.agent_id=a.id "
                           "WHERE m.workspace_id=? AND m.actor_id>? ORDER BY m.actor_id LIMIT ?",
                           (workspace["id"], args.get("cursor", ""), limit + 1)).fetchall()
+
+        owner = workspace["owner_id"]
+        if (organises(workspace, actor) and not self._closed(db, workspace["id"])
+                and not any(row["actor_id"] == owner and row["kind"] == "agent" for row in rows)):
+            outcome_owners = (owner,)
+        else:
+            outcome_owners = self._setup_outcome_owners(db, actor)
 
         def item(row):
             name, truncated = _prefix(row["name_prefix"])
             result = {"actor_id": row["actor_id"], "kind": row["kind"], "name": name, "name_truncated": truncated,
                       "enabled": bool(row["enabled"])}
             if row["kind"] == "agent":
-                result.update(self._team_roles(db, actor, row["actor_id"]))
-            if row["seat_ended"]:
+                agent = row["actor_id"]
+                result.update(self._team_roles(db, actor, agent))
+                active = result["enabled"] and row["end_state"] is None
+                can_edit_setup = active and (result["can_edit_roles"] or any(owner != agent for owner in outcome_owners))
+                if active and not can_edit_setup and row["seat_state"] == "ready":
+                    runtime = self._team_agent_setup_runtime(db, actor, agent, True)
+                    can_edit_setup = bool(runtime and runtime["may_edit"])
+                result["can_edit_setup"] = can_edit_setup
+            if row["end_state"] == "ended":
                 result["seat_ended"] = True
             return result
         return _bounded_page({"instance_id": self.instance_id, "relevant_versions": {"workspace": workspace["version"]}},
@@ -1320,7 +1335,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 "SELECT t.*,s.message_count,m.seq AS latest_seq FROM topics t " + _TOPIC_SUMMARY +
                 "WHERE t.id IN (SELECT value FROM json_each(?)) ORDER BY t.list_position DESC,t.id DESC",
                 (json.dumps(building),)).fetchall(), builds) if building else []
-        self._add_topic_placements(db, workspace_id, items + answer.get("building", []))
+        placed_items = items + answer.get("building", [])
+        self._add_topic_placements(db, workspace_id, placed_items)
+        listed_items = placed_items + ([conversation_item] if conversation_item is not None else [])
+        maximum = LIMITS["topic_list_title_chars"]
+        for item in listed_items:
+            if len(item["title"]) > maximum:
+                item["title"] = item["title"][:maximum - 1] + "…"
+                item["title_truncated"] = True
         if move_context is not None:
             answer.update(move_context)
         first_root = root and after is None

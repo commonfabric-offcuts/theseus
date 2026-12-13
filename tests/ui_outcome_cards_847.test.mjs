@@ -82,7 +82,7 @@ test('847 paging, group folds, failures and Retry belong to the same rail', asyn
 
 test('847 outline publishes the current outcome through fold and filter, and clears it on denial', t => {
   const f=railFixture(t), seen=[], outcome={rail:f.rail,li:{hidden:false},topics:{hidden:false}};
-  const outline=Object.assign(Object.create(OutlineRail.prototype),{outcomes:new Map([['w',outcome]]),handles:{route:{kind:'workspace'},workspaceId:'w',readable:()=>true,outcomeTopics:rail=>seen.push(rail)}});
+  const outline=Object.assign(Object.create(OutlineRail.prototype),{cardRail:f.rail,outcomes:new Map([['w',outcome]]),handles:{route:{kind:'workspace'},workspaceId:'w',readable:()=>true,outcomeTopics:rail=>seen.push(rail)}});
   const values=f.rail.presentation();f.rail.presentation=()=>values;
   outline.publishTopics();assert.equal(seen.at(-1),values);
   for(const part of [outcome.li,outcome.topics]) {part.hidden=true;outline.publishTopics();assert.equal(seen.at(-1),values);part.hidden=false;}
@@ -90,27 +90,77 @@ test('847 outline publishes the current outcome through fold and filter, and cle
   outline.handles.route={kind:'topic'};const n=seen.length;outline.publishTopics();assert.equal(seen.length,n);
 });
 
-test('945 outcome home keeps the one retained topic owner and never shows empty beside its count', async t => {
-  const f=railFixture(t),a=f.item('a',3,{unread:2}),b=f.item('b',2);
-  f.queue.push(f.page([a]));await f.rail.load();
-  const row=f.rail.links.get('a'),outcome={id:'w',rail:f.rail,li:{hidden:false},topics:{hidden:false},item:{id:'w',unread:2,addressed:0}};
-  const bootstrap={instance_id:'847-test',actor:'reader'};
-  const outline=Object.assign(Object.create(OutlineRail.prototype),{sessionFenced:()=>false,sessionMarker:()=>undefined,newOutcomeLine(){},
-    outcomes:new Map(),handles:{route:{kind:'topic',id:'a'},workspaceId:'w',topic:a}});
-  outline.initialize(bootstrap,20);
-  outline.outcomes.set('w',outcome);
-  assert.equal(outline.topicsFor(bootstrap,a,20),f.rail,'topic page consumes the already retained owner');
-  outline.handles={route:{kind:'workspace',id:'w'},workspaceId:'w',readable:()=>true,outcomeTopics:values=>f.cards.paint(values)};
-  f.rail.updateCurrent(null);f.rail.painted=()=>outline.publishTopics();outline.publishTopics();
-  outline.outcome({id:'w',title:'This outcome',unread:2,addressed:0});
-  const count=f.node();paintUnread(count,rowCount(outcome.item));
-  const visible=()=>{assert.equal(count.querySelector('.unread-count').textContent,'2');assert.deepEqual(f.ids(),['a']);assert.equal(f.cards.empty.hidden,true,'known topics cannot become No topics while the count remains');};
-  visible();let release;f.queue.push(new Promise(done=>release=done));const before=f.calls.length;
-  const pending=outline.loadTopics(outcome);outline.publishTopics();visible();
-  assert.equal(outcome.rail,f.rail);assert.equal(f.rail.links.get('a'),row);assert.equal(f.calls.length,before+1,'home refreshes this same topic owner');
-  release(f.page([a,b]));assert.equal(await pending,true);
-  assert.deepEqual(f.ids(),['a','b']);assert.equal(f.cards.empty.hidden,true);assert.equal(f.rail.links.get('a'),row);
-  assert.equal(count.querySelector('.unread-count').textContent,'2');assert.equal(outcome.rail,f.rail);
+test('918 outcome cards stay flat while the retained rail reads folder placement', async t => {
+  const f = railFixture(t), reads = [], queued = [];
+  const root = f.item('root', 3, { home: null, aliases: [] });
+  const filed = f.item('filed', 2, { home: 'f-home', aliases: ['f-alias'] });
+  const bootstrap = { instance_id: '847-test', actor: 'reader' };
+  const outline = Object.assign(Object.create(OutlineRail.prototype), {
+    doc: f.doc, run: 1, outcomes: new Map(), bootstrap, pageMax: 20,
+    handles: { route: { kind: 'workspace', id: 'w' }, workspaceId: 'w',
+      readable: () => true, outcomeTopics: values => f.cards.paint(values) },
+    read: async (name, args) => { reads.push({ name, args }); return queued.shift(); },
+  });
+  const outcome = { id: 'w', item: { id: 'w', title: 'Outcome' }, rail: f.rail };
+  outline.outcomes.set('w', outcome);
+  f.rail.pages.accept({ ...f.page([root]), outline_scope: 'root', folders: [{ id: 'f-home' }] });
+  f.rail.paint();
+  const cards = outline.cardsFor(outcome);
+  queued.push({ ...f.page([root], root), conversation_topic: null }, f.page([filed]));
+  await cards.load();
+  assert.deepEqual(f.ids(), ['root']);
+  const card = f.host.querySelector('.outcome-topic-card');
+  await f.host.querySelector('.outcome-topic-more').onclick();
+  assert.deepEqual(f.ids(), ['root', 'filed']);
+  assert.equal(f.host.querySelector('.outcome-topic-card'), card);
+  assert.deepEqual(f.rail.pages.items.map(item => item.id), ['root']);
+  assert.equal(outline.cardsFor(outcome), cards);
+  assert.deepEqual(reads.map(({ name, args }) => [name, args.scope, args.folder_id, args.cursor]), [
+    ['workspace_topics', undefined, undefined, undefined],
+    ['workspace_topics', undefined, undefined, topicPosition(root)],
+  ]);
+  // A late More from an old outcome must not read through the next route.
+  outline.run++;
+  const before = reads.length;
+  assert.equal(await cards.load(), true);
+  assert.equal(reads.length, before);
+  outline.clearCardRail();
+  assert.equal(outline.cardRail, null);
+});
+
+test('918 direct outcome home reads filed cards when its restored outline snapshot omits it', async t => {
+  const f = railFixture(t), reads = [];
+  const filed = f.item('filed', 2, { home: 'f-home', aliases: [] });
+  const bootstrap = { instance_id: '847-test', actor: 'reader' };
+  const workspace = id => ({ id, owner_id: 'reader', title: 'Outcome', title_truncated: false, version: 1 });
+  const workspacePage = id => ({ instance_id: bootstrap.instance_id, items: [workspace(id)], next_cursor: null });
+  const pages = new WorkspacePages(bootstrap.instance_id);
+  pages.accept(workspacePage('other'));
+  const read = async (name, args) => {
+    reads.push({ name, args });
+    return name === 'workspaces' ? workspacePage('w') : { ...f.page([filed]), conversation_topic: null };
+  };
+  const stars = { states: new Map(), refresh: async () => [] };
+  const outline = Object.assign(Object.create(OutlineRail.prototype), {
+    doc: f.doc, run: 1, outcomes: new Map(), bootstrap, pages, restored: true, listRead: false,
+    dossiers: stars, notebookStars: stars, read,
+    handles: { route: { kind: 'workspace', id: 'w' }, workspaceId: 'w', view: read,
+      readable: () => true, outcomeTopics: values => f.cards.paint(values) },
+    isOpen: () => false,
+    paint() {
+      for (const item of this.shownItems()) {
+        if (!this.outcomes.has(item.id)) this.outcomes.set(item.id, { id: item.id, item, folders: { projected: true } });
+      }
+      this.publishTopics();
+    },
+  });
+  outline.paint();
+  assert.equal(outline.outcomes.has('w'), false);
+  assert.equal(await outline.load(), true);
+  assert.deepEqual(reads.map(({ name }) => name), ['workspaces', 'workspace_topics']);
+  assert.equal(reads[1].args.scope, undefined);
+  assert.ok(reads[1].args.limit > 0);
+  assert.deepEqual(f.ids(), ['filed']);
 });
 
 test('945 absent projection is not an empty-list claim; loaded empty, loading and failure stay distinct', t => {

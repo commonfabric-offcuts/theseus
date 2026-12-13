@@ -30,3 +30,28 @@ The explicit migration adds the four tables and their indexes and triggers.
 An empty Knowledge store can step back. The downgrade refuses while any
 Knowledge table contains records, including retired or incorrect facts.
 Opening a topic does not read Knowledge as part of this schema change.
+
+## Fact history
+
+Schema 102 adds the append-only `knowledge_history` table. A row names the
+outcome, target kind and ID, actor, operation, act, resulting target revision,
+and time. Its JSON detail can hold changed fields' before and after values,
+source references, a replacement fact ID, or the link involved. The actor's
+person or agent kind comes from `actors.kind` when read.
+
+Core commands call `record_knowledge_change` inside the same transaction as
+the fact change and pass the actor and operation from that command. One
+operation records one row per target. Superseding can record the old and new
+fact under the same operation. Command replay belongs to the existing
+operation layer. The helper currently accepts `fact` and the acts
+`added`, `superseded`, `retired`, `pinned`, `unpinned`, `linked`,
+`unlinked`, `confirmed`, and `marked_wrong`. Core owns this vocabulary.
+
+The indexes support a target's history, one actor's changes in an outcome,
+and an outcome's latest changes across all actors. Views can derive
+validation and dispute status from these rows. The fact's existing
+confirmation fields still hold the latest confirmation.
+
+The migration leaves existing Knowledge tables and search rows in place.
+An empty history can step back to schema 101. A single history row prevents
+that downgrade.

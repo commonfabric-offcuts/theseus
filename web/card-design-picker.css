@@ -23,24 +23,14 @@
   flex: none;
 }
 
+#new-message-sheet:not([open]) #inline-composer > .compose-head > .compose-actions {
+  gap: .5rem;
+}
+
 #new-message-sheet #inline-design[aria-pressed=true] {
   color: var(--accent);
   border: 2px solid var(--accent);
   background: color-mix(in srgb, var(--accent) 13%, transparent);
-}
-
-@media (max-width: 760px) {
-  #new-message-sheet:not([open]) #inline-composer:has(> #inline-design:not([hidden])) {
-    grid-template-columns: calc(max(var(--plus-width, 1.75rem), 2.75rem) + var(--pencil-action-height) + .3rem)
-      minmax(5rem, 1fr) minmax(0, max-content) auto auto auto;
-  }
-
-  #new-message-sheet:not([open]) #inline-composer > #inline-design {
-    grid-area: plus;
-    justify-self: end;
-    align-self: end;
-    margin-block-end: calc((2.75rem - var(--pencil-action-height)) / 2);
-  }
 }
 
 #new-message-sheet:not([open]) #inline-design-mobile { grid-row: 8; }

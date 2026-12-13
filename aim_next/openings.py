@@ -143,10 +143,12 @@ class Openings:
                     " and %d more" % (count - len(named)) if count > NAMED else "", "it" if count == 1 else "them"))
         self._open_topic(db, actor, row["topic_id"], row["workspace_id"], saved["title"], saved["participants"],
                          Refusal("EMPTY_TITLE", "A topic needs a title"))
+        folder_affected = []
         if source is not None:
             db.execute("UPDATE topics SET source_message_id=? WHERE id=?", (source, row["topic_id"]))
             # A topic started from a conversation item says so under that item.
             self._take_from_topic(db, actor, source, row["topic_id"], saved.get("part", False))
+            folder_affected = self._inherit_folder_home(db, actor, row["workspace_id"], row["topic_id"], source)
         writing = {"body": saved["body"], "attachments": saved["attachments"], "quotes": [], "addressees": []}
         if "no_tldr" in saved:
             writing["no_tldr"] = saved["no_tldr"]
@@ -165,7 +167,7 @@ class Openings:
             # A title alone starts the topic; its first message comes later, in the topic.
             result, affected = self._open_quietly(db, actor, row["topic_id"])
         revision = self._close_opening(db, actor, row, "published", envelope["operation_id"], result["message_id"])
-        return dict(result, opening_id=row["id"], opening_revision=revision), affected + [
+        return dict(result, opening_id=row["id"], opening_revision=revision), affected + folder_affected + [
             {"kind": "opening", "id": row["id"], "version": revision}]
 
     def _open_quietly(self, db, actor, topic_id):
