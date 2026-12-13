@@ -1,7 +1,7 @@
 import { touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
 import { StarredFoldFeedback, starredFoldDrag } from './starred-fold-feedback.mjs';
 import { checkedView } from './freshness.mjs';
-import { stackMenuItems, STARRED_FOLD_REASON } from './stack-menu-items.mjs';
+import { dossierReplyMenuItem, stackMenuItems, STARRED_FOLD_REASON } from './stack-menu-items.mjs';
 import { archiveReadConfirmed } from './archive-new.mjs';
 import { answerFeedback } from './answer-feedback.mjs';
 import { matchesDone, readDonePosition, restoreDone } from './mark-done.mjs';
@@ -192,7 +192,7 @@ export class StackFeed {
   // reply(id, card): the Reader on a message, the cursor in the reply (a title bar's Reply). menu(item, anchor):
   // the menu a right-click on a message opens, from anchor (a title bar's ⋯). colorOf: as arrangeStacks takes it.
   constructor({ list, messages, viewer, instanceId, authority, send, keep, unread, headerUnread, nameOf, actorName = nameOf, quiet = () => false, filterHost = null, reread = () => {}, starsChanged = () => {}, status = () => {}, line = () => null,
-    newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, menu = () => {},
+    newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, replyToDossier = null, canReplyToDossier = () => true, menu = () => {},
     earlierReplies = null, readCoverRevisions = null, readCoverRevision = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, dockShortcuts = false, unsent = () => false, dossierNotice = null,
@@ -201,6 +201,8 @@ export class StackFeed {
     writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
+    this.replyToDossier = replyToDossier;
+    this.canReplyToDossier = canReplyToDossier;
     this.floatingEntry = floatingEntry;
     this.keepArchivedStarred = keepArchivedStarred;
     this.dockShortcuts = dockShortcuts;
@@ -462,6 +464,7 @@ export class StackFeed {
         const entry = this.entryFor(latest.id);
         if (entry) this.reply(latest.id, cardIn(Object.hasOwn(entry.dataset, 'exchangePlaceholder') ? reveal(entry) : entry));
       },
+      replyToDossier: this.replyToDossier && this.canReplyToDossier() ? (stack, anchor) => this.replyToDossier(stack.head, anchor) : null,
       aside: (stack, below) => {
         const entry = this.entryFor(stack.id);
         return this.setAside(stack, below, { at: lineOf(entry && cardIn(entry)) });
@@ -1948,6 +1951,13 @@ export class StackFeed {
         return page;
       } : null,
       moveToTrash: (stack, title) => this.trashStack(stack, title),
+      replyItem: this.replyToDossier && ((stack, anchor) => {
+        const id = dossierOf(stack), item = this.messages().get(id) ?? stack.head;
+        if (this.canReplyToDossier() && !item.withheld && !item.removal && !item.withdrawal) {
+          const source = { ...item, id, topic_id: this.archiveTopic, stack_position: positionOf(stack) };
+          return dossierReplyMenuItem(() => this.replyToDossier(source, anchor));
+        }
+      }),
       markDone: (stack, title, focusNode) => this.markDone(stack, { dossierTitle: title, focusNode }),
       trashAction: (row, choice) => this.actOnTrash(row, choice),
       allows: row => {
