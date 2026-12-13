@@ -77,6 +77,26 @@ class WritingCase(CoverCase):
     choice_context = {"body": "The second weekend: the lake is open and the road is clear.",
                       "revision": 1, "truncated": False}
 
+    def test_for_you_reads_an_early_cover_payload_until_the_latest_revision_clears_it(self):
+        root, answer, _ = self.dossier()
+        self.committed(self.cover(root, {"payload": self.payload(answer)}))
+        # The first cover format kept the same delivery ID and omitted done_by.
+        self.sql("UPDATE message_acts SET value=json_remove(value,'$.payload.done_by') "
+                 "WHERE message_id=? AND kind='cover'", (root,))
+        # A low ceiling forces the old owner-scoped query on the same snapshot.
+        args = {"window": True}
+        for actor in ("owner", "agent-a"):
+            readback = self.store.view(actor, "for_you", args)
+            with mock.patch("aim_next.covers._GLOBAL_PAYLOAD_LIMIT", 0):
+                self.assertEqual(self.store.view(actor, "for_you", args), readback)
+            self.assertEqual(readback["count"], int(actor == "owner"), readback)
+        self.assertEqual(self.store.view("owner", "for_you", args)["items"][0]["root_id"], root)
+
+        self.committed(self.cover(root, {"payload": None}, revision=1))
+        current = self.store.view("owner", "for_you", {"window": True})
+        self.assertEqual(current["count"], 0, current)
+        self.assertEqual(len(self.rows()), 2)
+
     def test_the_root_author_cannot_pass_off_the_root_as_a_payload(self):
         root = self.post("The decision is recorded elsewhere.", actor="agent-a")
         revision = self.store.view("agent-a", "dossier_cover", {"message_id": root})["cover_revision"]

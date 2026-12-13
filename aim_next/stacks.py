@@ -279,7 +279,7 @@ def _shown(kind, row):
     return {"joined": {"into": value["into"], "by": row["actor_id"], "at_ms": row["at_ms"]} if value["into"] else None}
 
 
-def current_acts(db, actor, message_ids, *, source_items=True, section_times=True, context=None):
+def current_acts(db, actor, message_ids, *, source_items=True, section_times=True, context=None, page_lookup=False):
     """{message_id: acts} for each message with any act as it stands for actor: their own and the topic's."""
     context = {} if context is None else context
     cache = context.setdefault('acts', {}).setdefault((source_items, section_times), {})
@@ -288,11 +288,21 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
     found = {}
     if not message_ids:
         return {mid: cache[mid] for mid in requested if cache.get(mid) is not None}
-    marks = ",".join("?" * len(message_ids))
+    if page_lookup or (not source_items and not section_times):
+        # Drive list reads from the requested IDs. An owner-first scan can
+        # visit every shared act in the store to obtain the rows for one page.
+        selected = "json_each(?) requested CROSS JOIN message_acts a ON a.message_id=requested.value"
+        filters = "a.owner IN ('',?)"
+        bindings = [json.dumps(message_ids), actor]
+    else:
+        marks = ",".join("?" * len(message_ids))
+        selected = "message_acts a"
+        filters = "a.message_id IN (%s) AND a.owner IN ('',?)" % marks
+        bindings = message_ids + [actor]
     rows = db.execute(
-        "SELECT a.* FROM message_acts a WHERE a.message_id IN (%s) AND a.owner IN ('',?) AND a.revision="
-        "(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id AND b.kind=a.kind AND b.owner=a.owner)" % marks,
-        list(message_ids) + [actor]).fetchall()
+        "SELECT a.* FROM " + selected + " WHERE " + filters + " AND a.revision="
+        "(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id AND b.kind=a.kind AND b.owner=a.owner)",
+        bindings).fetchall()
     owners, shipment_topics, preview_topics, settlement_waits = {}, {}, {}, {}
     for row in rows:
         kind = row["kind"]
@@ -1543,7 +1553,7 @@ class Stacks:
         if tagged:
             rows = sorted({row["id"]: row for row in (*rows, *tagged)}.values(),
                           key=lambda row: row["seq"], reverse=True)[:limit+1]
-        found = current_acts(db, actor, [row["id"] for row in rows[:limit]])
+        found = current_acts(db, actor, [row["id"] for row in rows[:limit]], page_lookup=True)
         for mid in tagged_ids & {row["id"] for row in rows[:limit]}:
             found.setdefault(mid, dict(EMPTY)).setdefault("tags", [])
         return _bounded_page({"instance_id": self.instance_id, "topic_id": topic["id"], "version": _seen_acts(db, actor, topic["id"])}, rows, limit,
