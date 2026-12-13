@@ -316,6 +316,7 @@ VIEWS = {
     "knowledge": {"topic_id", "cursor", "limit"},
     "knowledge_fact": {"fact_id", "source_offset"},
     "knowledge_research": {"wiki_id", "section", "cursor"},
+    "knowledge_subject_messages": {"topic_id", "kind", "ref", "cursor", "limit"},
     "knowledge_page": {"page_id", "history", "cursor", "limit"},
     "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit"},
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
@@ -655,6 +656,8 @@ def _view_arguments(name, args):
         elif name == "knowledge":
             if not isinstance(cursor, str) or len(cursor) > 230:
                 raise Refusal("INVALID_ARGUMENT", "Invalid Knowledge cursor")
+        elif name == "knowledge_subject_messages":
+            _identifier(cursor, "message cursor")
         elif type(cursor) is not int or not 0 <= cursor <= 9223372036854775807:
             raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
     return args

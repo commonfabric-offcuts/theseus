@@ -580,6 +580,30 @@ the same removal check.
 When adding subjects to a Feed page, use indexed joins from its message IDs
 to each table directly. Joining the shared view can materialize both subject
 tables. Apply the Feed removal rules and check access to the message and
-subject before counting or paging. The first Wiki subject writer will
-validate and route the new kinds in Core. Rollback requires all four new
-tables to be empty.
+subject before counting or paging. Rollback requires all four new tables
+to be empty.
+
+### Messages about data
+
+`message.post` accepts `subjects` with up to 16 `{kind, ref}` entries in
+total. The data kinds are `fact`, `page` (a Wiki page), `file` (a media ID
+with a readable attachment in the topic), and `wiki`. A data subject must
+be readable to the writer in the destination topic. The post and its
+subjects commit together. The CLI accepts the same kinds in
+`reply --subject KIND:REF` and `post --subject KIND:REF`.
+
+`knowledge_subject_messages` takes `topic_id`, `kind`, `ref`, and optional
+`limit` and `cursor`. It lists visible messages explicitly about the
+subject in subject-index order, with a message ID, sequence, author, revision,
+sent time and excerpt. Its first page also gives `thread_count`, the
+number of distinct visible dossiers containing those messages. A reply
+with its own subject adds a message to the list and keeps its existing
+dossier. Pass `next_cursor` to continue. Unsent, retracted and held content
+is excluded as appropriate to the reader.
+
+Feed messages with visible subjects carry a `subjects` array. Each entry
+has `kind` and `ref`. Data subjects also have the current `title` for the
+chip. Facts placed on a Wiki page can also give its `page` name and the
+fact's `field`. A reader who cannot open the subject sees no chip for it.
+Moving a dossier preserves the stored reference. The chip and discussion
+lookup include the message only while it is in the subject's topic.

@@ -1854,13 +1854,25 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         version = self._bump(db, workspace["id"], piece["id"])
         return {"piece_id": piece["id"], "pipeline_revision": version}, []
 
-    def _record_subjects(self, db, workspace_id, message_id, subjects):
-        """A post's subjects (3.6), written with the post: items of its outcome's pipeline, or its checks."""
+    def _record_subjects(self, db, actor, topic, message_id, subjects):
+        """Write pipeline and readable data subjects in the post transaction."""
+        from .data_subjects import DATA_KINDS, check_subject
+
         if not isinstance(subjects, list) or len(subjects) > 16:
             raise Refusal("INVALID_ARGUMENT", "subjects is a list of at most 16 {kind, ref}")
+        workspace_id = topic["workspace_id"]
+        writer = delegation.writer_for(actor)
         for subject in subjects:
-            if not isinstance(subject, dict) or set(subject) != {"kind", "ref"} or subject["kind"] not in ("item", "check"):
-                raise Refusal("INVALID_ARGUMENT", "A subject is {kind: item, ref: number} or {kind: check, ref: check id}")
+            if (not isinstance(subject, dict) or set(subject) != {"kind", "ref"}
+                    or subject["kind"] not in ("item", "check", *DATA_KINDS)):
+                raise Refusal("INVALID_ARGUMENT", "A subject names an item, check, fact, page, file or wiki")
+            if subject["kind"] in DATA_KINDS:
+                ref = check_subject(db, actor, topic, subject["kind"], subject["ref"])
+                if writer is not None:
+                    check_subject(db, writer, topic, subject["kind"], ref, public_file=True)
+                db.execute("INSERT OR IGNORE INTO message_data_subjects VALUES (?,?,?,?)",
+                           (message_id, workspace_id, subject["kind"], ref))
+                continue
             if subject["kind"] == "check":
                 if not isinstance(subject["ref"], str) or not db.execute(
                         "SELECT 1 FROM outcome_checks WHERE workspace_id=? AND check_id=?", (workspace_id, subject["ref"])).fetchone():
