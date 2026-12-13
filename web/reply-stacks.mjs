@@ -375,7 +375,7 @@ export function setLevel(state, stack, level, { save = false } = {}) {
 // stack-look.css).
 const archivedStarred = (state, stack) => state.starred?.has(dossierOf(stack)) === true;
 const keptInOpenDossiers = (state, stack) => state.keepArchivedStarred && state.below.has(stack.id) &&
-  !positionOf(stack)?.aside_done && (positionOf(stack)?.aside_keep === true || archivedStarred(state, stack));
+  !positionOf(stack)?.aside_done?.ask_id && (positionOf(stack)?.aside_keep === true || archivedStarred(state, stack));
 const coordinationRevealed = (state, stack) => [stack.head, ...stack.replies].some(item => state.coordinationHere.has(item.id) || item.yours?.note === true);
 export function shownView(state) {
   // shelved: the archive shelf is drawn beside the page, holding what More would show, so More does not open the feed.
@@ -559,7 +559,7 @@ export function reveal(entry, { full = false, open = false, record: showRecord =
   if (state.folded.has(own)) { state.peeked.add(own); changed = true; }
   if (stack && positionOf(stack)?.below) {
     const mark = { place: placeOf(positionOf(stack)), pending: true,
-      ...(state.keepArchivedStarred && { kept: !positionOf(stack)?.aside_done && archivedStarred(state, stack) }) };
+      ...(state.keepArchivedStarred && { kept: !positionOf(stack)?.aside_done?.ask_id && archivedStarred(state, stack) }) };
     state.here.set(own, mark); state.on?.landedBelow?.(own, mark); changed = true;
   }
   if (openingRecord && stack && state.on?.readCoverRevisions && hasDossierRecord(state, stack)) {
@@ -2906,7 +2906,7 @@ export function arrangeStacks(list, messages, options = {}) {
       const mark = state.here.get(item.id);
       // A reveal keeps its reading position when the last star is removed.
       // Adding a star to an ordinary archive reveal still makes it kept.
-      if (mark && state.keepArchivedStarred && !mark.kept && !positionOf(stack)?.aside_done && archivedStarred(state, stack)) {
+      if (mark && state.keepArchivedStarred && !mark.kept && !positionOf(stack)?.aside_done?.ask_id && archivedStarred(state, stack)) {
         state.here.delete(item.id);
         return null;
       }

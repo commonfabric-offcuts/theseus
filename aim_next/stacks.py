@@ -187,7 +187,7 @@ def _value(kind, args):
             raise Refusal("INVALID_ARGUMENT", "Choose folded or open for this dossier, or none for its default")
         return {"level": args["level"]}
     if kind == "aside":
-        through = args.get("through", False) if not set(args) - {"through", "key", "clear_new", "keep"} else False
+        through = args.get("through", False) if not set(args) - {"through", "key", "clear_new", "keep", "done"} else False
         if through is not None and (isinstance(through, bool) or not isinstance(through, int) or through < 1):
             raise Refusal("INVALID_ARGUMENT", "Name the last observed message sequence, or none to bring the dossier back")
         if "clear_new" in args and (not isinstance(args["clear_new"], bool) or args["clear_new"] and through is None):
@@ -199,6 +199,10 @@ def _value(kind, args):
             if args["keep"] is not True or through is None:
                 raise Refusal("INVALID_ARGUMENT", "Keep is true with a saved hide boundary")
             value["keep"] = True
+        if "done" in args:
+            if args["done"] is not True or through is None:
+                raise Refusal("INVALID_ARGUMENT", "Mark done needs an observed archive boundary")
+            value["done"] = {"manual": True}
         # Clear New is a reading act, separate from the saved placement.
         return value
     if kind == "star":
@@ -1190,6 +1194,8 @@ class Stacks:
         value = _value(kind, args)
         if kind == "aside" and value.get("keep") and topic["kind"] != "topic":
             raise Refusal("INVALID_ARGUMENT", "A closed dossier belongs to the Dock in a topic")
+        if kind == "aside" and value.get("done") and (self._act_value(db, message["id"], "trash", actor) or {}).get("trashed"):
+            raise Refusal("INVALID_ARGUMENT", "Bring the dossier back from Trash before marking it done")
         # Dossier acts name its canonical first message as this reader's Core finds it.
         if kind in ("aside", "name", "level", "trash") and StackRoots(db, actor).root(message["id"]) != message["id"]:
             raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
@@ -1223,6 +1229,13 @@ class Stacks:
         prior = self._act_value(db, message["id"], kind, owner) or NONE[kind]
         if kind == "aside":
             prior = dict(prior)
+            if value.get("done"):
+                # An acknowledgement can advance the revision of this same
+                # action. Undo must distinguish it from a later Mark done.
+                existing_done = prior.get("done") or {}
+                value["done"] = existing_done if existing_done.get("manual") and prior["through"] == through else {
+                    "manual": True, "operation_id": envelope["operation_id"],
+                }
             order_after = prior.pop("order_after", None)
             hide_undo = prior.pop("hide_undo", None)
             if "key" in value:

@@ -14,16 +14,20 @@ export function makeDossierListRow(doc, tag, { folder = false } = {}) {
   if (folder) mark.classList.add('open-dossier-folder');
   const words = element(doc, 'span', 'open-dossier-words');
   const title = element(doc, 'span', 'open-dossier-title');
+  const caption = element(doc, 'span', 'open-dossier-caption');
+  const done = element(doc, 'span', 'shelf-done');
+  done.textContent = '✓ Done'; done.hidden = true;
+  caption.append(done, title);
   const detail = element(doc, 'small', 'open-dossier-detail');
   const unread = element(doc, 'span', 'open-dossier-unread');
   for (const decoration of [mark, detail, unread]) decoration.setAttribute('aria-hidden', 'true');
-  words.append(title, detail);
+  words.append(caption, detail);
   button.append(mark, words, unread);
-  return { button, mark, title, detail, unread, folder };
+  return { button, mark, title, done, detail, unread, folder };
 }
 
 export function paintDossierListRow(controls, row, current = false, { starInTitle = false, inWindow = false } = {}) {
-  const { button, mark, title, detail, unread, folder } = controls;
+  const { button, mark, title, done, detail, unread, folder } = controls;
   const kind = row.stage?.startsWith('Live · Release ') ? null : dossierKind(row.kind);
   const closed = row.kept === true;
   const coverWords = [kind, row.stage].filter(Boolean).join(' · ');
@@ -31,13 +35,14 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
   const words = folder
     ? [(inWindow || closed) && feedState, coverWords].filter(Boolean).join(' · ')
     : [coverWords, closed && 'not in the feed'].filter(Boolean).join(' · ');
-  const label = [row.title, row.waits && 'waits on you', row.unread && `${row.unread} new`,
+  const label = [row.title, row.done && 'Done', row.waits && 'waits on you', row.unread && `${row.unread} new`,
     row.starred && 'starred', folder ? coverWords : words, waitWords(row.wait_counts), folder && feedState].filter(Boolean).join(', ');
   if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
   if (current) {
     if (button.getAttribute('aria-current') !== 'true') button.setAttribute('aria-current', 'true');
   } else button.removeAttribute('aria-current');
   if (starInTitle) button.toggleAttribute('data-title-star', Boolean(row.starred));
+  if (done) done.hidden = row.done !== true;
   if (title.textContent !== row.title) title.textContent = row.title;
   if (detail.textContent !== words) detail.textContent = words;
   const hideDetail = !words;

@@ -5,6 +5,7 @@
 // menu. Archiving flies
 // the dossier down into the shelf, the lower right corner where the rail is
 // not drawn.
+import { markDoneMenuItem } from './stack-menu-items.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { archiveOrder, dossierOf, keyOf, positionOf } from './stack-order.mjs';
 import { keyAction } from './pane-keys.mjs';
@@ -59,8 +60,9 @@ export class ArchiveShelf {
   // drawn (the rail moved beside the page or away), outside any redraw of the feed.
   constructor({ doc, restore, undo = () => {}, changed = () => {}, unread = () => false, read = null, readTrash = null, readTrashCounts = null,
     readTags = null, tagArchived = null, tagSwitches = null, tagFailed = () => {}, nameOf = id => id,
-    allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null }) {
+    allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null, markDone = null }) {
     this.moveToTrash = moveToTrash;
+    this.markDone = markDone;
     this.tagArchived = tagArchived;
     this.nameOf = nameOf;
     this.pickedTag = tagSwitches?.picked() ?? null;
@@ -499,6 +501,7 @@ export class ArchiveShelf {
     const win = this.doc.defaultView;
     const title = replica.querySelector('.shelf-title').textContent;
     const items = [{ label: 'Bring back', glyph: 'back', act: () => this.restore(stack, title) }];
+    if (this.markDone && !positionOf(stack)?.aside_done) items.push(markDoneMenuItem(() => this.markDone(stack, title)));
     const tags = this.tagArchived?.(replica.dataset.id, replica);
     if (tags) items.push(tags);
     if (this.moveToTrash) items.push({ label: 'Move to trash', glyph: 'trash', act: () => this.moveToTrash(stack, title) });

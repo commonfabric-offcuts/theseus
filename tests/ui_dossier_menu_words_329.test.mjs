@@ -39,6 +39,22 @@ test('a topic dossier offers Close separately from Archive at both layouts', () 
   }
 });
 
+test('Mark done sits between Close and Archive, and hides on dossiers already done', () => {
+  const state = { position: true, keepDossier: true, dockShortcuts: true, trash: true };
+  const calls = [];
+  const offer = flags => stackMenuItems({ ...state, ...flags }, (...args) => calls.push(args)).first;
+  const menu = offer({});
+  const index = menu.findIndex(item => item.key === 'mark-done');
+  assert.deepEqual(menu.slice(index - 1, index + 3).map(item => [item.label, item.keys]), [
+    ['Close', '⌘→'], ['Mark done', '⇧⌘→'], ['Archive', ''], ['Move to Trash', '⌘⌫'],
+  ]);
+  menu[index].act();
+  assert.deepEqual(calls, [['mark-done']]);
+  assert.ok(offer({ below: true }).some(item => item.key === 'mark-done'));
+  assert.ok(!offer({ below: true, asideDone: { manual: true } }).some(item => item.key === 'mark-done'));
+  assert.ok(!offer({ trashed: true }).some(item => item.key === 'mark-done'));
+});
+
 test('a set menu counts the stars read for that set while keeping one archive batch', () => {
   for (const [stars, label, glyph] of [
     [[false, false, false], 'Archive 3', 'archive'],
