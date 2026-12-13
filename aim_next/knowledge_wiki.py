@@ -127,6 +127,7 @@ WIKI_OCCUPIED = """SELECT EXISTS (SELECT 1 FROM knowledge_pages)
     OR EXISTS (SELECT 1 FROM knowledge_wikis)
     OR EXISTS (SELECT 1 FROM knowledge_wiki_pages)
     OR EXISTS (SELECT 1 FROM knowledge_fields)
+    OR EXISTS (SELECT 1 FROM knowledge_facts WHERE state='set_aside')
     OR EXISTS (SELECT 1 FROM knowledge_facts WHERE about IS NOT NULL OR field IS NOT NULL
                OR section IS NOT NULL OR value IS NOT NULL OR date_ms IS NOT NULL
                OR done_by IS NOT NULL OR done_ms IS NOT NULL)"""

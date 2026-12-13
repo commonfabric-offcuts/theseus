@@ -94,6 +94,19 @@ class WikiSchemaCase(ReaderCase):
                 self.db.execute(clean)
         self.assertEqual(self.migrate("102")["schema_version"], "102")
 
+    def test_set_aside_fact_refuses_rollback_without_modifying_rows(self):
+        with self.db:
+            self.fact(state="set_aside")
+        expected = [("knowledge_set_aside", "knowledge_set_aside", "f1")]
+        self.assertEqual(self.matches("Cold"), expected)
+        before = self.records()
+        for _ in range(2):
+            with self.assertRaises(MigrationError) as failed:
+                self.migrate("102")
+            self.assertEqual(failed.exception.code, "RECORDS_WOULD_BE_LOST")
+            self.assertEqual(self.records(), before)
+            self.assertEqual(self.matches("Cold"), expected)
+
     def test_search_projection_tracks_values_and_states_in_the_source_transaction(self):
         self.page("p1")
         self.page("retired", state="retired")
