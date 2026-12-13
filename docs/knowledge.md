@@ -66,10 +66,18 @@ shown in the row.
 
 `knowledge.research` takes `target.workspace_id` and `args.query` (a nonblank
 Pencil Search query of up to 256 characters). The requester must be an outcome
-member or its owner. The named `researcher` agent must have the same access and
-be addressable, including a ready, unended seat when hosted. A missing or
-ineligible researcher returns `FORBIDDEN` before opening a topic. Research
-does not enroll agents or start seats.
+member or its owner. The outcome's configured research agent must have the
+same access and be addressable, including a ready, unended seat when hosted.
+Missing or ineligible agents return `FORBIDDEN` before a topic opens.
+
+An outcome organiser can run `aim-next research-agent OUTCOME AGENT` to
+configure an enabled agent on that outcome's team, or
+`aim-next research-agent OUTCOME --clear` to remove the setting. The command
+`knowledge.research_agent` takes `target.workspace_id` and `args.agent_id`
+(an actor ID or null) and returns the previous and current agent IDs.
+An organiser can configure the agent before its seat is ready. Research
+checks the setting and seat again when opening a dossier. The research
+agent cannot use Research to assign a question to itself.
 
 The command opens a Find out topic, publishes a Question addressed to the
 researcher, and queues ordinary directed delivery together. The query leads

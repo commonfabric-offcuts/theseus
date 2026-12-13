@@ -17,6 +17,9 @@ from .stacks import StackRoots
 from .whispers import VISIBLE
 from .workspace_links import canonical_url, unsafe_text
 
+RESEARCH_AGENT_KEY = "research_agent.v1:"
+RESEARCH_UNAVAILABLE = "The research agent is unavailable in this outcome"
+
 PROJECT_FACT = SEARCH_INSERT + """
     SELECT 'knowledge',NEW.id,'knowledge','topic',NEW.topic_id,'knowledge','',NEW.subject || char(10) || NEW.words
     WHERE NEW.state='current';
@@ -469,6 +472,35 @@ DISPUTE_KEY_ACCESS = ("""
 
 
 class Knowledge:
+    def _research_agent(self, db, workspace_id):
+        row = db.execute("SELECT value FROM metadata WHERE key=?",
+                         (RESEARCH_AGENT_KEY + workspace_id,)).fetchone()
+        return row["value"] if row is not None else None
+
+    def _command_knowledge_research_agent(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        if set(target) != {"workspace_id"} or set(args) != {"agent_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Give the outcome and a research agent or null")
+        workspace = target["workspace_id"]
+        self._workspace(db, actor, workspace, organise=True)
+        self._refuse_if_closed(db, actor, workspace)
+        agent = args["agent_id"]
+        if agent is not None:
+            _identifier(agent, "agent_id")
+            self._workspace(db, agent, workspace)
+            if db.execute("SELECT 1 FROM actors WHERE id=? AND kind='agent' AND enabled=1",
+                          (agent,)).fetchone() is None:
+                raise Refusal("FORBIDDEN", RESEARCH_UNAVAILABLE)
+
+        previous = self._research_agent(db, workspace)
+        key = RESEARCH_AGENT_KEY + workspace
+        if agent is None:
+            db.execute("DELETE FROM metadata WHERE key=?", (key,))
+        else:
+            db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                       (key, agent))
+        return {"workspace_id": workspace, "previous_agent_id": previous, "agent_id": agent}, []
+
     def _command_knowledge_research(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         if set(target) != {"workspace_id"} or set(args) != {"query"}:
@@ -482,17 +514,18 @@ class Knowledge:
         if closed is not None:
             raise self._closed_refusal(db, actor, workspace, closed)
 
-        # Tony named this actor. Team membership is the same permission used
-        # by its subsequent Knowledge writes. Topic participation cannot grant it.
-        researcher = "researcher"
+        researcher = self._research_agent(db, workspace)
+        if researcher is None or actor == researcher:
+            raise Refusal("FORBIDDEN", RESEARCH_UNAVAILABLE)
+        # Topic participation cannot grant the access needed for Knowledge writes.
         self._workspace(db, researcher, workspace)
         available = db.execute(
             "SELECT 1 FROM actors a LEFT JOIN hosted_seats s ON s.agent_id=a.id "
             "WHERE a.id=? AND a.enabled=1 AND a.kind='agent' "
             "AND (s.id IS NULL OR (s.state='ready' AND s.end_state IS NULL))",
             (researcher,)).fetchone()
-        if actor == researcher or available is None:
-            raise Refusal("FORBIDDEN", "The research agent is unavailable in this outcome")
+        if available is None:
+            raise Refusal("FORBIDDEN", RESEARCH_UNAVAILABLE)
 
         topic_id = "t-" + uuid.uuid4().hex
         question = " ".join(query.split())
