@@ -1244,12 +1244,15 @@ export class EditorRegistry {
     }
   }
 
-  pendingReason(editor, item) {
+  pendingError(editor, item) {
     const receipt = item.receipt ?? this.pendingReceipts.get(JSON.stringify([editor.key, item.id, item.send_operation_id]));
     const correct = receipt?.kind === 'submission.prepare' ? receipt.operation_id === item.prepareOperationId
       : receipt?.kind === 'message.send' && receipt.operation_id === (item.sendOperationId ?? item.send_operation_id);
-    return receipt?.recorded === true && correct && receipt.instance_id === editor.context.instanceId && receipt.status === 'rejected' &&
-      typeof receipt.error?.message === 'string' && receipt.error.message.trim() ? receipt.error.message : null;
+    if (receipt?.recorded === true && correct && receipt.instance_id === editor.context.instanceId && receipt.status === 'rejected') {
+      return receipt.error ?? null;
+    }
+    // A refused draft save stopped before preparation, so it cannot have sent.
+    return item.blocked?.phase === 'draft.save' && item.blocked.code === 'REVISION_CONFLICT' ? item.blocked : null;
   }
 
   // Sets one of this writing's replies in doubt aside, or with aside false

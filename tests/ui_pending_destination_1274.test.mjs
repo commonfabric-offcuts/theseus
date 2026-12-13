@@ -8,6 +8,7 @@ import {EditorRegistry} from '../web/app-session.mjs';
 import {RecoveryJournal} from '../web/journal.mjs';
 import {Reader} from '../web/reader.mjs';
 import * as pending from '../web/pending-sends.mjs';
+import {sendFailureReason} from '../web/send-failure.mjs';
 import {timingCall} from '../web/action-timing.mjs';
 import {miniDocument} from './fixtures/mini_dom.mjs';
 const app=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
@@ -46,10 +47,10 @@ function fixture(t,{kind='message',sourceTopic='t',sourceWhisper=false,sendWhisp
  const parent={id:'parent',topic_id:sourceTopic,author_id:'source-author',body:source.body,whisper:sourceWhisper};
  const explicitParent={id:'override',topic_id:'t',author_id:'explicit-author',body:'Explicit words',whisper:false};
  const messages=new Map([['parent',parent],['override',explicitParent]]),topic={id:'t'};
- const c=vm.createContext({desktopTopicBar:null,timingCall,document:d.doc,window:d.doc.defaultView,registry,bootstrap:{actor_kind:'human'},topic,views:{messages:new Map()},messageEntries:new Map(),listAccessEpoch:0,retired:false,topicUnavailable:false,authorityReviewPending:()=>false,roomy:null,anchorDepth:0,
+ const c=vm.createContext({desktopTopicBar:null,timingCall,sendFailureReason,knownTopicName:()=>null,document:d.doc,window:d.doc.defaultView,registry,bootstrap:{actor_kind:'human'},topic,views:{messages:new Map()},messageEntries:new Map(),listAccessEpoch:0,retired:false,topicUnavailable:false,authorityReviewPending:()=>false,roomy:null,anchorDepth:0,
   $:id=>({messages:d.host,'new-message-sheet':d.end})[id],feedMessages:()=>messages,displayActor:id=>id,displayRules:()=>[],drawnSubmitted:()=>false,settleWritingPlace(){},sendWindows:new WeakMap(),run:job=>job(),status:e=>errors.push(e),restoredSendViews:new WeakSet(),inline:null,cardReplies:null,cardIn:n=>n,
   stackFeed:{stackFor:id=>['parent','override'].includes(id)?{id:'stack'}:null,keepClosedReplySource:()=>false},stackState:()=>({sections:new Map([['stack',{isConnected:true,querySelector:()=>d.replies}]])}),...pending});
- for(const name of ['pendingSendCard','restorePendingSendPlace','pendingSendTarget','focusPendingSend','keepPendingReplySource','handoffReaderSend','paintSubmittedWriting'])vm.runInContext(actual(name),c,{filename:'actual-app:'+name});
+ for(const name of ['pendingSendCard','restorePendingSendPlace','pendingSendTarget','focusPendingSend','keepPendingReplySource','handoffReaderSend','refusalWords','paintSubmittedWriting'])vm.runInContext(actual(name),c,{filename:'actual-app:'+name});
  registry.activity=()=>c.paintSubmittedWriting();registry.changed=()=>c.paintSubmittedWriting();
  // Upload bytes are not this contract's transport; no attachment is requested here.
  const send=()=>registry.send(editor,{presentation:p,stay:true});
@@ -87,7 +88,9 @@ for(const kind of ['topic','memory'])test('1274 '+kind+' remains a root submissi
 for(const outcome of ['unknown','refused'])test('1274 '+outcome+' outcome retains A context while later B changes',async t=>{
  const f=fixture(t,{outcome}),sending=f.send(),item=f.item(),frozen=copy(item.replySource);f.editor.edit({body:'Later B',caret:{start:3,end:4}});f.source.source_ref.id='later-source';f.source.topic_id='other';f.source.whisper=true;
  await settle(f,sending);f.paint();assert.deepEqual(item.replySource,frozen);assert.equal(pending.pendingSendReplyTo(item),'parent');assert.equal(f.editor.draft.body,'Later B');assert.deepEqual(f.editor.draft.caret,{start:3,end:4});assert.equal(item.status,outcome==='unknown'?'prepared':'refused');
- assert.equal(f.card().querySelector('.pending-send-check').hidden,outcome==='refused');const saved=await f.journal.own(f.editor.key);assert.deepEqual(saved.snapshot.submissions[0].replySource,frozen);
+ const action=f.card().querySelector('.pending-send-check');
+ assert.equal(action.hidden,false);assert.equal(action.textContent,outcome==='refused'?'Review replies ›':'Check confirmation');
+ const saved=await f.journal.own(f.editor.key);assert.deepEqual(saved.snapshot.submissions[0].replySource,frozen);
  const restored=restoreEditor(f.editor.context,null,saved.snapshot);assert.equal(pending.pendingSendReplyTo(restored.submissions[0]),'parent');
 });
 for(const field of ['authority','destinationId','sourceRef'])test('1274 mismatched frozen '+field+' cannot derive a reply',async t=>{
