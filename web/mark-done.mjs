@@ -3,8 +3,12 @@ import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { checkedView } from './freshness.mjs';
 import { messagePreview } from './message-preview.mjs';
 
-export const matchesDone = (position, done) => position?.below && !position.trashed &&
-  position.aside_done?.ask_id === done.ask_id && position.aside_done?.reply_id === done.reply_id;
+export const matchesDone = (position, done) => {
+  const saved = position?.aside_done;
+  if (!position?.below || position.trashed || !saved) return false;
+  return done.manual ? saved.manual === true && saved.operation_id === done.operation_id
+    : saved.ask_id === done.ask_id && saved.reply_id === done.reply_id;
+};
 
 export async function readDonePosition(read, instanceId, topicId, messageId) {
   const page = checkedView(await read('stack_positions', { topic_id: topicId, message_ids: [messageId] }), instanceId);
