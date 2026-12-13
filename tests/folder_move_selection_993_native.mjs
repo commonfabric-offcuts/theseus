@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { setTimeout as pause } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine = 'chromium', scenario = 'combined'] = process.argv.slice(2);
@@ -9,7 +10,7 @@ await mkdir(out, { recursive: true });
 const browsers = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
-const report = { engine, scenario, head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), placements: [], errors: [] };
+const report = { engine, scenario, head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), placements: [], dragEvents: [], errors: [] };
 const ids = ['folder993-a', 'folder993-b', 'folder993-c'];
 const [a, b, c] = ids;
 const committed = receipt => {
@@ -38,6 +39,30 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
   page.setDefaultTimeout(6500);
   page.on('pageerror', error => report.errors.push(error.message));
+  await page.exposeFunction('recordDrag', event => report.dragEvents.push(event));
+  await page.addInitScript(() => {
+    for (const type of ['dragstart', 'drop', 'dragend']) document.addEventListener(type, event => {
+      window.recordDrag({ type, trusted: event.isTrusted, inside: !!event.target.closest('.ol-outcome') });
+    }, { capture: true });
+  });
+  const reads = new Set();
+  let mostRecentRead = performance.now();
+  page.on('request', request => {
+    if (request.url().endsWith('/api/view')) {
+      reads.add(request);
+      mostRecentRead = performance.now();
+    }
+  });
+  for (const kind of ['requestfinished', 'requestfailed']) page.on(kind, request => {
+    if (reads.delete(request)) mostRecentRead = performance.now();
+  });
+  const settleReads = async () => {
+    const start = performance.now();
+    while (reads.size || performance.now() - mostRecentRead < 180) {
+      assert(performance.now() - start < 6000, 'folder view requests settle before document navigation');
+      await pause(25);
+    }
+  };
   const ready = () => page.locator('body[data-ready=true]').waitFor();
   const outcome = page.locator('#outline .ol-outcome[data-workspace-id=w1]');
   const head = id => outcome.locator(`.ol-folder[data-folder-id="${id}"] > .ol-folder-name`);
@@ -80,10 +105,10 @@ try {
   };
   const drag = async (from, to, kind = 'move') => {
     const start = await from.boundingBox();
-    const x = start.x + start.width / 2, y = start.y + start.height / 2;
+    const x = start.x + 24, y = start.y + start.height / 2;
     await page.mouse.move(x, y);
     await page.mouse.down();
-    await page.mouse.move(x + 9, y, { steps: 3 });
+    await page.mouse.move(x + 20, y, { steps: 4 });
     await page.locator('.ol-topic-drag-tag').waitFor();
     if (kind === 'alias') await page.keyboard.down('Alt');
     const end = await to.boundingBox();
@@ -104,9 +129,9 @@ try {
   };
   const confirmMoved = async ids => {
     for (const id of ids) {
-      assert.deepEqual(await inside(dest, id).getAttribute('data-folder-alias'), null);
-      await top(id).waitFor({ state: 'detached' });
       await places(id, dest, id === a ? [alias] : []);
+      assert.equal(await inside(dest, id).getAttribute('data-folder-alias'), null);
+      await top(id).waitFor({ state: 'detached' });
     }
     assert(await inside(alias, a).getAttribute('data-folder-alias') !== null);
   };
@@ -141,21 +166,56 @@ try {
     await inside(dest, a).waitFor({ state: 'detached' });
     await drag(top(a), head(dest));
     await confirmMoved([a]);
+    await settleReads();
     await page.reload();
     await ready();
     await open(outcome.locator('.ol-disclosure'));
     await open(head(dest));
     await open(head(alias));
     await confirmMoved([a]);
+    await settleReads();
     await page.goto(origin + '/?workspace=w1');
     await ready();
     await open(outcome.locator('.ol-disclosure'));
     await open(head(dest));
     await open(head(alias));
     await confirmMoved([a]);
-    await page.locator(`.outcome-topic-card[data-topic-id="${b}"]`).waitFor();
-    assert.equal(await page.locator(`.outcome-topic-card[data-topic-id="${a}"]`).count(), 0);
+    const card = id => page.locator(`.outcome-topic-card[data-topic-id="${id}"]`);
+    await card(b).waitFor();
+    assert.equal(await card(a).count(), 0);
+    await top(b).click({ modifiers: [mod] });
+    await bar.getByRole('button', { name: 'Move to…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Move to' });
+    await dialog.locator('select').selectOption(dest);
+    const movedByMenu = command('folder.place');
+    await dialog.getByRole('button', { name: 'Move', exact: true }).click();
+    assert.equal((await movedByMenu).request().postDataJSON().args.mode, 'move');
+    await confirmMoved([b]);
+    await card(b).waitFor({ state: 'detached' });
+    await undoMove();
+    await card(b).waitFor();
+    await top(b).waitFor();
+    await places(b, null, []);
+
+    await top(c).click({ modifiers: [mod] });
+    const created = command('folder.create');
+    await bar.getByRole('button', { name: 'New folder' }).click();
+    const newFolder = committed(await (await created).json()).folder.id;
+    await page.getByRole('textbox', { name: 'Folder name' }).press('Escape');
+    await open(head(newFolder));
+    await inside(newFolder, c).waitFor();
+    await top(c).waitFor({ state: 'detached' });
+    await card(c).waitFor({ state: 'detached' });
+    await places(c, newFolder, []);
+    await undoMove();
+    await card(c).waitFor();
+    await top(c).waitFor();
+    await places(c, null, []);
+    const drops = report.dragEvents.filter(event => event.type === 'drop');
+    assert.equal(drops.length, 3);
+    assert(drops.every(event => event.trusted && event.inside));
   }
+  await settleReads();
   assert.deepEqual(report.errors, []);
 } catch (error) {
   report.failure = error.stack;

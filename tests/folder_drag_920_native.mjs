@@ -138,7 +138,6 @@ try {
     };
 
     await link(home.id, ids[0]).click({ modifiers: ['Meta'] });
-    await link(home.id, ids[1]).click({ modifiers: ['Meta'] });
     await flushFoot();
     await startDrag(link(home.id, ids[0]), head(dest.id));
     assert.match(await tag.textContent(), /2 topics/u);

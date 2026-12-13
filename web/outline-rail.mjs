@@ -66,7 +66,7 @@ import { reportScriptFault } from './page-notices.mjs';
 import { clearOutlineSnapshot, outlineSnapshotKey, readOutlineSnapshot, snapshotPage, writeOutlineSnapshot } from './outline-snapshot.mjs';
 import { waitingFavicon } from './waiting-favicon.mjs';
 import { OutlineFolders, folderCounts, validFolderTree } from './outline-folders.mjs';
-import { FolderSelection } from './folder-selection.mjs';
+import { FolderSelection, leavesPlacement } from './folder-selection.mjs';
 import { FolderDrag } from './folder-drag.mjs';
 
 const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
@@ -1292,8 +1292,15 @@ export class OutlineRail {
   }
   // Folder reads follow the primary outline paint on the background lane.
   // A route change retires this work along with all other outline reads.
-  async reloadTopicPlacements(outcome) {
+  async reloadTopicPlacements(outcome, receipt) {
     const cards = this.cardRail?.pages.workspaceId === outcome.id ? this.cardRail : null;
+    const rails = [outcome.rail, cards, ...Array.from(outcome.folders.rows.values(), row => row.rail)];
+    if (receipt?.workspace_id === outcome.id) for (const rail of rails) {
+      if (!rail || !rail.pages.folderId && rail.pages.outlineScope !== 'root') continue;
+      const scope = rail.pages.folderId;
+      rail.removePlacements(receipt.changes.filter(change => leavesPlacement(change, receipt.dest, scope))
+        .map(change => change.topic_id));
+    }
     await Promise.all([outcome.rail?.load(false, true), cards?.load(false, true)]);
     this.refreshFolders(outcome, true);
   }

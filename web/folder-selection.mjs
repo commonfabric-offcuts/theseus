@@ -7,6 +7,11 @@ const rowSelector = 'a.nav-item[data-topic-id]';
 const UNDO_MS = 6000;
 const topicWords = count => count === 1 ? '1 topic' : `${count} topics`;
 
+export function leavesPlacement({ before, after }, dest, scope) {
+  const belongs = location => location.home === scope || scope === dest && location.alias;
+  return belongs(before) && !belongs(after);
+}
+
 export class FolderSelection {
   constructor(outline) {
     this.outline = outline;
@@ -317,7 +322,7 @@ export class FolderSelection {
     if (outcome.topics.contains(row)) {
       const scope = row.closest('.ol-folder')?.dataset.folderId ?? null;
       const change = result.changes?.find(each => each.topic_id === row.dataset.topicId);
-      if (change && change.after.home !== scope && !(scope === result.dest && change.after.alias)) {
+      if (change && leavesPlacement(change, result.dest, scope)) {
         // This row is leaving its list. Move keyboard focus before the list
         // rereads so its focus retention cannot keep the old placement.
         const home = outcome.folders.rows.get(change.after.home);
@@ -327,7 +332,7 @@ export class FolderSelection {
     }
     if (mode === 'undo') {
       this.outline.tree.say('Restored the original topic placements.');
-      await this.refresh(outcome);
+      await this.outline.reloadTopicPlacements(outcome, result);
       return;
     }
     this.clear();
@@ -338,7 +343,7 @@ export class FolderSelection {
     const words = mode === 'create' ? `Made folder “${result.folder.name}” with ${topicWords(count)}`
       : mode === 'move' ? `Moved ${topicWords(count)} to ${name}` : `Aliased ${topicWords(count)} in ${name}`;
     this.offerUndo(words, () => this.undo(change));
-    await this.refresh(outcome);
+    await this.outline.reloadTopicPlacements(outcome, result);
     if (mode === 'create' && sameRun && !change.undone && handles === this.outline.handles) {
       this.startRename({ handles, ...change });
     }
@@ -367,10 +372,6 @@ export class FolderSelection {
       else this.undoNotice = null;
     },
       undefined, 'Undo', { duration, preserveFocus: notice.preserveFocus });
-  }
-
-  async refresh(outcome) {
-    await this.outline.reloadTopicPlacements(outcome);
   }
 
   undo(change) {
@@ -427,7 +428,7 @@ export class FolderSelection {
       input.disabled = true;
       const answer = await this.receipt(handles, envelope, checking);
       if (!form.isConnected || this.outline.handles !== handles) return;
-      if (answer?.status === 'committed') { close(); await this.refresh(outcome); return; }
+      if (answer?.status === 'committed') { close(); await this.outline.reloadTopicPlacements(outcome); return; }
       input.disabled = false;
       if (answer) envelope = null;
       input.setCustomValidity(answer?.error?.message || '');
