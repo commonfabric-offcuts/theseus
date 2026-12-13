@@ -51,10 +51,10 @@ class WikiDossiersCase(ReaderCase):
         with patch("aim_next.delivery._now_ms", return_value=now):
             return self.store.settle_health_due(now)["status"]
 
-    def propose(self, source):
+    def propose(self, source, **changes):
         return self.committed(self.command("knowledge.propose", {
             "subject": "One useful fact", "words": "Worth keeping.", "why": "Fits Keeps",
-            "source": {"kind": "message", "ref": source},
+            "source": {"kind": "message", "ref": source}, **changes,
         }, {"wiki_id": self.wiki, "topic_id": "t1"}, actor="agent-a"))["fact_id"]
 
     def test_explicit_filing_sends_an_about_message_to_the_wiki_keeper(self):
@@ -135,6 +135,26 @@ class WikiDossiersCase(ReaderCase):
         self.committed(self.done())
         self.assertEqual(self.settle_notice(), "settled")
         self.assertEqual(self.offer()["proposal_count"], 1)
+
+    def test_nightly_proposed_and_dossier_offer_count_the_same_new_page(self):
+        self.mode("nightly")
+        for name in ("River trail", "river  trail"):
+            self.propose(self.root, placement={
+                "new_page": {"name": name, "kind": "Trail"}, "field": "Status", "section": "Walking",
+            })
+        unrelated = self.committed(self.command("message.post", {"body": "Another dossier."},
+                                                {"topic_id": "t1"}))["message_id"]
+        self.propose(unrelated, placement={
+            "new_page": {"name": "Other trail", "kind": "Trail"}, "field": "Status", "section": "Walking",
+        })
+        self.committed(self.done())
+        self.assertEqual(self.settle_notice(_now_ms() + 1), "settled")
+        offer = self.offer()
+        tonight = self.store.view("owner", "knowledge_proposed", {"wiki_id": self.wiki, "tonight": True})
+        group = next(group for group in tonight["groups"] if group["dossier_id"] == self.root)
+        self.assertEqual((offer["proposal_count"], offer["new_page_count"]), (2, 1))
+        self.assertEqual((len(group["facts"]), group["new_page_count"]), (2, 1))
+        self.assertEqual(tonight["new_page_count"], 2)
 
     def choice_ask(self, options, *, closes=None):
         question = {"actor_id": "owner", "text": "Review these facts?",
