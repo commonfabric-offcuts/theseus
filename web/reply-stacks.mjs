@@ -80,7 +80,7 @@ const replyMarkers = new WeakMap();
 export function forgetStackMessages(list, retained) {
   const state = states.get(list); if (!state) return;
   readingFrames.delete(list);
-  for (const name of ['kept', 'unreadKept', 'reading', 'peeked', 'landingPeeks', 'pendingPeeks', 'replySources', 'earlier', 'whole', 'waiting', 'filled', 'revealedFilled', 'apart', 'sourceRoots', 'writing', 'folded', 'starred', 'coordination', 'coordinationHere', 'below', 'earlierRows', 'contextRows', 'recordOpen', 'recordRows', 'coverChangesOpen']) {
+  for (const name of ['kept', 'unreadKept', 'reading', 'peeked', 'landingPeeks', 'pendingPeeks', 'replySources', 'earlier', 'whole', 'waiting', 'waitingMembers', 'filled', 'revealedFilled', 'apart', 'sourceRoots', 'writing', 'folded', 'starred', 'coordination', 'coordinationHere', 'below', 'earlierRows', 'contextRows', 'recordOpen', 'recordRows', 'coverChangesOpen']) {
     const set = state[name]; if (set) for (const id of set) if (!retained.has(id)) set.delete(id);
   }
   // Sections still own their DOM until arrange moves surviving children and
@@ -273,7 +273,7 @@ export function stackState(list) {
       else scrolled.delete(box);
     }, { capture: true, passive: true });
     const state = { scrolled, levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), contextRows: new Set(), recordOpen: new Set(), recordRows: new Set(), peeked: new Set(), landingPeeks: new Set(), pendingPeeks: new Set(), replySources: new Set(), here: new Map(), renaming: null,
-    stacks: [], sections: new Map(), folded: new Set(), coordination: new Set(), showCoordination: false, coordinationHere: new Set(), below: new Set(), viewer: null, again: () => {}, waiting: new Set(), trashed: new Set(), trashedRoots: new Set(), coverChangesOpen: new Set(),
+    stacks: [], sections: new Map(), folded: new Set(), coordination: new Set(), showCoordination: false, coordinationHere: new Set(), below: new Set(), viewer: null, again: () => {}, waiting: new Set(), waitingMembers: new Set(), trashed: new Set(), trashedRoots: new Set(), coverChangesOpen: new Set(),
       checking: new Map(), earlier: new Set(), whole: new Set(), earlierRows: new Set(), held: new Map(), openRuns: new Map(), exchangeViews: new Map(), arrivalFolds: new Map(),
       sentRows: new Map(), starred: new Set(), filling: null, filled: new Set(), revealedFilled: new Set(), apart: new Set() };
     indexedStacks(state, state.stacks);
@@ -406,7 +406,7 @@ function archiveRows(state) {
 // messages do not name) is drawn as Only new draws it.
 export function drawn(list, id) {
   const state = stackState(list), view = shownView(state);
-  if (state.waiting.has(id) || state.trashed.has(id)) return false;
+  if (state.waiting.has(id) || state.waitingMembers.has(id) || state.trashed.has(id)) return false;
   const found = drawnIndexes.get(state).get(id), stack = found?.stack;
   if (stack && view.hidden(stack)) return false;
   const item = found?.item ?? { id };
@@ -477,7 +477,7 @@ export function lineSeq(list, seq) {
   if (!seq || !state) return seq;
   const at = lineUnder(state.stacks, seq, state.viewer);
   if (at === null) return entries(list).some(entry => Number(entry.dataset.seq) === seq &&
-    (state.waiting.has(entry.dataset.id) || state.trashed.has(entry.dataset.id))) ? null : seq;
+    (state.waiting.has(entry.dataset.id) || state.waitingMembers.has(entry.dataset.id) || state.trashed.has(entry.dataset.id))) ? null : seq;
   const view = shownView(state);
   if (!view.hidden(state.stacks[at])) return state.stacks[at].newest;
   const above = state.stacks.slice(0, at).findLast(stack => !view.below(stack) && !view.hidden(stack));
@@ -2826,13 +2826,20 @@ export function arrangeStacks(list, messages, options = {}) {
   // At document top New above stands for arrivals not drawn yet. Keep their
   // actual cards connected, without admitting them to dossier layout. Their
   // records remain in messages; this changes neither unread nor order keys.
-  const waiting = [];
+  const waiting = new Map();
   for (const id of state.waiting) {
-    const entry = byId.get(id);
-    if (!entry || !messages.has(id) || state.trashed.has(id)) { state.waiting.delete(id); continue; }
-    entry.hidden = true;
-    waiting.push(entry); byId.delete(id);
+    if (!byId.has(id) || !messages.has(id) || state.trashed.has(id)) state.waiting.delete(id);
   }
+  if (state.waiting.size) for (const item of admitted) {
+    const { id } = item, root = item.stack_position?.root_id;
+    if (state.trashed.has(id) || (!state.waiting.has(id) && !state.waiting.has(root))) continue;
+    // Keep a held first message and its replies together until New above
+    // reveals the dossier. A reply must not stand in for that first message.
+    const entry = byId.get(id);
+    entry.hidden = true;
+    waiting.set(id, entry); byId.delete(id);
+  }
+  state.waitingMembers = new Set(waiting.keys());
   // Retain hidden entries so a restore can use the same cards and drafts.
   const trashed = [];
   for (const id of state.trashed) {
@@ -2910,7 +2917,7 @@ export function arrangeStacks(list, messages, options = {}) {
   list.dataset.showCoordination = String(state.showCoordination);
   const coordinationNews = stacks.some(stack => state.coordination.has(stack.id) && [stack.head, ...stack.replies].some(unread));
   state.on?.coordinationCount?.(state.coordination.size, coordinationNews);
-  const top = [...waiting, ...trashed, ...withdrawn.values()], archived = [], keptSections = new Set(), live = new Set(), moved = [], context = { state, messages, keep, unread, nameOf, colorOf, doc, moved, arrivals: options.arrivals };
+  const top = [...waiting.values(), ...trashed, ...withdrawn.values()], archived = [], keptSections = new Set(), live = new Set(), moved = [], context = { state, messages, keep, unread, nameOf, colorOf, doc, moved, arrivals: options.arrivals };
   state.below = new Set();
   for (const stack of stacks) {
     const head = byId.get(stack.id);
@@ -2991,7 +2998,7 @@ export function arrangeStacks(list, messages, options = {}) {
   // What is hidden here is what shownView says is hidden: below a closed More,
   // unless Only new draws the New items there.
   const { asideShown } = shownView(state);
-  for (const node of top) if (node !== state.controls && node !== home && node !== options.pageEnd) node.hidden = withdrawn.has(node.dataset.id) || state.waiting.has(node.dataset.id) || state.trashed.has(node.dataset.id) || keptSections.has(node) || aside.includes(node) && !asideShown;
+  for (const node of top) if (node !== state.controls && node !== home && node !== options.pageEnd) node.hidden = withdrawn.has(node.dataset.id) || waiting.has(node.dataset.id) || state.trashed.has(node.dataset.id) || keptSections.has(node) || aside.includes(node) && !asideShown;
   // Detaching a card can reset its table or long-message scroll. Restore
   // only boxes known from their scroll events inside a node actually moved,
   // after every nested/outer move, without reading positions or descendants.

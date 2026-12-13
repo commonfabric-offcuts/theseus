@@ -313,6 +313,10 @@ class Conversation:
             self._refresh_tag_access(db, member, topic=topic["id"])
         unwaited = [] if present else self._unwait(db, actor, member, "id", topic["id"])
         if not present:
+            # Ordinary removal ends the Wiki reading mode too. Rejoining as a
+            # participant requires a fresh mode choice before the keeper reads.
+            db.execute("UPDATE knowledge_reading_modes SET mode='off' "
+                       "WHERE topic_id=? AND keeper_id=? AND mode<>'off'", (topic["id"], member))
             # Leaving the topic may take messages from them: corrections of those go too (message_edit.py).
             self._settle_unreadable_corrections(db, member)
             self._sync_blocked_pieces_in_topic(db, topic["id"])

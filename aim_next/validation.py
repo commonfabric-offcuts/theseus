@@ -38,6 +38,10 @@ COMMANDS = {
     "knowledge.page_retire": "_command_knowledge_page_retire",
     "knowledge.page_done": "_command_knowledge_page_done",
     "knowledge.place": "_command_knowledge_place",
+    "wiki.create": "_command_wiki_create",
+    "wiki.update": "_command_wiki_update",
+    "wiki.ran": "_command_wiki_ran",
+    "wiki.reading_mode_set": "_command_wiki_reading_mode_set",
     "knowledge.pin": "_command_knowledge_pin",
     "knowledge.link": "_command_knowledge_link",
     "knowledge.confirm": "_command_knowledge_confirm",
@@ -266,6 +270,10 @@ for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_
 for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
+EXPECTED["wiki.create"] = EXPECTED["wiki.ran"] = set()
+for kind in ("wiki.update", "wiki.reading_mode_set"):
+    EXPECTED[kind] = {"topic_revision"}
+    REQUIRED_EXPECTED[kind] = "topic_revision"
 EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = EXPECTED["knowledge.research"] = set()
 for kind in ("knowledge.page_create", "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done"):
     EXPECTED[kind] = set()
@@ -297,12 +305,14 @@ VIEWS = {
     "knowledge_page_kinds": {"workspace_id", "cursor", "limit"},
     "knowledge_citation": {"fact_id", "dossier_id"},
     "knowledge_recall": {"operation_id"},
+    "knowledge_wiki": {"wiki_id"},
+    "knowledge_reading_mode": {"topic_id", "keeper_id"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
     "workspace_team_card_day": {"workspace_id", "actor_id", "date", "time_zone"},
     "agent_roles": {"actor_id", "before_version", "limit"},
     "agent_invitation": {"workspace_id", "actor_id"},
     "role_stations": {"workspace_id"},
-    "search": {"query", "workspace_id", "topic_id", "everywhere", "kinds", "limit", "more"},
+    "search": {"query", "workspace_id", "topic_id", "wiki_id", "everywhere", "kinds", "limit", "more"},
     "agent_prompt": {"actor_id", "version"},
     "agent_prompt_history": {"actor_id", "cursor", "limit"},
     "schedule_definition": {"schedule_id", "schedule_revision"},

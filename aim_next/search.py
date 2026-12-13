@@ -24,6 +24,7 @@ from .whispers import VISIBLE
 
 KINDS = ('knowledge', 'dossier', 'page', 'file', 'link', 'topic', 'outcome', 'person', 'release', 'item', 'trash')
 DEFAULT_KINDS = KINDS[:-2]
+WIKI_KINDS = ('knowledge', 'knowledge_page')
 TAG_RESOURCE_KINDS = ('page', 'file', 'link')
 MAX_RESULTS = 30
 MAX_MATCH_ROWS = 1536
@@ -94,6 +95,14 @@ FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
 CROSS JOIN knowledge_facts f ON f.id=d.source_id AND f.topic_id=d.scope_id
 CROSS JOIN workspaces w ON w.id=f.workspace_id
 """
+WIKI_FACT_SCOPE = """
+  AND EXISTS (SELECT 1 FROM knowledge_wiki_pages member
+      JOIN knowledge_pages p ON p.id=member.page_id
+      JOIN workspaces origin ON origin.id=p.workspace_id
+      WHERE member.wiki_id=:wiki AND member.page_id=d.ref
+      AND (origin.owner_id=:actor OR EXISTS (
+           SELECT 1 FROM workspace_members m WHERE m.workspace_id=origin.id AND m.actor_id=:actor)))
+"""
 KNOWLEDGE_KEYS = "SELECT d.id,d.source_id " + KNOWLEDGE_FROM + """
 WHERE search_fts MATCH :expression AND d.source='knowledge' AND d.kind='knowledge'
   AND f.state='current'
@@ -104,6 +113,21 @@ WHERE search_fts MATCH :expression AND d.source='knowledge' AND d.kind='knowledg
   AND search_fts.rowid BETWEEN :fact_floor AND :fact_ceiling
   AND (w.owner_id=:actor OR EXISTS (
        SELECT 1 FROM workspace_members s WHERE s.workspace_id=w.id AND s.actor_id=:actor))
+"""
+KNOWLEDGE_ORDER = " ORDER BY search_fts.rowid DESC"
+WIKI_PAGE_MATCH = """
+SELECT d.id,d.source,d.source_id,d.kind,d.scope_id,d.field,0 AS archived,
+       p.name AS wiki_page_name,p.created_ms AS wiki_page_created,
+       t.title AS topic_title,w.title AS workspace_title,
+       snippet(search_fts,0,:open,:close,'…',24) AS marked
+FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
+CROSS JOIN knowledge_wiki_pages member ON member.wiki_id=:wiki AND member.page_id=d.ref
+CROSS JOIN knowledge_pages p ON p.id=member.page_id AND p.state='current'
+CROSS JOIN topics t ON t.id=p.topic_id
+CROSS JOIN workspaces w ON w.id=p.workspace_id
+WHERE search_fts MATCH :expression AND d.source='knowledge_page'
+  AND (w.owner_id=:actor OR EXISTS (
+       SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=:actor))
 ORDER BY search_fts.rowid DESC
 """
 KNOWLEDGE_HIT = """
@@ -381,6 +405,10 @@ class SearchResults:
             archived = bool(row['archived'])
         elif source == 'outcome':
             title, location = row['workspace_title'], {'workspace': key}
+        elif source == 'knowledge_page':
+            title, location = row['wiki_page_name'], {'topic': scope}
+            updated = row['wiki_page_created']
+            match['page_id'] = key
         elif source == 'person':
             person = self.db.execute('SELECT name,kind FROM actors WHERE id=? AND enabled=1', (key,)).fetchone()
             if person is None:
@@ -408,8 +436,11 @@ class SearchResults:
 
 class Search:
     def _search_scope(self, db, actor, args, *, default_hint=None):
-        if len({'topic_id', 'workspace_id', 'everywhere'} & args.keys()) > 1:
+        if len({'topic_id', 'workspace_id', 'wiki_id', 'everywhere'} & args.keys()) > 1:
             raise Refusal('INVALID_ARGUMENT', 'Choose one search scope')
+        if 'wiki_id' in args:
+            wiki = self._wiki(db, actor, args['wiki_id'])
+            return {'wiki': wiki['id']}
         if 'topic_id' in args:
             topic = self._topic(db, actor, args['topic_id'])
             return {'topic': topic['id']}
@@ -524,12 +555,16 @@ class Search:
                 tag, tag_key = (place, place.casefold()) if place else _tag_name(tag)
         expression = match_expression(words) if tag is None or words else None
         scope = self._search_scope(db, actor, args)
-        requested = args.get('kinds', list(DEFAULT_KINDS))
+        wiki = scope.get('wiki')
+        supported = WIKI_KINDS if wiki else (*KINDS, 'archived')
+        requested = args.get('kinds', list(WIKI_KINDS if wiki else DEFAULT_KINDS))
+        if wiki and tag is not None:
+            raise Refusal('INVALID_ARGUMENT', 'Search a Wiki by words')
         limit = args.get('limit', 10)
         if type(limit) is not int or not 1 <= limit <= MAX_RESULTS:
             raise Refusal('INVALID_ARGUMENT', f'Search limit must be between 1 and {MAX_RESULTS}')
         if (not isinstance(requested, list) or not requested or len(requested) > len(KINDS) + 1
-                or any(not isinstance(kind, str) or kind not in (*KINDS, 'archived') for kind in requested)):
+                or any(not isinstance(kind, str) or kind not in supported for kind in requested)):
             raise Refusal('INVALID_ARGUMENT', 'Choose one or more search kinds')
         if bare_tag:
             if scope.get('everywhere') or 'more' in args:
@@ -539,7 +574,8 @@ class Search:
             return {'instance_id': self.instance_id, 'query': query, 'scope': scope,
                     'partial': False, 'groups': [], 'tag_suggestions': suggestions(db, actor, workspace, scope.get('topic'))}
         archived_only = place == 'Archived' or 'archived' in requested and 'dossier' not in requested
-        kinds = tuple(kind for kind in KINDS if kind in requested or kind == 'dossier' and archived_only)
+        kinds = tuple(kind for kind in (WIKI_KINDS if wiki else KINDS)
+                      if kind in requested or kind == 'dossier' and archived_only)
         if place == 'Trash':
             kinds = ('trash',) if set(kinds) & {'dossier', 'trash'} else ()
         elif place is not None:
@@ -567,7 +603,9 @@ class Search:
         actor_kind = self._actor(db, actor)['kind']
         params = {'expression': expression, 'actor': actor, 'agent': actor_kind == 'agent',
                   'open': opening, 'close': closing, 'topic': scope.get('topic'), 'workspace': scope.get('outcome')}
-        indexed_kinds = sorted(sources - {'knowledge'})
+        if wiki:
+            params['wiki'] = wiki
+        indexed_kinds = sorted(sources - {'knowledge', 'knowledge_page'})
         for index, kind in enumerate(indexed_kinds):
             params[f'k{index}'] = kind
         placeholders = ','.join(f':k{index}' for index in range(len(indexed_kinds)))
@@ -609,6 +647,8 @@ class Search:
             statements = []
             tagged_files = []
             if tag is None or (place in ('Archived', 'Trash') and expression):
+                if 'knowledge_page' in groups:
+                    statements.append(WIKI_PAGE_MATCH)
                 if placeholders:
                     statements.append(MATCH + f' AND d.kind IN ({placeholders}) ORDER BY search_fts.rowid DESC')
             else:
@@ -706,7 +746,8 @@ class Search:
                     # covers every fact. A full probe leaves the interval open.
                     params['fact_floor'], params['fact_ceiling'] = ((first, last) if count <= MAX_MATCH_ROWS
                                                                     else (1, 2**63 - 1))
-                    for row in bounded_matches(KNOWLEDGE_KEYS, 'knowledge'):
+                    keys = KNOWLEDGE_KEYS + (WIKI_FACT_SCOPE if wiki else '') + KNOWLEDGE_ORDER
+                    for row in bounded_matches(keys, 'knowledge'):
                         groups['knowledge'][row['source_id']] = {'id': row['source_id'], '_ordinal': row['id']}
             except sqlite3.OperationalError as error:
                 if not budget_finished or str(error) != 'interrupted':

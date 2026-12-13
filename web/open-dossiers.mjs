@@ -487,6 +487,10 @@ export class OpenDossiers {
   get error() { return this.railPage.error; }
   get cursor() { return this.railPage.cursor; }
 
+  titleOf(root) {
+    return this.railPage.items.get(root)?.title || this.unfiltered.items.get(root)?.title;
+  }
+
   pageFor(node) {
     return this.rail?.list.box.contains(node) ? this.railPage : this.unfiltered;
   }

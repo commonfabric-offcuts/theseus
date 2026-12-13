@@ -216,7 +216,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| work-context (--outcome OUTCOME | --piece PIECE | --topic TOPIC) "
          "| know add|search|supersede|retire ... | page new|rename|retire|done|show|duplicates|kinds ... | fact place ... "
          "| pipeline OUTCOME [--section S] | item OUTCOME N | item-edit OUTCOME N [--title T] [--size S] [--group G] [--needs N,M] [--bundle-slices N,M | --track-slices N,M] [--words FILE|-] "
-         "| pipeline-report OUTCOME --day YYYY-MM-DD [--window HH:MM-HH:MM] "
+         "| wiki show|ran WIKI | pipeline-report OUTCOME --day YYYY-MM-DD [--window HH:MM-HH:MM] "
          "| clock PIECE | clock-record PIECE --expected N [--operation ID] FILE|- | predictions OUTCOME --pieces P,Q "
          "| clock-run PIECE --attempt ID --source MESSAGE --source-revision N --argv JSON [--phase test|command] [--timeout SECONDS] "
          "| pipeline-on OUTCOME [--title T] [--unit one,many] [--unsized] [--releases] [--off] "

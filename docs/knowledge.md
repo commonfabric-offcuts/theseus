@@ -164,6 +164,36 @@ indicates capped results or a search budget reached. `knowledge_page_kinds`
 returns the paged distinct kinds used in one outcome. These reads are
 explicit and add no work to topic open.
 
+## Wiki records and reading modes
+
+`wiki.create` takes a `topic_id`, a name and a purpose of `keeps` or
+`learns`. `wiki.update` takes a `wiki_id` and the owning topic revision.
+It can edit the name, Keeps text, keeper, cadence or approval setting.
+Create accepts the same optional settings. `keeper_id` and cadence can be
+null. Cadence is `nightly`, `weekly`, `on_request` or `paused`.
+The topic's manager sets the Wiki record, and the keeper must be an available
+agent on that outcome. `knowledge_wiki` reads a Wiki by ID for its outcome's
+readers and returns the owning topic revision. `aim-next wiki show WIKI`
+uses this view. `aim-next wiki ran WIKI` records the current server time
+through `wiki.ran` only when written by that Wiki's keeper.
+
+`wiki.reading_mode_set` takes a `topic_id` and its expected revision, plus
+a `keeper_id` and mode. The topic manager chooses `off`, `nightly` or
+`live`. Nightly and live enroll the keeper as an ordinary topic participant.
+Off removes them through ordinary participation removal so delivery fencing
+and waits follow the same rules. Participation and the mode change commit
+together. Reading a mode through `knowledge_reading_mode` checks the outcome
+and topic, and reports off while the keeper has no active participation.
+Ordinary removal clears a running mode. Rejoining as a participant requires
+a fresh mode choice. These settings record intent for the keeper to use.
+
+`search` accepts `wiki_id` as a scope for Wiki pages and their current facts.
+It matches the indexed Wiki membership for each page across topics and
+outcomes. Every result checks the source outcome's current access.
+`knowledge_page` is a Wiki page search kind, separate from Notebook pages.
+Search requests without a Wiki scope keep their existing default kinds
+and results. Keeps text does not determine membership.
+
 ## Writing facts
 
 Knowledge writes use the normal Core command envelope. The outcome owner
