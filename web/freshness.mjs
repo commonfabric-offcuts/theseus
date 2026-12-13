@@ -58,10 +58,12 @@ export function scopedChangesPage(answer, bootstrap, scope, input = null) {
       typeof answer.has_more !== 'boolean') throw diagnostic('The changes page is malformed.');
   const end = answer.has_more ? answer.continuation : answer.checkpoint;
   validateCursor(end, bootstrap, scope, answer.has_more ? 'continuation' : 'checkpoint');
-  if (answer.has_more ? answer.checkpoint !== null || answer.covered_versions !== null || !answer.items.length
+  const privateScope = scope.kind === 'actor';
+  if (answer.has_more ? answer.checkpoint !== null || answer.covered_versions !== null || (!privateScope && !answer.items.length)
     : answer.continuation !== null || !versions(answer.covered_versions)) throw diagnostic('A partial changes page cannot be a checkpoint.');
   if (input === null && (answer.items.length || answer.has_more)) throw diagnostic('The baseline must precede view loading.');
-  let previous = input?.after_seq ?? 0;
+  const start = input?.after_seq ?? 0;
+  let previous = start;
   const upper = answer.has_more ? end.through_seq : end.after_seq;
   if (upper < previous || input?.kind === 'continuation' && upper !== input.through_seq) throw diagnostic('The changes window moved backwards or changed.');
   const covered = answer.has_more ? end.covered_versions : answer.covered_versions;
@@ -75,7 +77,11 @@ export function scopedChangesPage(answer, bootstrap, scope, input = null) {
         scope.kind === 'workspace' && item.resource_kind === 'workspace' && item.resource_id !== scope.id) throw diagnostic('The change key is malformed or outside this topic.');
     previous = item.seq;
   }
-  if (answer.has_more && end.after_seq !== previous) throw diagnostic('The continuation does not follow its keys.');
+  if (answer.has_more) {
+    const advances = privateScope ? end.after_seq > start && end.after_seq >= previous && end.after_seq < upper
+      : end.after_seq === previous;
+    if (!advances) throw diagnostic('The continuation does not follow its keys.');
+  }
   return answer;
 }
 export const changesPage = (answer, bootstrap, topicId, input = null) => scopedChangesPage(answer, bootstrap, { kind: 'topic', id: topicId }, input);

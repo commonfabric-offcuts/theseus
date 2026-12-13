@@ -213,6 +213,44 @@ class ChangesCase(ReaderCase):
         print(json.dumps({"phase": "changes_work", "small_vm": small_vm, "large_vm": large_vm,
                           "small_rows": small_rows, "large_rows": large_rows, "plans": plans}))
 
+    def test_actor_scan_is_bounded_when_a_page_contains_only_hidden_disputes(self):
+        scope = {"kind": "actor", "id": "owner"}
+
+        def backlog(size):
+            checkpoint = self.read(scope)["checkpoint"]
+            with sqlite3.connect(self.path) as db:
+                db.executemany("INSERT INTO changes(scope_kind,scope_id,resource_kind,resource_id,version) "
+                               "VALUES ('actor','owner','knowledge_dispute',?,1)",
+                               [(json.dumps(["no-longer-accessible-fact", f"private-{n}"]),) for n in range(size)])
+                visible = db.execute("INSERT INTO changes(scope_kind,scope_id,resource_kind,resource_id,version) "
+                                     "VALUES ('actor','owner','draft','visible',1)").lastrowid
+            page, vm, rows, _ = self.measured({"scope": scope, "cursor": checkpoint, "limit": 1})
+            return checkpoint, visible, page, vm, rows
+
+        before, visible, small, small_vm, small_rows = backlog(100)
+        _, _, large, large_vm, large_rows = backlog(10000)
+        self.assertLessEqual(large_vm, small_vm + 100, (small_vm, large_vm))
+        self.assertLessEqual(max(small_rows, large_rows), 3)
+        for page in (small, large):
+            self.assertEqual(page["items"], [])
+            self.assertTrue(page["has_more"])
+            self.assertIsNone(page["checkpoint"])
+        cursor = small["continuation"]
+        self.assertGreater(cursor["after_seq"], before["after_seq"])
+        self.assertEqual(cursor["through_seq"], visible)
+        seen = []
+        for _ in range(6):
+            page = self.read(scope, cursor=cursor, limit=25)
+            seen.extend(page["items"])
+            if not page["has_more"]:
+                break
+            cursor = page["continuation"]
+        else:
+            self.fail("Hidden rows prevented the original window reaching its checkpoint")
+        self.assertEqual([(row["resource_id"], row["seq"]) for row in seen], [("visible", visible)])
+        self.assertEqual(page["checkpoint"]["after_seq"], visible)
+        print(json.dumps({"phase": "hidden_actor_changes", "small_vm": small_vm, "large_vm": large_vm}))
+
     def test_byte_bound_continues_without_holes_and_never_advances_partial_checkpoint(self):
         baseline = self.read()["checkpoint"]
         wanted = ["key-%03d-" % i + "🪴" * 190 for i in range(120)]

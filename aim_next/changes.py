@@ -7,10 +7,10 @@ from .knowledge import DISPUTE_KEY, DISPUTE_KEY_ACCESS
 _CHANGE_PAGE = (
     "SELECT c.seq,c.resource_kind,{key} AS resource_id,c.version FROM changes c "
     "WHERE c.scope_kind=:scope_kind AND c.scope_id=:scope_id AND c.seq>:after AND c.seq<=:upper "
-    "{guard} ORDER BY c.seq LIMIT :limit"
+    "ORDER BY c.seq LIMIT :limit"
 )
-_SCOPE_CHANGE_PAGE = _CHANGE_PAGE.format(key="c.resource_id", guard="")
-_ACTOR_CHANGE_PAGE = _CHANGE_PAGE.format(key=DISPUTE_KEY, guard="AND " + DISPUTE_KEY_ACCESS)
+_SCOPE_CHANGE_PAGE = _CHANGE_PAGE.format(key="c.resource_id")
+_ACTOR_CHANGE_PAGE = _CHANGE_PAGE.format(key=f"CASE WHEN ({DISPUTE_KEY_ACCESS}) THEN {DISPUTE_KEY} END")
 
 
 _CURSOR_FIELDS = {"v", "kind", "instance_id", "authority_id", "authority_epoch",
@@ -96,8 +96,9 @@ class Changes:
         if cursor is not None and cursor["kind"] == "continuation":
             versions = dict(cursor["covered_versions"])
 
-        def response(items, more=False):
-            continuation = (dict(identity, kind="continuation", after_seq=items[-1]["seq"],
+        def response(items, after=None):
+            more = after is not None
+            continuation = (dict(identity, kind="continuation", after_seq=after,
                                  through_seq=upper, covered_versions=versions) if more else None)
             return {"instance_id": self.instance_id, "scope": scope, "baseline": cursor is None,
                     "items": list(items), "has_more": more, "continuation": continuation,
@@ -110,22 +111,24 @@ class Changes:
         # valid; a future pruning feature must persist an explicit history floor.
         # Each source is read in its own index range, so a page still reads at most
         # limit + 1 keys from each; the first limit + 1 of them all are a page's.
-        # A dispute may have been queued before a reader lost access to one
-        # end. Filter actor keys before the limit so they do not occupy a page.
+        # Project denied actor keys as NULL inside the bounded raw page.
+        # Advance through them without returning their identities.
         rows = sorted((row for source in sources for row in db.execute(
             _ACTOR_CHANGE_PAGE if source["kind"] == "actor" else _SCOPE_CHANGE_PAGE,
             {"scope_kind": source["kind"], "scope_id": source["id"], "after": cursor["after_seq"],
              "upper": upper, "limit": limit + 1, "actor": actor}).fetchall()), key=lambda row: row["seq"])[:limit + 1]
-        items = []
-        for row in rows[:limit]:
-            items.append(dict(row))
-            candidate = response(items, len(rows) > len(items))
-            if len(_json(candidate).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
-                items.pop()
-                if not items:
-                    raise Refusal("VIEW_TOO_LARGE", "A change key cannot fit in the bounded response")
-                return response(items, True)
-        return response(items, len(rows) > len(items))
+        items, consumed = [], cursor["after_seq"]
+        for index, row in enumerate(rows[:limit]):
+            if row["resource_id"] is not None:
+                items.append(dict(row))
+                candidate = response(items, row["seq"] if index + 1 < len(rows) else None)
+                if len(_json(candidate).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
+                    items.pop()
+                    if not items:
+                        raise Refusal("VIEW_TOO_LARGE", "A change key cannot fit in the bounded response")
+                    return response(items, consumed)
+            consumed = row["seq"]
+        return response(items, consumed if len(rows) > limit else None)
 
     def _page_change_windows(self, db, actor, args):
         """One snapshot of explicitly named canonical scopes, with changed rail rows.
