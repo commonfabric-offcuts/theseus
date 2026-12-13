@@ -461,7 +461,9 @@ sends it when typing pauses, including when a periodic save already committed
 the final words. Periodic saves only commit the Notebook. An old revision or
 a revision written by someone else cannot send a notice. One addressed Tell
 per pause reaches the page topic's available live keepers. Drafts and agent
-writes generate no notices.
+writes generate no notices. When mention lookup or delivery reaches its
+limit, the pause still commits the keeper Tell and returns
+`mentions_limited: true`. The mention batch sends no messages in that case.
 
 On the same pause, an available Wiki team agent mentioned as `@agent-id`
 gets a Tell in the Wiki page's topic, with the page subject and an exact

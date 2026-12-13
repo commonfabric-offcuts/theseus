@@ -95,34 +95,61 @@ class WikiNotes:
             + " AND r.topic_id=:topic AND r.mode='live' ORDER BY a.id LIMIT :limit",
             dict(workspace=page['workspace_id'], topic=topic['id'], limit=LIMITS['topic_participants']),
         )]
-        notices = []
+        affected = []
         if recipients:
             key = 'wiki-notes-pause:' + note['id'] + ':' + str(note['revision'])
-            notices.append((key, 'Writing paused on a Wiki Notes page.', recipients, []))
-        mentions = self._wiki_notes_mentions(db, actor, page, note['body'])
+            messages, affected = self._wiki_notes_notice(
+                db, actor, topic, page['id'], key, 'Writing paused on a Wiki Notes page.', recipients, [],
+            )
+            result['message_ids'].extend(messages)
+        if '@' not in note['body']:
+            return result, affected
+
+        # An optional mention batch must not roll back the keeper's Tell.
+        db.execute('SAVEPOINT wiki_notes_mentions')
+        try:
+            messages, changes = self._publish_wiki_notes_mentions(db, actor, topic, page, note)
+        except Refusal as error:
+            if error.code != 'TOO_MANY_RECIPIENTS':
+                raise
+            db.execute('ROLLBACK TO wiki_notes_mentions')
+            result['mentions_limited'] = True
+        else:
+            result['message_ids'].extend(messages)
+            affected.extend(changes)
+        finally:
+            db.execute('RELEASE wiki_notes_mentions')
+        return result, affected
+
+    def _wiki_notes_notice(self, db, actor, topic, page_id, key, body, recipients, quotes):
+        identity = 'm-' + hashlib.sha256(key.encode('utf-8')).hexdigest()[:32]
+        if db.execute('SELECT 1 FROM messages WHERE id=?', (identity,)).fetchone():
+            return [], []
+        snapshot = self._writing(dict(body=body, addressees=recipients, intent='tell', quotes=quotes))
+        message, affected = self._publish(db, actor, key, topic['id'], snapshot, record_only=True, message_id=identity)
+        self._record_subjects(db, actor, topic, message['message_id'], [{'kind': 'page', 'ref': page_id}])
+        return [message['message_id']], affected
+
+    def _publish_wiki_notes_mentions(self, db, actor, topic, page, note):
         source = {'kind': 'memory', 'id': note['id'], 'revision': note['revision']}
-        for recipient, paragraph in mentions:
+        messages, affected = [], []
+        for recipient, paragraph in self._wiki_notes_mentions(db, actor, page, note['body']):
             digest = hashlib.sha256(_json([note['id'], recipient, paragraph]).encode('utf-8')).hexdigest()
             quotes = [{'source': source, 'excerpt': paragraph}]
-            notices.append((MENTION_PREFIX + digest, 'A Notebook paragraph mentions you.', [recipient], quotes))
-        affected = []
-        for key, body, recipients, quotes in notices:
-            identity = 'm-' + hashlib.sha256(key.encode('utf-8')).hexdigest()[:32]
-            if db.execute('SELECT 1 FROM messages WHERE id=?', (identity,)).fetchone():
-                continue
-            snapshot = self._writing(dict(body=body, addressees=recipients, intent='tell', quotes=quotes))
-            message, changed = self._publish(db, actor, key, topic['id'], snapshot, record_only=True, message_id=identity)
-            self._record_subjects(db, actor, topic, message['message_id'], [{'kind': 'page', 'ref': page['id']}])
-            result['message_ids'].append(message['message_id'])
+            sent, changed = self._wiki_notes_notice(
+                db, actor, topic, page['id'], MENTION_PREFIX + digest, 'A Notebook paragraph mentions you.',
+                [recipient], quotes,
+            )
+            messages.extend(sent)
             affected.extend(changed)
-        return result, affected
+        return messages, affected
 
     def _wiki_notes_mentions(self, db, actor, page, body):
         candidates = {}
         for paragraph in PARAGRAPH_BREAK.split(body):
             for token in {match[1].rstrip('.') for match in MENTION.finditer(paragraph)}:
                 candidates.setdefault(token, []).append(paragraph)
-        # One editor gesture is bounded the same way as an addressed message.
+        # Keep the optional name lookups within one addressed message’s capacity.
         if len(candidates) > LIMITS['recipients']:
             raise Refusal('TOO_MANY_RECIPIENTS', 'Use fewer distinct mentions in one Notebook pause')
         mentions = {}

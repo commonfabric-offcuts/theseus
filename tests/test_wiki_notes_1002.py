@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import patch
 
+from aim_next.contract import LIMITS
 from reader_fixture import ReaderCase
 
 
@@ -87,6 +89,37 @@ class WikiNotesCase(ReaderCase):
         self.mode('nightly')
         self.committed(self.memory(item, body='Tomorrow’s observation.', revision=12, actor='owner'))
         self.assertEqual(self.committed(self.pause(13))['message_ids'], [])
+
+    def test_33_unresolved_handles_preserve_the_live_keeper_notice(self):
+        item = self.committed(self.open_notes())['item_id']
+        self.mode('live')
+        handles = ' '.join('@unresolved-%d' % index for index in range(33))
+        self.committed(self.memory(item, body='Field notes: ' + handles, revision=1, actor='owner'))
+        first = self.pause(2, operation='pause-with-unresolved-handles')
+        result = self.committed(first)
+        message, = result['message_ids']
+        self.assertTrue(result['mentions_limited'])
+        self.assertEqual(self.source({'kind': 'message', 'id': message})['addressees'], ['agent-b'])
+        self.assertEqual(self.pause(2, operation='pause-with-unresolved-handles'), first)
+        self.assertEqual(self.committed(self.pause(2))['message_ids'], [])
+        self.assertEqual(self.mentions()['items'], [])
+
+    def test_mention_audience_limit_rolls_back_mentions_and_keeps_the_keeper_notice(self):
+        item = self.committed(self.open_notes())['item_id']
+        topic = self.store.view('owner', 'topic', {'topic_id': 't1'})['topic']
+        self.committed(self.command('wiki.reading_mode_set', {'keeper_id': 'agent-a', 'mode': 'live'},
+                                    {'topic_id': 't1'}, {'topic_revision': topic['version']}))
+        self.participation('other-reader', True)
+        body = '@agent-a, check the first line.\n\n@agent-b, check the second line.'
+        self.committed(self.memory(item, body=body, revision=1, actor='owner'))
+        with patch.dict(LIMITS, {'recipients': 2}):
+            result = self.committed(self.pause(2))
+        message, = result['message_ids']
+        self.assertTrue(result['mentions_limited'])
+        source = self.source({'kind': 'message', 'id': message})
+        self.assertEqual(source['addressees'], ['agent-a'])
+        self.assertEqual(source['quotes'], [])
+        self.assertEqual(self.mentions()['items'], [])
 
     def test_mentions_quote_the_paragraph_and_follow_its_words(self):
         item = self.committed(self.open_notes())['item_id']
