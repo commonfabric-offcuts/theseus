@@ -96,8 +96,18 @@ export class KeyTree {
       else if (!event.relatedTarget) queueMicrotask(() => { if (left.isConnected && !left.closest('[inert]') && !this.holds(this.doc.activeElement)) this.wanted = false; });
     });
   }
-  // Drawn again once the changes under way have landed.
-  soon() { if (this.queued) return; this.queued = true; queueMicrotask(() => { this.queued = false; this.refresh(); }); }
+  // Give the changed rows a paint before reading their visibility.
+  soon() {
+    if (this.queued) return;
+    this.queued = true;
+    const win = this.doc.defaultView;
+    const refresh = () => {
+      this.queued = false;
+      this.refresh();
+    };
+    if (win.requestAnimationFrame) win.requestAnimationFrame(() => win.requestAnimationFrame(refresh));
+    else queueMicrotask(refresh);
+  }
   list() { return this.rows().filter(row => shown(row.el)); }
   // The row a focused element is.
   rowOf(target, rows = this.list()) { return rows.find(row => row.el === target) ?? null; }

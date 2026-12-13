@@ -3351,7 +3351,7 @@ const messageCards = {
 };
 
 function exchangePlaceholder(item) {
-  const entry = node('span');
+  const entry = node('span', undefined, 'exchange-placeholder');
   Object.assign(entry.dataset, { id: item.id, seq: String(item.seq), exchangePlaceholder: '' });
   entry.hidden = true;
   return entry;

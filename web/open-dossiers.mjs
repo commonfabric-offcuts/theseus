@@ -31,19 +31,21 @@ function element(doc, tag, className) {
 // Read the visible rows before a synchronous fold or refill. Keep the first
 // survivor at its reading position and let the scrollport clamp at its edges.
 function holdScroll(port, selector, clipTo) {
-  if (!port?.getClientRects().length) return null;
+  const candidates = port?.querySelectorAll(selector);
+  if (!candidates?.length || !port.getClientRects().length) return null;
   const frame = port.getBoundingClientRect(), clip = clipTo?.getBoundingClientRect();
   const top = Math.max(frame.top + port.clientTop, clip?.top ?? 0, 0);
   const bottom = Math.min(frame.top + port.clientTop + port.clientHeight, clip?.bottom ?? Infinity,
     port.ownerDocument.defaultView.innerHeight);
   const anchors = [], clipped = [];
-  for (const row of port.querySelectorAll(selector)) {
+  for (const row of candidates) {
     const box = row.getBoundingClientRect();
     if (!box.height || box.bottom <= top || box.top >= bottom) continue;
     const choices = box.top >= top && box.bottom <= bottom ? anchors : clipped;
     choices.push({ row, offset: box.top - frame.top });
   }
-  let heldTop = port.scrollTop;
+  if (!anchors.length && !clipped.length) return null;
+  let heldTop;
   return {
     restore() {
       if (!port.isConnected) return;
@@ -252,13 +254,14 @@ export class OpenDossiers {
     this.hideFeedbackButton = null;
   }
 
-  list() {
+  list(rail = false) {
     const box = element(this.doc, 'div', 'open-dossiers-list');
     const list = element(this.doc, 'ul', 'open-dossiers-rows');
     const note = element(this.doc, 'p', 'open-dossiers-status');
     note.setAttribute('role', 'status');
     const more = element(this.doc, 'button', 'open-dossiers-more quiet');
     more.type = 'button';
+    if (rail) more.tabIndex = -1;
     more.hidden = true;
     more.onclick = () => {
       const page = this.pageFor(list);
@@ -280,8 +283,8 @@ export class OpenDossiers {
     this.rail?.list.cancelMenu();
     this.rail?.list.below.dispose();
     this.rail?.hideQuiet?.remove();
-    const view = this.list();
-    view.below = this.watchRowsBelow(view, part.disclosure);
+    const view = this.list(true);
+    view.below = this.watchRowsBelow(view, part.disclosure, true);
     this.rail = { part, visible, list: view };
     if (this.hideDossiers) {
       if (!this.popupHide) {
@@ -295,13 +298,14 @@ export class OpenDossiers {
     part.details.hidden = false;
     part.details.open = open || Boolean(this.narrowed);
     part.paintDisclosure();
-    this.paint();
-    this.shown();
+    this.paint(this.holdScroll({ includeRail: false }));
+    this.shown({ deferVisibility: true });
   }
 
-  watchRowsBelow({ box, list, more }, fallback) {
+  watchRowsBelow({ box, list, more }, fallback, rail = false) {
     const button = element(this.doc, 'button', 'open-dossiers-below quiet');
     button.type = 'button';
+    if (rail) button.tabIndex = -1;
     button.hidden = true;
     let frame = null, rows = null;
     const measure = () => {
@@ -554,14 +558,14 @@ export class OpenDossiers {
     this.shown();
   }
 
-  shown() {
-    this.queuePage(this.unfiltered);
-    if (this.narrowed) this.queuePage(this.narrowed);
+  shown({ deferVisibility = false } = {}) {
+    this.queuePage(this.unfiltered, deferVisibility);
+    if (this.narrowed) this.queuePage(this.narrowed, deferVisibility);
   }
 
-  queuePage(page) {
+  queuePage(page, deferVisibility) {
     const needsRead = () => page.dirty || page.moreRequest && !page.error;
-    if (!needsRead() || page.queued || page.busy || !this.seen(page)) return;
+    if (!needsRead() || page.queued || page.busy || (!deferVisibility && !this.seen(page))) return;
     page.queued = true;
     this.win.requestAnimationFrame(() => {
       page.queued = false;
@@ -1028,8 +1032,8 @@ export class OpenDossiers {
     for (const id of ids) if (this.rail?.list.rows.has(id)) this.archivedFromRail.add(id);
   }
 
-  holdScroll() {
-    const list = this.rail?.visible() ? this.rail.list.box : null;
+  holdScroll({ includeRail = true } = {}) {
+    const list = includeRail && this.rail?.visible() ? this.rail.list.box : null;
     const rail = list?.closest('#things');
     const popup = holdScroll(this.popup?.open ? this.popList.box : null, ROW);
     const rows = holdScroll(list, ROW, rail);
@@ -1162,6 +1166,8 @@ export class OpenDossiers {
     const controls = makeDossierListRow(this.doc, 'button', { folder: true });
     controls.button.type = 'button';
     controls.button.dataset.openDossier = id;
+    // The rail tree gives one row the Tab stop on its next refresh.
+    if (rail) controls.button.tabIndex = -1;
     item.append(controls.button);
     if (this.hideDossiers) {
       const action = controls.unreadAction = element(this.doc, 'button', 'open-dossier-unread-action');
@@ -1169,6 +1175,7 @@ export class OpenDossiers {
       action.hidden = true;
       action.title = UNREAD_TIP;
       action.dataset.openDossierUnread = id;
+      if (rail) action.tabIndex = -1;
       controls.unread.classList.add('unread-count');
       action.append(controls.unread);
       action.onclick = () => this.land(controls.button, true).catch(this.failed);
