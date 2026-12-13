@@ -50,6 +50,12 @@ try {
   const link = (folderId, topicId) => rows(folderId).filter({ hasText: topics.find(topic => topic.id === topicId).title });
   const bar = page.getByRole('group', { name: 'Topic selection' });
   const undo = page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true });
+  const useUndo = async () => {
+    const undone = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      response.request().postDataJSON().kind === 'folder.place_undo');
+    await undo.click();
+    saved(await (await undone).json());
+  };
   const state = (reply, topicId) => {
     const item = reply.items.find(item => item.id === topicId);
     return { home: item.home, aliases: item.aliases };
@@ -108,7 +114,7 @@ try {
   assert.equal(await bar.locator('strong').textContent(), '2 selected');
   assert.equal(await link(home.id, 'range-middle').getAttribute('aria-selected'), null);
   await rows(home.id).first().click({ button: 'right' });
-  const menu = page.getByRole('menu', { name: 'This topic' });
+  const menu = page.getByRole('menu', { name: 'Selected topics' });
   await menu.waitFor();
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'hidden' });
@@ -135,7 +141,7 @@ try {
   await undo.waitFor();
   const moved = await projection();
   for (const topic of topics) assert.deepEqual(state(moved, topic.id), { home: dest.id, aliases: [] });
-  await undo.click();
+  await useUndo();
   await rows(home.id).nth(2).waitFor();
   await expectSameLocations(before);
 
@@ -173,7 +179,7 @@ try {
   await link(home.id, 'range-middle').click();
   await page.waitForURL(url => url.searchParams.get('topic') === 'range-middle');
   await page.getByRole('heading', { name: 'Second topic' }).waitFor();
-  await undo.click();
+  await useUndo();
   await undo.waitFor({ state: 'hidden' });
   await page.waitForFunction(id => document.querySelectorAll(`.ol-folder[data-folder-id="${id}"] a[data-topic-id]`).length === 1, dest.id);
   await expectSameLocations(before);
@@ -189,7 +195,7 @@ try {
   const renamed = page.locator('button.ol-folder-name').filter({ hasText: 'Renamed by the chooser' });
   await renamed.waitFor();
   await page.screenshot({ path: out + '/undo-new-folder.png' });
-  await undo.click();
+  await useUndo();
   await renamed.waitFor({ state: 'detached' });
   await expectSameLocations(before);
 
@@ -206,10 +212,7 @@ try {
   await fallbackName.fill('Renamed in the selection bar');
   await fallbackName.press('Enter');
   await fallbackName.waitFor({ state: 'hidden' });
-  const undone = page.waitForResponse(response => response.url().endsWith('/api/command') &&
-    response.request().postDataJSON().kind === 'folder.place_undo');
-  await undo.click();
-  assert.equal((await (await undone).json()).status, 'committed');
+  await useUndo();
   await expectSameLocations(before);
 
   assert.deepEqual(report.commands.map(command => command.kind), ['folder.place', 'folder.place_undo',

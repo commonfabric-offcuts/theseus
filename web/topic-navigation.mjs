@@ -618,7 +618,7 @@ export class TopicRail {
     if (drawn.get(link) !== shows) {
       drawn.set(link, shows);
       const showWaitBadge = hasReaderWait(item, this.reader);
-      if (showWaitBadge || alias) {
+      if (showWaitBadge || alias || aliasesTruncated) {
         const title = document.createElement('span');
         title.className = 'topic-rail-title';
         title.textContent = item.title;
@@ -628,13 +628,18 @@ export class TopicRail {
           mark.className = 'ol-alias-arrow'; mark.setAttribute('aria-hidden', 'true'); mark.textContent = ' ↗';
           title.append(mark);
         }
+        if (aliasesTruncated) {
+          const more = document.createElement('span');
+          more.className = 'sr-only'; more.textContent = ' Also in more folders than the rail lists.';
+          title.append(more);
+        }
       } else link.textContent = item.title;
       paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
       // On hover, the whole title (a one-line row may cut it short), then what was seen there, if anything.
       const seen = link.title;
       if (alias) link.setAttribute('data-folder-alias', '');
       else if (this.aliasOf) link.removeAttribute('data-folder-alias');
-      link.title = [alias ?? item.title, seen, aliasesTruncated ? 'and more' : ''].filter(Boolean).join(' · ');
+      link.title = [alias ?? item.title, seen, aliasesTruncated ? 'Also in more folders than the rail lists.' : ''].filter(Boolean).join(' · ');
     }
     if (this.selectTopic) link.draggable = hasPlacement(item);
     const waiting = validWaitCounts(item.wait_counts) ? waitTotal(item.wait_counts) : item.cover_waiting;
