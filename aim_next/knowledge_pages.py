@@ -74,6 +74,13 @@ class WikiPages(WikiNotes):
         self._change(db, "workspace", workspace_id, "knowledge_page", page_id, 1)
         return {"page_id": page_id, "changed": True}, [{"kind": "knowledge_page", "id": page_id, "version": 1}]
 
+    @staticmethod
+    def _insert_wiki_page(db, workspace_id, topic_id, name, kind, now):
+        page_id = "kp-" + uuid.uuid4().hex
+        db.execute("INSERT INTO knowledge_pages(id,workspace_id,topic_id,name,name_key,kind,created_ms) "
+                   "VALUES (?,?,?,?,?,?,?)", (page_id, workspace_id, topic_id, name, name_key(name), kind, now))
+        return page_id
+
     def _command_knowledge_page_create(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         if set(target) != {"topic_id"} or set(args) != {"name", "kind"}:
@@ -81,9 +88,7 @@ class WikiPages(WikiNotes):
         topic = self._topic(db, actor, target["topic_id"])
         workspace_id = self._workspace(db, actor, topic["workspace_id"])["id"]
         name, kind = _label(args["name"], "Name"), _label(args["kind"], "Kind")
-        page_id = "kp-" + uuid.uuid4().hex
-        db.execute("INSERT INTO knowledge_pages(id,workspace_id,topic_id,name,name_key,kind,created_ms) "
-                   "VALUES (?,?,?,?,?,?,?)", (page_id, workspace_id, topic["id"], name, name_key(name), kind, _now_ms()))
+        page_id = self._insert_wiki_page(db, workspace_id, topic["id"], name, kind, _now_ms())
         return self._wiki_page_change(db, workspace_id, page_id)
 
     def _wiki_edit_page(self, db, actor, envelope, arguments, *, allow_retired=False):

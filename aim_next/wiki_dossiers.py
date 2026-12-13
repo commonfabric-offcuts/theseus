@@ -12,7 +12,7 @@ from .knowledge import RECALL_SECONDS
 from .removal import VISIBLE as NOT_UNSENT
 from .stacks import MEMBERS, StackRoots, _LATEST_STACK_JOIN
 from .whispers import VISIBLE
-from .wiki_proposals import PROPOSAL_FROM
+from .wiki_proposals import PROPOSAL_COUNTS, PROPOSAL_FROM
 
 
 FILING_OFFER_MS = 30 * 60 * 1000
@@ -22,7 +22,7 @@ NEXT_DONE_NOTICE = (
 )
 DONE_NOTICE_RANGE = (DONE_NOTICES, "wiki_done_notice;")
 DONE_NOTICE_DUE = "wiki_done_notice_due_ms"
-OFFER_PROPOSALS = (MEMBERS + " SELECT count(*)" + PROPOSAL_FROM
+OFFER_PROPOSALS = (MEMBERS + " " + PROPOSAL_COUNTS + PROPOSAL_FROM
                    + " AND f.dossier_id IN (SELECT id FROM members)")
 
 # Seek the page's facts, then each fact's sources. A cited message can be
@@ -180,7 +180,7 @@ class WikiDossiers:
         wiki = self._wiki(db, actor, args.get("wiki_id"))
         dossier, topic = self._public_wiki_dossier(db, actor, wiki, args.get("message_id"))
         answer = {"instance_id": self.instance_id, "wiki_id": wiki["id"], "dossier_id": dossier["id"],
-                  "proposal_count": 0, "expires_ms": None, "partial": False}
+                  "proposal_count": 0, "new_page_count": 0, "expires_ms": None, "partial": False}
         aside = self._act_value(db, dossier["id"], "aside", actor) or {}
         done = aside.get("done") or {}
         keeper = wiki["keeper_id"]
@@ -212,17 +212,17 @@ class WikiDossiers:
         deadline = time.monotonic() + RECALL_SECONDS
         db.set_progress_handler(lambda: time.monotonic() >= deadline, 250)
         try:
-            count = db.execute(OFFER_PROPOSALS, {
+            count, new_page_count = db.execute(OFFER_PROPOSALS, {
                 "actor": actor, "wiki": wiki["id"], "workspace": wiki["workspace_id"],
                 "state": "proposed", "root": dossier["id"],
-            }).fetchone()[0]
+            }).fetchone()
         except sqlite3.OperationalError as error:
             if str(error) != "interrupted":
                 raise
-            return dict(answer, partial=True, proposal_count=None, expires_ms=offer["expires_ms"])
+            return dict(answer, partial=True, proposal_count=None, new_page_count=None, expires_ms=offer["expires_ms"])
         finally:
             db.set_progress_handler(None, 0)
-        return dict(answer, proposal_count=count, expires_ms=offer["expires_ms"])
+        return dict(answer, proposal_count=count, new_page_count=new_page_count, expires_ms=offer["expires_ms"])
 
     def _view_knowledge_page_dossiers(self, db, actor, args):
         page = self._wiki_page(db, actor, args.get("page_id"))
