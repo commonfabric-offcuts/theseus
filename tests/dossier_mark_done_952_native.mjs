@@ -6,7 +6,9 @@ import { fixtureControl } from './fixture_control.mjs';
 import { Api } from '../web/api.mjs';
 import { routeHref } from '../web/topic-navigation.mjs';
 
-const [output, engine = 'chromium'] = process.argv.slice(2);
+const [output, engine = 'chromium', viewport] = process.argv.slice(2);
+const widths = viewport ? [Number(viewport)] : [1280, 390];
+assert.ok(widths.every(width => width === 1280 || width === 390));
 const { [engine]: driver } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
 await mkdir(output, { recursive: true });
 const report = { revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), engine, cells: [] };
@@ -27,7 +29,7 @@ try {
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     return receipt.result;
   };
-  for (const width of [1280, 390]) {
+  for (const width of widths) {
     const phone = width === 390;
     const topic = 'dossier-mark-done-' + width, other = 'fixture-other-person';
     const title = ('Review the finished workshop schedule and preparations for Thursday morning. ').repeat(5).trim();
@@ -111,10 +113,7 @@ try {
       // Scrolling the anchor closes any open menu. Let that scroll settle
       // before the touch opens its sheet.
       await trigger.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      // The title tool is visible while focused. Keyboard activation keeps that
-      // focus in WebKit's desktop touch emulation while opening the phone sheet.
-      if (engine === 'webkit') await trigger.press('Enter');
-      else await press(trigger);
+      await press(trigger);
     };
     await page.goto(facts.origin + '/?topic=' + topic);
     await page.locator('body[data-ready=true]').waitFor();
