@@ -229,6 +229,7 @@ class WikiSchemaCase(ReaderCase):
             self.db.execute("UPDATE knowledge_facts SET about='p2' WHERE id='f1'")
         self.assertEqual(self.sql(query), [page])
         self.assertEqual(self.sql("SELECT ref FROM search_documents WHERE source_id='f1'"), [("p2",)])
+        self.assertEqual(self.matches("Context OR comment"), [])
 
     def test_page_facts_timeline_sources_and_contents_use_their_indexes(self):
         for index, query, params in (
