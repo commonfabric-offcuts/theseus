@@ -8,6 +8,7 @@ from .dossier_tags import _tag_name
 from .whispers import actor_kind, private_source_refused
 from .memory_transfer import MemoryTransfers
 from .page_tags import PAGE_MARKS
+from .wiki_notes import NOTES_PREFIX, write_page_links
 
 
 MEMORY_SCHEMA = [
@@ -164,6 +165,9 @@ class Memory(MemoryTransfers):
                    "SELECT item_id,?,?,?,title,body,attachments,refs,draft,? FROM memory_revisions WHERE item_id=? AND revision=?",
                    (revision, actor, operation_id, int(deleted), item["id"], item["current_revision"]))
         db.execute("UPDATE memory_items SET current_revision=? WHERE id=?", (revision, item["id"]))
+        db.execute("INSERT INTO page_links(item_id,revision,page_id) "
+                   "SELECT item_id,?,page_id FROM page_links WHERE item_id=? AND revision=?",
+                   (revision, item["id"], item["current_revision"]))
         self._refresh_page_tags(db, item["id"])
         result, affected = self._memory_changed(db, item["id"], {"kind": item["scope_kind"], "id": item["scope_id"]}, revision)
         return dict(result, deleted=deleted), affected
@@ -363,6 +367,9 @@ class Memory(MemoryTransfers):
         return title, body, attachments, refs, args.get("draft")
 
     def _command_memory_create(self, db, actor, envelope):
+        item_id = _identifier(envelope['target'].get('item_id'), 'item_id')
+        if item_id.startswith(NOTES_PREFIX):
+            raise Refusal('INVALID_ARGUMENT', 'Open a Wiki Notes page through its Wiki page')
         return self._write_memory(db, actor, envelope, creating=True)
 
     def _command_memory_revise(self, db, actor, envelope):
@@ -406,6 +413,7 @@ class Memory(MemoryTransfers):
         db.execute("INSERT INTO memory_revisions(item_id,revision,author_id,operation_id,title,body,attachments,refs,draft) "
                    "VALUES (?,?,?,?,?,?,?,?,?)", (item_id, revision + 1, actor, envelope["operation_id"], title, body,
                                                    _json(attachments), _json(refs), int(draft)))
+        write_page_links(db, actor, item_id, revision + 1, body)
         # Whoever writes a revision has read it, so their own edit never marks
         # the page changed for them. The write is already its own change.
         db.execute("INSERT INTO memory_reads(actor_id,item_id,revision) VALUES (?,?,?) "
