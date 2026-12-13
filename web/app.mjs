@@ -4010,7 +4010,6 @@ function paintStarredStatus() {
 function dossierSourceNotice(root, state, linkWords, message = null) {
   const line = node('span', undefined, 'dossier-source-status');
   line.setAttribute('role', 'status');
-  line.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); });
   line.dataset.dossierSource = root; line.dataset.sourceState = state;
   line.classList.toggle('sr-only', state === 'loading');
   const link = node('a', linkWords);
