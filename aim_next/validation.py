@@ -317,6 +317,7 @@ VIEWS = {
     "operator_delegation": {"workspace_id"}, "my_operator_grants": {"cursor", "limit"},
     "workspaces": {"cursor", "limit", "reached", "ended"},
     "workspace_counts": {"workspace_ids", "folder_counts"},
+    "folder_topic_count": {"workspace_id", "folder_id"},
     "outcome_light": {"workspace_id", "oldest_wait"},
     "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build", "scope", "folder_id"},
     "topic": {"topic_id"},

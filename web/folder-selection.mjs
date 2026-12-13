@@ -364,7 +364,8 @@ export class FolderSelection {
     return new Promise(complete => { void this.submit({ envelope, complete }); });
   }
 
-  async finish({ outcome, mode, name, parentId }, answer, sameRun) {
+  async finish(action, answer, sameRun) {
+    const { outcome, mode, name, parentId } = action;
     const handles = this.outline.handles;
     if (!this.admits(handles)) return;
     if (answer.status !== 'committed') {
@@ -374,6 +375,10 @@ export class FolderSelection {
       return;
     }
     const result = answer.result;
+    if (mode === 'move-folder' || mode === 'undo-folder-move') {
+      await this.outline.folderMoves.finish(action, result, sameRun);
+      return;
+    }
     if (mode === 'delete') {
       this.outline.tree.say(`Deleted folder “${name}”.`);
       await this.outline.reloadTopicPlacements(outcome);

@@ -139,6 +139,23 @@ class TopicFolderCommandsCase(PipelineCase):
         return self.sql("SELECT id,position,revision FROM topic_folders WHERE workspace_id='w1' "
                         "AND parent_id IS ? ORDER BY position,id", (parent,))
 
+    def test_drag_count_of_folder_subtree_deduplicates_aliases(self):
+        parent = self.folder("Parent", topic_ids=["t1"])
+        child = self.folder("Child", parent_id=parent["id"])
+        elsewhere = self.folder("Elsewhere")
+        self.committed(self.place(["t1"], child["id"], "alias"))
+        self.committed(self.place(["t1"], elsewhere["id"], "alias"))
+        def count(folder, actor="owner"):
+            return self.store.view(actor, "folder_topic_count", {"workspace_id": "w1", "folder_id": folder["id"]})
+        self.assertEqual(count(parent)["topic_count"], 1)
+        self.assertEqual(count(parent)["revision"], parent["revision"])
+        self.assertEqual(count(child)["topic_count"], 1)
+        self.assertEqual(count(parent, "outsider")["error"]["code"], "FORBIDDEN")
+        moved = self.committed(self.change_folder("move", child, parent_id=elsewhere["id"]))["folder"]
+        self.assertEqual(count(parent)["topic_count"], 1)
+        self.assertEqual(count(elsewhere)["topic_count"], 1)
+        self.assertEqual(count(moved)["revision"], moved["revision"])
+
     def test_folder_move_preserves_contents_and_undo_restores_sibling_positions(self):
         parent = self.folder("New parent")["id"]
         first = self.folder("First", parent_id=parent)
