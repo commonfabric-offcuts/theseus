@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import uuid
 
-from .contract import LIMITS, READABLE, Refusal, _json
+from .contract import LIMITS, READABLE, Refusal, _identifier, _json
 from .delivery import _now_ms
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .invite import name_key
@@ -70,13 +70,23 @@ SOURCE_VISIBLE = """
     END
 """
 
-OPEN_QUESTIONS = """
-    WITH questions AS MATERIALIZED (
-        SELECT q.id,q.revision,q.subject,q.words,q.created_ms FROM knowledge_facts q INDEXED BY knowledge_page_facts
-        WHERE q.about=:home AND q.state='current' AND q.section=:section
-          AND q.workspace_id=:workspace AND q.kind='question'
-        ORDER BY q.created_ms DESC,q.id LIMIT :limit
-    )
+QUESTION_ROWS = """
+    SELECT q.id,q.revision,q.subject,q.words,q.created_ms FROM knowledge_facts q INDEXED BY knowledge_page_facts
+    WHERE q.about=:home AND q.state='current' AND q.section=:section
+      AND q.workspace_id=:workspace AND q.kind='question'
+"""
+QUESTION_ORDER = " ORDER BY created_ms DESC,id LIMIT :limit"
+
+
+def _questions_after(selection):
+    # The timestamp descends while IDs ascend. Seek both parts of a tie
+    # with an equality range, then take the strictly older range.
+    same_time = selection + " AND q.created_ms=:after AND q.id>:after_id" + QUESTION_ORDER
+    older = selection + " AND q.created_ms<:after" + QUESTION_ORDER
+    return f"SELECT * FROM ({same_time}) UNION ALL SELECT * FROM ({older})" + QUESTION_ORDER
+
+
+QUESTION_DETAILS = """
     SELECT q.*,a.id AS answer_id,a.revision AS answer_revision,a.subject AS answer_subject,
            a.words AS answer_words,a.state AS answer_state,
            (SELECT json_group_array(json_object('kind',kind,'ref',ref,'label',label,'revision',revision,
@@ -103,21 +113,27 @@ OPEN_QUESTIONS = """
     ORDER BY q.created_ms DESC,q.id
 """
 
-FRONTIER = """
-    SELECT q.id,q.revision,q.subject,q.words,q.why FROM knowledge_facts q INDEXED BY knowledge_page_facts
+OPEN_QUESTIONS = "WITH questions AS MATERIALIZED (" + QUESTION_ROWS + QUESTION_ORDER + ")" + QUESTION_DETAILS
+OPEN_QUESTIONS_AFTER = "WITH questions AS MATERIALIZED (" + _questions_after(QUESTION_ROWS) + ")" + QUESTION_DETAILS
+
+FRONTIER_ROWS = """
+    SELECT q.id,q.revision,q.subject,q.words,q.why,q.created_ms FROM knowledge_facts q INDEXED BY knowledge_page_facts
     WHERE q.about=:home AND q.state='proposed' AND q.section=:section
       AND q.workspace_id=:workspace AND q.kind='question'
       AND EXISTS (SELECT 1 FROM knowledge_links l WHERE l.fact_id=q.id AND l.rel='proposed_for'
                   AND l.target_kind='wiki' AND l.target_id=:wiki)
-    ORDER BY q.created_ms DESC,q.id LIMIT :limit
 """
+FRONTIER = FRONTIER_ROWS + QUESTION_ORDER
+FRONTIER_AFTER = _questions_after(FRONTIER_ROWS)
 
-RESEARCH_PAGES = (
+PAGE_ROWS = (
     " FROM knowledge_wiki_pages member INDEXED BY knowledge_wiki_contents "
     "CROSS JOIN knowledge_pages p ON p.id=member.page_id CROSS JOIN workspaces w ON w.id=p.workspace_id "
-    "WHERE member.wiki_id=:wiki AND p.kind=:kind AND p.state='current' AND " + RECALL_READABLE +
-    " ORDER BY member.position,member.page_id LIMIT :limit"
+    "WHERE member.wiki_id=:wiki AND p.kind=:kind AND p.state='current' AND " + RECALL_READABLE
 )
+PAGE_ORDER = " ORDER BY member.position,member.page_id LIMIT :limit"
+RESEARCH_PAGES = PAGE_ROWS + PAGE_ORDER
+RESEARCH_PAGES_AFTER = PAGE_ROWS + " AND (member.position,member.page_id) > (:after,:after_id)" + PAGE_ORDER
 
 READING_FIELDS = """
     (SELECT coalesce(f.value,f.words) FROM knowledge_facts f INDEXED BY knowledge_page_facts
@@ -155,6 +171,33 @@ def _question_view(row):
     status = ("contested" if row["answer_state"] == "wrong" else "answered" if answer else
               "in_progress" if dossier else "open")
     return dict(item, answer=answer, find_out=dossier, status=status)
+
+
+CONCEPT_COLUMNS = "SELECT p.id,p.name,p.topic_id,member.position"
+SOURCE_COLUMNS = CONCEPT_COLUMNS + "," + READING_FIELDS
+RESEARCH_SECTIONS = {
+    "open_questions": (OPEN_QUESTIONS, OPEN_QUESTIONS_AFTER, "created_ms", None),
+    "frontier": (FRONTIER, FRONTIER_AFTER, "created_ms", None),
+    "concepts": (CONCEPT_COLUMNS + RESEARCH_PAGES, CONCEPT_COLUMNS + RESEARCH_PAGES_AFTER, "position", "concept"),
+    "reading_list": (SOURCE_COLUMNS + RESEARCH_PAGES, SOURCE_COLUMNS + RESEARCH_PAGES_AFTER, "position", "source"),
+}
+
+
+def _research_after(wiki_id, section, cursor):
+    if section is not None and (not isinstance(section, str) or section not in RESEARCH_SECTIONS):
+        raise Refusal("INVALID_ARGUMENT", "Choose a Research Home section")
+    if cursor is None:
+        return None, None
+    if (not isinstance(cursor, list) or len(cursor) != 4 or section is None
+            or cursor[:2] != [wiki_id, section]):
+        raise Refusal("INVALID_ARGUMENT", "Use a cursor from this Wiki and section")
+    order, item_id = cursor[2:]
+    if order is None and item_id is None:
+        # A first row too large for the shared Home budget starts a full section page.
+        return None, None
+    if type(order) is not int or not -(2**63) <= order < 2**63:
+        raise Refusal("INVALID_ARGUMENT", "Use a cursor from this Wiki and section")
+    return order, _identifier(item_id, "cursor item")
 
 
 class ResearchWikis:
@@ -205,15 +248,7 @@ class ResearchWikis:
         self._signal_knowledge_topic(db, wiki["topic_id"])
         return {"wiki_id": wiki["id"], "home_page_id": home, "facts": facts}, affected
 
-    def _view_knowledge_research(self, db, actor, args):
-        wiki = self._research_wiki(db, actor, args.get("wiki_id"))
-        home = self._research_home(db, wiki)
-        current = reading.get()
-        now = _now_ms()
-        params = {"wiki": wiki["id"], "workspace": wiki["workspace_id"], "home": home, "actor": actor,
-                  "hold_since": (current.now if current else now) - LIMITS["edit_hold_ms"],
-                  "agent": self._actor(db, actor)["kind"] == "agent", "section": QUESTION_SECTION,
-                  "limit": HOME_LIMIT + 1, "keeper": wiki["keeper_id"], "since": now - WEEK_MS}
+    def _research_header(self, db, wiki, params):
         recorded = db.execute(RECORDED_BY_KEEPER, params).fetchone()[0]
         researcher = db.execute(
             "SELECT a.id,substr(a.name,1,128) AS name FROM metadata setting CROSS JOIN actors a ON a.id=setting.value "
@@ -224,30 +259,57 @@ class ResearchWikis:
             "WHERE m.workspace_id=w.id AND m.actor_id=a.id))",
             {"workspace": wiki["workspace_id"], "key": RESEARCH_AGENT_KEY + wiki["workspace_id"]},
         ).fetchone()
-        answer = {"instance_id": self.instance_id, "wiki_id": wiki["id"], "home_page_id": home,
-                  "header": {"keeper_id": wiki["keeper_id"], "cadence": wiki["cadence"],
-                             "approve_first": bool(wiki["approve_first"]), "last_run_ms": wiki["last_run_ms"], "recorded_last_week": recorded,
-                             "research_agent_id": researcher["id"] if researcher else None,
-                             "research_agent_name": researcher["name"] if researcher else None},
-                  "partial": {}}
-        sections = (
-            ("open_questions", OPEN_QUESTIONS, params, _question_view),
-            ("frontier", FRONTIER, params, dict),
-            ("concepts", "SELECT p.id,p.name,p.topic_id" + RESEARCH_PAGES, dict(params, kind="concept"), dict),
-            ("reading_list", "SELECT p.id,p.name,p.topic_id," + READING_FIELDS + RESEARCH_PAGES,
-             dict(params, kind="source"), dict),
-        )
-        # Give each section room even when the preceding section has long source refs.
-        section_bytes = (LIMITS["summary_utf8_bytes"] - 2048) // len(sections)
-        for key, sql, bindings, project in sections:
-            rows = db.execute(sql, bindings).fetchall()
-            items, remaining = [], section_bytes
+        return {"keeper_id": wiki["keeper_id"], "cadence": wiki["cadence"],
+                "approve_first": bool(wiki["approve_first"]), "last_run_ms": wiki["last_run_ms"],
+                "recorded_last_week": recorded, "research_agent_id": researcher["id"] if researcher else None,
+                "research_agent_name": researcher["name"] if researcher else None}
+
+    def _view_knowledge_research(self, db, actor, args):
+        wiki = self._research_wiki(db, actor, args.get("wiki_id"))
+        section = args.get("section")
+        after, after_id = _research_after(wiki["id"], section, args.get("cursor"))
+        sections = RESEARCH_SECTIONS if section is None else {section: RESEARCH_SECTIONS[section]}
+        answer = {"instance_id": self.instance_id, "wiki_id": wiki["id"], "partial": {}, "next_cursor": {}}
+        params = {"wiki": wiki["id"], "workspace": wiki["workspace_id"], "actor": actor, "section": QUESTION_SECTION,
+                  "limit": HOME_LIMIT + 1, "after": after, "after_id": after_id}
+        if section is None or section in ("open_questions", "frontier"):
+            params["home"] = self._research_home(db, wiki)
+            answer["home_page_id"] = params["home"]
+        if section is None or section == "open_questions":
+            current = reading.get()
+            now = current.now if current else _now_ms()
+            params["hold_since"] = now - LIMITS["edit_hold_ms"]
+            params["agent"] = self._actor(db, actor)["kind"] == "agent"
+        if section is None:
+            answer["header"] = self._research_header(
+                db, wiki, dict(params, keeper=wiki["keeper_id"], since=_now_ms() - WEEK_MS))
+        # Count the real envelope before dividing space among its sections,
+        # then account for each section's actual continuation as it grows.
+        for key in sections:
+            answer[key] = []
+            answer["partial"][key] = False
+            answer["next_cursor"][key] = None
+        envelope_bytes = len(_json(answer).encode("utf-8"))
+        section_bytes = (LIMITS["summary_utf8_bytes"] - envelope_bytes) // len(sections)
+        for key, (first_sql, after_sql, order_key, kind) in sections.items():
+            sql = after_sql if after_id is not None else first_sql
+            rows = db.execute(sql, dict(params, kind=kind)).fetchall()
+            items, remaining = answer[key], section_bytes
+            position = [wiki["id"], key, after, after_id]
             for row in rows[:HOME_LIMIT]:
-                item = project(row)
-                remaining -= len(_json(item).encode("utf-8")) + 1
-                if remaining <= 0:
+                if key == "open_questions":
+                    item = _question_view(row)
+                else:
+                    item = {name: value for name, value in dict(row).items() if name != order_key}
+                size = len(_json(item).encode("utf-8")) + bool(items)
+                candidate_cursor = [wiki["id"], key, row[order_key], row["id"]]
+                cursor_bytes = len(_json(candidate_cursor).encode("utf-8")) - len("null")
+                if size + cursor_bytes > remaining:
                     break
+                remaining -= size
                 items.append(item)
-            answer[key] = items
-            answer["partial"][key] = len(items) < len(rows)
+                position = candidate_cursor
+            if len(items) < len(rows):
+                answer["partial"][key] = True
+                answer["next_cursor"][key] = position
         return answer

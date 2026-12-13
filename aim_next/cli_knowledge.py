@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from shlex import quote
 
 from .contract import _json
 
@@ -43,7 +44,10 @@ def register(verb):
     questions.add_argument("wiki_id")
     questions.add_argument("--question", action="append", required=True)
     questions.add_argument("--operation")
-    commands.add_parser("research").add_argument("wiki_id")
+    research = commands.add_parser("research")
+    research.add_argument("wiki_id")
+    research.add_argument("--section", choices=("open_questions", "frontier", "concepts", "reading_list"))
+    research.add_argument("--cursor", type=json.loads)
     link = commands.add_parser("link")
     link.add_argument("fact_id")
     target = link.add_mutually_exclusive_group(required=True)
@@ -162,20 +166,28 @@ class KnowledgeVerbs:
             result["fact_id"], result["fact_revision"]))
 
     def _read_research_wiki(self):
-        home = self.view("knowledge_research", {"wiki_id": self.options.wiki_id})
-        header = home["header"]
-        self.out.plain(f"{home['wiki_id']} · keeper {header['keeper_id'] or 'unset'} · "
-                       f"{header['cadence'] or 'cadence unset'} · {header['recorded_last_week']} facts this week")
-        researcher = header["research_agent_name"]
-        if researcher:
-            self.out.plain(f"Research agent · {researcher} ({header['research_agent_id']})")
-        if header["approve_first"]:
-            self.out.plain("Approval required before recording")
-        last_run = header["last_run_ms"]
-        if last_run:
-            self.out.plain(f"Last run · {datetime.fromtimestamp(last_run / 1000, timezone.utc).isoformat()}")
+        request = {"wiki_id": self.options.wiki_id}
+        if self.options.section is not None:
+            request["section"] = self.options.section
+        if self.options.cursor is not None:
+            request["cursor"] = self.options.cursor
+        home = self.view("knowledge_research", request)
+        if "header" in home:
+            header = home["header"]
+            self.out.plain(f"{home['wiki_id']} · keeper {header['keeper_id'] or 'unset'} · "
+                           f"{header['cadence'] or 'cadence unset'} · {header['recorded_last_week']} facts this week")
+            researcher = header["research_agent_name"]
+            if researcher:
+                self.out.plain(f"Research agent · {researcher} ({header['research_agent_id']})")
+            if header["approve_first"]:
+                self.out.plain("Approval required before recording")
+            last_run = header["last_run_ms"]
+            if last_run:
+                self.out.plain(f"Last run · {datetime.fromtimestamp(last_run / 1000, timezone.utc).isoformat()}")
         for key, title in (("open_questions", "Open questions"), ("frontier", "Frontier"),
                            ("concepts", "What we know"), ("reading_list", "Reading list")):
+            if key not in home:
+                continue
             self.out.plain(title)
             for item in home[key]:
                 self.out.plain(f"  {item['id']} · {item.get('subject', item.get('name'))}")
@@ -192,7 +204,8 @@ class KnowledgeVerbs:
                         via = f" via {carrier['id']}" if carrier else ""
                         self.out.plain(f"      {source['number']}. {source['kind']} · {source['ref']}{via}")
             if home["partial"][key]:
-                self.out.plain("  Partial results.")
+                cursor = quote(_json(home["next_cursor"][key]))
+                self.out.plain(f"  More · --section {key} --cursor {cursor}")
 
     def _link_knowledge(self):
         options = self.options

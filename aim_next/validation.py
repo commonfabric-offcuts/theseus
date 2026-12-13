@@ -315,7 +315,7 @@ VIEWS = {
     **PEOPLE_VIEWS,
     "knowledge": {"topic_id", "cursor", "limit"},
     "knowledge_fact": {"fact_id", "source_offset"},
-    "knowledge_research": {"wiki_id"},
+    "knowledge_research": {"wiki_id", "section", "cursor"},
     "knowledge_page": {"page_id", "history", "cursor", "limit"},
     "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit"},
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
@@ -644,6 +644,9 @@ def _view_arguments(name, args):
         elif name in ("knowledge_page_view", "knowledge_task_history"):
             from .wiki_views import wiki_view_cursor
             wiki_view_cursor(name, cursor)
+        elif name == "knowledge_research":
+            from .research_wikis import _research_after
+            _research_after(args.get("wiki_id"), args.get("section"), cursor)
         elif name == "knowledge_proposed":
             if (not isinstance(cursor, list) or len(cursor) != 2
                     or type(cursor[0]) is not int or not 0 <= cursor[0] < 2**63):

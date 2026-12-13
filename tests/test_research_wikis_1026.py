@@ -5,7 +5,8 @@ from unittest.mock import patch
 
 from aim_next.contract import LIMITS
 from aim_next.research_wikis import (
-    FRONTIER, HOME_PAGE, OPEN_QUESTIONS, READING_FIELDS, RECORDED_BY_KEEPER, RESEARCH_PAGES,
+    FRONTIER, FRONTIER_AFTER, HOME_PAGE, OPEN_QUESTIONS, OPEN_QUESTIONS_AFTER, READING_FIELDS,
+    RECORDED_BY_KEEPER, RESEARCH_PAGES,
 )
 from reader_fixture import ReaderCase
 import test_media
@@ -30,8 +31,8 @@ class ResearchWikiCase(ReaderCase):
         return self.command("knowledge.wiki_questions", {"questions": list(words)}, {"wiki_id": wiki or self.wiki},
                             actor=actor, op=op)
 
-    def home(self, actor="owner"):
-        result = self.store.view(actor, "knowledge_research", {"wiki_id": self.wiki})
+    def home(self, actor="owner", **page):
+        result = self.store.view(actor, "knowledge_research", {"wiki_id": self.wiki, **page})
         self.assertNotIn("error", result, result)
         return result
 
@@ -202,11 +203,14 @@ class ResearchWikiCase(ReaderCase):
             self.assertLessEqual(len(research["open_questions"]), 100)
             self.assertTrue(research["partial"]["open_questions"])
             args = {"actor": "owner", "agent": False, "home": home, "section": "Open questions", "workspace": "w1",
-                    "limit": 101, "wiki": self.wiki, "kind": "concept", "keeper": "agent-b", "since": 0, "hold_since": 0}
+                    "limit": 101, "wiki": self.wiki, "kind": "concept", "keeper": "agent-b", "since": 0, "hold_since": 0,
+                    "after": 2**63 - 1, "after_id": "continue-after"}
             for query, parameters, indexes in (
                 (HOME_PAGE, (self.wiki, "w1"), ["knowledge_wiki_contents"]),
                 (OPEN_QUESTIONS, args, ["knowledge_page_facts", "knowledge_link_target"]),
                 (FRONTIER, args, ["knowledge_page_facts"]),
+                (OPEN_QUESTIONS_AFTER, args, [r"knowledge_page_facts .*created_ms=\? AND id>\?"]),
+                (FRONTIER_AFTER, args, [r"knowledge_page_facts .*created_ms=\? AND id>\?"]),
                 ("SELECT p.id" + RESEARCH_PAGES, args, ["knowledge_wiki_contents"]),
                 ("SELECT p.id," + READING_FIELDS + RESEARCH_PAGES, {**args, "kind": "source"},
                  ["knowledge_wiki_contents", "knowledge_page_facts"]),
@@ -216,6 +220,106 @@ class ResearchWikiCase(ReaderCase):
                     details = "\n".join(row["detail"] for row in db.execute("EXPLAIN QUERY PLAN " + query, parameters))
                     for index in indexes:
                         self.assertRegex(details, r"SEARCH .*" + index, details)
+
+    def test_byte_and_row_cuts_keep_every_question_in_key_order(self):
+        seeded = self.committed(self.questions(*(f"Question {idx}?" for idx in range(100))))["facts"]
+        seeded += self.committed(self.questions(*(f"Question {idx}?" for idx in range(100, 150))))["facts"]
+        ids = [question["fact_id"] for question in seeded]
+        with sqlite3.connect(self.path) as db:
+            db.executemany("UPDATE knowledge_facts SET created_ms=? WHERE id=?",
+                           [(index // 5, fact) for index, fact in enumerate(ids)])
+            db.executemany("INSERT INTO knowledge_facts(id,workspace_id,topic_id,subject,words,author_id,created_ms) "
+                           "VALUES (?,'w1','t1','Answer',?,'owner',1)",
+                           [(f"answer-{index}", "田" * 500) for index in range(150)])
+            db.executemany("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'answers','fact',?)",
+                           [(f"answer-{index}", fact) for index, fact in enumerate(ids)])
+            db.executemany("INSERT INTO knowledge_sources(fact_id,kind,ref,label) VALUES (?,'path',?,?)",
+                           [(f"answer-{index}", f"survey/{source}/" + "x" * 950 + ":1", "田" * 500)
+                            for index in range(150) for source in range(3)])
+        expected = [fact for fact, in self.sql(
+            "SELECT id FROM knowledge_facts WHERE kind='question' ORDER BY created_ms DESC,id")]
+        key = "open_questions"
+        page = self.home()
+        self.assertTrue(page["partial"][key])
+        self.assertLess(len(page[key]), 100)
+        first_cursor = page["next_cursor"][key]
+        for choice in ({"wiki_id": self.make_wiki(), "section": key, "cursor": first_cursor},
+                       {"wiki_id": self.wiki, "section": "frontier", "cursor": first_cursor}):
+            self.rejected(self.store.view("owner", "knowledge_research", choice), "INVALID_ARGUMENT")
+
+        seen = [question["id"] for question in page[key]]
+        for _ in range(len(expected)):
+            if not page["partial"][key]:
+                break
+            page = self.home(section=key, cursor=page["next_cursor"][key])
+            self.assertTrue(page[key], "A continuation must make progress")
+            self.assertNotIn("frontier", page)
+            self.assertNotIn("header", page)
+            self.assertLessEqual(self.json_size(page), LIMITS["summary_utf8_bytes"])
+            for question in page[key]:
+                self.assertEqual(len(question["answer"]["sources"]), 3)
+                seen.append(question["id"])
+        self.assertEqual(seen, expected)
+        self.assertFalse(page["partial"][key])
+        self.assertIsNone(page["next_cursor"][key])
+
+    def test_a_first_question_larger_than_its_home_share_can_be_continued(self):
+        question = self.committed(self.questions("Why?"))["facts"][0]["fact_id"]
+        # JSON escaping makes these three valid path sources larger than
+        # the share allocated to Open questions on the first Home read.
+        answer = self.add_answer(sources=[
+            {"kind": "path", "ref": "\\" * 4090 + f"{index}:1", "label": "\x01" * 500}
+            for index in range(3)
+        ])
+        self.committed(self.link(answer, question))
+        first = self.home()
+        cursor = first["next_cursor"]["open_questions"]
+        self.assertEqual(first["open_questions"], [])
+        self.assertTrue(first["partial"]["open_questions"])
+        self.assertEqual(cursor, [self.wiki, "open_questions", None, None])
+        second = self.home(section="open_questions", cursor=cursor)
+        self.assertEqual([item["id"] for item in second["open_questions"]], [question])
+        self.assertFalse(second["partial"]["open_questions"])
+        self.assertIsNone(second["next_cursor"]["open_questions"])
+
+    def test_frontier_continuation_handles_questions_with_the_same_creation_time(self):
+        with patch("aim_next.wiki_proposals._now_ms", return_value=4000):
+            facts = [self.committed(self.propose())["fact_id"] for _ in range(3)]
+        with patch("aim_next.research_wikis.HOME_LIMIT", 2):
+            first = self.home()
+            cursor = first["next_cursor"]["frontier"]
+            second = self.home(section="frontier", cursor=cursor)
+        self.assertTrue(first["partial"]["frontier"])
+        self.assertEqual([item["id"] for item in first["frontier"] + second["frontier"]], sorted(facts))
+        self.assertFalse(second["partial"]["frontier"])
+        self.assertIsNone(second["next_cursor"]["frontier"])
+
+    def test_page_continuation_seeks_by_position_and_id_within_one_section(self):
+        with sqlite3.connect(self.path) as db:
+            for kind in ("concept", "source"):
+                ids = [f"{kind}-{index:03d}" for index in range(105)]
+                db.executemany("INSERT INTO knowledge_pages(id,workspace_id,topic_id,name,name_key,kind,created_ms) "
+                               "VALUES (?,'w1','t1',?,?,?,1)", [(page, page, page, kind) for page in ids])
+                db.executemany("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,?)",
+                               [(self.wiki, page, index // 3) for index, page in enumerate(ids)])
+        initial = self.home()
+        for key, kind in (("concepts", "concept"), ("reading_list", "source")):
+            with self.subTest(section=key):
+                self.assertEqual(len(initial[key]), 100)
+                self.assertTrue(initial["partial"][key])
+                with sqlite3.connect(self.path) as db:
+                    db.row_factory = sqlite3.Row
+                    statements = []
+                    db.set_trace_callback(statements.append)
+                    args = {"wiki_id": self.wiki, "section": key, "cursor": initial["next_cursor"][key]}
+                    tail = self.store._view_knowledge_research(db, "owner", args)
+                self.assertEqual([p["id"] for p in initial[key] + tail[key]],
+                                 [f"{kind}-{index:03d}" for index in range(105)])
+                self.assertFalse(tail["partial"][key])
+                self.assertIsNone(tail["next_cursor"][key])
+                section_reads = [sql for sql in statements if "knowledge_wiki_contents" in sql]
+                self.assertEqual(len(section_reads), 1)
+                self.assertIn("(member.position,member.page_id) >", section_reads[0])
 
     def test_header_and_fields_describe_current_wiki(self):
         home = self.committed(self.questions("Why?"))["home_page_id"]

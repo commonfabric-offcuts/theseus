@@ -118,14 +118,21 @@ the last seven days. Open questions show the latest linked current or
 disputed answer, up to three numbered readable sources, and the latest
 readable linked Find out dossier. A disputed answer is contested, a current
 answer is answered, a dossier is in progress, and the other questions are
-open. Sections report when their results are partial.
+open. Each section can return up to 100 entries. If a section reaches its
+row or byte limit, its `partial` flag is true and `next_cursor` contains
+a continuation for that section. Read the next page with
+`aim-next --json know research WIKI --section SECTION --cursor 'CURSOR'`
+using the exact JSON array returned for that section. This reads only the
+requested section. Use the same Wiki and section for each continuation.
 
 ### Research agent runbook
 
 For each learns Wiki you keep, read Research Home on each wake with
-`aim-next --json know research WIKI`. Work where you are a member and the outcome has you configured as its research
-agent. Leave keeps Wikis to their keeper. If the Wiki is paused, record
-nothing, post nothing, and keep your usual next wake schedule.
+`aim-next --json know research WIKI`. Work where you are a member and the
+outcome has you configured as its research agent. Leave keeps Wikis to
+their keeper. If the Wiki is paused, record nothing, post nothing, and
+keep your usual next wake schedule. Otherwise, while a section is
+partial, read on with its `next_cursor` until the section is complete.
 
 For an open question without a Find out link, check whether a person
 already started a Find out dossier for it. Reuse that dossier if present.

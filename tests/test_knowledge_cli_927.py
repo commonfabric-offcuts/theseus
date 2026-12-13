@@ -75,6 +75,20 @@ class KnowledgeCLICase(AgentVerbCase):
         [read] = self.cli_rows("know", "research", wiki)
         self.assertEqual({row["id"]: row["status"] for row in read["open_questions"]}[question], "open")
 
+    def test_cli_accepts_a_research_section_cursor_as_json(self):
+        wiki = self.committed(self.command("wiki.create", {"name": "Research", "purpose": "learns"},
+                                           {"topic_id": "t1"}))["wiki_id"]
+        [started] = self.cli_rows("know", "questions", wiki, "--question", "Why?", "--question", "When?")
+        self.committed(started)
+        with patch("aim_next.research_wikis.HOME_LIMIT", 1):
+            [first] = self.cli_rows("know", "research", wiki)
+            [second] = self.cli_rows("know", "research", wiki, "--section", "open_questions", "--cursor",
+                                     json.dumps(first["next_cursor"]["open_questions"]))
+        self.assertTrue(first["partial"]["open_questions"])
+        self.assertNotEqual(first["open_questions"][0]["id"], second["open_questions"][0]["id"])
+        self.assertFalse(second["partial"]["open_questions"])
+        self.assertNotIn("header", second)
+
     def test_cli_add_supersede_retire_and_reuse_the_search_projection(self):
         [added] = self.cli_rows("know", "add", "t1", "--subject", "Rotor",
                                 "--sources", '[{"kind":"path","ref":"spec.md:4"}]',
