@@ -9,6 +9,7 @@ from .delivery import _now_ms
 from .judgment import SHA, guarded, validate_test_sources
 from .queue_wake import _record, _save
 
+APPROVED_BUILD_BASE = "pipeline_approved_build_base.v1:"
 HANDOFF = "pipeline_build_handoff.v1:"
 HANDOFF_OFFER = "builder_handoff_offer.v1:"
 AUDIT_FREEZE = "audit_handoff_freeze.v1:"
@@ -40,6 +41,78 @@ class PieceFreezes:
             return None
         return {"base_commit": row["base_commit"], "head_commit": row["head_commit"], "files": json.loads(row["files"]),
                 "judged": bool(row["judged"]), "by": row["by_actor"], "at_ms": row["ms"], "piece_revision": row["piece_revision"]}
+
+    def _record_build_base(self, db, piece_id, base):
+        _save(db, APPROVED_BUILD_BASE + piece_id, base)
+
+    def _build_base_view(self, db, workspace, piece_id, current, cache):
+        base = _record(db, APPROVED_BUILD_BASE + piece_id)
+        if base is None:
+            return None
+        if not current:
+            return dict(base, needs_recheck=[], waiting_for_live=[])
+        releases = cache.get("build_base_releases")
+        if releases is None:
+            releases = cache["build_base_releases"] = self._shipped_numbers(db)
+        recheck = [need["number"] for need in base["needs"]
+                   if not self._build_base_need_current(db, workspace, piece_id, need, releases, cache)]
+        waiting = [need["number"] for need in base["needs"] if need["number"] not in releases]
+        return dict(base, needs_recheck=recheck, waiting_for_live=waiting)
+
+    def _build_base_need_current(self, db, workspace, piece_id, need, releases, cache):
+        # A stacked prerequisite can itself be stacked. Claims only refer
+        # to existing pieces, so follow the saved lineage without recursion.
+        pending = [(piece_id, need)]
+        seen = set()
+        while pending:
+            child, edge = pending.pop()
+            key = (child, edge["number"], edge["piece_id"], edge["freeze_revision"], edge["wait_entry"])
+            if key in seen:
+                continue
+            seen.add(key)
+            shipped = releases.get(edge["number"])
+            fences = cache.setdefault("build_base_fences", {})
+            if key[1:] not in fences:
+                fences[key[1:]] = self._build_base_still_current(db, workspace, edge, shipped)
+            if not fences[key[1:]]:
+                freeze = self._piece_freeze(db, child) if shipped else None
+                if not freeze or not db.execute("SELECT 1 FROM releases WHERE commit_sha=? AND number>=?",
+                                                (freeze["base_commit"], shipped["release"])).fetchone():
+                    return False
+                continue
+            if not shipped:
+                parent_id = edge["piece_id"]
+                parent_base = _record(db, APPROVED_BUILD_BASE + parent_id)
+                if parent_base:
+                    pending.extend((parent_id, upstream) for upstream in parent_base["needs"])
+        return True
+
+    def _build_base_still_current(self, db, workspace, need, shipped):
+        parent = self._open_piece_of(db, workspace["id"], need["number"])
+        if parent and parent["kind"] == "piece" and parent["id"] == need["piece_id"]:
+            source = self._waiting_ordinary_source(db, workspace, parent)
+            if source and source["freeze_revision"] == need["freeze_revision"]:
+                return True
+        freeze = self._piece_freeze(db, need["piece_id"])
+        if not freeze or freeze["piece_revision"] != need["freeze_revision"]:
+            return False
+        entry = db.execute("SELECT left_outcome FROM pipeline_stage_entries WHERE seq=? AND piece_id=?",
+                           (need["wait_entry"], need["piece_id"])).fetchone()
+        if entry and entry["left_outcome"] == "shipped":
+            return shipped is not None
+        if not entry or entry["left_outcome"] != "combined" or not parent or parent["kind"] != "release":
+            return False
+        if shipped:
+            commit = self._release_commit(db, parent)
+            if not db.execute("SELECT 1 FROM releases WHERE number=? AND commit_sha=?",
+                              (shipped["release"], commit)).fetchone():
+                return False
+        # Match the source of the release transfer. A returned item can be
+        # combined again with a different source while the old entry remains.
+        return db.execute("SELECT 1 FROM pipeline_facts f, json_each(f.payload,'$.pieces') source "
+                          "WHERE f.workspace_id=? AND f.kind='combine' "
+                          "AND json_extract(f.payload,'$.release')=? AND source.value=?",
+                          (workspace["id"], parent["id"], need["piece_id"])).fetchone() is not None
 
     def _release_freeze(self, db, workspace_id, release_id):
         # The combine fact names the exact source pieces. Timestamp/member

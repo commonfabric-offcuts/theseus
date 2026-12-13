@@ -460,13 +460,15 @@ class PieceClock:
             raise Refusal("LANE_BUSY", f"{lane} is already bound to Build piece {occupied['id']}")
         pipeline = self._pipeline_on(db, workspace["id"])
         releases = self._shipped_numbers(db) if pipeline["ships_in_releases"] else {}
-        item, skipped = self._next_startable(db, pipeline, releases)
+        item, skipped, base = self._next_startable(db, pipeline, releases)
         if item is None:
             raise Refusal("NO_STARTABLE_ITEM", "No item in Next can start yet")
         number = item["number"]
         if number != numbers[0]:
             raise Refusal("NEXT_ITEM_REQUIRED", f"Take item {number} ({item['title']}), the first independent item in Next")
         advance = {"lane": lane, "passed": skipped}
+        if base is not None:
+            advance["build_base"] = base
         self._command_pipeline_item_move(db, actor, {
             "target": {"workspace_id": workspace["id"], "number": number},
             "args": {"section": "now"},
@@ -506,6 +508,9 @@ class PieceClock:
             self._clock_event(db, actor, piece, workspace, state, forecast, envelope["operation_id"], at_build=True)
         if advance is not None:
             result["lane_advance"] = advance
+            if "build_base" in advance:
+                self._record_build_base(db, piece["id"], advance["build_base"])
+                result["build_base"] = advance["build_base"]
         self._remember_chart_first_live(db, workspace["id"], result, state)
         return dict(result, clock_revision=state["revision"], clock=state), affected
 
