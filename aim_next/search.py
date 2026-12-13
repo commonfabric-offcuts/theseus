@@ -98,7 +98,9 @@ KNOWLEDGE_KEYS = "SELECT d.id,d.source_id " + KNOWLEDGE_FROM + """
 WHERE search_fts MATCH :expression AND d.source='knowledge' AND d.kind='knowledge'
   AND f.state='current'
   AND (:topic IS NULL OR f.topic_id=:topic)
-  AND (:workspace IS NULL OR f.workspace_id=:workspace)
+  AND (:workspace IS NULL OR f.workspace_id=:workspace OR EXISTS (
+      SELECT 1 FROM knowledge_links link WHERE link.fact_id=f.id AND link.target_kind='workspace'
+        AND link.rel='linked_into' AND link.target_id=:workspace))
   AND search_fts.rowid BETWEEN :fact_floor AND :fact_ceiling
   AND (w.owner_id=:actor OR EXISTS (
        SELECT 1 FROM workspace_members s WHERE s.workspace_id=w.id AND s.actor_id=:actor))
@@ -725,10 +727,16 @@ class Search:
             if kind == 'knowledge' and candidates and not expire():
                 db.set_progress_handler(expire, 250)
                 try:
-                    fact_hits, topics = {}, {}
+                    fact_hits, topics, origins = {}, {}, {}
                     for fact in self._search_fact_page(db, [row['_ordinal'] for row in candidates], params):
                         hit = self._search_fact_hit(fact, params)
                         if hit is not None:
+                            origin = fact['workspace_id']
+                            if params['workspace'] is not None and origin != params['workspace']:
+                                if origin not in origins:
+                                    origins[origin] = self._knowledge_outcome(
+                                        db, actor, {"id": origin, "title": fact['workspace_title']})
+                                hit['linked_from'] = origins[origin]
                             hits[fact['document']] = hit
                             fact_hits[fact['id']] = hit
                             topics[fact['id']] = fact['topic_id']
