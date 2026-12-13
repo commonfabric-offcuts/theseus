@@ -19,6 +19,7 @@ import { rememberActorHistory } from '../web/retired-actors.mjs';
 import { questionOf, questionPill, Resolutions } from '../web/question-state.mjs';
 import { replyLine, paintReplyLine } from '../web/replies.mjs';
 import { Freshness, checkedView, bindingOf } from '../web/freshness.mjs';
+import { dossierReplyMenuItem } from '../web/stack-menu-items.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../web/stack-look.css', import.meta.url), 'utf8');
@@ -375,7 +376,7 @@ function readerFixture(t, { loaded = true, command = async () => ({ status: 'rej
     window: { matchMedia: () => ({ matches: false }) }, outcomeReached: false,
     editRights: () => ({ actor: 'owner', actorKind: 'human', unavailable: false, reached: false }),
     cardScroll: null, mayEdit: () => false, messageEdit: null, updateMenuItem: () => null, updateContext: () => ({}),
-    removalItem, withdrawalItem, learnQuestionWithdrawal() {}, run: action => action(),
+    removalItem, withdrawalItem, dossierReplyMenuItem, learnQuestionWithdrawal() {}, run: action => action(),
     mayStartFrom: () => false, textDisplayMenuItems: () => [],
     reader: { dialog: { open: true }, quotable: false, layoutChoice: null, notice: words => notices.push(words) },
     readerFeedItem: () => views.messages.get(registry.current?.source?.source_ref?.id) ?? null,

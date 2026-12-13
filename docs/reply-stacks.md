@@ -1015,21 +1015,19 @@ that row to the nearest control that way and past its end on to the pane
 beside, as from the messages.
 ↑ and ↓ stay the messages' keys there.
 
-On a phone, and in any window 760px or narrower, Reply and Close
-fold into ⋯, which then shows alone: there the tab may reach 85% of the
-folder, and the paper past its corner holds one glyph, not three (three 44px
-glyphs and the corner need 146px of it, a 970px folder; three of a pointer's
-28px, 106px, a 704px folder). ⋯ keeps its name, its
-tooltip and its 44px, and its menu offers Reply to the latest message and Close.
+On a phone, and in any window 760px or narrower, selecting a dossier shows
+Reply and ⋯. Each has a 44px target on touch. The tab reserves room for both
+when the tools show. Close is in ⋯. Reply is the first menu action at every
+width and focuses the composer beneath the dossier's head. The phone's Reply
+glyph does the same. Where a cover offers an Ask, its field remains reachable
+through the cover and the phone menu.
 Archive is in ⋯ at every width. ⌘→ closes from the feed.
 Close uses the ✕ glyph on both the dossier tools and the card hover bar.
 It leaves a starred or unstarred dossier in the Dock as the feed closes
 the gap. Press a kept row or swipe it left to return it to the feed. Close is
 available in topics.
-Each menu choice does what its glyph does, by touch and by
-the keys (Tab reaches ⋯ alone, Return opens its menu on Reply). The tab is
-never narrower at rest than once selected: the two glyphs folded into ⋯
-reserve nothing, and ⋯ takes only the room it needs once it shows.
+Tab reaches the visible controls and Return opens the menu on Reply. The tab
+gives the controls the room they need only when they show on a touch screen.
 A wider window, where the tab reaches 70% of the folder, keeps the three
 glyphs.
 
