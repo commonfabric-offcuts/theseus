@@ -4,15 +4,15 @@ import { notSentLabel, sendFailureDetail, sendFailureReason } from '../web/send-
 
 test('1041 a known refusal gives a plain reason and accounts for where the writing is', () => {
   assert.equal(notSentLabel({ restoredWriting: true }, 2), 'Not sent ×2 — your words are back in the box');
-  assert.match(sendFailureReason({ code: 'REVISION_CONFLICT' }, { restored: true }), /draft changed on another device.*back in the box/);
+  assert.equal(sendFailureReason({ code: 'REVISION_CONFLICT' }), 'This draft changed on another device.');
   assert.match(sendFailureReason({ code: 'FORBIDDEN', message: 'No permission for this topic' }), /can't post here any more/);
   const noDraft = sendFailureReason({ code: 'FORBIDDEN', message: 'No private draft for this actor' });
   assert.match(noDraft, /couldn't open this draft/);
   assert.doesNotMatch(noDraft, /can't post here any more/);
   const agent = sendFailureReason({ code: 'FORBIDDEN', message: 'This agent is no longer addressable from the topic' });
   assert.match(agent, /can't address this agent from this topic/);
-  for (const code of ['OFFLINE', 'TIMEOUT']) assert.match(sendFailureReason({ code }, { restored: true }), /no connection.*back in the box/);
-  assert.match(sendFailureReason({ code: 'NEW_CODE' }), /Theseus refused it \(NEW_CODE\).*words are kept here/);
+  for (const code of ['OFFLINE', 'TIMEOUT']) assert.equal(sendFailureReason({ code }), 'No connection.');
+  assert.equal(sendFailureReason({ code: 'NEW_CODE' }), 'Theseus refused it (NEW_CODE).');
 });
 
 test('1041 link refusal uses the readable topic name only when unambiguous', t => {

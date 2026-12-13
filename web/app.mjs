@@ -1037,7 +1037,7 @@ async function handoffReaderSend(p, editor, item, current, owns) {
 function refusalWords(item, error) {
   return sendFailureReason(error, {
     body: item.snapshot?.body ?? registry.pendingDetails?.get(item.id)?.body,
-    restored: item.restoredWriting, topicName: knownTopicName,
+    topicName: knownTopicName,
     actorName: id => {
       const name = displayActor(id);
       return name === 'Someone' ? id : name;

@@ -248,7 +248,7 @@ test('1041 repeated refusals fold only within the same composer and writing', as
   paint();
   const cards = f.host.querySelectorAll('[data-pending-send]');
   assert.deepEqual(cards.map(card => card.dataset.pendingSend), ['latest', 'different-words', 'different-reason', 'another-composer']);
-  assert.match(cards[0].querySelector('.pending-send-state').textContent, /Not sent ×2.*11:42 PM/);
+  assert.match(cards[0].querySelector('.pending-send-state').textContent, /Not sent ×2.*11:42\u00a0PM/);
   assert.equal(cards[0].querySelector('.pending-send-reason').textContent, 'FORBIDDEN');
   const action = cards[0].querySelector('.pending-send-check');
   assert.equal(action.textContent, 'Review replies ›');

@@ -24,43 +24,40 @@ function singleTopicLink(body) {
   return route?.kind === 'topic' && !route.page && !route.message ? route.id : null;
 }
 
-export function sendFailureReason(error, { body = '', restored = false, topicName = () => null,
-  actorName = () => null } = {}) {
-  const kept = restored ? 'Your words are back in the box.' : 'Your attempted words are kept here.';
+export function sendFailureReason(error, { body = '', topicName = () => null, actorName = () => null } = {}) {
   switch (error?.code) {
     case 'REVISION_CONFLICT':
-      return `Not sent: this draft changed on another device. ${kept}`;
+      return 'This draft changed on another device.';
     case 'FORBIDDEN': {
       const detail = sendFailureDetail(error);
-      if (detail === 'No permission for this topic') return "Not sent: you can't post here any more.";
-      if (detail === 'No private draft for this actor') return `Not sent: Theseus couldn't open this draft. ${kept}`;
-      if (detail === 'This agent is no longer addressable from the topic') {
-        return `Not sent: you can't address this agent from this topic. ${kept}`;
-      }
-      return detail ? `Not sent: ${detail.replace(/[.!?]?$/, '.')} ${kept}` : `Not sent: Theseus refused it (FORBIDDEN). ${kept}`;
+      if (detail === 'No permission for this topic') return "You can't post here any more.";
+      if (detail === 'No private draft for this actor') return "Theseus couldn't open this draft.";
+      if (detail === 'This agent is no longer addressable from the topic') return "You can't address this agent from this topic.";
+      return detail ? detail.replace(/[.!?]?$/, '.') : 'Theseus refused it (FORBIDDEN).';
     }
     case 'TOPIC_NOT_FOUND':
-      return "Not sent: you can't post here any more.";
+      return "You can't post here any more.";
     case 'OFFLINE':
     case 'TIMEOUT':
     case 'REQUEST_TIMEOUT':
-      return `Not sent: no connection. ${kept}`;
+      return 'No connection.';
     case 'LINK_UNOPENABLE': {
       const detail = sendFailureDetail(error);
       const recipient = /^Recipient (\S+) cannot open the destination\.$/.exec(detail)?.[1];
-      if (!recipient) return 'Not sent: this link cannot be opened. Remove the link, or use one everyone here can open.';
+      if (!recipient) return 'This link cannot be opened. Remove the link, or use one everyone here can open.';
       const target = singleTopicLink(body);
       const name = target ? topicName(target) : null;
       const link = name ? `the link to ${name}` : 'a link in this message';
       const nameOfRecipient = actorName(recipient) || recipient;
-      return `Not sent: ${nameOfRecipient} can't open ${link}. Remove the link, or use one everyone here can open.`;
+      return `${nameOfRecipient} can't open ${link}. Remove the link, or use one everyone here can open.`;
     }
     default:
-      return error?.code ? `Not sent: Theseus refused it (${error.code}). ${kept}` : 'Not sent: Theseus refused this attempt.';
+      return error?.code ? `Theseus refused it (${error.code}).` : 'Theseus refused this attempt.';
   }
 }
 
-export const sendAttemptTime = item => Number.isFinite(item.attemptedMs) ? shownTime(item.attemptedMs) : '';
+export const sendAttemptTime = item => Number.isFinite(item.attemptedMs)
+  ? shownTime(item.attemptedMs).replace(/(\d) ([AP]M)\b/, '$1\u00a0$2') : '';
 
 export function sendFailureKey(item, error) {
   if (!error?.code) return null;
