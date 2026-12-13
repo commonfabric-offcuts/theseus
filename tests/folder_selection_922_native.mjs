@@ -85,6 +85,17 @@ try {
         await bar.getByRole('status').filter({ hasText: new RegExp('^' + total + ' selected$') }).waitFor();
         assert.equal(await cards.locator('[data-folder-selected]').count(), total);
       };
+      const lastCardAboveBar = async () => {
+        const lastCard = cards.locator('a.outcome-topic-card').last();
+        await page.waitForFunction(() => {
+          const cards = document.querySelector('.outcome-topic-cards');
+          const bar = document.querySelector('#topic-navigation > .ol-selection-bar');
+          return Math.abs(parseFloat(getComputedStyle(cards).paddingBottom) - bar.getBoundingClientRect().height) < 1;
+        });
+        await lastCard.evaluate(node => node.scrollIntoView({ block: 'end' }));
+        const [lastBox, barBox] = await Promise.all([lastCard.boundingBox(), bar.boundingBox()]);
+        assert(lastBox.y + lastBox.height <= barBox.y + 1, JSON.stringify({ lastBox, barBox }));
+      };
       const pick = async (mode, label = dest.id) => {
         const action = mode === 'Move' ? 'Move to' : 'Alias in';
         await bar.getByRole('button', { name: action + '…' }).click();
@@ -122,6 +133,12 @@ try {
         await card(ids[1]).tap();
         await count(2);
         assert.equal(await card(ids[0]).getAttribute('draggable'), 'false');
+        const styles = await cards.locator('[data-folder-selected]').evaluateAll(rows => rows.map(row => {
+          const style = getComputedStyle(row);
+          return [style.backgroundColor, style.webkitTapHighlightColor];
+        }));
+        assert.deepEqual(styles, Array(2).fill(['rgb(22, 75, 72)', 'rgba(0, 0, 0, 0)']));
+        await lastCardAboveBar();
         await page.screenshot({ path: output + '/phone-selection.png' });
         await pick('Alias');
         await undo.waitFor();
@@ -147,7 +164,9 @@ try {
         await bar.waitFor({ state: 'hidden' });
         await card('phone-922-unavailable').click({ modifiers: [modifier] });
         assert.equal(await bar.isVisible(), false);
-        await card('phone-922-truncated').getByText('1 alias and more').waitFor();
+        const truncated = card('phone-922-truncated');
+        assert.equal(await truncated.getAttribute('title'), 'Also in more folders than shown');
+        assert.equal(await truncated.and(page.getByRole('link', { name: /Also in more folders than shown/ })).count(), 1);
         await card(ids[0]).click({ modifiers: [modifier] });
         await card(ids[1]).click();
         await bar.waitFor({ state: 'hidden' });
@@ -155,6 +174,7 @@ try {
         await card(ids[0]).click({ modifiers: [modifier] });
         await card(ids[2]).click({ modifiers: ['Shift'] });
         await count(3);
+        await lastCardAboveBar();
         await page.screenshot({ path: output + '/desktop-selection.png' });
         await pick('Move');
         await undo.waitFor();

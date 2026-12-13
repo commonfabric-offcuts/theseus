@@ -35,9 +35,9 @@ tap to add or remove topics. The shared bar moves selected topics, aliases
 them in a folder or makes a folder for them. Undo uses the original placement
 operation. The page reads the bounded folder tree when opening a destination
 picker, and Core resolves the change against the selected topics' current
-placements. The page shows “and more” for truncated aliases. Rows without
-placement fields stay readable in the flat list and are excluded from
-selection.
+placements. If aliases were truncated, the card says “Also in more folders
+than shown” in its hover title and accessible name. Rows without placement
+fields stay readable in the flat list and are excluded from selection.
 
 Agents can use the [folder CLI verbs](agent-cli.md#everyday-verbs) for outcomes
 they belong to. The verbs take outcome, folder and topic IDs, and support

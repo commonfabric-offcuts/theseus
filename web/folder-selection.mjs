@@ -43,7 +43,7 @@ export class FolderSelection {
     const ResizeObserver = this.doc.defaultView.ResizeObserver;
     if (ResizeObserver) new ResizeObserver(([entry]) => {
       const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
-      this.bar.closest('.rail')?.style.setProperty('--folder-selection-height', `${height}px`);
+      this.bar.parentElement?.style.setProperty('--folder-selection-height', `${height}px`);
     }).observe(this.bar);
     outline.list.setAttribute('aria-multiselectable', 'true');
     this.doc.addEventListener('keydown', event => {

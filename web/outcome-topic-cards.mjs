@@ -126,9 +126,10 @@ export class OutcomeTopicCards {
           const title = this.node('span', 'outcome-topic-title', item.title);
           paintMarks(title, item, presentation.reader);
           if (item.aliases_truncated && hasPlacement(item)) {
-            const count = item.aliases.length;
-            title.append(this.node('small', 'outcome-alias-limit', `${count} alias${count === 1 ? '' : 'es'} and more`));
-          }
+            const more = 'Also in more folders than shown';
+            card.title = more;
+            title.append(this.node('span', 'sr-only', ' · ' + more));
+          } else card.removeAttribute('title');
           const meta = this.node('span', 'outcome-topic-meta');
           const n = Number.isSafeInteger(item.message_count) ? item.message_count : 0;
           card.dataset.sheets = String(n >= 10 ? 2 : n >= 2 ? 1 : 0);
