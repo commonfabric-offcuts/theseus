@@ -1056,7 +1056,7 @@ export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet
 // item's end.
 // sheet: on a phone (a narrow window) the menu opens as a sheet from the
 // bottom of the window, its items full width, rather than under its button.
-export function openMessageMenu({ anchor, at = null, items, label = 'Message', heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, doc = globalThis.document, win = globalThis }) {
+export function openMessageMenu({ anchor, at = null, items, label = 'Message', heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, onBack = null, markExpanded = true, doc = globalThis.document, win = globalThis }) {
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
   const railSelection = sheet && phoneRailSelection(anchor);
@@ -1089,15 +1089,21 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     if (item.awaiting) button.setAttribute('aria-disabled', 'true');
     if (item.tooltip) button.title = item.tooltip;
     button.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemcheckbox');
+    if (item.submenu) button.setAttribute('aria-haspopup', 'menu');
     if (item.checked !== undefined) button.setAttribute('aria-checked', String(item.checked));
-    if (item.description) {
+    if (item.description || item.description === '') {
       const words = element(doc, 'span', { className: 'menu-description' });
-      words.append(element(doc, 'span', { textContent: item.label }), element(doc, 'small', { textContent: item.description }));
+      words.append(element(doc, 'span', { textContent: item.label }));
+      if (item.description) words.append(element(doc, 'small', { textContent: item.description }));
       button.replaceChildren(words);
     }
     // The glyph follows the words in the document and is drawn before them (aim.css), so the row reads as its words.
     button.append(glyphs[index]);
-    if (item.keys) { button.append(element(doc, 'span', { className: 'menu-keys', textContent: item.keys })); }
+    if (item.keys || item.submenu) {
+      const keys = element(doc, 'span', { className: 'menu-keys', textContent: item.submenu ? '▸' : item.keys });
+      if (item.submenu) keys.setAttribute('aria-hidden', 'true');
+      button.append(keys);
+    }
     bindAction(button, item);
     return button;
   };
@@ -1148,6 +1154,17 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
       return;
     }
     if (event.key === 'Tab') { event.preventDefault(); menu.close(true); return; }
+    if (event.key === 'ArrowLeft' && onBack) {
+      event.preventDefault();
+      menu.close(true);
+      onBack();
+      return;
+    }
+    if (event.key === 'ArrowRight' && event.target?.getAttribute?.('aria-haspopup') === 'menu') {
+      event.preventDefault();
+      if (!event.repeat) event.target.click();
+      return;
+    }
     const step = { ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity, ...(palette?{ArrowRight:1,ArrowLeft:-1}:{}) }[event.key];
     if (step === undefined) return;
     event.preventDefault();
@@ -1200,12 +1217,13 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     dismissal();
     for (const row of swatches.values()) row.close();
     doc.removeEventListener('scroll', scrolled, true);
-    root.remove(); anchor.setAttribute?.('aria-expanded', 'false');
+    root.remove();
+    if (markExpanded) anchor.setAttribute?.('aria-expanded', 'false');
     if (open === menu) open = null;
     if (restore && anchor.isConnected !== false) anchor.focus({ preventScroll: true });
   } };
   open = menu;
-  anchor.setAttribute?.('aria-expanded', 'true');
+  if (markExpanded) anchor.setAttribute?.('aria-expanded', 'true');
   // Inside the Reader's dialog it belongs to the dialog's layer; elsewhere, to the page.
   (anchor.closest?.('dialog[open]') ?? doc.body).append(root);
   const box = anchor.getBoundingClientRect();

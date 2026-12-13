@@ -8,7 +8,7 @@ import threading
 from .contract import StoreError
 from .effects_watch import NativeWatch, WatchError
 from .health import committed_health_light
-from . import delivery
+from . import delivery, request_trace
 from .passkey_sign_in import SESSION_MAX_IDLE, require_person_session, session_refusal
 from .store import StoreOpenError, _connect
 
@@ -138,7 +138,7 @@ class LiveFeed:
         # read-only connection in the same process holds a shared lock. And it
         # may still write: if another process died mid-commit, the first reader
         # rolls its journal back, and does so with the store's full sync.
-        db, _ = _connect(self.db_path, LOCK_WAIT_MS)
+        db, _ = request_trace.connect(_connect, 'live/commit_sequence', self.db_path, LOCK_WAIT_MS)
         try:
             db.execute("PRAGMA query_only=ON")
             # One statement, so the number and what is red with it are one snapshot.

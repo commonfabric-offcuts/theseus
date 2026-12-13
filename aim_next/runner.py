@@ -9,6 +9,7 @@ import uuid
 from . import codex_quota, day_cover_history, delivery, machine_health, owner_signal, queue_wake
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
+from . import request_trace
 from .database_contention import WriteHold, read_refusals
 from . import work
 from .wake_health import ANSWERING
@@ -187,7 +188,8 @@ class Runner:
         try:
             prepared = prepare() if prepare is not None else None
             try:
-                db, _ = _connect(self.path, write=True)
+                operation = 'runner/' + action.__qualname__.partition('.<locals>.')[0]
+                db, _ = request_trace.connect(_connect, operation, self.path, write=True)
             except (OSError, KeyboardInterrupt) as error:
                 # _connect explicitly chains a failed setup close. It still
                 # owns that unreturned handle; an ordinary interruption keeps
@@ -866,7 +868,7 @@ class Runner:
         from .store import _connect
         try:
             with self._authority.shared() as fence:
-                db, _ = _connect(self.path, write=True)
+                db, _ = request_trace.connect(_connect, 'runner/record_exit', self.path, write=True)
                 try:
                     db.execute("BEGIN IMMEDIATE")
                     fence.verify()
@@ -916,7 +918,7 @@ class Runner:
         from . import owner_wait_notices
         try:
             with self._authority.shared() as fence:
-                db, _ = _connect(self.path, write=True)
+                db, _ = request_trace.connect(_connect, 'runner/settle_health_due', self.path, write=True)
                 try:
                     now = delivery._now_ms()
                     notice = self._read_owner_wait_notices(db, fence, now) if due_ms <= now else None
@@ -1026,7 +1028,7 @@ class Runner:
         routed = _routed(recipients)
         try:
             with self._authority.shared() as fence:
-                db, _ = _connect(self.path)
+                db, _ = request_trace.connect(_connect, 'runner/schedule', self.path)
                 try:
                     db.execute("BEGIN")
                     fence.verify()
@@ -1112,7 +1114,7 @@ class Runner:
         """Authorize and fence a local detached attempt in one database snapshot."""
         from .store import _connect
         with self._authority.shared() as authority:
-            db, _ = _connect(self.path, write=True)
+            db, _ = request_trace.connect(_connect, 'runner/authorize_owner_signal_start', self.path, write=True)
             try:
                 # Reserve the writer slot through the filesystem fence. No
                 # revoke, edit or answer can commit between the check and start.
@@ -1146,7 +1148,7 @@ class Runner:
     def runner_status(self):
         from .store import _connect
         with self._authority.shared() as fence:
-            db, _ = _connect(self.path)
+            db, _ = request_trace.connect(_connect, 'runner/status', self.path)
             try:
                 db.execute("BEGIN")
                 fence.verify()

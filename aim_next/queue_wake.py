@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from . import pipeline_slices
 from .agent_roles import role_holders
 from .releases import release_workspace_id
 from .route_pins import RoutePinError
@@ -111,7 +112,10 @@ def _candidate(store, db, workspace, actor):
     if (pipeline is None or store._closed(db, workspace) is not None
             or _waiting_for_reply(store, db, workspace, pipeline["owner_id"], actor)):
         return None
-    item = next(store._unshipped_section_items(db, pipeline, "next", _shipped(store, db)), None)
+    releases = store._item_completions(db, pipeline, _shipped(store, db))
+    rules = pipeline_slices.read(db, workspace)
+    items = store._unshipped_section_items(db, pipeline, "next", releases)
+    item = next((row for row in items if rules.get(row["number"], {}).get("mode") != "tracking"), None)
     if item is None:
         return None
     placement = store._placement(db, workspace, item["number"])

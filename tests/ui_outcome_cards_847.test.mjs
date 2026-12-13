@@ -90,10 +90,11 @@ test('847 outline publishes the current outcome through fold and filter, and cle
   outline.handles.route={kind:'topic'};const n=seen.length;outline.publishTopics();assert.equal(seen.length,n);
 });
 
-test('918 outcome cards stay flat while the retained rail reads folder placement', async t => {
+test('993 outcome cards page through the root scope alongside the retained outline', async t => {
   const f = railFixture(t), reads = [], queued = [];
   const root = f.item('root', 3, { home: null, aliases: [] });
-  const filed = f.item('filed', 2, { home: 'f-home', aliases: ['f-alias'] });
+  const older = f.item('older', 2, { home: null, aliases: ['f-alias'] });
+  const folder = { id: 'f-home', parent_id: null, name: 'Home', position: 1, revision: 1 };
   const bootstrap = { instance_id: '847-test', actor: 'reader' };
   const outline = Object.assign(Object.create(OutlineRail.prototype), {
     doc: f.doc, run: 1, outcomes: new Map(), bootstrap, pageMax: 20,
@@ -106,18 +107,18 @@ test('918 outcome cards stay flat while the retained rail reads folder placement
   f.rail.pages.accept({ ...f.page([root]), outline_scope: 'root', folders: [{ id: 'f-home' }] });
   f.rail.paint();
   const cards = outline.cardsFor(outcome);
-  queued.push({ ...f.page([root], root), conversation_topic: null }, f.page([filed]));
+  queued.push({ ...f.page([root], root), conversation_topic: null, folders: [folder] }, f.page([older]));
   await cards.load();
   assert.deepEqual(f.ids(), ['root']);
   const card = f.host.querySelector('.outcome-topic-card');
   await f.host.querySelector('.outcome-topic-more').onclick();
-  assert.deepEqual(f.ids(), ['root', 'filed']);
+  assert.deepEqual(f.ids(), ['root', 'older']);
   assert.equal(f.host.querySelector('.outcome-topic-card'), card);
   assert.deepEqual(f.rail.pages.items.map(item => item.id), ['root']);
   assert.equal(outline.cardsFor(outcome), cards);
   assert.deepEqual(reads.map(({ name, args }) => [name, args.scope, args.folder_id, args.cursor]), [
-    ['workspace_topics', undefined, undefined, undefined],
-    ['workspace_topics', undefined, undefined, topicPosition(root)],
+    ['workspace_topics', 'root', undefined, undefined],
+    ['workspace_topics', 'root', undefined, topicPosition(root)],
   ]);
   // A late More from an old outcome must not read through the next route.
   outline.run++;
@@ -128,7 +129,29 @@ test('918 outcome cards stay flat while the retained rail reads folder placement
   assert.equal(outline.cardRail, null);
 });
 
-test('918 direct outcome home reads filed cards when its restored outline snapshot omits it', async t => {
+test('993 a committed move fences a stale list response and More uses the refreshed cursor', async t => {
+  const f = railFixture(t), moved = f.item('moved', 4), first = f.item('first', 3);
+  const next = f.item('next', 2), last = f.item('last', 1);
+  f.queue.push(f.page([moved, first], first));
+  await f.rail.load();
+  f.rail.pointed = true;
+  f.rail.links.get(moved.id).focus();
+  let answerOldRead;
+  f.queue.push(new Promise(resolve => { answerOldRead = resolve; }));
+  const stale = f.rail.load();
+  f.rail.removePlacements([moved.id]);
+  assert.deepEqual(f.ids(), [first.id]);
+  answerOldRead(f.page([moved, first], first));
+  await stale;
+  assert.deepEqual(f.ids(), [first.id]);
+
+  f.queue.push(f.page([first, next], next), f.page([last]));
+  await f.rail.load(true);
+  assert.equal(f.calls.at(-1).cursor, topicPosition(next));
+  assert.deepEqual(f.ids(), [first.id, next.id, last.id]);
+});
+
+test('993 direct outcome home falls back to flat cards when the folder tree is truncated', async t => {
   const f = railFixture(t), reads = [];
   const filed = f.item('filed', 2, { home: 'f-home', aliases: [] });
   const bootstrap = { instance_id: '847-test', actor: 'reader' };
@@ -138,7 +161,9 @@ test('918 direct outcome home reads filed cards when its restored outline snapsh
   pages.accept(workspacePage('other'));
   const read = async (name, args) => {
     reads.push({ name, args });
-    return name === 'workspaces' ? workspacePage('w') : { ...f.page([filed]), conversation_topic: null };
+    if (name === 'workspaces') return workspacePage('w');
+    return { ...f.page(args.scope === 'root' ? [] : [filed]), conversation_topic: null,
+      ...(args.scope === 'root' ? { folders_truncated: true } : {}) };
   };
   const stars = { states: new Map(), refresh: async () => [] };
   const outline = Object.assign(Object.create(OutlineRail.prototype), {
@@ -157,8 +182,9 @@ test('918 direct outcome home reads filed cards when its restored outline snapsh
   outline.paint();
   assert.equal(outline.outcomes.has('w'), false);
   assert.equal(await outline.load(), true);
-  assert.deepEqual(reads.map(({ name }) => name), ['workspaces', 'workspace_topics']);
-  assert.equal(reads[1].args.scope, undefined);
+  assert.deepEqual(reads.map(({ name }) => name), ['workspaces', 'workspace_topics', 'workspace_topics']);
+  assert.equal(reads[1].args.scope, 'root');
+  assert.equal(reads[2].args.scope, undefined);
   assert.ok(reads[1].args.limit > 0);
   assert.deepEqual(f.ids(), ['filed']);
 });
