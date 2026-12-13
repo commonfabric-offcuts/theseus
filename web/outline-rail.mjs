@@ -1018,6 +1018,10 @@ export class OutlineRail {
     } else return;
     const id = row.level === 1 ? row.outcome.id : row.el.dataset.topicId, next = moved(shown, id, delta, visible);
     if (!next) { this.tree.say(`${title} is already ${delta < 0 ? 'first' : 'last'}`); return; }
+    if (book.lastUndoFor(scope)?.matches && book.entry(scope).sending) {
+      this.tree.say('Wait for the current order to save.');
+      return;
+    }
     this.save(scope, next, shown);
     const order = next.filter(each => visible.has(each));
     this.tree.say(movedWords(title, order.indexOf(id) + 1, order.length));
@@ -1039,7 +1043,6 @@ export class OutlineRail {
     const identity = selection.identity;
     const confirm = envelope => selection.confirmOrder(envelope, identity);
     const previous = [...order.ids], kept = group.filter(id => ids.includes(id));
-    const revision = order.revision + 1;
     const rest = group.filter(id => !ids.includes(id));
     const at = rest.indexOf(anchor);
     if (kept.length !== ids.length || at < 0) return;
@@ -1050,39 +1053,104 @@ export class OutlineRail {
     let next = 0;
     const shown = arrangeItems(loaded.map(id => ({ id })), previous).map(({ id }) => groupIds.has(id) ? rest[next++] : id);
     const written = toSave(previous, shown);
-    const saved = await this.save(scope, shown, null, { confirm });
-    if (!saved?.saved || selection.identity !== identity || order.revision !== revision ||
-        order.ids.length !== written.length || !order.ids.every((id, index) => id === written[index])) return;
-    if (this.handles === handles) selection.clear();
-    const words = kept.length === 1 ? 'Reordered 1 topic' : `Reordered ${kept.length} topics`;
-    selection.offerUndo(words, () => {
-      if (selection.pending || selection.busy) return false;
-      if (order.sending || order.revision !== revision) {
+    let consumed = false;
+    const undoDrop = () => {
+      if (consumed) return;
+      if (order.sending || selection.pending || selection.busy) {
+        this.tree.say('Wait for the current order to save.');
+        return false;
+      }
+      const latest = book.lastUndoFor(scope);
+      if (latest && latest !== action) {
+        this.tree.say('Undo the later order change first.');
+        return false;
+      }
+      consumed = true;
+      selection.clearUndo(undoDrop);
+      if (selection.identity !== identity || !selection.admits(this.handles) ||
+          order.revision !== action.revision || !action.matches(order.ids)) {
+        book.forgetThrough(action);
         this.tree.say('Your order changed after this drop.');
         return;
       }
-      void this.save(scope, previous, null, { exact: true, confirm }).then(result => {
-        if (result.saved) this.tree.say('Put back as it was');
+      book.forgetUndo(action);
+      const older = book.lastUndoFor(scope);
+      void this.saveUndo(action, previous, { exact: true, confirm }).then(result => {
+        if (result?.saved) this.tree.say('Put back as it was');
+        else if (older) book.forgetThrough(older);
       });
-    });
+    };
+    const action = { scope, apply: undoDrop };
+    book.rememberUndo(action, written);
+    const revision = action.revision;
+    const saved = await this.save(scope, shown, null, { confirm });
+    if (!saved?.saved || selection.identity !== identity || order.revision < revision) {
+      book.forgetUndo(action);
+      return;
+    }
+    if (order.revision !== revision || !action.matches(order.ids)) return;
+    if (this.handles === handles) selection.clear();
+    const words = kept.length === 1 ? 'Reordered 1 topic' : `Reordered ${kept.length} topics`;
+    selection.offerUndo(words, undoDrop, { preserveFocus: true });
   }
   // ⌘Z: the last move put back.
   undo() {
+    const action = book.lastUndo;
+    if (action?.apply) { action.apply(); return; }
+    if (this.folderSelection?.pending?.complete) {
+      this.tree.say('Wait for the current order to save.');
+      return;
+    }
+    if (action?.matches) {
+      const order = book.entry(action.scope);
+      if (order.sending) { this.tree.say('Wait for the current order to save.'); return; }
+      if (order.revision !== action.revision || !action.matches(order.ids)) {
+        book.forgetThrough(action);
+        this.tree.say('Your order changed after this move.');
+        return;
+      }
+    }
     const last = book.undo();
     if (!last) { this.tree.say('Nothing to put back'); return; }
-    this.save(last.scope, last.ids, null);
+    void this.saveUndo(last, last.ids);
     this.tree.say('Put back as it was');
+  }
+  async saveUndo(action, ids, options = {}) {
+    const { scope, previous } = action;
+    const order = book.entry(scope), revision = order.revision;
+    let restored;
+    if (!action.matches) return this.save(scope, ids, null);
+    const result = await this.save(scope, ids, null, {
+      ...options,
+      atRevision: action.revision,
+      onCommit: (from, receipt) => {
+        if (from === revision && receipt.order_revision === revision + 1) restored = receipt;
+      },
+    });
+    if (result?.saved && previous && restored?.order_revision === order.revision &&
+        previous === book.lastUndoFor(scope) && previous.matches(restored.ids)) {
+      previous.revision = order.revision;
+    }
+    return result;
   }
   // Shows the order at once and sends it; says what went wrong, if anything did.
   save(scope, shown, before, options) {
     const sender = this.sender;
     if (!sender) return;
     const within = scope === scopeOf(null) ? null : scope.slice('topics:'.length);
+    let atRevision = options?.atRevision;
     const send = ({ ids, revision, operation }) => {
+      if (atRevision !== undefined && atRevision !== revision) return { error: { code: 'REVISION_CONFLICT' } };
+      atRevision = undefined;
       const { authority_id, authority_epoch } = sender.bootstrap.authority;
       const envelope = { v: 1, instance_id: sender.bootstrap.instance_id, operation_id: operation, kind: 'outline.order_set',
         target: within === null ? {} : { workspace_id: within }, expected: { authority: { authority_id, authority_epoch }, order_revision: revision }, args: { ids } };
-      return options?.confirm ? options.confirm(envelope) : sender.api.command(envelope);
+      const answer = options?.confirm ? options.confirm(envelope) : sender.api.command(envelope);
+      if (!options?.onCommit) return answer;
+      return Promise.resolve(answer).then(receipt => {
+        if (receipt?.status === 'committed') options.onCommit(revision, receipt.result);
+        return receipt;
+      });
     };
     return book.place(scope, shown, send, before, options).then(result => {
       if (result.conflict) { this.tree.say('Your order changed on another device; this shows it now.'); this.readOrder(scope, within); }

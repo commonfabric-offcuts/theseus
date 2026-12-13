@@ -93,7 +93,7 @@ try {
   currentRead = null;
 
   if (mode !== 'reads-only') {
-    const startDrag = async (from, to, { alt = false, edge = null, afterGroup = null } = {}) => {
+    const startDrag = async (from, to, { alt = false, edge = null, after = false, afterGroup = null } = {}) => {
       const a = await from.boundingBox();
       const x = a.x + a.width / 2, y = a.y + a.height / 2;
       await page.mouse.move(x, y);
@@ -102,7 +102,7 @@ try {
       await tag.waitFor();
       if (alt) await page.keyboard.down('Alt');
       const b = await to.boundingBox();
-      let yTarget = afterGroup ? b.y + b.height - 2 : b.y + b.height / 2;
+      let yTarget = after || afterGroup ? b.y + b.height - 2 : b.y + b.height / 2;
       if (edge) {
         const next = await edge.boundingBox();
         yTarget = Math.round((b.y + b.height + next.y) / 2);
@@ -121,7 +121,8 @@ try {
         assert.equal(marker.height, 2);
         assert(Math.abs(marker.width - b.width) < 1);
         assert(marker.y + 1 > b.y + b.height && marker.y + 1 < next.y, 'straight line sits in the gap');
-      } else await to.and(page.locator('[data-folder-drop="inside"]')).waitFor();
+      } else if (after) await line.waitFor();
+      else await to.and(page.locator('[data-folder-drop="inside"]')).waitFor();
     };
     const drop = async (alt = false) => {
       await page.mouse.up();
@@ -141,8 +142,7 @@ try {
     await flushFoot();
     await startDrag(link(home.id, ids[0]), head(dest.id));
     assert.match(await tag.textContent(), /2 topics/u);
-    await page.waitForFunction(id => document.querySelector(`.ol-folder[data-folder-id="${id}"] > .ol-folder-name`)
-      .getAttribute('aria-expanded') === 'true', dest.id);
+    await head(dest.id).and(page.locator('[aria-expanded=true]')).waitFor();
     await page.screenshot({ path: out + '/move-open.png' });
     await drop();
     const moved = await topics();
@@ -224,6 +224,91 @@ try {
     assert.equal(await undo.count(), 0, 'a consumed order Undo does not return after navigation');
     assert.deepEqual(report.commands, ['folder.place', 'folder.place_undo', 'folder.place', 'folder.place_undo',
       'folder.place', 'folder.place_undo', 'outline.order_set', 'outline.order_set']);
+
+    const [a, b, c, d] = await order();
+    const orderSaved = () => page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
+      response.request().postDataJSON().kind === 'outline.order_set');
+    const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+    await link(home.id, b).focus();
+    let moveReceipt = orderSaved();
+    await page.keyboard.press(modifier + '+ArrowUp');
+    const keyboardOrder = committed(await (await moveReceipt).json()).ids;
+    assert.deepEqual(await order(), [b, a, c, d]);
+
+    await head(home.id).scrollIntoViewIfNeeded();
+    await startDrag(link(home.id, b), link(home.id, c), { after: true });
+    await drop();
+    assert.deepEqual(await order(), [a, c, b, d]);
+    moveReceipt = orderSaved();
+    await page.keyboard.press(modifier + '+z');
+    assert.deepEqual(committed(await (await moveReceipt).json()).ids, keyboardOrder,
+      'keyboard Undo restores the order immediately before the drop');
+    assert.deepEqual(await order(), [b, a, c, d]);
+    assert.equal(await undo.count(), 0, 'keyboard Undo consumes the drop toast');
+    moveReceipt = orderSaved();
+    await page.keyboard.press(modifier + '+z');
+    committed(await (await moveReceipt).json());
+    assert.deepEqual(await order(), [a, b, c, d], 'the next keyboard Undo restores the preceding keyboard move');
+    report.mixedOrderUndo = true;
+
+    await head(home.id).scrollIntoViewIfNeeded();
+    await startDrag(link(home.id, b), link(home.id, c), { after: true });
+    await drop();
+    const dragOrder = (await topics()).order.ids;
+    await link(home.id, c).focus();
+    let keyboardCommitted, releaseKeyboard;
+    const keyboardWritten = new Promise(resolve => { keyboardCommitted = resolve; });
+    const keyboardReleased = new Promise(resolve => { releaseKeyboard = resolve; });
+    const holdKeyboard = async route => {
+      if (route.request().postDataJSON().kind !== 'outline.order_set') return route.fallback();
+      const response = await route.fetch();
+      keyboardCommitted();
+      await keyboardReleased;
+      await route.fulfill({ response });
+    };
+    await page.route('**/api/command', holdKeyboard);
+    moveReceipt = orderSaved();
+    await page.keyboard.press(modifier + '+ArrowUp');
+    await keyboardWritten;
+    const pendingCount = report.commands.length;
+    try {
+      await page.keyboard.press(modifier + '+z');
+      await page.getByText('Wait for the current order to save.', { exact: true }).waitFor({ state: 'attached' });
+      assert.equal(report.commands.length, pendingCount, 'keyboard Undo waits for the move in flight');
+    } finally {
+      releaseKeyboard();
+    }
+    const laterOrder = committed(await (await moveReceipt).json()).ids;
+    await page.unroute('**/api/command', holdKeyboard);
+    assert.deepEqual(await order(), [c, a, b, d]);
+    const commandCount = report.commands.length;
+    await undo.click();
+    assert.equal(report.commands.length, commandCount, 'the older toast cannot undo the newer keyboard move');
+    assert.deepEqual((await topics()).order.ids, laterOrder);
+
+    moveReceipt = orderSaved();
+    await page.keyboard.press(modifier + '+z');
+    assert.deepEqual(committed(await (await moveReceipt).json()).ids, dragOrder);
+    assert.deepEqual(await order(), [a, c, b, d]);
+    moveReceipt = orderSaved();
+    await page.keyboard.press(modifier + '+z');
+    committed(await (await moveReceipt).json());
+    assert.deepEqual(await order(), [a, b, c, d], 'a confirmed later Undo makes the earlier drop eligible again');
+    report.olderToastPreservedOrder = true;
+
+    await head(home.id).scrollIntoViewIfNeeded();
+    await startDrag(link(home.id, b), link(home.id, c), { after: true });
+    await drop();
+    const dropBeforeOtherDevice = (await topics()).order;
+    await control({ method: 'order_as', workspace_id: 'w1', ids: [d, c, b, a],
+      operation_id: 'drag920-other-device-out' });
+    const writtenElsewhere = await control({ method: 'order_as', workspace_id: 'w1', ids: dropBeforeOtherDevice.ids,
+      operation_id: 'drag920-other-device-back' });
+    assert.equal(writtenElsewhere.revision, dropBeforeOtherDevice.revision + 2);
+    await undo.click();
+    await page.getByText(/Your order changed (after this drop|on another device)/u).waitFor({ state: 'attached' });
+    assert.deepEqual((await topics()).order, writtenElsewhere, 'a newer revision stays even when its IDs match the drop');
+    report.sameIdsHigherRevisionPreserved = true;
   }
   assert.deepEqual(report.errors, []);
   report.passed = true;

@@ -11,8 +11,10 @@ A topic new to the reader appears at the top of its outcome once, and stays
 there until the reader moves it.
 
 Dragging a topic or selection between rows in the same list uses the same
-personal order. Undo restores the previous saved order while its revision
-still matches the completed drop.
+personal order. The Undo toast and ⌘Z put back the same drop, once. Undo
+later moves in that list first. The drop can be undone when the saved order
+and revision still match, including when a confirmed local Undo restored
+that exact order.
 
 The code: `aim_next/outline_order.py` (Core), `web/outline-order.mjs` (what
 the page shows, and how a move is sent), `web/outline-rail.mjs` and

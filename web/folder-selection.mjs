@@ -328,9 +328,15 @@ export class FolderSelection {
     }
   }
 
-  offerUndo(words, undo) {
-    this.undoNotice = { words, undo, expires: Date.now() + UNDO_MS };
+  offerUndo(words, undo, { preserveFocus } = {}) {
+    this.undoNotice = { words, undo, preserveFocus, expires: Date.now() + UNDO_MS };
     this.presentUndo();
+  }
+
+  clearUndo(undo) {
+    if (this.undoNotice?.undo !== undo) return;
+    this.undoNotice = null;
+    this.dismissUndo?.();
   }
 
   presentUndo() {
@@ -344,7 +350,7 @@ export class FolderSelection {
       if (notice.undo() === false) this.presentUndo();
       else this.undoNotice = null;
     },
-      undefined, 'Undo', { duration });
+      undefined, 'Undo', { duration, preserveFocus: notice.preserveFocus });
   }
 
   async refresh(outcome) {
