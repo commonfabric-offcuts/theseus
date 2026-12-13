@@ -129,6 +129,28 @@ test('993 outcome cards page through the root scope alongside the retained outli
   assert.equal(outline.cardRail, null);
 });
 
+test('993 a committed move fences a stale list response and More uses the refreshed cursor', async t => {
+  const f = railFixture(t), moved = f.item('moved', 4), first = f.item('first', 3);
+  const next = f.item('next', 2), last = f.item('last', 1);
+  f.queue.push(f.page([moved, first], first));
+  await f.rail.load();
+  f.rail.pointed = true;
+  f.rail.links.get(moved.id).focus();
+  let answerOldRead;
+  f.queue.push(new Promise(resolve => { answerOldRead = resolve; }));
+  const stale = f.rail.load();
+  f.rail.removePlacements([moved.id]);
+  assert.deepEqual(f.ids(), [first.id]);
+  answerOldRead(f.page([moved, first], first));
+  await stale;
+  assert.deepEqual(f.ids(), [first.id]);
+
+  f.queue.push(f.page([first, next], next), f.page([last]));
+  await f.rail.load(true);
+  assert.equal(f.calls.at(-1).cursor, topicPosition(next));
+  assert.deepEqual(f.ids(), [first.id, next.id, last.id]);
+});
+
 test('993 direct outcome home falls back to flat cards when the folder tree is truncated', async t => {
   const f = railFixture(t), reads = [];
   const filed = f.item('filed', 2, { home: 'f-home', aliases: [] });
