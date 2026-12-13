@@ -297,7 +297,9 @@ def _parser(verbs_out=None):
     search_scope = search.add_mutually_exclusive_group()
     search_scope.add_argument("--outcome", dest="workspace_id")
     search_scope.add_argument("--topic", dest="topic_id")
+    search_scope.add_argument("--wiki", dest="wiki_id")
     search_scope.add_argument("--everywhere", action="store_const", const=True)
+    search.add_argument("--include-set-aside", action="store_const", const=True)
     search.add_argument("--kinds")
     search.add_argument("--limit", type=int)
     search.add_argument("--more")
@@ -1479,7 +1481,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
     def do_search(self):
         options = self.options
         args = {"query": options.query}
-        for key in ("workspace_id", "topic_id", "everywhere", "limit", "more"):
+        for key in ("workspace_id", "topic_id", "wiki_id", "everywhere", "limit", "more", "include_set_aside"):
             if getattr(options, key) is not None:
                 args[key] = getattr(options, key)
         if options.kinds is not None:
