@@ -3,6 +3,8 @@ import { StarredFoldFeedback, starredFoldDrag } from './starred-fold-feedback.mj
 import { checkedView } from './freshness.mjs';
 import { stackMenuItems, STARRED_FOLD_REASON } from './stack-menu-items.mjs';
 import { archiveReadConfirmed } from './archive-new.mjs';
+import { answerFeedback } from './answer-feedback.mjs';
+import { matchesDone, readDonePosition, restoreDone } from './mark-done.mjs';
 import { unstarDossier } from './dossier-unstar.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
 import { openSplitSources } from './dossier-splits.mjs';
@@ -314,15 +316,23 @@ export class StackFeed {
       if (known && (known.acts?.trash_revision ?? -1) > (stack_position?.trash_revision ?? -1)) {
         stack_position = { ...stack_position, trashed: known.acts.trashed, trash_revision: known.acts.trash_revision };
       }
+      stack_position = this.railPosition(stack_position);
       for (const pending of this.pending.get(root) ?? []) {
         if ('level' in pending) stack_position = { ...stack_position, level: pending.level };
         if ('aside' in pending) stack_position = { ...stack_position, through: pending.aside, below: pending.aside !== null, aside_keep: pending.aside_keep,
-          ...('order_key' in stack_position && pending.aside === null ? { order_key: pending.order_key ?? Math.min(0, ...this.state.stacks.map(keyOf)) - 1 } : {}) };
+          aside_done: null, ...('order_key' in stack_position && pending.aside === null ? { order_key: pending.order_key ?? Math.min(0, ...this.state.stacks.map(keyOf)) - 1 } : {}) };
         if ('name' in pending) stack_position = { ...stack_position, name: pending.name };
         if ('placed' in pending) stack_position = { ...stack_position, placed: pending.placed,
           ...('order_key' in stack_position ? { order_key: pending.placed ?? stack_position.order_entry_key } : {}) };
       }
-      stack_position = this.railPosition(stack_position);
+      // A live read can see the atomic archive before the choice receipt
+      // paints its answer. Keep that dossier in view for the saved feedback.
+      const done = stack_position?.below && stack_position.aside_done;
+      const ask = done && messages.get(done.ask_id);
+      const feedback = ask && answerFeedback(this.doc, done.ask_id, this.viewer, ask.revision ?? 1);
+      if (feedback?.phase === 'sending' || feedback?.showingSaved && feedback.replyId === done.reply_id) {
+        stack_position = { ...stack_position, showingDoneAnswer: true };
+      }
       const places = stack_position?.places && this.shownPlaces(stack_position, messages);
       if (places && places !== stack_position.places) stack_position = { ...stack_position, places };
       // A join or split not yet answered: the positions Core sent name the dossier it left (stack-order.mjs, positionOf).
@@ -465,7 +475,8 @@ export class StackFeed {
         if (!this.list.isConnected) return;
         const shelf = this.archiveShelf(), was = Boolean(this.state.shelved);
         const suppress = new Set(this.state.stacks.filter(stack => !this.state.below.has(stack.id) ||
-          (this.keepArchivedStarred && (positionOf(stack)?.aside_keep || this.state.starred.has(dossierOf(stack))))).map(dossierOf));
+          (this.keepArchivedStarred && !positionOf(stack)?.aside_done &&
+           (positionOf(stack)?.aside_keep || this.state.starred.has(dossierOf(stack))))).map(dossierOf));
         for (const { stack } of list) suppress.delete(dossierOf(stack));
         for (const root of this.state.trashedRoots) suppress.add(root);
         if (this.archiveCount) shelf?.setDossierCount(this.archiveCount(), false);
@@ -1111,8 +1122,9 @@ export class StackFeed {
 
   railPosition(position) {
     const local = this.railPlacements?.get(position?.root_id);
-    if (!local || position.aside_revision >= local.aside_revision) return position;
-    return { ...position, through: local.through, aside_keep: local.aside_keep,
+    if (!local || position.aside_revision >= local.aside_revision ||
+        local.aside_done && position.at.messages > local.through) return position;
+    return { ...position, through: local.through, aside_keep: local.aside_keep, aside_done: local.aside_done,
       aside_revision: local.aside_revision,
       below: local.through !== null && position.at.messages <= local.through,
       order_key: local.order_key ?? position.order_key };
@@ -1730,7 +1742,7 @@ export class StackFeed {
     // A stand-in also holds the revisions its join and place are fenced on (item 550): a dossier's first message is
     // joined and placed by it.
     item.acts = laterActs(item.acts, { aside: position.through, aside_keep: position.aside_keep,
-      aside_revision: position.aside_revision, archived_by: position.archived_by,
+      aside_revision: position.aside_revision, archived_by: position.archived_by, aside_done: position.aside_done,
       ...('level_revision' in position ? { level: position.level, level_revision: position.level_revision } : {}),
       ...('name_revision' in position ? { name: position.name, name_revision: position.name_revision } : {}),
       ...(!this.messages().has(root) && 'join_revision' in position ? { join_revision: position.join_revision } : {}),
@@ -1962,6 +1974,88 @@ export class StackFeed {
     return [...this.messages().values()]
       .reduce((newest, each) => (each.stack_position?.root_id === root ? Math.max(newest, each.seq) : newest), boundary);
   }
+  prepareDoneChoice(askId, group, current) {
+    const stack = this.stackFor(askId), before = stack && positionOf(stack);
+    if (!before || before.below || before.trashed) return null;
+    const root = before.root_id;
+    const focus = this.doc.activeElement;
+    const handOff = group?.contains(focus) && this.list.contains(group) ? this.focusAfterDossier(root) : null;
+    const departure = this.archiveShelf()?.departing(this.state.sections?.get(stack.id));
+    const finishReading = this.captureArchive?.(root, this.observedThrough(root, before.at.messages));
+    return result => {
+      const { archived, choice, topic_id: topicId } = result;
+      if (this.gone || !current() || archived.root_id !== root || topicId !== stack.head.topic_id ||
+          !Number.isSafeInteger(archived.aside_revision) || archived.aside_revision <= before.aside_revision ||
+          !Number.isSafeInteger(archived.through) || archived.through < before.at.messages) return;
+      const done = { ask_id: askId, reply_id: choice.reply_id };
+      const latest = this.rootOf(stack)?.position;
+      if (!latest || latest.trashed || latest.aside_revision >= archived.aside_revision && !matchesDone(latest, done) ||
+          latest.aside_revision < archived.aside_revision && latest.at.messages > archived.through) return;
+
+      const placements = this.railPlacements ??= new Map();
+      if (latest.aside_revision < archived.aside_revision) {
+        placements.set(root, { ...archived, aside_keep: false, aside_done: done });
+      }
+      const title = this.dossierName(root) || before.name?.text || messagePreview(stack.head) || 'Dossier';
+      const shelf = this.archiveShelf();
+      this.cardAct(stack.id, () => {
+        for (const item of this.messages().values()) {
+          if (item.stack_position?.root_id !== root) continue;
+          this.state.here.delete(item.id);
+          this.state.peeked.delete(item.id);
+          this.state.landingPeeks.delete(item.id);
+        }
+        shelf?.putAway(stack.id);
+        closeUp(this.list, () => this.arrange());
+        if ([focus, this.doc.body].includes(this.doc.activeElement)) handOff?.();
+        shelf?.fly(departure, stack.id);
+      });
+      finishReading?.();
+
+      const undo = this.remember(() => {
+        this.dismissDossierNotice?.();
+        const at = this.doc.activeElement;
+        void this.undoDoneChoice(stack, before, done, archived.aside_revision, at, current);
+        return false;
+      });
+      this.showDossierUndo(`Marked done “${title}”`, undo, title, root);
+    };
+  }
+
+  async undoDoneChoice(stack, before, done, revision, focus, current) {
+    const found = this.rootOf(stack);
+    if (!found || this.gone) return;
+    const { item, position } = found, root = before.root_id;
+    if (position.aside_revision >= revision && !matchesDone(position, done)) return;
+    const args = { through: null, key: before.order_key };
+    const restore = asideRevision => this.confirmedAct('stack.aside',
+      { ...item, acts: { ...item.acts, aside_revision: asideRevision } }, args, undefined, true);
+    try {
+      const result = await restoreDone({ write: restore,
+        read: () => readDonePosition(this.readNamed, this.instanceId, stack.head.topic_id, root),
+        revision: Math.max(revision, position.aside_revision), root, done, current: () => !this.gone && current() });
+      if (this.gone || !current() || result?.through !== null) return;
+      const placements = this.railPlacements ??= new Map();
+      if ((placements.get(root)?.aside_revision ?? 0) <= result.aside_revision) {
+        placements.set(root, { ...args, aside_revision: result.aside_revision });
+      }
+      const from = this.shelf?.replicaRect(stack.id);
+      this.shelf?.broughtBack(stack.id);
+      closeUp(this.list, () => this.arrange());
+      if ([focus, this.doc.body].includes(this.doc.activeElement)) this.focusOn(stack.id);
+      const section = this.state.sections?.get(stack.id);
+      if (from && section) this.shelf.back(from, section);
+      this.say('Put back');
+      this.reread();
+    } catch (error) {
+      if (!this.gone) {
+        if (error instanceof ActFailure) this.notTaken('stack.aside', item, args, error, 'acts');
+        else this.status(error);
+        this.reread();
+      }
+    }
+  }
+
   setAside(stack, below, { undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle } = {}) {
     const found = this.rootOf(stack);
     if (!found) return false;

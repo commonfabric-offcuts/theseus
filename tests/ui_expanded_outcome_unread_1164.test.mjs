@@ -35,7 +35,8 @@ function fixture(t, { phone = false, expanded = true, items = null } = {}) {
     { id: 'w1', title: 'Outcome one', unread: 9, addressed: 3, build: { unread: 4, addressed: 2 }, light: null },
   ];
   const rail = Object.assign(Object.create(OutlineRail.prototype), {
-    host, doc, storage: null, run: 1, outcomes: new Map(), opened: new Opened(), filter: null, failed: false,
+    host, doc, storage: null, run: 1, outcomes: new Map(), opened: new Opened(), folderOpened: new Opened(),
+    tree: { soon() {} }, filter: null, failed: false,
     pages: { items: data, started: true, next: null }, bootstrap: { instance_id: '1164-fixture', actor: 'reader' }, pageMax: 20,
     handles: { route: { kind: 'topic', id: 'current' }, workspaceId: 'w1' },
     open: (...args) => navigated.push(args),

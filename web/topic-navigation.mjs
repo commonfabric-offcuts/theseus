@@ -163,12 +163,13 @@ function compare([doneA, positionA, idA], [doneB, positionB, idB]) {
   return doneA - doneB || positionB - positionA || (idA === idB ? 0 : afterId(idA, idB) ? -1 : 1);
 }
 const key = item => [doneFlag(item), Number.isSafeInteger(item.list_position) ? item.list_position : 0, item.id];
+export const hasPlacement = item => (item?.home === null || validId(item?.home)) && Array.isArray(item.aliases);
 
 // The standing Conversation sits beside the first active page, outside its
 // cursor. Older Core supplies the row through separate reads.
 export async function readTopicList(read, args, conversationRead = () => {}) {
   const answer = await read('workspace_topics', args);
-  if (args.cursor || args.archived || args.done || args.build === true) return answer;
+  if (args.cursor || args.archived || args.done || args.build === true || args.folder_id) return answer;
   if (Object.hasOwn(answer, 'conversation_topic')) {
     const topic = answer.conversation_topic;
     if (topic !== null && (topic?.kind !== 'conversation' || topic.workspace_id !== args.workspace_id ||
@@ -206,9 +207,9 @@ function topicListTitle(title, limit) {
 export class TopicPages {
   // apart: the open topics are listed apart from the outcome's Build topics,
   // which the right rail shows (item 297); a Build topic is in neither list here.
-  constructor(instanceId, workspaceId, current, list = 'active', apart = false, titleLimit) {
+  constructor(instanceId, workspaceId, current, list = 'active', apart = false, titleLimit, folderId = null) {
     if (!Object.hasOwn(TOPIC_LISTS, list) && !(list === 'build' && apart)) throw Error('Unknown topic list.');
-    Object.assign(this, { instanceId, workspaceId, current, list, apart, titleLimit });
+    Object.assign(this, { instanceId, workspaceId, current, list, apart, titleLimit, folderId });
     this.loaded = new Map(); this.next = null; this.started = false; this.groups = null;
   }
   // The open topic's row shows what the page knows of it, with the counts the
@@ -216,11 +217,17 @@ export class TopicPages {
   // the list where what the page knows of it puts it, in its place there.
   get items() {
     const current = this.current, here = current && listOf(current, this.apart) === this.list;
+    const loadedCurrent = this.loaded.get(current?.id), scoped = this.folderId || this.outlineScope === 'root';
+    const visibleHere = here && (!scoped || loadedCurrent ||
+      this.folderId && current.home === this.folderId ||
+      !this.folderId && (hasPlacement(current) ? current.home === null : this.folders?.length === 0));
     const loaded = new Map(this.loaded);
     if (this.conversation && listOf(this.conversation, this.apart) === this.list) loaded.set(this.conversation.id, this.conversation);
-    const items = [...loaded.values()].filter(item => item.id !== current?.id);
-    if (here) {
-      const row = { ...loaded.get(current.id), ...current };
+    const inRoot = item => this.outlineScope !== 'root' || item === this.conversation || hasPlacement(item) && item.home === null;
+    const items = [...loaded.values()].filter(item => item.id !== current?.id && inRoot(item));
+    const retained = loaded.get(current?.id);
+    if (visibleHere && (!retained || inRoot(retained))) {
+      const row = { ...retained, ...current };
       if (typeof current.title === 'string' && current.title_truncated === undefined) delete row.title_truncated;
       items.push(row);
     }
@@ -252,6 +259,8 @@ export class TopicPages {
       if (item != null && (typeof item.id !== 'string' || !item.id || item.workspace_id !== this.workspaceId || typeof item.title !== 'string' || !Number.isSafeInteger(item.list_position) || item.list_position < 0)) fail();
       this.loaded.clear();
       this.conversation = item == null ? null : structuredClone(item);
+      this.outlineScope = answer.outline_scope;
+      this.folders = answer.folders;
     }
     for (const item of answer.items) this.loaded.set(item.id, structuredClone(item));
     if (order) this.order = order;
@@ -259,7 +268,7 @@ export class TopicPages {
     if (groups !== undefined) this.groups = { done: groups.done, archived: groups.archived };
     return true;
   }
-  empty() { return new TopicPages(this.instanceId, this.workspaceId, this.current, this.list, this.apart, this.titleLimit); }
+  empty() { return new TopicPages(this.instanceId, this.workspaceId, this.current, this.list, this.apart, this.titleLimit, this.folderId); }
   copy() { const fresh = this.empty(); takePages(fresh, this); fresh.loaded = new Map(this.loaded); return fresh; }
   last() { const item = [...this.loaded.values()].pop(); return item ? topicPosition(item) : null; }
   precedes(a, b) { return compare(position(a), position(b)) < 0; }
@@ -309,7 +318,8 @@ export async function readOutcomeUnread(read, instanceId, workspaceId, current) 
 // than requiring a topic-only method on every paged owner.
 function takePages(pages, fresh) {
   Object.assign(pages, { loaded: fresh.loaded, conversation: fresh.conversation, next: fresh.next,
-    groups: fresh.groups ?? pages.groups, order: fresh.order ?? pages.order, started: true });
+    groups: fresh.groups ?? pages.groups, order: fresh.order ?? pages.order,
+    outlineScope: fresh.outlineScope, folders: fresh.folders, started: true });
 }
 // The current topic is already drawn even beyond the loaded page. A cursor
 // whose only remaining row is that topic promises nothing new. Probe only
@@ -458,8 +468,8 @@ export function revealTopicGroup(group) {
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null }) {
-    Object.assign(this, { pages, host, more, retry, message, read, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key });
+  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, aliasOf = null, orderHost = host }) {
+    Object.assign(this, { pages, host, more, retry, message, read, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, aliasOf });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
@@ -468,7 +478,7 @@ export class TopicRail {
     const kept = this.kept();
     for (const [name, parts] of [['done', done], ['archived', archived]]) {
       if (!parts) continue;
-      const list = { name, pages: new TopicPages(pages.instanceId, pages.workspaceId, pages.current, name, pages.apart, pages.titleLimit), ...parts };
+      const list = { name, pages: new TopicPages(pages.instanceId, pages.workspaceId, pages.current, name, pages.apart, pages.titleLimit, pages.folderId), ...parts };
       this.lists.push(list);
       list.details.open = kept[name] === true;
       list.more.onclick = () => this.load(list);
@@ -487,7 +497,9 @@ export class TopicRail {
       if (!extents) topicExtents.set(document, extents = new Map());
       this.extents = extents;
       for (const list of this.lists) {
-        list.extentKey = JSON.stringify([pages.instanceId, reader, pages.workspaceId, pages.apart, list.name]);
+        const scope = [pages.instanceId, reader, pages.workspaceId, pages.apart, list.name];
+        const placement = pages.folderId ?? (outline ? 'root' : null);
+        list.extentKey = JSON.stringify(placement ? [...scope, placement] : scope);
         list.pages.extent = extents.get(list.extentKey) ?? null;
       }
     }
@@ -516,7 +528,7 @@ export class TopicRail {
     // or on another device, shows wherever the list is drawn. It is asked for,
     // so it shows under the pointer too.
     this.scope = scopeOf(pages.workspaceId);
-    book.listen(scope => { if (scope === this.scope) this.paint(true); }, host);
+    this.stopOrder = book.listen(scope => { if (scope === this.scope) this.paint(true); }, orderHost);
     this.paint();
   }
   // An intentional kept act, distinct from a background read publication.
@@ -531,12 +543,23 @@ export class TopicRail {
     }
     this.paint(true); this.updated?.();
   }
-  disposeProjection() { this.stopCloseProjection?.(); this.stopCloseProjection = null; }
+  disposeProjection() {
+    this.stopCloseProjection?.(); this.stopCloseProjection = null;
+    this.stopOrder?.(); this.stopOrder = null;
+  }
   // Which folded lines this person keeps open, on this browser.
-  get storageKey() { return `aim-next.topic-lists.${this.pages.instanceId}.${this.reader}`; }
+  get flatStorageKey() { return `aim-next.topic-lists.${this.pages.instanceId}.${this.reader}`; }
+  get storageKey() {
+    const placement = this.pages.folderId ?? (this.outline ? 'root' : null);
+    return placement ? `${this.flatStorageKey}.${placement}` : this.flatStorageKey;
+  }
   kept() {
-    try { const value = JSON.parse(this.storage?.getItem(this.storageKey) ?? '{}'); return value && typeof value === 'object' ? value : {}; }
-    catch { return {}; }
+    try {
+      const saved = this.storage?.getItem(this.storageKey) ??
+        (this.outline && !this.pages.folderId ? this.storage?.getItem(this.flatStorageKey) : null);
+      const value = JSON.parse(saved ?? '{}');
+      return value && typeof value === 'object' ? value : {};
+    } catch { return {}; }
   }
   keep(name, open) {
     try { this.storage?.setItem(this.storageKey, JSON.stringify({ ...this.kept(), [name]: open })); } catch { /* kept for this page only */ }
@@ -578,20 +601,29 @@ export class TopicRail {
     // pointer's hover and a click under way stay on what they were on.
     const standing = waitsOn(item).length || item.asks?.length ? stateTitle(item, this.reader, this.nameOf) : null;
     const worker = item.work?.by ? this.nameOf?.(item.work.by) : null;
-    const shows = JSON.stringify([item.title, item.unread, item.addressed, item.state, item.waiting_on, item.asks, item.state_note, item.work, item.wait_counts, standing, worker]);
+    const alias = this.aliasOf?.(item);
+    const aliasesTruncated = this.outline && item.aliases_truncated === true && hasPlacement(item);
+    const shows = JSON.stringify([alias, aliasesTruncated, item.title, item.unread, item.addressed, item.state, item.waiting_on, item.asks, item.state_note, item.work, item.wait_counts, standing, worker]);
     if (drawn.get(link) !== shows) {
       drawn.set(link, shows);
       const showWaitBadge = hasReaderWait(item, this.reader);
-      if (showWaitBadge) {
+      if (showWaitBadge || alias) {
         const title = document.createElement('span');
         title.className = 'topic-rail-title';
         title.textContent = item.title;
         link.replaceChildren(title);
+        if (alias) {
+          const mark = document.createElement('span');
+          mark.className = 'ol-alias-arrow'; mark.setAttribute('aria-hidden', 'true'); mark.textContent = ' ↗';
+          title.append(mark);
+        }
       } else link.textContent = item.title;
       paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
       // On hover, the whole title (a one-line row may cut it short), then what was seen there, if anything.
       const seen = link.title;
-      link.title = seen ? `${item.title} · ${seen}` : item.title;
+      if (alias) link.setAttribute('data-folder-alias', '');
+      else if (this.aliasOf) link.removeAttribute('data-folder-alias');
+      link.title = [alias ?? item.title, seen, aliasesTruncated ? 'and more' : ''].filter(Boolean).join(' · ');
     }
     const waiting = validWaitCounts(item.wait_counts) ? waitTotal(item.wait_counts) : item.cover_waiting;
     if (Number.isSafeInteger(waiting) && waiting > 0) link.setAttribute('data-cover-waiting', '');
@@ -726,6 +758,15 @@ export class TopicRail {
       list.pages.items.some(item => owner.get(item.id) === list && item.work?.observed === true));
     this.painted?.();
   }
+  matchOutlineScope(read = []) {
+    if (!this.outline || this.pages.folderId) return;
+    for (const list of this.lists.slice(1)) {
+      if (!read.includes(list) && list.pages.started && list.pages.outlineScope !== this.pages.outlineScope)
+        list.pages = list.pages.empty();
+      list.pages.outlineScope = this.pages.outlineScope;
+      list.pages.folders = this.pages.folders;
+    }
+  }
   // A More asked for while a read runs shares it. A reload never joins a read
   // already sent: it may have been asked for after a commit that read cannot
   // show, so it runs once more after it; any number of reloads asked meanwhile
@@ -754,7 +795,19 @@ export class TopicRail {
     for (const control of [this.retry, ...this.lists.map(list => list.more)]) control.setAttribute('aria-disabled', 'true');
     const epoch = this.epoch;
     const drafts = new Map();
-    const reading = list => args => this.read({ workspace_id: this.pages.workspaceId, ...listArgs(list.name, this.pages.apart), ...args }, openingTrigger);
+    // The first active answer can switch root ↔ flat. Its continuation
+    // belongs to the newly confirmed scope, even before reread publishes.
+    let mode = this.pages.outlineScope;
+    const reading = list => async args => {
+      const folder = this.pages.folderId;
+      const scoped = folder ? { folder_id: folder } : this.outline &&
+        (mode === 'root' || list === this.lists[0] && !args.cursor) ? { scope: 'root' } : {};
+      const answer = await this.read({ workspace_id: this.pages.workspaceId, ...listArgs(list.name, this.pages.apart), ...scoped, ...args }, openingTrigger);
+      if (!this.outline || folder) return answer;
+      const outlineScope = answer.outline_scope ?? (scoped.scope ? 'root' : 'flat');
+      if (list === this.lists[0] && !args.cursor) mode = outlineScope;
+      return { ...answer, outline_scope: outlineScope };
+    };
     const read = async list => {
       const fresh = list.pages.copy(); fresh.extent = list.pages.extent;
       // The injected current row is already drawn even outside the cursor's
@@ -773,7 +826,15 @@ export class TopicRail {
     };
     const lists = target ? [target] : this.lists.filter(list => list === this.lists[0] || list.details.open);
     for (const list of lists) list.reading = true;
-    this.loading = Promise.all(lists.map(read))
+    // Match closed-topic reads to the scope the first open page confirms.
+    const readLists = async () => {
+      if (this.outline && !this.pages.folderId && !target) {
+        await read(lists[0]);
+        return Promise.all(lists.slice(1).map(read));
+      }
+      return Promise.all(lists.map(read));
+    };
+    this.loading = readLists()
       .then(() => {
         if (epoch !== this.epoch) return true;
         // Publish all requested lists together, only for the run that read them.
@@ -782,6 +843,7 @@ export class TopicRail {
           if (this.selected === null) list.pages.current = null;
           list.pages.readAt = ++this.serial;
         }
+        this.matchOutlineScope(lists);
         for (const list of lists) book.learn(this.scope, list.pages.order);
         for (const list of lists) if (this.extents) {
           list.pages.extent = { last: list.pages.last(), count: list.pages.loaded.size };
