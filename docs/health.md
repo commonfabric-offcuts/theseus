@@ -607,3 +607,29 @@ read saved observations without adding a request to topic opening.
 ## Mail watcher
 
 Health lists **Mail watcher** on the instance watched by the Mac job. The Health view includes only state, start and last-post times, an approved stop reason, and the red state. A retry first appears without an alert and turns red after ten continuous minutes. The Health page rereads the external state while it is visible. Mail watcher health does not change the committed Health light or send a team notice. See [Mail watcher](mail-watcher.md) for the private status record and deployment receipt.
+
+## Local SQLite request trace
+
+For an approved Dev investigation, set `AIM_DEV_SQLITE_TRACE` on the
+processes being compared to `UNIX_START_SECOND:/absolute/path/to/data.sqlite3`.
+Use the same start second and exact database path for the server, runner and
+CLI being measured. The trace is off when the variable is unset, the path
+differs, or the ten-minute window is closed.
+
+Each window writes at most 1 MiB to the private
+`data.sqlite3.request-trace-UNIX_START_SECOND.jsonl` next to the selected
+database. Core writes each line after closing its SQLite connection. A full
+file, simultaneous trace writer, or unavailable output may drop a sample.
+A request still running when the window ends may have no line.
+
+The trace records operation names and process IDs. It includes the
+connection interval, time waiting to begin a write, work before COMMIT,
+time spent in COMMIT and the transaction outcome. A successful first statement
+and the end of a deferred transaction bound its possible read-lock interval.
+A failed first statement cannot establish that a reader acquired a lock.
+Compare those wall-clock bounds with a writer's COMMIT interval to find
+possible overlapping reads. Missing trace lines cannot rule out a reader.
+Durations use a monotonic clock. Implicit reads such as
+the live feed's commit-sequence polling have connection bounds only.
+The file contains no SQL, parameters, actor names, message text or request
+IDs.
