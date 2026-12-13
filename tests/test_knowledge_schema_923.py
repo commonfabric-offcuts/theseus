@@ -8,7 +8,7 @@ from reader_fixture import ReaderCase
 from tests.migration_fixtures import everything, schema
 
 
-TABLES = ("knowledge_facts", "knowledge_sources", "knowledge_links", "knowledge_uses")
+TABLES = ("knowledge_facts", "knowledge_sources", "knowledge_links", "knowledge_uses", "knowledge_history")
 
 
 class KnowledgeSchemaCase(ReaderCase):

@@ -48,7 +48,7 @@ export function laterActs(known, answer) {
     if (!(revision in answer) || answer[revision] < known[revision]) { acts[field] = known[field]; acts[revision] = known[revision]; }
   }
   const aside = (answer.aside_revision ?? -1) >= (known?.aside_revision ?? 0) ? answer : known;
-  for (const field of ['archived_by', 'aside_keep']) {
+  for (const field of ['archived_by', 'aside_keep', 'aside_done']) {
     if (aside?.[field] === undefined) delete acts[field];
     else acts[field] = aside[field];
   }
@@ -548,7 +548,7 @@ export function shownOrder(stacks, view) {
 // device, is another place, and the dossier is drawn as Core now holds it.
 export function drawnBelow(stack, here = () => null) {
   const position = positionOf(stack);
-  if (!position?.below) return false;
+  if (!position?.below || position.showingDoneAnswer) return false;
   const place = placeOf(position);
   return ![stack.head, ...stack.replies].some(item => here(item) === place);
 }

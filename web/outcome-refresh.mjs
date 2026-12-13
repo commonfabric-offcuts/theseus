@@ -8,9 +8,9 @@ export function outcomeInvalidation(workspace, actor) {
   for (const item of workspace) {
     const kind = item.resource_kind;
     if (kind === 'workspace_link') continue; // Links repaint through their rail's Live listener.
-    if (kind === 'folder') continue; // The existing outcome views don't read folders.
     if (kind === 'workspace') return outcomeReads();
     if (kind === 'topic') add('topics', 'standing', 'targets', 'pipeline', 'counts');
+    else if (kind === 'folder') add('topics', 'counts');
     else if (kind === 'memory') add('references');
     else if (kind === 'checks') add('targets', 'standing', 'counts');
     else if (kind === 'pipeline') add('pipeline', 'targets', 'topics', 'counts');
