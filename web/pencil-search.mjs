@@ -23,8 +23,8 @@ const PAUSE = 150;
 const PARTIAL = 'Showing first matches; keep typing to narrow';
 
 export class PencilSearch {
-  constructor({ panel, input, list, status, scope, read, open, current, tab, scopeName, outcomes, factCard, modeTab, actorName, outcomeColor }) {
-    Object.assign(this, { panel, input, list, status, scope, read, open, current, tab, scopeName, outcomes, factCard, modeTab, actorName, outcomeColor });
+  constructor({ panel, input, list, status, scope, read, open, current, tab, scopeName, outcomes, factCard, modeTab, actorName, outcomeColor, research }) {
+    Object.assign(this, { panel, input, list, status, scope, read, open, current, tab, scopeName, outcomes, factCard, modeTab, actorName, outcomeColor, research });
     this.active = false;
     this.everywhere = true;
     this.groups = [];
@@ -155,7 +155,8 @@ export class PencilSearch {
       const tag = this.tagPresentation(answer);
       const empty = tag?.empty ?? `Nothing${scope} matches "${query}".`;
       this.paint(groups, { partial: answer.partial, tagged: Boolean(answer.tag && !answer.tag_place), words: groups.length ? '' : empty,
-        scopeLine: groups.length ? tag?.scopeLine : '', offerScope: true, wordTag: answer.tag_suggestion });
+        scopeLine: groups.length ? tag?.scopeLine : '', offerScope: true, wordTag: answer.tag_suggestion,
+        researchQuery: tag ? null : query });
     } catch (error) {
       if (!current()) return;
       const words = error.details?.error?.code === 'INVALID_ARGUMENT' ? error.message : 'Search is unavailable. Edit your query to try again.';
@@ -182,7 +183,8 @@ export class PencilSearch {
       const groups = this.groups.map(value => value === group ? { ...next, results, expanded: true } : value);
       const selected = this.rows[this.index];
       this.paint(groups, { partial: answer.partial, tagged: Boolean(answer.tag && !answer.tag_place), selectedIndex, selected: selected?.more === group ? null : selected,
-        scopeLine: this.tagPresentation(answer)?.scopeLine, offerScope: true, wordTag: this.wordTag });
+        scopeLine: this.tagPresentation(answer)?.scopeLine, offerScope: true, wordTag: this.wordTag,
+        researchQuery: this.lastPaint.researchQuery });
     } catch {
       if (current()) this.status.textContent = 'Couldn’t load more matches. Try again.';
     } finally {
@@ -215,7 +217,7 @@ export class PencilSearch {
 
   paint(groups, options = {}) {
     const { words = '', partial = false, tagged = false, selectedIndex, selected = null,
-      offerScope = false, scopeLine = '', suggestions = [], wordTag = null } = options;
+      offerScope = false, scopeLine = '', suggestions = [], wordTag = null, researchQuery = null } = options;
     this.lastPaint = options;
     this.groups = groups;
     this.wordTag = wordTag;
@@ -240,6 +242,17 @@ export class PencilSearch {
       this.options.push(option);
       nodes.push(option);
     }
+    const pendingResearch = this.active && this.research?.recovery;
+    const research = pendingResearch?.query || (this.research && researchQuery);
+    if (research) {
+      const action = pendingResearch ? (pendingResearch.confirmed ? 'Open Research' : 'Check Research') : '✦ Research';
+      const title = action + ` “${research}”`;
+      const row = { research, title };
+      const option = this.option(row, this.rows.length);
+      this.rows.push(row);
+      this.options.push(option);
+      nodes.push(option);
+    }
     this.input.removeAttribute('aria-activedescendant');
     this.input.setAttribute('aria-expanded', String(this.rows.length > 0));
     this.list.hidden = !this.rows.length;
@@ -251,11 +264,16 @@ export class PencilSearch {
       const retained = selected ? this.rows.findIndex(row => {
         if (selected.scope) return row.scope === true;
         if (selected.more) return row.more?.kind === selected.more.kind;
+        if (selected.research) return row.research === selected.research;
         return row.kind === selected.kind && row.id === selected.id;
       }) : -1;
       const first = wordTag && this.rows.length > 1 ? 1 : 0;
       const index = retained >= 0 ? retained : Math.min(selectedIndex ?? first, this.rows.length - 1);
-      this.select(index, index > 0);
+      // A saved request is available for recovery, but typing a new search
+      // must never select it implicitly, including during the debounce.
+      if (retained >= 0 || selectedIndex !== undefined || !pendingResearch || !this.rows[index].research) {
+        this.select(index, index > 0);
+      }
     }
   }
 
@@ -330,6 +348,15 @@ export class PencilSearch {
     }
 
     const title = doc.createElement('strong');
+    if (row.research) {
+      option.className = 'pencil-search-research';
+      title.title = title.textContent = row.title;
+      const detail = doc.createElement('span');
+      const outcome = this.outcomeList?.rows.find(row => row.id === this.research.workspaceId);
+      detail.textContent = `${outcome?.title ?? 'This outcome'} · Findings as facts and one Notebook page`;
+      option.append(title, detail);
+      return option;
+    }
     if (row.suggestion) {
       title.textContent = row.title;
       option.append(title);
@@ -446,7 +473,9 @@ export class PencilSearch {
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (!this.rows.length) return;
       const step = event.key === 'ArrowDown' ? 1 : -1;
-      this.select((this.index + step + this.rows.length) % this.rows.length, true);
+      const index = this.index < 0 ? (step < 0 ? this.rows.length - 1 : 0)
+        : (this.index + step + this.rows.length) % this.rows.length;
+      this.select(index, true);
     } else if (event.key === 'Enter') {
       if (!event.repeat) this.choose(this.index, event.metaKey);
     } else return;
@@ -467,6 +496,7 @@ export class PencilSearch {
       this.changed(0);
       return;
     }
+    if (row.research) return this.startResearch(row, index);
     if (row.suggestion) {
       const { name, place } = row.suggestion;
       return this.chooseTag(name, place);
@@ -477,6 +507,28 @@ export class PencilSearch {
     }
     if (!newTab) this.setActive(false);
     this.open(row, { newTab });
+  }
+
+  async startResearch(row, index) {
+    if (this.researching) return;
+    const version = this.version;
+    const current = () => this.active && this.current() && this.version === version;
+    this.researching = true;
+    this.select(index);
+    this.status.textContent = 'Opening the Find out dossier…';
+    try {
+      const { topicId, dossierId, query } = await this.research.start(row.research);
+      if (!current()) return;
+      const url = '?' + new URLSearchParams({ topic: topicId, message: dossierId });
+      this.setActive(false);
+      return this.open({ kind: 'dossier', title: `Find out: ${query}`, url, match: { dossier_id: dossierId } }, { newTab: false });
+    } catch (error) {
+      if (!current()) return;
+      this.paint(this.groups, { ...this.lastPaint, selected: row });
+      this.status.textContent = error.message;
+    } finally {
+      this.researching = false;
+    }
   }
 
   async showFact(row) {

@@ -12,7 +12,7 @@ from .delivery import _now_ms
 from .file_tags import FILE_AVAILABLE, visible_file_carrier
 from .message_edit import withheld
 from .search_index import INSERT as SEARCH_INSERT
-from .search_query import match_expression
+from .search_query import MAX_QUERY_CHARACTERS, match_expression
 from .stacks import StackRoots
 from .whispers import VISIBLE
 from .workspace_links import canonical_url, unsafe_text
@@ -416,6 +416,52 @@ DISPUTE_KEY_ACCESS = ("""
 
 
 class Knowledge:
+    def _command_knowledge_research(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        if set(target) != {"workspace_id"} or set(args) != {"query"}:
+            raise Refusal("INVALID_ARGUMENT", "Give the Research query and its outcome")
+        query = args["query"]
+        if not isinstance(query, str) or not query.strip() or len(query) > MAX_QUERY_CHARACTERS or "\x00" in query:
+            raise Refusal("INVALID_ARGUMENT", f"Use a Research query of up to {MAX_QUERY_CHARACTERS} characters")
+        workspace = target["workspace_id"]
+        self._workspace(db, actor, workspace)
+        closed = self._closed(db, workspace)
+        if closed is not None:
+            raise self._closed_refusal(db, actor, workspace, closed)
+
+        # Tony named this actor. Team membership is the same permission used
+        # by its subsequent Knowledge writes. Topic participation cannot grant it.
+        researcher = "researcher"
+        self._workspace(db, researcher, workspace)
+        available = db.execute(
+            "SELECT 1 FROM actors a LEFT JOIN hosted_seats s ON s.agent_id=a.id "
+            "WHERE a.id=? AND a.enabled=1 AND a.kind='agent' "
+            "AND (s.id IS NULL OR (s.state='ready' AND s.end_state IS NULL))",
+            (researcher,)).fetchone()
+        if actor == researcher or available is None:
+            raise Refusal("FORBIDDEN", "The research agent is unavailable in this outcome")
+
+        topic_id = "t-" + uuid.uuid4().hex
+        question = " ".join(query.split())
+        title = "Find out: " + question
+        # The first paragraph supplies the dossier preview. Keep a pasted
+        # quote or fence marker from turning the query into a Markdown block.
+        heading = f"“{question}”" if question.startswith((">", "```", "~~~")) else question
+        self._open_topic(db, actor, topic_id, workspace, title, [researcher],
+                         Refusal("INVALID_ARGUMENT", "Give the Research query a title"))
+        result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, {
+            "body": heading + "\n\nRecord sourced facts in this dossier and a findings page in this outcome's Notebook. "
+                    "Reply here with the page and any open questions.",
+            "intent": "ask", "addressees": [researcher], "quotes": [], "attachments": [],
+        })
+        message = db.execute("SELECT * FROM messages WHERE id=?", (result["message_id"],)).fetchone()
+        cover = self._record_cover(db, actor, message, {}, {
+            "stands": "The researcher has the question.",
+            "waiting": [], "payload": None,
+            "birth": {"nature": "Question", "done_when": "The outcome has sourced facts and a Notebook page with the findings."},
+        }, 1, tell=False)
+        return result, affected + [{"kind": "acts", "id": topic_id, "version": cover}]
+
     def _knowledge_fact(self, db, actor, fact_id):
         row = db.execute(
             "SELECT id,workspace_id,topic_id,kind,state,pinned,revision,confirmed_by,confirmed_ms,wrong_by,wrong_ms "
