@@ -117,13 +117,14 @@ def register(verb):
     piece = verb("piece")
     piece.add_argument("outcome")
     piece.add_argument("numbers")
-    piece.add_argument("--topic", required=True)
+    piece.add_argument("--topic")
     piece.add_argument("--stage", required=True)
     piece.add_argument("--size")
     piece.add_argument("--ask")
     piece.add_argument("--from-release", action="store_true")
     piece.add_argument("--clock", dest="clock_file")
     piece.add_argument("--take-next", action="store_true")
+    piece.add_argument("--operation")
     freeze = verb("freeze")
     freeze.add_argument("piece")
     freeze.add_argument("--repo", required=True)
@@ -475,7 +476,11 @@ class PipelineVerbs:
 
     def do_piece(self):
         options = self.options
-        args = {"numbers": _numbers(options.numbers), "topic_id": options.topic, "stage_id": options.stage}
+        if options.topic is None and not options.take_next:
+            self.refuse("INVALID_ARGUMENT", "Use --topic to start a piece without --take-next")
+        args = {"numbers": _numbers(options.numbers), "stage_id": options.stage}
+        if options.topic is not None:
+            args["topic_id"] = options.topic
         if options.size:
             args["size"] = options.size
         if options.ask:
@@ -489,8 +494,10 @@ class PipelineVerbs:
                 args["clock"] = json.loads(self.read_file(options.clock_file, 65536))
             except (ValueError, UnicodeError):
                 self.refuse("INVALID_ARGUMENT", "The initial clock is one JSON object")
-        result = self.command("pipeline.piece_start", {"workspace_id": options.outcome}, args)
+        result = self.command("pipeline.piece_start", {"workspace_id": options.outcome}, args, operation=self.operation_of())
         self.out.plain("started piece %s with %s in %s" % (result["piece_id"], ", ".join(map(str, result["numbers"])), result["stage_id"]))
+        if result.get("opening_message_id"):
+            self.out.plain("     Build topic %s with opening %s." % (result["topic_id"], result["opening_message_id"]))
         if result.get("build_base"):
             self._print_build_base(result["build_base"])
 
