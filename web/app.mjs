@@ -202,6 +202,7 @@ let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderF
 let teamRefresh = null;
 let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null, stopForYouActivation = null;
 let topicKnowledge = null;
+let topicKnowledgeHost = null;
 let topicKnowledgeOpening = null;
 let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0;
@@ -2633,7 +2634,7 @@ let newArrivalSightTimer = null;
 let newBelowButton = null, recordFoldEnd = null, newBelowJump = null;
 let newBelowRoom = 0, newBelowTail = 0;
 const feedDistance = () => Math.max(0, document.scrollingElement.scrollHeight - innerHeight - window.scrollY);
-const canFollowRecord = () => !topicAgents && !topicKnowledge && document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
+const canFollowRecord = () => !topicAgents && !topicKnowledgeHost && document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
   !typingField(document.activeElement) && !activeWritingPlace();
 const smoothRecord = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
 const canJumpNew = list => !retired && !topicUnavailable && !authorityReviewPending() && list.isConnected &&
@@ -11007,9 +11008,16 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
 
 function closeTopicKnowledge() {
   topicKnowledgeOpening = null;
-  if (!topicKnowledge) return;
-  if (topicKnowledge.invalidated) desktopTopicBar?.setKnowledgeCount(null);
-  topicKnowledge.dispose();
+  const host = topicKnowledgeHost;
+  if (!host) return;
+  topicKnowledgeHost = null;
+  if (topicKnowledge) {
+    if (topicKnowledge.invalidated) desktopTopicBar?.setKnowledgeCount(null);
+    topicKnowledge.dispose();
+  } else {
+    host.hidden = true;
+    host.replaceChildren();
+  }
   topicKnowledge = null;
   delete document.body.dataset.topicKnowledge;
   desktopTopicBar?.select('feed');
@@ -11070,6 +11078,14 @@ function showTopicKnowledge() {
       authorityReviewPending() || !closeTopicAgents(false)) return;
   participantsPanel?.toggle(false, false);
   closeWindowAgentCard();
+  const host = topicKnowledgeHost = $('topic-knowledge');
+  const status = node('p', 'Opening Knowledge…', 'knowledge-status');
+  status.setAttribute('role', 'status');
+  host.replaceChildren(status);
+  host.hidden = false;
+  document.body.dataset.topicKnowledge = '';
+  desktopTopicBar?.select('knowledge');
+  window.scrollTo({ top: 0, behavior: 'instant' });
   const topicId = topic.id, access = listAccessEpoch, landing = landingSerial;
   const placeCurrent = () => topic?.id === topicId && listAccessEpoch === access &&
     !retired && !topicUnavailable && !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
@@ -11078,18 +11094,23 @@ function showTopicKnowledge() {
     if (!stillOpening()) return;
     const current = () => topicKnowledge === shown && placeCurrent();
     const shown = new TopicKnowledge({
-      host: $('topic-knowledge'), topic, ...knowledgeControls(current),
+      host, topic, ...knowledgeControls(current),
       updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
     });
     topicKnowledge = shown;
-    document.body.dataset.topicKnowledge = '';
-    desktopTopicBar?.select('knowledge');
-    window.scrollTo({ top: 0, behavior: 'instant' });
     return shown.load();
   }).catch(error => {
-    if (stillOpening()) throw error;
+    if (!stillOpening()) return;
+    if (topicKnowledge) throw error;
+    status.textContent = 'Couldn’t open Knowledge. Try again.';
+    const retry = node('button', 'Retry', 'knowledge-more');
+    retry.type = 'button';
+    retry.onclick = () => run(showTopicKnowledge);
+    host.replaceChildren(status, retry);
   }).finally(() => {
-    if (topicKnowledgeOpening === opening) topicKnowledgeOpening = null;
+    if (topicKnowledgeOpening !== opening) return;
+    if (!topicKnowledge && !stillOpening()) closeTopicKnowledge();
+    else topicKnowledgeOpening = null;
   });
   topicKnowledgeOpening = opening;
   return opening;

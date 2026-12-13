@@ -45,12 +45,15 @@ async function verify(browser, origin, name, action) {
     if (new URL(request.url()).pathname === '/api/view') reads.push(request.postDataJSON().name);
   });
   let release;
+  let fail = false;
   const held = new Promise(resolve => { release = resolve; });
   const moduleUrl = '**/topic-knowledge.mjs';
   await page.route(moduleUrl, async route => {
     requests.push(route.request().url());
     await held;
-    if (!page.isClosed()) await route.continue().catch(() => {});
+    if (page.isClosed()) return;
+    if (fail) await route.abort('failed').catch(() => {});
+    else await route.continue().catch(() => {});
   });
 
   const knowledgeTab = () => page.getByRole('tab', { name: /^Knowledge/ });
@@ -60,6 +63,10 @@ async function verify(browser, origin, name, action) {
   const finishImport = async request => {
     release();
     await page.evaluate(url => import(url).then(() => {}), request.url());
+  };
+  const failImport = () => {
+    fail = true;
+    release();
   };
   const enterSearch = async () => {
     await page.locator('#new-message').click();
@@ -77,7 +84,7 @@ async function verify(browser, origin, name, action) {
     assert.equal(reads.filter(read => read.startsWith('knowledge') || read === 'search').length, 0);
     assert.equal(await page.locator('#inline-search-results').evaluate(node => node.parentElement.id), 'inline-search-panel');
     assert.equal(await page.locator('.pencil-search-scopes, .pencil-search-layout, .pencil-search-detail').count(), 0);
-    await action({ page, knowledgeTab, panel, sheet, outstanding, finishImport, enterSearch, fact, reads, requests });
+    await action({ page, knowledgeTab, panel, sheet, outstanding, finishImport, failImport, enterSearch, fact, reads, requests });
     assert.deepEqual(pageErrors, []);
     result.passed = true;
   } finally {
@@ -95,9 +102,14 @@ try {
     const request = outstanding();
     await knowledgeTab().click();
     const pending = await request;
-    await page.getByRole('tab', { name: 'Feed' }).click();
+    await panel().getByText('Opening Knowledge…', { exact: true }).waitFor();
+    assert.equal(await knowledgeTab().getAttribute('aria-selected'), 'true');
+    await panel().screenshot({ path: join(output, 'knowledge-opening.png'), animations: 'disabled' });
+    const feed = page.getByRole('tab', { name: 'Feed' });
+    await feed.click();
     await finishImport(pending);
     assert.equal(await panel().isVisible(), false);
+    assert.equal(await feed.getAttribute('aria-selected'), 'true');
     assert.equal(reads.filter(read => read === 'knowledge').length, 0);
   });
   await verify(browser, origin, 'Switch topic before Knowledge import resolves', async ({ page, knowledgeTab, panel,
@@ -124,6 +136,18 @@ try {
     assert.equal(await panel().locator('.knowledge-facts').count(), 1);
     assert.equal(reads.filter(read => read === 'knowledge').length, 1);
     assert.equal(requests.length, 1);
+  });
+  await verify(browser, origin, 'Failed Knowledge import offers a retry in its panel', async ({ page, knowledgeTab,
+    panel, outstanding, failImport, reads }) => {
+    const request = outstanding();
+    await knowledgeTab().click();
+    await request;
+    failImport();
+    await panel().getByText('Couldn’t open Knowledge. Try again.', { exact: true }).waitFor();
+    await panel().getByRole('button', { name: 'Retry' }).waitFor();
+    assert.equal(reads.filter(read => read === 'knowledge').length, 0);
+    await page.getByRole('tab', { name: 'Feed' }).click();
+    assert.equal(await panel().isVisible(), false);
   });
   await verify(browser, origin, 'Close Pencil Search before its fact card import resolves', async ({ sheet,
     outstanding, finishImport, enterSearch, fact, reads }) => {
