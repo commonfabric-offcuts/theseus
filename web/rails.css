@@ -670,3 +670,23 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
 .ol-folder-picker label { flex-basis:100% }
 .ol-folder-picker select { display:block;inline-size:100%;margin-block:.4rem }
 .ol-folder-rename input { inline-size:100%;min-inline-size:0;padding:.2rem .4rem;font:inherit }
+
+#rail #outline [data-folder-drop=inside] {
+  background:#164b48;
+  box-shadow:inset 0 0 0 1px var(--accent);
+  border-radius:.3rem;
+  color:#f5fffc;
+}
+#rail #outline [data-folder-drop=before] { box-shadow:inset 0 2px var(--accent) }
+#rail #outline [data-folder-drop=after] { box-shadow:inset 0 -2px var(--accent) }
+.ol-topic-drag-tag,.ol-topic-drag-ghost { position:fixed;pointer-events:none;z-index:80 }
+.ol-topic-drag-ghost { inset:0 auto auto 0;inline-size:1px;block-size:1px }
+.ol-topic-drag-tag {
+  padding:.25rem .5rem;
+  border:1px solid var(--line);
+  border-radius:.4rem;
+  background:var(--panel);
+  color:var(--ink);
+  font-size:.78rem;
+}
+.ol-topic-drag-tag span { margin-inline-start:.45rem;color:var(--accent) }

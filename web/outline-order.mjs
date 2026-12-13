@@ -114,9 +114,9 @@ export class OrderBook {
   // Undo, as for an Undo itself). send({ ids, revision, operation }, scope)
   // answers Core's receipt, through the run that is up. Settles with what
   // happened: { saved }, { conflict }, or { failed: error }.
-  place(scope, shown, send, before = null) {
+  place(scope, shown, send, before = null, { exact = false } = {}) {
     const entry = this.entry(scope);
-    entry.pending = toSave(this.ids(scope), shown);
+    entry.pending = exact ? [...shown] : toSave(this.ids(scope), shown);
     if (before) this.undos.push({ scope, ids: [...before] });
     this.emit(scope);
     entry.sending ??= this.flush(scope, send);

@@ -10,6 +10,10 @@ moves a row: a new message changes counts and lights, never the order.
 A topic new to the reader appears at the top of its outcome once, and stays
 there until the reader moves it.
 
+Dragging a topic or selection between rows in the same list uses the same
+personal order. Undo restores the previous saved order while its revision
+still matches the completed drop.
+
 The code: `aim_next/outline_order.py` (Core), `web/outline-order.mjs` (what
 the page shows, and how a move is sent), `web/outline-rail.mjs` and
 `web/topic-navigation.mjs` (the lists that draw it).
