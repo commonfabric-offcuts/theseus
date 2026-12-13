@@ -7,6 +7,11 @@ const rowSelector = 'a.nav-item[data-topic-id]';
 const UNDO_MS = 6000;
 const topicWords = count => count === 1 ? '1 topic' : `${count} topics`;
 
+export function leavesPlacement({ before, after }, dest, scope) {
+  const belongs = location => location.home === scope || scope === dest && location.alias;
+  return belongs(before) && !belongs(after);
+}
+
 export class FolderSelection {
   constructor(outline) {
     this.outline = outline;
@@ -133,14 +138,18 @@ export class FolderSelection {
     const max = this.outline.bootstrap.limits?.folder_topic_ids;
     if (!Number.isSafeInteger(max)) return true;
     const selected = new Set(this.ids);
+    const current = selected.size ? null : this.outline.currentTopicIn(outcome.id);
     if (range) {
       const rows = this.rows(outcome), target = rows.indexOf(link);
-      const from = this.anchor?.outcome === outcome ? rows.indexOf(this.anchor.link) : -1;
-      const first = from < 0 ? target : from;
+      const opened = rows.filter(row => row.dataset.topicId === current?.id);
+      const anchor = opened.find(row => !row.hasAttribute('data-folder-alias')) ?? opened[0] ??
+        (this.anchor?.outcome === outcome ? this.anchor.link : null);
+      const from = rows.indexOf(anchor), first = from < 0 ? target : from;
       if (!toggle) selected.clear();
       for (const row of rows.slice(Math.min(first, target), Math.max(first, target) + 1)) selected.add(row.dataset.topicId);
-      if (from < 0) this.anchor = { outcome, link };
+      this.anchor = { outcome, link: from < 0 ? link : anchor };
     } else {
+      if (current?.kind === 'topic' && !current.build && current.id !== item.id) selected.add(current.id);
       if (selected.has(item.id)) selected.delete(item.id);
       else selected.add(item.id);
       this.anchor = { outcome, link };
@@ -364,32 +373,40 @@ export class FolderSelection {
       else this.say(words);
       return;
     }
-    if (mode === 'undo') {
-      const restoredTopics = answer.result.changes.length > 0;
-      this.outline.tree.say(restoredTopics ? 'Restored the original topic placements.' : 'Removed the new folder.');
-      await this.refresh(outcome);
-      if (!restoredTopics && sameRun && handles === this.outline.handles && this.doc.activeElement === this.doc.body) {
-        (outcome.folders.rows.get(parentId)?.button ?? outcome.name).focus({ preventScroll: true });
-      }
-      return;
-    }
     const result = answer.result;
     if (mode === 'delete') {
       this.outline.tree.say(`Deleted folder “${name}”.`);
-      await this.refresh(outcome);
+      await this.outline.reloadTopicPlacements(outcome);
       if (sameRun && handles === this.outline.handles && this.doc.activeElement === this.doc.body) {
         (outcome.folders.rows.get(result.parent_id)?.button ?? outcome.name).focus({ preventScroll: true });
       }
       return;
     }
+    const focused = this.doc.activeElement;
+    const row = focused?.closest(rowSelector);
+    if (outcome.topics.contains(row)) {
+      const scope = row.closest('.ol-folder')?.dataset.folderId ?? null;
+      const change = result.changes?.find(each => each.topic_id === row.dataset.topicId);
+      if (change && leavesPlacement(change, result.dest, scope)) {
+        // Move focus before reloading so focus retention cannot keep a departed row.
+        const home = outcome.folders.rows.get(change.after.home);
+        const next = home?.button.getClientRects().length ? home.button : outcome.name;
+        next.focus({ preventScroll: true });
+      }
+    }
+    if (mode === 'undo') {
+      const restoredTopics = result.changes.length > 0;
+      this.outline.tree.say(restoredTopics ? 'Restored the original topic placements.' : 'Removed the new folder.');
+      await this.outline.reloadTopicPlacements(outcome, result);
+      if (!restoredTopics && sameRun && handles === this.outline.handles && this.doc.activeElement === this.doc.body) {
+        (outcome.folders.rows.get(parentId)?.button ?? outcome.name).focus({ preventScroll: true });
+      }
+      return;
+    }
     const inside = mode === 'inside';
     if (!inside) {
-      const focused = this.doc.activeElement;
-      const movingFocus = (mode === 'move' || mode === 'create') && this.marked.has(focused);
       this.clear();
-      if (sameRun && (movingFocus || focused === this.doc.body || this.bar.contains(focused))) {
-        outcome.name.focus({ preventScroll: true });
-      }
+      if (sameRun && (focused === this.doc.body || this.bar.contains(focused))) outcome.name.focus({ preventScroll: true });
     }
     const count = result.changes?.length ?? 0;
     if (!count && !inside) { this.outline.tree.say('The topics are already there.'); return; }
@@ -399,7 +416,7 @@ export class FolderSelection {
       : mode === 'move' ? `Moved ${topicWords(count)} to ${name}`
       : mode === 'unalias' ? `Removed alias from ${name}` : `Aliased ${topicWords(count)} in ${name}`;
     this.offerUndo(words, () => this.undo(change));
-    await this.refresh(outcome);
+    await this.outline.reloadTopicPlacements(outcome, result);
     if ((mode === 'create' || inside) && sameRun && !change.undone && handles === this.outline.handles) {
       if (inside) outcome.folders.setOpen(outcome.folders.rows.get(result.folder.parent_id), true);
       this.startRename({ handles, ...change });
@@ -429,11 +446,6 @@ export class FolderSelection {
       else this.undoNotice = null;
     },
       undefined, 'Undo', { duration, preserveFocus: notice.preserveFocus });
-  }
-
-  async refresh(outcome) {
-    await outcome.rail?.load(false, true);
-    this.outline.refreshFolders(outcome, true);
   }
 
   undo(change) {
@@ -490,7 +502,7 @@ export class FolderSelection {
       input.disabled = true;
       const answer = await this.receipt(handles, envelope, checking);
       if (!form.isConnected || this.outline.handles !== handles) return;
-      if (answer?.status === 'committed') { close(); await this.refresh(outcome); return; }
+      if (answer?.status === 'committed') { close(); await this.outline.reloadTopicPlacements(outcome); return; }
       input.disabled = false;
       if (answer) envelope = null;
       input.setCustomValidity(answer?.error?.message || '');

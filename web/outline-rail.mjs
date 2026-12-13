@@ -66,7 +66,7 @@ import { reportScriptFault } from './page-notices.mjs';
 import { clearOutlineSnapshot, outlineSnapshotKey, readOutlineSnapshot, snapshotPage, writeOutlineSnapshot } from './outline-snapshot.mjs';
 import { waitingFavicon } from './waiting-favicon.mjs';
 import { OutlineFolders, folderCounts, validFolderTree } from './outline-folders.mjs';
-import { FolderSelection } from './folder-selection.mjs';
+import { FolderSelection, leavesPlacement } from './folder-selection.mjs';
 import { FolderDrag } from './folder-drag.mjs';
 
 const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
@@ -616,7 +616,7 @@ export class OutlineRail {
     const starReads = new Set([...this.dossiers.states.values(), ...this.notebookStars.states.values()].map(state => state.busy).filter(Boolean));
     const view = this.own(handles), read = args => view('workspaces', args), here = handles.workspaceId, max = handles.pageMax ?? PAGE;
     const wants = key => !dirty || dirty.has(key);
-    // Keep the flat card list on the outcome home even when the rail is folded.
+    // Keep the card list on the outcome home even when the rail is folded.
     const wantsHere = wants('topics') && (!dirty?.topicWorkspaces || dirty.topicWorkspaces.has(here)) &&
       handles.route?.kind === 'workspace';
     const first = wantsHere ? this.outcomes.get(here) : null;
@@ -1217,6 +1217,7 @@ export class OutlineRail {
     const folderId = pages.folderId, cardRun = cards ? this.run : null;
     return new TopicRail({ reader: this.bootstrap.actor, nameOf: id => this.handles?.displayPerson?.(id) ?? nameForId(id), pageMax: this.pageMax,
       pages, ...parts, titleLimit: this.bootstrap.limits?.topic_list_title_chars, storage: this.storage, area, outline: !cards,
+      rootScope: !folderId,
       orderHost: cards ? null : parts.host,
       aliasOf: folderId ? item => outcome.folders.aliasOf(item, folderId) : null,
       selectTopic: cards ? null : (item, link, event) => this.folderSelection?.click(outcome, item, link, event),
@@ -1291,10 +1292,22 @@ export class OutlineRail {
   }
   // Folder reads follow the primary outline paint on the background lane.
   // A route change retires this work along with all other outline reads.
+  async reloadTopicPlacements(outcome, receipt) {
+    const cards = this.cardRail?.pages.workspaceId === outcome.id ? this.cardRail : null;
+    const rails = [outcome.rail, cards, ...Array.from(outcome.folders.rows.values(), row => row.rail)];
+    if (receipt?.workspace_id === outcome.id) for (const rail of rails) {
+      if (!rail || !rail.pages.folderId && (!rail.rootScope || rail.pages.outlineScope === 'flat')) continue;
+      const scope = rail.pages.folderId;
+      rail.removePlacements(receipt.changes.filter(change => leavesPlacement(change, receipt.dest, scope))
+        .map(change => change.topic_id));
+    }
+    await Promise.all([outcome.rail?.load(false, true), cards?.load(false, true)]);
+    this.refreshFolders(outcome, true);
+  }
   refreshFolders(outcome, asked = false) {
     if (!this.handles || !this.isOpen(outcome.id) || !outcome.folders.rows.size) return;
     if (this.folderRefresh) {
-      this.folderRefresh.set(outcome, asked || this.folderRefresh.get(outcome) === true);
+      this.folderRefresh.set(outcome, asked || this.folderRefresh.get(outcome));
       return;
     }
     const pending = this.folderRefresh = new Map([[outcome, asked]]);
@@ -1346,8 +1359,8 @@ export class OutlineRail {
       }
     }, 0));
   }
-  // The cards keep the complete flat list and its own paging and closed
-  // groups. Reuse the same list actions without mounting a second tree.
+  // The cards list the outcome’s top-level topics with their own paging and
+  // closed groups. The rail holds the folder tree.
   cardsFor(outcome) {
     if (this.cardRail?.pages.workspaceId === outcome.id) return this.cardRail;
     this.clearCardRail();
