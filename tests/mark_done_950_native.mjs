@@ -31,7 +31,7 @@ try {
     const label = 'Looks right · Mark done', options = [label, "Something's off", 'Looks right'];
     const action = 'Looks right, and mark this dossier done';
     const title = 'Review the finished workshop schedule and the preparations for the Thursday morning group '.repeat(4).trim();
-    const done = { width, commands: [], errors: [] };
+    const done = { width, commands: [], errors: [], choiceContrast: {} };
     report.cells.push(done);
     const must = result => { assert.equal(result.status, 'committed', JSON.stringify(result)); return result.result; };
     const view = (name, args, actor = facts.actor) => control({ method: 'agent_view', name, args, actor });
@@ -44,7 +44,13 @@ try {
     await join(topic, other);
     await join(topic, agent);
     await join(topic, 'fixture-outside-agent');
-    if (phone) await join(alternate, agent);
+    if (phone) {
+      await join(alternate, agent);
+      const { workspace } = await view('workspace', { workspace_id: 'w1' });
+      must(await api.command({ v: 1, instance_id: facts.instance_id, operation_id: alternate + '-join-team',
+        kind: 'workspace.member_set', target: { workspace_id: workspace.id },
+        args: { actor_id: agent, present: true }, expected: { authority, workspace_revision: workspace.version } }));
+    }
     const ask = (variant, defaultOption = label, destination = topic, choices = options) => post(variant, question + '\n\nHere is the finished work.', { whole_topic: true,
       post_args: { addressees: [facts.actor], intent: 'ask', go_ahead: false,
         divergence_reason: 'Separate review decision for ' + variant,
@@ -123,8 +129,8 @@ try {
         await route.abort().catch(() => {});
       }
     });
-    const checkOption = async (id, isDefault) => {
-      const mark = stack(id).getByRole('button', { name: action, exact: true }).first();
+    const checkOption = async (surface, isDefault, name) => {
+      const mark = surface.getByRole('button', { name: action, exact: true }).first();
       await mark.waitFor();
       assert.equal(await mark.getAttribute('title'), action);
       assert.equal(await mark.getAttribute('aria-description'), isDefault ? 'Default option' : null);
@@ -142,6 +148,8 @@ try {
       const off = group.getByRole('button', { name: /^Something's off/ });
       await off.waitFor();
       const filled = isDefault ? mark : off;
+      const filledSuffix = filled.locator('.ask-choice-suffix');
+      assert.equal((await filledSuffix.textContent()).trim(), '· default');
       const contrastOf = () => filled.evaluate(button => {
         const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
         const luminance = value => {
@@ -152,14 +160,20 @@ try {
             .map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
           return alpha === 1 ? r * 0.2126 + g * 0.7152 + b * 0.0722 : NaN;
         };
-        const { color, backgroundColor } = getComputedStyle(button);
+        const { color } = getComputedStyle(button);
+        // For You can show the option on its sheet background before any Team styles load.
+        let backgroundColor = 'rgba(0, 0, 0, 0)';
+        for (let node = button; node && backgroundColor === 'rgba(0, 0, 0, 0)'; node = node.parentElement) {
+          backgroundColor = getComputedStyle(node).backgroundColor;
+        }
         const values = [luminance(color), luminance(backgroundColor)];
         return (Math.max(...values) + 0.05) / (Math.min(...values) + 0.05);
       });
       const contrast = await contrastOf();
+      done.choiceContrast[name] = Number(contrast.toFixed(2));
       assert.ok(contrast >= 4.5, `Filled option has contrast ${contrast.toFixed(2)} in ${look}`);
       assert.equal(await filled.evaluate(button => getComputedStyle(button).color),
-        await filled.locator('.ask-choice-suffix').evaluate(suffix => getComputedStyle(suffix).color));
+        await filledSuffix.evaluate(suffix => getComputedStyle(suffix).color));
       if (vivid) {
         await filled.hover();
         const hovered = await contrastOf();
@@ -167,12 +181,19 @@ try {
         await page.mouse.move(0, 0);
       }
       assert.match(await group.ariaSnapshot(), /button "Looks right, and mark this dossier done"/);
-      await group.screenshot({ path: output + '/' + width + '-' + (isDefault ? 'default' : 'nondefault') + '-choices.png' });
+      await group.screenshot({ path: output + '/' + width + '-' + name + '-choices.png' });
       return mark;
     };
     if (nondefault) {
       await visit(alternate);
-      await checkOption(nondefault, false);
+      await checkOption(stack(nondefault), false, 'nondefault');
+      await press(page.locator('#topic-team-link'));
+      const team = page.locator(`.topic-agents-list [data-team-actor="${agent}"].agent-olive .agent-card-waits`);
+      await checkOption(team, false, 'team-nondefault');
+      await visit(alternate);
+      await press(page.locator('#phone-for-you[aria-haspopup=dialog]'));
+      const forYou = page.locator(`#for-you-sheet .for-you-list-row[data-dossier="${nondefault}"]`);
+      await checkOption(forYou, false, 'for-you-nondefault');
       const generic = 'Ship, then mark done';
       const genericAsk = await ask('generic', generic, alternate, [generic, options[1]]);
       await visit(alternate);
@@ -181,7 +202,7 @@ try {
       assert.equal(await button.getAttribute('title'), generic);
     }
     await visit();
-    const mark = await checkOption(root, true);
+    const mark = await checkOption(stack(root), true, 'default');
     await shot('option');
     const savedAnswer = stack(root).locator('[data-done-choice-saved]')
       .filter({ hasText: 'You · ' + label, visible: true }).first();
