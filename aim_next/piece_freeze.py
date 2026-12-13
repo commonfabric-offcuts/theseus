@@ -6,11 +6,14 @@ from pathlib import PurePosixPath
 
 from .contract import Refusal, _json
 from .delivery import _now_ms
+from .design_approval import DESIGN_APPROVAL, design_receipt, design_source, validate_design_comparison
 from .judgment import SHA, guarded, validate_test_sources
 from .queue_wake import _record, _save
 
 HANDOFF = "pipeline_build_handoff.v1:"
 HANDOFF_OFFER = "builder_handoff_offer.v1:"
+RETURN_OFFER = "builder_return_offer.v1:"
+BLOCKED_HANDOFF_SEQ = "pipeline_blocked_handoff_seq.v1"
 AUDIT_FREEZE = "audit_handoff_freeze.v1:"
 
 FREEZE_SCHEMA = [
@@ -35,11 +38,18 @@ def relative_repo_paths(paths):
 
 class PieceFreezes:
     def _piece_freeze(self, db, piece_id):
-        row = db.execute("SELECT * FROM pipeline_piece_freezes WHERE piece_id=? ORDER BY seq DESC LIMIT 1", (piece_id,)).fetchone()
+        row = db.execute(
+            "SELECT f.*,d.value AS design_approval FROM pipeline_piece_freezes f "
+            "LEFT JOIN metadata d ON d.key=?||f.piece_revision "
+            "WHERE f.piece_id=? ORDER BY f.seq DESC LIMIT 1",
+            (DESIGN_APPROVAL + piece_id + ":", piece_id)).fetchone()
         if row is None:
             return None
-        return {"base_commit": row["base_commit"], "head_commit": row["head_commit"], "files": json.loads(row["files"]),
-                "judged": bool(row["judged"]), "by": row["by_actor"], "at_ms": row["ms"], "piece_revision": row["piece_revision"]}
+        result = {"base_commit": row["base_commit"], "head_commit": row["head_commit"], "files": json.loads(row["files"]),
+                  "judged": bool(row["judged"]), "by": row["by_actor"], "at_ms": row["ms"], "piece_revision": row["piece_revision"]}
+        if row["design_approval"] is not None:
+            result["design_approval"] = json.loads(row["design_approval"])
+        return result
 
     def _release_freeze(self, db, workspace_id, release_id):
         # The combine fact names the exact source pieces. Timestamp/member
@@ -60,11 +70,14 @@ class PieceFreezes:
                     source_piece_version=source["version"])
 
     def _view_pipeline_freeze(self, db, actor, args):
-        if set(args) != {"piece_id"}:
+        if set(args) - {"include_design"} != {"piece_id"} or type(args.get("include_design", False)) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Name the piece whose freeze is read")
         piece, workspace = self._piece(db, actor, args.get("piece_id"))
-        return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "piece_id": piece["id"],
-                "piece_revision": piece["version"], "freeze": self._piece_freeze(db, piece["id"])}
+        result = {"instance_id": self.instance_id, "workspace_id": workspace["id"], "piece_id": piece["id"],
+                  "piece_revision": piece["version"], "freeze": self._piece_freeze(db, piece["id"])}
+        if args.get("include_design"):
+            result["design_source"] = design_source(self, db, piece, workspace["id"], actor)
+        return result
 
     def _piece_source_writer(self, db, actor, piece_id, operation, release_refusal, *, allow_bound_lane=False):
         piece, workspace = self._piece(db, actor, piece_id)
@@ -79,7 +92,7 @@ class PieceFreezes:
 
     def _command_pipeline_freeze(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if (set(target) != {"piece_id"} or set(args) - {"test_sources"} != {"base_commit", "head_commit", "files"}
+        if (set(target) != {"piece_id"} or set(args) - {"test_sources", "design_comparison"} != {"base_commit", "head_commit", "files"}
                 or "piece_revision" not in envelope["expected"]):
             raise Refusal("INVALID_ARGUMENT", "A freeze names its piece, version, exact base/head and changed files")
         piece, workspace = self._piece_source_writer(db, actor, target["piece_id"], "freeze",
@@ -99,33 +112,57 @@ class PieceFreezes:
         judged = bool(guarded(files))
         old = self._piece_freeze(db, piece["id"])
         same_source = old is not None and all(old[k] == args[k] for k in ("base_commit", "head_commit")) and old["files"] == files
+        approval = None
+        if "design_comparison" in args:
+            comparison = args["design_comparison"]
+            source = design_source(self, db, piece, workspace["id"], actor)
+            validate_design_comparison(comparison, source)
+            approval = design_receipt(comparison, args["base_commit"], args["head_commit"])
+        approval_key = DESIGN_APPROVAL + piece["id"] + ":"
         handoff_key = HANDOFF + piece["id"]
         lane = self._clock_state(db, piece["id"])["lane"]
         previous_handoff = _record(db, handoff_key) or {}
         # A send-back opens a new entry. It must occupy the lane even if a
         # previous round froze the same commit in the same millisecond.
+        # Freezing a blocked Build piece replaces its temporary blocked handoff
+        # with the permanent freeze handoff for this Build entry.
         handoff = (entry["stage_id"] == "build" and lane is not None
-                   and (previous_handoff.get("entry"), previous_handoff.get("lane")) != (entry["seq"], lane))
+                   and ((previous_handoff.get("entry"), previous_handoff.get("lane")) != (entry["seq"], lane)
+                        or previous_handoff.get("reason") == "blocked"))
         audit_source = _record(db, AUDIT_FREEZE + piece["id"])
         refrozen_build = (entry["stage_id"] == "build" and audit_source is not None
                           and audit_source["entry"] != entry["seq"])
         if same_source and old["judged"] == judged and not handoff and not refrozen_build:
-            return {"changed": False, "piece_id": piece["id"], "freeze": old, "piece_revision": piece["version"]}, []
+            result = {"changed": False, "piece_id": piece["id"], "freeze": old, "piece_revision": piece["version"]}
+            if approval is not None and "design_approval" not in old:
+                # A later verdict can attest the existing source without
+                # changing its freeze revision or reopening its Audit round.
+                _save(db, approval_key + str(old["piece_revision"]), approval)
+                result["freeze"] = dict(old, design_approval=approval)
+                result["changed"] = True
+                result["pipeline_revision"] = self._bump(db, workspace["id"], piece["id"])
+            return result, []
         stages = [s for s in self._stages(db, workspace["id"]) if s["scope"] == "piece"]
         if old is not None and not same_source and stages and entry["stage_id"] == stages[-1]["stage_id"]:
             raise Refusal("PIECE_APPROVED", "Return this approved piece to review before changing its frozen source")
+        if approval is None and (not same_source or refrozen_build):
+            if (old and old.get("design_approval")) or design_source(self, db, piece, workspace["id"], actor):
+                raise Refusal("DESIGN_REVIEW_NEEDED", "Get Design approval for this source before freezing it")
         version = piece["version"] + 1
         now = _now_ms()
         db.execute("UPDATE pipeline_pieces SET version=? WHERE id=?", (version, piece["id"]))
         db.execute("INSERT INTO pipeline_piece_freezes(piece_id,piece_revision,base_commit,head_commit,files,judged,by_actor,ms) "
                    "VALUES (?,?,?,?,?,?,?,?)", (piece["id"], version, args["base_commit"], args["head_commit"], _json(files),
                     int(judged), actor, now))
+        if approval is not None:
+            _save(db, approval_key + str(version), approval)
         if entry["stage_id"] == "build":
             _save(db, AUDIT_FREEZE + piece["id"], {"entry": entry["seq"], "revision": version})
         if entry["stage_id"] in ("build", "review"):
             self._hold_audit_freeze(db, workspace["id"], piece["id"], version)
         if handoff:
             _save(db, handoff_key, {"entry": entry["seq"], "at_ms": now, "lane": lane})
+            self._clear_return_offer(db, lane, piece["id"])
             offer_key = HANDOFF_OFFER + lane
             pending = _record(db, offer_key) or {}
             pending[workspace["id"]] = {"piece": piece["id"], "entry": entry["seq"], "at_ms": now}
