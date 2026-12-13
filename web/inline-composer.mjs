@@ -87,6 +87,7 @@ export class InlineComposer {
         scope: this.$('search-scope'),
         tab: this.$('kind-search'), read: callbacks.search.read, scopeName: callbacks.search.scopeName,
         outcomes: callbacks.search.outcomes, factCard: callbacks.search.factCard,
+        modeTab: event => pencilModeTab(event, this),
         actorName: callbacks.search.actorName, outcomeColor: callbacks.search.outcomeColor,
         current: () => this.mode === 'search' && !this.root.hidden && this.root.isConnected && this.admits(),
         open: (row, options) => {
@@ -101,7 +102,6 @@ export class InlineComposer {
         },
       });
       this.searchInput = new PencilInput(this, { field: this.search.input });
-      this.search.input.addEventListener('keydown', event => pencilModeTab(event, this));
     }
     if (!cardReply && callbacks.conversation) {
       this.kinds.push('conversation');
@@ -300,7 +300,7 @@ export class InlineComposer {
     this.resetSheetHeight({ resetWidth: true });
     this.disposed = true; this.sendOpening = null; window.removeEventListener('focus', this.windowFocus);
     if (this.pencilKey) this.root.ownerDocument.removeEventListener('keydown', this.pencilKey, true);
-    this.pencilInput?.dispose(); this.searchInput?.dispose(); this.search?.setActive(false);
+    this.pencilInput?.dispose(); this.searchInput?.dispose(); this.search?.dispose();
     this.dossier?.dispose();
     this.designPicker?.dispose();
     this.sheetHeight?.dispose();

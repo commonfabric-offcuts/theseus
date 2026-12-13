@@ -90,7 +90,6 @@ import { Attention } from './attention.mjs';
 import { TopicStatePanel, activeAskFor, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
 import { paintTopicHeader } from './topic-header.mjs';
 import { TopicHeaderBar } from './topic-header-bar.mjs';
-import { TopicKnowledge } from './topic-knowledge.mjs';
 import { outcomeColors } from './outcome-colors.mjs';
 import { TopicSettings } from './topic-settings.mjs';
 import { repaintTimes, timeNode, watchDays } from './times.mjs';
@@ -203,6 +202,7 @@ let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderF
 let teamRefresh = null;
 let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null, stopForYouActivation = null;
 let topicKnowledge = null;
+let topicKnowledgeOpening = null;
 let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0;
 const agentsReloadKey = 'agents-reload';
@@ -5379,7 +5379,10 @@ function pencilSearchOptions(workspaceId) {
     outcomes: readPencilOutcomes,
     actorName: displayActor,
     outcomeColor: id => outcomeColors.get(id)?.color,
-    factCard: ({ host, current, ...detail }) => new TopicKnowledge({ host, detail, ...knowledgeControls(current) }),
+    factCard: async () => {
+      const { TopicKnowledge } = await import('./topic-knowledge.mjs');
+      return ({ host, current, ...detail }) => new TopicKnowledge({ host, detail, ...knowledgeControls(current) });
+    },
   };
 }
 
@@ -11003,6 +11006,7 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
 }
 
 function closeTopicKnowledge() {
+  topicKnowledgeOpening = null;
   if (!topicKnowledge) return;
   if (topicKnowledge.invalidated) desktopTopicBar?.setKnowledgeCount(null);
   topicKnowledge.dispose();
@@ -11061,22 +11065,34 @@ function knowledgeControls(current) {
 }
 
 function showTopicKnowledge() {
+  if (topicKnowledgeOpening) return topicKnowledgeOpening;
   if (topicKnowledge || !topic || retired || topicUnavailable || shell.peopleFenced || api.signedOut ||
       authorityReviewPending() || !closeTopicAgents(false)) return;
   participantsPanel?.toggle(false, false);
   closeWindowAgentCard();
-  const topicId = topic.id, access = listAccessEpoch;
-  const current = () => topicKnowledge === shown && topic?.id === topicId && listAccessEpoch === access &&
+  const topicId = topic.id, access = listAccessEpoch, landing = landingSerial;
+  const placeCurrent = () => topic?.id === topicId && listAccessEpoch === access &&
     !retired && !topicUnavailable && !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
-  const shown = new TopicKnowledge({
-    host: $('topic-knowledge'), topic, ...knowledgeControls(current),
-    updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
+  const stillOpening = () => topicKnowledgeOpening === opening && landingSerial === landing && placeCurrent();
+  const opening = import('./topic-knowledge.mjs').then(({ TopicKnowledge }) => {
+    if (!stillOpening()) return;
+    const current = () => topicKnowledge === shown && placeCurrent();
+    const shown = new TopicKnowledge({
+      host: $('topic-knowledge'), topic, ...knowledgeControls(current),
+      updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
+    });
+    topicKnowledge = shown;
+    document.body.dataset.topicKnowledge = '';
+    desktopTopicBar?.select('knowledge');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    return shown.load();
+  }).catch(error => {
+    if (stillOpening()) throw error;
+  }).finally(() => {
+    if (topicKnowledgeOpening === opening) topicKnowledgeOpening = null;
   });
-  topicKnowledge = shown;
-  document.body.dataset.topicKnowledge = '';
-  desktopTopicBar?.select('knowledge');
-  window.scrollTo({ top: 0, behavior: 'instant' });
-  return shown.load();
+  topicKnowledgeOpening = opening;
+  return opening;
 }
 
 function closeTopicAgents(restore = true, force = false) {
