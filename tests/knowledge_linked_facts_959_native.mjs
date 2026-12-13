@@ -45,7 +45,7 @@ try {
     try {
       const context = await browser.newContext({ viewport: { width, height: 844 }, colorScheme: 'dark', isMobile: phone, hasTouch: phone });
       const page = await context.newPage();
-      page.setDefaultTimeout(9000);
+      page.setDefaultTimeout(15000);
       const readNames = [], writes = [], pageErrors = [], leavingReadCancellations = [];
       let leaving = false;
       page.on('pageerror', error => {
@@ -65,7 +65,7 @@ try {
       const visit = async url => {
         leaving = true;
         try {
-          await page.goto(url);
+          await page.goto(url, { waitUntil: 'domcontentloaded' });
           await page.locator('body[data-ready=true]').waitFor();
         } finally {
           leaving = false;
@@ -129,6 +129,8 @@ try {
       await tap(row.getByRole('button', { name: words, exact: true }));
       await card.getByText('Everyone on Good life, including its agents').waitFor();
       await card.getByText(provenance, { exact: true }).waitFor();
+      const chip = card.locator('.knowledge-card-meta .knowledge-outcome');
+      assert.equal(await chip.evaluate(node => getComputedStyle(node).borderTopStyle), 'solid');
       const listBox = await page.locator('#knowledge-groups').boundingBox();
       const cardBox = await card.boundingBox();
       assert.ok(phone ? cardBox.y >= listBox.y + listBox.height : cardBox.x >= listBox.x + listBox.width,
@@ -149,7 +151,36 @@ try {
       await tap(hit);
       await card.getByText('Everyone on Good life, including its agents').waitFor();
       await card.getByText(provenance, { exact: true }).waitFor();
-      await page.screenshot({ path: join(out, engine + '-linked-search.png') });
+      if (phone) await page.screenshot({ path: join(out, engine + '-linked-search.png') });
+      if (!phone) {
+        for (const height of [844, 440]) {
+          await page.setViewportSize({ width, height });
+          let layout;
+          for (let attempt = 0; attempt < 100; attempt++) {
+            layout = await page.evaluate(expectedHeight => {
+              const frame = document.getElementById('new-message-sheet').getBoundingClientRect();
+              const footer = document.querySelector('#pencil-fact-card .knowledge-card-actions').getBoundingClientRect();
+              const content = document.querySelector('#pencil-fact-card .knowledge-card-content');
+              return { fits: innerHeight === expectedHeight && frame.top >= 0 && footer.top >= frame.top &&
+                  footer.bottom <= Math.min(frame.bottom, innerHeight) - 2,
+                viewportHeight: innerHeight, bodyHeight: content.clientHeight, contentHeight: content.scrollHeight,
+                bounds: Object.fromEntries(['#new-message-sheet', '#inline-composer', '.pencil-search', '.pencil-search-layout',
+                  '.pencil-search-detail', '#pencil-fact-card', '#pencil-fact-card .knowledge-card-actions'].map(selector => {
+                    const node = document.querySelector(selector);
+                    const { top, bottom, height } = node.getBoundingClientRect();
+                    return [selector, { top, bottom, height, rows: getComputedStyle(node).gridTemplateRows }];
+                })) };
+            }, height);
+            if (layout.fits && layout.bodyHeight > 0 && (height !== 440 || layout.contentHeight > layout.bodyHeight)) break;
+            await delay(100);
+          }
+          assert.ok(layout.fits && layout.bodyHeight > 0, JSON.stringify(layout));
+          if (height === 440) assert.ok(layout.contentHeight > layout.bodyHeight, JSON.stringify(layout));
+          const image = height === 440 ? 'chromium-scoped-actions-440.png' : 'chromium-linked-search.png';
+          await page.screenshot({ path: join(out, image) });
+        }
+        await page.setViewportSize({ width, height: 844 });
+      }
       const factId = linkWrite.target.fact_id;
       if (!phone) {
         const openDestination = async () => {

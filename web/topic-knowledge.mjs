@@ -235,7 +235,7 @@ export class TopicKnowledge {
   factActions(fact) {
     const actions = [];
     if (fact.state === 'current') {
-      actions.push({ key: 'pin', label: fact.pinned ? 'Unpin' : 'Pin', glyph: fact.pinned ? 'unpin' : 'pin' });
+      actions.push({ key: 'pin', label: fact.pinned ? 'Unpin' : 'Pin', glyph: fact.pinned ? 'unpin' : 'star' });
     }
     actions.push({ key: 'correct', label: 'Correct…', glyph: 'pencil' },
       { key: 'retire', label: 'Retire', glyph: 'trash' });

@@ -1859,6 +1859,11 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .knowledge-card > .knowledge-outline { display: block; margin-inline-start: auto; }
 .knowledge-card-meta { font-size: .8rem; color: var(--knowledge-muted); }
 .knowledge-outcome { color: var(--knowledge-accent); }
+.topic-knowledge .knowledge-card-meta .knowledge-outcome:not([data-color]) {
+  border: 1px solid var(--knowledge-line);
+  border-radius: .4rem;
+  padding-inline: .35rem;
+}
 :is(.pencil-fact-meta, .knowledge-card-meta, .knowledge-linked-from) .knowledge-outcome[data-color] {
   color: color-mix(in srgb, var(--outcome-color) 45%, var(--knowledge-ink));
   background: color-mix(in srgb, var(--outcome-color) 12%, var(--knowledge-paper));
