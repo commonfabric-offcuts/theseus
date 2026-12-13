@@ -82,12 +82,26 @@ try {
       assert.equal(await localHit.getByText('Isolated wiring', { exact: true }).evaluate(node =>
         getComputedStyle(node).borderTopWidth), '1px');
       assert.equal(await remoteHit.getByText('Estuary project', { exact: true }).getAttribute('data-color'), 'violet');
+      const card = sheet.getByRole('complementary', { name: 'Fact card' });
+      const actionsFit = () => page.waitForFunction(() => {
+        const composer = document.getElementById('inline-composer').getBoundingClientRect();
+        const actions = document.querySelector('#pencil-fact-card .knowledge-card-actions');
+        if (!actions) return false;
+        const box = actions.getBoundingClientRect();
+        return box.height > 0 && box.top >= composer.top && box.bottom <= Math.min(composer.bottom, innerHeight) + 1;
+      });
       await scope.getByRole('button', { name: 'Isolated wiring', exact: true }).click();
       await localHit.waitFor();
       assert.equal(await remoteHit.count(), 0);
+      await localHit.click();
+      await actionsFit();
+      if (width > 760) {
+        await page.setViewportSize({ width, height: 440 });
+        await actionsFit();
+        await page.setViewportSize({ width, height: 844 });
+      }
       await all.click();
       await remoteHit.click();
-      const card = sheet.getByRole('complementary', { name: 'Fact card' });
       const factWords = card.getByText(remote, { exact: true });
       await factWords.waitFor();
       const [ink, sheetInk] = await Promise.all([
@@ -101,13 +115,6 @@ try {
       const [listBox, cardBox] = await Promise.all([knowledge.boundingBox(), card.boundingBox()]);
       assert.ok(width > 760 ? cardBox.x >= listBox.x + listBox.width : cardBox.y >= listBox.y + listBox.height,
         JSON.stringify({ listBox, cardBox }));
-      const actionsFit = () => page.waitForFunction(() => {
-        const composer = document.getElementById('inline-composer').getBoundingClientRect();
-        const actions = document.querySelector('#pencil-fact-card .knowledge-card-actions');
-        if (!actions) return false;
-        const box = actions.getBoundingClientRect();
-        return box.height > 0 && box.top >= composer.top && box.bottom <= Math.min(composer.bottom, innerHeight) + 1;
-      });
       await actionsFit();
       if (width < 761) {
         const alignment = await card.getByRole('link', { name: 'Field notes' }).evaluate(node => {
