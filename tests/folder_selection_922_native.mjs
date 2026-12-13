@@ -28,7 +28,6 @@ try {
   ] })) committed(receipt);
   const makeFolder = (name, topic_ids = []) => control({ method: 'folder', kind: 'folder.create',
     args: { name, topic_ids }, target: { workspace_id: 'w1' }, operation_id: 'folders-922-seed-' + ++serial }).then(committed);
-  const { folder: home } = await makeFolder('Original home', ids);
   const { folder: dest } = await makeFolder('Destination');
   const view = (name, args) => control({ method: 'agent_view', actor, name, args: { workspace_id: 'w1', ...args } });
   const state = async () => (await view('workspace_topics', { limit: 20 })).items
@@ -59,15 +58,12 @@ try {
       });
       await page.route('**/api/view', async route => {
         const request = route.request().postDataJSON();
-        if (request.name !== 'workspace_topics' || request.args.workspace_id !== 'w1' || request.args.scope ||
-            request.args.folder_id || request.args.build || request.args.cursor) return route.fallback();
+        if (request.name !== 'workspace_topics' || request.args.workspace_id !== 'w1' || request.args.scope !== 'root' ||
+            request.args.limit === 1 || request.args.folder_id || request.args.build || request.args.cursor) return route.fallback();
         const response = await route.fetch();
         const body = await response.json();
+        body.items = (body.items ?? []).filter(item => item.id !== 'phone-922-unavailable');
         for (const item of body.items ?? []) {
-          if (item.id === 'phone-922-unavailable') {
-            delete item.home;
-            delete item.aliases;
-          }
           if (item.id === 'phone-922-truncated') {
             item.aliases = [dest.id];
             item.aliases_truncated = true;
@@ -206,7 +202,7 @@ try {
         await count(3);
         await page.keyboard.press('Escape');
         await bar.waitFor({ state: 'hidden' });
-        await card('phone-922-unavailable').click({ modifiers: [modifier] });
+        assert.equal(await card('phone-922-unavailable').count(), 0);
         assert.equal(await bar.isVisible(), false);
         const truncated = card('phone-922-truncated');
         assert.equal(await truncated.getAttribute('title'), 'Also in more folders than shown');
@@ -223,7 +219,9 @@ try {
         await pick('Move');
         await undo.waitFor();
         assert.deepEqual(await state(), original.map(item => ({ ...item, home: dest.id })));
+        for (const id of ids) await card(id).waitFor({ state: 'hidden' });
         await restore();
+        for (const id of ids) await card(id).waitFor();
         let releaseAlias, receiveAlias;
         const held = new Promise(resolve => { releaseAlias = resolve; });
         const aliasSaved = new Promise(resolve => { receiveAlias = resolve; });
@@ -258,7 +256,7 @@ try {
         await page.locator('body[data-ready=true]').waitFor();
         assert.equal(await undo.count(), 0);
         steps.push('toggle, range, Escape, and plain click', 'unavailable and truncated placements',
-          'move and Undo', 'lost Alias receipt and Undo survived navigation and reload');
+          'move leaves the outcome root and Undo restores it', 'lost Alias receipt and Undo survived navigation and reload');
       }
       assert.equal(folderReads.length, phone ? 1 : 2, 'each picker reads one bounded folder tree');
       assert.equal(writes.filter(write => write.kind === 'folder.place').length, 2);

@@ -125,14 +125,32 @@ export class OutlineMenus {
       const disabled = !selection.ready(handles);
       const revision = folder.folder.revision;
       const parent = outcome.folders.rows.get(folder.folder.parent_id)?.folder.name ?? 'the top level';
-      const act = mode => () => current() && folder.folder.revision === revision &&
+      const sameFolder = () => current() && folder.folder.revision === revision &&
+        outcome.folders.rows.get(folder.folder.id) === folder;
+      const act = mode => () => sameFolder() &&
         selection.changeFolder(mode, outcome, folder);
+      const folderMoves = outline.folderMoves;
+      const choices = () => folderMoves.targets(outcome, folder)?.destinations() ?? [];
+      const moveMenu = () => {
+        if (!sameFolder()) return;
+        const items = choices().map(({ id, name, here, description }) => ({
+          key: id ?? 'top', label: here ? `${name} · here` : name, disabled: here,
+          description, tooltip: description ? `${name} (${description})` : name,
+          glyph: id === null ? 'up' : 'dossier-closed',
+          act: () => sameFolder() && folderMoves.move(outcome, folder, folderMoves.targets(outcome, folder)?.place(id)),
+        }));
+        const onBack = () => sameFolder() && this.open(row, at, { focusKey: 'move-folder' });
+        items.push({ key: 'back', label: 'Back', glyph: 'undo', separator: true, act: onBack });
+        this.showFolderMenu(row, at, items, 'Move folder to', { onBack });
+      };
       this.showFolderMenu(row, at, [
         { key: 'rename-folder', label: 'Rename folder', glyph: 'pencil', disabled, act: act('rename') },
         { key: 'new-folder-inside', label: 'New folder inside', glyph: 'add', disabled, act: act('inside') },
+        { key: 'move-folder', label: 'Move to', glyph: 'moveto', submenu: true,
+          disabled: !folderMoves.ready(outcome, handles) || !choices().some(choice => !choice.here), act: moveMenu },
         { key: 'delete-folder', label: 'Delete folder', glyph: 'trash', separator: true, disabled,
           description: `Its topics and subfolders move up to ${parent}.`, act: act('delete') },
-      ], 'This folder');
+      ], 'This folder', { focusKey });
       return;
     }
     if (!topicOnly && topicId && outcome && selection?.outcome === outcome && selection.ids.has(topicId)) {

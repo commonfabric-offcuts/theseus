@@ -29,7 +29,8 @@ Placement batches emit one such change for the outcome's `placements` record.
 The outline and the outcome home use these changes to update the views they
 already hold. Topic opening adds no folder selection reads.
 
-The outcome home keeps its flat list, including filed topics. Command-click
+The outcome home shows topics at the root when the folder tree is complete.
+If the tree is truncated, it falls back to the flat list. Command-click
 (Control-click on other platforms) toggles a topic, Shift-click selects a
 range and Escape clears it. On a phone, hold a topic to start selecting and
 tap to add or remove topics. The shared bar moves selected topics, aliases
@@ -43,7 +44,7 @@ bounded folder tree when opening a destination
 picker, and Core resolves the change against the selected topics' current
 placements. If aliases were truncated, the card says “Also in more folders
 than shown” in its hover title and accessible name. Rows without placement
-fields stay readable in the flat list and are excluded from selection.
+fields stay readable in the flat fallback and are excluded from selection.
 
 Agents can use the [folder CLI verbs](agent-cli.md#everyday-verbs) for outcomes
 they belong to. The verbs take outcome, folder and topic IDs, and support
@@ -120,6 +121,17 @@ is gone, or the original placement would now form a cycle or exceed depth.
 A successful Undo returns `undo_of` and the resulting `folder` and
 `changes`. Retrying a command with its original request ID replays its
 receipt.
+
+The rail uses the loaded folder tree to offer valid destinations for drag,
+the Move to menu and sibling shortcuts. A move refreshes the tree and offers
+Undo through the original operation receipt.
+
+The desktop drag tag reads `folder_topic_count` with `workspace_id` and
+`folder_id` when a drag starts. The view returns those IDs, the instance,
+the folder revision, and the distinct `topic_count` in the subtree. It
+counts homes and aliases once per topic and returns null if the subtree
+exceeds 500 folders or 10,000 placements. The label can appear before
+the count arrives. Opening a topic adds no count read.
 
 ### Place a selection
 

@@ -55,6 +55,7 @@ def register(verb):
     report = verb("pipeline-report")
     report.add_argument("report_outcome", metavar="OUTCOME")
     report.add_argument("--day", required=True)
+    report.add_argument("--window", metavar="HH:MM-HH:MM")
     item = verb("item")
     item.add_argument("outcome")
     item.add_argument("number", type=int)
@@ -117,13 +118,14 @@ def register(verb):
     piece = verb("piece")
     piece.add_argument("outcome")
     piece.add_argument("numbers")
-    piece.add_argument("--topic", required=True)
+    piece.add_argument("--topic")
     piece.add_argument("--stage", required=True)
     piece.add_argument("--size")
     piece.add_argument("--ask")
     piece.add_argument("--from-release", action="store_true")
     piece.add_argument("--clock", dest="clock_file")
     piece.add_argument("--take-next", action="store_true")
+    piece.add_argument("--operation")
     freeze = verb("freeze")
     freeze.add_argument("piece")
     freeze.add_argument("--repo", required=True)
@@ -199,7 +201,10 @@ class PipelineVerbs:
             self.out.plain("     %s asked you %s in %s: %s" % (ask["by"], _at(ask["since_ms"]), ask["topic_title"], _words(ask, "excerpt")[:120]))
 
     def do_pipeline_report(self):
-        answer = self.view("pipeline_report", {"workspace_id": self.options.report_outcome, "day": self.options.day})
+        args = {"workspace_id": self.options.report_outcome, "day": self.options.day}
+        if self.options.window is not None:
+            args["window"] = self.options.window
+        answer = self.view("pipeline_report", args)
         counts = answer["counts"]
 
         def stamp(ms, *, show_date=False):
@@ -212,7 +217,8 @@ class PipelineVerbs:
         def minutes(ms):
             return f"{ms / 60000:.2f} min"
 
-        self.out.plain(f"{answer['workspace_id']} · {answer['day']} ({answer['time_zone']})")
+        window = f" · {answer['window']}" if answer["window"] is not None else ""
+        self.out.plain(f"{answer['workspace_id']} · {answer['day']}{window} ({answer['time_zone']})")
         self.out.plain(f"Shipped {counts['shipped_items']} items")
         for release in answer["shipments"]:
             if release["items"]:
@@ -220,6 +226,9 @@ class PipelineVerbs:
         self.out.plain(f"Wait arrivals {counts['wait_arrivals']}")
         for wait in answer["wait_arrivals"]:
             self.out.plain(f"  {stamp(wait['entered_ms'])} · round {wait['round']} · {_and(wait['items'])}")
+        self.out.plain(f"First Wait arrivals {len(answer['first_wait_arrivals'])}")
+        for first in answer["first_wait_arrivals"]:
+            self.out.plain(f"  {stamp(first['entered_ms'])} · {first['number']}")
         self.out.plain(f"Build starts {counts['build_starts']}")
         for start in answer["build_starts"]:
             live = start["live_release"]
@@ -240,7 +249,19 @@ class PipelineVerbs:
         self.out.plain("Stage times")
         for stage in answer["stages"]:
             self.out.plain(f"  {stage['name']} · {stage['count']} closed · "
-                           f"median {minutes(stage['median_ms'])} · worst {minutes(stage['worst_ms'])}")
+                           f"median {minutes(stage['median_ms'])} · worst {minutes(stage['worst_ms'])} · "
+                           f"{minutes(stage['inside_audit_ms'])} inside Audit · "
+                           f"{minutes(stage['outside_audit_ms'])} outside Audit")
+        cycle = answer["build_to_live"]
+        unit = "item" if cycle["count"] == 1 else "items"
+        self.out.plain(f"Build to Live · {cycle['count']} {unit} · median {minutes(cycle['median_ms'])}")
+        stage_names = {row["stage_id"]: row["name"] for row in answer["stages"]}
+        for stage in cycle["stages"]:
+            name = stage_names.get(stage["stage_id"], stage["stage_id"])
+            self.out.plain(f"  {name} · {stage['share']:.1%} · {minutes(stage['duration_ms'])}")
+        if cycle["unrecorded_ms"]:
+            share = cycle["unrecorded_ms"] / cycle["total_ms"]
+            self.out.plain(f"  Unrecorded stage time · {share:.1%} · {minutes(cycle['unrecorded_ms'])}")
         self.out.plain(f"Forecasts {counts['forecasts_scored']} scored · {counts['original_forecast_misses']} "
                        f"original misses · {counts['latest_forecast_misses']} latest misses")
         for forecast in answer["forecasts"]:
@@ -475,7 +496,11 @@ class PipelineVerbs:
 
     def do_piece(self):
         options = self.options
-        args = {"numbers": _numbers(options.numbers), "topic_id": options.topic, "stage_id": options.stage}
+        if options.topic is None and not options.take_next:
+            self.refuse("INVALID_ARGUMENT", "Use --topic to start a piece without --take-next")
+        args = {"numbers": _numbers(options.numbers), "stage_id": options.stage}
+        if options.topic is not None:
+            args["topic_id"] = options.topic
         if options.size:
             args["size"] = options.size
         if options.ask:
@@ -489,8 +514,10 @@ class PipelineVerbs:
                 args["clock"] = json.loads(self.read_file(options.clock_file, 65536))
             except (ValueError, UnicodeError):
                 self.refuse("INVALID_ARGUMENT", "The initial clock is one JSON object")
-        result = self.command("pipeline.piece_start", {"workspace_id": options.outcome}, args)
+        result = self.command("pipeline.piece_start", {"workspace_id": options.outcome}, args, operation=self.operation_of())
         self.out.plain("started piece %s with %s in %s" % (result["piece_id"], ", ".join(map(str, result["numbers"])), result["stage_id"]))
+        if result.get("opening_message_id"):
+            self.out.plain("     Build topic %s with opening %s." % (result["topic_id"], result["opening_message_id"]))
         if result.get("build_base"):
             self._print_build_base(result["build_base"])
 

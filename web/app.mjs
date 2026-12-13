@@ -65,7 +65,7 @@ import { captureArchivedNew } from './archive-new.mjs';
 import { resolveTopicLink, topicLinkNeedsLookup } from './topic-link-route.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
 import { readBuildUnread } from './things-rail.mjs';
-import { readTopicList, readOutcomeUnread, TopicPages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, paintChanged, changedSince, firstActiveQuestionOf, questionOf as topicQuestionOf } from './topic-navigation.mjs';
+import { readTopicList, readOutcomeUnread, TopicPages, WorkspacePages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, paintChanged, changedSince, firstActiveQuestionOf, questionOf as topicQuestionOf } from './topic-navigation.mjs';
 import { ImagePage } from './image-page.mjs';
 import { OnboardingPrompt } from './onboarding.mjs';
 import { OutcomeRail } from './outcomes.mjs';
@@ -91,6 +91,7 @@ import { TopicStatePanel, activeAskFor, paintWaiting, managesTopic, organises, t
 import { paintTopicHeader } from './topic-header.mjs';
 import { TopicHeaderBar } from './topic-header-bar.mjs';
 import { TopicKnowledge } from './topic-knowledge.mjs';
+import { outcomeColors } from './outcome-colors.mjs';
 import { TopicSettings } from './topic-settings.mjs';
 import { repaintTimes, timeNode, watchDays } from './times.mjs';
 import { PeoplePanel, CoordinatorChoice, fillNames, markSeatEnded, readDirectory, readMembers } from './people.mjs';
@@ -5350,6 +5351,38 @@ async function readPencilSearch(workspaceId, query, kinds, limit, current, more,
   return answer;
 }
 
+async function readPencilOutcomes(current) {
+  const pages = new WorkspacePages(bootstrap.instance_id);
+  let ended = 0, reached = 0;
+  let cursor = null;
+  do {
+    if (!current()) return null;
+    const answer = checkedView(await api.view('workspaces', {
+      limit: bootstrap.limits.page_max, ...(cursor ? { cursor } : {}),
+    }, { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
+    if (!current()) return null;
+    if (!cursor) {
+      ended = answer.ended_count ?? 0;
+      reached = answer.reached_count ?? 0;
+    }
+    if (!pages.accept(answer, cursor)) return null;
+    cursor = pages.next;
+  } while (cursor !== null);
+  return { rows: pages.items, total: pages.items.length + ended + reached };
+}
+
+function pencilSearchOptions(workspaceId) {
+  return {
+    scopeName: () => here?.title,
+    read: (...args) => readPencilSearch(workspaceId, ...args),
+    open: (...args) => openPencilResult(workspaceId, ...args),
+    outcomes: readPencilOutcomes,
+    actorName: displayActor,
+    outcomeColor: id => outcomeColors.get(id)?.color,
+    factCard: ({ host, current, ...detail }) => new TopicKnowledge({ host, detail, ...knowledgeControls(current) }),
+  };
+}
+
 function openPencilResult(workspaceId, result, { newTab }) {
   return run(() => {
     const opener = $('new-message');
@@ -8948,11 +8981,7 @@ async function initialize() {
     notebook: { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
       start: (scope, options) => notebookWindowsOf().start(scope, options),
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => openedNotebook(id)?.appendNote(job) ?? notebookSheetOf().appendNote(id, job) },
-    search: {
-      scopeName: () => here.title,
-      read: (...args) => readPencilSearch(topic.workspace_id, ...args),
-      open: (...args) => openPencilResult(topic.workspace_id, ...args),
-    },
+    search: pencilSearchOptions(topic.workspace_id),
     conversation: { api, bootstrap, workspaceId: topic.workspace_id, sourceTopicId: topic.id, title: () => here.title,
       live: () => live, replyRegistry: () => registry, seen: (topicId, item) => readThrough?.seenMessage(topicId, item), actorName: displayActor, displayRules,
       ownsDraft: (p, editor) => registry?.ownsInlineDraft(p, editor),
@@ -10642,11 +10671,7 @@ async function initializeOutcomePage(route) {
     outcomePencil = new OutcomePencil({ api, bootstrap, live: () => live, actorName: displayActor, displayRules, workspace: () => permitted && !retired ? onboarding.workspace : null,
       button: $('new-message'), sheet: $('new-message-sheet'),
       recovery: { state: reviewState, changed: invalidateComparison, open: (...args) => run(() => showVersions(...args)) },
-      search: {
-        scopeName: () => here.title,
-        read: (...args) => readPencilSearch(route.id, ...args),
-        open: (...args) => openPencilResult(route.id, ...args),
-      } });
+      search: pencilSearchOptions(route.id) });
     outcomePencil.available();
     shell.guard(() => outcomePencil?.hasUnprotectedWriting === true);
     const changes = new OutcomeChanges({ api, bootstrap, workspaceId: route.id, outcomesKey: live?.outcomes ?? null, current: () => !retired && shell.page === thisRun, onMemoryStars: typeof observeOpenNotebookStars === 'function' ? observeOpenNotebookStars : null });
@@ -10987,18 +11012,9 @@ function closeTopicKnowledge() {
   desktopTopicBar?.select('feed');
 }
 
-function showTopicKnowledge() {
-  if (topicKnowledge || !topic || retired || topicUnavailable || shell.peopleFenced || api.signedOut ||
-      authorityReviewPending() || !closeTopicAgents(false)) return;
-  participantsPanel?.toggle(false, false);
-  closeWindowAgentCard();
-  const topicId = topic.id, access = listAccessEpoch;
-  const current = () => topicKnowledge === shown && topic?.id === topicId && listAccessEpoch === access &&
-    !retired && !topicUnavailable && !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
-  const shown = new TopicKnowledge({
-    host: $('topic-knowledge'), topic, current, actorName: displayActor,
-    pendingActions: pendingKnowledgeActions ??= new Map(),
-    updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
+function knowledgeControls(current) {
+  return {
+    current, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
     read: async (name, args, signal, whileBusy) => checkedView(
       await api.view(name, args, { readClass: 'foreground', signal, whileBusy }), bootstrap.instance_id),
     envelope: command => {
@@ -11010,8 +11026,23 @@ function showTopicKnowledge() {
     openSource: (source, opener) => run(async () => {
       const attached = () => current() && opener.isConnected;
       if (source.kind === 'message' || source.kind === 'page') {
-        const ref = source.kind === 'page' ? await pageSource({ id: source.ref }) : { kind: 'message', id: source.ref };
-        if (attached()) await openSource(ref, opener, null, 'reply', null, { still: attached });
+        if (topic && views) {
+          const ref = source.kind === 'page' ? await pageSource({ id: source.ref }) : { kind: 'message', id: source.ref };
+          if (attached()) await openSource(ref, opener, null, 'reply', null, { still: attached });
+          return;
+        }
+        if (source.kind === 'page') {
+          if (attached()) await openNotebook(source.ref, { opener });
+          return;
+        }
+        const ref = { kind: 'message', id: source.ref };
+        const answer = checkedView(await api.view('source', ref, { readClass: 'foreground', whileBusy: attached }), bootstrap.instance_id);
+        if (!attached()) return;
+        if (!answer.topic_id || answer.source_ref?.id !== source.ref || answer.withheld || answer.removal || answer.withdrawal) {
+          stayedWhy('The source message is no longer available.');
+          return;
+        }
+        await openDestination({ kind: 'topic', id: answer.topic_id, message: source.ref, land: true }, source.label, opener);
         return;
       }
       const sourceRef = source.source_ref;
@@ -11027,6 +11058,20 @@ function showTopicKnowledge() {
         },
       });
     }),
+  };
+}
+
+function showTopicKnowledge() {
+  if (topicKnowledge || !topic || retired || topicUnavailable || shell.peopleFenced || api.signedOut ||
+      authorityReviewPending() || !closeTopicAgents(false)) return;
+  participantsPanel?.toggle(false, false);
+  closeWindowAgentCard();
+  const topicId = topic.id, access = listAccessEpoch;
+  const current = () => topicKnowledge === shown && topic?.id === topicId && listAccessEpoch === access &&
+    !retired && !topicUnavailable && !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
+  const shown = new TopicKnowledge({
+    host: $('topic-knowledge'), topic, ...knowledgeControls(current),
+    updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
   });
   topicKnowledge = shown;
   document.body.dataset.topicKnowledge = '';

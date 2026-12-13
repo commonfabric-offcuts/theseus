@@ -524,7 +524,8 @@ export class FolderSelection {
     return new Promise(complete => { void this.submit({ envelope, complete }); });
   }
 
-  async finish({ outcome, mode, name, parentId, creationId, settleRename, undoCreation }, answer, sameRun) {
+  async finish(action, answer, sameRun) {
+    const { outcome, mode, name, parentId, creationId, settleRename, undoCreation } = action;
     const handles = this.outline.handles;
     if (!this.admits(handles)) return;
     this.say('');
@@ -542,6 +543,10 @@ export class FolderSelection {
       return;
     }
     const result = answer.result;
+    if (mode === 'move-folder' || mode === 'undo-folder-move') {
+      await this.outline.folderMoves.finish(action, result, sameRun);
+      return;
+    }
     if (mode === 'rename') {
       this.keep();
       if (!creationId) {
