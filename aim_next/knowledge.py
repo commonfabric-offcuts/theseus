@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import uuid
 
-from .contract import READABLE, Refusal, _identifier, _json, _revision
+from .contract import LIMITS, READABLE, Refusal, _identifier, _json, _page_size, _prefix, _revision
 from .delivery import _now_ms
+from .file_tags import FILE_AVAILABLE, visible_file_carrier
+from .message_edit import withheld
 from .search_index import INSERT as SEARCH_INSERT
 from .stacks import StackRoots
 from .whispers import VISIBLE
@@ -181,6 +183,122 @@ SOURCE_KINDS = ("message", "page", "file", "path", "url")
 TEXT_LIMIT = 500
 SOURCE_LIMIT = 32
 SOURCE_REF_BYTES = 4096
+
+
+KNOWLEDGE_CONTEXT_BYTES = 3 * 1024
+_KNOWLEDGE_LIST_STATES = ("current", "wrong")
+_FACT_READ_FIELDS = ("id", "workspace_id", "topic_id", "kind", "subject", "words", "state",
+                     "superseded_by", "pinned", "author_id", "created_ms", "revision",
+                     "unchecked", "confirmed_by", "confirmed_ms", "wrong_by", "wrong_ms")
+_KNOWLEDGE_WORKSPACE_READABLE = ("(w.owner_id=? OR EXISTS (SELECT 1 FROM workspace_members member "
+                                  "WHERE member.workspace_id=w.id AND member.actor_id=?))")
+
+
+def _fact_read_columns(alias=None):
+    return ",".join(f"{alias}.{key}" if alias else key for key in _FACT_READ_FIELDS)
+
+
+def _knowledge_cursor(value):
+    if value is None:
+        return None
+    if isinstance(value, str) and len(value) <= 230:
+        state, sep, tail = value.partition(":")
+        time, sep2, fact_id = tail.partition(":")
+        if state in _KNOWLEDGE_LIST_STATES and sep and sep2 and time.isascii() and time.isdigit() and len(time) <= 19:
+            timestamp = int(time)
+            if timestamp < 2**63:
+                return state, timestamp, _identifier(fact_id, "fact_id")
+    raise Refusal("INVALID_ARGUMENT", "Invalid Knowledge cursor")
+
+
+def _knowledge_page_roots(db, topic_id, after, limit):
+    # Pinned and unpinned rows each have an indexed newest-first run. Merge
+    # only their bounded prefixes so pinning does not move a row in the list.
+    select = ("SELECT " + _fact_read_columns() +
+              " FROM knowledge_facts WHERE topic_id=? AND state=? AND pinned=?")
+    order = " ORDER BY created_ms DESC,id LIMIT ?"
+    roots = []
+    states = _KNOWLEDGE_LIST_STATES if after is None or after[0] == "current" else ("wrong",)
+    for state in states:
+        room = limit - len(roots)
+        if not room:
+            break
+        candidates = []
+        for pinned in (0, 1):
+            params = (topic_id, state, pinned)
+            if after is None or state != after[0]:
+                candidates.extend(db.execute(select + order, (*params, room)))
+                continue
+            _, timestamp, fact_id = after
+            same_time = db.execute(select + " AND created_ms=? AND id>?" + order,
+                                   (*params, timestamp, fact_id, room)).fetchall()
+            candidates.extend(same_time)
+            if len(same_time) < room:
+                candidates.extend(db.execute(select + " AND created_ms<?" + order,
+                                             (*params, timestamp, room - len(same_time))))
+        roots.extend(sorted(candidates, key=lambda row: (-row["created_ms"], row["id"]))[:room])
+    return roots
+
+
+def _knowledge_position(item):
+    return f"{item['state']}:{item['created_ms']}:{item['fact_id']}"
+
+
+def _knowledge_groups(answer, rows, counts, limit, project):
+    groups, cursor = {}, None
+    size = len(_json(dict(answer, groups=[], next_cursor=None)).encode("utf-8"))
+    for index, row in enumerate(rows[:limit]):
+        item = project(row)
+        subject = item["subject"]
+        group = groups.get(subject)
+        added = len(_json(item).encode("utf-8"))
+        if group is None:
+            group = {"subject": subject, "current_count": counts.get(subject, 0), "facts": []}
+            added += len(_json(group).encode("utf-8")) + bool(groups)
+        else:
+            added += bool(group["facts"])
+        next_cursor = _knowledge_position(item) if index + 1 < len(rows) else None
+        cursor_bytes = len(_json(next_cursor).encode("utf-8")) - len("null")
+        if size + added + cursor_bytes > LIMITS["summary_utf8_bytes"]:
+            if not groups:
+                raise Refusal("VIEW_TOO_LARGE", "A Knowledge preview cannot fit in the bounded response")
+            break
+        groups[subject] = group
+        group["facts"].append(item)
+        size += added
+        cursor = next_cursor
+    return dict(answer, groups=list(groups.values()), next_cursor=cursor)
+
+
+def _knowledge_preview_items(rows, budget):
+    items, size = [], 0
+    for row in rows:
+        added = len(_json(row).encode("utf-8")) + bool(items)
+        if size + added > budget:
+            break
+        items.append(row)
+        size += added
+    return items, size
+
+
+def _knowledge_link_preview(fact):
+    return {"fact_id": fact["id"], "fact_revision": fact["revision"], "workspace_id": fact["workspace_id"],
+            "topic_id": fact["topic_id"], "subject": fact["subject"], "words": fact["words"], "state": fact["state"]}
+
+
+def _use_message_access(column):
+    return (f"({column} IS NULL OR EXISTS (SELECT 1 FROM messages m JOIN topics t ON t.id=m.topic_id "
+            "JOIN workspaces w ON w.id=t.workspace_id "
+            f"WHERE m.id={column} AND " + READABLE + " AND " + VISIBLE + "))")
+
+
+KNOWLEDGE_USES = (
+    "SELECT u.user_id,u.message_id,u.dossier_id,u.at_ms FROM ("
+    "SELECT user_id,message_id,dossier_id,at_ms,rowid FROM knowledge_uses "
+    "WHERE fact_id=:fact ORDER BY at_ms DESC,rowid LIMIT :limit) u WHERE "
+    + _use_message_access("u.message_id") + " AND " + _use_message_access("u.dossier_id")
+    + " ORDER BY u.at_ms DESC,u.rowid"
+)
 
 
 def _knowledge_text(value, field, *, required=False):
@@ -465,3 +583,173 @@ class Knowledge:
             raise Refusal("KNOWLEDGE_USE_NOT_FOUND", "This dossier has no recorded use of the fact")
         return dict(instance_id=self.instance_id, fact_id=fact["id"], fact_revision=fact["revision"],
                     dossier_id=message["id"], state=fact["state"], **_validation(fact))
+
+    def _knowledge_context(self, db, topic_id):
+        """The bounded list shared by the Knowledge indicators and work context."""
+        rows = db.execute(
+            "SELECT id,subject,words FROM knowledge_facts WHERE topic_id=? AND state='current' "
+            "ORDER BY pinned DESC,created_ms DESC,id LIMIT ?", (topic_id, LIMITS["page_max"]))
+        facts, size = [], 2
+        for row in rows:
+            fact = dict(row)
+            added = len(_json(fact).encode("utf-8")) + bool(facts)
+            if size + added <= KNOWLEDGE_CONTEXT_BYTES:
+                facts.append(fact)
+                size += added
+        return facts
+
+    def _knowledge_outcome(self, db, actor, workspace):
+        title, truncated = _prefix(workspace["title"].encode("utf-8"), 1024)
+        return {"id": workspace["id"], "title": title, "title_truncated": truncated,
+                **self._outcome_color(db, actor, workspace["id"])}
+
+    def _knowledge_read_sources(self, db, actor, actor_kind, fact, limit):
+        visible = []
+        for source in db.execute(
+            "SELECT kind,ref,label FROM knowledge_sources WHERE fact_id=? ORDER BY kind,ref LIMIT ?",
+            (fact["id"], SOURCE_LIMIT),
+        ):
+            projection = self._knowledge_source(db, actor, actor_kind, source)
+            if projection is not None:
+                visible.append(projection)
+                if len(visible) == limit:
+                    break
+        return visible
+
+    def _knowledge_source(self, db, actor, actor_kind, source):
+        kind, ref = source["kind"], source["ref"]
+        try:
+            if kind == "message":
+                if withheld(ref):
+                    return None
+                self._message_access(db, actor, ref)
+            elif kind == "page":
+                page = self._memory_identity(db, actor, ref)
+                revision = db.execute("SELECT deleted,draft FROM memory_revisions WHERE item_id=? AND revision=?",
+                                      (ref, page["current_revision"])).fetchone()
+                if revision is None or revision["deleted"] or (actor_kind == "agent" and revision["draft"]):
+                    return None
+            elif kind == "file":
+                owned = db.execute("SELECT 1 FROM media_intents i WHERE i.id=? AND i.actor_id=? AND "
+                                   + FILE_AVAILABLE, (ref, actor)).fetchone()
+                if not owned:
+                    carrier = visible_file_carrier(db, actor, None, ref)
+                    if carrier is None:
+                        return None
+                    return dict(source, source_ref={"kind": "message", "id": carrier["id"]})
+        except Refusal:
+            return None
+        return dict(source) if kind in SOURCE_KINDS else None
+
+    def _knowledge_predecessor(self, db, fact):
+        # Supersede writes the replacement's added event and the original's
+        # superseded event in the same operation. Seek the two history indexes
+        # instead of looking at every superseded fact in the topic.
+        return db.execute(
+            "SELECT " + _fact_read_columns("old") + " FROM knowledge_history added "
+            "JOIN knowledge_history change ON change.actor_id=added.actor_id AND change.operation_id=added.operation_id "
+            "AND change.target_kind='fact' AND change.act='superseded' "
+            "JOIN knowledge_facts old ON old.id=change.target_id AND old.superseded_by=added.target_id "
+            "WHERE added.target_kind='fact' AND added.target_id=? AND added.at_ms=? AND added.act='added' "
+            "AND old.workspace_id=? AND old.topic_id=? AND old.state='superseded' LIMIT 1",
+            (fact["id"], fact["created_ms"], fact["workspace_id"], fact["topic_id"])).fetchone()
+
+    def _knowledge_summary(self, fact, context):
+        return {"fact_id": fact["id"], "fact_revision": fact["revision"],
+                "topic_id": fact["topic_id"], "workspace_id": fact["workspace_id"], "kind": fact["kind"],
+                "subject": fact["subject"], "words": fact["words"], "state": fact["state"],
+                "author_id": fact["author_id"], "created_ms": fact["created_ms"],
+                "pinned": bool(fact["pinned"]), "in_context": fact["id"] in context,
+                **_validation(fact)}
+
+    def _knowledge_list_fact(self, db, actor, actor_kind, fact, context, source_limit=2):
+        item = self._knowledge_summary(fact, context)
+        item["sources"] = self._knowledge_read_sources(db, actor, actor_kind, fact, source_limit)
+        previous = self._knowledge_predecessor(db, fact)
+        item["supersedes"] = self._knowledge_summary(previous, ()) if previous else None
+        return item
+
+    def _view_knowledge(self, db, actor, args):
+        topic = self._topic(db, actor, args.get("topic_id"))
+        topic_id = topic["id"]
+        workspace = self._workspace(db, actor, topic["workspace_id"])
+        limit = _page_size({"limit": 20, **args})
+        after = _knowledge_cursor(args.get("cursor"))
+        actor_kind = self._actor(db, actor)["kind"]
+        context = {fact["id"] for fact in self._knowledge_context(db, topic_id)}
+        rows = _knowledge_page_roots(db, topic_id, after, limit + 1)
+        subjects = sorted({row["subject"] for row in rows})
+        counts = dict(db.execute(
+            "SELECT CASE WHEN subject IN (SELECT value FROM json_each(?)) THEN subject END AS shown_subject,count(*) "
+            "FROM knowledge_facts WHERE topic_id=? AND state='current' GROUP BY shown_subject", (_json(subjects), topic_id)))
+        answer = {"instance_id": self.instance_id, "topic_id": topic_id, "outcome": self._knowledge_outcome(db, actor, workspace),
+                  "current_count": sum(counts.values()), "in_context_count": len(context)}
+        return _knowledge_groups(answer, rows, counts, limit,
+                                 lambda row: self._knowledge_list_fact(db, actor, actor_kind, row, context))
+
+    def _knowledge_actor_display(self, db, actor):
+        if actor is None:
+            return None
+        row = db.execute("SELECT kind,substr(CAST(name AS BLOB),1,513) FROM actors WHERE id=?", (actor,)).fetchone()
+        if row is None:
+            return {"id": actor}
+        name, truncated = _prefix(row[1], 512)
+        return {"id": actor, "name": name, "name_truncated": truncated, "kind": row["kind"]}
+
+    def _knowledge_visible_uses(self, db, actor, fact_id):
+        rows = db.execute(KNOWLEDGE_USES, {"fact": fact_id, "actor": actor, "limit": LIMITS["page_default"]})
+        people = {}
+        for row in rows:
+            if row["user_id"] in people or any(withheld(row[key]) for key in ("dossier_id", "message_id") if row[key]):
+                continue
+            people[row["user_id"]] = dict(row, actor=self._knowledge_actor_display(db, row["user_id"]))
+        return list(people.values())
+
+    def _knowledge_related(self, db, actor, fact_id):
+        rows = db.execute(
+            "SELECT " + _fact_read_columns("f") + " FROM (SELECT target_id FROM knowledge_links "
+            "WHERE fact_id=? AND rel='related' AND target_kind='fact' ORDER BY target_id LIMIT ?) edge "
+            "JOIN knowledge_facts f ON f.id=edge.target_id "
+            "JOIN workspaces w ON w.id=f.workspace_id WHERE " + _KNOWLEDGE_WORKSPACE_READABLE + " ORDER BY f.id",
+            (fact_id, LIMITS["page_default"], actor, actor))
+        return [_knowledge_link_preview(row) for row in rows]
+
+    def _view_knowledge_fact(self, db, actor, args):
+        fact_id = _identifier(args.get("fact_id"), "fact_id")
+        source_offset = args.get("source_offset", 0)
+        if type(source_offset) is not int or not 0 <= source_offset < SOURCE_LIMIT:
+            raise Refusal("INVALID_ARGUMENT", "Invalid Knowledge source offset")
+        row = db.execute("SELECT " + _fact_read_columns() + " FROM knowledge_facts WHERE id=?", (fact_id,)).fetchone()
+        if row is None:
+            raise Refusal("FORBIDDEN", "No permission for this workspace")
+        workspace = self._workspace(db, actor, row["workspace_id"])
+        actor_kind = self._actor(db, actor)["kind"]
+        context = {fact["id"] for fact in self._knowledge_context(db, row["topic_id"])} if row["state"] == "current" else ()
+        fact = self._knowledge_list_fact(db, actor, actor_kind, row, context, SOURCE_LIMIT)
+        sources = fact.pop("sources")[source_offset:]
+        replacement = None
+        if row["superseded_by"] is not None:
+            replacement = db.execute(
+                "SELECT " + _fact_read_columns() + " FROM knowledge_facts WHERE id=? AND workspace_id=? AND topic_id=?",
+                (row["superseded_by"], row["workspace_id"], row["topic_id"])).fetchone()
+        outcome = self._knowledge_outcome(db, actor, workspace)
+        card = dict(
+            fact, outcome=outcome, who_reads=f"Everyone on {outcome['title']}, including its agents",
+            added_by=self._knowledge_actor_display(db, row["author_id"]),
+            confirmed_actor=self._knowledge_actor_display(db, row["confirmed_by"]),
+            wrong_actor=self._knowledge_actor_display(db, row["wrong_by"]),
+            unchecked=row["unchecked"], used_by=[], related=[], sources=[], next_source_offset=None,
+            replaced_by=_knowledge_link_preview(replacement) if replacement else None,
+        )
+        answer = {"instance_id": self.instance_id, "fact": card}
+        budget = LIMITS["summary_utf8_bytes"] - len(_json(answer).encode("utf-8"))
+        # Keep room for both detail previews, then give their unused space to full source refs.
+        preview_budget = budget // 4
+        card["used_by"], uses_bytes = _knowledge_preview_items(self._knowledge_visible_uses(db, actor, fact_id),
+                                                              preview_budget)
+        card["related"], related_bytes = _knowledge_preview_items(self._knowledge_related(db, actor, fact_id),
+                                                                 preview_budget)
+        card["sources"], _ = _knowledge_preview_items(sources, budget - uses_bytes - related_bytes)
+        if len(card["sources"]) < len(sources):
+            card["next_source_offset"] = source_offset + len(card["sources"])
+        return answer

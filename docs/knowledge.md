@@ -106,8 +106,7 @@ The writer records its operation, each resulting fact revision and its
 history in one commit. Supersede writes a `superseded` row holding the
 replacement ID, plus an `added` row for the replacement. Change keys go
 to the fact's outcome. The commands do not read or refresh topic
-openings. Adding the Knowledge views, search, and CLI commands is part
-of later slices.
+openings. Search and the CLI use separate entry points.
 
 ## Validation and disputes
 
@@ -138,3 +137,38 @@ the dossier. Core rechecks access on the change page and includes only the
 authorized dossier ID in the returned key, so the reader can refresh its
 citation view. A dispute does not write a message or change the dossier's
 unread state. Topic opening calls no Knowledge views.
+
+
+## Reading topic facts and cards
+
+`knowledge` takes `topic_id` and optional `limit` and `cursor`. Its result
+has the topic ID, outcome, `current_count`, `in_context_count`, `groups`,
+and `next_cursor`. The default page has up to 20 facts. A group has a
+`subject`, the topic's current count for that subject, and its page of
+`facts`. Page roots are ordered with current facts first, then disputed
+facts, newest first in each state. Follow `next_cursor` and merge groups
+by subject. Retired facts are available by ID. Each root can include the
+fact it immediately supersedes, under `supersedes`. Open that earlier
+fact's card to continue through an older correction.
+
+`knowledge_fact` takes `fact_id` and optional `source_offset` and returns a `fact` card, including
+`outcome`, `sources`, `added_by`, `unchecked`, validation status and
+provenance, `used_by`, `replaced_by`, `related`, and `who_reads`.
+The outcome carries its name and the same color and revision as
+`workspace_counts`. Topic rows and cards carry the same fact ID,
+revision, words, subject, kind, state, pin and context flags. Topic rows
+include up to two readable source pointers. Cards include readable
+sources, a preview of recent readers who used the fact, and a preview of
+related facts. If the response byte budget splits the sources, pass the
+card's `next_source_offset` to the same view to continue with complete
+references. The offset applies to the reader's currently visible sources.
+A file shared in a message includes the readable carrier's `source_ref`
+for opening that file. Core rechecks linked outcomes and any cited
+messages or dossiers before exposing them.
+
+Both views require membership in the fact's outcome, including ownership.
+Topic participation alone does not grant access. The context flag and count
+use a shared selector over the first 100 current candidates, pinned first
+and then newest. It skips entries that cannot fit within 3 KiB of JSON.
+The explicit Knowledge reads compute counts
+from the topic's facts. Opening a topic makes no Knowledge reads.
