@@ -396,7 +396,7 @@ export class AgentDraft {
     const rows = new Map();
     let cursor = null;
     do {
-      const answer = await this.read('workspaces', { limit: 100, ...(cursor === null ? {} : { cursor }) });
+      const answer = await this.read('workspaces', { choices_only: true, limit: 100, ...(cursor === null ? {} : { cursor }) });
       if (!Array.isArray(answer.items) || answer.next_cursor === cursor && cursor !== null) throw Error('The outcomes could not be read.');
       for (const row of answer.items) rows.set(row.id, row);
       cursor = answer.next_cursor;
