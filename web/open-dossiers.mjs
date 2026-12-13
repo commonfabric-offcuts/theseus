@@ -331,20 +331,21 @@ export class OpenDossiers {
       return null;
     };
     const update = () => {
-      cancelUpdate = null;
-      if (!button.isConnected) return;
+      if (!button.isConnected) { cancelUpdate = null; return; }
       const next = measure();
-      if (next) {
-        if (button.textContent !== next.words) button.textContent = next.words;
-      } else if (this.doc.activeElement === button) {
-        const last = box.clientHeight ? (!more.hidden ? more : rows?.at(-1)?.querySelector(ROW)) : null;
-        (last ?? fallback)?.focus({ preventScroll: true });
-      }
-      if (button.hidden === Boolean(next)) {
-        button.hidden = !next;
-        if (box === this.popList.box && this.popup.open && !this.media.matches) this.position();
-      }
-      box.toggleAttribute('data-rows-below', Boolean(next));
+      const focused = !next && this.doc.activeElement === button;
+      const last = focused && box.clientHeight ? (!more.hidden ? more : rows?.at(-1)?.querySelector(ROW)) : null;
+      return () => {
+        cancelUpdate = null;
+        if (!button.isConnected) return;
+        if (next && button.textContent !== next.words) button.textContent = next.words;
+        if (focused && this.doc.activeElement === button) (last ?? fallback)?.focus({ preventScroll: true });
+        if (button.hidden === Boolean(next)) {
+          button.hidden = !next;
+          if (box === this.popList.box && this.popup.open && !this.media.matches) this.position();
+        }
+        box.toggleAttribute('data-rows-below', Boolean(next));
+      };
     };
     const schedule = () => {
       cancelUpdate ??= afterPaint(this.win, update);
@@ -535,10 +536,10 @@ export class OpenDossiers {
     this.shown();
   }
 
-  seen(page) {
+  seen(page, measuredRail = null) {
     if (!this.readCurrent() || this.doc.visibilityState !== 'visible') return false;
     return page === this.unfiltered && this.popup.open ||
-      page === this.railPage && this.rail?.part.details.open && this.rail.visible();
+      page === this.railPage && this.rail?.part.details.open && (this.rail === measuredRail || this.rail.visible());
   }
 
   setCount(count, at, hold) {
@@ -570,12 +571,14 @@ export class OpenDossiers {
     page.queued = true;
     afterPaint(this.win, () => {
       page.queued = false;
-      if (needsRead() && this.seen(page)) this.load(page);
+      if (!needsRead() || !this.seen(page)) return;
+      const rail = page === this.unfiltered && this.popup.open ? null : this.rail;
+      return () => { if (needsRead()) this.load(page, rail); };
     });
   }
 
-  load(page) {
-    if (!this.seen(page)) return;
+  load(page, measuredRail = null) {
+    if (!this.seen(page, measuredRail)) return;
     if (page.loading) return page.loading;
     const pending = this.readRows(page).finally(() => {
       if (page.loading === pending) page.loading = null;

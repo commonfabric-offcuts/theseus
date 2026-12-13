@@ -52,8 +52,8 @@ export class KeyTree {
   // column: where ↑ above the first row and ↓ below the last go on to, in the
   // page's column the tree stands in (the side rail's logo block, its Keys;
   // arrow-reach.mjs), else the tree's own root, where nothing lies beyond.
-  constructor({ root, rows, act = () => false, label = null, also = [], column = root, doc = root.ownerDocument, selectOnPress = false, fallback = null }) {
-    Object.assign(this, { root, rows, act, column, doc, also, fallback });
+  constructor({ root, rows, act = () => false, label = null, also = [], column = root, doc = root.ownerDocument, selectOnPress = false, fallback = null, syncRows = null }) {
+    Object.assign(this, { root, rows, act, column, doc, also, fallback, syncRows });
     this.current = null; this.currentKey = null; this.wanted = false; this.queued = false; this.chosen = false; this.placing = false; this.marked = new Set();
     // ringed: whether the focus in the pane wears a ring. standing: whether
     // the row chosen is still the person's last choice (away, show).
@@ -103,10 +103,15 @@ export class KeyTree {
     this.queued = true;
     afterPaint(this.doc.defaultView, () => {
       this.queued = false;
-      this.refresh();
+      const measured = this.measure();
+      return () => this.refresh(measured);
     });
   }
-  list() { return this.rows().filter(row => shown(row.el)); }
+  list() {
+    const rows = this.rows();
+    this.syncRows?.(rows);
+    return rows.filter(row => shown(row.el));
+  }
   // The row a focused element is.
   rowOf(target, rows = this.list()) { return rows.find(row => row.el === target) ?? null; }
   // The row is the Tab stop; unless held, it is also the place kept.
@@ -120,8 +125,28 @@ export class KeyTree {
   // kept, or while it is not drawn (a pane emptied between two runs), the
   // page's own row (aria-current) or else the first, holding the place for
   // when its row is drawn again.
-  refresh() {
-    const rows = this.list(), sets = new Map();
+  measure() {
+    const allRows = this.rows(), rows = allRows.filter(row => shown(row.el));
+    const now = new Set(rows.map(row => row.el));
+    const unmarked = [];
+    for (const el of this.marked) {
+      if (!now.has(el) && shown(el)) for (const name of ['role', 'aria-level', 'aria-setsize', 'aria-posinset']) {
+        unmarked.push([el, name]);
+      }
+    }
+    const focused = this.doc.activeElement, before = this.current;
+    const reading = rows.find(row => row.el.getAttribute('aria-current') === 'page');
+    const kept = rows.find(row => row.key === this.currentKey);
+    const replacement = !kept && this.fallback?.(this.currentKey, this.previousRows ?? [], rows);
+    const place = (!this.chosen && reading) || kept || replacement || rows.find(row => row.el === before) || reading || rows.find(row => !row.aside) || rows[0] || null;
+    const replaceFocus = place && place.el !== before && this.wanted &&
+      (!focused || focused === this.doc.body || focused === before || !focused.isConnected || !shown(focused) || focused.closest('[inert]'));
+    return { allRows, rows, now, unmarked, focused, kept, replacement, place, replaceFocus };
+  }
+
+  refresh({ allRows, rows, now, unmarked, focused, kept, replacement, place, replaceFocus } = this.measure()) {
+    this.syncRows?.(allRows);
+    const sets = new Map();
     for (const row of rows) { if (!sets.has(row.set)) sets.set(row.set, []); sets.get(row.set).push(row); }
     for (const row of rows) {
       const set = sets.get(row.set), el = row.el;
@@ -136,15 +161,9 @@ export class KeyTree {
       }
     }
     // A control still on show that is no row now (a folded outcome's pencil) no longer says it is one.
-    const now = new Set(rows.map(row => row.el));
-    for (const el of this.marked) if (!now.has(el) && shown(el)) for (const name of ['role', 'aria-level', 'aria-setsize', 'aria-posinset']) el.removeAttribute(name);
+    for (const [el, name] of unmarked) el.removeAttribute(name);
     this.marked = now;
-    const focused = this.doc.activeElement, before = this.current;
-    const reading = rows.find(row => row.el.getAttribute('aria-current') === 'page');
-    const kept = rows.find(row => row.key === this.currentKey);
-    const replacement = !kept && this.fallback?.(this.currentKey, this.previousRows ?? [], rows);
     this.previousRows = rows;
-    const place = (!this.chosen && reading) || kept || replacement || rows.find(row => row.el === this.current) || reading || rows.find(row => !row.aside) || rows[0] || null;
     if (!place) return;
     this.visit(place, this.chosen && !kept && !replacement);
     // The focus was on the row that went, or on the one standing in for it: it
@@ -152,7 +171,7 @@ export class KeyTree {
     // browser rings no focus a script gives after a press unless asked to (the
     // outline's row pressed); a press that rang nothing (an Unstar in the right
     // rail) leaves the browser's own way, which rings nothing then.
-    if (place.el !== before && this.wanted && (!focused || focused === this.doc.body || focused === before || !focused.isConnected || !shown(focused) || focused.closest('[inert]'))) {
+    if (replaceFocus && this.wanted && this.doc.activeElement === focused && place.el.isConnected) {
       this.placing = true;
       try {
         place.el.focus(this.ringed ? { preventScroll: true, focusVisible: true } : { preventScroll: true });

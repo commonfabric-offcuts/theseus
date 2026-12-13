@@ -667,7 +667,9 @@ function foldCueLayout(doc) {
         changes.push([drawn.foldGlyph, clear]);
       }
       pending.clear();
-      for (const [glyph, clear] of changes) glyph.toggleAttribute('data-byline-clear', clear);
+      return () => {
+        for (const [glyph, clear] of changes) glyph.toggleAttribute('data-byline-clear', clear);
+      };
     });
     pending.add(header);
   };
