@@ -4,6 +4,7 @@ import io
 import json
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 from aim_next import cli
 from aim_next.contract import LIMITS, _json
@@ -64,6 +65,20 @@ class WorkspacesCase(fixtures.StoreCase):
         self.assertEqual(self.listing()["items"], expected)
         self.assertEqual(self.records(), before)
 
+    def test_agent_setup_choices_reuse_membership_and_paging_without_counting(self):
+        self.create_workspace("w-a", title="A" * 1023 + "🙂")
+        self.create_workspace("w-b", actor="agent-b", title="Private")
+        self.create_workspace("w-c", actor="agent-a", team=("owner",))
+        fields = ("id", "owner_id", "coordinator_id", "title", "title_truncated", "version")
+        full = self.store.view("owner", "workspaces", {})
+        expected = [{field: row[field] for field in fields} for row in full["items"]]
+        with patch.object(self.store, "_unread", side_effect=AssertionError("Agent setup needs no unread counts")):
+            first = self.store.view("owner", "workspaces", {"choices_only": True, "limit": 1})
+            self.assertEqual(first, {"instance_id": "test-instance", "items": expected[:1], "next_cursor": "w-a"})
+            last = self.store.view("owner", "workspaces",
+                                   {"choices_only": True, "limit": 1, "cursor": first["next_cursor"]})
+            self.assertEqual(last, {"instance_id": "test-instance", "items": expected[1:], "next_cursor": None})
+
     def test_exclusive_paging_current_membership_and_empty_results(self):
         self.assertEqual(self.listing()["items"], [])
         self.assertIsNone(self.listing()["next_cursor"])
@@ -90,6 +105,7 @@ class WorkspacesCase(fixtures.StoreCase):
         self.create_workspace("w1")
         invalid = [{"actor": "agent-a"}, {"owner": "agent-a"}, {"workspace_id": "w1"}]
         invalid += [{"cursor": value} for value in (None, 0, True, [], "bad\n", "x" * 201)]
+        invalid += [{"choices_only": value} for value in (None, 0, "true", [])]
         invalid += [{"limit": value} for value in (None, 0, True, -1, 1.0, "1", LIMITS["page_max"] + 1)]
         before = self.records()
         for args in invalid:

@@ -11,6 +11,12 @@ lower bound, initially omitted or `""`. Limit defaults to 50, with a maximum of
 carries `order`, the reader's own order of their outcomes, which the page
 places them in (docs/outline-order.md).
 
+Agent setup requests `choices_only: true` for its outcome picker. The
+same membership, lifecycle filters, title bounds and cursor apply. The
+response has `instance_id`, `items` and `next_cursor`. Each item has
+`id`, `owner_id`, `coordinator_id`, `title`, `title_truncated` and
+`version`. The picker reads these fields in one bounded membership query.
+
 A reached outcome is left out, and listed alone with `reached: true`; an
 outcome its owner archived or completed is left out too, and listed alone with
 `ended: true` (docs/targets.md, "Archived and completed"). Asking for both is
