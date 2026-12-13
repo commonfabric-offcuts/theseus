@@ -841,6 +841,7 @@ def main():
                         if request.get("runtime_evidence"):
                             answer["runtime_evidence"] = {"python": sys.version, "pycache_prefix": sys.pycache_prefix}
                     elif "--knowledge-fixture" in sys.argv and request["method"] == "knowledge_seed":
+                        on_team("knowledge-cli-fixture")
                         pointers = [{"kind": "message", "ref": sources[0]["id"], "label": "Survey notes"},
                                     {"kind": "file", "ref": media[1]["id"], "label": "Survey map"},
                                     {"kind": "path", "ref": "/survey/estuary/reports/field-records/winter-notes.md:860"}]
@@ -863,6 +864,20 @@ def main():
                                              {"fact_id": latest["fact_id"]},
                                              {"fact_revision": latest["fact_revision"]})["result"]
                         answer = {"latest": latest["fact_id"], "facts": facts}
+                    elif "--knowledge-fixture" in sys.argv and request["method"] == "knowledge_cli":
+                        from aim_next import cli
+                        from aim_next.profile import write_profile
+                        profile = root / "knowledge-cli-fixture.profile.json"
+                        if not profile.exists():
+                            write_profile(profile, path, instance, "fixture-notebook-agent", binding=binding)
+                        stdout, stderr = io.StringIO(), io.StringIO()
+                        target = ["supersede", request["replaces"], "--expected", "1"] if "replaces" in request else ["add", "t1"]
+                        code = cli.main(["--profile", str(profile), "--json", "know", *target,
+                                         "--subject", request["subject"], "--operation", request["operation_id"],
+                                         request["words"]], stdin=io.BytesIO(), stdout=stdout, stderr=stderr)
+                        assert code == 0, (stdout.getvalue(), stderr.getvalue())
+                        answer = next(row["result"] for row in map(json.loads, stdout.getvalue().splitlines())
+                                      if row.get("status") == "committed")
                     elif "--knowledge-fixture" in sys.argv and request["method"] == "knowledge_pin":
                         fact = store().view(actor, "knowledge_fact", {"fact_id": request["fact_id"]})["fact"]
                         answer = command("knowledge.pin", request["operation_id"], {"pinned": True},

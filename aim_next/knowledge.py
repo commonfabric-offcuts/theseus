@@ -202,7 +202,7 @@ RECALL_SECONDS = .075
 RECALL_INDEX_PROBE = 1536
 RECALL_READABLE = _KNOWLEDGE_WORKSPACE_READABLE.replace("?", ":actor")
 RECALL_MATCHES = """
-    SELECT f.id,f.revision FROM search_fts
+    SELECT f.id,f.revision,f.topic_id FROM search_fts
     CROSS JOIN search_documents d ON d.id=search_fts.rowid
     CROSS JOIN knowledge_facts f ON f.id=d.source_id AND f.topic_id=d.scope_id
     CROSS JOIN workspaces w ON w.id=f.workspace_id
@@ -454,11 +454,16 @@ class Knowledge:
                 raise Refusal("INVALID_ARGUMENT", "Choose a public dossier root in the fact's topic")
         return (dossier_id, kind, subject, words, unchecked), sources
 
+    def _signal_knowledge_topic(self, db, topic_id, *, recall=False):
+        # The topic change page authorizes this range against outcome membership.
+        # Its sequence orders changes independently of the individual fact revisions.
+        kind = "topic_knowledge_uses" if recall else "topic_knowledge"
+        self._change(db, "topic_knowledge", topic_id, kind, topic_id, 1)
+
     def _record_fact_change(self, db, actor, operation, workspace, fact_id, revision, act, now, detail):
         record_knowledge_change(db, workspace_id=workspace, target_kind="fact", target_id=fact_id,
                                 actor_id=actor, operation_id=operation, act=act, target_revision=revision,
                                 at_ms=now, detail=detail)
-        # Topic-only participants may read topic change keys without belonging to the outcome.
         self._change(db, "workspace", workspace, "knowledge", fact_id, revision)
         return {"kind": "knowledge", "id": fact_id, "version": revision}
 
@@ -483,6 +488,7 @@ class Knowledge:
         fields, sources = self._knowledge_fields(db, actor, topic["id"], args)
         fact_id, change = self._insert_knowledge_fact(db, actor, envelope["operation_id"], workspace,
                                                       topic["id"], fields, sources, 0, _now_ms())
+        self._signal_knowledge_topic(db, topic["id"])
         return _knowledge_result(fact_id, 1), [change]
 
     def _command_knowledge_supersede(self, db, actor, envelope):
@@ -499,6 +505,7 @@ class Knowledge:
         after = {"state": "superseded", "superseded_by": new_id}
         replaced = self._record_fact_change(db, actor, operation, workspace, fact["id"], revision,
                                             "superseded", now, {"before": before, "after": after})
+        self._signal_knowledge_topic(db, topic_id)
         return dict(_knowledge_result(new_id, 1), superseded_fact_id=fact["id"],
                     superseded_fact_revision=revision), [replaced, added]
 
@@ -506,6 +513,7 @@ class Knowledge:
         revision = fact["revision"] + 1
         change = self._record_fact_change(db, actor, envelope["operation_id"], fact["workspace_id"],
                                           fact["id"], revision, act, _now_ms() if now is None else now, detail)
+        self._signal_knowledge_topic(db, fact["topic_id"])
         return _knowledge_result(fact["id"], revision), [change]
 
     def _command_knowledge_retire(self, db, actor, envelope):
@@ -550,7 +558,7 @@ class Knowledge:
                     first, last = 0, 2**63 - 1
                 params.update(first=first, last=last)
                 for row in db.execute(RECALL_MATCHES, params):
-                    matches.append([row["id"], row["revision"]])
+                    matches.append(row)
         except sqlite3.OperationalError:
             if not timed_out:
                 raise
@@ -560,8 +568,10 @@ class Knowledge:
         matches = matches[:limit]
         now = _now_ms()
         db.executemany("INSERT INTO knowledge_uses(fact_id,user_id,at_ms) VALUES (?,?,?)",
-                       ((fact_id, actor, now) for fact_id, _ in matches))
-        return {"scope": scope, "matches": matches, "partial": partial}, []
+                       ((row["id"], actor, now) for row in matches))
+        for topic_id in sorted({row["topic_id"] for row in matches}):
+            self._signal_knowledge_topic(db, topic_id, recall=True)
+        return {"scope": scope, "matches": [[row["id"], row["revision"]] for row in matches], "partial": partial}, []
 
     def _view_knowledge_recall(self, db, actor, args):
         operation = _identifier(args.get("operation_id"), "operation_id")

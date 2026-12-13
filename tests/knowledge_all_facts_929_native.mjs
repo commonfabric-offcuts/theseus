@@ -40,9 +40,12 @@ async function fits(page, width) {
 try {
   const { origin, actor } = await control({ method: 'ready' });
   const seeded = await control({ method: 'knowledge_seed' });
+  const currentCount = async () => (await control({
+    method: 'agent_view', actor, name: 'knowledge', args: { topic_id: 't1' },
+  })).current_count;
   for (const [engine, width] of [['chromium', 1280], ['webkit', 390]]) {
     const phone = width < 760;
-    const initialCount = phone ? 22 : 21;
+    const initialCount = await currentCount();
     const browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
     try {
       const context = await browser.newContext({ viewport: { width, height: 844 }, colorScheme: 'dark',
@@ -160,13 +163,12 @@ try {
         assert.deepEqual(writes[0], writes[1], 'the response was lost, so retry must use the same operation');
       }
       await dialog.waitFor({ state: 'hidden' });
-      await page.locator('.knowledge-summary', { hasText: phone ? /23 facts/ : /22 facts/ }).waitFor();
+      await page.locator('.knowledge-summary', { hasText: String(initialCount + 1) + ' facts' }).waitFor();
       assert.equal(writes[0].args.sources[0].kind, phone ? 'file' : 'message');
       if (!phone) assert.equal(writes[0].args.sources[1].kind, 'url');
       const longUrl = 'https://example.com/survey';
       await compactSource(page.getByRole('link', { name: longUrl, exact: true }), longUrl);
-      const stored = await control({ method: 'agent_view', actor, name: 'knowledge', args: { topic_id: 't1' } });
-      assert.equal(stored.current_count, phone ? 23 : 22);
+      assert.equal(await currentCount(), initialCount + 1);
       if (!phone) {
         const item = page.getByRole('button', { name: 'Survey observation 18.', exact: true });
         await item.click();
@@ -186,13 +188,51 @@ try {
         await correction.waitFor({ state: 'hidden' });
         await page.getByRole('button', { name: newWords, exact: true }).waitFor();
       }
+      const cliAdd = await control({ method: 'knowledge_cli', operation_id: 'cli-add-' + width,
+        subject: 'Harbor ' + width, words: 'The CLI added a harbor observation.' });
+      await page.locator('.knowledge-summary', { hasText: String(initialCount + 2) + ' facts' }).waitFor();
+      await page.getByRole('heading', { name: new RegExp('^Harbor ' + width) }).waitFor();
+      assert.equal(await tab.locator('.topic-knowledge-count').innerText(), String(initialCount + 2));
+      await page.locator('[data-fact-id="' + cliAdd.fact_id + '"]').click();
+      await card.getByText('Current', { exact: true }).waitFor();
+      const cliReplacement = await control({ method: 'knowledge_cli', operation_id: 'cli-replace-' + width,
+        replaces: cliAdd.fact_id, subject: 'Harbor ' + width, words: 'The CLI corrected the harbor observation.' });
+      await card.locator('.knowledge-state', { hasText: 'Replaced' }).waitFor();
+      await card.getByRole('button', { name: 'The CLI corrected the harbor observation.', exact: true }).waitFor();
+      assert.equal(await page.locator('.knowledge-row [data-fact-id="' + cliReplacement.fact_id + '"]').count(), 1);
+      if (!phone) {
+        await card.getByRole('button', { name: 'The CLI corrected the harbor observation.', exact: true }).click();
+        let releaseReceipt;
+        const holdReceipt = new Promise(resolve => { releaseReceipt = resolve; });
+        await page.route('**/api/command', async route => {
+          if (route.request().postDataJSON().kind !== 'knowledge.pin') return route.fallback();
+          const response = await route.fetch();
+          assert.equal((await response.json()).status, 'committed');
+          await holdReceipt;
+          await route.fulfill({ response });
+        });
+        try {
+          await card.getByRole('button', { name: 'Pin', exact: true }).click();
+          const pending = card.getByRole('button', { name: 'Retry pin', exact: true });
+          await pending.waitFor();
+          assert.equal(await pending.isDisabled(), true);
+        } finally {
+          releaseReceipt();
+        }
+        await card.getByRole('button', { name: 'Unpin', exact: true }).waitFor();
+      }
+      await card.getByRole('button', { name: 'Close' }).click();
       const duringKnowledge = reads.length;
       await page.getByRole('tab', { name: 'Feed' }).click();
       await page.locator('#messages .message-card').first().waitFor();
+      await control({ method: 'knowledge_cli', operation_id: 'cli-hidden-' + width,
+        subject: 'Harbor ' + width, words: 'Another observation while Feed was open.' });
+      await tab.locator('.topic-knowledge-count').waitFor({ state: 'hidden' });
       assert.equal(reads.length, duringKnowledge);
       assert.deepEqual(pageErrors, []);
       results.push({ engine, width, knowledgeReadsOnOpening: 0, replacementVersions: 2,
-        writeAttempts: writes.length, finalCount: stored.current_count });
+        writeAttempts: writes.length, cliAddAndSupersede: true, knowledgeReadsAfterFeedWrite: 0,
+        finalCount: await currentCount() });
       await context.close();
     } finally {
       await browser.close();

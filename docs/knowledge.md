@@ -212,3 +212,15 @@ The page uses the existing `knowledge.add` command and refreshes the explicit
 Knowledge view after a confirmed write. Correction, pinning and retirement use
 the revision from the fact card. The list and card apply Core's source access
 checks through their normal views.
+
+Fact writes and recall publish an opaque Knowledge key for the affected topic
+inside the write transaction. Incremental topic change pages with
+`topic_knowledge: true` merge that indexed range for outcome members and owners.
+Keep the option consistent across continuations. The default changes stream
+retains its existing shape.
+
+An open All facts view rereads its first page and selected fact after a fact
+change. A recall only rereads an open card because it changes the Used by
+information. Related cards from another topic reread their authorized fact on
+Live content events. Feed can discard a previously displayed count without
+reading the fact list or card.

@@ -82,19 +82,26 @@ export class TopicKnowledge {
     return this.read(name, args, this.abort.signal, () => this.active());
   }
 
-  async load({ reset = false } = {}) {
+  load({ reset = false, read = null } = {}) {
     if (this.loading) {
-      if (reset) this.reload = true;
-      return;
+      return reset ? this.loading.catch(() => {}).then(() => {
+        if (this.active()) return this.load({ reset, read });
+      }) : this.loading;
     }
+    this.loading = this.loadPage(reset, read).finally(() => {
+      this.loading = null;
+      this.more.disabled = false;
+    });
+    return this.loading;
+  }
+
+  async loadPage(reset, read) {
     const cursor = reset ? null : this.cursor;
-    this.loading = true;
     this.more.disabled = true;
-    this.status.textContent = 'Loading facts…';
+    if (!read) this.status.textContent = 'Loading facts…';
     try {
-      const answer = await this.view('knowledge', {
-        topic_id: this.topic.id, ...(cursor ? { cursor } : {}),
-      });
+      const args = { topic_id: this.topic.id, ...(cursor ? { cursor } : {}) };
+      const answer = await (read ? read('knowledge', args) : this.view('knowledge', args));
       if (!this.active()) return;
       if (answer.topic_id !== this.topic.id || answer.outcome.id !== this.topic.workspace_id)
         throw Error('The facts belong to a different topic.');
@@ -131,18 +138,22 @@ export class TopicKnowledge {
         this.status.textContent = 'Knowledge is available to outcome members.';
         return;
       }
+      if (read) throw error;
       this.retryReset = reset;
       this.status.textContent = error.message || 'Couldn’t open Knowledge.';
       this.more.textContent = 'Retry';
       this.more.hidden = false;
-    } finally {
-      this.loading = false;
-      this.more.disabled = false;
-      if (this.reload && this.active()) {
-        this.reload = false;
-        void this.load({ reset: true });
-      }
     }
+  }
+
+  async reread(read) {
+    await this.load({ reset: true, read });
+    this.invalidated = false;
+    await this.rereadCard(read);
+  }
+
+  async rereadCard(read) {
+    if (this.active() && this.cardId) await this.showCard(this.cardId, this.cardOpener, false, read);
   }
 
   appendGroup({ subject, current_count: currentCount, facts }) {
@@ -247,29 +258,44 @@ export class TopicKnowledge {
     }
   }
 
-  async readFact(id, offset) {
-    const { fact } = await this.view('knowledge_fact', {
-      fact_id: id, ...(offset === undefined ? {} : { source_offset: offset }),
-    });
+  async readFact(id, offset, read = null) {
+    const args = { fact_id: id, ...(offset === undefined ? {} : { source_offset: offset }) };
+    const { fact } = await (read ? read('knowledge_fact', args) : this.view('knowledge_fact', args));
     if (fact?.fact_id !== id) throw Error('The fact card has a different identity.');
     return fact;
   }
 
-  async showCard(id, opener, actions = false) {
-    const request = this.cardRequest = Symbol();
-    if (!this.card.contains(opener)) this.cardOpener = opener;
-    this.card.hidden = false;
+  async showCard(id, opener, actions = false, read = null) {
+    let request = this.cardRequest;
     const close = this.button('Close', () => this.closeCard(), 'knowledge-outline');
     const status = this.node('p', 'knowledge-status', 'Opening fact…');
     status.setAttribute('role', 'status');
-    this.card.replaceChildren(close, status);
-    this.placeCard();
-    close.focus({ preventScroll: true });
-    this.card.scrollIntoView({ block: 'nearest' });
+    if (!read) {
+      request = this.cardRequest = Symbol();
+      this.cardId = id;
+      this.cardTopicId = null;
+      this.cardSnapshot = null;
+      if (!this.card.contains(opener)) this.cardOpener = opener;
+      this.card.hidden = false;
+      this.card.replaceChildren(close, status);
+      this.placeCard();
+      close.focus({ preventScroll: true });
+      this.card.scrollIntoView({ block: 'nearest' });
+    }
     const current = () => this.active() && this.cardRequest === request;
     try {
-      const fact = await this.readFact(id);
+      const fact = await this.readFact(id, undefined, read);
       if (!current()) return;
+      const snapshot = JSON.stringify(fact);
+      if (read && this.cardSnapshot === snapshot) return;
+      this.cardSnapshot = snapshot;
+      this.cardTopicId = fact.topic_id;
+      if (read) {
+        const focused = this.card.contains(this.doc.activeElement);
+        request = this.cardRequest = Symbol();
+        this.card.replaceChildren(close, status);
+        if (focused) close.focus({ preventScroll: true });
+      }
       status.textContent = '';
       const meta = this.node('div', 'knowledge-card-meta');
       meta.append(this.node('span', 'knowledge-outcome', fact.outcome.title),
@@ -300,7 +326,12 @@ export class TopicKnowledge {
         if (actions) bar.firstElementChild.focus({ preventScroll: true });
       }
     } catch (error) {
-      if (current()) status.textContent = error.message || 'Couldn’t open the fact.';
+      if (!current()) return;
+      if (read && error.details?.error?.code !== 'FORBIDDEN') throw error;
+      if (error.details?.error?.code === 'FORBIDDEN') this.cardId = this.cardTopicId = null;
+      this.cardSnapshot = null;
+      this.card.replaceChildren(close, status);
+      status.textContent = error.message || 'Couldn’t open the fact.';
     }
   }
 
@@ -341,6 +372,7 @@ export class TopicKnowledge {
 
   closeCard() {
     this.cardRequest = null;
+    this.cardId = this.cardTopicId = this.cardSnapshot = null;
     this.card.hidden = true;
     this.card.replaceChildren();
     this.placeCard();
@@ -358,30 +390,40 @@ export class TopicKnowledge {
   actionButton(fact, kind, text, status) {
     const request = this.cardRequest;
     const key = fact.fact_id + ':' + kind;
-    const control = this.button(this.pendingActions.has(key) ? 'Retry ' + kind : text, async () => {
-      let operation = this.pendingActions.get(key);
-      if (!operation && kind === 'retire' && !this.doc.defaultView.confirm('Retire this fact?')) return;
-      operation ??= this.command(kind, fact, kind === 'pin' ? { pinned: !fact.pinned } : {});
-      this.pendingActions.set(key, operation);
+    let pending = this.pendingActions.get(key);
+    const control = this.button(pending ? 'Retry ' + kind : text, async () => {
+      let attempt = this.pendingActions.get(key);
+      if (attempt?.sending || (pending && attempt !== pending)) return;
+      if (!attempt && kind === 'retire' && !this.doc.defaultView.confirm('Retire this fact?')) return;
+      attempt ??= { command: this.command(kind, fact, kind === 'pin' ? { pinned: !fact.pinned } : {}) };
+      attempt.sending = true;
+      this.pendingActions.set(key, attempt);
       control.disabled = true;
-      const result = await this.write(operation);
-      if (!result.retry) this.pendingActions.delete(key);
+      const result = await this.write(attempt.command);
+      attempt.sending = false;
+      if (!result.retry) {
+        this.pendingActions.delete(key);
+        pending = null;
+      }
       control.disabled = false;
       if (!this.active()) return;
       if (result.ok) {
         void this.load({ reset: true });
-        if (request === this.cardRequest) {
+        if (this.cardId === fact.fact_id) {
           if (kind === 'retire') this.closeCard();
           else void this.showCard(fact.fact_id, this.cardOpener);
         }
       } else if (result.conflict) {
         void this.load({ reset: true });
-        if (request === this.cardRequest) void this.showCard(fact.fact_id, this.cardOpener);
+        if (this.cardId === fact.fact_id) void this.showCard(fact.fact_id, this.cardOpener);
       } else if (request === this.cardRequest) {
         status.textContent = result.message;
-        if (result.retry) control.textContent = 'Retry ' + kind;
+        control.textContent = result.retry ? 'Retry ' + kind : text;
+      } else if (this.cardId === fact.fact_id) {
+        void this.showCard(fact.fact_id, this.cardOpener);
       }
     }, 'knowledge-outline');
+    control.disabled = Boolean(pending?.sending);
     return control;
   }
 

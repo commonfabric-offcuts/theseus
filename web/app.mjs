@@ -7997,9 +7997,9 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     return;
   }
   const refreshKeys = () => [...views.refreshKeys(), { key: 'actors', version: 0 }, { key: 'workspace_members', version: 0 },
-    { key: 'dossier_draft', version: 0 }];
+    { key: 'dossier_draft', version: 0 }, ...(topicKnowledge ? [{ key: 'knowledge', version: 0 }] : [])];
   const fileCheckpoint = shell.startFileChanges?.(actorCheckpoint) ?? actorCheckpoint;
-  freshness = new Freshness({ api, bootstrap, topicId: topic.id, checkpoint,
+  freshness = new Freshness({ api, bootstrap, topicId: topic.id, checkpoint, topicKnowledge: true,
     actorCheckpoint: fileCheckpoint, actorTarget: actorCheckpoint?.after_seq ?? 0,
     fileChange: (id, seq) => {
       shell.filesChanged(id, seq);
@@ -8017,16 +8017,31 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       topicSharedLinks?.refresh({ clear: true });
     },
     read: operation => registry.cleanup.read(operation), binding: () => ({ ...bootstrap, authority: registry.runtime.current }),
-    keys: item => [
-      ...(item.resource_kind === 'workspace' ? [{ key: 'workspace_members', version: item.version }] : []),
-      ...views.keys(item),
-    ], refreshKeys, status: updateStatus, live,
+    keys: item => {
+      if (item.resource_kind === 'topic_knowledge') {
+        if (topicKnowledge) {
+          topicKnowledge.invalidated = true;
+          return [{ key: 'knowledge', version: item.seq }];
+        }
+        desktopTopicBar?.setKnowledgeCount(null);
+        return [];
+      }
+      if (item.resource_kind === 'topic_knowledge_uses') {
+        return topicKnowledge?.cardId ? [{ key: 'knowledge_card', version: item.seq }] : [];
+      }
+      return [
+        ...(item.resource_kind === 'workspace' ? [{ key: 'workspace_members', version: item.version }] : []),
+        ...views.keys(item),
+      ];
+    }, refreshKeys, status: updateStatus, live,
     authorityLost: (binding, failure) => {
       shell.fileChangesGap();
       return registry.parkAuthority(binding, failure.code);
     }, denied: checkAvailability,
     rebuild: async (_read, current) => { if (current()) for (const item of refreshKeys()) freshness.invalidate(item.key, item.version, true); },
     refresh: async (key, version, read, current) => {
+      if (key === 'knowledge') { await topicKnowledge?.reread(read); return true; }
+      if (key === 'knowledge_card') { await topicKnowledge?.rereadCard(read); return true; }
       if (key === 'actors') {
         if (version > 0) {
           // An actor change can affect the enabled roster without a team or topic edit.
@@ -8160,7 +8175,11 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
   // Back live, Topic settings asks Core about a save whose answer was lost.
   live?.listen(event => {
     if (event.state === 'live') topicState?.reconnected();
-    if (refreshesContent(event)) freshness.request({ contentChanged: true });
+    if (refreshesContent(event)) {
+      if (topicKnowledge?.cardTopicId && topicKnowledge.cardTopicId !== topic.id)
+        freshness.invalidate('knowledge_card', 0, true);
+      freshness.request({ contentChanged: true });
+    }
     else if (event.state === 'down' || event.state === 'unavailable') freshness.schedule(freshness.delay ?? 500);
   });
   document.addEventListener('visibilitychange', () => freshness.setVisible(document.visibilityState === 'visible'));
@@ -10954,6 +10973,7 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
 
 function closeTopicKnowledge() {
   if (!topicKnowledge) return;
+  if (topicKnowledge.invalidated) desktopTopicBar?.setKnowledgeCount(null);
   topicKnowledge.dispose();
   topicKnowledge = null;
   delete document.body.dataset.topicKnowledge;
