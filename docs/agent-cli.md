@@ -326,9 +326,10 @@ and opens at a readable message in a topic where the person tagged it.
 The default is ten results per group, with a limit of 30. Archived dossiers
 are included and marked. Select `item` or `trash` to search those groups.
 A complete group carries its visible total and a cursor for more. JSON
-reports `partial` when the query reaches its budget and returns the results
-it has, with totals and cursors unavailable for that pass. Excerpts are plain
-text of at most 160 characters, with offsets for the match.
+reports `partial` if any scan reaches its budget. An incomplete scan returns
+the results it has with null totals and cursors for its groups. The other
+groups keep their totals and cursors when their scan completed. Excerpts are
+plain text of at most 160 characters, with offsets for the match.
 
 ## Asking and telling
 

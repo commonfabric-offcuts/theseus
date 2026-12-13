@@ -526,7 +526,7 @@ class Search:
         placeholders = ','.join(f':k{index}' for index in range(len(indexed_kinds)))
         budget_finished = False
         too_many_tags = False
-        too_many_matches = False
+        capped_matches = set()
         deadline = time.monotonic() + BUDGET_SECONDS
 
         def expire():
@@ -534,12 +534,11 @@ class Search:
             budget_finished |= time.monotonic() >= deadline
             return int(budget_finished)
 
-        def bounded_matches(statement):
-            nonlocal too_many_matches
+        def bounded_matches(statement, kind=None):
             rows = db.execute(statement + f' LIMIT {MAX_MATCH_ROWS + 1}', params)
             for ordinal, row in enumerate(rows):
                 if ordinal == MAX_MATCH_ROWS:
-                    too_many_matches = True
+                    capped_matches.add(kind)
                     break
                 yield row
 
@@ -637,7 +636,19 @@ class Search:
                     'excerpt': words, 'match': match, 'archived': archived, 'updated_at': updated,
                     'author': author, 'url': '?' + urlencode(location) if location else None,
                 }
-            if 'knowledge' in groups:
+        except sqlite3.OperationalError as error:
+            if not budget_finished or str(error) != 'interrupted':
+                raise
+        finally:
+            db.set_progress_handler(None, 0)
+            notebook.close()
+
+        # A completed scan retains its totals and cursors when the other scan
+        # hits its row cap or runs out of the shared time budget afterward.
+        other_partial = budget_finished or too_many_tags or None in capped_matches
+        if 'knowledge' in groups and not expire():
+            db.set_progress_handler(expire, 250)
+            try:
                 count, first, last = db.execute(
                     "SELECT count(*),min(id),max(id) FROM (SELECT id FROM search_documents "
                     "INDEXED BY search_document_source WHERE source='knowledge' LIMIT ?)",
@@ -648,16 +659,16 @@ class Search:
                     # covers every fact. A full probe leaves the interval open.
                     params['fact_floor'], params['fact_ceiling'] = ((first, last) if count <= MAX_MATCH_ROWS
                                                                     else (1, 2**63 - 1))
-                    for row in bounded_matches(KNOWLEDGE_KEYS):
+                    for row in bounded_matches(KNOWLEDGE_KEYS, 'knowledge'):
                         groups['knowledge'][row['source_id']] = {'id': row['source_id'], '_ordinal': row['id']}
-        except sqlite3.OperationalError as error:
-            if not budget_finished or str(error) != 'interrupted':
-                raise
-        finally:
-            db.set_progress_handler(None, 0)
-            notebook.close()
+            except sqlite3.OperationalError as error:
+                if not budget_finished or str(error) != 'interrupted':
+                    raise
+            finally:
+                db.set_progress_handler(None, 0)
 
         output = []
+        any_partial = False
         group_budget = (LIMITS['summary_utf8_bytes'] - 2048) // len(groups)
         for kind, records in groups.items():
             rows = sorted(records.values(), key=lambda row: (-row['_ordinal'], row['id']))
@@ -696,10 +707,11 @@ class Search:
                     break
                 page.append(row)
                 page_bytes += item_bytes
-            partial = budget_finished or too_many_tags or too_many_matches
+            partial = (budget_finished or 'knowledge' in capped_matches) if kind == 'knowledge' else other_partial
+            any_partial |= partial
             more = (None if partial or not page or len(remaining) <= len(page) else
                     _page_token(fingerprint, kind, page[-1]['_ordinal'], page[-1]['id']))
             output.append({'kind': kind, 'total': None if partial else len(rows), 'more': more,
                            'results': [{key: value for key, value in row.items() if key != '_ordinal'} for row in page]})
-        answer.update(partial=budget_finished or too_many_tags or too_many_matches, groups=output)
+        answer.update(partial=any_partial, groups=output)
         return answer

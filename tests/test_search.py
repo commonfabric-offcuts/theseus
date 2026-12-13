@@ -262,6 +262,33 @@ class SearchCase(ReaderCase):
         self.assertEqual(len(result['groups'][0]['results']), 4)
         self.assertEqual([hit['id'] for hit in result['groups'][1]['results']], [dossier])
 
+    def test_knowledge_cap_preserves_complete_topic_count_and_continuation(self):
+        draft = 'second-search-topic'
+        source = {'kind': 'new_topic', 'id': draft, 'workspace_id': 'w1'}
+        self.committed(self.save_draft(draft, source, 't2', 'Another opening',
+                                      opening={'workspace_id': 'w1', 'title': 'Topic annex', 'participants': []}))
+        self.committed(self.prepare(draft, 't2', submission=draft, send_op=draft))
+        self.committed(self.command('topic.create_and_send', {'submission_id': draft}, target={'topic_id': 't2'}, op=draft))
+        for _ in range(4):
+            self.add_fact('Topic notes', 'Copper rotor')
+        args = {'query': 'topic', 'everywhere': True, 'limit': 1}
+
+        with patch('aim_next.search.MAX_MATCH_ROWS', 4):
+            at_cap = self.store.view('owner', 'search', args)
+            self.assertFalse(at_cap['partial'])
+            self.add_fact('Topic notes', 'Another copper rotor')
+            past_cap = self.store.view('owner', 'search', args)
+            self.assertTrue(past_cap['partial'])
+            knowledge = past_cap['groups'][0]
+            self.assertEqual((knowledge['kind'], knowledge['total'], knowledge['more']), ('knowledge', None, None))
+            topics = next(group for group in past_cap['groups'] if group['kind'] == 'topic')
+            self.assertEqual(topics['total'], 2)
+            self.assertIsNotNone(topics['more'])
+            self.assertEqual([row['id'] for row in topics['results']], ['t2'])
+            next_page = self.store.view('owner', 'search', dict(args, more=topics['more']))
+            self.assertFalse(next_page['partial'])
+            self.assertEqual([row['id'] for row in next_page['groups'][0]['results']], ['t1'])
+
     def test_large_escaped_sources_do_not_hide_the_fact_or_its_cursor(self):
         first = self.add_fact('Spindle', 'Bronze rotor')
         second = self.add_fact('Spindle', 'Bronze ring', sources=[
