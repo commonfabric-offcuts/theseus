@@ -84,6 +84,14 @@ Alias in, New folder and Clear. Its Undo appears for six seconds after a
 saved change. New folder files the selection together and opens the folder’s
 name for editing.
 
+Right-click a selected topic to create a folder with the selection, move the
+selection, or alias it elsewhere. Command-Shift-N creates the folder directly
+from the selection. Topic actions opens the regular topic menu. Remove alias
+removes the clicked folder’s alias and leaves the home and other aliases in
+place. A topic marked “and more” has additional aliases. Right-click a folder
+to edit its name in place, create a folder inside it, or delete it. Deletion
+moves the folder’s home topics and direct subfolders up to its parent.
+
 Pass the returned `undo.operation_id` as the target of `folder.place_undo`
 using a new request operation ID. Core reads the original placement receipt
 for the same actor and outcome, including a creation with topics. Undo

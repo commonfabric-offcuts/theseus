@@ -108,7 +108,7 @@ try {
   assert.equal(await bar.locator('strong').textContent(), '2 selected');
   assert.equal(await link(home.id, 'range-middle').getAttribute('aria-selected'), null);
   await rows(home.id).first().click({ button: 'right' });
-  const menu = page.getByRole('menu', { name: 'This topic' });
+  const menu = page.getByRole('menu', { name: 'Selected topics' });
   await menu.waitFor();
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'hidden' });

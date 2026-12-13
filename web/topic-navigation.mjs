@@ -607,7 +607,7 @@ export class TopicRail {
     if (drawn.get(link) !== shows) {
       drawn.set(link, shows);
       const showWaitBadge = hasReaderWait(item, this.reader);
-      if (showWaitBadge || alias) {
+      if (showWaitBadge || alias || aliasesTruncated) {
         const title = document.createElement('span');
         title.className = 'topic-rail-title';
         title.textContent = item.title;
@@ -616,6 +616,11 @@ export class TopicRail {
           const mark = document.createElement('span');
           mark.className = 'ol-alias-arrow'; mark.setAttribute('aria-hidden', 'true'); mark.textContent = ' ↗';
           title.append(mark);
+        }
+        if (aliasesTruncated) {
+          const more = document.createElement('span');
+          more.className = 'ol-alias-more'; more.textContent = ' · and more';
+          title.append(more);
         }
       } else link.textContent = item.title;
       paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);

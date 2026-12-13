@@ -24,6 +24,7 @@ export class FolderSelection {
     this.move = this.button('Move to…', () => this.pick('move'));
     this.alias = this.button('Alias in…', () => this.pick('alias'));
     this.create = this.button('New folder', () => this.place('create'));
+    this.create.setAttribute('aria-keyshortcuts', this.mac ? 'Meta+Shift+N' : 'Control+Shift+N');
     this.clearButton = this.button('✕', () => this.clear(true));
     this.clearButton.setAttribute('aria-label', 'Clear topic selection');
     this.summary = this.doc.createElement('div');
@@ -45,12 +46,18 @@ export class FolderSelection {
     }).observe(this.bar);
     outline.list.setAttribute('aria-multiselectable', 'true');
     this.doc.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || !this.ids.size || this.busy || this.pending || this.dialog?.open ||
+      const create = event.code === 'KeyN' && event.shiftKey && !event.altKey &&
+        (this.mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+        (this.outline.list.contains(event.target) || this.bar.contains(event.target));
+      if (event.isComposing || (event.key !== 'Escape' && !create) ||
+          !this.ids.size || this.busy || this.pending || this.dialog?.open ||
           this.doc.querySelector('dialog:modal,.message-menu-list[role=menu]') ||
           event.target?.closest('input,textarea,select,[contenteditable="true"],[role=menu]')) return;
       event.preventDefault();
       event.stopPropagation();
-      this.clear();
+      if (create) {
+        if (!event.repeat) this.place('create');
+      } else this.clear();
     }, true);
   }
 
@@ -181,13 +188,9 @@ export class FolderSelection {
     const form = this.doc.createElement('form');
     const label = this.doc.createElement('label'), select = this.doc.createElement('select');
     label.append(title, select);
-    const names = new Map();
     if (mode === 'move') select.add(new Option('Top level', ''));
-    for (const { folder } of outcome.folders.rows.values()) {
-      const name = folder.parent_id === null ? folder.name : `${names.get(folder.parent_id)} / ${folder.name}`;
-      names.set(folder.id, name);
-      select.add(new Option(name, folder.id));
-    }
+    const names = this.folderNames(outcome);
+    for (const [id, name] of names) select.add(new Option(name, id));
     const cancel = this.button('Cancel', () => dialog.close());
     const confirm = this.button(mode === 'move' ? 'Move' : 'Alias');
     confirm.type = 'submit';
@@ -205,19 +208,42 @@ export class FolderSelection {
     select.focus();
   }
 
+  folderNames(outcome) {
+    const names = new Map();
+    for (const { folder } of outcome.folders.rows.values()) {
+      names.set(folder.id, folder.parent_id === null ? folder.name : `${names.get(folder.parent_id)} / ${folder.name}`);
+    }
+    return names;
+  }
+
   envelope(handles, kind, target, args, expected = {}) {
     const { authority_id, authority_epoch } = handles.bootstrap.authority;
     return { v: 1, instance_id: handles.bootstrap.instance_id, operation_id: crypto.randomUUID(),
       kind, target, args, expected: { authority: { authority_id, authority_epoch }, ...expected } };
   }
 
-  place(mode, dest, name) {
-    const handles = this.outline.handles, outcome = this.outcome;
-    if (!outcome || !this.ids.size || this.busy || this.pending || !this.admits(handles)) return;
-    const topic_ids = [...this.ids];
+  place(mode, dest, name, outcome = this.outcome, ids = this.ids) {
+    const handles = this.outline.handles;
+    if (!outcome || !ids.size || !this.ready(handles)) return;
+    const topic_ids = [...ids];
     const envelope = this.envelope(handles, mode === 'create' ? 'folder.create' : 'folder.place',
       { workspace_id: outcome.id }, mode === 'create' ? { name: 'New folder', topic_ids } : { mode, dest, topic_ids });
     void this.submit({ outcome, envelope, mode, name });
+  }
+
+  ready(handles) {
+    return !this.busy && !this.pending && this.admits(handles);
+  }
+
+  changeFolder(mode, outcome, row) {
+    const handles = this.outline.handles, { folder } = row;
+    if (!this.ready(handles) || outcome.folders.rows.get(folder.id) !== row) return;
+    if (mode === 'rename') return this.startRename({ handles, outcome, folder });
+    const workspace_id = outcome.id;
+    const envelope = mode === 'inside'
+      ? this.envelope(handles, 'folder.create', { workspace_id }, { name: 'New folder', parent_id: folder.id })
+      : this.envelope(handles, 'folder.delete', { workspace_id, folder_id: folder.id }, {}, { folder_revision: folder.revision });
+    void this.submit({ outcome, envelope, mode, name: folder.name });
   }
 
   admits(handles) {
@@ -286,14 +312,30 @@ export class FolderSelection {
       return;
     }
     const result = answer.result;
+    if (mode === 'inside' || mode === 'delete') {
+      this.outline.tree.say(mode === 'inside' ? `Made a folder inside “${name}”.` : `Deleted folder “${name}”.`);
+      await this.refresh(outcome);
+      if (!sameRun || handles !== this.outline.handles) return;
+      if (mode === 'inside') {
+        outcome.folders.setOpen(outcome.folders.rows.get(result.folder.parent_id), true);
+        this.startRename({ handles, outcome, folder: result.folder });
+      } else if (this.doc.activeElement === this.doc.body) {
+        (outcome.folders.rows.get(result.parent_id)?.button ?? outcome.name).focus({ preventScroll: true });
+      }
+      return;
+    }
     const focused = this.doc.activeElement;
+    const movingFocus = (mode === 'move' || mode === 'create') && this.marked.has(focused);
     this.clear();
-    if (sameRun && (focused === this.doc.body || this.bar.contains(focused))) outcome.name.focus({ preventScroll: true });
+    if (sameRun && (movingFocus || focused === this.doc.body || this.bar.contains(focused))) {
+      outcome.name.focus({ preventScroll: true });
+    }
     const count = result.changes?.length ?? 0;
     if (!count) { this.outline.tree.say('The topics are already there.'); return; }
     const change = { outcome, operationId: result.undo?.operation_id, folder: result.folder };
     const words = mode === 'create' ? `Made folder “${result.folder.name}” with ${topicWords(count)}`
-      : mode === 'move' ? `Moved ${topicWords(count)} to ${name}` : `Aliased ${topicWords(count)} in ${name}`;
+      : mode === 'move' ? `Moved ${topicWords(count)} to ${name}`
+      : mode === 'unalias' ? `Removed alias from ${name}` : `Aliased ${topicWords(count)} in ${name}`;
     this.undoNotice = { words, change, expires: Date.now() + UNDO_MS };
     this.presentUndo();
     await this.refresh(outcome);
@@ -314,7 +356,7 @@ export class FolderSelection {
 
   async refresh(outcome) {
     await outcome.rail?.load(false, true);
-    this.outline.refreshFolders(outcome);
+    this.outline.refreshFolders(outcome, true);
   }
 
   undo(change) {

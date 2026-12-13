@@ -183,7 +183,7 @@ function pencil(doc, { id, className, label, tip }) {
 // A topic row's title, without its count and the words read out for it.
 function rowTitle(link) {
   const copy = link.cloneNode(true);
-  for (const part of copy.querySelectorAll('.sr-only, .unread-count, .topic-state, .topic-work, .rail-hotkeycap, .ol-alias-arrow')) part.remove();
+  for (const part of copy.querySelectorAll('.sr-only, .unread-count, .topic-state, .topic-work, .rail-hotkeycap, .ol-alias-arrow, .ol-alias-more')) part.remove();
   return copy.textContent.replace(/\s+/g, ' ').trim();
 }
 const plainClick = event => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
@@ -1183,16 +1183,19 @@ export class OutlineRail {
   }
   // Folder reads follow the primary outline paint on the background lane.
   // A route change retires this work along with all other outline reads.
-  refreshFolders(outcome) {
+  refreshFolders(outcome, asked = false) {
     if (!this.handles || !this.isOpen(outcome.id) || !outcome.folders.rows.size) return;
-    if (this.folderRefresh) { this.folderRefresh.add(outcome); return; }
-    const pending = this.folderRefresh = new Set([outcome]);
+    if (this.folderRefresh) {
+      this.folderRefresh.set(outcome, asked || this.folderRefresh.get(outcome) === true);
+      return;
+    }
+    const pending = this.folderRefresh = new Map([[outcome, asked]]);
     const handles = this.handles, run = this.run;
     this.doc.defaultView.requestAnimationFrame(() => setTimeout(async () => {
       if (this.folderRefresh !== pending) return;
       this.folderRefresh = null;
       if (run !== this.run) return;
-      const visible = [...pending].filter(each => this.isOpen(each.id) && !each.li.hidden && each.folders.rows.size);
+      const visible = [...pending.keys()].filter(each => this.isOpen(each.id) && !each.li.hidden && each.folders.rows.size);
       const countable = visible.filter(each => this.pages.loaded.has(each.id));
       const reading = this.folderRefreshReading ??= new Set();
       reading.add(pending);
@@ -1223,7 +1226,7 @@ export class OutlineRail {
         for (const each of visible) {
           if (!current()) return;
           if (!owns(each)) continue;
-          const loaded = await each.folders.load(null, () => owns(each));
+          const loaded = await each.folders.load(null, () => owns(each), pending.get(each));
           if (owns(each)) each.folders.projected = loaded && counted.has(each);
         }
       } finally {
