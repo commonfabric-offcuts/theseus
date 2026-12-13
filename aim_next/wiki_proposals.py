@@ -11,7 +11,7 @@ from .knowledge import RECALL_SECONDS, _knowledge_text
 from .knowledge_pages import _label
 from .research_wikis import QUESTION_SECTION
 from .search_query import match_expression
-from .stacks import StackRoots
+from .stacks import MEMBERS, StackRoots
 
 
 RECORD_LIMIT = 25
@@ -25,6 +25,8 @@ MATCHING_PAGE = """(SELECT p.id FROM knowledge_pages p INDEXED BY knowledge_page
     WHERE p.workspace_id=f.workspace_id AND p.name_key=json_extract(spec.target_id,'$.name_key')
     AND p.kind=json_extract(spec.target_id,'$.kind') AND p.state='current'
     ORDER BY p.id LIMIT 1)"""
+PROPOSAL_PAGE_ID = "coalesce(f.about,CASE WHEN spec.target_id IS NOT NULL THEN " + MATCHING_PAGE + " END)"
+NO_NAMED_PAGES = " AND spec.target_id IS NULL"
 PROPOSAL_COUNTS = ("SELECT count(*),count(DISTINCT CASE WHEN spec.target_id IS NOT NULL AND "
                    + MATCHING_PAGE + " IS NULL THEN json_array(json_extract(spec.target_id,'$.name_key'),"
                    "json_extract(spec.target_id,'$.kind')) END)")
@@ -41,6 +43,7 @@ PROPOSAL_FROM = (" FROM knowledge_facts f INDEXED BY knowledge_workspace_recent"
                  " WHERE f.workspace_id=:workspace AND f.state=:state AND " + PROPOSAL_LINK + PROPOSAL_PAGE_ACCESS)
 PROPOSAL_ORDER = " ORDER BY f.created_ms DESC,f.id LIMIT :limit"
 PROPOSAL_AFTER = " AND f.created_ms<=:created_ms AND (f.created_ms<:created_ms OR f.id>:fact_id)"
+DOSSIER_PROPOSALS = " AND f.dossier_id IN (SELECT id FROM members)"
 SET_ASIDE_FROM = """
     FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
     CROSS JOIN knowledge_facts f ON f.id=d.source_id AND f.topic_id=d.scope_id
@@ -404,34 +407,56 @@ class WikiProposals:
         if tonight and wiki["last_run_ms"] is not None:
             params["since"] = wiki["last_run_ms"]
             source += " AND f.created_ms>=:since"
-        page_filter = ""
+        dossier_scope = "dossier_id" in args
+        include_named = args.get("include_named_pages", True)
+        if type(include_named) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Choose whether to include named page proposals")
+        page_id = PROPOSAL_PAGE_ID if include_named else "f.about"
+        cte, fields = "", ""
+        answer = {"instance_id": self.instance_id, "wiki_id": wiki["id"], "partial": False}
+        if dossier_scope:
+            dossier, _ = self._public_wiki_dossier(db, actor, wiki, args["dossier_id"])
+            answer["dossier_id"] = params["root"] = dossier["id"]
+            cte = MEMBERS
+            source += DOSSIER_PROPOSALS
+            fields = f",(SELECT name FROM knowledge_pages WHERE id={page_id}) AS page_title"
+        page_filter = "" if include_named else NO_NAMED_PAGES
         if "cursor" in args:
             params["created_ms"], params["fact_id"] = args["cursor"]
-            page_filter = PROPOSAL_AFTER
-        deadline = time.monotonic() + RECALL_SECONDS
-        if "query" in args:
+            page_filter += PROPOSAL_AFTER
+        timed = dossier_scope or "query" in args
+        if timed:
+            deadline = time.monotonic() + RECALL_SECONDS
             db.set_progress_handler(lambda: time.monotonic() >= deadline, 250)
         try:
-            count, new_page_count = db.execute(PROPOSAL_COUNTS + source, params).fetchone()
-            rows = db.execute("SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.dossier_id,f.subject,"
-                              "f.words,coalesce(f.about,CASE WHEN spec.target_id IS NOT NULL THEN " + MATCHING_PAGE +
-                              " END) AS page_id,f.section,f.field,f.value,f.why,f.aside_reason,f.created_ms,"
-                              "f.kind,f.date_ms,spec.target_id AS page_spec" +
+            counts = PROPOSAL_COUNTS if include_named else "SELECT count(*)-count(spec.target_id),0"
+            if dossier_scope:
+                counts += f",count(DISTINCT {page_id}),count(CASE WHEN f.about IS NULL AND spec.target_id IS NULL THEN 1 END)"
+            if not include_named:
+                counts += ",count(spec.target_id)>0"
+            totals = db.execute(cte + " " + counts + source, params).fetchone()
+            answer["count"], answer["new_page_count"] = totals[:2]
+            if dossier_scope:
+                answer["page_count"], answer["unplaced_count"] = totals[2:4]
+            if not include_named:
+                answer["has_named_pages"] = bool(totals[-1])
+            rows = db.execute(cte +
+                              " SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.dossier_id,f.subject,"
+                              f"f.words,{page_id} AS page_id,f.section,f.field,f.value,f.why,f.aside_reason,f.created_ms,"
+                              "f.kind,f.date_ms,spec.target_id AS page_spec" + fields +
                               source + page_filter + PROPOSAL_ORDER, params).fetchall()
         except sqlite3.OperationalError as error:
-            if "query" not in args or str(error) != "interrupted":
+            if not timed or str(error) != "interrupted":
                 raise
-            return {"instance_id": self.instance_id, "wiki_id": wiki["id"], "count": None, "new_page_count": None,
-                    "groups": [], "next_cursor": None, "partial": True}
+            return dict(answer, count=None, new_page_count=None, groups=[], next_cursor=None, partial=True)
         finally:
-            if "query" in args:
+            if timed:
                 db.set_progress_handler(None, 0)
         actor_kind = self._actor(db, actor)["kind"]
         task_owners = self._visible_task_owners(db, wiki["workspace_id"],
                                                [row["fact_id"] for row in rows[:limit] if row["kind"] == "task"])
         return _bounded_page(
-            {"instance_id": self.instance_id, "wiki_id": wiki["id"], "count": count,
-             "new_page_count": new_page_count, "partial": False},
+            answer,
             rows, limit, lambda row: self._proposal_item(db, actor, actor_kind, row, task_owners),
             lambda fact: [fact["created_ms"], fact["fact_id"]],
             pack=self._group_proposals,

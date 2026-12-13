@@ -331,8 +331,9 @@ VIEWS = {
     "knowledge_page_dossiers": {"page_id", "cursor", "limit"},
     "knowledge_page_duplicates": {"workspace_id", "name", "limit"},
     "knowledge_page_kinds": {"workspace_id", "cursor", "limit"},
-    "knowledge_proposed": {"wiki_id", "tonight", "set_aside", "query", "cursor", "limit"},
+    "knowledge_proposed": {"wiki_id", "tonight", "set_aside", "query", "dossier_id", "include_named_pages", "cursor", "limit"},
     "wiki_dossier_offer": {"wiki_id", "message_id"},
+    "wiki_dossier_wikis": {"message_id", "done_only", "include_named_pages", "cursor", "limit"},
     "knowledge_citation": {"fact_id", "dossier_id"},
     "knowledge_recall": {"operation_id"},
     "knowledge_wiki": {"wiki_id"},
@@ -663,6 +664,11 @@ def _view_arguments(name, args):
                     or type(cursor[0]) is not int or not 0 <= cursor[0] < 2**63):
                 raise Refusal("INVALID_ARGUMENT", "Invalid Wiki proposal cursor")
             _identifier(cursor[1], "cursor fact ID")
+        elif name == "wiki_dossier_wikis":
+            if not isinstance(cursor, list) or len(cursor) != 2:
+                raise Refusal("INVALID_ARGUMENT", "Invalid Wiki list cursor")
+            _identifier(cursor[0], "cursor topic ID")
+            _identifier(cursor[1], "cursor Wiki ID")
         elif name == "knowledge":
             if not isinstance(cursor, str) or len(cursor) > 230:
                 raise Refusal("INVALID_ARGUMENT", "Invalid Knowledge cursor")

@@ -31,8 +31,8 @@ const choiceSurface = group => group.closest(choiceSurfaces.join(', '));
 // whether they press in a cover or in the Reader.
 export class AskChoices {
   constructor({ api, instanceId, authority, current = () => true, removed = () => false, refresh = () => {},
-    other = () => {}, prepareArchive = () => null }) {
-    Object.assign(this, { api, instanceId, authority, current, removed, refresh, other, prepareArchive });
+    other = () => {}, prepareArchive = () => null, doneFiling }) {
+    Object.assign(this, { api, instanceId, authority, current, removed, refresh, other, prepareArchive, doneFiling });
     this.states = new Map();
     this.staleStates = new Map();
   }
@@ -130,7 +130,7 @@ export class AskChoices {
     let receipt, failure;
     if (closing && !archive && !uncertain) {
       pending.archive = await prepareDetachedDone({ api: this.api, instanceId: this.instanceId, authority: this.authority,
-        current, refresh: this.refresh, row, group });
+        current, refresh: this.refresh, row, group, doneFiling: this.doneFiling });
     }
     if (pending.feedback && pending.archive) pending.feedback.archive = pending.archive;
     if (current()) {
