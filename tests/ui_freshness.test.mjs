@@ -40,6 +40,42 @@ const actorPage = (seq, items = [], baseline = false) => ({ instance_id: 'i1', s
   baseline, items, has_more: false, continuation: null, checkpoint: actorCursor(seq), covered_versions: {},
 });
 
+test('topic change pages accept Knowledge signals for this topic only', () => {
+  const key = { seq: 1, resource_kind: 'topic_knowledge', resource_id: 't1', version: 1 };
+  assert.deepEqual(fresh.changesPage(page(1, [key]), bootstrap, 't1', cursor(0)).items, [key]);
+  assert.throws(() => fresh.changesPage(page(1, [{ ...key, resource_id: 't2' }]), bootstrap, 't1', cursor(0)),
+    /outside this topic/);
+});
+
+test('actor catch-up advances over a partial page of hidden keys', async () => {
+  const partial = actorPage(6);
+  partial.has_more = true;
+  partial.continuation = { ...actorCursor(4), kind: 'continuation', through_seq: 6, covered_versions: {} };
+  partial.checkpoint = null;
+  partial.covered_versions = null;
+  const received = [], inputs = [];
+  const { f } = fixture({ actorCheckpoint: actorCursor(2), actorTarget: 6,
+    actorChanges: items => received.push(...items),
+    api: { view: async (_name, args) => {
+      inputs.push(args.cursor.after_seq);
+      return args.cursor.after_seq === 2 ? partial : actorPage(6, [
+        { seq: 6, resource_kind: 'knowledge_dispute', resource_id: 'visible-dossier', version: 1 },
+      ]);
+    } },
+  });
+  try {
+    await f.readWhispers((name, args) => f.api.view(name, args), () => true);
+    assert.deepEqual(inputs, [2, 4]);
+    assert.deepEqual(received.map(item => item.resource_id), ['visible-dossier']);
+    assert.equal(f.actorCheckpoint.after_seq, 6);
+    assert.throws(() => fresh.scopedChangesPage({ ...partial,
+      continuation: { ...partial.continuation, after_seq: 2 } }, bootstrap, actorScope, actorCursor(2)),
+      /continuation|progress/i);
+  } finally {
+    f.dispose();
+  }
+});
+
 test('411 actor catch-up applies off-topic file and workspace changes before advancing', async () => {
   const events = [], { f } = fixture({
     actorCheckpoint: actorCursor(2), actorTarget: 7,

@@ -25,6 +25,7 @@ from .contract import READABLE, Refusal, _bounded_page, _page_size
 from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, item_shipment_payload, owners_word, payload_images, payload_wait, pending_preview, section_written_times, stored_value, written
 from .delivery import _now_ms
 from .dossier_feed import VisibleWaitDossiers
+from .for_you_checks import pending_checks
 from .message_edit import revision, withheld
 from .prediction_miss import remember_cover
 from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_namer, dossier_unread_by_author, first_public_agent_reply
@@ -395,7 +396,7 @@ class Covers:
                 after = (topic["oldest_seq"] or 1) - 1 if is_conversation(topic) else 0
                 asks = self._iter_waiting_asks(db, topic, actor, after=after, skip_settled=True)
             else:
-                asks = self._iter_waiting_asks(db, topic, actor)
+                asks = self._iter_waiting_asks(db, topic, actor, with_revision=topic_id is not None)
             for ask in asks:
                 source_id = ask["id"]
                 if withheld(source_id) or (public_only and ask["private_to"] is not None):
@@ -454,11 +455,37 @@ class Covers:
 
     def _dossier_wait_kinds(self, db, actor, topic_id):
         return {row["message_id"]: kind
-                for row, _, kind in self._waiting_dossiers(db, actor, topic_id=topic_id)}
+                for row, _, kind in self._dossiers_with_checking(db, actor, topic_id=topic_id)}
+
+    def _counted_waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False):
+        """Project the reader's actionable waits, retaining other sources in a Checking dossier."""
+        for row, authors, kind in self._dossiers_with_checking(
+                db, actor, topic_id=topic_id, workspace_id=workspace_id, topics=topics, public_only=public_only):
+            if authors:
+                yield row, authors, kind
+
+    def _dossiers_with_checking(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False):
+        dossiers = list(self._waiting_dossiers(db, actor, topic_id=topic_id, workspace_id=workspace_id,
+                                              topics=topics, public_only=public_only))
+        asks = {wait["ask_id"] for _, authors, _ in dossiers for sources in authors.values()
+                for _, wait, _ in sources.values() if wait.get("ask_id")}
+        pending = pending_checks(db, actor, asks)
+        if not pending:
+            yield from dossiers
+            return
+        for row, authors, _ in dossiers:
+            remaining = {}
+            for author, sources in authors.items():
+                active = {source_id: entry for source_id, entry in sources.items()
+                          if entry[1].get("ask_id") not in pending}
+                if active:
+                    remaining[author] = active
+            yield row, remaining, dossier_wait_kind(remaining) if remaining else "checking"
 
     def _reader_wait_counts(self, db, actor, *, topic_id=None, workspace_id=None, topics=None):
         counts = {}
-        for row, _, kind in self._waiting_dossiers(db, actor, topic_id=topic_id, workspace_id=workspace_id, topics=topics):
+        for row, _, kind in self._counted_waiting_dossiers(db, actor, topic_id=topic_id,
+                                                          workspace_id=workspace_id, topics=topics):
             total = counts.setdefault(row["topic_id"], {"questions": 0, "to_accept": 0})
             total[kind] += 1
         return counts
@@ -518,9 +545,17 @@ class Covers:
     def _topic_agent_attention(self, db, actor, topic_id):
         by_author, first_seqs = {}, {}
         counts = {"questions": 0, "to_accept": 0}
+        roots = {}
         first_ask = None
-        for row, authors, kind in self._waiting_dossiers(db, actor, topic_id=topic_id):
+        for row, authors, kind in self._counted_waiting_dossiers(db, actor, topic_id=topic_id):
             counts[kind] += 1
+            entries = [entry for sources in authors.values() for entry in sources.values()]
+            answers = None
+            if kind == "questions" and all(wait.get("ask_id") or payload is not None for _, wait, payload in entries):
+                answers = {"asks": [[source["id"], source["revision"]]
+                                    for source, wait, _ in entries if wait.get("ask_id")],
+                           "acceptance": any(payload is not None for _, _, payload in entries)}
+            roots[row["message_id"]] = answers
             for author, sources in authors.items():
                 summary = by_author.setdefault(author, {"count": 0, "first": row["message_id"],
                                                          "wait_counts": {"questions": 0, "to_accept": 0}})
@@ -536,8 +571,16 @@ class Covers:
                         summary.setdefault("first_dossier_source_id", summary["first_message_id"])
                     first_seqs[author] = first["seq"]
                     summary.update(first_message_id=first["id"], first_is_question=bool(wait.get("ask_id")))
+        waiting_roots = []
+        if roots:
+            # A single statement seeks the newest shared cover revision for each counted root.
+            waiting_roots = [dict(row, answers=roots[row["root_id"]]) for row in db.execute(
+                "SELECT r.value AS root_id, coalesce((SELECT max(revision) FROM message_acts "
+                "WHERE message_id=r.value AND kind='cover' AND owner=''), 0) AS cover_revision "
+                "FROM json_each(?) r ORDER BY r.key", (json.dumps(list(roots)),))]
         return {"unread_by_author": dossier_unread_by_author(db, actor, topic_id),
                 "waiting_by_author": by_author, "wait_counts": counts,
+                "waiting_roots": waiting_roots,
                 "first_ask_id": first_ask["id"] if first_ask is not None else None}
 
     def _cover_owner(self, db, topic_id):

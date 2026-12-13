@@ -49,6 +49,19 @@ def check_confirmations(db, checked):
     return confirmed
 
 
+def pending_checks(db, reader, asks):
+    if not asks:
+        return set()
+    prefix = _reader_prefix(reader)
+    # Skip per-Ask probes when this reader has no markers. Semicolon follows
+    # the prefix's final colon in SQLite's binary key order.
+    if db.execute("SELECT 1 FROM metadata WHERE key>=? AND key<? LIMIT 1",
+                  (prefix, prefix[:-1] + ";")).fetchone() is None:
+        return set()
+    checked = checking_records(db, reader, asks)
+    return checked.keys() - check_confirmations(db, checked).keys()
+
+
 def wait_order(entry, confirmed):
     source, wait, preview = entry
     answer = confirmed.get(wait.get("ask_id"))

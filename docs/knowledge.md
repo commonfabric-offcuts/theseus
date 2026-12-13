@@ -1,0 +1,226 @@
+# Knowledge storage
+
+A fact belongs to one outcome and topic. Its optional dossier identifies the
+root where it was produced. The schema stores the author's words, their
+unchecked note, confirmation and incorrect-mark provenance, whether it is
+pinned, and its revision. A superseded fact can point to its replacement.
+Outcome membership and the relationship between a fact and its topic or
+dossier are checked by the commands and views that expose Knowledge.
+
+Sources retain references and labels. A path reference includes the line as
+`path:line`. Related and linked-into relationships keep the original fact in
+place. A use can name its message and dossier, or record a recall before a
+message exists. The index on fact and dossier supports finding the dossiers
+that cited a fact when someone later marks it wrong.
+
+Only current facts have a search document. Its source, kind and field are
+`knowledge`, its scope is the source topic, and its words are the subject
+and fact text. SQLite triggers insert, replace or delete that document in the
+same transaction as the fact. The existing full-text index reads that
+projection. Choosing Knowledge in Search and admitting viewers to its
+results belong to the search slice.
+
+Knowledge statements name their columns, including those in triggers and
+tests. Adding nullable fact columns leaves existing writes and search
+maintenance valid. Core writers validate vocabularies such as kind, state
+and link relationship. Schema checks cover fixed flags such as pinned.
+Fact identity is its ID.
+
+The explicit migration adds the four tables and their indexes and triggers.
+An empty Knowledge store can step back. The downgrade refuses while any
+Knowledge table contains records, including retired or incorrect facts.
+Opening a topic does not read Knowledge as part of this schema change.
+
+## Fact history
+
+Schema 102 adds the append-only `knowledge_history` table. A row names the
+outcome, target kind and ID, actor, operation, act, resulting target revision,
+and time. Its JSON detail can hold changed fields' before and after values,
+source references, a replacement fact ID, or the link involved. The actor's
+person or agent kind comes from `actors.kind` when read.
+
+Core commands call `record_knowledge_change` inside the same transaction as
+the fact change and pass the actor and operation from that command. One
+operation records one row per target. Superseding can record the old and new
+fact under the same operation. Command replay belongs to the existing
+operation layer. The helper currently accepts `fact` and the acts
+`added`, `superseded`, `retired`, `pinned`, `unpinned`, `linked`,
+`unlinked`, `confirmed`, and `marked_wrong`. Core owns this vocabulary.
+
+The indexes support a target's history, one actor's changes in an outcome,
+and an outcome's latest changes across all actors. Views can derive
+validation and dispute status from these rows. The fact's existing
+confirmation fields still hold the latest confirmation.
+
+The migration leaves existing Knowledge tables and search rows in place.
+An empty history can step back to schema 101. A single history row prevents
+that downgrade.
+
+## Writing facts
+
+Knowledge writes use the normal Core command envelope. The outcome owner
+and its members, including agents, may write. Being a topic participant
+alone does not grant access to the outcome's Knowledge.
+
+| Command | Target | Arguments |
+| --- | --- | --- |
+| `knowledge.add` | `{topic_id}` | `subject`, `words`, `sources`, optional `dossier_id`, `kind`, `unchecked` |
+| `knowledge.supersede` | `{fact_id}` | The same fact fields as add, in the original topic |
+| `knowledge.retire` | `{fact_id}` | None |
+| `knowledge.pin` | `{fact_id}` | `pinned` (boolean) |
+| `knowledge.link` | `{fact_id}` | `rel`, `target_kind`, `target_id`, optional `linked` (boolean, defaults to true) |
+
+Writes to an existing fact require `expected.fact_revision`. Receipts
+return `fact_id`, `fact_revision`, and `changed`. Supersede returns the
+new fact there and also returns `superseded_fact_id` and
+`superseded_fact_revision`. Replaying the exact operation returns its
+original receipt. Setting an existing pin or link to its current value
+has no history entry and keeps its revision.
+
+A subject and fact text are nonblank and at most 500 characters each.
+The optional unchecked note and source labels use the same length limit.
+`kind` is `fact` (the default), `decision`, `unknown`, or `artifact`.
+`sources` is a list of up to 32 distinct pointers, each with a `kind`,
+`ref`, and optional `label`. Use `message`, `page`, or `file` with an
+identifier, `path` with a path and positive line number, or `url` with
+an HTTP(S) address. Core stores these pointers without fetching or
+summarizing their contents. A dossier ID names a current public dossier
+root in the fact's topic.
+
+Correcting a current or incorrect fact creates a new revision-1 fact and
+sets the original to `superseded`, pointing to the replacement. The
+replacement uses its supplied sources and dossier, defaults to the
+original kind, and carries forward the original's pin. The old fact keeps
+its record, sources, and links. Retiring a current or incorrect fact sets
+it to `retired`. Both actions remove the original from the search
+projection in the same transaction.
+
+A current fact can be pinned, unpinned, related to a different current
+fact (`related` with `target_kind: fact`), or linked into another
+outcome (`linked_into` with `target_kind: workspace`). Linking requires
+access to both ends. The destination gains a pointer to the original
+without gaining access to the source outcome. Future views must recheck
+source access before exposing or counting linked facts.
+
+The writer records its operation, each resulting fact revision and its
+history in one commit. Supersede writes a `superseded` row holding the
+replacement ID, plus an `added` row for the replacement. Change keys go
+to the fact's outcome. The commands do not read or refresh topic
+openings. Search and the CLI use separate entry points.
+
+## Agent search and work context
+
+`know search QUERY` recalls current facts in the agent's working outcome.
+Use `--outcome OUTCOME` to choose a different outcome you belong to, or
+`--all` to search all of your outcomes. Recall uses the ordinary word and
+phrase search grammar. The default is 10 results and `--limit` accepts 1
+through 30.
+
+The CLI sends `knowledge.recall` with an empty target, `query`, and optional
+`workspace_id`, `everywhere` or `limit` arguments. Outcome selection accepts
+at most one of `workspace_id` and `everywhere`. Core records one
+`knowledge_uses` row per recalled fact for the reader and returns the
+matching fact IDs and revisions. Replaying the operation reuses its
+original receipt. The `knowledge_recall` view takes `operation_id` and
+returns the recorded matches that are still current at the captured
+revision and readable by that same actor. This keeps fact words out of
+replayed command receipts. A recall use has no message or dossier ID.
+
+Work context includes a `knowledge` list of `topic_id` and `facts` records
+for the topics explicitly requested or for the topic of a requested piece.
+Each topic uses the same pinned-first, newest-current selector as the fact
+card and its count, bounded to 3 KiB of facts. The outcome-only scope has no
+implicit topic. Work context reads do not record a recall use or add work to
+opening a topic.
+
+## Validation and disputes
+
+`knowledge.confirm` and `knowledge.mark_wrong` take `target.fact_id` and
+`expected.fact_revision`. They take no arguments and use the same outcome
+membership and operation-replay rules as other fact writes. Their receipts
+include `validation_status` and confirmation and dispute provenance.
+
+Any member can confirm a current fact. The first confirmation from each
+actor records one `confirmed` history row and sets the latest confirmer and
+time. A repeat by that actor keeps the revision and latest confirmation, even
+after someone else confirms.
+
+Marking a current fact wrong sets its state to `wrong`, records the actor and
+time in one `marked_wrong` history entry, and removes the fact from the search
+projection in the same commit. It preserves earlier confirmations. Repeating
+the dispute at the current revision changes nothing.
+
+Core derives `unchecked`, `validated`, or `disputed` from that record. A
+dispute takes precedence over an earlier confirmation. The Core
+`knowledge_citation` view accepts an exact `fact_id` and `dossier_id`. It checks
+current access to both and that the dossier actually cited the fact. It
+returns the state, revision and validation provenance.
+
+A dispute publishes one private `knowledge_dispute` change key for each
+distinct citing dossier to each reader authorized to see both the fact and
+the dossier. Core rechecks access on the change page and includes only the
+authorized dossier ID in the returned key, so the reader can refresh its
+citation view. A dispute does not write a message or change the dossier's
+unread state. Topic opening calls no Knowledge views.
+
+
+## Reading topic facts and cards
+
+`knowledge` takes `topic_id` and optional `limit` and `cursor`. Its result
+has the topic ID, outcome, `current_count`, `in_context_count`, `groups`,
+and `next_cursor`. The default page has up to 20 facts. A group has a
+`subject`, the topic's current count for that subject, and its page of
+`facts`. Page roots are ordered with current facts first, then disputed
+facts, newest first in each state. Follow `next_cursor` and merge groups
+by subject. Retired facts are available by ID. Each root can include the
+fact it immediately supersedes, under `supersedes`. Open that earlier
+fact's card to continue through an older correction.
+
+`knowledge_fact` takes `fact_id` and optional `source_offset` and returns a `fact` card, including
+`outcome`, `sources`, `added_by`, `unchecked`, validation status and
+provenance, `used_by`, `replaced_by`, `related`, and `who_reads`.
+The outcome carries its name and the same color and revision as
+`workspace_counts`. Topic rows and cards carry the same fact ID,
+revision, words, subject, kind, state, pin and context flags. Topic rows
+include up to two readable source pointers. Cards include readable
+sources, a preview of recent readers who used the fact, and a preview of
+related facts. If the response byte budget splits the sources, pass the
+card's `next_source_offset` to the same view to continue with complete
+references. The offset applies to the reader's currently visible sources.
+A file shared in a message includes the readable carrier's `source_ref`
+for opening that file. Core rechecks linked outcomes and any cited
+messages or dossiers before exposing them.
+
+Both views require membership in the fact's outcome, including ownership.
+Topic participation alone does not grant access. The context flag and count
+use a shared selector over the first 100 current candidates, pinned first
+and then newest. It skips entries that cannot fit within 3 KiB of JSON.
+The explicit Knowledge reads compute counts
+from the topic's facts. Opening a topic makes no Knowledge reads.
+
+## All facts in the topic
+
+The Knowledge tab reads the first `knowledge` page when selected. Until that
+read succeeds the tab has no count. **More facts** advances the existing cursor
+and merges groups by subject. The rows show the immediate predecessor. Opening
+a fact card or asking for an earlier version uses `knowledge_fact` by ID.
+No fact list or card is requested by opening or switching topics in Feed.
+
+**Add a fact** supplies a subject, one sentence and a source. The picker uses
+outcome-scoped Search for messages and files and accepts an HTTP(S) URL.
+The page uses the existing `knowledge.add` command and refreshes the explicit
+Knowledge view after a confirmed write. Correction, pinning and retirement use
+the revision from the fact card. The list and card apply Core's source access
+checks through their normal views.
+
+Fact writes and recall publish an opaque Knowledge key for the affected topic
+inside the write transaction. Incremental topic change pages with
+`topic_knowledge: true` merge that indexed range for outcome members and owners.
+Keep the option consistent across continuations. The default changes stream
+retains its existing shape.
+
+An open All facts view rereads its first page and selected fact after a fact
+change. A recall only rereads an open card because it changes the Used by
+information. Related cards from another topic reread their authorized fact on
+Live content events. Feed can discard a previously displayed count without
+reading the fact list or card.

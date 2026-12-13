@@ -2,6 +2,9 @@ import { closeOnOutsidePress } from './dismiss.mjs';
 import { waitTotal, waitWords } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
 import { arrange } from './topic-navigation.mjs';
+import { activeAskFor } from './topic-state.mjs';
+import { menuDoor } from './menu-door.mjs';
+import { dismissMenuIn, messageMenuContains } from './message-menu.mjs';
 
 const GAP = 6;
 const count = (waiting, id) => waiting[id]?.count ?? 0;
@@ -57,20 +60,21 @@ export function oldestCoverWait(destinations, sourceTime) {
 }
 
 export class TopicHeaderBar {
-  constructor({ header, title, people, team, reader, feed, agents, refresh, forYou, jump, done, sourceTime, closePicker = () => {} }) {
-    Object.assign(this, { header, title, people, team, reader, feed, agents, refresh, forYou, jump, done, sourceTime, closePicker });
+  constructor({ header, title, people, team, reader, feed, agents, knowledge, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker = () => {} }) {
+    Object.assign(this, { header, title, people, team, reader, feed, agents, knowledge, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker });
     this.doc = title.ownerDocument;
     this.win = this.doc.defaultView;
     this.phoneQuery = this.win.matchMedia('(max-width: 760px), (pointer: coarse)');
     this.desktopQuery = this.win.matchMedia('(min-width: 761px) and (pointer: fine)');
     this.active = false;
     this.available = true;
-    this.selected = false;
+    this.selected = 'feed';
     this.order = [];
     this.pending = new Set();
     this.attention = null;
     this.coverWaits = [];
     this.pills = new Map();
+    this.rosterMotion = new Set();
     this.moreWidths = new Map();
     this.observedWidth = null;
     this.hasLaidOut = false;
@@ -125,8 +129,16 @@ export class TopicHeaderBar {
     this.feedTab.prepend(glyph('feed', this.doc, 16));
     this.feedTab.setAttribute('role', 'tab');
     this.feedTab.setAttribute('aria-controls', 'messages');
-    this.agentCount = this.make('span', 'topic-header-agent-count');
     this.tabs.append(this.feedTab);
+    if (this.knowledge) {
+      this.knowledgeTab = this.button('Knowledge', () => this.knowledge(this.knowledgeTab), 'topic-header-tab');
+      this.knowledgeBadge = this.make('span', 'topic-knowledge-count');
+      this.knowledgeBadge.hidden = true;
+      this.knowledgeTab.prepend(glyph('knowledge', this.doc, 16));
+      this.knowledgeTab.append(this.knowledgeBadge);
+      this.knowledgeTab.setAttribute('role', 'tab');
+      this.knowledgeTab.setAttribute('aria-controls', 'topic-knowledge');
+    }
 
     this.actions = this.make('div', 'topic-header-actions');
     this.actions.hidden = true;
@@ -153,6 +165,13 @@ export class TopicHeaderBar {
     people.before(this.peopleHome);
     this.tray = this.make('div', 'topic-header-roster');
     this.tray.hidden = true;
+    if (this.pillMenu) {
+      const menuName = pill => pill?.querySelector('[data-topic-pill-menu]');
+      this.cancelPillHold = menuDoor(this.tray, target => {
+        const pill = target.closest?.('.person-pill');
+        return menuName(pill) && !pill.closest('.topic-header-measure') ? pill : null;
+      }, pill => this.pillMenu(menuName(pill)), { clearSecondarySelection: true });
+    }
     this.more = this.button('', () => (!this.popup || this.popup.hidden) ? this.openMore() : this.closeMore(false), 'topic-header-more');
     this.more.setAttribute('aria-expanded', 'false');
     this.more.setAttribute('aria-haspopup', 'dialog');
@@ -180,8 +199,11 @@ export class TopicHeaderBar {
     this.tabs.addEventListener('keydown', event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
-      const next = event.key === 'Home' ? this.feedTab : event.key === 'End' ? this.team :
-        event.target === this.team ? this.feedTab : this.team;
+      const tabs = [...this.tabs.children];
+      const index = tabs.indexOf(event.target);
+      const offset = event.key === 'ArrowLeft' ? -1 : 1;
+      const next = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1) :
+        tabs[(index + tabs.length + offset) % tabs.length];
       next.focus(); next.click();
     });
     this.resize = new this.win.ResizeObserver(() => {
@@ -199,6 +221,17 @@ export class TopicHeaderBar {
       this.layout(width);
     });
     this.resize.observe(this.tray);
+    this.invalidateTypeFit = () => {
+      if (this.phone) return;
+      this.moreWidths.clear();
+      this.heldWidths = null;
+      this.needsLayout = true;
+      this.laidOutSignature = null;
+      this.layoutSoon();
+    };
+    this.typeObserver = new this.win.MutationObserver(this.invalidateTypeFit);
+    this.typeObserver.observe(this.doc.documentElement, { attributes: true, attributeFilter: ['data-type'] });
+    this.doc.fonts?.addEventListener('loadingdone', this.invalidateTypeFit);
   }
 
   ensurePopup() {
@@ -216,7 +249,8 @@ export class TopicHeaderBar {
     footer.append(this.make('span', '', 'In the order they had when you opened the topic.'), all);
     this.popup.append(this.popupHeading, this.popupPeople, footer);
     this.tray.append(this.popup);
-    this.stopOutside = closeOnOutsidePress({ doc: this.doc, inside: target => this.tray.contains(target),
+    this.stopOutside = closeOnOutsidePress({ doc: this.doc,
+      inside: target => this.tray.contains(target) || messageMenuContains(this.tray, target),
       isOpen: () => this.active && Boolean(this.popup) && !this.popup.hidden, close: () => this.closeMore(false) });
     return this.popup;
   }
@@ -259,6 +293,7 @@ export class TopicHeaderBar {
   }
 
   mount(active) {
+    this.cancelRosterMotion();
     const focused = this.doc.activeElement;
     const rosterFocus = this.tray.contains(focused);
     const movingFocus = rosterFocus || this.people.contains(focused) || this.tabs.contains(focused);
@@ -288,11 +323,11 @@ export class TopicHeaderBar {
         this.tray.prepend(this.people);
         this.people.append(this.probe);
         this.tabs.append(this.team);
+        if (this.knowledgeTab) this.tabs.append(this.knowledgeTab);
         this.team.classList.add('topic-header-tab');
-        this.team.append(this.agentCount);
       }
       this.team.setAttribute('role', 'tab');
-      this.setAgents(this.selected);
+      this.select(this.selected);
     } else {
       this.closeMore(false);
       this.heldWidths = null;
@@ -304,7 +339,6 @@ export class TopicHeaderBar {
       if (this.tray.parentNode !== this.bar) this.bar.append(this.tray);
       this.team.classList.remove('topic-header-tab');
       this.people.append(this.team);
-      this.agentCount.remove();
       this.team.removeAttribute('role');
       this.team.removeAttribute('aria-selected');
       this.team.removeAttribute('tabindex');
@@ -367,17 +401,24 @@ export class TopicHeaderBar {
     }
   }
 
-  setAgents(selected) {
-    this.selected = selected;
+  setAgents(selected) { this.select(selected ? 'agents' : 'feed'); }
+
+  select(view) {
+    this.selected = view;
     if (!this.active) return;
-    const feedSelected = String(!selected);
-    const teamSelected = String(selected);
-    if (this.feedTab.getAttribute('aria-selected') !== feedSelected) this.feedTab.setAttribute('aria-selected', feedSelected);
-    if (this.team.getAttribute('aria-selected') !== teamSelected) this.team.setAttribute('aria-selected', teamSelected);
-    const feedTabIndex = selected ? -1 : 0;
-    const teamTabIndex = selected ? 0 : -1;
-    if (this.feedTab.tabIndex !== feedTabIndex) this.feedTab.tabIndex = feedTabIndex;
-    if (this.team.tabIndex !== teamTabIndex) this.team.tabIndex = teamTabIndex;
+    for (const [tab, name] of [[this.feedTab, 'feed'], [this.team, 'agents'], [this.knowledgeTab, 'knowledge']]) {
+      if (!tab) continue;
+      const selected = view === name;
+      if (tab.getAttribute('aria-selected') !== String(selected)) tab.setAttribute('aria-selected', selected);
+      const index = selected ? 0 : -1;
+      if (tab.tabIndex !== index) tab.tabIndex = index;
+    }
+  }
+
+  setKnowledgeCount(value) {
+    if (!this.knowledgeBadge) return;
+    this.knowledgeBadge.textContent = value?.toLocaleString() ?? '';
+    this.knowledgeBadge.hidden = value == null;
   }
 
   async openWait() {
@@ -392,7 +433,7 @@ export class TopicHeaderBar {
     return this.jump(target);
   }
 
-  paintTopic(topic, canDone, attention) {
+  paintTopic(topic, canDone, attention, waiting = waitTotal(topic.wait_counts)) {
     this.topic = topic;
     if (!this.active) return;
     if (this.title.title !== topic.title) this.title.title = topic.title;
@@ -404,14 +445,13 @@ export class TopicHeaderBar {
     if (attention?.first_ask_id !== undefined) {
       this.askTarget = attention.first_ask_id;
     } else if (topic.asks?.length) {
-      const ownAsks = topic.asks.filter(ask => ask.actor_id === this.reader && ask.message_id && !ask.withheld);
+      const ownAsks = topic.asks.filter(ask => activeAskFor(ask, this.reader));
       this.askTarget = ownAsks.sort((a, b) => a.since_ms - b.since_ms)[0]?.message_id;
     } else {
       this.askTarget = undefined;
     }
     const waitingByAuthor = attention?.waiting_by_author;
     this.coverWaits = waitingByAuthor ? Object.values(waitingByAuthor).map(wait => wait.first_message_id).filter(Boolean) : [];
-    const waiting = waitTotal(topic.wait_counts);
     const waitHidden = !waiting;
     const waitingText = String(waiting);
     const waitWordsText = `${waitingText} for you`;
@@ -424,7 +464,7 @@ export class TopicHeaderBar {
     if (!waitHidden) {
       if (this.waitCount.textContent !== waitingText) this.waitCount.textContent = waitingText;
       if (this.wait.getAttribute('aria-label') !== waitWordsText) this.wait.setAttribute('aria-label', waitWordsText);
-      const waitTitle = waitWords(topic.wait_counts);
+      const waitTitle = waiting === waitTotal(topic.wait_counts) ? waitWords(topic.wait_counts) : waitWordsText;
       if (this.wait.title !== waitTitle) this.wait.title = waitTitle;
     }
     if (this.review.hidden !== reviewHidden) this.review.hidden = reviewHidden;
@@ -501,12 +541,6 @@ export class TopicHeaderBar {
       }
     }
     this.attention = attention;
-    let agents = 0;
-    for (let index = 0; index < people.length; index++) {
-      if (people[index].kind === 'agent') agents++;
-    }
-    const nextCount = String(agents);
-    if (this.agentCount.textContent !== nextCount) this.agentCount.textContent = nextCount;
     const pinned = !this.phone && this.bar.hasAttribute('data-pinned');
     if (!this.hasLaidOut && this.observedWidth === null && !this.bar.hidden && !pinned) {
       this.needsLayout = true;
@@ -592,6 +626,7 @@ export class TopicHeaderBar {
     const arrivals = this.heldWidths ? new Set() : this.pending;
     const previous = new Map(arrivals.size && available > 0 ?
       [...this.chips.children].map(pill => [pill, pill.getBoundingClientRect().left]) : []);
+    if (arrivals.size) this.cancelRosterMotion();
     const order = this.currentOrder(arrivals);
     const pills = order.map(id => this.pills.get(id).chip);
     for (let index = 0; index < pills.length; index++) {
@@ -701,6 +736,7 @@ export class TopicHeaderBar {
     } else if (this.popupPeople?.childElementCount) {
       arrange(this.popupPeople, [], null);
     }
+    this.keepRosterMotionInside();
     this.restoreFocus(focused, folded);
     this.lastFit = fit;
     this.laidOutChips = pills;
@@ -713,20 +749,49 @@ export class TopicHeaderBar {
     }
   }
 
+  cancelRosterMotion() {
+    for (const motion of this.rosterMotion) motion.cancel();
+    this.rosterMotion.clear();
+  }
+
+  keepRosterMotionInside() {
+    if (!this.rosterMotion.size) return;
+    const edge = this.chips.getBoundingClientRect().left;
+    // A running slide stays safe as long as its current box and its settled
+    // layout are inside the row. A refit can move the row or the pill.
+    for (const motion of this.rosterMotion) {
+      const pill = motion.effect.target;
+      if (pill.parentNode === this.chips && pill.getBoundingClientRect().left >= edge) continue;
+      motion.cancel();
+      this.rosterMotion.delete(motion);
+    }
+  }
+
   animate(visible, previous, arrivals) {
     if (!arrivals.size || this.win.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const edge = this.phone ? -Infinity : this.chips.getBoundingClientRect().left;
     for (const pill of visible) {
       const was = previous.get(pill);
       const id = this.order.find(id => this.pills.get(id).chip === pill);
-      if (arrivals.has(id)) {
+      const arriving = arrivals.has(id);
+      if (!arriving && was === undefined) continue;
+      const left = arriving && this.phone ? 0 : pill.getBoundingClientRect().left;
+      const distance = arriving ? -10 : was - left;
+      const dx = Math.max(distance, edge - left);
+      const transform = `translateX(${dx}px)`;
+      let motion;
+      if (arriving) {
         pill.classList.add('pill-arrive');
         pill.addEventListener('animationend', () => pill.classList.remove('pill-arrive'), { once: true });
-        pill.animate([{ transform: 'translateX(-10px)', opacity: 0 }, { transform: 'none', opacity: 1 }],
+        motion = pill.animate([{ transform, opacity: 0 }, { transform: 'none', opacity: 1 }],
           { duration: 220, easing: 'ease-out' });
-      } else if (was !== undefined) {
-        const dx = was - pill.getBoundingClientRect().left;
-        if (Math.abs(dx) > .5) pill.animate([{ transform: `translateX(${dx}px)` }, { transform: 'none' }],
+      } else if (Math.abs(dx) > .5) {
+        motion = pill.animate([{ transform }, { transform: 'none' }],
           { duration: 260, easing: 'cubic-bezier(.2,0,0,1)' });
+      }
+      if (motion && !this.phone) {
+        this.rosterMotion.add(motion);
+        motion.addEventListener('finish', () => this.rosterMotion.delete(motion), { once: true });
       }
     }
   }
@@ -740,6 +805,7 @@ export class TopicHeaderBar {
   }
 
   closeMore(focus) {
+    if (this.popup) dismissMenuIn(this.popup);
     if (this.popup && !this.popup.hidden) this.popup.hidden = true;
     if (this.more && this.more.getAttribute('aria-expanded') !== 'false') {
       this.more.setAttribute('aria-expanded', 'false');
@@ -751,10 +817,15 @@ export class TopicHeaderBar {
     this.phoneQuery.removeEventListener?.('change', this.switchMedia);
     this.desktopQuery.removeEventListener?.('change', this.switchMedia);
     if (!this.bar) return;
+    this.cancelPillHold?.();
+    dismissMenuIn(this.tray);
     this.win.cancelAnimationFrame(this.frame ?? 0);
+    this.cancelRosterMotion();
     this.stopOutside?.();
     this.pinObserver?.disconnect();
     this.resize.disconnect();
+    this.typeObserver.disconnect();
+    this.doc.fonts?.removeEventListener('loadingdone', this.invalidateTypeFit);
     if (this.header.isConnected) {
       this.mount(false);
       this.peopleHome.remove();

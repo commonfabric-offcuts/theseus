@@ -132,7 +132,7 @@ try {
       assert.deepEqual(writes(offset).map(write => write.kind), ["stack.aside"]);
       assert.deepEqual(placementReads(offset).map(read => read.name), []);
       quiet.release.resolve();
-      await toast.getByText('Quieted “Creek crossing”').waitFor();
+      await toast.getByText('Closed “Creek crossing”').waitFor();
       assert.equal(await toast.getByRole('button', { name: 'Undo ⌘Z' }).count(), 1);
       assert.ok((await page.evaluate(() => window.flights)).includes(440));
       await page.waitForFunction(() => document.querySelectorAll('.shelf-ghost').length === 0);

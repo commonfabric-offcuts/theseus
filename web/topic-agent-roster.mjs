@@ -107,7 +107,7 @@ export class TopicAgentRoster {
   }
 
   focus() {
-    (this.other.hidden ? this.page.back : this.other).focus({ preventScroll: true });
+    (this.other.hidden ? this.page.backTarget() : this.other).focus({ preventScroll: true });
   }
 
   focusChoice(member) {
@@ -198,7 +198,7 @@ export class TopicAgentRoster {
       if (await this.change({ ...row, actor_id: id, kind: 'agent' }, true) && focused &&
           this.page.current() && this.doc.activeElement === this.doc.body) {
         const group = outside ? this.others : this.team;
-        (group.firstElementChild ?? (!this.other.hidden ? this.other : this.page.back)).focus();
+        (group.firstElementChild ?? (!this.other.hidden ? this.other : this.page.backTarget())).focus();
       }
     };
     return button;

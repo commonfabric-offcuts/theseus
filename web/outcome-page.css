@@ -132,8 +132,11 @@
   #outcome-page[data-outcome-wide]>.outcome-tabs>button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--accent)}
   :root[data-look=black] #outcome-page[data-outcome-wide]>.outcome-tabs {
     background: var(--look-bench);
-    >button { background: #1b1b1b; color: var(--ink); }
-    >button[aria-selected=true] { background: var(--accent); color: var(--on-accent); }
+    >button { color: var(--ink); }
+    >button[aria-selected=true] {
+      background: var(--black-tab-selected-fill);
+      border: 1px solid var(--black-tab-selected-edge);
+    }
     .outcome-tab-count { background: var(--count-bg); color: var(--count-ink); }
   }
   #outcome-page[data-outcome-wide]>.outcome-tabs>button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}

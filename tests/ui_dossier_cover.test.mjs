@@ -150,7 +150,8 @@ test('the sheet says where it stands, its payload with its label, pill and the m
   const doc = miniDocument(), sheet = coverSheet(doc, COVER, context());
   assert.equal(sheet.className, 'dossier-cover');
   assert.deepEqual(sheet.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-line cover-payload', 'cover-footer']);
-  assert.equal(sheet.children[0].text, 'Answered: the second weekend');
+  assert.equal(of(sheet, 'cover-label')[0].text, 'TL;DR');
+  assert.equal(of(sheet, 'cover-stands')[0].text, 'Answered: the second weekend');
   assert.equal(of(sheet, 'cover-delivery-kind')[0].text, 'ANSWER');
   const cite = of(sheet, 'cover-src')[0];
   assert.match(cite.text, /^Scout · /);
@@ -172,7 +173,8 @@ test('the sheet says where it stands, its payload with its label, pill and the m
 test('a sheet holds only the lines its cover says, and one done with nothing waiting says so', () => {
   const doc = miniDocument();
   const bare = coverSheet(doc, { ...COVER, stands: null, waiting: [], payload: { ...COVER.payload, kind: null, done: DONE_BY_THUMB } }, context());
-  assert.deepEqual(bare.children.map(line => line.className), ['cover-line cover-payload', 'cover-footer']);
+  assert.deepEqual(bare.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-payload', 'cover-footer']);
+  assert.equal(of(bare, 'cover-lead-empty')[0].text, 'not written yet');
   assert.equal(of(bare, 'cover-delivery-kind')[0].text, 'Payload', 'no kind, no kind in the label');
   assert.equal(bare.dataset.done, 'true');
   const waits = coverSheet(doc, { ...COVER, payload: null }, context());

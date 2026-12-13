@@ -274,6 +274,7 @@ class Reactions:
         # A thumb given reads the message; one taken back reads and clears nothing.
         now = max(_now_ms(), message["edited_ms"] or 0) if renew else _now_ms()
         version, settled, cleared = self._react(db, actor, message, "thumb", value, current + 1, now, thumbed)
+        self._sync_blocked_piece_for_message(db, message["id"], now=now)
         if value == 'yes':
             self._record_answer_receipt(db, actor, message, 'thumb', current + 1, value)
         # A thumb reads/answers the message, leaving the person's fold choice
@@ -498,7 +499,8 @@ class Reactions:
             "body": body, "attachments": [], "quotes": [], "addressees": [message["author_id"]],
             "reply_to": message["id"], "intent": "tell"}, decision_reply=True)
         self._record_answer_receipt(db, actor, message, 'answer', current + 1, answer, said['message_id'])
-        return self._read_by(dict(result, answer_revision=current + 1, reaction_version=version, reply_id=said["message_id"], changed=True), affected + [
+        return self._read_by(dict(result, answer_revision=current + 1, reaction_version=version, reply_id=said["message_id"],
+                                  reply_commit_seq=self._commit_seq(db) + 1, changed=True), affected + [
             {"kind": "reaction", "id": message["id"], "version": version}], message, cleared)
 
     def _reactions_of(self, db, actor, ids):

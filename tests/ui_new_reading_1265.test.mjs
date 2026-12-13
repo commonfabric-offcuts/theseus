@@ -48,6 +48,7 @@ function appFixture(t,options={}){
  const main={inert:false},readerDialog={open:false},context={views:{messages:f.messages,topicId:'isolated1265'},topic:{id:'isolated1265'},retired:false,listAccessEpoch:1,topicUnavailable:false,registry:{disposed:false,runtime:{current:pin}},pressHold:{down:false},authorityReviewPending:()=>false,
  newBelow:new Map(),paintNewBelow(){},
  visitNew:f.visit,marks,document:f.doc,bootstrap:{actor:'reader',actor_kind:'human',instance_id:'isolated'},queueMicrotask:fn=>queue.push(fn),keepListAnchor:fn=>fn(),
+ newAbove:new Set(),newBelow:new Map(),paintNewBelow(){},
  $:id=>id==='messages'?f.list:id==='main'?main:id==='reader'?readerDialog:f.doc.byId(id),entries,cardIn,opened,reveal,stackState,stackFeed:f.feed,messageWindows:null,feedOf:()=>f.feed,feedMessages:()=>f.messages,
  paintReading,paintAwaiting,paintFold,paintOwnNoteFold,paintNoteCorner,learnAnswered,readNow,agentTalk,newestNew,readerItem:()=>null,whisperPeople:()=>({kindOf:()=> 'agent'}),goToMessage(){},run:fn=>fn(),openSource(){},
  rememberActorHistory,historicalActors:new Map(),messageEntries:new Map([...f.messages.keys()].map(id=>[id,f.entry(id)])),paintAuthor,delegationLabel,messageWriter,displayActor:id=>id,wasEdited,carriesOf,paintWithdrawal,paintRemoval,paintWhisperAuthor,paintAsksYou,

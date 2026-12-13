@@ -22,8 +22,8 @@ _DASHES = re.compile(r":?-+:?")
 _BAR_HEADING = re.compile(r"[ \t]+\{bars\}$")
 _BAR_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _STEP_SLOTS = ("Now", "Next")
-_SENTENCE_BREAK = re.compile(r"""[.!?]["'”’»›)\]}]*(?=\s)""")
-_WORD = re.compile(r"[^\W_]+(?:['’\-][^\W_]+)*")
+_SENTENCE_BREAK = re.compile(r"""[.!?]["'”’»›)\]}]*(?=\s|$)""")
+_TLDR_CHARS = 160
 
 # Match the renderer's ECMAScript whitespace in cells, including pasted U+FEFF.
 _TABLE_WHITESPACE = (" \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004"
@@ -305,16 +305,30 @@ def cover_next_words(cover):
     return None
 
 
-def cover_echo(cover, viewer, *, stands_written=False):
+def cover_heading_warning(cover, *, stands_written=False):
+    """Warn about the lead in the returned snapshot, including partial writes."""
+    cover = cover or {}
+    stands = cover.get("stands") or ""
+    if not stands.strip():
+        if not any(section["key"] == "settled" for section in cover.get("sections", ())):
+            return "TLDR_MISSING: add --stands: one sentence the reader needs first"
+    elif stands_written:
+        first_line = stands.split("\n", 1)[0]
+        if _HEADING.match(first_line) or _ITEM.match(first_line) or first_line.startswith("|"):
+            stands = first_line
+        else:
+            stands = stands.split("\n\n", 1)[0]
+        if _QUOTE.match(first_line):
+            stands = re.sub(r"^ {0,3}(?:>[ \t]?)+", "", stands, flags=re.MULTILINE)
+        text, _ = opening(stands, limit=len(stands))
+        ending = _SENTENCE_BREAK.search(text)
+        if (ending.end() if ending else len(text)) > _TLDR_CHARS:
+            return "TLDR_LONG: keep the first sentence of --stands to 160 characters"
+    return None
+
+
+def cover_echo(cover, viewer):
     """Describe one committed CLI cover snapshot without looking anything up."""
-    if stands_written:
-        text = cover["stands"] if cover is not None else None
-        heading, truncated = opening(text or "")
-        if truncated or len(heading) > 140 or _SENTENCE_BREAK.search(heading):
-            yield ("  warning: Keep it to one sentence under 140; the page bolds only the first. "
-                   "Put the rest in --what, --how or --log")
-        if len(_WORD.findall(heading)) < 3:
-            yield "  warning: Say where it stands in a sentence"
     if cover is None:
         return
     fields = [("stands", cover["stands"] or "")]

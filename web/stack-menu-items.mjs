@@ -1,18 +1,28 @@
 // One descriptor list for a loaded stack and a dossier read from the rail.
 // Unknown arrangement is offered; its actual owner checks again after a choice.
 export const STARRED_FOLD_REASON = 'Starred messages stay in view; unstar it to fold.';
-export const KEEP_DOSSIER = 'Keep in Open dossiers';
+export const CLOSE_IN_DOCK = 'Close · it stays in the Dock';
 export function dossierArchiveLabel(below, keepOnArchive) {
-  return below ? 'Bring back' : keepOnArchive ? KEEP_DOSSIER : 'Archive';
+  return below ? 'Bring back' : keepOnArchive ? CLOSE_IN_DOCK : 'Archive';
+}
+export function markDoneMenuItem(act) {
+  return { key: 'mark-done', label: 'Mark done', glyph: 'seat-done', keys: '⇧⌘→', showLabel: true, act };
+}
+export function dossierReplyMenuItem(act) {
+  return { key: 'reply', label: 'Reply', glyph: 'reply', act };
 }
 export function stackMenuItems(s, act) {
   const choice = (key, label, glyph, args = [], extra = {}) => ({ key, label, glyph, ...extra, act: () => act(key, ...args) });
   const items = [choice('star', s.starred ? 'Unstar' : 'Star for me', s.starred ? 'starred' : 'star', [!s.starred])];
   if (s.cover) items.push({ ...s.cover, key: 'cover-refresh' });
   if (s.head) items.push(choice('rename', 'Rename', 'pencil'));
-  if (s.keepDossier) items.push(choice('keep-dossier', KEEP_DOSSIER, 'dossier', [], { showLabel: s.phone }));
-  const keepOnArchive = s.keepOnArchive && !s.keepDossier;
-  if (s.position) items.push(choice('aside', dossierArchiveLabel(s.below, keepOnArchive), s.below ? 'back' : keepOnArchive ? 'dossier' : 'archive', [!s.below], { keys: !s.below && !s.reader ? '⌘→' : '' }));
+  if (s.keepDossier) items.push(choice('keep-dossier', 'Close', 'close', [], { keys: s.dockShortcuts ? '⌘→' : '', showLabel: s.phone }));
+  const closes = !s.below && Boolean(s.keepOnArchive) && !s.keepDossier;
+  const canMarkDone = s.position && !s.trashed && !(s.below && s.asideDone);
+  if (canMarkDone) items.push(markDoneMenuItem(() => act('mark-done')));
+  if (s.position) items.push(choice('aside', dossierArchiveLabel(s.below, closes),
+    s.below ? 'back' : closes ? 'close' : 'archive', [!s.below],
+    { keys: !s.below && !s.reader && !s.dockShortcuts ? '⌘→' : '', showLabel: closes || Boolean(canMarkDone && !s.below) }));
   if (s.trash) items.push(choice('trash', 'Move to Trash', 'trash', [], { keys: s.reader ? '' : '⌘⌫' }));
   if (s.folded) items.push(choice('fold', 'Unfold', 'unfold', [false]));
   else items.push(choice('fold', s.starred ? `Fold — ${STARRED_FOLD_REASON}` : 'Fold', 'fold', [true], { disabled: Boolean(s.starred && !s.foldFeedback) }));

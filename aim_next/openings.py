@@ -73,7 +73,7 @@ class Openings:
         # A topic's first message is never a whisper: nobody else would see the topic begin.
         if "whisper" in args:
             whispers.refuse_opening(args)
-        if set(args) - {SOURCE_FIELD, "part"} != SAVED_FIELDS:
+        if set(args) - {SOURCE_FIELD, "part", "no_tldr"} != SAVED_FIELDS:
             raise Refusal("INVALID_ARGUMENT", "A save carries the whole writing, and optionally the message it answers, and nothing else")
         workspace_id = _identifier(args["workspace_id"], "workspace_id")
         topic_id = _identifier(args["topic_id"], "topic_id")
@@ -102,6 +102,8 @@ class Openings:
             raise Refusal("INVALID_ARGUMENT", "Name each participant once")
         payload = {"title": _body(args["title"]), "participants": participants, "body": _body(args["body"]),
                    "attachments": self._attachment_refs(db, actor, args["attachments"])}
+        if "no_tldr" in args:
+            payload["no_tldr"] = args["no_tldr"]
         if kept is not None:
             payload[SOURCE_FIELD] = kept
         # Taking only part of a conversation item into this topic leaves the item New.
@@ -141,11 +143,15 @@ class Openings:
                     " and %d more" % (count - len(named)) if count > NAMED else "", "it" if count == 1 else "them"))
         self._open_topic(db, actor, row["topic_id"], row["workspace_id"], saved["title"], saved["participants"],
                          Refusal("EMPTY_TITLE", "A topic needs a title"))
+        folder_affected = []
         if source is not None:
             db.execute("UPDATE topics SET source_message_id=? WHERE id=?", (source, row["topic_id"]))
             # A topic started from a conversation item says so under that item.
             self._take_from_topic(db, actor, source, row["topic_id"], saved.get("part", False))
+            folder_affected = self._inherit_folder_home(db, actor, row["workspace_id"], row["topic_id"], source)
         writing = {"body": saved["body"], "attachments": saved["attachments"], "quotes": [], "addressees": []}
+        if "no_tldr" in saved:
+            writing["no_tldr"] = saved["no_tldr"]
         if not saved["body"].strip() and not saved["attachments"] and source is not None:
             # Started from a message with nothing written: its words open the topic, quoted.
             started = self._source(db, actor, {"kind": "message", "id": source})
@@ -156,12 +162,12 @@ class Openings:
             if excerpt:
                 writing["quotes"] = [{"source": {"kind": "message", "id": source}, "excerpt": excerpt}]
         if writing["body"].strip() or writing["attachments"]:
-            result, affected = self._publish(db, actor, envelope["operation_id"], row["topic_id"], writing)
+            result, affected = self._publish(db, actor, envelope["operation_id"], row["topic_id"], writing, own_words=saved["body"])
         else:
             # A title alone starts the topic; its first message comes later, in the topic.
             result, affected = self._open_quietly(db, actor, row["topic_id"])
         revision = self._close_opening(db, actor, row, "published", envelope["operation_id"], result["message_id"])
-        return dict(result, opening_id=row["id"], opening_revision=revision), affected + [
+        return dict(result, opening_id=row["id"], opening_revision=revision), affected + folder_affected + [
             {"kind": "opening", "id": row["id"], "version": revision}]
 
     def _open_quietly(self, db, actor, topic_id):

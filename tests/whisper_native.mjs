@@ -157,8 +157,8 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     await chooseWhisper(p);
     await addressTo(p, second);
     assert.deepEqual(await choice(p), { whisper: 'disabled', tell: 'checked', ask: '' }, 'two names cannot whisper');
-    assert.equal(await p.evaluate(`document.querySelector('#intent-row button[data-intent="whisper"]').title`), 'A whisper goes to one agent. With more than one name, choose Tell or Ask.');
-    assert.match(await line(p), new RegExp(`^Everyone in this topic will see this\\. A whisper goes to one agent\\. Nothing you wrote is lost\\. Adding ${second} made this a Tell\\.`));
+    assert.equal(await p.evaluate(`document.querySelector('#intent-row button[data-intent="whisper"]').title`), 'A whisper goes to one person. With more than one name, choose Tell or Ask.');
+    assert.match(await line(p), new RegExp(`^Everyone in this topic will see this\\. A whisper goes to one person\\. Nothing you wrote is lost\\. Adding ${second} made this a Tell\\.`));
     assert.equal(await word(p), 'Tell');
     assert.equal(await field(p), 'Who has the launch copy?', 'the words stay');
     await shot(p, 'whispers-switched');

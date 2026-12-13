@@ -141,7 +141,7 @@ async function action(page, kind, id, button, { topic = null, keyboard = false }
 export async function sample(browser, server, delayed = false) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
   try {
-    await context.addInitScript(instrument, { ...server, close: undefined, delayed });
+    await context.addInitScript(instrument, { instance: server.instance, actor: server.actor, delayed });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     return await samplePage(page, server, delayed);
@@ -181,4 +181,140 @@ export async function samplePage(page, server, delayed, { keyboardJump = false }
   await page.locator('body[data-ready=true]').waitFor();
   const link = await action(page, 'link', server.medium, authored, { topic: server.medium_topic });
   return { cold, coldStars, switchStars, jump, reader, switchedOpen, link };
+}
+
+function measureOpening({ instance, actor, topic, windowIds, outcome }) {
+  const result = window.speedOpening = outcome
+    ? { titlePainted: null, cardsAttached: null, navigationShown: null, firstCard: null, ready: null }
+    : { topicReady: null, restoreStart: null, firstCard: null, ready: null };
+  if (windowIds.length) {
+    const storageKey = 'theseus-message-windows:' + JSON.stringify([instance, actor]);
+    const layout = windowIds.map((id, index) => ({
+      id, dossier: id, x: 24 + index * 410, y: 84,
+      width: 390, height: 350, seen: Date.now(), folded: false,
+    }));
+    localStorage.setItem(storageKey, JSON.stringify({ [topic]: layout }));
+    const getItem = Storage.prototype.getItem;
+    Storage.prototype.getItem = function(key) {
+      if (this === localStorage && key === storageKey) result.restoreStart ??= performance.now();
+      return getItem.apply(this, arguments);
+    };
+  }
+  const shown = node => {
+    if (!node || getComputedStyle(node).visibility !== 'visible') return false;
+    const box = node.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && box.right > 0 && box.left < innerWidth
+      && box.bottom > 0 && box.top < innerHeight;
+  };
+  const paint = () => {
+    const cards = outcome ? '.outcome-topic-cards a.outcome-topic-card' : '#messages .message-card';
+    if (outcome) {
+      if (document.querySelector('#topic-title')?.textContent?.trim()) result.titlePainted ??= performance.now();
+      if (document.querySelector(cards)) result.cardsAttached ??= performance.now();
+      const navigation = document.querySelector('#topic-navigation');
+      if (navigation && !navigation.hidden) result.navigationShown ??= performance.now();
+      if (Array.from(document.querySelectorAll(cards)).some(shown)) result.firstCard ??= performance.now();
+      if (document.body?.dataset.ready === 'true') result.ready ??= performance.now();
+    } else {
+      const topicReady = document.body?.dataset.ready === 'true' && !document.querySelector('#messages')?.inert;
+      if (topicReady) result.topicReady ??= performance.now();
+      const windows = windowIds.filter(id => shown(document.querySelector(
+        `.message-window[data-window-message="${CSS.escape(id)}"] .message-card`))).length;
+      const firstCard = windowIds.length ? windows > 0 : Array.from(document.querySelectorAll(cards)).some(shown);
+      if (firstCard) result.firstCard ??= performance.now();
+      if (windows === windowIds.length && topicReady) result.ready ??= performance.now();
+    }
+    const complete = outcome
+      ? [result.titlePainted, result.cardsAttached, result.navigationShown, result.firstCard, result.ready]
+          .every(mark => mark != null)
+      : result.firstCard != null && result.ready != null;
+    if (!complete) requestAnimationFrame(paint);
+  };
+  requestAnimationFrame(paint);
+}
+
+async function quietViews(page) {
+  await page.waitForFunction(() => {
+    const reads = window.speedTrace.reads;
+    return reads.every(read => read.finished != null)
+      && performance.now() - (reads.at(-1)?.finished ?? 0) >= 350;
+  });
+}
+
+async function openingSample(browser, server, { windowIds = [], outcome = false } = {}) {
+  const { instance, actor, target_topic: topic } = server;
+  const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
+  try {
+    await context.addInitScript(instrument, { instance, actor });
+    await context.addInitScript(measureOpening, { instance, actor, topic, windowIds, outcome });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    await page.goto(server.origin + (outcome ? '/?workspace=w' : '/?topic=' + topic));
+    try {
+      await page.waitForFunction(outcome => {
+        const marks = window.speedOpening;
+        return outcome
+          ? [marks.titlePainted, marks.cardsAttached, marks.navigationShown, marks.firstCard, marks.ready]
+              .every(mark => mark != null)
+          : marks.firstCard != null && marks.ready != null;
+      }, outcome);
+    } catch (error) {
+      const endpoint = await page.evaluate(() => ({
+        ...window.speedOpening,
+        topicReadyAttr: document.body.dataset.ready,
+        feedCards: document.querySelectorAll('#messages .message-card').length,
+        outcomeCards: document.querySelectorAll('.outcome-topic-cards a.outcome-topic-card').length,
+        windows: [...document.querySelectorAll('[data-window-message]')].map(panel => ({
+          id: panel.dataset.windowMessage, cards: panel.querySelectorAll('.message-card').length,
+        })),
+      }));
+      throw Error(`Opening was incomplete: ${JSON.stringify({ windowIds, outcome, endpoint })}`, { cause: error });
+    }
+    const times = await page.evaluate(() => window.speedOpening);
+    if (outcome) {
+      const end = Math.max(times.firstCard, times.ready);
+      await page.waitForFunction(end => window.speedTrace.reads
+        .every(read => read.started > end || read.finished != null), end);
+      const reads = await page.evaluate(end => window.speedTrace.reads
+        .filter(read => read.started <= end)
+        .map(({ name, started, finished, status }) => ({ name, started, finished, status })), end);
+      const finishedReads = reads.filter(read => read.finished != null && read.finished <= times.firstCard);
+      const burst = finishedReads.length ? Math.max(...finishedReads.map(read => read.finished)) : 0;
+      return { ...times, burst, afterReads: Math.max(0, times.firstCard - burst), reads };
+    }
+
+    const cold = await openTrace(page, topic, 'cold');
+    if (windowIds.length) {
+      assert.ok(Number.isFinite(times.restoreStart) && times.restoreStart >= 0, 'window restore start was recorded');
+      await quietViews(page);
+    }
+    const windowReads = await page.evaluate(({ ids, restoreStart }) => window.speedTrace.reads.filter(read =>
+      read.name === 'topic_messages' && (restoreStart == null || read.started >= restoreStart) &&
+      (ids.includes(read.args?.dossier_id) ||
+        Array.isArray(read.args?.message_ids) && read.args.message_ids.some(id => ids.includes(id)))),
+      { ids: windowIds, restoreStart: times.restoreStart });
+    const reading = {
+      opening: { ...times, burst: cold.burst_ms, topicFirstCard: cold.first_card_ms, topicReadyMs: cold.ready_ms, windowReads },
+    };
+    if (!windowIds.length) return reading;
+
+    const before = await page.evaluate(() => window.speedTrace.reads.length);
+    const update = await server.commitWindowEdit();
+    await page.locator(`[data-floating-entry][data-id="${update.message_id}"]`)
+      .getByText(update.body, { exact: true }).waitFor({ state: 'attached' });
+    await quietViews(page);
+    reading.commit = update.revision;
+    reading.views = await page.evaluate(before => window.speedTrace.reads.slice(before), before);
+    return reading;
+  } finally {
+    await context.close();
+  }
+}
+
+export async function sampleWindowSpeed(browser, server) {
+  assert.equal(new Set(server.window_roots).size, 3, 'three distinct same-topic window roots');
+  const noWindows = await openingSample(browser, server);
+  const withWindows = await openingSample(browser, server, { windowIds: server.window_roots });
+  const outcome = await openingSample(browser, server, { outcome: true });
+  return { noWindows, withWindows, outcome };
 }

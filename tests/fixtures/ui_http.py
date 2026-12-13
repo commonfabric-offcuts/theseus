@@ -183,7 +183,8 @@ class FreshnessControls:
         with self.lock:
             for rule in self.faults:
                 if self.matches(rule, name) and ("source_ref" not in rule or
-                        rule["source_ref"] == (args or {}).get("source_ref")):
+                        rule["source_ref"] == (args or {}).get("source_ref")) and all(
+                            (args or {}).get(key) == value for key, value in rule.get("args_match", {}).items()):
                     rule["count"] -= 1
                     return dict(rule)
         return None
@@ -634,7 +635,7 @@ def main():
                         "reader-tab-boundary": (b"if (target.closest?.('#reader-cover')) {", b"if (false) {"),
                         "reader-source-entry": (b"if (event.shiftKey && target === this.sourceBody) {", b"if (false) {"),
                         "lost-pending": (b"const pending = refresh?.state === 'pending';", b"const pending = false;"),
-                        "visible-text": (b"status.textContent = local.error;", b"status.textContent = local.error || (pending ? 'Awaiting new cover' : 'Requesting update');"),
+                        "visible-text": (b"const statusText = inWindow && error ? `Couldn't ask for an update: ${error}` : error;", b"const statusText = error || (pending ? 'Awaiting new cover' : 'Requesting update');"),
                         "keyboard-target": (b"control.className = 'cover-refresh-glyph';", b"control.tabIndex=-1; control.className = 'cover-refresh-glyph';"),
                         "small-target": (b"control.className = 'cover-refresh-glyph';", b"control.style.cssText='width:1px;min-height:1px;height:1px;padding:0'; control.className = 'cover-refresh-glyph';"),
                     }
@@ -819,7 +820,7 @@ def main():
         # acts, as a running runner does, and the token its acquisition gave.
         health_runner = {}
         if not core_only:
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
             thread.start()
         try:
             for line in sys.stdin:
@@ -839,6 +840,48 @@ def main():
                                   "freshness": freshness, "agent": "fixture-notebook-agent" if freshness else None}
                         if request.get("runtime_evidence"):
                             answer["runtime_evidence"] = {"python": sys.version, "pycache_prefix": sys.pycache_prefix}
+                    elif "--knowledge-fixture" in sys.argv and request["method"] == "knowledge_seed":
+                        on_team("knowledge-cli-fixture")
+                        pointers = [{"kind": "message", "ref": sources[0]["id"], "label": "Survey notes"},
+                                    {"kind": "file", "ref": media[1]["id"], "label": "Survey map"},
+                                    {"kind": "path", "ref": "/survey/estuary/reports/field-records/winter-notes.md:860"}]
+                        for n in range(20):
+                            subject = "Water" if n % 2 == 0 else "Wildlife"
+                            row_sources = pointers if n else [
+                                pointers[0], dict(pointers[1], label="Estuary survey and tide observations at the site.html"),
+                            ]
+                            command("knowledge.add", "knowledge-fixture-%d" % n, {
+                                "subject": subject, "words": "Survey observation %02d." % n, "sources": row_sources,
+                            }, {"topic_id": "t1"})
+                        facts = ["The first survey found no otters.", "The winter survey found two otters.",
+                                 "The spring survey found four otters."]
+                        latest = command("knowledge.add", "knowledge-fixture-original", {
+                            "subject": "Wildlife", "words": facts[0], "sources": pointers,
+                        }, {"topic_id": "t1"})["result"]
+                        for n, words in enumerate(facts[1:]):
+                            latest = command("knowledge.supersede", "knowledge-fixture-correction-%d" % n,
+                                             {"subject": "Wildlife", "words": words, "sources": pointers},
+                                             {"fact_id": latest["fact_id"]},
+                                             {"fact_revision": latest["fact_revision"]})["result"]
+                        answer = {"latest": latest["fact_id"], "facts": facts}
+                    elif "--knowledge-fixture" in sys.argv and request["method"] == "knowledge_cli":
+                        from aim_next import cli
+                        from aim_next.profile import write_profile
+                        profile = root / "knowledge-cli-fixture.profile.json"
+                        if not profile.exists():
+                            write_profile(profile, path, instance, "fixture-notebook-agent", binding=binding)
+                        stdout, stderr = io.StringIO(), io.StringIO()
+                        target = ["supersede", request["replaces"], "--expected", "1"] if "replaces" in request else ["add", "t1"]
+                        code = cli.main(["--profile", str(profile), "--json", "know", *target,
+                                         "--subject", request["subject"], "--operation", request["operation_id"],
+                                         request["words"]], stdin=io.BytesIO(), stdout=stdout, stderr=stderr)
+                        assert code == 0, (stdout.getvalue(), stderr.getvalue())
+                        answer = next(row["result"] for row in map(json.loads, stdout.getvalue().splitlines())
+                                      if row.get("status") == "committed")
+                    elif "--knowledge-fixture" in sys.argv and request["method"] == "knowledge_pin":
+                        fact = store().view(actor, "knowledge_fact", {"fact_id": request["fact_id"]})["fact"]
+                        answer = command("knowledge.pin", request["operation_id"], {"pinned": True},
+                                         {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                     elif request["method"] == "people_directory_register_398":
                         answer = store().register_actor("fixture-new-person", "human", "Fixture New Person")
                     elif request["method"] == "people_colours_403":
@@ -997,11 +1040,16 @@ def main():
                         item783_builds.server = server
                         item783_builds.candidate, item783_builds.csp = server.build, server.csp
                         runtime_owners.append((server, server.build, server.csp))
-                        thread = threading.Thread(target=server.serve_forever, daemon=True)
+                        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
                         thread.start()
                         answer = {"origin": server.origin, "token": server.session_token}
                     elif freshness and request["method"] in ("read_hold", "read_release", "read_cancel", "read_delay", "read_fault", "read_fault_clear", "admission_events"):
                         answer = controls.control(request, server)
+                    elif freshness and request["method"] == "folder":
+                        kind = request["kind"]
+                        assert kind in ("folder.create", "folder.rename", "folder.place", "folder.delete"), kind
+                        answer = command(kind, request["operation_id"], request["args"],
+                                         request["target"], request.get("expected", {}))
                     elif freshness and request["method"] == "navigation_topics":
                         # Isolated fixture setup through real creation commands; each topic
                         # in w1, or in the outcome its "workspace_id" names.
@@ -1241,7 +1289,7 @@ def main():
                             command("workspace.member_set", "second-reader-workspace-member", {"actor_id": person, "present": True},
                                     {"workspace_id": workspace}, {"workspace_revision": revision})
                         reader_server = serve(as_actor=person)
-                        reader_thread = threading.Thread(target=reader_server.serve_forever, daemon=True)
+                        reader_thread = threading.Thread(target=reader_server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
                         reader_thread.start()
                         answer = {"origin": reader_server.origin}
                     elif freshness and request["method"] == "second_reader_for_you":
@@ -1685,6 +1733,12 @@ def main():
                             answer = command("draft.save", prefix, {"source_ref": ref, "topic_id": topic_id, "generation": draft["generation"],
                                                                     "body": request["body"]},
                                              {"draft_id": draft["id"]}, {"draft_revision": draft["revision"]}, sender=sender)
+                    elif freshness and request["method"] == "topic_participation":
+                        topic_id = request["topic_id"]
+                        revision = store().view(actor, "topic", {"topic_id": topic_id})["topic"]["version"]
+                        answer = command("participation.set", request["operation_id"],
+                                         {"actor_id": request["member"], "present": request["present"]},
+                                         {"topic_id": topic_id}, {"topic_revision": revision})
                     elif freshness and request["method"] == "topic_state":
                         # The person sets where a topic stands, as the state form does,
                         # after adding any participants it is to wait on.

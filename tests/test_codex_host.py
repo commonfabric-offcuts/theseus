@@ -72,8 +72,8 @@ class Runner:
         self.events.append(event)
         return event
 
-    def until(self, predicate, what):
-        deadline = time.monotonic() + HANG_GUARD_SECONDS
+    def until(self, predicate, what, *, timeout=HANG_GUARD_SECONDS):
+        deadline = time.monotonic() + timeout
         while True:
             event = self._line(deadline)
             if event is None:
@@ -168,11 +168,11 @@ class HostCase(unittest.TestCase):
         self.assertEqual(len(lines), 1, (done.stdout, done.stderr))
         return dict(json.loads(lines[0]), exit_code=done.returncode)
 
-    def runner(self, *extra):
+    def runner(self, *extra, acquire_timeout=HANG_GUARD_SECONDS):
         runner = Runner(self, *extra)
         self.runners.append(runner)
         self.addCleanup(runner.cleanup)
-        runner.event("acquired")
+        runner.until(lambda event: event.get("event") == "acquired", "acquisition", timeout=acquire_timeout)
         return runner
 
     # Acts by the lead ----------------------------------------------------------
@@ -781,7 +781,10 @@ class CrashRecoveryCase(HostCase):
         self.assertEqual([row["final_status"] for row in self.turns_rows()], [None])
         # The orphaned child reads end of input and exits by itself.
         # A fresh runner waits out the dead one's lease, resumes, and settles the open row as lost.
-        runner = self.runner()
+        dead_lease_until, = self.sql("SELECT lease_until_ms FROM runner_state")[0]
+        lease_wait = max(0, dead_lease_until / 1000 - time.time())
+        runner = self.runner(acquire_timeout=lease_wait + HANG_GUARD_SECONDS)
+        self.assertGreaterEqual(self.store.runner_status()["holder"]["runner_started_ms"], dead_lease_until)
         lost = runner.event("host_turn_end", status="lost")
         self.assertTrue(lost["rearmed"])
         runner.event("host_resume", thread=self.thread)

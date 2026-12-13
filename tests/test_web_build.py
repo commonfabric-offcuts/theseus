@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -212,6 +213,126 @@ class WebBuildTests(unittest.TestCase):
         preloads = re.findall(rb'<link rel="modulepreload" href="([^"]+)">', build.index)
         self.assertIn(("/b/%s/startup-app.mjs" % build.stamp).encode(), preloads)
         self.assertLess(len(preloads), 8)
+
+    def test_lazy_index_and_gzip_skip_work_at_load_and_cache_each_result(self):
+        (self.web / "large.mjs").write_text("export const text = '" + "Workshop " * 400 + "';\n")
+        (self.web / "tiny.mjs").write_text("export {};\n")
+        with mock.patch.object(web_build, "modulepreloads", wraps=web_build.modulepreloads) as preloads, \
+                mock.patch.object(web_build.gzip, "compress", wraps=web_build.gzip.compress) as compress:
+            build = web_build.load(self.web)
+            self.assertEqual(preloads.call_count, 0)
+            self.assertEqual(compress.call_count, 0)
+            self.assertEqual(len(build.script_hashes), 2)
+            first_index = build.index
+            self.assertIsNotNone(first_index)
+            self.assertEqual(build.index, first_index)
+            self.assertEqual(preloads.call_count, 1)
+            mine = "/b/%s/" % build.stamp
+            packed = build.gzip_asset(mine + "large.mjs")
+            self.assertIsNotNone(packed)
+            self.assertEqual(gzip.decompress(packed), build.files["large.mjs"])
+            self.assertEqual(build.gzip_asset(mine + "large.mjs"), packed)
+            self.assertEqual(build.gzip_asset("/large.mjs"), packed)
+            self.assertEqual(compress.call_count, 1)
+            self.assertIsNone(build.gzip_asset(mine + "tiny.mjs"))
+            self.assertIsNone(build.gzip_asset(mine + "tiny.mjs"))
+            self.assertEqual(compress.call_count, 2, "incompressible assets cache None instead of recompressing")
+            self.assertIsNone(build.gzip_asset("/"))
+            self.assertIsNone(build.gzip_asset(mine + "missing.mjs"))
+            self.assertEqual(compress.call_count, 2)
+
+    def test_lazy_index_recovers_after_builder_exception(self):
+        calls = {"n": 0}
+        real_preloads = web_build.modulepreloads
+
+        def flaky(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("transient")
+            return real_preloads(*args, **kwargs)
+
+        with mock.patch.object(web_build, "modulepreloads", side_effect=flaky):
+            build = web_build.load(self.web)
+            with self.assertRaisesRegex(RuntimeError, "transient"):
+                _ = build.index
+            rendered = build.index
+            self.assertIsNotNone(rendered)
+            self.assertEqual(build.index, rendered)
+            self.assertEqual(calls["n"], 2)
+
+    def test_disk_changes_after_load_do_not_affect_lazy_index_or_gzip(self):
+        (self.web / "large.mjs").write_text("export const original = '" + "Immutable " * 400 + "';\n")
+        build = web_build.load(self.web)
+        original_lines = build.files["lines.mjs"]
+        original_large = build.files["large.mjs"]
+        # Overwrite on disk before lazy .index or .gzip_asset() is ever read.
+        (self.web / "app.mjs").write_text("import './mutated.mjs';\n")
+        (self.web / "mutated.mjs").write_text("export const bad = true;\n")
+        (self.web / "boot.js").write_text("console.log('mutated');\n")
+        (self.web / "large.mjs").write_text("export const mutated = '" + "Changed " * 400 + "';\n")
+        (self.web / "index.html").write_text(INDEX.replace("aim.css", "mutated.css"))
+        rendered = build.index.decode()
+        self.assertIn("lines.mjs", rendered)
+        self.assertNotIn("mutated.mjs", rendered)
+        self.assertIn(BOOT, rendered)
+        self.assertNotIn("mutated", rendered)
+        self.assertEqual(build.asset("/b/%s/lines.mjs" % build.stamp), original_lines)
+        packed = build.gzip_asset("/b/%s/large.mjs" % build.stamp)
+        self.assertIsNotNone(packed)
+        self.assertEqual(gzip.decompress(packed), original_large)
+
+    def test_concurrent_lazy_index_and_gzip_reads_agree(self):
+        (self.web / "large.mjs").write_text("export const shared = '" + "Concurrent " * 400 + "';\n")
+        with mock.patch.object(web_build, "modulepreloads", wraps=web_build.modulepreloads) as preloads, \
+                mock.patch.object(web_build.gzip, "compress", wraps=web_build.gzip.compress) as compress:
+            build = web_build.load(self.web)
+            mine = "/b/%s/large.mjs" % build.stamp
+            workers = 8
+            barrier = threading.Barrier(workers)
+            results = []
+            lock = threading.Lock()
+
+            def read():
+                barrier.wait()
+                pair = (build.index, build.gzip_asset(mine))
+                with lock:
+                    results.append(pair)
+
+            threads = [threading.Thread(target=read) for _ in range(workers)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            self.assertEqual(len(results), workers)
+            self.assertIsNotNone(results[0][0])
+            self.assertIsNotNone(results[0][1])
+            self.assertEqual(len(set(results)), 1)
+            self.assertEqual(preloads.call_count, 1)
+            self.assertEqual(compress.call_count, 1)
+
+    def test_real_repo_load_skips_modulepreloads_until_index_is_read(self):
+        with mock.patch.object(web_build, "modulepreloads", wraps=web_build.modulepreloads) as preloads, \
+                mock.patch.object(web_build.gzip, "compress", wraps=web_build.gzip.compress) as compress:
+            build = web_build.load(REPO_WEB)
+            self.assertEqual(preloads.call_count, 0)
+            self.assertEqual(compress.call_count, 0)
+            self.assertIn("startup-app.mjs", build.startup_modules)
+            first = build.index
+            self.assertIsNotNone(first)
+            self.assertEqual(build.index, first)
+            self.assertEqual(preloads.call_count, 1)
+            self.assertIn(("/b/%s/startup-app.mjs" % build.stamp).encode(), first)
+            mine = "/b/%s/" % build.stamp
+            startup_gz = build.gzip_asset(mine + "startup-app.mjs")
+            self.assertIsNotNone(startup_gz)
+            self.assertEqual(gzip.decompress(startup_gz), build.startup_modules["startup-app.mjs"])
+            self.assertEqual(build.gzip_asset(mine + "startup-app.mjs"), startup_gz)
+            self.assertEqual(compress.call_count, 1)
+            raw_gz = build.gzip_asset("/app.mjs")
+            self.assertIsNotNone(raw_gz)
+            self.assertEqual(gzip.decompress(raw_gz), build.files["app.mjs"])
+            self.assertEqual(build.gzip_asset("/app.mjs"), raw_gz)
+            self.assertEqual(compress.call_count, 2)
 
 
 class ServedBuildTests(unittest.TestCase):

@@ -221,7 +221,8 @@ try {
           assert.equal(styles.light, fill);
           assert.equal(styles.current[0], text);
           assert.equal(styles.line, fill);
-          assert.deepEqual(styles.newTags.map(tag => tag[0]), [text, text, darkText, text]);
+          assert.deepEqual(styles.newTags.map(tag => tag[0]), [text, text, ink, text]);
+          assert.deepEqual(styles.newTags[2], [ink, fill]);
           for (const tag of styles.newTags.slice(0, 2)) {
             assert.deepEqual(tag, [text, soft]);
             assert.ok(contrast(...tag) >= 4.5);

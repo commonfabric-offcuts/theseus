@@ -52,7 +52,8 @@ try {
       const popover = bar.getByRole('dialog');
       const waiting = bar.locator('.topic-header-wait');
       await tabs.getByRole('tab', { name: 'Feed', selected: true }).waitFor();
-      await bar.locator('.topic-header-agent-count').filter({ hasText: /^14$/ }).waitFor();
+      await tabs.getByRole('tab', { name: 'Agents', exact: true }).waitFor();
+      assert.equal(await bar.locator('.topic-header-agent-count').count(), 0);
       delayAttention = false;
       openingAttention.resolve();
       await page.locator('body[data-ready=true]').waitFor();
@@ -83,7 +84,7 @@ try {
       assert.ok(layout.noSideways);
       assert.equal((await visible())[0], most);
       assert.equal(await page.locator('#topic-description').isVisible(), false);
-      const add = roster.getByRole('button', { name: '+ Add', exact: true });
+      const add = roster.getByRole('button', { name: 'Add to this topic', exact: true });
       await add.click();
       const picker = bar.locator('.topic-add-row');
       await picker.getByRole('button', { name: 'Relay', exact: true }).waitFor();

@@ -65,8 +65,8 @@ export class TopicViews {
   // reading(what): a read of what shows the cards ('acts', 'reaction:<id>')
   // begins; the function it returns is called once that read has landed, so
   // what was said of an act on a card goes (stack-feed.mjs answered).
-  constructor({ instanceId, topicId, reader = null, paint = () => {}, invalidate = () => {}, holds = () => false, reading = () => () => {}, actMessages = null, arrived = () => {}, window = null, evicted = () => {}, offPageActs = () => {} }) {
-    Object.assign(this, { instanceId, topicId, reader, paint, invalidate, holds, reading, actMessages, arrived, offPageActs });
+  constructor({ instanceId, topicId, reader = null, paint = () => {}, invalidate = () => {}, holds = () => false, reading = () => () => {}, actMessages = null, arrived = () => {}, audienceChanged = null, window = null, evicted = () => {}, offPageActs = () => {} }) {
+    Object.assign(this, { instanceId, topicId, reader, paint, invalidate, holds, reading, actMessages, arrived, audienceChanged, offPageActs });
     this.windowOptions = window; this.evicted = evicted; this.windowEpoch = 0;
     this.windowHints = new Map(); this.windowGaps = []; this.windowRoots = new Set(); this.windowPressure = null;
     this.windowKnowledge = 0; this.windowReadFloor = 0; this.windowAt = 0;
@@ -712,6 +712,13 @@ export class TopicViews {
       const item = messages.get(row.message_id);
       if (!item) continue;
       const position = laterPosition(item.stack_position, row.stack_position);
+      if (position === row.stack_position && typeof row.unread === 'boolean') {
+        const changedReading = position.root_id !== item.stack_position?.root_id && item.unread !== row.unread;
+        if (changedReading) item.unread = row.unread;
+        // An edit or message page may already know the new root. The
+        // position's confirmed audience still retires an earlier arrival cue.
+        if (changedReading || row.for_reader === false) this.audienceChanged?.(item.id, row.for_reader, changedReading);
+      }
       if (!samePlace(position, item.stack_position)) changed = true;
       item.stack_position = position;
       for (const [id, other] of messages) {
@@ -732,7 +739,12 @@ export class TopicViews {
     // A page learned before a later one fails is drawn, as in readActs.
     try {
       for (let start = 0; start < ids.length; start += 100) {
-        const answer = checkedView(await read('stack_positions', { topic_id: this.topicId, message_ids: ids.slice(start, start + 100) }), this.instanceId);
+        const args = { topic_id: this.topicId, message_ids: ids.slice(start, start + 100) };
+        let raw = await read('stack_positions', this.audienceChanged ? { ...args, reading: true } : args);
+        if (!current()) return;
+        // An open tab can outlast the Core advertising dossier reading.
+        if (this.audienceChanged && raw?.error?.code === 'INVALID_ARGUMENT') raw = await read('stack_positions', args);
+        const answer = checkedView(raw, this.instanceId);
         if (!current()) return;
         if (answer.topic_id !== this.topicId || !Array.isArray(answer.items)) throw invalid('The dossier positions belong to another topic.');
         changed = this.learnPositions(answer.items) || changed;

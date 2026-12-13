@@ -163,8 +163,10 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
     switchAt = reads.length;
     await open('/?topic=' + seed.other_topic);
     try {
-      await count(77);
-      assert.ok(reads.slice(switchAt).some(args => args.workspace_id === 'for-you-build' && args.exclude_root));
+      await count(78);
+      const outcomeReads = reads.slice(switchAt).filter(args => args.workspace_id === 'for-you-build');
+      assert.ok(outcomeReads.length);
+      assert.ok(outcomeReads.every(args => !Object.hasOwn(args, 'exclude_root')));
     } catch (error) {
       await page.screenshot({ path: join(output, label + '-other-outcome-failure.png') });
       throw new Error(JSON.stringify({ url: page.url(), title: await page.locator('#topic-title').textContent(),

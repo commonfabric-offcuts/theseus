@@ -17,7 +17,7 @@ from .choice_context import choice_context
 from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
 from .covers import dossier_question_ids
 from .delivery import _now_ms
-from .dossier_feed import dossier_title, public_open_roots
+from .dossier_feed import addressed_open_roots, dossier_title, public_open_roots
 from .for_you_checks import check_confirmations, checking_key, checking_records, wait_order
 from .for_you_releases import acknowledge_release, release_notice_words, release_notices
 from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
@@ -31,6 +31,10 @@ from .team_outputs import TeamOutputs
 from .topic_preview import OPENING_CHARS, opening
 from .work import work_by_topic
 
+
+SETUP_OUTCOMES = (" FROM workspace_members m JOIN workspaces w ON w.id=m.workspace_id "
+                  "WHERE m.actor_id=:actor AND NOT " + ENDED)
+SETUP_ORGANISES = "(w.owner_id=:actor OR w.coordinator_id=:actor)"
 
 MESSAGE_WRITES = ("message.post", "message.send", "topic.create_and_send", "opening.publish", "message.edit",
                   "message.withdraw", "message.retract", "release_card.create", "release_card.update",
@@ -518,7 +522,7 @@ class Team(TeamOutputs):
     def _team_agent_titles(self, db, actor, roots):
         return {row["id"]: row for row in db.execute(
             "SELECT m.id,r.kind AS removal," + revision("m") + " AS revision,"
-            + words("m", chars=AGENT_DOSSIER_OPENING_CHARS, plain=True) + " AS body,"
+            + words("m", chars=AGENT_DOSSIER_OPENING_CHARS + 1, plain=True) + " AS body,"
             "(SELECT json_extract(a.value,'$.name') FROM message_acts a "
             "WHERE a.message_id=m.id AND a.kind='name' AND a.owner='' ORDER BY a.revision DESC LIMIT 1) AS name "
             "FROM json_each(:roots) requested CROSS JOIN messages m ON m.id=requested.value "
@@ -531,23 +535,54 @@ class Team(TeamOutputs):
         opening_text, _ = card_first_line(source["body"], limit=AGENT_DOSSIER_OPENING_CHARS)
         return mark(source["id"], source["revision"], opening_text)
 
-    def _team_agent_cover_page(self, db, actor, topics, rows, cursor):
+    def _team_agent_with_you(self, db, actor, workspace, member, cursor):
+        topics = db.execute(
+            "SELECT t.id,t.kind,substr(CAST(t.title AS BLOB),1,1025) AS title"
+            " FROM topics t INDEXED BY workspace_topics JOIN workspaces w ON w.id=t.workspace_id"
+            " WHERE t.workspace_id=:workspace AND t.archived=0 AND " + READABLE +
+            " AND EXISTS (SELECT 1 FROM message_addressees a WHERE a.topic_id=t.id AND a.actor_id=:member)",
+            {"actor": actor, "workspace": workspace, "member": member})
+        rows, titles = [], {}
+        for topic in topics:
+            roots = addressed_open_roots(db, actor, topic, member)
+            if not roots:
+                continue
+            topic_id = topic["id"]
+            titles[topic_id] = _prefix(topic["title"])[0]
+            rows.extend({"root_id": root["id"], "topic_id": topic_id, "position": (0, -root["seq"])}
+                        for root in roots if not withheld(root["id"]))
+        rows.sort(key=lambda row: row["position"])
+        page = self._team_agent_cover_page(db, actor, titles, rows, cursor, limit=3, own_openings=True)
+        page["through_seq"] = db.execute("SELECT coalesce(max(seq),0) FROM messages").fetchone()[0]
+        return page
+
+    def _team_agent_cover_page(self, db, actor, topics, rows, cursor, *, limit=6, own_openings=False):
         count = len(rows)
-        candidates = [row for row in rows if cursor is None or row["position"] > cursor][:7]
-        roots = [row["root_id"] for row in candidates[:6]]
+        candidates = [row for row in rows if cursor is None or row["position"] > cursor][:limit + 1]
+        roots = [row["root_id"] for row in candidates[:limit]]
         acts = current_acts(db, actor, roots)
         sources = self._team_agent_titles(db, actor, roots)
         budget = LIMITS["summary_utf8_bytes"] // 3
         items = []
-        for row in candidates[:6]:
+        for row in candidates[:limit]:
             root, topic_id = row["root_id"], row["topic_id"]
             value = acts.get(root, {})
+            source = sources[root]
+            retracted = own_openings and source["removal"] == "retracted"
             item = {"root_id": root, "topic_id": topic_id, "topic_title": topics[topic_id],
-                    "title": self._team_agent_title(sources[root]),
+                    "title": (source["name"] or "Message retracted") if retracted else self._team_agent_title(source),
                     "acts": {key: value[key] for key in ("cover", "cover_revision", "cover_nature",
                                                          "answered_choices", "answered_choices_at_ms") if key in value}}
             if row.get("reply_to"):
                 item["reply_to"] = row["reply_to"]
+            if own_openings:
+                body = source["body"] or ""
+                item["seq"] = -row["position"][1]
+                if retracted:
+                    item["opening"] = {"body": "Message retracted.", "truncated": False}
+                else:
+                    item["opening"] = {"body": mark(root, source["revision"], body[:AGENT_DOSSIER_OPENING_CHARS]),
+                                       "truncated": len(body) > AGENT_DOSSIER_OPENING_CHARS}
             size = len(_json(plain(item)).encode("utf-8"))
             if size + 1 > budget and items:
                 break
@@ -781,6 +816,14 @@ class Team(TeamOutputs):
             if marker is None or marker["question_id"] != expected or check_confirmations(db, checked):
                 return {"ask_id": ask_id, "changed": False}, []
         changed = db.execute("DELETE FROM metadata WHERE key=?", (checking_key(actor, ask_id),)).rowcount != 0
+        if changed:
+            # Pull back can restore a count without publishing a message.
+            topic = db.execute("SELECT t.id,t.version FROM messages m JOIN topics t ON t.id=m.topic_id "
+                               "JOIN workspaces w ON w.id=t.workspace_id "
+                               "WHERE m.id=:ask AND m.private_to IS NULL AND " + READABLE,
+                               {"ask": ask_id, "actor": actor}).fetchone()
+            if topic is not None:
+                self._change(db, "actor", actor, "waiting", topic["id"], topic["version"])
         return {"ask_id": ask_id, "changed": changed}, []
 
     def _view_workspace_team_agent_dossiers(self, db, actor, args):
@@ -799,10 +842,17 @@ class Team(TeamOutputs):
                     or not (cursor["snapshot"] is None or isinstance(cursor["snapshot"], str)
                             and re.fullmatch(r"[0-9a-f]{64}", cursor["snapshot"]))):
                 raise Refusal("INVALID_ARGUMENT", "Pass the cursor from the selected topic group")
-        elif section not in (None, "waiting", "working") or (cursor is not None and section is None):
+        elif section not in (None, "waiting", "working", "with_you") or (cursor is not None and section is None):
             raise Refusal("INVALID_ARGUMENT", "Pass the cursor from the selected agent view section")
         elif cursor is not None:
             cursor = tuple(cursor)
+
+        answer = {"instance_id": self.instance_id, "workspace_id": workspace, "topic_id": here["id"],
+                  "actor_id": member}
+        if section in (None, "with_you"):
+            answer["with_you"] = self._team_agent_with_you(db, actor, workspace, member, cursor)
+            if section == "with_you":
+                return answer
 
         activity = self._team_agent_topics(db, actor, workspace, member)
         titles = {topic_id: _prefix(row["title"])[0] for topic_id, row in activity.items()}
@@ -817,7 +867,8 @@ class Team(TeamOutputs):
         waiting = []
         wait_counts = {"questions": 0, "to_accept": 0}
         wait_cards = args.get("wait_cards", False)
-        for row, authors, kind in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=not wait_cards):
+        for row, authors, kind in self._counted_waiting_dossiers(db, actor, workspace_id=workspace,
+                                                               public_only=not wait_cards):
             sources = authors.get(member)
             if not sources or withheld(row["message_id"]):
                 continue
@@ -847,8 +898,6 @@ class Team(TeamOutputs):
         waiting_roots = {row["root_id"] for row in waiting}
         working = [row for row in working if row["root_id"] not in waiting_roots]
         working.sort(key=lambda row: row["position"])
-        answer = {"instance_id": self.instance_id, "workspace_id": workspace, "topic_id": here["id"],
-                  "actor_id": member}
         if section in (None, "written_topics"):
             written = [topic for topic in activity if topic not in covered_topics]
             if topic_group:
@@ -916,6 +965,42 @@ class Team(TeamOutputs):
                 if turn is not None:
                     cards[member["id"]]["working_in"] = self._team_card_where(db, thread, turn["turn_id"])
         return {"instance_id": self.instance_id, "items": list(cards.values())}
+
+    def _view_workspace_team_agent_topics(self, db, actor, args):
+        workspace = _identifier(args.get("workspace_id"), "workspace_id")
+        member = _identifier(args.get("actor_id"), "agent ID")
+        limit = _page_size(args)
+        params = {"workspace": workspace, "actor": actor, "member": member, "limit": limit + 1}
+        before = ""
+        if "cursor" in args:
+            params["before_ms"], params["before_id"] = args["cursor"]
+            before = " AND (t.activity_ms,t.id)<(:before_ms,:before_id)"
+        rows = []
+        # The outcome index puts Done and open topics in separate ranges.
+        # Read at most a page from each, then combine them by activity alone.
+        for done in (0, 1):
+            rows.extend(db.execute(
+                "SELECT t.id,t.activity_ms,t.version,t.creator_id,w.owner_id,w.coordinator_id,"
+                "substr(CAST(t.title AS BLOB),1,1025) AS title_prefix"
+                " FROM topics t INDEXED BY workspace_topic_order"
+                " JOIN workspaces w ON w.id=t.workspace_id"
+                " WHERE t.workspace_id=:workspace AND t.archived=0 AND (t.state='done')=:done"
+                " AND t.kind='topic' AND " + READABLE +
+                " AND EXISTS (SELECT 1 FROM topic_participants member"
+                " JOIN actors a ON a.id=member.actor_id AND a.kind='agent'"
+                " WHERE member.topic_id=t.id AND member.actor_id=:member AND member.active=1)" +
+                before + " ORDER BY t.activity_ms DESC,t.id DESC LIMIT :limit",
+                dict(params, done=done)))
+        rows.sort(key=lambda row: (row["activity_ms"], row["id"]), reverse=True)
+
+        def item(row):
+            title, truncated = _prefix(row["title_prefix"])
+            return {"topic_id": row["id"], "title": title, "title_truncated": truncated,
+                    "activity_ms": row["activity_ms"], "topic_revision": row["version"],
+                    "may_remove": row["creator_id"] == actor or organises(row, actor)}
+
+        return _bounded_page({"instance_id": self.instance_id}, rows, limit, item,
+                             lambda row: [row["activity_ms"], row["topic_id"]])
 
     def _view_workspace_team_card_topics(self, db, actor, args):
         identity = _identifier(args.get("actor_id"), "agent ID")
@@ -1074,12 +1159,15 @@ class Team(TeamOutputs):
         return _bounded_page({"instance_id": self.instance_id, "workspace_id": workspace["id"],
                               "actor_id": member, "category": category}, rows, limit, item, "position")
 
-    def _view_workspace_team_agent_setup(self, db, actor, args):
+    def _setup_outcome_owners(self, db, actor):
+        # One owner other than the agent is enough to edit Outcomes. Two
+        # distinct owners let the same answer serve the entire Team roster.
+        return [row["owner_id"] for row in db.execute(
+            "SELECT DISTINCT w.owner_id" + SETUP_OUTCOMES + " AND " + SETUP_ORGANISES + " LIMIT 2",
+            {"actor": actor})]
+
+    def _team_agent_setup_runtime(self, db, actor, agent, enabled):
         from .broker_routes import HOSTED_EFFORTS
-        workspace = self._workspace(db, actor, args.get("workspace_id"))
-        agent = _identifier(args.get("actor_id"), "actor_id")
-        member = self._team_card_members(db, actor, workspace["id"], [agent])[0]
-        roles = self._team_roles(db, actor, agent)
         seat = db.execute(
             "SELECT s.id,s.workspace_id,s.version,s.state,s.end_state,s.model,s.reasoning_effort,"
             "EXISTS (SELECT 1 FROM workspace_members origin_member WHERE origin_member.workspace_id=s.workspace_id "
@@ -1096,30 +1184,40 @@ class Team(TeamOutputs):
                 "model": seat["model"], "reasoning_effort": seat["reasoning_effort"],
                 "state": seat["end_state"] or seat["state"],
                 "can_end": may_end, "may_edit": bool(
-                    may_end and seat["state"] == "ready" and member["enabled"] and seat["origin_member"]),
+                    may_end and seat["state"] == "ready" and enabled and seat["origin_member"]),
                 "models": list(SEAT_MODELS), "efforts": list(HOSTED_EFFORTS),
             }
+        return runtime
+
+    def _view_workspace_team_agent_setup(self, db, actor, args):
+        workspace = self._workspace(db, actor, args.get("workspace_id"))
+        agent = _identifier(args.get("actor_id"), "actor_id")
+        member = self._team_card_members(db, actor, workspace["id"], [agent])[0]
+        roles = self._team_roles(db, actor, agent)
+        runtime = self._team_agent_setup_runtime(db, actor, agent, member["enabled"])
+        active = bool(member["enabled"]) and member["seat_state"] not in ("ending", "ended")
 
         limit = _page_size(args)
         rows = db.execute(
-            "SELECT w.id,w.owner_id,w.coordinator_id,w.version,substr(CAST(w.title AS BLOB),1,1025) AS name_prefix, "
-            "EXISTS (SELECT 1 FROM workspace_members other WHERE other.workspace_id=w.id AND other.actor_id=?) AS present "
-            "FROM workspace_members m JOIN workspaces w ON w.id=m.workspace_id "
-            "WHERE m.actor_id=? AND m.workspace_id>? AND NOT " + ENDED + " ORDER BY m.workspace_id LIMIT ?",
-            (agent, actor, args.get("cursor", ""), limit + 1)).fetchall()
+            "SELECT w.id,w.owner_id,w.version,substr(CAST(w.title AS BLOB),1,1025) AS name_prefix, "
+            + SETUP_ORGANISES + " AS can_organise, "
+            "EXISTS (SELECT 1 FROM workspace_members other WHERE other.workspace_id=w.id AND other.actor_id=:agent) AS present "
+            + SETUP_OUTCOMES + " AND m.workspace_id>:cursor ORDER BY m.workspace_id LIMIT :limit",
+            {"agent": agent, "actor": actor, "cursor": args.get("cursor", ""), "limit": limit + 1}).fetchall()
 
         def outcome(row):
             present = bool(row["present"])
             return {"workspace_id": row["id"], "title": _prefix(row["name_prefix"])[0], "present": present,
                     "workspace_revision": row["version"],
-                    "may_edit": (organises(row, actor) and row["owner_id"] != agent
-                                 and member["enabled"] and member["seat_state"] not in ("ending", "ended"))}
+                    "may_edit": active and bool(row["can_organise"]) and row["owner_id"] != agent}
 
-        can_edit_roles = roles["can_edit_roles"] and member["enabled"] and member["seat_state"] not in ("ending", "ended")
+        can_edit_roles = active and roles["can_edit_roles"]
+        can_edit_setup = active and (can_edit_roles or bool(runtime and runtime["may_edit"])
+                                    or any(owner != agent for owner in self._setup_outcome_owners(db, actor)))
         return _bounded_page({
             "instance_id": self.instance_id, "workspace_id": workspace["id"], "actor_id": agent,
             "roles": roles["roles"], "catalog": list(AGENT_ROLES), "resolved_roles": list(RESOLVED_ROLES),
-            "can_edit_roles": bool(can_edit_roles), "runtime": runtime,
+            "can_edit_roles": can_edit_roles, "can_edit_setup": can_edit_setup, "runtime": runtime,
         }, rows, limit, outcome, "workspace_id")
 
     def _team_waits_for_viewer(self, db, actor, topic, members):
@@ -1128,7 +1226,7 @@ class Team(TeamOutputs):
                 or self._actor_kind(db, actor) != "human"):
             return {}
         waiting = {}
-        for dossier, authors, kind in self._waiting_dossiers(db, actor, topic_id=topic["id"]):
+        for dossier, authors, kind in self._counted_waiting_dossiers(db, actor, topic_id=topic["id"]):
             count_here = sum(len(sources) for sources in authors.values())
             questions = dossier_question_ids(authors)
             only_question = next(questions, None)
@@ -1190,7 +1288,8 @@ class Team(TeamOutputs):
         if not members or self._closed(db, workspace) is not None or self._actor_kind(db, actor) != "human":
             return {}
         waits = {}
-        for dossier, authors, kind in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=True):
+        for dossier, authors, kind in self._counted_waiting_dossiers(db, actor, workspace_id=workspace,
+                                                                   public_only=True):
             if withheld(dossier["message_id"]):
                 continue
             order = [dossier["seq"], 0]

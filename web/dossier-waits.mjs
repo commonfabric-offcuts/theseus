@@ -19,6 +19,20 @@ export function waitTotal(counts) {
   return validWaitCounts(counts) ? counts.questions + counts.to_accept : 0;
 }
 
+export function visibleWaitTotal(counts, roots, dismissed) {
+  const total = waitTotal(counts);
+  if (!dismissed.size || !Array.isArray(roots)) return total;
+  const hidden = roots.filter(root =>
+    Number.isSafeInteger(root?.cover_revision) && dismissed.get(root.root_id) === root.cover_revision).length;
+  return Math.max(0, total - hidden);
+}
+
+export function retainWaitingRoots(previous, incoming, sameCommit) {
+  if (sameCommit && !Array.isArray(incoming.waiting_roots) && Array.isArray(previous?.waiting_roots))
+    return { ...incoming, waiting_roots: previous.waiting_roots };
+  return incoming;
+}
+
 export function waitWords(counts) {
   if (!validWaitCounts(counts)) return '';
   const { questions, to_accept: accepts } = counts;

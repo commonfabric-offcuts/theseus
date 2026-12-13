@@ -3,8 +3,8 @@
 // 1. Pressed ↻ places the request line left-aligned under the name row with waiting dots inline before it and 0 overlap.
 // 2. Agent edit renders "· revised <time> ✓ ☆ Changes" with an actual rendered space before the time, and the
 //    "Builder updated this message · …" line left-aligned under the name row (exercised twice in a row).
-// 3. At 1280 (and 390) with 📁 visible in the hover bar, the bar's ⋯ menu omits "Keep in Open dossiers" (while
-//    right-click / dossier menu keeps it); at 320, ⋯ starts with "Ask for update", then "Keep in Open dossiers".
+// 3. At 1280 (and 390) with ✕ visible in the hover bar, the bar's ⋯ menu omits "Close" (while
+//    right-click / dossier menu keeps it); at 320, ⋯ starts with "Ask for update", then "Close".
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -48,7 +48,7 @@ for (const [device, width, scheme] of [
     const bar = page.locator('.message-bar');
     const agentCard = page.locator(`#messages .message-card[data-id="${agent}"]`);
     const updateBtn = bar.getByRole('button', { name: 'Ask for update' });
-    const keepBtn = bar.getByRole('button', { name: 'Keep in Open dossiers' });
+    const keepBtn = bar.getByRole('button', { name: 'Close dossier · it stays in the Dock' });
     const moreBtn = bar.getByRole('button', { name: 'More for this message' });
 
     const lightAgent = async () => {
@@ -67,29 +67,29 @@ for (const [device, width, scheme] of [
     await updateBtn.waitFor({ state: 'visible' });
     await keepBtn.waitFor({ state: 'visible' });
 
-    // Check 3a: With 📁 visible in the hover bar, the bar's ⋯ menu has NO "Keep in Open dossiers" and NO "Ask for update".
+    // Check 3a: With ✕ visible in the hover bar, the bar's ⋯ menu has NO "Close" and NO "Ask for update".
     if (touch) await moreBtn.tap();
     else await moreBtn.click();
     const menu = page.locator('.message-menu-list');
     await menu.waitFor({ state: 'visible' });
     const barMenuLabels = await menu.locator('button[data-menu-key]').evaluateAll(nodes =>
       nodes.map(n => n.dataset.menuLabel ?? n.textContent.trim()));
-    assert.equal(barMenuLabels.includes('Keep in Open dossiers'), false,
-      `${device}: hover bar ⋯ must not duplicate Keep in Open dossiers (${barMenuLabels})`);
+    assert.equal(barMenuLabels.includes('Close'), false,
+      `${device}: hover bar ⋯ must not duplicate Close (${barMenuLabels})`);
     assert.equal(barMenuLabels.includes('Ask for update'), false,
       `${device}: hover bar ⋯ must not duplicate Ask for update (${barMenuLabels})`);
     if (device === '1280-light') await page.screenshot({ path: join(out, `${device}-more-menu.png`) });
     await page.keyboard.press('Escape');
     await menu.waitFor({ state: 'hidden' });
 
-    // On desktop, right-clicking the card directly (not via the hover bar's ⋯) still offers Keep in Open dossiers.
+    // On desktop, right-clicking the card directly (not via the hover bar's ⋯) still offers Close.
     if (!touch && scheme === 'light') {
       await agentCard.locator('.message-preview').click({ button: 'right' });
       await menu.waitFor({ state: 'visible' });
       const contextLabels = await menu.locator('button[data-menu-key]').evaluateAll(nodes =>
         nodes.map(n => n.dataset.menuLabel ?? n.textContent.trim()));
-      assert.equal(contextLabels.includes('Keep in Open dossiers'), true,
-        'right-click context menu keeps Keep in Open dossiers');
+      assert.equal(contextLabels.includes('Close'), true,
+        'right-click context menu keeps Close');
       await page.keyboard.press('Escape');
       await menu.waitFor({ state: 'hidden' });
     }
@@ -248,10 +248,10 @@ for (const [device, width, scheme] of [
       await menu.waitFor({ state: 'visible' });
       const narrowLabels = await menu.locator('button[data-menu-key]').evaluateAll(nodes =>
         nodes.map(n => n.dataset.menuLabel ?? n.textContent.trim()));
-      assert.deepEqual(narrowLabels.slice(0, 2), ['Ask for update', 'Keep in Open dossiers'],
-        `320: ⋯ starts with Ask for update, then Keep in Open dossiers (${narrowLabels})`);
+      assert.deepEqual(narrowLabels.slice(0, 2), ['Ask for update', 'Close'],
+        `320: ⋯ starts with Ask for update, then Close (${narrowLabels})`);
       assert.equal(narrowLabels.filter(l => l === 'Ask for update').length, 1);
-      assert.equal(narrowLabels.filter(l => l === 'Keep in Open dossiers').length, 1);
+      assert.equal(narrowLabels.filter(l => l === 'Close').length, 1);
       await page.screenshot({ path: join(out, '320-folded-more-menu.png') });
       await page.keyboard.press('Escape');
       await menu.waitFor({ state: 'hidden' });

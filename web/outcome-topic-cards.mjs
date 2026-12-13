@@ -7,7 +7,7 @@ import { retiredName } from './retired-actors.mjs';
 import { paintByline } from './message-attribution.mjs';
 
 // No read function or rail DOM: TopicRail.presentation() supplies values and
-// acts from the outline's one list owner, independent of its markup.
+// acts from the outcome's list owner.
 export class OutcomeTopicCards {
   constructor({ host, doc = host.ownerDocument, color = defaultColor, named = id => id, painted = () => {} }) {
     Object.assign(this, { host, doc, color, named, painted });

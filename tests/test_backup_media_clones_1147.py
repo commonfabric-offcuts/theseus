@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import fcntl
 import hashlib
 import os
 from pathlib import Path
@@ -168,12 +169,82 @@ class BackupMediaCloneCase(unittest.TestCase):
         self.assertEqual(error.exception.code, 'BUNDLE_INVALID')
         self.assertFalse((self.fixture.root/'bundle'/'manifest.json').exists())
 
-    def test_clone_full_flush_failure_cannot_publish_completion(self):
-        with mock.patch.object(io, 'full_flush', side_effect=OSError('owned flush fault')):
+    def test_backup_flushes_media_as_a_batch_after_each_fallback_sync(self):
+        second = self.source.with_name('b-fixture-second')
+        second.write_bytes(self.source.read_bytes())
+        second.chmod(0o600)
+        self.fixture.sql(self.fixture.path,
+                         'INSERT INTO media_intents SELECT ?,actor_id,revision,state,?,authority_id,'
+                         'authority_epoch,name,content_type,size_bytes,sha256,?,inline '
+                         'FROM media_intents WHERE id=?',
+                         ('second', 'second-op', second.name, 'private'))
+        full_flush, sync, clone_file = io.full_flush, os.fsync, io._clone_file
+
+        for fallback in (False, True):
+            with self.subTest(fallback=fallback):
+                name = 'copied' if fallback else 'cloned'
+                root = self.fixture.root / name
+                events = []
+                clones = []
+
+                def path_of(fd):
+                    raw = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024))
+                    return Path(os.fsdecode(raw.split(b'\x00', 1)[0])).resolve()
+
+                def flushed(fd):
+                    path = path_of(fd)
+                    self.assertFalse((root/'manifest.json').exists() and path != root)
+                    events.append(('full', path))
+                    full_flush(fd)
+
+                def synced(fd):
+                    path = path_of(fd)
+                    self.assertEqual(path.read_bytes(), self.source.read_bytes())
+                    events.append(('sync', path))
+                    sync(fd)
+
+                def cloned(fd, dest):
+                    result = False if fallback else clone_file(fd, dest)
+                    clones.append(result)
+                    return result
+
+                with mock.patch.object(io, 'full_flush', side_effect=flushed), \
+                     mock.patch.object(os, 'fsync', side_effect=synced), \
+                     mock.patch.object(io, '_clone_file', side_effect=cloned):
+                    bundle = self.fixture.backup(name=name)
+                self.assertEqual(clones, [not fallback, not fallback])
+                expected = [('sync', root/'media'/blob.name) for blob in (self.source, second)] if fallback else []
+                expected.extend(('full', path) for path in (
+                    root/'data.sqlite3', root/'media', root, root.parent, root/'.manifest.json.tmp', root,
+                ))
+                self.assertEqual(events, expected)
+                self.fixture.api().inspect(bundle['bundle_path'], expected_digest=bundle['bundle_digest'])
+
+    def test_final_data_full_flush_failure_cannot_publish_completion(self):
+        root = self.fixture.root/'bundle'
+        full_flush = io.full_flush
+
+        def fail_batch(fd):
+            target = root/'data.sqlite3'
+            self.assertTrue((root/'media'/self.source.name).is_file())
+            if io.identity(os.fstat(fd)) == io.identity(target.stat()):
+                raise OSError('owned final data flush fault')
+            full_flush(fd)
+
+        with mock.patch.object(io, 'full_flush', side_effect=fail_batch):
             with self.assertRaises(io.RecoveryError) as error:
                 self.fixture.backup()
         self.assertEqual(error.exception.code, 'BACKUP_UNCONFIRMED')
-        self.assertFalse((self.fixture.root/'bundle'/'manifest.json').exists())
+        self.assertFalse((root/'manifest.json').exists())
+
+    def test_fallback_sync_failure_cannot_publish_completion(self):
+        root = self.fixture.root/'bundle'
+        with mock.patch.object(io, '_clone_file', return_value=False), \
+             mock.patch.object(os, 'fsync', side_effect=OSError('owned fallback sync fault')):
+            with self.assertRaises(io.RecoveryError) as error:
+                self.fixture.backup(bounded_copy=True)
+        self.assertEqual(error.exception.code, 'BACKUP_UNCONFIRMED')
+        self.assertFalse(root.exists())
 
     def test_hard_link_claiming_clone_success_is_rejected(self):
         def hard_link(fd, dest):

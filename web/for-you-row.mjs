@@ -39,7 +39,7 @@ export function forYouWords(doc, text, { partial = false } = {}) {
   return [...content.childNodes];
 }
 
-export function forYouRow(doc, wait, open, place = null) {
+export function forYouRow(doc, wait, open, place = null, dossierLink = null) {
   const row = element(doc, 'div', 'agent-card-wait-row');
   const words = element(doc, place ? 'strong' : 'span', 'agent-card-wait-source');
   if (wait.kind === 'release') words.textContent = wait.text;
@@ -61,7 +61,7 @@ export function forYouRow(doc, wait, open, place = null) {
     const kind = wait.kind === 'preview' ? 'To accept' : wait.kind === 'message' ? 'Message' : 'Question';
     meta.append(element(doc, 'span', 'agent-card-wait-kind', kind));
   }
-  if (wait.dossier_title) meta.append(' · ', element(doc, 'span', 'agent-card-wait-dossier', wait.dossier_title));
+  if (wait.dossier_title) meta.append(' · ', dossierLink ?? element(doc, 'span', 'agent-card-wait-dossier', wait.dossier_title));
   if (Number.isFinite(wait.sent_ms)) meta.append(' · ', timeNode(wait.sent_ms, doc));
   meta.title = meta.textContent;
   if (place) row.append(meta, words);

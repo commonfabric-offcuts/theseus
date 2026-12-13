@@ -107,8 +107,21 @@ uses the viewer's local time today and includes the date on earlier days.
 Opening the fold hides the time. Optional Settled appears after Where and
 before Log. The plain CLI
 shows the first nonempty line of each section. Use `aim-next --json cover ROOT`
-to read the full Markdown. Standing words are the lead for a structured
-cover. Use one or two plain sentences there.
+to read the full Markdown. The cover and its preview lead with the first
+sentence of Where it stands. An opening paragraph without sentence punctuation
+is the lead on its own. When the lead comes from a standalone list, More
+opens the original list with its quote ranges.
+Covers with a Settled section can use its summary when Where it stands is
+empty. The cover labels the lead TL;DR, or Finding for research. A first
+sentence longer than 160 characters ends in an ellipsis with its full text on
+hover. Opening the fold after a capped lead reveals the full sentence and
+the rest of the standing words in order. An empty lead
+reads “not written yet” and the existing refresh control requests an update.
+
+CLI cover and birth writes warn on stderr when the saved cover has neither
+standing words nor Settled. A refresh request also reports a missing lead.
+A newly supplied first sentence longer than 160 characters produces a
+length warning. A warning leaves the write or request successful.
 
 After a plain CLI cover write, the echo adds summaries for a section made up
 of one task list and for tables with Step and State columns. A Track summary
@@ -435,7 +448,7 @@ migrates a store.
 ## Counting dossiers waiting on the reader (item 705)
 
 The agent pill, For you card, Waiting on you list, topic title, outline
-and Open dossiers count distinct dossiers. An open question or authored Ask
+and the Dock count distinct dossiers. An open question or authored Ask
 wait makes a dossier a question. A dossier whose only wait is an unaccepted
 payload counts as one to accept. Archiving a dossier through the payload's
 message drops that acceptance from the reader's count. Moving the dossier to
@@ -444,16 +457,21 @@ Restoring the dossier shows the wait again if the payload still needs
 acceptance and the reader's archive boundary allows it. When both kinds occur,
 the reader sees the split, for example “2 questions · 3 to accept”. The headings in For you and
 Waiting on you show the split. Compact chips give its wording in their tips.
-Open dossiers keeps the category in each waiting row's accessible label.
+The Dock keeps the category in each waiting row's accessible label.
 An agent's count includes each dossier where that agent has an open wait.
 Each surface uses the dossier's category, including when its question and
 its preview come from different agents. Two asks from one agent in the same
 dossier count once.
 
+An Ask in the reader's Checking section is omitted from wait counts, oldest
+wait links, and owner notices while the check awaits confirmation. The dossier
+still counts if another wait needs attention. The Ask counts again when the
+asker confirms it or the reader pulls back the check.
+
 The existing reads carry the split as `wait_counts: {questions, to_accept}`.
 A topic's opening carries the topic split alongside its agent attention.
-The outline uses the same counts for each topic and outcome, and Open
-dossiers uses the same rule for each of its visible rows. The older
+The outline uses the same counts for each topic and outcome, and the Dock
+uses the same rule for each of its visible rows. The older
 `cover_waiting` projection still serves readers of its existing contract.
 Working and Waiting on others keep their separate meanings.
 

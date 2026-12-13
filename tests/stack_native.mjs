@@ -9665,13 +9665,13 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const p = await open(topic, device, topic, ids.root);
       await away(p);
       if (device === 'laptop') {
-        // → past ⋯ lands on the right rail's place, as from the messages: once the rail has drawn its rows.
+        // → past Close lands on the right rail's place once the rail has drawn its rows.
         await until(() => p.evaluate("[...document.querySelectorAll('#things [role=treeitem]')].some(e=>e.checkVisibility())"), 'laptop: the right rail shows its rows');
-        const seen = [await keyFrom(p, ids.root, 'menu', 'ArrowLeft'), await keyFrom(p, ids.root, 'pop-out', 'ArrowLeft'),
-          await keyFrom(p, ids.root, 'keep', 'ArrowLeft'), await keyFrom(p, ids.root, 'reply', 'ArrowLeft'),
-          await keyFrom(p, ids.root, 'reply', 'ArrowRight'), await keyFrom(p, ids.root, 'keep', 'ArrowRight'),
-          await keyFrom(p, ids.root, 'pop-out', 'ArrowRight'), await keyFrom(p, ids.root, 'menu', 'ArrowRight')];
-        assert.deepEqual(seen, ['pop-out', 'keep', 'reply', `message:${ids.root}`, 'keep', 'pop-out', 'menu', 'right rail'],
+        const seen = [await keyFrom(p, ids.root, 'keep', 'ArrowLeft'), await keyFrom(p, ids.root, 'menu', 'ArrowLeft'),
+          await keyFrom(p, ids.root, 'pop-out', 'ArrowLeft'), await keyFrom(p, ids.root, 'reply', 'ArrowLeft'),
+          await keyFrom(p, ids.root, 'reply', 'ArrowRight'), await keyFrom(p, ids.root, 'pop-out', 'ArrowRight'),
+          await keyFrom(p, ids.root, 'menu', 'ArrowRight'), await keyFrom(p, ids.root, 'keep', 'ArrowRight')];
+        assert.deepEqual(seen, ['menu', 'pop-out', 'reply', `message:${ids.root}`, 'pop-out', 'menu', 'keep', 'right rail'],
           'laptop: arrows follow the covered dossier title tools and then reach the right rail');
       } else {
         for (const width of [390, 375, 320]) {
@@ -9885,7 +9885,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
             await until(() => p.evaluate(`Boolean(document.querySelector('.message-menu-list [data-menu-key="keep-dossier"]'))`), 'More offers Keep after it folds');
             const top = await p.evaluate(`[...document.querySelectorAll('.message-menu-list button[data-menu-key]')].slice(0,2)
               .map(button=>[button.dataset.menuLabel,Boolean(button.querySelector('svg.glyph'))])`);
-            assert.deepEqual(top, [['Ask for update', true], ['Keep in Open dossiers', true]],
+            assert.deepEqual(top, [['Ask for update', true], ['Close', true]],
               'More starts with the two folded actions and their glyphs');
             await p.key('Escape');
             await until(() => p.evaluate(`!document.querySelector('.message-menu-list')`), 'Escape closes the fitted bar menu');

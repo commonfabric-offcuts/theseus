@@ -46,7 +46,7 @@ test('580 a moved reply orders by its revision without changing its identity or 
   assert.deepEqual(ids(stack.replies), ['m3', 'm4', 'm2']);
   assert.equal(stack.newest, 4, 'the dossier still carries its newest send sequence');
   assert.equal(stack.parents.get('m3'), 'm2');
-  assert.equal(rowsOf(stack, { kept: () => false, newOpen: false }).at(-1).item.id, 'm2');
+  assert.equal(rowsOf(stack, { kept: () => false }).at(-1).item.id, 'm2');
   const [partial] = gather([moved, lastSent, earlier]);
   assert.equal(partial.head.id, 'm3');
   assert.deepEqual(ids(partial.replies), ['m4', 'm2']);
@@ -240,9 +240,9 @@ test('a join the reader makes shows where it went: the stack it goes into open, 
     assert.deepEqual(words(after(up)), ['join m1', 'm1', 'm2', 'm3'], 'B whole, then A under its join line with every read reply');
     assert.ok(words(after(up)).includes(up.select), 'the message acted on shows');
   }
-  // Folded, the newest reply keeps its immediate parent under the join line.
+  // Folded, a new reply keeps its immediate parent under the join line.
   const joined = stacksOf(items.map(item => item.id === 'm1' ? { ...item, acts: { joined: { into: 'm4', by: 'owner', at_ms: 5 } } } : item));
-  assert.deepEqual(words(rowsOf(joined[0], { level: 'folded' })), ['join m1', 'm1 (folded)', '1 more reply', 'm3'], 'folded keeps the latest reply and its immediate parent');
+  assert.deepEqual(words(rowsOf(joined[0], { level: 'folded', unread: item => item.id === 'm3' })), ['join m1', 'm1 (folded)', '1 more reply', 'm3'], 'folded keeps the new reply and its immediate parent');
   // ⇧⌘↓ from a reply of the newer stack: it joins the older one below, which opens.
   const down = joinShown(stacksOf([message(1), message(2, { reply_to: 'm1' }), message(3), message(4, { reply_to: 'm3' })]), 0, 'down', 'm4');
   assert.deepEqual(down, { act: { id: 'm3', into: 'm1' }, open: 'm1', level: 'open', select: 'm4' });
@@ -272,7 +272,9 @@ test('a join interleaves both stacks oldest first under the head, the join line 
   assert.deepEqual(shownRows(later), ['join A', 'A', 'b1', 'a2', 'b3', 'a11'], 'a reply to the joined stack\'s message lands last');
   const after = stacksOf([...tonys(), named('a11', 11, { reply_to: 'A' }), named('b12', 12, { reply_to: 'b1' })])[0];
   assert.deepEqual(ids(after.replies).slice(-2), ['a11', 'b12'], 'a reply to the head\'s own reply lands last too');
-  assert.deepEqual(shownRows(after, 'folded'), ['1 earlier reply', 'b1 (folded)', '3 more replies', 'b12'], 'the newest reply keeps one compact parent');
+  assert.deepEqual(words(rowsOf(after, { unread: item => item.id === 'b12' })),
+    ['1 earlier reply', 'b1 (folded)', '3 more replies', 'b12'], 'the new reply keeps one compact parent');
+  assert.deepEqual(shownRows(after, 'folded'), ['5 earlier replies', 'b12'], 'a read latest reply stays without its earlier context');
   // Joined by someone else first, or later: the rule is the sequence, not the order of the joins.
   assert.deepEqual(ids(stacksOf(tonys({ joined: { into: 'B', by: 'owner', at_ms: 1 } }))[0].replies), ['A', 'b1', 'a2', 'b3']);
 });

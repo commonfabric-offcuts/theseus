@@ -10,11 +10,12 @@ const short={reset:'reset place',moves:'move or join…'};
 // Classification changes presentation only; exact offered items/acts stay owned
 // by their source. In particular two start buttons never share an action.
 export function messagePaletteParts(items) {
-  const marks=new Map(),keys=[],rows=[],danger=[],leading=[];let link=null;
+  const marks=new Map(),keys=[],rows=[],danger=[],leading=[];let link=null,reply=null;
   for(const item of items) {
     const key=keyOf(item);
     if(key==='rename'||item.label==='Rename'||/^Break out paragraphs/.test(item.label))continue;
-    if(item.toolbarOverflow)leading.push(item);
+    if(key==='reply')reply=item;
+    else if(item.toolbarOverflow)leading.push(item);
     else if(key==='Copy Link')link=item;
     else if(key==='Mark read'||key==='Mark unread'){if(!marks.has('read'))marks.set('read',item);}
     else if(key==='star'||key==='aside'&&!item.showLabel)marks.set(key,item);
@@ -25,7 +26,8 @@ export function messagePaletteParts(items) {
   const rank=item=>{const n=rowOrder.indexOf(keyOf(item));return n<0?rowOrder.length:n;};
   rows.sort((a,b)=>rank(a)-rank(b));
   const topic=rows.find(item=>keyOf(item)==='Start a topic from this'),dossier=rows.find(item=>keyOf(item)==='Start a new dossier');
-  return {marks:['star','read','aside'].flatMap(key=>marks.has(key)?[marks.get(key)]:[]),link,keys,danger,leading,
+  return {marks:['star','read','aside'].flatMap(key=>marks.has(key)?[marks.get(key)]:[]),link,keys,danger,
+    leading:reply?[reply,...leading]:leading,
     rows:topic&&dossier?rows.flatMap(item=>item===topic?[[topic,dossier]]:item===dossier?[]:[item]):rows};
 }
 

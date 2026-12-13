@@ -181,6 +181,33 @@ def main():
                      "VALUES ('role-fixture',1,?,'owner',0)", (1 | 4 | 64,))
         else:
             case.prepare_team()
+            if "--topic-pill-actions" in sys.argv or "--topic-pill-menu" in sys.argv:
+                case.sql("UPDATE actors SET name='carbon' WHERE id='agent-a'")
+                case.sql("UPDATE actors SET name='Lin' WHERE id='visitor-person'")
+                case.committed(case.command("participation.set", {"actor_id": "visitor-person", "present": True},
+                                            {"topic_id": "t1"}))
+            if "--topic-pill-menu" in sys.argv:
+                name = ("CoordinationNotes" * 23)
+                case.sql("UPDATE actors SET name=? WHERE id='watcher'", (name,))
+                case.committed(case.command("participation.set", {"actor_id": "watcher", "present": True},
+                                            {"topic_id": "t1"}))
+                for index in (0, 11):
+                    helper = f"header-helper-{index:02d}"
+                    case.member(helper, f"Helper {index:02d}")
+                    case.committed(case.command("participation.set", {"actor_id": helper, "present": True},
+                                                {"topic_id": "t1"}))
+            if "--topic-pill-settings" in sys.argv:
+                case.sql("INSERT INTO agent_invitations VALUES ('agent-a','w1','owner')")
+                case.sql("INSERT INTO actors(id,kind,name) VALUES "
+                         "('directory-alba','human','Alba'),('directory-beth','human','Beth')")
+                workspace = {"workspace_id": "w1"}
+                version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                case.committed(case.command("workspace.member_set", {"actor_id": "visitor-person", "present": True},
+                                            workspace, {"workspace_revision": version}))
+                if "--topic-pill-settings-handoff" in sys.argv:
+                    version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                    case.committed(case.command("workspace.owner_set", {"owner_id": "visitor-person"},
+                                                workspace, {"workspace_revision": version}))
             if "--agent-day-notebook" in sys.argv:
                 case.committed(case.command("memory.create",
                     {"title": "Rail layout notes", "body": "Notes stay beside the agent day.",
@@ -201,11 +228,21 @@ def main():
                 case.prepare_long_card_copy()
         profile = case.path.parent / "team-owner.json"
         reader = "owner"
+        if "--setup-topics-reader" in sys.argv:
+            reader = "visitor-person"
+            workspace = {"workspace_id": "w1"}
+            version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+            case.committed(case.command("workspace.member_set", {"actor_id": reader, "present": True},
+                                        workspace, {"workspace_revision": version}))
         if "--topic-add-reader" in sys.argv:
             reader = "visitor-person"
             case.committed(case.command("participation.set", {"actor_id": reader, "present": True}, {"topic_id": "t1"}))
+        if "--topic-pill-menu-reader" in sys.argv:
+            reader = "visitor-person"
         write_profile(profile, case.path, case.store.instance_id, reader, binding=case.binding)
         server = server_for_profile(profile, 0, ROOT / "web")
+        if "--topic-pill-settings" in sys.argv:
+            server.operator_actor = "owner"
         listener = Thread(target=server.serve_forever)
         listener.start()
         try:
@@ -213,6 +250,35 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "topic-pill-settings-seat" and "--topic-pill-settings" in sys.argv:
+                    workspace = {"workspace_id": "w1"}
+                    version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                    seat = case.committed(case.command("workspace.hosted_seat_add", {"name": "Settings seat", "role": "Check settings."},
+                                                       workspace, {"workspace_revision": version}))["seat"]
+                    case.committed(case.command("participation.set", {"actor_id": seat["agent_id"], "present": True},
+                                                {"topic_id": "t1"}))
+                    answer = seat
+                elif request["method"] == "topic-pill-settings-end" and "--topic-pill-settings" in sys.argv:
+                    answer = case.committed(case.command("workspace.hosted_seat_end", {},
+                        {"workspace_id": "w1", "seat_request_id": request["seat"]}, {"seat_revision": request["version"]}))
+                elif request["method"] == "setup-topics-undo-title":
+                    title = ("A long title about workshop scheduling and the evidence for release. " * 18).strip()
+                    case.sql("UPDATE topics SET title=? WHERE id='build-topic'", (title,))
+                    answer = title
+                elif request["method"] == "setup-topics-fill":
+                    from aim_next.contract import LIMITS
+                    target = {"topic_id": "t1"}
+                    count = len(case.store.view("owner", "topic", target)["participants"])
+                    for index in range(count, LIMITS["topic_participants"]):
+                        actor = f"setup-undo-filler-{index}"
+                        case.store.register_actor(actor, "human", f"Participant {index}")
+                        case.committed(case.command("participation.set", {"actor_id": actor, "present": True}, target))
+                    answer = len(case.store.view("owner", "topic", target)["participants"])
+                elif request["method"] == "setup-topics-concurrent-update":
+                    current = case.store.view("owner", "topic", {"topic_id": "build-topic"})["topic"]
+                    case.post("The checklist had another update.", ms=int(time.time() * 1000), topic="build-topic")
+                    answer = {"previous": current["version"],
+                              "current": case.store.view("owner", "topic", {"topic_id": "build-topic"})["topic"]["version"]}
                 elif request["method"] == "message-update-hover":
                     case.topic("t-update-hover", "Message update controls")
                     now = int(time.time() * 1000)
@@ -268,7 +334,7 @@ def main():
                     helpers = [f"roster-helper-{index:02d}" for index in range(10)]
                     for index, actor in enumerate(helpers):
                         case.member(actor, f"Workshop coordination helper {index:02d}")
-                    for count in (1, 4, 12):
+                    for count in request.get("counts", (1, 4, 12)):
                         topic = f"add-crowd-{count}"
                         case.topic(topic, f"Add to the workshop with {count} people", actor="owner")
                         if count == 1:
@@ -285,6 +351,7 @@ def main():
                     actor = request["actor"]
                     words = request["words"]
                     answer = case.post(words, ms=int(time.time() * 1000), actor=actor, intent="ask",
+                                       topic=request.get("topic", "t1"),
                                        addressees=["owner"], divergence_reason="A separate desktop header fixture question.",
                                        ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
                                            "actor_id": "owner", "text": words, "options": ["Yes", "Later"],
@@ -499,6 +566,37 @@ def main():
                         {"payload": release_card(commit="%040x" % 9, state="live")},
                         {"message_id": card}, {"message_revision": 1}))
                     answer = {"root": root, "card": card, "release_topic": notes, "delivery_link": delivery_link}
+                elif request["method"] == "dismissed-wait-header":
+                    now = int(time.time() * 1000)
+                    preview = case.post("Review the older design", ms=now, actor="agent-a",
+                                        divergence_reason="The design is its own dossier.")
+                    cover = case.store.view("owner", "dossier_cover", {"message_id": preview})
+                    case.committed(case.command("stack.cover", {
+                        "payload": {"kind": "preview", "message_id": preview, "text": "Review the older design"},
+                    }, {"message_id": preview}, {"cover_revision": cover["cover_revision"]}, actor="owner"))
+                    for index in range(42):
+                        case.post("A separate note %d" % index, ms=now + index + 1, actor="agent-a",
+                                  divergence_reason="A distinct fixture note above the older wait.")
+                    asks = {}
+                    for offset, name in enumerate(("popped", "checking", "opened"), 43):
+                        words = "Review the %s question" % name
+                        asks[name] = case.post(words, ms=now + offset, actor="agent-a", intent="ask",
+                                               addressees=["owner"], divergence_reason="A separate fixture question.",
+                                               ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                                   "actor_id": "owner", "text": words, "options": ["Yes", "Later"],
+                                                   "default": "Later", "reason": None,
+                                               }]})
+                    args = {"topic_id": "t1"}
+                    page = case.store.view("owner", "topic_open_dossiers", args)
+                    assert len(page["items"]) == 40 and all(row["root_id"] != preview for row in page["items"])
+                    more = case.store.view("owner", "topic_open_dossiers", dict(args, cursor=page["next_cursor"]))
+                    assert preview in [row["root_id"] for row in more["items"]]
+                    answer = {"preview": preview, **asks}
+                elif request["method"] == "dismissed-wait-revise":
+                    root = request["root"]
+                    previous = case.store.view("owner", "dossier_cover", {"message_id": root})
+                    answer = case.committed(case.command("stack.cover", {"stands": "The older design has changed."},
+                        {"message_id": root}, {"cover_revision": previous["cover_revision"]}, actor="owner"))
                 elif request["method"] == "for-you-topic-header":
                     elsewhere = "t-for-you-elsewhere"
                     case.topic(elsewhere, "Other work")
@@ -677,6 +775,22 @@ def main():
                         {"message_id": request["source"]}, {"message_revision": 1}, actor="agent-a"))
                 elif request["method"] == "for-you-link-unrelated":
                     answer = case.post("Unrelated fixture words.", ms=int(time.time() * 1000))
+                elif request["method"] == "for-you-arrivals-955":
+                    now = int(time.time() * 1000)
+                    actor = request.get("actor", "agent-a")
+                    messages = []
+                    for index in range(request.get("count", 1)):
+                        text = f"{request['word']} {index + 1}?"
+                        if actor == "owner":
+                            messages.append(case.post(text, ms=now + index, actor=actor))
+                            continue
+                        messages.append(case.post(text, ms=now + index, actor=actor, intent="ask",
+                                                  addressees=["owner"], divergence_reason="A separate arrival.",
+                                                  ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                                      "actor_id": "owner", "text": text, "options": ["Keep", "Change"],
+                                                      "default": "Keep", "reason": None,
+                                                  }]}))
+                    answer = {"messages": messages}
                 elif request["method"] in ("agent-card-waits", "dossier-wait-counts"):
                     split = request["method"] == "dossier-wait-counts"
                     now = int(time.time() * 1000)
@@ -809,6 +923,40 @@ def main():
                     for (message_id,) in case.sql("SELECT id FROM messages WHERE author_id='owner' AND body=?", (request["body"],)):
                         source = case.store.view("owner", "source", {"kind": "message", "id": message_id})
                         answer.append({key: source[key] for key in ("body", "topic_id", "reply_to", "addressees", "intent", "attachments", "quotes")})
+                elif request["method"] == "agent-day-openings":
+                    now = int(time.time() * 1000)
+                    answer = [case.post(f"Earlier opening {number}", ms=now + number, addressees=["agent-a"], intent="tell")
+                              for number in range(1, 4)]
+                elif request["method"] == "cross-window-openings":
+                    topics = ["remote-window-a", "remote-window-b"]
+                    for topic, title in zip(topics, ("Window source A", "Window source B")):
+                        case.topic(topic, title)
+                    now = int(time.time() * 1000)
+                    roots = [case.post(f"Window opening {index + 1}", ms=now + index, topic=topic,
+                                       addressees=["agent-a"], intent="tell")
+                             for index, topic in enumerate([topics[0], topics[0], topics[1]])]
+                    parked = case.post("An older message joined into the open cover", ms=now + 3, topic=topics[0])
+                    case.post("An older reply travels with the joined message", ms=now + 4, topic=topics[0], reply_to=parked,
+                              reply_without_quote="This fixture concerns the whole dossier.")
+                    case.committed(case.command("stack.cover",
+                        {"nature": "Tracking", "stands": "Follow the open window"},
+                        {"message_id": roots[0]}, {"cover_revision": 0}))
+                    answer = {"topics": topics, "roots": roots, "parked": parked}
+                elif request["method"] == "cross-window-post":
+                    fields = {}
+                    if request.get("root"):
+                        fields.update(reply_to=request["root"], reply_without_quote="This fixture concerns the whole dossier.")
+                    answer = case.post(request["body"], ms=int(time.time() * 1000), topic=request["topic"],
+                                       actor=request.get("actor", "owner"), **fields)
+                elif request["method"] == "cross-window-join":
+                    answer = case.committed(case.command("stack.join", {"into": request["root"]},
+                        {"message_id": request["message"]}, {"join_revision": 0}))
+                elif request["method"] == "agent-day-live-reply":
+                    answer = case.post(request["body"], ms=int(time.time() * 1000), actor=request["actor"],
+                                       reply_to=request["parent"], addressees=["owner"], intent="tell",
+                                       reply_without_quote="This reply is to the whole message.")
+                elif request["method"] == "agent-day-refresh":
+                    answer = case.post("Refresh the agent page", ms=int(time.time() * 1000), actor="agent-a")
                 elif request["method"] == "inline-setup":
                     version = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
                     seat = case.committed(case.command("workspace.hosted_seat_add",
@@ -847,6 +995,13 @@ def main():
                 elif request["method"] == "topic-visitor-sent":
                     body, names, topic = case.sql("SELECT body,addressees,topic_id FROM messages WHERE id=?", (request["message_id"],))[0]
                     answer = {"body": body, "addressees": json.loads(names), "topic_id": topic}
+                elif request["method"] == "topic-pill-prepared":
+                    snapshot = case.store.view("owner", "submission", {"submission_id": request["submission_id"]})
+                    answer = {field: snapshot.get(field) for field in ("addressees", "intent", "whisper")}
+                elif request["method"] == "topic-pill-whisper-visibility":
+                    args = {"source_ref": {"kind": "message", "id": request["message_id"]}}
+                    answer = {actor: case.store.view(actor, "source", args).get("body")
+                              for actor in ("owner", "visitor-person", "agent-a", "relay", "watcher")}
                 elif request["method"] == "topic-visitor-membership":
                     revision = case.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
                     answer = case.committed(case.command("participation.set", {"actor_id": "relay", "present": request["present"]},
@@ -920,6 +1075,9 @@ def main():
                                                  "reason": None if options else "This asks for a go-ahead."}]})
 
                     two_day = aged_ask("agent-a", "Keep the earlier migration script?", now - 2 * day, ["Keep", "Drop"])
+                    if tag := request.get("checked_ask_tag"):
+                        case.committed(case.command("stack.tag", {"name": tag, "applied": True},
+                                                    {"message_id": two_day}, {"tag_revision": 0}))
                     day_preview = case.post("Day-old layout preview", ms=now - (day + 6 * hour),
                                             divergence_reason="781 day-old preview dossier")
                     delivered = case.post("Revised day-old mock", ms=now - (day + 5 * hour), actor="agent-b",

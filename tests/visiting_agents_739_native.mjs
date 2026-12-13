@@ -63,7 +63,7 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
     assert.deepEqual(report.visitor, { fill: 'rgba(0, 0, 0, 0)', border: 'dashed', width: '1px' });
     assert.notEqual(report.member.fill, report.visitor.fill);
     assert.notEqual(report.member.border, 'dashed');
-    assert.equal(await visitor.locator('.pill-name').getAttribute('title'), "Relay isn't in this topic · 1 waiting on you here");
+    assert.equal(await visitor.locator('.pill-name').getAttribute('title'), "Ask Relay · Relay isn't in this topic · 1 waiting on you here");
     await page.screenshot({ path: `${output}/${title}-title.png` });
 
     const badge = visitor.locator('.pill-wait-count');
@@ -92,7 +92,7 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
     await visitor.locator('.pill-name:not([data-visiting])').waitFor();
     await press(page.locator('#participants .topic-participation-undo button'));
     await visitor.locator('.pill-name[data-visiting]').waitFor();
-    await press(page.getByRole('button', { name: '‹ Feed', exact: true }));
+    await press(page.getByRole('tab', { name: 'Feed', exact: true }));
 
     await press(page.locator('#new-message'));
     const sheet = page.locator('#new-message-sheet'), writing = sheet.locator('#inline-writing-body');

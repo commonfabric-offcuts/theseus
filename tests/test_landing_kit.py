@@ -477,7 +477,8 @@ class Landing(Seat):
         bin_dir.mkdir()
         pull = {'state': 'OPEN', 'headRefOid': head, 'baseRefName': 'b'}
         gh = bin_dir / 'gh'
-        gh.write_text(f"#!/bin/sh\n[ \"$1\" = pr ] && [ \"$2\" = view ] || exit 90\nprintf '%s\\n' '{json.dumps(pull)}'\n")
+        gh_script = f"#!/bin/sh\n[ \"$1\" = pr ] && [ \"$2\" = view ] || exit 90\nprintf '%s\\n' '{json.dumps(pull)}'\n"
+        gh.write_text(gh_script)
         gh.chmod(0o755)
         self.env.update(PATH=str(bin_dir) + os.pathsep + self.env['PATH'],
                         FIXTURE_LIVE=str(live), FIXTURE_BASE=base, FIXTURE_HEAD=head, FIXTURE_TREE=tree)
@@ -489,10 +490,42 @@ class Landing(Seat):
         (modules / '__init__.py').touch()
         deploy = modules / 'deploy.py'
         deploy.write_text(
-            "import json, os, subprocess, sys\n"
+            "import json, os, shutil, subprocess, sys\n"
             "from collections import namedtuple\n"
             "from pathlib import Path\n"
-            "def load_config(path): return namedtuple('Config', 'path')(path)\n"
+            "from types import SimpleNamespace\n"
+            "def load_config(path):\n"
+            "    return namedtuple('Config', 'instance')(json.loads(Path(path).read_text())['instance'])\n"
+            "def shipped_between(config, base, source, *, group=None):\n"
+            "    assert group is None and base == os.environ['FIXTURE_BASE']\n"
+            "    trailers = subprocess.check_output(['git', '-C', os.environ['FIXTURE_LIVE'],\n"
+            "        'log', '--reverse', '--format=%(trailers:key=Pipeline,valueonly)', base+'..'+source], text=True)\n"
+            "    return [int(line) for line in trailers.splitlines() if line], []\n"
+            "def backup_database(config): return Path(config.instance) / 'data.sqlite3'\n"
+            "class InsufficientSpace(ValueError):\n"
+            "    def __init__(self, reading):\n"
+            "        self.reading = reading\n"
+            "        super().__init__('Backup disk guard: ' + json.dumps(reading, sort_keys=True))\n"
+            "def guard(instance, *, settings=None, database=None, backup_root=None, create=False, cleanup=True):\n"
+            "    assert cleanup is False and database == Path(instance) / 'data.sqlite3'\n"
+            "    free = int(os.environ.get('FIXTURE_FREE', 41_000_000_000))\n"
+            "    cost = 250_000_000\n"
+            "    projected = free - cost\n"
+            "    reading = {'backup_directory': str(backup_root or Path(instance) / 'backups'),\n"
+            "               'free_before': free, 'estimated_backup_bytes': cost, 'projected_free': projected,\n"
+            "               'backup_free_before': free, 'backup_projected_free': projected}\n"
+            "    if projected < 47_000_000_000:\n"
+            "        reading['warning'] = 'System disk is projected to have less than 47 GB free'\n"
+            "    if projected < 40_000_000_000:\n"
+            "        raise InsufficientSpace(reading)\n"
+            "    return reading\n"
+            "backup_space = SimpleNamespace(TARGET=50_000_000_000, WARNING=47_000_000_000, MINIMUM=40_000_000_000,\n"
+            "                               InsufficientSpace=InsufficientSpace, guard=guard)\n"
+            "def chrome_path():\n"
+            "    if os.environ.get('FIXTURE_CHROME_MISSING'):\n"
+            "        raise ValueError('Chrome for Testing is not executable')\n"
+            "    return '/fixture/chrome'\n"
+            "release_check = SimpleNamespace(chrome_path=chrome_path)\n"
             "def runner_policy(config, source):\n"
             "    return {'kind': os.environ.get('FIXTURE_RUNNER_POLICY', 'keep'), 'reason': 'fixture'}\n"
             "def admit(config, source, *, producer=None, github=None):\n"
@@ -545,12 +578,14 @@ class Landing(Seat):
         }))
         folder = self.folder()
         self.env['FIXTURE_FOLDER'] = str(folder)
-        (folder / 'SPEC.json').write_text(json.dumps({
+        spec_path = folder / 'SPEC.json'
+        landing_spec = {
             'kind': 'judged-first', 'wt': str(candidate), 'base': base, 'source': head, 'tree': tree, 'pr': 1,
             'items': [1300], 'piece': 'p', 'topic': 't', 'release': 2, 'review': 'Fixture review', 'title': 'Fixture',
             'files': 1, 'guard': self.settings['guard'], 'review_head': head, 'approved_head': head,
             'judgment': {'producer_runs': [11], 'verdict_checks': [12], 'audit': 'm-audit'},
-        }))
+        }
+        spec_path.write_text(json.dumps(landing_spec))
         (folder / 'MERGE-BODY.txt').write_text('Fixture\n\nPipeline: 1300\n')
         profile = Path(self.settings['profile'])
         selected_profile = profile.read_text()
@@ -603,6 +638,31 @@ class Landing(Seat):
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn('Confirm the admitted group merge before another landing can merge', blocked.stdout)
         self.assertFalse((folder / 'PRE-MERGE.json').exists())
+        for variable, value, reason in (
+            ('FIXTURE_FREE', '40000000000', 'Backup disk guard'),
+            ('FIXTURE_CHROME_MISSING', '1', 'Chrome for Testing is not executable'),
+        ):
+            with self.subTest(variable=variable):
+                self.env[variable] = value
+                blocked = self.run_kit('land.py', folder, '--preflight')
+                del self.env[variable]
+                self.assertNotEqual(blocked.returncode, 0, blocked.stdout)
+                self.assertIn(reason, blocked.stdout)
+                self.assertFalse((folder / 'fixture-admission-called').exists())
+        extra_head = git(candidate, 'commit-tree', tree, '-p', head, '-m', 'Extra history\n\nPipeline: 1200')
+        git(candidate, 'checkout', '--detach', extra_head)
+        spec_path.write_text(json.dumps(dict(landing_spec, source=extra_head,
+                                             review_head=extra_head, approved_head=extra_head)))
+        gh.write_text(gh_script.replace(head, extra_head))
+        blocked = self.run_kit('land.py', folder, '--preflight')
+        git(candidate, 'checkout', '--detach', head)
+        gh.write_text(gh_script)
+        spec_path.write_text(json.dumps(landing_spec))
+        self.assertNotEqual(blocked.returncode, 0, blocked.stdout)
+        self.assertIn('Prospective merge ships Pipeline items [1200, 1300]. Landing expects [1300].',
+                      blocked.stdout + blocked.stderr)
+        self.assertFalse((folder / 'fixture-admission-called').exists())
+        (folder / 'PRE-MERGE.json').unlink()
         for policy in ('keep', 'restart'):
             with self.subTest(policy=policy):
                 self.env['FIXTURE_RUNNER_POLICY'] = policy
@@ -1654,7 +1714,7 @@ class AdmissionCompatibility(unittest.TestCase):
 
 
 class BackupAndRehearsal(Seat):
-    def backed_up_board(self, *, with_media=False, unreadable_newer=False, with_people=False):
+    def backed_up_board(self, *, with_media=False, unreadable_newer=False, with_people=False, backup_root=None):
         from aim_next import Store, initialize
         from aim_next.profile import write_profile
 
@@ -1727,17 +1787,67 @@ class BackupAndRehearsal(Seat):
                 connection.close()
         self.settings['profile'] = str(profile)
         self.write_config()
-        (Path(self.settings['coordinator']) / 'deploy-trains.json').write_text(
-            json.dumps({'instance': str(instance), 'server_profile': profile.name}))
+        settings = {'instance': str(instance), 'server_profile': profile.name}
+        if backup_root is not None:
+            settings['backup_root'] = str(backup_root)
+        (Path(self.settings['coordinator']) / 'deploy-trains.json').write_text(json.dumps(settings))
         folder = self.folder()
         (folder / 'SPEC.json').write_text(json.dumps({'base': head, 'release': 2, 'items': [1]}))
         self.assertFalse((instance / 'backups').exists())
         saved = self.run_kit('backup_live.py', folder)
         self.assertEqual(saved.returncode, 0, saved.stderr)
         backup = json.loads(saved.stdout)['bundle_path']
-        self.assertEqual((instance / 'backups').stat().st_mode & 0o777, 0o700)
+        selected = Path(backup_root) if backup_root is not None else instance / 'backups'
+        self.assertEqual(Path(backup).parent, selected)
+        self.assertEqual(selected.stat().st_mode & 0o777, 0o700)
         self.assertTrue(json.loads((folder / 'BACKUP-VERIFIED.json').read_text())['verified'])
         return live, head, folder, backup, older, newer
+
+    def test_premerge_and_predeploy_write_verified_bundles_to_the_configured_root(self):
+        from aim_next import backup
+        from tools import deploy
+        from tools.ci_known_reds import read_json
+
+        root = self.root / 'backup-volume' / 'backups'
+        root.parent.mkdir()
+        live, _, folder, premerge, _, _ = self.backed_up_board(with_media=True, backup_root=root)
+        instance = Path(self.settings['instance'])
+        config_path = Path(self.settings['coordinator']) / 'deploy-trains.json'
+        raw = read_json(config_path)
+        raw.update(live=str(live), port=9599, runner_profile='test.json', runner_id='fixture', routes='routes.json')
+        config_path.write_text(json.dumps(raw))
+        deploy_config = deploy.load_config(config_path)
+        database = instance / 'data.sqlite3'
+        disk = deploy.backup_space.guard(instance, database=database, backup_root=deploy_config.backup_root, create=True)
+        destination = deploy.recheck_backup_volume(deploy_config, disk) / 'pre-deploy-20261210T100000'
+        result = deploy.take_backup(deploy_config, destination, True, database=database)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        pre_receipt = read_json(folder / 'BACKUP-VERIFIED.json')
+        deploy_receipt = json.loads(result.stdout)
+        self.assertEqual(pre_receipt['bundle_path'], premerge)
+        self.assertEqual(deploy_receipt['bundle_path'], str(destination))
+        for receipt in (pre_receipt, deploy_receipt):
+            verified = backup.inspect(receipt['bundle_path'], expected_digest=receipt['bundle_digest'])
+            self.assertEqual([row['name'] for row in verified['media']], ['fixture'])
+        self.assertEqual(read_json(folder / 'BACKUP-SPACE.json')['bundle_path'], premerge)
+        copies = self.root / 'copies'
+        copies.mkdir(mode=0o700)
+        copied = subprocess.run([sys.executable, '-I', str(live / 'bin' / 'aim-next-admin'),
+                                 'dev-copy', '--bundle', deploy_receipt['bundle_path'],
+                                 '--bundle-digest', deploy_receipt['bundle_digest'],
+                                 '--destination', str(copies / 'rollback')], capture_output=True, text=True)
+        self.assertEqual(copied.returncode, 0, copied.stdout + copied.stderr)
+        with sqlite3.connect('file:%s?mode=ro' % (copies / 'rollback' / 'data.sqlite3'), uri=True) as db:
+            self.assertEqual(db.execute('PRAGMA integrity_check').fetchone(), ('ok',))
+        raw['backup_root'] = '/Volumes/theseus-unmounted-test-volume/backups'
+        config_path.write_text(json.dumps(raw))
+        refused_folder = self.folder('1301')
+        shutil.copyfile(folder / 'SPEC.json', refused_folder / 'SPEC.json')
+        refused = self.run_kit('backup_live.py', refused_folder)
+        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+        self.assertIn('SSD not attached', refused.stderr)
+        self.assertFalse((refused_folder / 'BACKUP-VERIFIED.json').exists())
+        self.assertFalse((instance / 'backups').exists())
 
     def test_fresh_instance_backup_and_rehearsal_use_the_configured_seat(self):
         live, _, folder, backup, older, newer = self.backed_up_board()

@@ -11,6 +11,7 @@ import json
 import re
 import shlex
 
+from .agent_tldr import GUIDANCE as TLDR_GUIDANCE
 from .cover_echo import COVER_FIRST
 from .cover_values import COVER_KIND_GUIDANCE
 
@@ -55,6 +56,7 @@ def builder_notice(wake, announced_seq, deliveries=None, *, lane=None):
                    if SAFE_ID.fullmatch(workspace) else "aim-next piece with --take-next and --clock FILE")
         seat = f"Lane {lane} is free." if lane is not None and SAFE_ID.fullmatch(lane) else "Your lane is free."
         event = (f"Theseus verified Release {wake['release']}." if wake["kind"] == "ship"
+                 else "Theseus stepped aside a blocked Build piece." if wake.get("reason") == "blocked"
                  else "Theseus recorded the freeze handoff.")
         why = f"{event} {seat}"
         task = (f"Read the current Next order in {name}. Take the first eligible item with {command}, "
@@ -72,7 +74,8 @@ def builder_notice(wake, announced_seq, deliveries=None, *, lane=None):
         if lane is not None and SAFE_ID.fullmatch(lane):
             why += f" Your seat is in lane {lane}."
     else:
-        why = "Theseus woke this builder after its previous turn ended and the lane had work to continue."
+        why = ("A blocker cleared on your bound Build piece." if wake.get("reason") == "unblocked"
+               else "Theseus woke this builder after its previous turn ended and the lane had work to continue.")
     if not next_item:
         task = "Continue the interrupted work using your bound inbox."
     if wake["item"] is not None:
@@ -107,6 +110,7 @@ def developer_instructions(actor_id, cli, profile_path, broker=None):
         "Every agent reply (reply, post --reply-to, whisper or prepared send) must name a passage or say why it has no quote.",
         "Read source's raw Markdown and current revision; use --quote-revision N --quote-start S --quote-end E (zero-based Unicode code points).",
         "Core inserts that exact passage. Alternatively pass --without-quote REASON; Core shows the reason. A missing or stale choice is refused.",
+        TLDR_GUIDANCE,
         "The reply examples below also need your actual chosen passage flags or explicit reason.",
         "For progress: cover MESSAGE --now \"The build is running\" --next \"Verify the build\"",
         "In an outcome's conversation add --part while work is still owed; ordinary topics do not accept --part.",

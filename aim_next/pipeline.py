@@ -30,7 +30,7 @@ from itertools import islice
 from . import delegation
 from .contract import LIMITS, PIPELINE_ITEM_TITLE_BYTES, Refusal, _body, _identifier, _json, _page_size, _prefix
 from .delivery import _now_ms
-from . import builder_wake, outcome_rules, owner_signal, pipeline_state
+from . import builder_wake, outcome_rules, owner_signal, pipeline_slices, pipeline_state
 from .work import work_by_topic
 from .standing_conversation import partial
 from .whispers import actor_kind, private_source_refused
@@ -38,13 +38,15 @@ from .message_edit import held_refusal, is_held, words as message_words, withhel
 from .removal import value as removal_value
 from .day_cover import DayCover
 from .audit_handoff import AuditHandoffs
+from .pipeline_report import PipelineReport
 from .piece_freeze import PieceFreezes
 from . import prediction_miss
 from .release_chart import MAX_DATE_MS, UP_NEXT_COUNT
 from .piece_landing_path import PieceLandingPaths, UNCHECKED_FORECAST, forecast_wait
-from .ordinary_landing import (combined_group_offer, combined_offer, group_offer, landing_live_base,
+from .ordinary_landing import (combined_group_offer, combined_offer, group_member_state, group_offer, landing_live_base,
                                offer_state, read_group_sources, tell_offer)
-from .release_options import current_merge_gate, read_plan, release_options, save_plan, source_snapshot
+from .release_options import (GROUP_FALLBACK_WINDOW_MS, MAX_GROUP_PIECES, MIN_GROUP_PIECES, current_merge_gate,
+                              read_plan, release_options, save_plan, source_snapshot)
 from .judgment import SHA
 from .blocking import ASK_COLUMNS
 
@@ -281,7 +283,7 @@ def chart_ask_matches_item(db, workspace_id, message_id, number, release_by_work
         (piece_id, number)).fetchone() is not None
 
 
-class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
+class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, PipelineReport):
     """Store mixin: pipeline commands (4.1), the `pipeline`, `pipeline_item` and `pipeline_row` views (5.1)."""
 
     # ---- reading the records -------------------------------------------------
@@ -365,6 +367,13 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             shipped[row[2]] = {"release": row[0], "deployed_ms": row[1]}
         return shipped
 
+    def _item_completions(self, db, pipeline, releases=None):
+        if not pipeline["ships_in_releases"]:
+            return {}
+        if releases is None:
+            releases = self._shipped_numbers(db)
+        return pipeline_slices.resolve(pipeline_slices.read(db, pipeline["workspace_id"]), releases)
+
     def _shipped_in_ranges(self, releases, ranges):
         """Read only the recorded shipments that intersect the requested item numbers."""
         if not isinstance(ranges, list):
@@ -382,7 +391,11 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
     def _shipped(self, db, workspace, item, releases):
         """Whether and how an item is finished: its release record, the import's note, or its piece's last entry left done."""
         if workspace["ships_in_releases"] and item["number"] in releases:
-            return dict(releases[item["number"]])
+            completion = releases[item["number"]]
+            if completion.get("tracking_done"):
+                return {"note": "All tracked slices are complete", "settled_by_release": completion["release"]}
+            if "bundled_in" not in completion:
+                return dict(completion)
         if item["finished_note"]:
             return {"note": item["finished_note"]}
         done = db.execute("SELECT e.left_ms FROM pipeline_piece_members m JOIN pipeline_stage_entries e ON e.piece_id=m.piece_id "
@@ -396,23 +409,69 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         # What shipped is listed under its release, never in its section.
         return (row for row in rows if not self._shipped(db, pipeline, row, releases))
 
+    def _prerequisite_finished(self, db, pipeline, number, completions, *, dependency=None):
+        if dependency is None:
+            dependency = db.execute("SELECT * FROM pipeline_items WHERE workspace_id=? AND number=?",
+                                    (pipeline["workspace_id"], number)).fetchone()
+        return bool(dependency and (number in completions or self._shipped(db, pipeline, dependency, completions)))
+
+    def _need_for_build(self, db, pipeline, releases, workspace, number, sources, cache):
+        dependency = db.execute("SELECT * FROM pipeline_items WHERE workspace_id=? AND number=?",
+                                (pipeline["workspace_id"], number)).fetchone()
+        if dependency is None:
+            return None
+        if not pipeline["ships_in_releases"]:
+            return True if self._prerequisite_finished(db, pipeline, number, releases, dependency=dependency) else None
+        # Release records and their explicit slice coverage are both Live
+        # completion. The approval shortcut below is for ordinary work only.
+        if number in releases:
+            return True
+        if "[SCHEMA]" in dependency["title"].upper():
+            return None
+        piece = self._open_piece_of(db, pipeline["workspace_id"], number)
+        if self._prerequisite_finished(db, pipeline, number, releases, dependency=dependency):
+            freeze = self._piece_freeze(db, piece["id"]) if piece and piece["kind"] == "piece" else None
+            return None if freeze and freeze["judged"] else True
+        if not piece or piece["kind"] != "piece":
+            return None
+        if piece["id"] not in sources:
+            source = self._waiting_ordinary_source(db, workspace, piece)
+            ancestor = self._build_base_view(db, workspace, piece["id"], True, cache) if source else None
+            sources[piece["id"]] = None if ancestor and ancestor["needs_recheck"] else source
+        return sources[piece["id"]]
+
+    def _build_needs(self, db, pipeline, releases, workspace, item, needs, sources, cache):
+        unfinished, approved = [], []
+        for number in json.loads(item["needs"]):
+            if number not in needs:
+                needs[number] = self._need_for_build(db, pipeline, releases, workspace, number, sources, cache)
+            need = needs[number]
+            if need is None:
+                unfinished.append(number)
+            elif need is not True:
+                approved.append(dict(need, number=number))
+        heads = {need["head_commit"] for need in approved}
+        if len(heads) > 1:
+            unfinished.extend(need["number"] for need in approved)
+        base = {"head_commit": next(iter(heads)), "needs": approved} if len(heads) == 1 else None
+        return sorted(unfinished), base
+
     def _next_startable(self, db, pipeline, releases):
         """Use item prerequisites in the same transaction that advances the queue."""
-        workspace_id = pipeline["workspace_id"]
-        finished, skipped = {}, []
+        workspace = db.execute("SELECT * FROM workspaces WHERE id=?", (pipeline["workspace_id"],)).fetchone()
+        needs, sources, skipped = {}, {}, []
+        # The queue can use derived completion. Saved Build bases still
+        # need the actual release records to prove their exact source.
+        cache = {}
+        rules = pipeline_slices.read(db, pipeline["workspace_id"])
         for item in self._unshipped_section_items(db, pipeline, "next", releases):
-            unfinished = []
-            for number in json.loads(item["needs"]):
-                if number not in finished:
-                    dependency = db.execute("SELECT * FROM pipeline_items WHERE workspace_id=? AND number=?",
-                                            (workspace_id, number)).fetchone()
-                    finished[number] = bool(dependency and self._shipped(db, pipeline, dependency, releases))
-                if not finished[number]:
-                    unfinished.append(number)
+            if rules.get(item["number"], {}).get("mode") == "tracking":
+                continue
+            unfinished, base = self._build_needs(db, pipeline, releases, workspace, item, needs, sources, cache)
             if not unfinished:
-                return item, skipped
+                return item, skipped, base
             skipped.append({"number": item["number"], "unfinished_needs": unfinished})
-        return None, skipped
+        return None, skipped, None
 
     _next_release = staticmethod(next_release)
     _the_release = staticmethod(open_release)
@@ -432,6 +491,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             if live_ship is not None:
                 builder_wake.record_ship(db, workspace_id, release, ship_builds)
                 prediction_miss.record_release(self, db, workspace_id, release)
+            if ships and release["items"]:
+                self._sync_blocked_pieces_in_workspace(db, workspace_id, now=release["recorded_ms"])
             from .source_item_covers import notify
             for number in release["items"] if ships else ():
                 notify(self, db, workspace_id, number, release_subjects=True)
@@ -774,6 +835,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             # open: combine needs releases on, and configure keeps them on while one is).
             self._fact(db, workspace["id"], "ships", _now_ms(), actor, {"on": settings["ships_in_releases"]})
             self._settle(db, workspace["id"])
+        if settings["enabled"] and (shipping_changed or not bool(current and current["enabled"])):
+            self._sync_blocked_pieces_in_workspace(db, workspace["id"])
         self._event(db, workspace["id"], None, "configured", actor, {"before": before, "after": dict(settings, section_words=words)})
         version = self._bump(db, workspace["id"], "configured", release_subjects=shipping_changed)
         return {"workspace_id": workspace["id"], "pipeline_revision": version, "enabled": settings["enabled"]}, [
@@ -910,18 +973,47 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         version = self._bump(db, workspace["id"], item["number"], source_messages=[row[0] for row in rows if row[0]])
         return {"workspace_id": workspace["id"], "number": item["number"], "pipeline_revision": version}, []
 
+    def _edit_item_slices(self, db, actor, pipeline, workspace, item, rule):
+        if not self._steers(workspace, actor):
+            raise Refusal("FORBIDDEN", "Only the owner or coordinator records the slices of an item")
+        if not pipeline["ships_in_releases"]:
+            raise Refusal("PIPELINE_OFF", "Slice completion follows release records")
+        if (not isinstance(rule, dict) or set(rule) != {"mode", "children"}
+                or rule["mode"] not in ("bundle", "tracking")):
+            raise Refusal("INVALID_ARGUMENT", "Slices name bundle or tracking and the child item numbers")
+        workspace_id, parent = workspace["id"], item["number"]
+        children = json.loads(self._needs(rule["children"]))
+        if not children:
+            raise Refusal("INVALID_ARGUMENT", "Give at least one slice")
+        for number in children:
+            self._item_row(db, workspace_id, number)
+        if rule["mode"] == "tracking" and self._open_piece_of(db, workspace_id, parent):
+            raise Refusal("ITEM_UNDERWAY", "Set aside the parent's existing piece before making it a tracking item")
+        rules = pipeline_slices.read(db, workspace_id)
+        previous = rules.get(parent)
+        if previous and previous["mode"] != rule["mode"]:
+            raise Refusal("INVALID_ARGUMENT", "An item keeps how its slices are settled")
+        rule = {"mode": rule["mode"], "children": children}
+        if previous and rule != previous and parent in self._item_completions(db, pipeline):
+            if previous["mode"] == "tracking" or not set(previous["children"]).issubset(children):
+                raise Refusal("ITEM_SHIPPED", "A completed item keeps the slices it settled")
+        rules[parent] = rule
+        pipeline_slices.validate(rules)
+        pipeline_slices.write(db, workspace_id, rules)
+        return previous, rule
+
     def _command_pipeline_item_edit(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        allowed = {"title", "description", "size", "candidate_group", "raised_by", "raised_note", "needs", "gathering", "hands_on"}
+        allowed = {"title", "description", "size", "candidate_group", "raised_by", "raised_note", "needs", "gathering", "hands_on", "slices"}
         if set(target) != {"workspace_id", "number"} or not args or set(args) - allowed:
-            raise Refusal("INVALID_ARGUMENT", "Change an item's title, words, size, group, who raised it, what it needs or where it gathers")
+            raise Refusal("INVALID_ARGUMENT", "Change an item's title, words, size, group, who raised it, what it needs, its slices or where it gathers")
         workspace = self._workspace(db, actor, target["workspace_id"])
         pipeline = self._pipeline_on(db, workspace["id"])
         item = self._item_row(db, workspace["id"], target["number"])
         self._check_revision(envelope, "item_revision", item["version"])
         if ("raised_by" in args or "raised_note" in args) and actor not in (workspace["owner_id"], workspace["coordinator_id"]):
             raise Refusal("FORBIDDEN", "Only the owner or the coordinator changes who raised an item")
-        if ({"title", "size"} & set(args)) and self._shipped(db, pipeline, item, self._shipped_numbers(db)):
+        if ({"title", "size"} & set(args)) and self._shipped(db, pipeline, item, self._item_completions(db, pipeline)):
             raise Refusal("ITEM_SHIPPED", "A shipped item keeps its title and size")
         changes = {}
         if "title" in args:
@@ -953,6 +1045,14 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             before["hands_on"] = self._item_hands_on(db, workspace["id"], item["number"])
             self._set_item_hands_on(db, workspace["id"], item["number"], args["hands_on"])
             after["hands_on"] = args["hands_on"]
+        if "slices" in args:
+            before["slices"], after["slices"] = self._edit_item_slices(db, actor, pipeline, workspace, item, args["slices"])
+        if "slices" in after and before["slices"] != after["slices"]:
+            self._sync_blocked_pieces_in_workspace(db, workspace["id"])
+        elif "needs" in args:
+            piece = self._open_piece_of(db, workspace["id"], item["number"])
+            if piece is not None:
+                self._sync_build_lane_handoff(db, workspace["id"], piece["id"])
         self._event(db, workspace["id"], item["number"], "edited", actor, {"before": before, "after": after})
         version = self._bump(db, workspace["id"], item["number"])
         return {"workspace_id": workspace["id"], "number": item["number"], "pipeline_revision": version}, []
@@ -980,7 +1080,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
                 owner_placement_event = placed["seq"]
             elif (item["section"] == "next" and args.get("section") == "now"
                     and all(args.get(key) is None for key in ("above", "below", "undo_of"))):
-                releases = self._shipped_numbers(db)
+                releases = self._item_completions(db, pipeline)
                 first = next(self._unshipped_section_items(db, pipeline, "next", releases), None)
                 if first is not None and first["number"] == number:
                     owner_placement_event = placed["seq"]
@@ -989,7 +1089,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
                               "Theseus does not move it back. Once %s says go ahead, move it with that message as because."
                               % (owner, _clock(placed["ms"]), owner))
         if releases is None:
-            releases = self._shipped_numbers(db)
+            releases = self._item_completions(db, pipeline)
         if self._shipped(db, pipeline, item, releases):
             raise Refusal("ITEM_SHIPPED", "A shipped item stays where it shipped")
         undo_of, undone = args.get("undo_of"), None
@@ -1240,6 +1340,9 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         """Closes an open entry, saying who left it and how."""
         self._entry_write(db, entry["workspace_id"], "UPDATE pipeline_stage_entries SET left_ms=?,left_outcome=?,left_note=?,left_by=? WHERE seq=?",
                           (ms, outcome, note, actor, entry["seq"]))
+        if entry["stage_id"] == "build":
+            piece_id = entry["piece_id"] if "piece_id" in entry.keys() else entry["id"]
+            self._clear_return_offer(db, self._clock_state(db, piece_id)["lane"], piece_id)
         if entry["stage_id"] == "review":
             self._record_audit_review_departure(db, entry)
 
@@ -1254,7 +1357,10 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             raise Refusal("INVALID_ARGUMENT", "A piece holds from 1 to 64 items")
         items = [self._item_row(db, workspace["id"], number) for number in dict.fromkeys(numbers)]
         shipped = self._shipped_numbers(db) if pipeline["ships_in_releases"] else {}
+        rules = pipeline_slices.read(db, workspace["id"])
         for item in items:
+            if rules.get(item["number"], {}).get("mode") == "tracking":
+                raise Refusal("TRACKING_ITEM", "A tracking item closes when all of its slices complete")
             if item["number"] in shipped:
                 # The records alone say what shipped: an item a release shipped is never built again (3.4).
                 raise Refusal("ITEM_SHIPPED", "%d shipped in release %d; it is not built again" % (item["number"], shipped[item["number"]]["release"]))
@@ -1294,6 +1400,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         if isinstance(round_number, bool) or not isinstance(round_number, int) or round_number < 1:
             raise Refusal("INVALID_ARGUMENT", "round is a whole number from 1")
         piece_id = "p-" + uuid.uuid4().hex[:24]
+        if stage["stage_id"] == "wait":
+            self._hold_ordinary_wait(db, workspace["id"], {"id": piece_id})
         ms = _now_ms()
         # A topic's first piece makes it a Build topic (item 297).
         if not db.execute("SELECT 1 FROM pipeline_pieces WHERE topic_id=?", (topic["id"],)).fetchone():
@@ -1347,6 +1455,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         self._settle(db, workspace["id"])
         if self._open_entry(db, piece["id"]) is not None:
             self._open_build_topic(db, topic["id"])
+        self._sync_build_lane_handoff(db, workspace["id"], piece["id"])
         self._build_moved(db, {before, topic["id"]})
         version = self._bump(db, workspace["id"], piece["id"])
         return {"piece_id": piece["id"], "from_topic_id": before, "topic_id": topic["id"],
@@ -1375,6 +1484,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         # D18 holds a piece in a gated stage; its next round there (D35: a new candidate after a stop) is not leaving it.
         if stage["stage_id"] != entry["stage_id"] and not self._gate_open(db, piece, leaving):
             raise Refusal("STAGE_GATED", "This stage's checks have not passed")
+        if stage["stage_id"] == "wait" and stage["scope"] == "piece":
+            self._hold_ordinary_wait(db, workspace["id"], piece)
         ms = _now_ms()
         self._leave(db, actor, entry, args["left_outcome"], ms, _text(args.get("left_note", ""), "left_note", required=False, limit=1024))
         note = _text(args.get("note", ""), "note", required=False, limit=2048)
@@ -1384,6 +1495,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
                 note = "Returned to Build. This piece takes priority on its lane."
         self._enter(db, actor, piece, stage, round_number, entry["size"], ms, args.get("ask_message_id"),
                     note)
+        if piece["kind"] == "piece" and "wait" in (entry["stage_id"], stage["stage_id"]):
+            self._sync_blocked_pieces_in_workspace(db, workspace["id"], now=ms, stacked_only=True)
         db.execute("UPDATE pipeline_pieces SET version=version+1 WHERE id=?", (piece["id"],))
         version = self._bump(db, workspace["id"], piece["id"])
         return {"piece_id": piece["id"], "stage_id": stage["stage_id"], "round": round_number, "pipeline_revision": version}, []
@@ -1414,20 +1527,21 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
                 return None
         record = record if record is not None else read_plan(db, workspace["id"])
         sources = cache.get("release_plan_sources", {})
+        group_sources = cache.get("release_group_sources", sources)
         live_base = landing_live_base(db, cache)
         gate = current_merge_gate(record, live_base)
         if gate and not release_piece:
-            sources = read_group_sources(self, db, workspace, record["group"]["sources"], cache,
-                                         admitted_at_ms=gate["at_ms"])
+            group_sources = read_group_sources(self, db, workspace, record["group"]["sources"], cache,
+                                               admitted_at_ms=gate["at_ms"])
         transfer = record.get("transfer")
         release = (db.execute("SELECT commit_sha,items FROM releases WHERE number=?", (transfer["release"],)).fetchone()
                    if transfer and (not release_piece or release_piece["id"] != transfer["piece_id"]) else None)
         shipped = bool(release and release["commit_sha"] == transfer["merge_commit"]
                        and _loads(release["items"], []) == record["selected"]["items"])
         options = release_options(work_pieces, release_piece, stage_rows, _now_ms(), record=record,
-                                  sources=sources, live_base=live_base, shipped=shipped)
+                                  sources=sources, group_sources=group_sources, live_base=live_base, shipped=shipped)
         if options and not release_piece and options["selected"]:
-            offer = group_offer(self, db, workspace, record, sources, cache, admitted=bool(gate))
+            offer = group_offer(self, db, workspace, record, group_sources, cache, admitted=bool(gate))
             options["selected_offer"] = {key: value for key, value in offer.items() if key != "key"} if offer else None
         return options
 
@@ -1460,28 +1574,30 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         if set(args) != {"piece_ids", "sources", "base_commit", "candidate_commit", "comparison_sha256", "fallback_at_ms"}:
             raise Refusal("INVALID_ARGUMENT", "Record the ordered pieces, exact group comparison, and fallback time")
         ids = args["piece_ids"]
-        if (not isinstance(ids, list) or len(ids) != 2 or any(not isinstance(key, str) for key in ids)
-                or ids[0] == ids[1] or any(not isinstance(args[key], str) or not SHA.fullmatch(args[key])
-                                         for key in ("base_commit", "candidate_commit"))
+        if (not isinstance(ids, list) or not (MIN_GROUP_PIECES <= len(ids) <= MAX_GROUP_PIECES)
+                or any(not isinstance(key, str) for key in ids)
+                or len(set(ids)) != len(ids)
+                or any(not isinstance(args[key], str) or not SHA.fullmatch(args[key])
+                       for key in ("base_commit", "candidate_commit"))
                 or args["base_commit"] == args["candidate_commit"]
                 or not isinstance(args["comparison_sha256"], str)
                 or re.fullmatch("[0-9a-f]{64}", args["comparison_sha256"]) is None
                 or type(args["fallback_at_ms"]) is not int):
-            raise Refusal("INVALID_ARGUMENT", "A group comparison names two distinct pieces, full commits and a comparison digest")
-        workspace, _, pieces, cache, record = self._change_release_plan(db, actor, envelope)
+            raise Refusal("INVALID_ARGUMENT",
+                          f"A group comparison names {MIN_GROUP_PIECES} to {MAX_GROUP_PIECES} distinct pieces, full commits and a comparison digest")
+        workspace, _, _, cache, record = self._change_release_plan(db, actor, envelope)
         live_base = landing_live_base(db, cache)
-        sources = cache.get("release_plan_sources", {})
-        options = self._shown_release_options(db, workspace, pieces, None, [], cache, record) or {}
-        first = (options.get("single") or {}).get("sources", ())
-        if (args["base_commit"] != live_base or not first or first[0]["piece_id"] != ids[0]
-                or any(key not in sources for key in ids)):
-            raise Refusal("RELEASE_PLAN_STALE", "The group must start with the first ready fix and keep current evidence for both pieces")
-        selected = [sources[key] for key in ids]
+        group_sources = cache.get("release_group_sources", {})
+        if args["base_commit"] != live_base or any(key not in group_sources for key in ids):
+            raise Refusal("RELEASE_PLAN_STALE", "The group must keep current evidence for all selected pieces")
+        selected = [group_sources[key] for key in ids]
         if _json(args["sources"]) != _json(selected):
             raise Refusal("RELEASE_PLAN_STALE", "A source changed after the combined comparison")
         now_ms = _now_ms()
-        if not now_ms < args["fallback_at_ms"] <= min(source["comparison_expires_ms"] for source in selected):
-            raise Refusal("INVALID_ARGUMENT", "The fallback must be in the future and within both source comparisons")
+        expiries = [source["comparison_expires_ms"] for source in selected if source["comparison_expires_ms"] is not None]
+        max_fallback = min([now_ms + GROUP_FALLBACK_WINDOW_MS, *expiries])
+        if not now_ms < args["fallback_at_ms"] <= max_fallback:
+            raise Refusal("INVALID_ARGUMENT", "The fallback must be in the future and within the group comparison window")
         previous = record["group"]
         if previous and all(previous.get(key) == value for key, value in args.items()):
             return {"release_plan": record, "changed": False}, []
@@ -1513,7 +1629,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         if set(args) != {"topic_id", "argv"}:
             raise Refusal("INVALID_ARGUMENT", "Name the group’s topic and detached landing command")
         workspace, _, _, cache, record = self._change_release_plan(db, actor, envelope)
-        offer = group_offer(self, db, workspace, record, cache.get("release_plan_sources", {}), cache)
+        offer = group_offer(self, db, workspace, record, cache.get("release_group_sources", {}), cache)
         if not offer:
             raise Refusal("RELEASE_PLAN_STALE", "The chosen group no longer has current evidence")
         topic = self._topic(db, actor, args["topic_id"])
@@ -1536,7 +1652,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             del record["merge_gate"]
         else:
             now_ms = _now_ms()
-            offer = group_offer(self, db, workspace, record, cache.get("release_plan_sources", {}), cache, now_ms=now_ms)
+            offer = group_offer(self, db, workspace, record, cache.get("release_group_sources", {}), cache, now_ms=now_ms)
             if not offer or not offer["message_id"] or offer["message_id"] != args["message_id"] or offer["recipient"] != actor:
                 raise Refusal("RELEASE_PLAN_STALE", "The offer is no longer current before merging")
             if gate:
@@ -1601,7 +1717,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         piece_ids = args.get("piece_ids")
         if not isinstance(piece_ids, list) or not piece_ids:
             raise Refusal("INVALID_ARGUMENT", "Name the approved pieces to combine")
-        selected = []
+        selected, base_cache = [], {}
         for piece_id in dict.fromkeys(piece_ids):
             piece, _ = self._piece(db, actor, piece_id)
             entry = self._open_entry(db, piece["id"])
@@ -1611,6 +1727,9 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
                 raise Refusal("PIECE_NOT_APPROVED", "Piece %s is in %s; a piece is combined once it waits in %s"
                               % (piece_id, self._stage(db, workspace["id"], entry["stage_id"], current=False)["name"],
                                  waiting[0]["name"] if waiting else "the last stage a piece goes through"))
+            base = self._build_base_view(db, workspace, piece["id"], entry, base_cache)
+            if base and (base["waiting_for_live"] or base["needs_recheck"]):
+                raise Refusal("BUILD_BASE_WAITING", "The Build base for %s still waits for Live or rechecking" % piece["id"])
             selected.append((piece, entry, self._members(db, piece["id"]), self._piece_freeze(db, piece["id"])))
         multiple = sum(len(members) for _, _, members, _ in selected) > 1
         missing = [piece["id"] for piece, _, _, freeze in selected if freeze is None]
@@ -1625,8 +1744,10 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             raise Refusal("ORDINARY_PAIR_MERGE", "An ordinary merge receipt names one exact two-item piece and its verified merge")
         ordinary_group = None
         if "ordinary_group" in args:
-            if paired_merge is not None or len(selected) != 2 or any(judged) or any(len(members) != 1 for _, _, members, _ in selected):
-                raise Refusal("ORDINARY_GROUP_MERGE", "An ordinary group transfers two independent ordinary pieces")
+            if (paired_merge is not None or not (MIN_GROUP_PIECES <= len(selected) <= MAX_GROUP_PIECES)
+                    or any(judged) or any(len(members) != 1 for _, _, members, _ in selected)):
+                raise Refusal("ORDINARY_GROUP_MERGE",
+                              f"An ordinary group transfers {MIN_GROUP_PIECES} to {MAX_GROUP_PIECES} independent ordinary pieces")
             ordinary_group = self._ordinary_group_transfer(db, actor, workspace, piece_ids, args.get("commit_sha"),
                                                           args["ordinary_group"])
         train_sources = None
@@ -1645,6 +1766,16 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
                 ordered = sorted(train_sources, key=lambda source: (source["approval"]["at_ms"], source["approval"]["seq"]))
                 if train_sources != ordered:
                     raise Refusal("JUDGED_ORDER", "Carry judged pieces in canonical approval order")
+        # A source may return to Review and re-enter Wait on the same freeze.
+        # Keep the exact approved Wait transferred by this Combine.
+        approved_build_sources = {}
+        for piece, _, _, freeze in selected:
+            if freeze and not freeze["judged"]:
+                source = self._waiting_ordinary_source(db, workspace, piece)
+                if source:
+                    approved_build_sources[piece["id"]] = {
+                        key: source[key] for key in ("wait_entry", "freeze_revision")
+                    }
         ms = _now_ms()
         release_id = "p-" + uuid.uuid4().hex[:24]
         # A topic's first piece makes it a Build topic (item 297).
@@ -1658,7 +1789,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             self._leave(db, actor, entry, "combined", ms)
             numbers += members
         self._enter(db, actor, {"id": release_id, "workspace_id": workspace["id"]}, first, 1, None, ms, args.get("ask_message_id"))
-        payload = {"release": release_id, "pieces": list(dict.fromkeys(piece_ids)), "numbers": numbers}
+        payload = {"release": release_id, "pieces": list(dict.fromkeys(piece_ids)), "numbers": numbers,
+                   "approved_build_sources": approved_build_sources}
         if ordinary_group:
             payload["ordinary_group"] = ordinary_group
         if train_sources is not None:
@@ -1717,6 +1849,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         self._leave(db, actor, entry, "done", ms, _text(args.get("note", ""), "note", required=False, limit=1024))
         self._fact(db, workspace["id"], "finish", ms, actor, {"piece": piece["id"]})
         self._settle(db, workspace["id"])
+        self._sync_blocked_pieces_in_workspace(db, workspace["id"], now=ms)
         db.execute("UPDATE pipeline_pieces SET version=version+1 WHERE id=?", (piece["id"],))
         version = self._bump(db, workspace["id"], piece["id"])
         return {"piece_id": piece["id"], "pipeline_revision": version}, []
@@ -1826,11 +1959,23 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
                 "you_set_aside": current is not None and self._set_aside_refusal(db, actor, workspace, piece, current) is None}
         view["approval"] = self._piece_approval(db, piece["id"], view["freeze"]) if piece["kind"] == "piece" else None
         if piece["kind"] == "piece":
+            base = self._build_base_view(db, workspace, piece["id"], current, cache)
+            if base is not None:
+                view["build_base"] = base
             reading = view["landing_path"] = self._shown_landing_path(db, piece, view["freeze"], view["approval"], cache)
             offer = offer_state(self, db, workspace, piece, view["freeze"], reading, members, current, cache)
             snapshot = source_snapshot(piece, members, view["freeze"], reading, current, offer)
             if snapshot:
                 cache.setdefault("release_plan_sources", {})[piece["id"]] = snapshot
+                cache.setdefault("release_group_sources", {})[piece["id"]] = snapshot
+            elif offer is None and len(members) == 1:
+                member = group_member_state(self, db, workspace, piece, view["freeze"], reading, members, current, cache)
+                if member and member["status"] == "held":
+                    offer = member
+                else:
+                    group_snapshot = source_snapshot(piece, members, view["freeze"], reading, current, member)
+                    if group_snapshot:
+                        cache.setdefault("release_group_sources", {})[piece["id"]] = group_snapshot
             if offer and (offer["status"] == "held" or offer["message_id"]):
                 view["landing_offer"] = {key: value for key, value in offer.items() if key != "key"}
             elif offer:
@@ -2045,6 +2190,9 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             if pipeline["ships_in_releases"] and current_merge_gate(
                     read_plan(db, workspace["id"]), landing_live_base(db, cache)):
                 item["release_merge_pending"] = True
+            rule = pipeline_slices.read(db, workspace["id"]).get(number)
+            if rule is not None:
+                item["slices"] = rule
             item["events"] = [self._event_view(db, actor, event)
                               for event in db.execute("SELECT * FROM pipeline_events WHERE workspace_id=? AND number=? ORDER BY seq",
                                                       (workspace["id"], number))]
@@ -2062,7 +2210,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         """What every pipeline read shares: its row, stages, the release records, asks to the reader and the open pieces."""
         pipeline = self._pipeline_row(db, workspace["id"])
         stages = self._stages(db, workspace["id"]) if pipeline else []
-        releases = self._shipped_numbers(db) if pipeline and pipeline["ships_in_releases"] else {}
+        releases = self._item_completions(db, pipeline) if pipeline else {}
         asks = self._asks_about(db, actor, workspace["id"]) if pipeline else {}
         open_rows = db.execute("SELECT p.* FROM pipeline_stage_entries e INDEXED BY open_entries JOIN pipeline_pieces p ON p.id=e.piece_id "
                                "WHERE e.workspace_id=? AND e.left_ms IS NULL ORDER BY p.rowid", (workspace["id"],)).fetchall() if pipeline else []
@@ -2231,8 +2379,10 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             items.append(item)
             size += encoded
         if forecast_at is not None:
+            rules = pipeline_slices.read(db, workspace["id"])
             ready = set(islice((row["number"] for row in rows
-                                if all(need in releases for need in json.loads(row["needs"]))), UP_NEXT_COUNT))
+                                if rules.get(row["number"], {}).get("mode") != "tracking"
+                                and all(need in releases for need in json.loads(row["needs"]))), UP_NEXT_COUNT))
             upcoming = [item for item in items if item["number"] in ready]
             allowances = self._typical_build_to_live(db, workspace["id"], {item["size"] for item in upcoming}, forecast_at)
             for item in upcoming:
@@ -2251,7 +2401,10 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             for row in db.execute("SELECT number,deployed_ms,items FROM releases ORDER BY number DESC"):
                 groups.append({"label": "Release %d" % row["number"], "record": row["number"], "deployed_ms": row["deployed_ms"],
                                "numbers": json.loads(row["items"]), "notes_label": str(row["number"])})
-        notes = {}
+        tracking = sorted(number for number, completion in releases.items() if completion.get("tracking_done"))
+        if tracking:
+            groups.append({"label": "Completed tracking items", "record": None, "deployed_ms": None,
+                           "numbers": tracking, "notes_label": None})
         for row in db.execute("SELECT DISTINCT finished_note FROM pipeline_items WHERE workspace_id=? AND finished_note<>''", (workspace["id"],)):
             label = row[0].split(",")[0]
             groups.append({"label": "Before releases were numbered, %s" % label, "record": None, "deployed_ms": None,
@@ -2320,7 +2473,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         pipeline = self._pipeline_row(db, workspace_id)
         if pipeline is None or not pipeline["enabled"]:
             return None
-        releases = self._shipped_numbers(db) if pipeline["ships_in_releases"] else {}
+        releases = self._item_completions(db, pipeline)
         rows = db.execute("SELECT * FROM pipeline_items WHERE workspace_id=? AND section<>'dropped'", (workspace_id,)).fetchall()
         now, topics, shipped, unshipped = [], {}, 0, 0
         for row in rows:

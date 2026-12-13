@@ -19,7 +19,7 @@ from .stacks import (
     dossier_unread_for_roots, human_reader, topic_stars,
 )
 from .topic_preview import opening
-from .topic_reading import unread_groups
+from .topic_reading import unread_delivery, unread_groups
 from .whispers import VISIBLE
 
 
@@ -165,7 +165,7 @@ class VisibleWaitDossiers:
         return self.visible[root]
 
 
-def _topic_root_rows(db, actor, topic, tag=None, member=None):
+def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None):
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
     parent_visible = VISIBLE.replace("m.", "parent.")
@@ -178,9 +178,15 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None):
         source = "messages m INDEXED BY public_actor_writing"
         narrowed = " AND m.author_id=:member AND m.private_to IS NULL"
         params["member"] = member
+    if recipient is not None:
+        source = "message_addressees addressed CROSS JOIN messages m ON m.seq=addressed.seq"
+        narrowed = (" AND addressed.topic_id=:topic AND addressed.actor_id=:recipient"
+                    " AND m.author_id=:actor AND m.reply_to IS NULL")
+        params["recipient"] = recipient
     return db.execute(
         "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
-        " (SELECT json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true') FROM message_acts a"
+        " (SELECT json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true',"
+        " json_type(a.value,'$.done.ask_id')='text') FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS aside"
         " FROM " + source +
         " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=m.id"
@@ -194,12 +200,21 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None):
         " ORDER BY rank DESC,tie DESC,m.seq DESC", params)
 
 
-def public_open_roots(db, actor, topic, member):
-    """The named author's public roots that remain open for this reader."""
+def _open_roots(db, actor, topic, rows):
     context = {}
-    return [row for row in _topic_root_rows(db, actor, topic, member=member)
+    return [row for row in rows
             if not _archived(db, actor, topic["id"], row["id"],
                              json.loads(row["aside"])[0] if row["aside"] is not None else None, context)]
+
+
+def public_open_roots(db, actor, topic, member):
+    """The named author's public roots that remain open for this reader."""
+    return _open_roots(db, actor, topic, _topic_root_rows(db, actor, topic, member=member))
+
+
+def addressed_open_roots(db, actor, topic, recipient):
+    """The reader's own open, top-level messages addressed to one recipient."""
+    return _open_roots(db, actor, topic, _topic_root_rows(db, actor, topic, recipient=recipient))
 
 
 def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None,
@@ -226,13 +241,13 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     stars = None if topic["kind"] == "topic" else {}
     gaps, anchor, gap = [], None, None
     for row in rows:
-        boundary, keep = json.loads(row["aside"]) if row["aside"] is not None else (None, False)
+        boundary, keep, done = json.loads(row["aside"]) if row["aside"] is not None else (None, False, False)
         in_feed = not _archived(db, actor, topic["id"], row["id"], boundary, context)
         if in_feed:
             open_count += 1
         else:
             kept = topic["kind"] == "topic" and bool(keep)
-            if not kept:
+            if not done and not kept:
                 if tag is not None and topic["kind"] == "topic":
                     kept = db.execute("SELECT " + dossier_starred("SELECT :root"),
                                       {"actor": actor, "topic": topic["id"], "root": row["id"]}).fetchone()[0]
@@ -240,7 +255,7 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                     if stars is None:
                         stars = topic_stars(db, actor, topic["id"], context)
                     kept = row["id"] in stars
-            if not kept:
+            if done or not kept:
                 archived += 1
                 continue
             kept_count += 1
@@ -364,6 +379,7 @@ def _row_members(db, actor, topic, root, groups, *, read_stars, return_after=Non
     # The recursive arms seek the dossier's visible replies and joins. Each
     # fact then probes that member's own delivery, mark, star or addressee key.
     returns = ARCHIVE_RETURN if return_after is not None else "m.author_id<>:actor"
+    delivery = unread_delivery(":actor", root=":root")
     return db.execute(MEMBERS + """
         SELECT m.seq,
           (""" + returns + """) AS returns,
@@ -371,6 +387,7 @@ def _row_members(db, actor, topic, root, groups, *, read_stars, return_after=Non
             SELECT count(*) FROM deliveries d INDEXED BY ordinary_message_delivery
             WHERE d.message_id=m.id AND d.recipient_id=:actor AND d.answer_id IS NULL
               AND d.topic_id=:topic AND d.state='pending' AND d.group_id IN (SELECT value FROM json_each(:groups))
+              """ + delivery + """
           ) ELSE 0 END AS pending,
           EXISTS (
             SELECT 1 FROM message_marks k INDEXED BY sqlite_autoindex_message_marks_1
@@ -423,7 +440,8 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
         unread = newest_other = 0
         observed = row["seq"]
         wait_kind = wait_kinds.get(root)
-        waits = wait_kind is not None
+        waits = wait_kind in ("questions", "to_accept")
+        reader_stage = "Checking" if wait_kind == "checking" else "Waiting on you" if waits else None
         starred = stars is not None and root in stars
         for member in _row_members(db, actor, topic, root, groups, read_stars=stars is None, return_after=return_after):
             unread += member["pending"] + member["marked"]
@@ -433,7 +451,7 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
             if include_archive_state and member["returns"]:
                 newest_other = max(newest_other, member["seq"])
         kind = display_cover_nature(current.get("cover_nature")) if not hidden else None
-        stage = "Waiting on you" if waits else None
+        stage = reader_stage
         if cover and not hidden:
             waiting = cover.get("waiting", [])
             kind = display_cover_nature((cover.get("birth") or {}).get("nature", kind))
@@ -442,8 +460,8 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
             shipment = (payload or {}).get("shipment") or (done if done and done["how"] == "release" else None)
             if shipment:
                 stage = "Live · Release %d" % shipment["release"]
-            elif waits:
-                stage = "Waiting on you"
+            elif reader_stage:
+                stage = reader_stage
             elif waiting:
                 stage = "Waiting"
             elif payload and payload.get("kind") == "release":
@@ -456,9 +474,11 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
                 "waits": waits, "starred": starred, "kind": kind, "stage": stage}
         if waits:
             item["wait_counts"] = {"questions": int(wait_kind == "questions"), "to_accept": int(wait_kind == "to_accept")}
+        aside_done = current.get("aside_done") or {}
         if include_archive_state:
             below = through is not None and newest_other <= through
-            kept = below and topic["kind"] == "topic" and (starred or current.get("aside_keep", False))
+            kept = (below and topic["kind"] == "topic" and not aside_done.get("ask_id")
+                    and (starred or current.get("aside_keep", False)))
             item["archived"] = below and not kept
             if item["archived"]:
                 item["stage"] = "Archived"
@@ -466,6 +486,8 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
             kept = row["kept"]
         if kept:
             item["kept"] = True
+            if aside_done.get("manual"):
+                item["done"] = True
         if include_placement and not hidden:
             item["placement"] = {"observed_through": observed, "through": through, "order_key": row["rank"],
                                  "aside_revision": current.get("aside_revision", 0),

@@ -34,12 +34,12 @@ try {
       const waiting = day.locator('section').filter({ has: page.getByRole('heading', { name: /^Waiting on you ·/ }) });
       const card = source => waiting.locator(`[data-wait-source="${source}"]`);
       const openDay = async () => {
-        await press(name);
+        await press(page.getByRole('tab', { name: /^Agents/ }));
         await press(page.locator('.topic-agents-list [data-team-actor=agent-a] button[data-team-action=agent]'));
       };
       const back = async () => {
         await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
-        await press(page.getByRole('button', { name: '‹ Feed', exact: true }));
+        await press(page.getByRole('tab', { name: 'Feed', exact: true }));
       };
       const count = async number => {
         await waiting.getByRole('heading', { name: `Waiting on you · ${number}`, exact: true }).waitFor();

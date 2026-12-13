@@ -1,5 +1,6 @@
 import { followsRailMenuPress } from './menu-door.mjs';
 import { writing } from './pane-keys.mjs';
+import { flashAttention } from './reveal.mjs';
 
 const DOSSIER_SELECTION_LIMIT = 100;
 const ROWS = [
@@ -21,6 +22,8 @@ const COUNTERS = {
 const LINK_NOUNS = { notebook: 'Notebook page', images: 'file', previews: 'link' };
 const DOSSIER_ROW = ROWS.filter(([, , section]) => !LINK_NOUNS[section]).map(([selector]) => selector).join(', ');
 const phoneRails = new WeakMap();
+
+export const flashKeptRow = row => flashAttention(row, 'kept-row', 1100);
 
 export function dossierRailRow(target) {
   const row = target?.closest?.(DOSSIER_ROW);

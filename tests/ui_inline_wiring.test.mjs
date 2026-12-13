@@ -321,7 +321,13 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
       load() { events.push(['opening-load']); return Promise.resolve('editing'); } loadSource() { return Promise.resolve(); } leave() {} follow() { events.push(['opening-follow']); return Promise.resolve(true); } cancelSave() {} },
     OpeningView: class { constructor() { this.title = { focus() {} }; } run(action) { return Promise.resolve().then(action); } loadMembers() { return Promise.resolve(); } },
     UnfinishedOpenings: class { constructor(o) { events.push(['unfinished', o.workspace]); this.o = o; } load() { return this.o.read({ workspace_id: this.o.workspace, limit: 20 }); } } };
-  const context = vm.createContext(Object.assign(scope, { AbortController, listen: documentListen }, overrides));
+  // This fixture models the feed painters. Native layout and the active
+  // scroll port are exercised by arrival_anchor_932_native.
+  const interactionLayout = {
+    trackInteractionLayout: () => ({ rebase() {}, settle() {}, stop() {} }),
+    observeFlowChildren: () => () => {},
+  };
+  const context = vm.createContext(Object.assign(scope, interactionLayout, { AbortController, listen: documentListen }, overrides));
   loadPageScope(context, 'app.mjs');
   let source = webSource('app.mjs').replace(/^import [^;]*;\n/gm, '');
   assert.equal(source.match(/^begin\(\);$/gm)?.length, 1); source = source.replace(/^begin\(\);$/m, '');
@@ -2115,7 +2121,7 @@ test('843 actual dossier chevron clears its session marks on collapse, preserves
     { id: 'm2', seq: 2, body: 'Reply', reply_to: 'm1' },
     { id: 'm3', seq: 3, body: 'Newest reply', reply_to: 'm1' },
     { id: 'm4', seq: 4, body: 'Unrelated dossier' },
-  ].map(item => ({ ...item, author_id: 'agent-a', topic_id: 't1', unread: false, acts: { folded: false, fold_revision: 0, aside: null, aside_revision: 0, name: null, name_revision: 0 },
+  ].map(item => ({ ...item, author_id: 'agent-a', topic_id: 't1', unread: true, acts: { folded: false, fold_revision: 0, aside: null, aside_revision: 0, name: null, name_revision: 0 },
     stack_position: levelPosition858(item.id === 'm4' ? 'm4' : 'm1') }));
   for (const item of items) f.views.messages.set(item.id, item);
   const saved = savedLevels858(f);
@@ -2145,7 +2151,7 @@ test('843 actual dossier chevron clears its session marks on collapse, preserves
   assert.equal(chevron().dataset.state, 'open');
   f.runObservation('visitNew.arrive([...views.messages.values()]); paintMessageUpdates()');
   assert.deepEqual(marks(), ['m4'], 'Undo or a repeated live page cannot resurrect handled marks');
-  f.runObservation("visitNew.arrive([{id:'later',author_id:'agent-a'}])");
+  f.runObservation("visitNew.arrive([{id:'later',author_id:'agent-a',unread:true}])");
   assert.deepEqual(marks(), ['later', 'm4'], 'later arrivals still become new');
   assert.equal(unchangedFacts(), stored, 'message/read/fold and other dossier facts remain untouched');
   assert.equal(f.calls.filter(c => c.kind && c.kind !== 'stack.level').length, commands, 'no unrelated Core act is added');
@@ -2503,7 +2509,7 @@ const add = async (host, id) => {
   await drain();
 };
 const addToTopic = async (host, id) => {
-  const opener = walk(host).find(node => node.className === 'choice-chip add-chip');
+  const opener = walk(host).find(node => node.classList?.contains('topic-empty-seat'));
   if (opener['aria-expanded'] !== 'true') opener.onclick();
   const chip = walk(host).find(node => node.dataset?.id === id);
   assert.ok(chip, `the team offers ${id}`);
@@ -2559,17 +2565,22 @@ test('a topic\'s creator who does not own the outcome manages its participants; 
   const creator = fixture();
   pickerApi(creator, { topic: { owner_id: 'tony', creator_id: 'fixture-person' } });
   await creator.initialize();
-  const opener = walk(creator.get('participants')).find(node => node.className === 'choice-chip add-chip');
-  assert.ok(opener, 'its manager is offered "+ Add"');
+  const opener = walk(creator.get('participants')).find(node => node['aria-label'] === 'Add to this topic');
+  assert.ok(opener, 'its manager is offered Add to this topic');
+  assert.equal(opener.title, 'Add to this topic');
   assert.equal(removeButton(creator.get('participants'), 'fable'), undefined);
   opener.onclick();
+  assert.equal(opener['aria-label'], 'Done');
+  assert.equal(opener.title, 'Done');
   assert.ok(removeButton(creator.get('participants'), 'fable'));
+  opener.onclick();
+  assert.equal(opener['aria-label'], 'Add to this topic');
 
   const f = fixture();
   pickerApi(f, { topic: { owner_id: 'tony', creator_id: 'tony' } });
   await f.initialize();
   const nodes = walk(f.get('participants'));
-  assert.deepEqual([nodes.find(node => node.className === 'people-add topic-add-row').hidden, nodes.some(node => node.textContent === '×'), nodes.some(node => node.textContent === '+ Add')], [true, false, false]);
+  assert.deepEqual([nodes.find(node => node.className === 'people-add topic-add-row').hidden, nodes.some(node => node.textContent === '×'), nodes.some(node => node.classList?.contains('topic-empty-seat'))], [true, false, false]);
   // A pill's words, as the DOM's textContent gives them: the name is a span inside it, an agent's a button.
   assert.deepEqual(nodes.filter(isPill).map(node => node.children.map(child => child.textContent ?? child).join('')), ['fixture-person', 'fable']);
 });
@@ -3157,19 +3168,24 @@ test('on an outcome page a commit refreshes the shared outline and republishes i
   f.api.view = async (name, args, options) => {
     if (name === 'workspace') { f.calls.push({ name, args }); return { instance_id: 'fixture', workspace: { id: 'w1', title: 'Outcome', owner_id: 'fixture-person', version: 1 } }; }
     if (name === 'workspaces') { f.calls.push({ name, args }); return { instance_id: 'fixture', items: [{ id: 'w1', title: 'Outcome', title_truncated: false, owner_id: 'fixture-person', version: 1 }], next_cursor: null }; }
-    if (name === 'workspace_topics') { f.calls.push({ name, args }); return { instance_id: 'fixture', items: [{ ...f.topic, title, list_position: 1, activity_ms: 1 }], next_cursor: null }; }
+    if (name === 'workspace_topics') {
+      f.calls.push({ name, args });
+      return { instance_id: 'fixture', items: [{ ...f.topic, title, list_position: 1, activity_ms: 1, home: null, aliases: [] }],
+        next_cursor: null, conversation_topic: null, folders: [] };
+    }
     return view(name, args, options);
   };
   await f.initialize(); await drain();
   const count = name => f.calls.filter(call => call.name === name).length;
   const before = { workspaces: count('workspaces'), workspace: count('workspace'), topics: count('workspace_topics') };
-  assert.equal(before.topics, 1, 'only the outline owns the outcome topic read');
+  assert.equal(before.topics, 1, 'a folded outline needs only the outcome home’s top-level cards read');
   assert.deepEqual(outcomeCardTitles(f), ['Before the commit']);
   title = 'After the commit';
   live.emit({ kind: 'commit', seq: 9 }); await drain();
   assert.deepEqual({ workspaces: count('workspaces'), workspace: count('workspace'), topics: count('workspace_topics') },
     { workspaces: before.workspaces + 1, workspace: before.workspace + 1, topics: before.topics + 1 });
-  assert.equal(outline.outcomes.get('w1').rail.pages.items[0].title, title);
+  assert.ok(f.calls.filter(call => call.name === 'workspace_topics').every(call => call.args.scope === 'root' && !call.args.folder_id));
+  assert.equal(outline.cardRail.pages.items[0].title, title);
   assert.deepEqual(outcomeCardTitles(f), ['After the commit'], 'the outline republishes its new state to the cards');
   assert.equal(f.get('rail').hidden, false, 'the outcome page keeps the shared rail');
   assert.equal(f.get('outcome-navigation').hidden, true, 'and shows no list of outcomes');
@@ -3499,7 +3515,21 @@ test('attention is read again when the stream comes back, and not when it goes d
 test('clicking an agent\'s name on its card opens Agents and setup color changes still recolor its cards', async () => {
   const opened = [];
   const cards = defer();
-  const f = fixture(undefined, { openColorPicker: options => { opened.push(options); return {}; }, loadTeamCardViews: () => cards.promise });
+  let agentCard;
+  const f = fixture(undefined, {
+    openColorPicker: options => { opened.push(options); return {}; },
+    loadTeamCardViews: () => cards.promise,
+    WindowAgentCard: class {
+      constructor(options) { this.options = options; agentCard = this; }
+      anchor() { return this.options.anchor(); }
+      paint() {}
+      close() { this.options.onClose(); }
+    },
+  });
+  const view = f.api.view;
+  f.api.view = async (name, args, options) => name === 'workspace_members'
+    ? { instance_id: 'fixture', items: [{ actor_id: 'fable', kind: 'agent', enabled: true }], next_cursor: null }
+    : view(name, args, options);
   Object.assign(f.bootstrap.authority, { authority_id: 'a1', authority_epoch: 'e1' });
   f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
@@ -3513,12 +3543,17 @@ test('clicking an agent\'s name on its card opens Agents and setup color changes
   const opens = () => f.calls.filter(c => c.name === 'source' || c.name === 'editor_state').length;
   const before = opens();
   await card('m3').onclick({ target: name('m3') }); await settle();
+  assert.equal(agentCard.options.agent, 'fable');
+  assert.equal(agentCard.anchor(), name('m3'), 'the agent card opens at the byline');
+  const openAgent = agentCard.options.topicAgents.openAgent({ actor_id: 'fable' }, { opener: agentCard.anchor() });
+  await settle();
   assert.equal(f.get('topic-team-link')['aria-expanded'], 'true', 'the Agents pane opened');
-  assert.equal(f.runObservation('topicAgents.opener.dataset.id'), 'm3');
+  assert.equal(f.runObservation('topicAgents.opener'), name('m3'));
   assert.equal(opened.length, 0, 'opening Agents leaves setup closed');
   assert.equal(opens(), before, 'the message was not opened');
   f.runObservation('closeTopicAgents(false)');
   cards.resolve({});
+  await openAgent;
   await f.pickColor('fable', name('m3'), card('m3'));
   assert.equal(opened.length, 1, 'the setup color control opens the picker');
   assert.deepEqual([opened[0].anchor, opened[0].agent, opened[0].own, opened[0].chosen, opened[0].palette], [name('m3'), 'fable', 'green', null, AGENT_PALETTE]);
@@ -3574,7 +3609,7 @@ test('the topic participants’ names target their Team cards and retain their p
     'person-pill', 'person-pill agent-pill agent-green', 'person-pill own-pill',
   ], 'only the agent pill can opt out of its agent color');
   assert.equal(names[0]['aria-haspopup'], 'dialog');
-  assert.ok(names.slice(1).every(name => name['aria-haspopup'] == null && !name.onclick));
+  assert.ok(names.slice(1).every(name => name['aria-haspopup'] == null && typeof name.onclick === 'function'));
   assert.deepEqual(opened, []);
   f.paintViews('topic');
   const repainted = f.get('participants').children[0].children.slice(0, -1).map(chip => chip.children[0]);
@@ -3874,11 +3909,13 @@ test('785 a document-top arrival waits behind New above; below the header its di
       return { top, bottom: top + height, height, left: 0, right: 300, width: 300 };
     };
     f.document.querySelectorAll = () => visible();
-    const add = seq => f.views.messages.set('m' + seq, { id: 'm' + seq, seq, author_id: 'agent-a', body: 'Body', topic_id: 't1' });
+    const add = seq => f.views.messages.set('m' + seq, { id: 'm' + seq, seq, author_id: 'agent-a', body: 'Body', topic_id: 't1', unread: true });
     for (let seq = 20; seq <= 25; seq++) add(seq);
     f.paintViews('messages'); scrolls.length = 0;
     const held = visible().find(card => card.getBoundingClientRect().bottom > 0), before = held.getBoundingClientRect().top;
-    add(26); f.paintViews('messages');
+    add(26);
+    f.runObservation("visitNew.arrive([views.messages.get('m26')])");
+    f.paintViews('messages');
     assert.equal(held.getBoundingClientRect().top, before, 'same visible card keeps its position');
     assert.equal(entryIn(f, 'm26').isConnected, true);
     assert.equal(entryIn(f, 'm26').hidden, startY === 0);
@@ -4054,7 +4091,7 @@ test('B3 More keeps one cover sheet per dossier with no duplicate pills through 
 const unreadDisclosureOf = stack => stack.children.find(node => node.classList.contains('stack-replies'))
   ?.children.find(node => node.classList.contains('stack-unread-disclosure'));
 
-test('folded, a stack gathered under a first message not loaded shows its head\'s words, unread or read; a first message heading its stack folds to its tab and unread replies wait for disclosure', async () => {
+test('folded, a stack gathered under a first message not loaded shows its head\'s words, unread or read; a first message heading its stack folds to its tab and unread replies show in place', async () => {
   const { f } = await readingPage();
   const views = new TopicViews({ instanceId: 'fixture', topicId: 't1', paint: kind => f.paintViews(kind), invalidate() {} });
   f.inject({ api: f.api, bootstrap: f.bootstrap, registry: f.registry, reader: f.reader, inline: f.owners().inline, topic: f.topic, views, freshness: f.fresh });
@@ -4072,12 +4109,8 @@ test('folded, a stack gathered under a first message not loaded shows its head\'
   assert.deepEqual([look('m2'), look('m20'), look('m40')], [['m2', 'folded', 'true'], ['m20', 'folded', 'true'], ['m40', 'folded', 'false']],
     'folded, each gathered stack shows its head\'s card whole, unread or read; the stack headed by its own first message shows its tab alone');
   const gatheredReplies = () => [2, 3, 4, 5].map(seq => entryIn(f, 'm' + seq).hidden);
-  assert.deepEqual(gatheredReplies(), [false, true, true, false], 'the loaded head and latest reply show');
-  const newReplies = unreadDisclosureOf(section('m2'));
-  assert.equal(newReplies.textContent, '3 new');
-  newReplies.onclick();
-  await settle();
-  assert.deepEqual(gatheredReplies(), [false, false, false, false], 'the disclosure adds the other unread replies');
+  assert.deepEqual(gatheredReplies(), [false, false, false, false], 'the loaded head and each unread reply show');
+  assert.equal(unreadDisclosureOf(section('m2')), undefined);
   // A press on the head's words does what it does on any card (opens the Reader), as it did on that reply's own card
   // before 550; a press on its tab opens the dossier. The negative: a head folded to its tab opens the dossier wherever
   // it is pressed.
@@ -5086,10 +5119,11 @@ test('a covered dossier keeps its first sheet above every message through an edi
     const [cover, head, toggle, tools, replies] = parts();
     assert.equal(head.dataset.id, 'm1');
     assert.equal(cover.className, 'dossier-cover');
-    assert.equal(cover.children[0].children[0].textContent, stands);
+    const standingWords = cover.querySelector(':scope > .cover-heading > .cover-stands');
+    assert.equal(standingWords.textContent || standingWords.children[0].textContent, stands);
     assert.equal(toggle.className, 'stack-toggle');
     assert.equal(tools.className, 'stack-tools');
-    assert.deepEqual(tools.children.map(button => button.dataset.tool), ['reply', 'keep', 'menu']);
+    assert.deepEqual(tools.children.map(button => button.dataset.tool), ['reply', 'dossier-reply', 'menu', 'keep']);
     assert.equal(replies.className, 'stack-replies');
     assert.equal(stackOf('m1').dataset.covered, 'true');
   };
@@ -5192,15 +5226,12 @@ test('on the conversation page More messages brings a stack\'s first message: th
   assert.equal(current.painted.about.get('m1').item.id, 'm1');
 });
 
-test('on the conversation page a folded context reply is never reported read after disclosure', async () => {
+test('on the conversation page a folded context reply is never reported read while its child shows', async () => {
   const list = conversationMessages();
   list.find(message => message.id === 'm5').unread = true;
   const { f, stackOf } = await conversationPage(list, { waits: ASKED, folded: ['m1'] });
-  assert.equal(entryIn(f, 'm2').hidden, true);
-  const disclosure = unreadDisclosureOf(stackOf('m1'));
-  assert.equal(disclosure.textContent, '1 new');
-  disclosure.onclick();
-  await settle();
+  assert.equal(unreadDisclosureOf(stackOf('m1')), undefined);
+  assert.equal(entryIn(f, 'm5').hidden, false);
   const ranges = () => f.calls.filter(c => c.kind === 'topic.read_through').map(c => [c.envelope.args.from_seq, c.envelope.args.seq]);
   // On screen, as a browser sees it: every entry shown, and none folded away.
   const [observer] = f.observers;
@@ -5228,6 +5259,23 @@ function closeSheet673(sheet) {
     queueMicrotask(() => { installed?.(); for (const fn of waiters.splice(0)) fn(); });
   };
 }
+
+test('a queued pencil close keeps a newer opening’s pill Whisper notice', () => {
+  const f = fixture('https://fixture/?topic=t1', { window: {
+    addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
+    getComputedStyle: () => ({ getPropertyValue: () => 'none' }),
+  } });
+  const sheet = f.get('new-message-sheet');
+  const notices = [];
+  f.inline.notice = text => { f.inline.noticeVersion = notices.push(text); };
+  sheet.open = true;
+  f.inline.warnPillWhisperAddress('agent-a', ['@carbon']);
+  sheet.handlers.close();
+  assert.equal(notices.length, 1, 'the delayed close leaves the newer notice visible');
+  sheet.open = false;
+  sheet.handlers.close();
+  assert.equal(notices.at(-1), '');
+});
 
 for (const ending of ['confirmed', 'refused', 'unknown', 'new writing', 'new opening', 'closed']) test(`item 673: inline send closes only its confirmed unchanged opening: ${ending}`, async () => {
   const f = fixture('https://fixture/?topic=t1', { window: { addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),

@@ -1008,7 +1008,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         if (width < 360) {
           const top = await p.evaluate(`[...document.querySelectorAll('.message-menu-list button[data-menu-key]')].slice(0,2)
             .map(button=>[button.dataset.menuLabel,Boolean(button.querySelector('svg.glyph'))])`);
-          assert.deepEqual(top, [['Ask for update', true], ['Keep in Open dossiers', true]],
+          assert.deepEqual(top, [['Ask for update', true], ['Close', true]],
             'folded actions head More in order with their glyphs');
         }
       };

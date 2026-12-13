@@ -318,14 +318,20 @@ export function releaseOptionWords(options, now) {
     kind, heading, token: option.token,
     items: option.items,
     estimate: option.estimated_live_ms == null ? 'Live estimate unavailable' : `Live about ${shownTime(option.estimated_live_ms, now)}`,
-    savings: option.deploys_saved === 1 ? '1 fewer deploy if grouped' : '',
+    savings: option.deploys_saved > 0
+      ? `${option.deploys_saved} fewer ${option.deploys_saved === 1 ? 'deploy' : 'deploys'} if grouped`
+      : '',
     blocker: {
       companion_approval: releaseApprovalWords(option.approval_pending_items),
       combined_evidence: 'Waiting for checks on the combined change.',
       fallback_time_too_soon: 'The estimated live time is later than the group’s fallback.',
     }[option.blocker],
     fallback: option.evidence
-      ? `If the group isn’t cleared to merge by ${shownTime(option.evidence.fallback_at_ms, now)}, ship ${option.items[0].number} on its own.`
+      ? (options.single?.items?.[0]?.number != null
+        ? `If the group isn’t cleared to merge by ${shownTime(option.evidence.fallback_at_ms, now)}, ship ${options.single.items[0].number} on its own.`
+        : (option.evidence.sources?.[0]?.node_comparison_sha256 === null
+          ? `This group check expires at ${shownTime(option.evidence.fallback_at_ms, now)}.`
+          : `If the group isn’t cleared to merge by ${shownTime(option.evidence.fallback_at_ms, now)}, ship ${option.items[0].number} on its own.`))
       : '',
   }));
 }

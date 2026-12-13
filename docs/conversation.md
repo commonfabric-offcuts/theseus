@@ -151,7 +151,21 @@ for an outcome that has none: the row never appears or goes under a finger. Step
 
 A design is an optional presentation for a dossier’s opening message in a topic.
 It leaves the words, attachments, links and recipients in their own records.
-The author can give a design to an opening addressed to at least one person.
+The author can design a public opening with or without addressees. Designed
+text and headings hide resolved @names while the message keeps the submitted
+words and quote positions.
+Fresh drafts start with Design off in the feed and the pencil sheet. In the
+feed, the ✦ button is immediately before Send at every width, and the phone’s
+recipient and send controls stay on one line. Its
+accessible name is “Design this message.” The pencil sheet shows the labelled
+✦ Design switch. Both controls match the height of Send, including on touch
+screens. Changes to mentions leave the switch as chosen.
+The draft keeps its Design switch and selected design between the feed and
+sheet and when saved writing is reopened. Clearing the writing and images
+resets Design to off. When Design is on, the feed shows the preview and grid
+below the writing and a wide sheet displays the preview beside the writing.
+Turning Design off closes both and restores the sheet’s regular width.
+Use Send or ⌘↩ in the writing to publish from either place.
 Replies, private messages and delegated writers cannot set a design.
 
 A direct `message.post` or the `submission.prepare` for a durable send can take

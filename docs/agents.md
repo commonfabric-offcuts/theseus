@@ -438,7 +438,7 @@ opens the regular pencil sheet with those agents named. The sheet uses the
 topic’s saved new-message draft, including writing and recipient choices from
 the previous inline field. Closing the sheet keeps the draft on Agents.
 A confirmed send opens Feed with the new dossier in view and current in
-Open dossiers, including when the topic has already refreshed.
+the Dock, including when the topic has already refreshed.
 
 The outcome Team page keeps This team and All agents. Full cards in a topic
 use its existing Team read for the outcome’s members. A participant from
@@ -655,6 +655,10 @@ their card. The card scrolls into view, takes focus and lights briefly.
 A visiting agent’s name takes you to their Add pill. The count still opens
 the oldest question or wait. Right-click on a team agent’s title name to open
 Setup, or on a topic-only agent’s title name to change their color.
+The **Agent settings** row in a topic header pill menu opens that agent’s
+page with Setup open for readers who can edit its Prompt, Roles, Outcomes
+or Runtime settings. Core reports this permission in the Team roster and
+checks it again before the menu opens Setup.
 Press a full card’s name to see that agent’s work in place of the grid.
 Topic-only cards report membership and any wait in this topic.
 Command-click on the card’s name opens the agent’s page in a separate tab
@@ -667,8 +671,12 @@ column when there is less than 760px of room. The Outputs panel uses one
 column below 310px, two from 310px, and three from 480px, measured within
 that panel. Each output preview starts on its own line.
 The message box sends a new dossier in the current topic with the selected
-agent addressed. A confirmed send names the agent and topic and says the
-reply comes back in that dossier.
+agent addressed. Leading @names can add recipients while keeping the
+agent. To chips show the recipients the send will keep. Message… beside
+Agent view opens the same page with focus in its composer. A confirmed send
+adds the writer's new dossier at the top of With you using the send receipt,
+leaves the composer ready, and names the agent and topic. The reply comes
+back in that dossier.
 Open goes to the sent message. Command-click and Option-click can open the
 same destination separately. The notice clears when the reader writes again
 or leaves. It fades after ten seconds (instantly with reduced motion),
@@ -684,10 +692,9 @@ that agent in the outcome. Its count comes from the opt-in `workspace_waits`
 projection of `workspace_team`, which supplies the count and oldest root per
 agent. Topic Agents and the floating agent card use the local wait details
 from `workspace_team` with `topic_id`. The first wait carries
-`dossier_title`, using the dossier name or the same opening line as Open
-dossiers, and `sent_ms` for the source. The row opens that source in the
-dossier. Its answer, Accept, reply, and thumbs-up controls act independently
-of the row.
+`dossier_title`, using the dossier name or the same opening line as the
+Dock, and `sent_ms` for the source. The row opens that source in the dossier.
+Its answer, Accept, reply, and thumbs-up controls act independently of the row.
 
 The agent view reads `workspace_team_agent_dossiers` with `workspace_id`,
 `topic_id` (the topic it opens from) and `actor_id`. Core rechecks the Team
@@ -705,6 +712,22 @@ the waits in that dossier first if they are still open for this reader and
 agent. The working group shows live covers. Both groups report their count
 and a bounded page with the topic and the dossier’s saved name or opening
 prose. Pass the returned cursor with the section name to read more.
+The “With you” group appears above “Waiting on you”. The `with_you` group
+lists the viewer’s open dossier roots addressed to the selected agent, newest
+first. It returns up to three rows with a total and a cursor. Each carries
+its message sequence and a bounded opening message preview. A page’s
+`through_seq` is the newest message sequence visible to that read snapshot,
+so an earlier read cannot replace a send whose receipt is newer. The page
+shows each opening in the writer’s card with a link to its topic. The group
+applies the same topic access, root and archive rules as the working group.
+The viewer can see their own whisper to that agent here.
+Replies appear below their opening as Inside cards. The agent page follows
+message commits and reads the visible dossiers with `topic_messages` and
+`dossier_id`. It passes `read_marks: true` to include each visible message’s
+personal `mark_revision` (zero when it has no mark). Earlier replies use
+the dossier’s returned cursor. A new reply keeps its highlight until it is read, and stays where it was when
+the highlight clears. The other writer’s card offers a thumbs-up and an
+inline Reply. The viewer edits their own reply from its words.
 Other topics show recent public activity without one of
 the selected agent’s open dossiers. The side column lists current public
 cover waits from this agent on other participants. Replies keep their
@@ -719,6 +742,14 @@ and unreadable topics and topics already represented by a dossier stay out
 of both groups. `other_topics_more_by_group` counts topics beyond each cap.
 Each “more” button reads the rest of its own group in bounded pages. Its
 continuation cursor identifies the ordered topic list from that read.
+
+In Agent Setup, **Topics…** lists the agent's current topic memberships.
+After Remove, the sheet offers Undo for six seconds. A press within that
+window waits for any topic change already in progress. Undo adds the agent
+to the topic again and reports any refusal in the sheet. This starts a new
+subscription and leaves previously settled waits settled. Long titles wrap
+to two lines with an ellipsis. Hover shows the full title, and focusing the
+link also loads its full accessible name when needed.
 
 An actual addition records its position with the existing participation
 change. Earlier memberships use the retained participation change, or the
@@ -735,6 +766,10 @@ The window can pass `exclude_root` for the dossier already open in the feed,
 and a `dismissed` object mapping dismissed roots to their cover revisions.
 These are display choices for this read. They change the count and page together
 without settling any wait. A revised cover appears again.
+
+On a fresh Ask, the 14 px circled question mark in the For you row has the
+tooltip “Still needed?” and the accessible name “Ask if still needed”.
+
 `for_you.check` takes target `{ask_id}` and empty arguments. A person can
 check the public Ask shown for a dossier in their For you. One transaction
 posts a question back to the asker and records a marker for the reader and
@@ -758,7 +793,8 @@ dossier is current. Release-only reads have an empty Checking list.
 For you sends its displayed `question_id` as `expected.checking_question_id`.
 With that identity, Pull back clears only the matching unanswered check.
 The page reloads the list after the command so a newer check or confirmation
-appears in its current place.
+appears in its current place. A cleared check in a readable topic also
+refreshes that reader's wait counts.
 The original Ask can appear in For you again. Both receipts give the
 original `ask_id` and whether the operation `changed` Checking. A check
 receipt also gives the `question_id` and `checked_ms`. When the original asker answers the check in a direct public reply, the

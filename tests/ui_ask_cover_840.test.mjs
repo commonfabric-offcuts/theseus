@@ -46,7 +46,7 @@ test('840 bare original has a cover-plus control before the existing title tools
   assert.equal(control.getAttribute('aria-label'), 'Ask for a cover');
   assert.equal(control.title, 'Ask for a cover');
   assert.equal(tools.children[0].dataset.tool, 'cover');
-  assert.deepEqual(tools.children.slice(1).map(node => node.dataset.tool), ['reply', 'keep', 'menu']);
+  assert.deepEqual(tools.children.slice(1).map(node => node.dataset.tool), ['reply', 'dossier-reply', 'menu', 'keep']);
   assert.equal(f.section().dataset.askCover, 'true');
   assert.equal(f.section().querySelector('.dossier-cover'), null);
   assert.equal(control.querySelector('svg').getAttribute('viewBox'), '0 0 24 24');
@@ -128,7 +128,7 @@ test('840 CSS reserves the fourth title glyph only when drawn, with the same vis
   assert.match(css, /\.reply-stack\[data-ask-cover=true\]\{--stack-cover-tools:1\}/);
   assert.match(css, /--stack-tools-w:calc\(\(var\(--stack-base-tools\) \+ var\(--stack-cover-tools\)\) \* var\(--stack-tool-size\)/);
   assert.match(css, /--stack-base-tools:3/);
-  assert.match(css, /@media\(max-width:760px\)\{\s*\.reply-stack\{--stack-base-tools:1\}/);
+  assert.match(css, /@media\(max-width:760px\)\{\s*\.reply-stack\{--stack-base-tools:2\}/);
   assert.match(css, /opacity:var\(--stack-tools-shown\)/);
   assert.match(css, /\.stack-cover-request>\.cover-refresh-glyph/);
   assert.match(css, /\.stack-cover-request:has\(\.cover-refresh-status:not\(:empty\)\)\{clip-path:none\}/, 'a refusal can extend below the title controls without being clipped away');

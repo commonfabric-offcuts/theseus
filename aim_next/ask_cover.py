@@ -40,6 +40,43 @@ def is_closed_as_stale(db, ask_id, member):
 
 
 class AskCover:
+    def _done_aside_for_acknowledgement(self, db, asker, parent, topic):
+        """Find a Mark done archive the original asker can acknowledge without returning it."""
+        # A generated choice reply has one immutable addressee, the asker.
+        # The linked choice below proves this is that reply.
+        if parent["reply_to"] is None or json.loads(parent["addressees"]) != [asker]:
+            return None
+        reader = parent["author_id"]
+        link = db.execute(
+            "SELECT root_id FROM ask_cover_links WHERE ask_id=? AND actor_id=? AND active=0 "
+            "AND json_extract(value,'$.choice.reply_id')=?",
+            (parent["reply_to"], reader, parent["id"])).fetchone()
+        if link is None:
+            return None
+        root = link["root_id"]
+        aside = self._act_value(db, root, "aside", reader)
+        if not aside or aside["through"] is None or (self._act_value(db, root, "trash", reader) or {}).get("trashed"):
+            return None
+        done = aside.get("done") or {}
+        manual = done.get("manual") and parent["seq"] <= aside["through"]
+        if not manual and done != {"ask_id": parent["reply_to"], "reply_id": parent["id"]}:
+            return None
+        roots = StackRoots(db, reader)
+        try:
+            if roots.root(parent["id"]) != root:
+                return None
+            message, _ = self._acted_message(db, reader, {"message_id": root})
+        except Refusal as error:
+            if error.code in ("STACK_CHANGED", "FORBIDDEN"):
+                return None
+            raise
+        from .dossier_feed import _archived
+        # A directed reply or a new Ask may already have returned the dossier
+        # without replacing the stored aside. An acknowledgement must leave it open.
+        if not _archived(db, reader, topic["id"], root, aside["through"], {"roots": roots, "human_reader": True}):
+            return None
+        return message, aside
+
     def _command_message_choose(self, db, actor, envelope):
         args = envelope["args"]
         if set(args) != {"ordinal"} or type(args["ordinal"]) is not int or args["ordinal"] < 0:
@@ -61,7 +98,7 @@ class AskCover:
         ask_id, topic_id = ask["id"], ask["topic_id"]
         topic = self._topic(db, actor, topic_id)
         self._refuse_if_closed(db, actor, topic["workspace_id"])
-        link = db.execute("SELECT active,value FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
+        link = db.execute("SELECT root_id,active,value FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
                           (ask_id, actor)).fetchone()
         if (link is None or not link["active"] or topic["replaced_by"] is not None
                 or not self._reply_settles_ask(db, topic, ask, actor, None, False, stale)
@@ -94,7 +131,23 @@ class AskCover:
                              (_json(dict(question, choice=choice)), ask_id, actor)).rowcount
         if changed != 1:
             raise Refusal("QUESTION_NOT_WAITING", "The reply could not settle this question")
-        return {"message_id": ask_id, "topic_id": topic_id, "choice": choice}, affected
+        result = {"message_id": ask_id, "topic_id": topic_id, "choice": choice,
+                  "reply_commit_seq": self._commit_seq(db) + 1}
+        if not stale and ordinal == question.get("closes"):
+            root = StackRoots(db, actor).root(reply["message_id"])
+            # The choice was offered in the linked dossier. A later join
+            # can move the reply under an unrelated root.
+            if root == link["root_id"] and not (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
+                message, _ = self._acted_message(db, actor, {"message_id": root}, topic=topic)
+                through = reply["seq"]
+                revision = self._act_revision(db, root, "aside", actor) + 1
+                self._clear_archive_new(db, actor, message, through)
+                version = self._record_act(db, "aside", message, actor, actor, {
+                    "through": through, "done": {"ask_id": ask_id, "reply_id": reply["message_id"]},
+                }, revision)
+                result["archived"] = {"root_id": root, "through": through, "aside_revision": revision}
+                affected.append({"kind": "acts", "id": topic_id, "version": version})
+        return result, affected
 
     def _command_message_reopen_stale(self, db, actor, envelope):
         if set(envelope["args"]) != {"reply_id"}:
@@ -147,13 +200,18 @@ class AskCover:
             raise Refusal('ASK_WAIT_REQUIRED', CORRECTION, recorded=False)
         checked = []
         for question in questions:
-            if not isinstance(question, dict) or set(question) != {'actor_id', 'text', 'options', 'default', 'reason'}:
+            if not isinstance(question, dict) or set(question) - {'closes'} != {'actor_id', 'text', 'options', 'default', 'reason'}:
                 raise Refusal('ASK_WAIT_REQUIRED', CORRECTION, recorded=False)
             options, default, reason = question['options'], question['default'], question['reason']
             if not isinstance(options, list) or len(options) > 4:
                 raise Refusal('ASK_WAIT_REQUIRED', CORRECTION, recorded=False)
             for option in options:
                 literal(option, 200, 'Each option')
+            if 'closes' in question:
+                closes = question['closes']
+                if (type(closes) is not int or not 0 <= closes < len(options)
+                        or 'mark done' not in options[closes].casefold() or snapshot.get('go_ahead')):
+                    raise Refusal('ASK_WAIT_REQUIRED', 'The option that closes the dossier says Mark done', recorded=False)
             if default is not None:
                 literal(default, 200, 'The default')
             if not options or default is None or reason is not None:

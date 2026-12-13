@@ -9,6 +9,10 @@ from .contract import _json
 
 
 PLAN_KEY = "pipeline.release_plan.v1:"
+MIN_GROUP_PIECES = 2
+MAX_GROUP_PIECES = 8
+GROUP_FALLBACK_WINDOW_MS = 3 * 24 * 60 * 60 * 1000
+_SOURCE_IDENTITY_KEYS = ("piece_id", "number", "entry", "observation", "frozen_head", "carry", "base", "audit")
 
 
 def read_plan(db, workspace_id):
@@ -22,15 +26,29 @@ def save_plan(db, workspace_id, record):
 
 
 def source_snapshot(piece, members, freeze, reading, entry, offer):
-    """The parts of a ready ordinary offer a plan will have to prove again."""
-    if not offer or offer["status"] != "ready" or len(members) != 1:
+    """The parts of a ready ordinary offer (or optimistic batch member) a plan will have to prove again."""
+    if not offer or offer["status"] not in ("ready", "batch_ready") or len(members) != 1:
         return None
-    comparison = reading["node_comparison"]
+    if offer["status"] == "ready":
+        comparison = reading["node_comparison"]
+        expires_ms = comparison["expires_ms"]
+        comparison_sha = hashlib.sha256(_json(comparison).encode()).hexdigest()
+    else:
+        expires_ms = None
+        comparison_sha = None
     return {"piece_id": piece["id"], "number": members[0], "entry": entry["seq"],
             "observation": reading["observation"], "frozen_head": freeze["head_commit"],
             "carry": offer["head"], "base": offer["base"], "audit": offer["audit"],
-            "comparison_expires_ms": comparison["expires_ms"],
-            "node_comparison_sha256": hashlib.sha256(_json(comparison).encode()).hexdigest()}
+            "comparison_expires_ms": expires_ms,
+            "node_comparison_sha256": comparison_sha}
+
+
+def group_source_matches(recorded, current):
+    if current is None:
+        return False
+    if recorded.get("node_comparison_sha256") is not None:
+        return current == recorded
+    return all(current.get(key) == recorded.get(key) for key in _SOURCE_IDENTITY_KEYS)
 
 
 def current_merge_gate(record, live_base):
@@ -45,7 +63,7 @@ def group_status(group, sources, live_base, now_ms, *, merge_admitted=False):
         return "predecessor_changed"
     if not merge_admitted and group["fallback_at_ms"] <= now_ms:
         return "fallback_time_passed"
-    if any(sources.get(source["piece_id"]) != source for source in group["sources"]):
+    if any(not group_source_matches(source, sources.get(source["piece_id"])) for source in group["sources"]):
         return "source_changed"
     return "ready"
 
@@ -73,13 +91,26 @@ def plan_token(option):
     return hashlib.sha256(_json(binding).encode()).hexdigest()
 
 
+def _batch_ready_piece(piece, group_sources):
+    if not piece["approval"] or piece["forecast"]["path"] != "ordinary":
+        return False
+    if (piece.get("landing_offer") or {}).get("status") == "held":
+        return False
+    if piece["forecast"]["waiting_on"] not in (None, "local_comparison", "landing_offer", "landing_slot"):
+        return False
+    if group_sources is not None:
+        return piece["id"] in group_sources
+    return True
+
+
 def release_options(work_pieces, release_piece, stage_rows, now_ms, *,
-                    record=None, sources=None, live_base=None, shipped=False):
+                    record=None, sources=None, group_sources=None, live_base=None, shipped=False):
     record = record or {"revision": 0, "group": None, "selected": None}
     sources = sources or {}
+    active_group_sources = sources if group_sources is None else group_sources
     group = record["group"]
     gate = current_merge_gate(record, live_base)
-    status = group_status(group, sources, live_base, now_ms, merge_admitted=bool(gate))
+    status = group_status(group, active_group_sources, live_base, now_ms, merge_admitted=bool(gate))
     selected = record["selected"]
     if selected and not release_piece:
         if shipped:
@@ -90,7 +121,9 @@ def release_options(work_pieces, release_piece, stage_rows, now_ms, *,
             result = "group_changed"
         elif selected["option"] == "group" and status != "ready":
             result = status
-        elif any(sources.get(source["piece_id"]) != source for source in selected["sources"]):
+        elif (any(not group_source_matches(source, active_group_sources.get(source["piece_id"])) for source in selected["sources"])
+              if selected["option"] == "group"
+              else any(sources.get(source["piece_id"]) != source for source in selected["sources"])):
             result = "source_changed"
         else:
             result = "merge_admitted" if gate else "ready"
@@ -110,33 +143,46 @@ def release_options(work_pieces, release_piece, stage_rows, now_ms, *,
     ready = next((piece for piece in work_pieces
                   if len(piece["items"]) == 1 and piece["forecast"]["path"] == "ordinary"
                   and piece["forecast"]["waiting_on"] is None), None)
-    if ready is None:
-        return options if group or selected else None
-
     duration = release_duration(stage_rows)
-    single = {"items": _items(ready), "estimated_live_ms": now_ms + duration if duration is not None else None,
-              "deploys_saved": 0, "blocker": None, "sources": [sources[ready["id"]]] if ready["id"] in sources else []}
-    if single["sources"]:
-        single["token"] = plan_token(single)
-    options["single"] = single
+    estimated = now_ms + duration if duration is not None else None
+    if ready is not None:
+        single = {"items": _items(ready), "estimated_live_ms": estimated,
+                  "deploys_saved": 0, "blocker": None, "sources": [sources[ready["id"]]] if ready["id"] in sources else []}
+        if single["sources"]:
+            single["token"] = plan_token(single)
+        options["single"] = single
 
     by_id = {piece["id"]: piece for piece in work_pieces}
-    if status == "ready" and group["sources"][0]["piece_id"] == ready["id"]:
+    if status == "ready" and all(source["piece_id"] in by_id for source in group["sources"]):
         grouped = {"items": [item for source in group["sources"] for item in _items(by_id[source["piece_id"]])],
-                   "estimated_live_ms": single["estimated_live_ms"], "deploys_saved": 1,
+                   "estimated_live_ms": estimated, "deploys_saved": len(group["sources"]) - 1,
                    "blocker": None, "sources": group["sources"], "evidence": group}
         if grouped["estimated_live_ms"] is None or grouped["estimated_live_ms"] <= group["fallback_at_ms"]:
             grouped["token"] = plan_token(grouped)
         else:
             grouped["blocker"] = "fallback_time_too_soon"
         return dict(options, group=grouped)
-    companion = next((piece for piece in work_pieces
-                      if piece["id"] != ready["id"] and len(piece["items"]) == 1 and not piece["held"]
-                      and not (piece.get("freeze") or {}).get("judged")), None)
-    if companion is not None:
-        pending_approvals = [] if companion["approval"] else companion["items"]
-        options["group"] = {"items": _items(ready) + _items(companion),
-                            "estimated_live_ms": None, "deploys_saved": 1,
+
+    eligible = [piece for piece in work_pieces
+                if len(piece["items"]) == 1 and not piece["held"]
+                and not (piece.get("freeze") or {}).get("judged")]
+    if ready is not None:
+        ready_companions = [piece for piece in eligible
+                            if piece["id"] != ready["id"] and _batch_ready_piece(piece, group_sources)]
+        if ready_companions:
+            batch = [ready, *ready_companions[:MAX_GROUP_PIECES - 1]]
+        else:
+            companion = next((piece for piece in eligible if piece["id"] != ready["id"]), None)
+            batch = [ready, companion] if companion is not None else []
+    else:
+        approved_ordinary = [piece for piece in eligible if _batch_ready_piece(piece, group_sources)]
+        batch = approved_ordinary[:MAX_GROUP_PIECES] if len(approved_ordinary) >= MIN_GROUP_PIECES else []
+    if batch:
+        pending_approvals = [number for piece in batch if not piece["approval"] for number in piece["items"]]
+        options["group"] = {"items": [item for piece in batch for item in _items(piece)],
+                            "estimated_live_ms": None, "deploys_saved": len(batch) - 1,
                             "blocker": "companion_approval" if pending_approvals else "combined_evidence",
                             "approval_pending_items": pending_approvals}
+    if options["single"] is None and options["group"] is None:
+        return options if group or selected else None
     return options

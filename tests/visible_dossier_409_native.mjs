@@ -34,7 +34,7 @@ try {
   const facts = await control({ method: 'ready' });
   const read = (name, args) => control({ method: 'agent_view', actor: facts.actor, name, args });
   for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
-    const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+    const browser = await launcher.launch({ executablePath: engine === 'chromium' ? process.env.AIM_CHROME : process.env.AIM_WEBKIT });
     try {
       for (const [width, colorScheme] of [[1280, 'light'], [390, 'dark']]) {
         const key = `${engine}-${width}-${colorScheme}`;
@@ -114,6 +114,23 @@ try {
           await activate(link);
           await other.locator('#review-content').getByText(displaced, { exact: true }).waitFor();
           await other.screenshot({ path: join(folder, 'draft-history.png'), animations: 'disabled' });
+          const dialog = other.getByRole('dialog', { name: 'Draft history' });
+          const clear = dialog.getByRole('button', { name: 'Clear draft history for this topic' });
+          await activate(clear);
+          await dialog.getByRole('status').getByText('Draft history cleared').waitFor();
+          await link.waitFor({ state: 'hidden' });
+          assert.deepEqual((await read('reply_draft_history', scope)).items, []);
+          await other.screenshot({ path: join(folder, 'draft-history-cleared.png'), animations: 'disabled' });
+          await activate(dialog.getByRole('button', { name: 'Undo', exact: true }));
+          await dialog.getByText(displaced, { exact: true }).waitFor();
+          assert.equal(await link.isVisible(), true);
+          await activate(clear);
+          await dialog.getByRole('status').getByText('No saved drafts').waitFor();
+          await activate(dialog.getByRole('button', { name: 'Close comparison' }));
+          await link.waitFor({ state: 'hidden' });
+          await readValue(reopened, '');
+          assert.deepEqual((await read('reply_draft_history', scope)).items, []);
+          result.clearAndUndoPassed = true;
           assert.deepEqual(result.errors, []);
           Object.assign(result, { passed: true, messageId, historyVersions: history.items[0].versions.length });
         } catch (error) {

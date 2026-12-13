@@ -46,6 +46,48 @@ class CardReadCase(unittest.TestCase):
     def post(self, topic, ms, body="Work", actor="agent-a"):
         return self.committed(self.timed_command(ms, "message.post", {"body": body}, topic, actor))
 
+    def test_agent_topic_participation_pages_by_activity_and_reader_permission(self):
+        self.create_topic()
+        for topic in ("t2", "t3", "archived", "inactive", "hidden"):
+            self.topic(topic)
+
+        # Give the first page equal timestamps in the open and Done ranges.
+        # Agent B loses workspace-wide access but remains on visible topics.
+        self.sql("UPDATE topics SET activity_ms=20 WHERE id IN ('t2','t3')")
+        self.sql("UPDATE topics SET state='done' WHERE id='t3'")
+        self.sql("UPDATE topics SET activity_ms=10,creator_id='agent-b' WHERE id='t1'")
+        self.sql("UPDATE topics SET activity_ms=30,archived=1 WHERE id='archived'")
+        self.sql("UPDATE topics SET activity_ms=30 WHERE id IN ('inactive','hidden') OR kind='conversation'")
+        self.sql("UPDATE topic_participants SET active=0 WHERE topic_id='inactive' AND actor_id='agent-a'")
+        self.sql("UPDATE topic_participants SET active=0 WHERE topic_id='hidden' AND actor_id='agent-b'")
+        self.sql("DELETE FROM workspace_members WHERE workspace_id='w1' AND actor_id='agent-b'")
+        self.sql("UPDATE topics SET title=? WHERE id='t3'", ("é" * 513,))
+
+        request = {"workspace_id": "w1", "actor_id": "agent-a", "limit": 2}
+        def read(viewer, **options):
+            return self.store.view(viewer, "workspace_team_agent_topics", {**request, **options})
+
+        first = read("agent-b")
+        self.assertEqual([item["topic_id"] for item in first["items"]], ["t3", "t2"])
+        self.assertEqual(first["next_cursor"], [20, "t2"])
+        self.assertEqual(first["items"][0]["title"], "é" * 512)
+        self.assertTrue(first["items"][0]["title_truncated"])
+        self.assertFalse(any(item["may_remove"] for item in first["items"]))
+
+        last = read("agent-b", cursor=first["next_cursor"])
+        self.assertEqual([item["topic_id"] for item in last["items"]], ["t1"])
+        self.assertTrue(last["items"][0]["may_remove"])
+        self.assertIsNone(last["next_cursor"])
+        self.assertEqual(last["items"][0]["topic_revision"],
+                         self.store.view("agent-b", "topic", {"topic_id": "t1"})["topic"]["version"])
+
+        for manager in ("owner", "agent-a"):
+            with self.subTest(manager=manager):
+                rows = read(manager, limit=10)["items"]
+                self.assertEqual([item["topic_id"] for item in rows], ["hidden", "t3", "t2", "t1"])
+                self.assertTrue(all(item["may_remove"] for item in rows))
+        self.assertEqual(read("agent-b", cursor=[True, "t2"])["error"]["code"], "INVALID_ARGUMENT")
+
     def test_batches_recent_topics_with_latest_public_post_and_pages_back_without_duplicates(self):
         self.create_topic()
         for topic in ["t2", "t3", "t4", "boundary", "old"]:

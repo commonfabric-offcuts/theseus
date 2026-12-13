@@ -114,17 +114,40 @@ export class OrderBook {
   // Undo, as for an Undo itself). send({ ids, revision, operation }, scope)
   // answers Core's receipt, through the run that is up. Settles with what
   // happened: { saved }, { conflict }, or { failed: error }.
-  place(scope, shown, send, before = null) {
+  place(scope, shown, send, before = null, { exact = false } = {}) {
     const entry = this.entry(scope);
-    entry.pending = toSave(this.ids(scope), shown);
-    if (before) this.undos.push({ scope, ids: [...before] });
+    const next = exact ? [...shown] : toSave(this.ids(scope), shown);
+    if (before) this.rememberUndo({ scope, ids: [...before] }, next);
+    entry.pending = next;
     this.emit(scope);
     entry.sending ??= this.flush(scope, send);
     return entry.sending;
   }
   // The last move put back, as a move of its own: { scope, ids } or null.
+  get lastUndo() { return this.undos.at(-1); }
+  lastUndoFor(scope) { return this.undos.findLast(action => action.scope === scope); }
+  rememberUndo(action, written) {
+    const order = this.entry(action.scope), previous = this.lastUndoFor(action.scope);
+    if (!order.sending && previous?.revision === order.revision && previous.matches(order.ids)) {
+      action.previous = previous;
+    }
+    // A keyboard move in a drop's history also needs a confirmed position.
+    if (action.apply || action.previous) {
+      action.revision = order.revision + 1;
+      action.matches = ids => ids.length === written.length && ids.every((id, index) => id === written[index]);
+    }
+    this.undos.push(action);
+  }
   undo() { return this.undos.pop() ?? null; }
+  forgetUndo(action) {
+    const index = this.undos.indexOf(action);
+    if (index !== -1) this.undos.splice(index, 1);
+  }
   forget() { this.undos = []; }
+  forgetThrough(action) {
+    const end = this.undos.indexOf(action);
+    if (end !== -1) this.undos = this.undos.filter((each, index) => each.scope !== action.scope || index > end);
+  }
   async flush(scope, send) {
     const entry = this.entry(scope);
     let outcome = { saved: true };

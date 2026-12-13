@@ -129,6 +129,7 @@ function makeAsk(id, { sentMs, editedMs = undefined, author = 'agent-a', options
   };
 }
 
+// Retain the original case name for release comparisons. Item 862 replaces the corner's ✕ with a question mark.
 test('781: Ask rows render <4h corner ✕, 4–24h outlined pill after Reply…, >=24h yellow pill after Reply…, use edited_ms for age, and keep plain ✕ on previews & message waits', async t => {
   const items = [
     makeAsk('ask-fresh', { sentMs: BASE_NOW - (4 * HOUR - 1) }),
@@ -154,19 +155,25 @@ test('781: Ask rows render <4h corner ✕, 4–24h outlined pill after Reply…,
 
   const rowOf = root => env.fy.rows.get(root).element;
 
-  // 1. Under 4 hours (4h - 1ms) AND 2-day Ask edited 10m ago: quiet ✕ right after .agent-card-wait-meta, no pill, no footer dismiss
+  // 1. Under 4 hours (4h - 1ms) and a 2-day Ask edited 10m ago: question-mark corner right after .agent-card-wait-meta.
   for (const root of ['root-ask-fresh', 'root-ask-edited']) {
     const r = rowOf(root);
     const corner = r.querySelector('.for-you-check-corner');
-    assert.ok(corner, `${root} has top-right corner ✕`);
-    assert.equal(corner.textContent, '✕');
+    assert.ok(corner, `${root} has the Still needed? corner`);
+    const icon = corner.querySelector('svg');
+    assert.ok(icon, 'the corner shows the circled question mark');
+    assert.equal(icon.getAttribute('data-glyph'), 'still-needed');
+    assert.equal(icon.getAttribute('aria-hidden'), 'true');
+    assert.equal(icon.getAttribute('width'), '14');
+    assert.equal(icon.getAttribute('height'), '14');
+    assert.equal(corner.title, 'Still needed?');
     assert.equal(corner.getAttribute('aria-label'), 'Ask if still needed');
     assert.equal(r.querySelector('.agent-card-wait-meta').nextElementSibling, corner);
     assert.equal(r.querySelector('.for-you-still-needed'), null);
     assert.equal(r.querySelector('.for-you-dismiss'), null);
   }
 
-  // 2. 4 to 24 hours (exact 4h boundary): outlined "Still needed?" pill immediately after Reply…, no corner ✕, no footer dismiss
+  // 2. 4 to 24 hours (exact 4h boundary): outlined "Still needed?" pill immediately after Reply….
   const r6h = rowOf('root-ask-6h');
   const pill6h = r6h.querySelector('button.ask-choice-chip.for-you-still-needed');
   assert.ok(pill6h);
@@ -227,7 +234,7 @@ test('781: all three age controls call for_you.check, show "✓ Asked <agent> if
   await env.fy.load();
   env.fy.frame.state.folded = false;
   env.fy.paint();
-  assert.equal(env.fy.frame.name.textContent, 'For you · 3');
+  assert.equal(env.fy.frame.name.text, 'For you · 3');
 
   const verifyPress = async (root, selector, askId, expectedAgent, nextTitle) => {
     const row = env.fy.rows.get(root).element;
@@ -240,7 +247,7 @@ test('781: all three age controls call for_you.check, show "✓ Asked <agent> if
     assert.ok(env.checkCalls.at(-1)?.operation);
     assert.equal(row.querySelector('.for-you-result')?.textContent, `✓ Asked ${expectedAgent} if it's still needed`);
     assert.equal(row.classList.contains('for-you-settled'), false, 'still holding receipt during 650 ms window');
-    assert.equal(env.fy.frame.name.textContent, nextTitle);
+    assert.equal(env.fy.frame.name.text, nextTitle);
 
     // Fire the 650 ms receipt timer -> starts 220 ms collapse
     const holdTimers = [...env.timers.entries()].filter(([, entry]) => entry.ms === 650);
@@ -270,7 +277,7 @@ test('781: keepReply guard, retry operation reuse vs recorded failure reset, and
   env.fy.frame.state.folded = false;
   env.fy.paint();
 
-  // Live age timer upgrades <4h corner ✕ to 4–24h outlined pill without server reload
+  // Live age timer upgrades the <4h corner to a 4–24h outlined pill without server reload.
   assert.ok(env.fy.rows.get('root-a-live').element.querySelector('.for-you-check-corner'));
   env.setNow(BASE_NOW + 100);
   env.fy.redrawAgedRows();
@@ -463,7 +470,7 @@ test('781: age-boundary redraws at 4h and 24h preserve focused Reply…, answer 
     assert.equal(env.doc.activeElement, noBtn4, 'cover-answer button keeps focus across load() age change');
   }
 
-  // 3. Focus old check control (corner ✕) -> moves to replacement Still needed? across 4h & 24h, and carries uncertain operation_id
+  // 3. Focus moves to the replacement Still needed? across 4h and 24h and carries the uncertain operation_id.
   {
     const item = mkChoice('a-focus-check', BASE_NOW - (4 * HOUR - 50));
     const env = setupEnv([item]);
@@ -492,7 +499,7 @@ test('781: age-boundary redraws at 4h and 24h preserve focused Reply…, answer 
     env.fy.redrawAgedRows();
     const r4 = env.fy.rows.get('root-a-focus-check');
     assert.equal(r4.checkTier, 'outlined');
-    assert.equal(env.doc.activeElement, r4.checkControl, 'focus moves from corner ✕ to outlined Still needed?');
+    assert.equal(env.doc.activeElement, r4.checkControl, 'focus moves from the corner to the outlined Still needed?');
     assert.equal(r4.status.textContent, 'Connection lost.');
 
     // Cross 24h boundary via background load()

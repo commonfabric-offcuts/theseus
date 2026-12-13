@@ -145,7 +145,7 @@ class OutcomeLight:
 
     def _oldest_outcome_wait(self, db, actor, workspace_id):
         oldest = None
-        for dossier, authors, _ in self._waiting_dossiers(db, actor, workspace_id=workspace_id):
+        for dossier, authors, _ in self._counted_waiting_dossiers(db, actor, workspace_id=workspace_id):
             for sources in authors.values():
                 for source, _, _ in sources.values():
                     if oldest is None or source["seq"] < oldest[0]["seq"]:

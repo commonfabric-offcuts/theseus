@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
-const [output, selected = '.'] = process.argv.slice(2);
+const [output, selected = '.', mode] = process.argv.slice(2);
 await mkdir(output, { recursive: true });
 const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py', '--topic-agents-730']);
 const fixture = fixtureControl(child);
@@ -63,41 +63,78 @@ try {
           const gallery = page.locator('.topic-agents-list .team-grid');
           const card = id => gallery.locator('[data-team-actor="' + id + '"]');
           const add = roster.getByRole('button', { name: 'Add Relay', exact: true });
-          const feed = page.getByRole('button', { name: '‹ Feed', exact: true });
+          const feed = page.getByRole('tab', { name: 'Feed', exact: true });
           const undo = page.locator('.topic-participation-undo').getByRole('button', { name: 'Undo', exact: true });
           await page.goto(origin + '/?topic=t1');
           await page.locator('body[data-ready=true]').waitFor();
+          if (mode === '--controls-only') {
+            await toggle.waitFor();
+            assert.equal(await toggle.locator('.topic-header-agent-count').count(), 0, 'the Agents tab has no count');
+            await page.getByRole('tab', { name: 'Agents', exact: true }).waitFor();
+            for (let visit = 0; visit < 2; visit++) {
+              await press(toggle);
+              await card('agent-a').waitFor();
+              assert.equal(await page.getByRole('button', { name: '‹ Feed', exact: true }).count(), 0);
+              const controls = page.locator('.topic-agents-list .topic-agents-controls');
+              assert.deepEqual(await controls.evaluate(row => {
+                const { borderBlockEndWidth, marginBlockEnd } = getComputedStyle(row);
+                return { height: row.getBoundingClientRect().height, borderBlockEndWidth, marginBlockEnd };
+              }), { height: 0, borderBlockEndWidth: '0px', marginBlockEnd: '0px' });
+              if (visit === 0) await page.screenshot({ path: join(output, name + '-controls.png') });
+
+              const agent = card('agent-a').locator('button[data-team-action=agent]');
+              await press(agent);
+              const day = page.locator('[data-agent-view=agent-a]');
+              await day.waitFor();
+              await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
+              await agent.and(page.locator(':focus')).waitFor();
+              await press(feed);
+              await page.locator('#messages').waitFor();
+            }
+            const source = await fixture.control({ method: 'topic-author-post' });
+            await page.waitForLoadState('networkidle');
+            await page.goto(origin + '/?topic=t1&land=only&message=' + source.message);
+            const message = page.locator(`#messages .message-card[data-id="${source.message}"]`);
+            const author = message.locator('.author-name');
+            await author.waitFor();
+            await press(author);
+            const day = page.locator('[data-agent-view=agent-a]');
+            await day.waitFor();
+            assert.equal(await day.getByRole('button', { name: '‹ Feed', exact: true }).count(), 0);
+            await toggle.and(page.locator(':focus')).waitFor();
+            await press(feed);
+            await message.and(page.locator(':focus')).waitFor();
+
+            await page.waitForLoadState('networkidle');
+            await page.goto(origin + '/?conversation=w1&member=agent-a');
+            await press(day.getByRole('button', { name: '‹ Team', exact: true }));
+            await page.waitForURL(url => url.searchParams.get('team') === 'w1');
+            assert.deepEqual(errors, []);
+            report.passed = true;
+            continue;
+          }
           assert.ok((await page.locator('#topic-title').textContent()).length > 300);
           const visitorPill = titlePeople.locator('[data-topic-team=relay]');
           await visitorPill.waitFor();
           await press(visitorPill);
-          const litAdd = add.and(page.locator('.team-card-arrival:focus'));
-          await litAdd.waitFor();
-          assert.equal(await card('relay').count(), 0);
-          assert.equal(await page.locator('[data-agent-view]').count(), 0);
-          await assertInView(litAdd);
-          await page.screenshot({ path: join(output, name + '-visitor-arrival.png') });
-          await press(feed);
+          const sheet = page.locator('#new-message-sheet[open]');
+          await sheet.locator('#inline-who-chip').filter({ hasText: /^Ask Relay/ }).waitFor();
+          await page.keyboard.press('Escape');
+          await sheet.waitFor({ state: 'detached' });
           await visitorPill.and(page.locator(':focus')).waitFor();
           const badge = visitorPill.locator('..').locator('button.pill-wait-count');
           await press(badge);
           await page.locator('#messages .waiting-landing:focus').filter({ hasText: 'Would you read the visitor’s note?' }).waitFor();
 
           const namePill = titlePeople.locator('[data-topic-team=agent-a]');
+          await press(toggle);
           if (phone) await press(namePill);
           else await namePill.press('Enter');
-          const litCard = card('agent-a').and(page.locator('.team-card-arrival:focus'));
-          await litCard.waitFor();
-          await assertInView(litCard);
-          await page.screenshot({ path: join(output, name + '-member-arrival.png') });
-          await press(namePill);
-          await litCard.waitFor();
           const cardName = card('agent-a').locator('button[data-team-action=agent]');
           const day = page.locator('[data-agent-view=agent-a]');
-          await press(cardName);
           await day.waitFor();
           await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
-          await cardName.and(page.locator(':focus')).waitFor();
+          await namePill.and(page.locator(':focus')).waitFor();
           if (!phone) {
             const newTab = context.waitForEvent('page');
             await cardName.click({ modifiers: ['Meta'] });
@@ -159,7 +196,6 @@ try {
           await added.waitFor();
           assert.match(await added.textContent(), /In this topic only/);
           assert.equal(commands.filter(command => command.kind === 'workspace.member_set').length, 0);
-          await press(feed);
           const outsideName = titlePeople.getByRole('button', { name: 'Additional agent', exact: true });
           assert.equal(await outsideName.getAttribute('data-topic-team'), null);
           if (phone) await press(outsideName);
@@ -179,7 +215,7 @@ try {
             await page.keyboard.press('Escape');
             await picker.waitFor({ state: 'hidden' });
           }
-          const titleAdd = titlePeople.getByRole('button', { name: '+ Add', exact: true });
+          const titleAdd = titlePeople.getByRole('button', { name: 'Add to this topic', exact: true });
           await press(titleAdd);
           const remove = titlePeople.getByRole('button', { name: 'Remove Additional agent' });
           await press(remove);

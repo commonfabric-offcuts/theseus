@@ -1,6 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as dossierWaits from '../web/dossier-waits.mjs';
 import { TopicHeaderBar, oldestCoverWait, placeTopicPeople, topicPeopleFit } from '../web/topic-header-bar.mjs';
+
+test('the header subtracts only active roots dismissed at the current cover revision', () => {
+  const { visibleWaitTotal } = dossierWaits;
+  const dismissal = new Map([['old-wait', 0], ['answered', 2], ['other-topic', 4]]);
+  const counts = { questions: 1, to_accept: 1 };
+  const roots = [{ root_id: 'old-wait', cover_revision: 0 }, { root_id: 'active', cover_revision: 1 }];
+  assert.equal(visibleWaitTotal(counts, roots, dismissal), 1);
+  assert.equal(visibleWaitTotal(counts, [{ ...roots[0], cover_revision: 1 }, roots[1]], dismissal), 2);
+  assert.equal(visibleWaitTotal({ questions: 1, to_accept: 0 }, [roots[1]], dismissal), 1);
+});
+
+test('an omitted array retains complete waiting roots only at the same commit', () => {
+  const { retainWaitingRoots } = dossierWaits;
+  const previous = { waiting_roots: [{ root_id: 'old-wait', cover_revision: 3 }] };
+  const pending = { wait_counts: { questions: 0, to_accept: 1 } };
+  assert.deepEqual(retainWaitingRoots(previous, pending, true), { ...pending, ...previous });
+  assert.equal(retainWaitingRoots(previous, pending, false), pending);
+  const empty = { ...pending, waiting_roots: [] };
+  assert.equal(retainWaitingRoots(previous, empty, true), empty);
+});
 
 test('desktop topic people start with waiting agents, then unread, then the reader last', () => {
   const people = ['rest', 'reader', 'later', 'unread', 'oldest', 'most'];
@@ -168,7 +189,7 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
     }
   }
 
-  let pinCallback;
+  let pinCallback, typeCallback, fontsChanged;
   let phone = false;
   const jumps = [];
   const win = {
@@ -184,6 +205,11 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
       observe() {}
       disconnect() {}
     },
+    MutationObserver: class {
+      constructor(cb) { typeCallback = cb; }
+      observe() {}
+      disconnect() { typeCallback = null; }
+    },
     ResizeObserver: class {
       constructor(cb) { resizeCallback = cb; }
       observe() {}
@@ -194,6 +220,10 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
     defaultView: win,
     activeElement: null,
     documentElement: null,
+    fonts: {
+      addEventListener(event, callback) { if (event === 'loadingdone') fontsChanged = callback; },
+      removeEventListener(event, callback) { if (event === 'loadingdone' && fontsChanged === callback) fontsChanged = null; },
+    },
     createElement: tag => new Node(tag, doc),
     createElementNS: (_ns, tag) => new Node(tag, doc),
     createComment: () => new Node('#comment', doc),
@@ -236,6 +266,8 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
 
   return {
     bar, doc, win, people, chips, frames, jumps, makeRoster,
+    typeChanged: () => typeCallback?.(),
+    fontsChanged: () => fontsChanged?.(),
     setPhone: value => { phone = value; bar.switchMedia(); },
     firePin: top => pinCallback?.([{ boundingClientRect: { top } }]),
     fireResize: (width = trayWidth) => { bar.tray.clientWidth = width; resizeCallback?.([]); },
@@ -295,6 +327,30 @@ test('overflowing initial open folds from clean ResizeObserver layout and bounds
   assert.equal(h.bar.more.getAttribute('aria-label'), '28 more in this topic');
   assert.equal(h.bar.popupPeople.children.length, 28);
   h.bar.dispose();
+});
+
+test('936 type switches and loaded fonts refit the same-width desktop tray in one frame', () => {
+  const h = makeHeaderHarness({ trayWidth: 200, pillWidth: 60, moreWidth: 64 });
+  const { pills, rows } = h.makeRoster(['one', 'two', 'three', 'four']);
+  h.bar.place(pills, h.chips, rows, {});
+  h.fireResize(200);
+  assert.equal(h.bar.lastFit, 2);
+
+  h.setTypeMode('editorial', 86);
+  h.typeChanged();
+  h.fontsChanged();
+  assert.equal(h.frames.filter(Boolean).length, 1);
+  h.flushFrames();
+  assert.equal(h.bar.lastFit, 1);
+
+  h.setTypeMode('editorial', 64);
+  h.fontsChanged();
+  h.flushFrames();
+  assert.equal(h.bar.lastFit, 2);
+  h.bar.dispose();
+  h.typeChanged();
+  h.fontsChanged();
+  assert.equal(h.frames.filter(Boolean).length, 0);
 });
 
 test('a zero-width tray folds every pill cleanly and stays folded across live updates until widened', () => {
@@ -473,6 +529,22 @@ test('the pinned waiting button uses the first Ask in the visible-wait projectio
   h.firePin(-1);
   h.bar.wait.onclick();
   assert.deepEqual(h.jumps, ['visible-ask']);
+  h.bar.dispose();
+});
+
+test('the pinned waiting button skips Checking when using the raw topic Asks', () => {
+  const h = makeHeaderHarness({ trayWidth: 400, pillWidth: 60 });
+  h.bar.paintTopic({ id: 't1', title: 'Today', state: 'active',
+    wait_counts: { questions: 2, to_accept: 0 },
+    asks: [
+      { actor_id: 'tony', message_id: 'checked-ask', since_ms: 1, checking: true },
+      { actor_id: 'tony', message_id: 'newest-active-ask', since_ms: 3 },
+      { actor_id: 'tony', message_id: 'oldest-active-ask', since_ms: 2 },
+    ],
+  }, false, null);
+  h.firePin(-1);
+  h.bar.wait.onclick();
+  assert.deepEqual(h.jumps, ['oldest-active-ask']);
   h.bar.dispose();
 });
 

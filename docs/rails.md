@@ -56,6 +56,22 @@ press on a topic's unread count opens it at its oldest unread message, here
 and on the right rail's Build rows alike (item 613; docs/attention.md, "In the
 browser").
 
+Folders appear first inside each open outcome. A folded folder shows the
+unread total and waits on the reader across its subtree, with each topic
+counted once. Opening it shows subfolders, then its own topics. Alias
+rows keep the topic's marks and destination and show where it lives. Done
+and Archived at the bottom of a folder count and list its home topics. The
+outcome's own Done and Archived lines are for unfiled topics. A person's
+folder disclosures are kept on their device.
+
+The left rail requests the root tree and unfiled topics in the same
+`workspace_topics` read. It uses the flat list if Core says the tree was
+truncated. Opening a folder reads its `folder_id` directly. Unavailable
+placement metadata cannot place a row at the root. Folder changes refresh
+the outcome's list, and the folder totals are read after the primary outline
+paint. The outcome home's card grid also reads unfiled topics, with the same
+flat fallback when Core truncates the tree. See [the list and count contracts](topic-list.md#workspace_topics).
+
 Seven topic rows stay visible by default, chosen in list order so nothing
 needing the reader folds: every topic that waits on the reader (the yellow `?`
 mark), has unread messages, or is the open page is always visible, with any
@@ -130,6 +146,12 @@ rail.
   that hold what it counts. An outcome with only Build-topic unread remains
   included, with its Build counts in the right rail. Pressing it again shows
   everything.
+- **Waiting favicon.** The main page uses the outline's waiting count, including
+  its answer feedback, to tint the paper boat in the reader's highlight (881).
+  Highlights close to the idle green use gold so the change stays visible.
+  Hiding a dossier in For you leaves its wait counted. When the last wait
+  settles, the tab icon returns to green. The PNG, home-screen icon, passkey
+  pages and tab title keep their existing behavior.
 - **Open and folded.** Each outcome keeps its own open or folded state in
   localStorage on this device, scoped to the reader and instance. Each change
   merges with the latest stored choices, so another tab's navigation cannot
@@ -179,8 +201,10 @@ its pencil and its topics, and then the next outcome, for the pointer and the
 keys alike. The outcome's Notebook pages and their pencil are on the outcome's
 own page.
 
-On a phone the outline is a drawer behind "☰ Outcomes", which carries the
-total count and the light. It opens on the row the keys or a tap chose last
+On a phone the outline is a drawer behind "☰ Outcomes". The button shows a
+count in the chosen Highlight colour when something waits on you, or a grey
+dot when there is only New. The accessible name and drawer give both counts
+when present. The drawer opens on the row the keys or a tap chose last
 there, ringed, while that is the person's last choice; after a move begun
 elsewhere (back, forward, a link in the page, the right rail), or before any
 choice, it opens on the place being read, with no ring.
@@ -411,19 +435,30 @@ the rail first where it is open over the page.
 
 Archiving a dossier from the feed uses a short flight into its replica in
 the visible right rail. A swipe starts that flight from the released tab.
-A kept starred dossier flies into its Open dossiers row. If the destination
+A closed dossier flies into its Dock row. If the destination
 is outside the rail’s visible area, the flight ends in the window corner.
 Without the rail beside the feed, an archived dossier slides out. The green
 pull band fades on release and disappears within 120 ms. Reduced motion
 applies the change directly.
 
-A swipe in Open dossiers keeps the first surviving whole row or section in
+A swipe in the Dock keeps the first surviving whole row or section in
 place through the fold and refill, within the scroll range left by the change.
-In the rail and in the title popup, the lower edge of the scroll box fades
-when loaded rows extend below it. The line underneath gives their count.
+On a narrow screen or touch pointer, the right sheet scrolls through the
+Dock, Notebook, Files and Links. With a fine pointer on a wider screen,
+the rail keeps the Dock's capped list and wheel input continues into the
+rail at either edge. The title popup keeps its own capped list.
+
+The lower edge of a capped list fades when loaded rows extend below it.
+The line underneath gives their count.
 Press it to bring the first of those rows into view. After the last loaded
 row, **Show N more** gives the number still to load. If only that button is
 below the edge, the cue scrolls to it. The heading gives the total.
+
+On desktop, drag a Dock row outside its rail section or title pop-up. A
+small window outline follows the pointer outside. Drop it to open the
+dossier's window at that point. The row keeps its feed or closed state.
+A release back inside uses the row's usual swipe, Escape cancels, and touch
+uses the existing swipe. The window opens the same dossier as its ⧉ control.
 
 ## Moving in place
 

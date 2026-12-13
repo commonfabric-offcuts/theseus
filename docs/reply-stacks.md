@@ -11,6 +11,9 @@ and the one layer that decides how a stack looks.
 docs/topic-reading.md says how a card reads inside a stack, and
 docs/interaction.md has the keys.
 
+The clear space from one dossier's folder edge to the next dossier's tab is
+3.5 rem (56 px at the default text size) in the desktop and phone feed.
+
 Up and Down visit each dossier header as well as its visible messages. In
 the fully expanded state the header is a separate stop before the original
 message; at latest plus unread the compact header already serves as that stop.
@@ -148,7 +151,7 @@ two topics. The schema upgrade adds storage only. A rollback to schema
 78 refuses when any non-dossier assignment exists, including resting
 and cleared assignments.
 
-The things rail uses this read when a selected Open dossiers, Archived or
+The things rail uses this read when a selected Dock, Archived or
 Tags row receives a context-menu gesture. An answer belongs to the selection
 that requested it. The menu closes if a selected dossier leaves that section.
 It copies links in selection order. A mixed tag can be applied to the whole
@@ -166,8 +169,8 @@ dossiers. In one transaction, Core checks that the roots are visible
 and available. For each dossier in the feed it records a reader-owned
 aside with `keep: true` through that dossier's newest visible message.
 Already hidden or archived dossiers keep their existing aside. Hiding
-keeps the stars, unread state and waits. A newer eligible message by
-someone else puts the dossier back in the feed.
+keeps the stars, unread state and waits. A newer message that names the
+reader or replies to one of their messages puts the dossier back in the feed.
 
 A hidden row's root `stack_position` carries `aside_keep: true` while the
 latest aside retains its hide boundary. Back to the feed still sends
@@ -275,6 +278,9 @@ Reads:
 - `message_acts {topic_id, cursor?, limit?}` pages the topic's messages that
   have any act, newest first, with `version`, the newest act the reader hears
   of. The page reads it when an `acts` change arrives.
+  `message_acts {topic_id, versions}` reads up to 50 exact recorded act versions
+  from that topic. It returns the visible message ID, sequence and act kind
+  for each version, using the reader's usual access and personal-act rules.
 - `stars {cursor?, limit?}` lists the reader's starred messages in every
   place they read, newest star first. Starred dossiers appear under their
   topics in the outline; the right rail has no Starred section.
@@ -283,6 +289,31 @@ Reads:
   (an actor or null) and `why` (below).
 
 ## Pop-out message windows
+
+An Option-click on Open in topic from the agent's With you list can open a
+dossier from another topic in a window. The For you pop-out control can open
+the same kind of window. In the desktop left rail, Option-click a starred
+dossier to open it without switching topics. A starred dossier from the
+current topic uses the same window as its Pop out control. Plain click
+opens the dossier in the feed, as does Option-click when windows are unavailable.
+Up to three windows from other topics share the
+desktop window layer. Each shows its source topic and Go to topic. It draws
+the cover when the dossier has one, or the opening card otherwise. The
+Inside cards can be read and given a thumbs-up in their source topic.
+
+The first read uses `topic_messages` for the dossier with
+`window_snapshot: true`. That flag supplies the source topic's ID, title
+and newest visible message sequence from the same snapshot. Each source
+topic has one bounded `changes` cursor shared by its open windows. An
+advanced topic version reads forward from the last message sequence.
+If another window advances the topic while an opening snapshot is in flight,
+the late window reads forward from its own snapshot through that position
+before it paints, without advancing the shared cursor.
+Visible act keys from the reader's existing change stream identify joined
+messages and changed cards for named reads. A read with `dossier_branch`
+pages just that branch of `dossier_id`; Core confirms it is still a visible
+member of that dossier. The window closes its source
+subscription when the last window from that topic closes.
 
 On desktop, drag a message or cover header to open its existing card in a
 floating window. A drag of more than six pixels keeps the grab point under
@@ -294,6 +325,13 @@ the window. The author and time can shorten to fit beside the star, Ask for
 update (↻) where offered, ⋯, and Close (✕). Close or Escape returns the
 cards to the dossier. A folded window shows the author, first words and
 new-reply count, and offers Ask for update in ⋯.
+
+When the first message lights in a floating window with room above, its hover
+bar aligns with the window's right edge above the window. Otherwise the bar
+follows the lit message's top corner, 12 px in from the right edge and at least
+4 px below the header. It stays in view if part of the window is offscreen.
+Pointer Light paints the passage's text rows in the scrolling body.
+The pinned header keeps its own color as the text scrolls.
 
 The drag area spans the full width from the window's top edge through the
 header, including padding and gaps between controls. The bottom corner
@@ -326,11 +364,12 @@ card, that card stays unread until it is uncovered.
 
 Positions, sizes and folds are local to this device, reader and topic. A
 topic keeps up to six windows, restored after the opening and composer are
-ready. Each pop or restore can fetch one bounded dossier page at background
-priority. Earlier replies continues that history on request. If the initial
-feed lacks a saved window's original reply, its restore reads that card by
-name, and Earlier replies can load the thread. Open windows pin the records
-they show in the topic cache. Windows untouched for 30 days expire.
+ready. Independent dossier reads start together at background priority,
+and windows open in their saved order. Windows from the same dossier share
+the history read or one named batch for cards outside the opening. Earlier
+replies continues that history on request. Restoring and open windows pin
+the records they need in the topic cache. Windows untouched for 30 days
+expire.
 
 ## Exchanges within a dossier
 
@@ -411,11 +450,12 @@ In a topic and the outcome Conversation, the Tags panel shows the reader’s six
 applied tags and the total number of names with matches. **More tags** reads
 up to 24 more names with `dossier_topic_tags` and the two-part tag cursor.
 
-Selecting a tag narrows Open dossiers, Archived, Notebook, Files and Links
+Selecting a tag narrows the Dock, Archived, Notebook, Files and Links
 to the reader’s matches. Each section pages through its own scoped view.
 Files keeps its grid and adds **Show more files** when more matches are
-available. The title count and its Open dossiers popup cover the full topic.
-The outcome Conversation has no Open dossiers section.
+available. The title count and its Dock pop-up cover the full topic.
+The feed links to the Dock with “N closed · in the Dock →” when it
+counts closed dossiers. The Dock belongs to topic pages.
 
 The first Archived page provides the Tags panel’s names and counts in
 `tag_folds`. The `dossier_tagged` view remains available to clients that read
@@ -576,16 +616,19 @@ their acts.
     additional read messages into this view; a join the reader makes opens
     the stack it went into instead (see Doing it).
   - Open (↓): the first message and the replies kept in view, with closed
-    runs of read replies in between (Open dossiers, below).
+    runs of read replies in between (Open dossier layout, below).
 
   A stack whose replies are all read shows its latest reply and the reader's
   starred replies when folded. A quiet agent dossier (below, 359) still begins as its header
-  alone; its first step opens it to latest plus unread, and only ⌘Z right
-  after takes it back there. A stack left at its header that is no longer
+  alone. If it has new replies, those replies show whole with the latest
+  reply, and the chevron stays closed. Its first step opens it to latest
+  plus unread, and only ⌘Z right after takes it back there. A stack left at its header that is no longer
   agents' alone (a reply to the person arrived, say) shows latest plus
   unread (`levelOf`).
 
-  Replies that were unread or starred when drawn stay in view while being
+  New replies show whole under a folded dossier’s header. Reading them
+  clears their New and the header count. Replies that were unread or starred
+  when drawn stay in view while being
   read or unstarred, so reading them or taking a star off them, here or on
   another device, does not make them vanish under the reader: the keys and
   the light stay on such a reply. Explicitly changing state, or coming back
@@ -669,7 +712,7 @@ their acts.
   the reply, attributed to the real agent. Other readers, human replies,
   agent thumbs, Conversations and whispers keep their existing behavior.
   There is no backfill.
-- **Open dossiers (item 556).** On a topic page the first message, the newest
+- **Open dossier layout (item 556).** On a topic page the first message, the newest
   message, starred or reacted messages, and unread messages stay visible.
   So do the reader's newest message and the loaded parents of it and the
   unread messages. A saved fold still has its own row. The page groups the
@@ -898,7 +941,8 @@ On a message (its card focused, never in writing), these keys work:
 | --- | --- |
 | ⌘↑ | move its stack up, for you alone |
 | ⌘↓ | move its stack down, for you alone |
-| ⌘→ | archive the selected dossier; a selected message archives its containing dossier, with the current selection |
+| ⌘→ | close the selected dossier into the Dock, then archive it from its closed Dock row |
+| ⇧⌘→ | mark the dossier done from a focused message card or cover |
 | ⌘⌫ | move the picked feed dossier to Trash, including from a focused reply. ⌘Z brings it back after the move is saved |
 | → | show every message in the stack, then go to the visible right rail |
 | ← | focus the current topic in the visible left rail and keep the dossier open. With the rail hidden, show latest and unread |
@@ -961,29 +1005,29 @@ focus, ⋯'s menu open), they show, take a press and take their room together: o
 glyphs; a dossier being renamed and Only new show none.
 
 Each glyph is a real button beside the first message's card, after its
-chevron, so Tab reaches them in order (Reply, Keep in Open dossiers, ⋯), then the
+chevron, so Tab reaches them in order (Ask for a cover when offered, Reply,
+Pop out when offered, ⋯, Close), then the
 dossier's messages (an open dossier's earlier-messages row first), and
 Shift-Tab comes back; each has its name as its accessible name and its
 tooltip, and by touch each is 44px square. They stand in a row with the
 chevron, as a message bar's buttons stand with each other, so ← and → go along
-that row to the nearest control that way (from ⋯ to Keep, Reply and
-the chevron) and past its end on to the pane beside, as from the messages;
+that row to the nearest control that way and past its end on to the pane
+beside, as from the messages.
 ↑ and ↓ stay the messages' keys there.
 
-On a phone, and in any window 760px or narrower, Reply and Keep
-fold into ⋯, which then shows alone: there the tab may reach 85% of the
-folder, and the paper past its corner holds one glyph, not three (three 44px
-glyphs and the corner need 146px of it, a 970px folder; three of a pointer's
-28px, 106px, a 704px folder). ⋯ keeps its name, its
-tooltip and its 44px, and its menu offers Reply to the latest message and Keep
-in Open dossiers. Archive is in ⋯ at every width and ⌘→ still archives.
-Keep uses the folder glyph on both the dossier tools and the card hover bar.
-It leaves a starred or unstarred dossier in Open dossiers as the feed closes
-the gap. Back to feed restores a kept row. Keep is available in topics.
-Each menu choice does what its glyph does, by touch and by
-the keys (Tab reaches ⋯ alone, Return opens its menu on Reply). The tab is
-never narrower at rest than once selected: the two glyphs folded into ⋯
-reserve nothing, and ⋯ takes only the room it needs once it shows.
+On a phone, and in any window 760px or narrower, selecting a dossier shows
+Reply and ⋯. Each has a 44px target on touch. The tab reserves room for both
+when the tools show. Close is in ⋯. Reply is the first menu action at every
+width and focuses the composer beneath the dossier's head. The phone's Reply
+glyph does the same. Where a cover offers an Ask, its field remains reachable
+through the cover and the phone menu.
+Archive is in ⋯ at every width. ⌘→ closes from the feed.
+Close uses the ✕ glyph on both the dossier tools and the card hover bar.
+It leaves a starred or unstarred dossier in the Dock as the feed closes
+the gap. Press a kept row or swipe it left to return it to the feed. Close is
+available in topics.
+Tab reaches the visible controls and Return opens the menu on Reply. The tab
+gives the controls the room they need only when they show on a touch screen.
 A wider window, where the tab reaches 70% of the folder, keeps the three
 glyphs.
 
@@ -998,14 +1042,13 @@ that clearance again when the byline changes or the header resizes.
 
 On the topic page, the first and latest cards shown whole in a dossier have
 no reading height cap. A long end card reads its full source when it comes
-into view. A middle card still offers Show full message when its words are
-cut short. If the source read fails, Show full message in ⋯ retries in place.
-If a new reply takes the latest slot, the former latest card
+into view. This includes the newest reply if it stays visible in a folded
+dossier. When a new reply takes the latest slot, the former latest card
 returns to its usual reading height.
 
 The bar over a lit message shows Reply as its glyph, named Reply (Return).
 The bottom reaction row has Show all when the card cuts the message off,
-with the first and last messages of a dossier exempt. Show all opens the
+including an end card while it still shows an excerpt. Show all opens the
 whole message in place, as ⋯'s Show full message does. On desktop, Pop out
 shares the pill with Show all when both are available. The pill comes before
 the round Reply button in the tab order. Use Fold or Unfold in ⋯, the
@@ -1432,10 +1475,12 @@ many messages move with it, those of every stack drawn from the dossier
 (item 378, docs/reader.md);
 Command-Z undoes a move. The page's New message composer at rest sits just
 above More, under the last dossier shown above it (item 465). Existing unread messages and your own replies leave
-it there. A newer visible message from someone else brings it back for a person when it names them, names
-nobody, or replies to one of their messages. A cover change or a message between others leaves it put aside.
+it there. A newer visible message from someone else brings it back for a person when it names them
+or replies to one of their messages. Undirected messages leave it put aside
+and can mark its row as new under the usual New rules. A message for others
+or a cover change also leaves it put aside.
 For an agent, a newer visible reply from someone else still brings it back. In a topic,
-archiving a dossier with one of your stars keeps its row in Open dossiers
+archiving a dossier with one of your stars keeps its row in the Dock
 and removes it from the feed. Removing its last star moves that kept row to
 Archived. If you’ve revealed the dossier in this visit, Unstar keeps it
 where you’re reading it. A fresh visit still follows its saved archive
@@ -1656,7 +1701,7 @@ Selecting it by click or by Tab then Return runs the exact tag search.
 
 Use **Tags…** in an image, PDF or other file tile's menu.
 Alt+T works on the focused file, saved Link, Notebook page or dossier in
-the Things rail, including Open dossiers, Tags and Archived. The glyph shows the number when there is more than one tag.
+the Things rail, including the Dock, Tags and Archived. The glyph shows the number when there is more than one tag.
 The tile's accessible label and menu list all the names.
 
 Files use `stack.tag` with `target: {media_id, topic_id}`, `args: {name, applied}`
@@ -1682,13 +1727,13 @@ cached reads when its reader's file tags or its eligible carriers change.
 
 `topic_open_dossiers_by_tag` and `dossier_archive_by_tag` take `topic_id`,
 `name`, and optional `limit` and `cursor`. Both require a person who can
-read the topic. They return the ordinary Open list rows or Archived replica
+read the topic. They return the ordinary Dock rows or Archived replica
 rows for the person's tag. An Archived row carries its current `through`
-and `aside_revision` for Bring back. Open dossiers has no rows in the
+and `aside_revision` for Bring back. The Dock has no rows in the
 outcome Conversation. Pass the same tag name and the cursor from that
 section to read its next page.
 
-Both Open dossiers reads include a placement for each available root. It
+Both Dock reads include a placement for each available root. It
 carries `observed_through` (the newest visible member's sequence), the saved
 `through` or null, `order_key`, `aside_keep`, `aside_revision`, and
 `trash_revision`. A row quiets with one `stack.aside` through the observed

@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 from unittest.mock import patch
 
-from aim_next import host_work, speed_checks
+from aim_next import check_reading, host_work, outcome_rules, speed_checks
 from fixtures.scale_1250 import open_seed
 from tools import release_speed, release_speed_fixture, release_speed_seed
 import test_host_work
@@ -219,6 +219,113 @@ class SpeedGateCase(unittest.TestCase):
             with self.subTest(live=live, candidate=candidate):
                 self.assertEqual(speed_checks.timing_trips(timing, live, candidate), tripped)
 
+    def test_window_limits_hold_even_when_live_is_slower_or_the_trees_match(self):
+        timing = dict(check_id="window", name="Window paint", kind="measure", better="lower",
+                      source="release-check:speed-window-card", target_value=25, unit="ms", repeats=3)
+        reads = dict(timing, check_id="reads", name="Window views", unit="reads", target_value=4,
+                     source="release-check:speed-window-commit-reads")
+        old = dict(speed_checks.definitions()[0], target_value=25)
+        checks = [old, timing, reads]
+
+        def series(samples, gate):
+            return dict(result="measured", detail={"runs": samples, "speed_gate": gate}, tools={"speed": "same"})
+
+        for gate in (speed_checks.MATCHING_TREES, speed_checks.CONFIRM_TIMINGS):
+            with self.subTest(gate=gate):
+                live = {check["check_id"]: series([100, 100, 100], gate) for check in checks}
+                candidate = {old["check_id"]: series([102, 103, 104], gate),
+                             "window": series([35, 35, 36], gate), "reads": series([4, 5, 4], gate)}
+                stopped = outcome_rules.regressions(checks, {}, candidate, rerun=live)["worse"]
+                self.assertEqual({row["check_id"] for row in stopped}, {"window", "reads"})
+
+                candidate.update(window=series([24, 25, 26], gate), reads=series([4, 4, 4], gate))
+                self.assertEqual(outcome_rules.regressions(checks, {}, candidate, rerun=live)["worse"], [])
+                del candidate["reads"]
+                stopped = outcome_rules.regressions(checks, {}, candidate, rerun=live)["worse"]
+                self.assertEqual([(row["check_id"], row.get("missing")) for row in stopped], [("reads", True)])
+        readings = check_reading.readings(checks, [{
+            "name": speed_checks.STEP, "values": {timing["source"]: [24, 25, 26], reads["source"]: [4, 5, 4]},
+        }])
+        self.assertEqual([(row["check_id"], row["value"]) for row in readings], [("window", 25), ("reads", 5)])
+
+    def test_hard_timing_judges_first_and_confirmation_samples_together(self):
+        timing = next(d for d in speed_checks.definitions() if d["check_id"] == "speed-window-card")
+        check = dict(timing, target_value=25)
+
+        def reading(replay, first=None):
+            detail = {"runs": first or [26, 27, 28], "speed_gate": speed_checks.MATCHING_TREES}
+            if replay is not None:
+                detail["replay_runs"] = replay
+            return {check["check_id"]: {"result": "measured", "detail": detail}}
+
+        self.assertEqual(outcome_rules.regressions([check], {}, reading([22, 23, 24]))["worse"], [])
+        self.assertEqual(outcome_rules.regressions([check], {}, reading([28, 29, 30], first=[22, 24, 25]))["worse"], [])
+        readings = check_reading.readings([check], [{
+            "name": speed_checks.STEP, "values": {check["source"]: [26, 27, 28]},
+            "replay": {check["source"]: [22, 23, 24]}, "speed_gate": speed_checks.MATCHING_TREES,
+        }])
+        self.assertEqual(readings[0]["value"], 25)
+        unbreached = check_reading.readings([check], [{
+            "name": speed_checks.STEP, "values": {check["source"]: [22, 24, 25]},
+            "replay": {check["source"]: [28, 29, 30]}, "speed_gate": speed_checks.MATCHING_TREES,
+        }])
+        self.assertEqual(unbreached[0]["value"], 24)
+        for replay, kind in ((None, "fewer"), ([22, 24, 25], "failed"), ([25, 28, 28], "failed")):
+            with self.subTest(replay=replay):
+                [failure] = outcome_rules.regressions([check], {}, reading(replay))["worse"]
+                self.assertEqual(failure["kind"], kind)
+        bad_gate = {check["check_id"]: {"result": "measured", "detail": {"runs": [22, 23, 24], "speed_gate": "unknown"}}}
+        [gate_failure] = outcome_rules.regressions([check], {}, bad_gate)["worse"]
+        self.assertEqual((gate_failure["kind"], gate_failure.get("missing")), ("fewer", True))
+        self.assertEqual(speed_checks.hard_limit(130, "ms", spread=12), 149.5)
+        self.assertEqual(speed_checks.hard_limit(130, "ms", spread=24), 154)
+        self.assertEqual(speed_checks.hard_limit(20, "ms", spread=2), 25)
+        self.assertEqual(speed_checks.hard_limit(5, "reads", spread=9), 5)
+
+    def test_matching_trees_replay_a_hard_timing_breach(self):
+        timing = next(d for d in speed_checks.definitions() if d["check_id"] == "speed-window-card")
+        check = dict(timing, target_value=25)
+        source = check["source"]
+
+        def reading(ms):
+            return dict(name=speed_checks.STEP, passed=True, series={source: [ms] * 3})
+
+        first = dict(commit="candidate", tools={"speed": "same"}, steps=[reading(30)], finished_at="finish",
+                     archives={"live": "a" * 64, "candidate": "a" * 64},
+                     base=dict(commit="base", tools={"speed": "same"}, steps=[reading(22)]))
+        replay = dict(first, steps=[reading(24)])
+        with patch.object(release_speed, "measure", side_effect=[first, replay]) as measure, \
+                patch.object(release_speed, "runtime_trees", return_value={"web": "same"}):
+            result = release_speed.confirm(Path("."), "base", "candidate", Path("test-evidence"), [check])
+        self.assertEqual(measure.call_count, 2)
+        self.assertEqual(result["steps"][0]["replay"][source], [24, 24, 24])
+
+    def test_window_readings_measure_page_work_and_allow_zero_views_after_a_commit(self):
+        measured = dict(
+            noWindows={"opening": {"firstCard": 20, "ready": 30}},
+            withWindows={"opening": {"firstCard": 21, "ready": 40, "burst": 10, "restoreStart": 11,
+                                     "windowReads": [{"started": 12, "finished": 15},
+                                                     {"started": 16, "finished": 22},
+                                                     {"started": 24, "finished": None}]},
+                         "commit": 2, "views": []},
+            outcome={"titlePainted": 42, "cardsAttached": 45, "navigationShown": 54,
+                     "firstCard": 58, "ready": 60, "burst": 44, "afterReads": 14,
+                     "reads": [{"name": "workspace_topics", "started": 5, "finished": 44, "status": 200}]},
+        )
+        self.assertEqual(release_speed.window_speed_values({"windowSpeed": measured}), (6, 18, 58, 0))
+        for mutate, message in (
+            (lambda m: m["withWindows"]["opening"].pop("restoreStart"), "complete its opening trace"),
+            (lambda m: m["withWindows"]["opening"].__setitem__("restoreStart", True), "complete its opening trace"),
+            (lambda m: m["withWindows"]["opening"]["windowReads"][0].pop("started"), "complete its opening trace"),
+            (lambda m: m["outcome"].pop("navigationShown"), "complete its cold-outcome trace"),
+            (lambda m: m["outcome"]["reads"].clear(), "complete its cold-outcome trace"),
+            (lambda m: m["withWindows"].pop("commit"), "did not observe a live commit"),
+        ):
+            broken = deepcopy(measured)
+            mutate(broken)
+            with self.assertRaisesRegex(ValueError, message):
+                release_speed.window_speed_values({"windowSpeed": broken})
+
     def test_runtime_identity_reads_the_three_trees_at_the_exact_commits(self):
         with TemporaryDirectory(prefix="speed-trees-") as folder:
             repo = Path(folder)
@@ -335,9 +442,10 @@ class SpeedSeedCase(unittest.TestCase):
                 self.assertIsNone(seeds.proof())
 
     def test_equivalence_compares_both_sides_and_uses_the_fresh_floor(self):
+        all_timings = speed_checks.TIMINGS | speed_checks.HARD_TIMINGS
         def step():
             return {"name": speed_checks.STEP, "passed": True,
-                    "series": {source: [90, 100, 110] if source in speed_checks.TIMINGS else [0, 0, 0]
+                    "series": {source: [90, 100, 110] if source in all_timings else [0, 0, 0]
                                for source in speed_checks.SOURCES}}
 
         tools = {"release-speed": "same"}
@@ -346,13 +454,16 @@ class SpeedSeedCase(unittest.TestCase):
                  "base": {"commit": "b", "tools": tools, "steps": [step()]}}
         copied = deepcopy(fresh)
         timing = speed_checks.SOURCES[0]
+        hard_timing = sorted(speed_checks.HARD_TIMINGS)[0]
         copied["steps"][0]["series"][timing] = [125, 125, 125]
         copied["base"]["steps"][0]["series"][timing] = [75, 75, 75]
-        count = next(source for source in speed_checks.SOURCES if source not in speed_checks.TIMINGS)
+        count = next(source for source in speed_checks.SOURCES if source not in all_timings)
         copied["steps"][0]["series"][count] = [0, 1, 1]
         self.assertEqual(release_speed.seed_equivalence(fresh, copied), {})
         copied["base"]["steps"][0]["series"][timing] = [74, 74, 74]
-        self.assertEqual(set(release_speed.seed_equivalence(fresh, copied)), {"base/" + timing})
+        copied["steps"][0]["series"][hard_timing] = [126, 126, 126]
+        self.assertEqual(set(release_speed.seed_equivalence(fresh, copied)),
+                         {"base/" + timing, "candidate/" + hard_timing})
         copied["archives"]["live"] = "e" * 64
         with self.assertRaisesRegex(release_speed.SeedUnavailable, "different tools, archived trees or fixture shape"):
             release_speed.seed_equivalence(fresh, copied)

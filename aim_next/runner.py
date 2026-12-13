@@ -32,8 +32,12 @@ RUNNER_SCHEMA = [
 ]
 
 
+# The foreground runner's temporary startup failure and idle lease-loss exit statuses.
+STARTUP_DATABASE_BUSY_EXIT = 3
+LEASE_LOST_EXIT = 75
+
 # How a runner process that did not stop itself ended, from its exit status.
-EXIT_REASONS = {75: "lease_lost", 0: "stopped_unrecorded"}
+EXIT_REASONS = {LEASE_LOST_EXIT: "lease_lost", 0: "stopped_unrecorded"}
 
 
 def _write_once(table, columns):
@@ -874,14 +878,22 @@ class Runner:
                     db.execute("UPDATE runner_state SET state='exited',version=version+1,reason_code=?,lease_until_ms=MIN(lease_until_ms,?),ended_ms=COALESCE(ended_ms,?) WHERE id=1",
                                (reason, now, now))
                     self._health_commit(db, now)
-                    db.commit()
+                    try:
+                        db.commit()
+                    except sqlite3.Error as error:
+                        if not db.in_transaction:
+                            raise RunnerError("RUNNER_STORAGE_ERROR", "The runner's exit commit could not be confirmed") from error
+                        raise
                     return {"status": "recorded", "reason": reason, "ended_ms": now, "instance_id": self.instance_id}
                 finally:
                     try:
-                        if db.in_transaction:
-                            db.rollback()
-                    finally:
-                        db.close()
+                        try:
+                            if db.in_transaction:
+                                db.rollback()
+                        finally:
+                            db.close()
+                    except (sqlite3.Error, OSError, KeyboardInterrupt) as error:
+                        raise RunnerError("RUNNER_STORAGE_ERROR", "The runner's exit cleanup could not be confirmed") from error
         except (sqlite3.Error, OSError) as error:
             if runner_faults.busy(error):
                 raise RunnerError("DATABASE_BUSY", "Runner state is busy; the exit was not recorded", retryable=True) from error

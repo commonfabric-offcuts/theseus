@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
-import { coverSheet, coverKey } from '../web/dossier-cover.mjs';
+import { coverSheet, coverKey, coverPreview, coverSummary } from '../web/dossier-cover.mjs';
 import { formatNodes, sourcePosition } from '../web/message-format.mjs';
 
 const context = { viewer:'reader', nameOf:x=>x, topicId:'topic', rootId:'root' };
@@ -31,7 +31,7 @@ test('963 plain LF, blank lines and literal angle brackets retain their original
   for(const stands of ['Plain standing words','First\nSecond','First\n\nSecond','Keep <literal> & "words"']) {
     const sheet=coverSheet(doc,{...cover,stands},context),words=sheet.querySelector('.cover-stands');
     assert.equal(words.text, stands);
-    assert.equal(words.children.filter(child => child.nodeType !== 3).length, 0);
+    assert.equal(words.children.filter(child => child.nodeType !== 3).length, stands.includes('\n\n') ? 2 : 0);
     assert.equal(words.className,'cover-words cover-stands');
   }
 });
@@ -91,4 +91,35 @@ test('963 32000 characters, exact source and current revision footer survive for
   assert.ok(sheet.querySelector('.cover-stands').text.endsWith('x'.repeat(31990)));
   assert.equal(sheet.querySelector('.cover-revision-line').querySelector('time').dataset.ms,String(cover.at_ms));
   assert.notEqual(coverKey({...input,revision:8,at_ms:cover.at_ms+1},context),key);
+});
+
+
+test('908 a lead with no period stops at the first paragraph', () => {
+  const doc = fixture();
+  const detail = 'Further detail belongs below the lead. '.repeat(7).trimEnd();
+  const value = { ...cover, stands: 'Build is ready\n\n' + detail };
+  const sheet = coverSheet(doc, value, context);
+  const lead = sheet.querySelector('[data-cover-stands-title]');
+  assert.equal(lead?.text, 'Build is ready');
+  assert.equal(sheet.querySelector('.cover-stands-body').text.trimStart(), detail);
+  assert.equal(coverPreview(doc, value, context).querySelector('.stack-cover-lead').text, lead.text);
+  assert.equal(coverSummary(value, doc), lead.text);
+});
+
+test('908 a standalone list puts the source list behind the fallback lead', () => {
+  const doc = fixture();
+  doc.getSelection = () => null;
+  const stands = '- Build is ready. This is more detail.\n' +
+    Array.from({ length: 10 }, (_, i) => '- Platform ' + (i + 1)).join('\n');
+  const sheet = coverSheet(doc, { ...cover, stands }, context);
+  const row = sheet.querySelector('.cover-heading');
+  const more = row.querySelector('.cover-stands-more');
+  assert.equal(row.querySelector('.cover-lead-fallback').text, 'Build is ready.');
+  assert.notEqual(row.getAttribute('data-cover-fallback-lead'), null);
+  assert.equal(more.hidden, false);
+  assert.equal(more.getAttribute('aria-expanded'), 'false');
+  const first = row.querySelector('.md-item-words').children[0];
+  const phrase = 'This is more detail.';
+  const start = first.data.indexOf(phrase);
+  assert.equal(stands.slice(sourcePosition(first, start), sourcePosition(first, start + phrase.length, true)), phrase);
 });

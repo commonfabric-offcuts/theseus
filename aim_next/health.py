@@ -1124,7 +1124,7 @@ class Health:
         """The runner, each agent's waiting work and wakes, the Mac's load and the latest release, read together."""
         from .delivery import _now_ms
         from . import wake_diagnostics
-        from . import action_performance, topic_open_timing
+        from . import action_performance, agent_tldr, topic_open_timing
         now = _now_ms()
         state = self._runner_state(db)
         quota_homes = {}
@@ -1207,7 +1207,7 @@ class Health:
         answer = {"instance_id": self.instance_id, "read_ms": now, "commit_seq": self._commit_seq(db), "red": sorted(reds), "runner": runner, "agents": agents,
                 "failing_after": FAILING_AFTER, "release": release, "work_pipeline_id": workspace_id, "machine": machine, "schema_version": schema,
                 "tab_performance": action_performance.health(db, actor, now), "speed": topic_open_timing.speed(db, actor),
-                "longest_database_write": longest_write(self.path)}
+                "longest_database_write": longest_write(self.path), "tldr_missing": agent_tldr.health(db)}
         seats_by_home = collections.defaultdict(list)
         for agent in agents:
             seat = agent["actor_id"]
@@ -1361,6 +1361,9 @@ def report_lines(answer, at):
     lines = ["Needs attention:"] + ["  - " + line for line in problems] if problems else [
         "Everything is working: the agent runner is sending wakes and they are getting through."]
     lines.append("Agent runner: " + runner_words)
+    tldr = answer.get("tldr_missing")
+    if tldr and tldr["count"]:
+        lines.append("Missing TL;DRs: " + str(tldr["count"]) + when(tldr["last_ms"], "last at"))
     if answer.get("queue_audit"):
         lines.append("Audit: " + answer["queue_audit"])
     lines.extend(quotas)

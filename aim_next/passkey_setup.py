@@ -206,7 +206,7 @@ class PasskeySetup:
                        "VALUES (?,?,?,?,?,?,?,?)", (cid, link["person_id"], handle, key, count, int(count > 0), rp_id, now))
             db.execute("UPDATE person_challenges SET used_ms=? WHERE id=?", (now, challenge_id))
             db.execute("UPDATE person_setup_links SET used_ms=? WHERE id=?", (now, ident))
-            return True
+            return link["person_id"]
 
-        self._operator_write(enrol, "enrolled", "passkey")
-        return {"enrolled": True}
+        person_id = self._operator_write(enrol, "enrolled", "passkey")
+        return {"enrolled": True, "person_id": person_id}

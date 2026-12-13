@@ -1,6 +1,7 @@
 import { checkedView } from './freshness.mjs';
 import { closeOnOutsidePress } from './dismiss.mjs';
 import { actorChoice as distinctName, actorId, actorName, nameForId, opaquePersonId, paintActorChoice } from './actor-names.mjs';
+import { glyph } from './glyphs.mjs';
 
 // Who can be named. Two lists feed every input that names someone, as a
 // datalist the browser offers while the person types: the instance's
@@ -324,9 +325,12 @@ export class PeoplePanel {
     this.opener = element('button', { type: 'button', className: 'choice-chip add-chip', textContent: '+ Add' });
     this.opener.setAttribute('aria-expanded', 'false'); this.opener.title = label;
     this.opener.onclick = () => this.toggle();
-    // The topic's Team uses Done while its controls show. A second, hidden
-    // CSS label reserves + Add's width so neither the Team nor subtitle moves.
-    if (dismissible) {
+    if (topicAdd && placement) {
+      this.opener.classList.add('topic-empty-seat');
+      this.opener.setAttribute('aria-label', 'Add to this topic');
+      this.opener.title = 'Add to this topic';
+      this.opener.replaceChildren(glyph('person-add', host.ownerDocument, 17));
+    } else if (dismissible) {
       this.openerWord = element('span', { textContent: '+ Add' });
       this.opener.replaceChildren(this.openerWord);
     }
@@ -413,6 +417,12 @@ export class PeoplePanel {
     }
     this.row.hidden = !open; this.opener.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (!open) this.closed?.();
+    if (changed && this.topicAdd && this.placement) {
+      const label = open ? 'Done' : 'Add to this topic';
+      this.opener.setAttribute('aria-label', label);
+      this.opener.title = label;
+      this.opener.replaceChildren(glyph(open ? 'seat-done' : 'person-add', this.host.ownerDocument, 17));
+    }
     if (this.openerWord) {
       this.openerWord.textContent = open ? 'Done' : '+ Add';
       this.opener.title = open ? 'Done' : this.label;
@@ -621,7 +631,7 @@ export class PeoplePanel {
 
   // Both topic add surfaces submit through this action. A receipt bridges
   // the gap before the next topic read, and that read resumes ownership.
-  async changeTopic(person, present, { settled = () => {}, undo = true, dialog = null } = {}) {
+  async changeTopic(person, present, { settled = () => {}, undo = {}, dialog = null, refused = null } = {}) {
     const id = person && actorId(person);
     if (!id || !this.topicAdd || !this.manage || this.busy || this.topicAdd.current?.() === false) return false;
     if (this.presentPeople().some(person => person.actor_id === id) === present) return false;
@@ -635,9 +645,9 @@ export class PeoplePanel {
       applied = true;
       this.topicChanges.set(id, { person: changing, present, version });
       if (present) this.topicArrivals.add(id);
-      if (undo) this.showTopicUndo(changing, present, dialog);
+      if (undo) this.showTopicUndo(changing, present, dialog, undo);
       this.topicAdd.arrived?.(id, present);
-    }, settled);
+    }, settled, refused);
     this.topicAdd.changed?.();
     await action;
     if (this.topicAdd.current?.() !== false) this.topicAdd.changed?.();
@@ -653,8 +663,8 @@ export class PeoplePanel {
     this.topicUndo = null;
   }
 
-  showTopicUndo(person, present, dialog) {
-    const undo = { person, present, dialog, deadline: Date.now() + 5000 };
+  showTopicUndo(person, present, dialog, { duration = 5000, words, host = this.host } = {}) {
+    const undo = { person, present, dialog, words, host, deadline: Date.now() + duration };
     if (this.requestedTopicUndo) this.requestedTopicUndo.next = undo;
     else this.paintTopicUndo(undo);
   }
@@ -665,7 +675,7 @@ export class PeoplePanel {
     if (remaining <= 0) return;
     const { person, present } = undo;
     const label = this.choiceName(person, [...this.people, ...this.candidates()]);
-    const words = element('span', { textContent: present ? `Added ${label}` : `Removed ${label}` });
+    const words = element('span', { textContent: undo.words ?? (present ? `Added ${label}` : `Removed ${label}`) });
     words.setAttribute('role', 'status');
     const button = element('button', { type: 'button', textContent: 'Undo' });
     button.onclick = () => {
@@ -679,10 +689,10 @@ export class PeoplePanel {
     undo.notice = element('div', { className: 'release-toast topic-participation-undo' }, words, button);
     this.topicUndo = undo;
     if (undo.dialog?.isConnected && undo.dialog.open) {
-      undo.onClose = () => { if (this.topicUndo === undo) this.host.append(undo.notice); };
+      undo.onClose = () => { if (this.topicUndo === undo) undo.host.append(undo.notice); };
       undo.dialog.addEventListener('close', undo.onClose, { once: true });
       undo.dialog.append(undo.notice);
-    } else this.host.append(undo.notice);
+    } else undo.host.append(undo.notice);
     this.topicUndoTimer = setTimeout(() => this.clearTopicUndo(), remaining);
   }
 
@@ -710,14 +720,18 @@ export class PeoplePanel {
       : 'The change was not confirmed, and reading who is here again failed too.';
   }
 
-  async submit(action, committed = () => {}, settled = () => {}) {
+  async submit(action, committed = () => {}, settled = () => {}, refused = null) {
     if (this.busy) return;
     this.busy = true; this.error = ''; this.paint();
     try {
       let receipt;
       try { receipt = await action(); } catch (error) { receipt = { error: { message: error.message } }; }
       if (receipt?.status === 'committed') committed(receipt);
-      else if (this.topicAdd?.current?.() !== false) this.error = await this.readAgain(receipt?.error?.message ?? null);
+      else if (this.topicAdd?.current?.() !== false) {
+        const message = await this.readAgain(receipt?.error?.message ?? null);
+        if (refused) refused({ ...receipt?.error, message });
+        else this.error = message;
+      }
     } finally {
       this.busy = false;
       if (this.topicAdd?.current?.() !== false) { this.paint(); settled(); }

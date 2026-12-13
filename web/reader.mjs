@@ -25,7 +25,8 @@ import { drawPassages, drawnDisplayRules, drawnText, passageSpans, sourcePositio
 import { paintLitField, passageAt } from './feed-passages.mjs';
 import { focusMessageEdit } from './message-edit.mjs';
 import { pageImages } from './page-image.mjs';
-import { replyChoiceContext, paintChoice, clearChoice, chosen, naming, unnamed, sending, choiceOf, list } from './whisper-choice.mjs';
+import { replyChoiceContext, paintChoice, clearChoice, chosen, naming, unnamed, sending, choiceOf, canWhisper,
+  CHECKING_WHISPER_RECIPIENT, list } from './whisper-choice.mjs';
 import { addressedTo } from './at-names.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { ComposeBar, revealCardReply } from './compose-bar.mjs';
@@ -35,7 +36,7 @@ import { paintRemoval } from './message-removal.mjs';
 import { revisionOf, wasEdited } from './message-edit-writing.mjs';
 import { LightTableRows, rowAnchor } from './light-table-rows.mjs';
 import { clearLitField } from './lit-field.mjs';
-import { coverSheet, coverKey, coverStatus, coverSummary, payloadPill, structuredCover } from './dossier-cover.mjs';
+import { coverSheet, coverKey, coverPreview, coverStatus, coverSummary, payloadPill, structuredCover } from './dossier-cover.mjs';
 import { paintReleaseCard, disposeReleaseCard } from './release-card.mjs';
 import { pointerLight, observePointerLight } from './pointer-light.mjs';
 
@@ -1454,7 +1455,9 @@ export class Reader {
     if (!found) { previous?.remove(); line.replaceChildren(); return; }
     const { cover } = found, shown = { ...context, owner: cover.owner, ownerName: cover.owner_name, acceptedByName: cover.accepted_by_name };
     const summary = structuredCover(cover) ? coverStatus(document, cover) : null;
-    const words = document.createElement('span'); words.className = 'reader-cover-words';
+    const lead = coverPreview(document, cover, shown, { leadOnly: true });
+    const words = lead ?? document.createElement('span');
+    words.classList.add('reader-cover-words');
     const criterion = cover.birth?.done_when;
     const criterionWords = criterion?.trim() ? inlineNodes(criterion, { doc: document }).map(node => node.textContent).join('') : null;
     const waitingOn = [...new Set(cover.waiting.map(wait => wait.actor_id ?? cover.owner))]
@@ -1462,7 +1465,7 @@ export class Reader {
     const waitSummary = cover.waiting.length
       ? `${cover.waiting.length === 1 ? 'Something waits' : `${cover.waiting.length} things wait`} on ${waitingOn}`
       : null;
-    words.textContent = coverSummary(cover, document) ?? criterionWords ?? waitSummary ?? 'View cover';
+    if (!lead) words.textContent = coverSummary(cover, document) ?? criterionWords ?? waitSummary ?? 'View cover';
     const label = document.createElement('span'); label.className = 'cover-label'; label.textContent = summary ? summary.label ?? '' : 'Cover';
     const status = document.createElement('span'); status.className = 'reader-cover-status'; status.textContent = summary?.status ?? '';
     line.replaceChildren(...(label.textContent ? [label, ' '] : []), words, ...(cover.payload ? [' ', payloadPill(document, cover.payload, shown)]
@@ -1668,7 +1671,12 @@ export class Reader {
       const archive = editor.sourceRef?.kind === 'message' && this.callbacks.checkReplyTarget
         ? await this.callbacks.checkReplyTarget(editor, presentation, this.$('reply-target')) : undefined;
       if (archive === null || this.viewToken !== token || this.mode === 'note' || !this.admits(editor, presentation)) return;
-      editor.edit(sending(editor.draft, this.names(editor), this.kindOf, this.answering()));
+      const names = this.names(editor), choice = sending(editor.draft, names, this.kindOf, this.answering());
+      if (choice.whisper && !canWhisper(names, this.kindOf)) {
+        this.notice(CHECKING_WHISPER_RECIPIENT);
+        return;
+      }
+      editor.edit(choice);
       const draft = editor.draft;
       // The controller freezes A synchronously. Reflect that deliberate act
       // before awaiting its journal or network; later receipts only paint status.

@@ -1,5 +1,5 @@
 // Read-only sidebar invalidation. Every scope/page is still authorized by Core.
-import { scopedChangesPage, supportsAdmission, readFailure } from './freshness.mjs';
+import { scopedChangesPage, supportsAdmission, readFailure, memoryStarVersions, hasActorPageSignals } from './freshness.mjs';
 
 const names = ['outcomes', 'topics', 'counts', 'stars', 'pages'];
 
@@ -49,18 +49,18 @@ export function sidebarInvalidation(windows, context) {
       // Known private writing/session facts do not change outline projections.
     } else if (kind === 'workspace') return all();
     else if (kind === 'topic') topic(id, scope.kind === 'workspace' ? scope.id : context.topics.get(id));
-    else if (kind === 'pipeline') { dirty.add('topics'); dirty.add('counts'); dirty.topicWorkspaces?.add(scope.id); }
+    else if (kind === 'folder' || kind === 'pipeline') { dirty.add('topics'); dirty.add('counts'); dirty.topicWorkspaces?.add(scope.id); }
     else if (kind === 'memory') page(id);
     else if (kind === 'checks') dirty.add('counts');
-    else if (!kind.startsWith('tool_') && kind !== 'workspace_link' && kind !== 'hosted_seat') return all();
+    else if (!kind.startsWith('tool_') && !['workspace_link', 'hosted_seat'].includes(kind)) return all();
   }
   return dirty;
 }
 
 export class SidebarChanges {
-  constructor({ bootstrap, read, current, context, outcomesKey = null, actorCheckpoint = null }) {
-    Object.assign(this, { bootstrap, readView: read, current, context, outcomesKey, actorCheckpoint });
-    this.enabled = supportsAdmission(bootstrap); this.cursors = new Map(); this.readOutcomesKey = outcomesKey;
+  constructor({ bootstrap, read, current, context, outcomesKey = null, actorCheckpoint = null, onMemoryStars = null }) {
+    Object.assign(this, { bootstrap, readView: read, current, context, outcomesKey, actorCheckpoint, onMemoryStars });
+    this.enabled = supportsAdmission(bootstrap); this.cursors = new Map(); this.readOutcomesKey = outcomesKey; this.initialized = false;
   }
   observe(event) { if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes; }
   hasNewScopes() { return this.enabled && this.context().scopes.some(scope => !this.cursors.has(JSON.stringify(scope))); }
@@ -93,6 +93,16 @@ export class SidebarChanges {
       throw error;
     }
     const outcomesKey = this.outcomesKey, dirty = baseline ? null : sidebarInvalidation(windows, context);
+    if (baseline) {
+      if (this.initialized) void this.onMemoryStars?.(null);
+      this.initialized = true;
+    } else {
+      const actorItems = windows.find(({ scope }) => scope.kind === 'actor')?.items ?? [];
+      const workspaceItems = windows.filter(({ scope }) => scope.kind === 'workspace')
+        .flatMap(({ items }) => items.filter(i => i?.resource_kind === 'workspace'));
+      const memoryStars = memoryStarVersions([...actorItems, ...workspaceItems]);
+      if (hasActorPageSignals(memoryStars)) void this.onMemoryStars?.(memoryStars);
+    }
     // A scope discovered after its first projection needs one read after its
     // checkpoint, in case it changed between the projection and the checkpoint.
     for (const scope of dirty ? newScopes : []) {

@@ -76,23 +76,28 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       if (width === 360) {
         const fitsWithBadges = await chip.evaluate(button => {
           const row = button.closest('.phone-header-controls');
-          const badges = Array.from(row.querySelectorAll(':is(#rail-open, #things-open) .unread-count'));
+          const badges = Array.from(row.querySelectorAll('#rail-open .outcome-light, #things-open .unread-count'));
           const saved = badges.map(badge => [badge.hidden, badge.textContent]);
+          const waiting = badges[0];
+          const previousWaiting = waiting?.getAttribute('data-count');
           for (const badge of badges) {
             badge.hidden = false;
-            badge.textContent = '120';
+            if (badge === waiting) badge.dataset.count = '120';
+            else badge.textContent = '120';
           }
           const fits = Array.from(row.querySelectorAll('#rail-open, .for-you-chip, #things-open')).every(control => {
             const bounds = control.getBoundingClientRect();
-            const badge = control.querySelector('.unread-count:not([hidden])')?.getBoundingClientRect();
+            const badge = badges.find(mark => control.contains(mark))?.getBoundingClientRect();
             return bounds.right <= innerWidth && (!badge || badge.right <= innerWidth);
           });
           badges.forEach((badge, index) => {
             [badge.hidden, badge.textContent] = saved[index];
           });
+          if (waiting && previousWaiting === null) waiting.removeAttribute('data-count');
+          else if (waiting) waiting.setAttribute('data-count', previousWaiting);
           return badges.length === 2 && fits;
         });
-        assert.ok(fitsWithBadges, 'the top bar fits within the viewport with wide unread badges');
+        assert.ok(fitsWithBadges, 'the top bar fits within the viewport with wide waiting and unread badges');
       }
 
       const sheet = page.locator('#for-you-sheet');
@@ -192,7 +197,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       await answer(distant.root, /Accept/, 'For you · 1');
       await answer(other, /Ask if still needed|Still needed\?/, 'For you');
       await sheet.getByText('Nothing needs you', { exact: true }).waitFor();
-      await page.getByRole('button', { name: 'For you · 1', exact: true }).waitFor();
+      await chip.and(page.getByRole('button', { name: 'For you', exact: true })).waitFor();
       await sheet.getByRole('button', { name: 'Close For you' }).tap();
       await sheet.waitFor({ state: 'hidden' });
       assert.ok(reads.length && reads.every(value => value === 'true'), JSON.stringify(reads));

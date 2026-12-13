@@ -293,3 +293,12 @@ a button of its own, in the agent's color; an agent keeps the same button
 across repaints, so the focus goes back to it after a choice. The page reads the choices before
 it first draws the cards, so they wear the chosen colors from the start; a
 read that fails leaves the defaults, and opening the picker reads again.
+
+On a topic header, right-click or long-press another person's or agent's
+pill to find the palette in the people pill menu. The Colour group follows
+Ask and Whisper. Left and Right move across the swatches and Return chooses
+the focused colour. The ring shows which colour the reader has chosen and
+the final swatch restores the default. Choosing a swatch keeps the menu open
+and repaints the pill, bylines and dossier folders as soon as Core confirms
+the choice. The palette is also available to readers who cannot manage the
+topic. The reader's own pill has no palette.

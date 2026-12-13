@@ -8,12 +8,23 @@ import { openNotebookMenu } from './notebook-menu.mjs';
 
 // The rail borrows the actual page list. Metadata suffices to draw an unopened
 // page's choices; only an explicit choice may ask the sheet to open its writer.
+function syncLoadedStar(loaded, source) {
+  const w = loaded?.writing;
+  if (w?.pageState && !w.actionPending && !w.actionRunning &&
+      Number.isSafeInteger(source?.star_revision) && source.star_revision > (w.pageState.star_revision ?? 0)) {
+    w.pageState = { ...w.pageState, starred: Boolean(source.starred), star_revision: source.star_revision };
+    if ((loaded.pendingStarVersion ?? 0) <= source.star_revision) loaded.pendingStarVersion = 0;
+    loaded.writingChanged?.();
+  }
+}
+
 export class NotebookRailMenu {
   constructor({ loaded, open, layout, mode, current, changed, notice, noticeLine, tag = null, copy = copyText, show = openNotebookMenu }) {
     Object.assign(this, { loaded, open, layout, mode, current, changed, notice, noticeLine, copy, show, tag });
   }
   items(source, choose, doc, row) {
     const id = source.source_ref.id, loaded = this.loaded(id);
+    syncLoadedStar(loaded, source);
     const page = loaded ?? {
       writing: { pageState: source, deleted: source.deleted, reading: !source.reader_may_write },
       readOnly: !source.reader_may_write, mode: this.mode(id), drafted: () => source.draft === true,
@@ -41,6 +52,7 @@ export class NotebookRailMenu {
     if (!this.current(handles)) return false;
     if (key === 'tags') return this.tag?.(row) ?? false;
     const id = source.source_ref.id, loaded = this.loaded(id);
+    syncLoadedStar(loaded, source);
     const choiceOf = page => page?.menuItems({rail:true}).find(item => item.key === key && item.label === label && !item.disabled);
     if (key === 'copy-text') {
       const choice = loaded ? loaded.copyWordsItem({notice}) : this.copyWords(source, {doc:row.ownerDocument, handles, notice});

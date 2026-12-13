@@ -146,7 +146,7 @@ class MarkCountCase(MarkCase):
     def test_mark_leave_and_rejoin_counts_one_and_a_lost_topic_holds_its_mark_dormant(self):
         self.participation("other-reader", True)
         message = self.committed(self.post(body="For the room"))["message_id"]
-        self.assertEqual(self.unread("other-reader"), 1)
+        self.assertEqual(self.unread("other-reader"), 0, "a broadcast in someone else's topic stays quiet")
         self.committed(self.mark(message, True, 0, actor="other-reader"))
         self.assertEqual(self.unread("other-reader"), 1)
         # Outside the outcome, leaving the topic loses it: the mark is kept and not counted.
@@ -155,6 +155,8 @@ class MarkCountCase(MarkCase):
         self.assertEqual(self.revision(message, "other-reader"), 1)
         self.participation("other-reader", True)
         self.assertEqual(self.unread("other-reader"), 1)
+        restored = self.store.view("other-reader", "topic_unread", {"topic_id": "t1"})["oldest_unread"]
+        self.assertEqual(restored["id"], message)
         self.consistent()
 
     def test_a_lost_topic_refuses_a_mark_even_on_a_message_sent_by_name(self):

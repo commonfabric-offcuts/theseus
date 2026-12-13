@@ -25,7 +25,7 @@ function fixture() {
   feed.undo = () => acts.push(['undo']);
   const press = (id, key, extra = {}) => {
     const at = typeof id === 'string' ? cardIn(feed.entryFor(id)) : id;
-    at.nodeType = 1; at.focus(); let consumed = false;
+    at.nodeType = 1; at.getClientRects ??= () => [{}]; at.focus(); let consumed = false;
     feed.key({ key, metaKey: true, target: at, preventDefault() { consumed = true; }, ...extra });
     return consumed;
   };
@@ -49,12 +49,20 @@ test('1037 writing, no selection, composition and non-Command modifiers keep the
   const f = fixture(); assert.equal(f.press(f.doc.body, 'ArrowRight'), false);
   const writing = f.doc.createElement('textarea'); f.list.append(writing);
   assert.equal(f.press(writing, 'ArrowRight'), false);
-  for (const extra of [{ metaKey: false, ctrlKey: true }, { altKey: true }, { shiftKey: true }, { isComposing: true }, { defaultPrevented: true }])
+  assert.equal(f.press(writing, 'ArrowRight', { shiftKey: true }), false);
+  for (const extra of [{ metaKey: false, ctrlKey: true }, { altKey: true }, { shiftKey: true, metaKey: false }, { shiftKey: true, isComposing: true }, { isComposing: true }, { defaultPrevented: true }])
     assert.equal(f.press('root1', 'ArrowRight', extra), false);
   assert.deepEqual(f.acts, []);
   assert.equal(keyAction({ key: 'ArrowRight', metaKey: true }), 'open', 'other panes keep the shared open action');
   for (const key of ['ArrowUp', 'ArrowDown'])
     assert.equal(keyAction({ key, shiftKey: true }), null, 'the right rail can own Shift+Arrow selection');
+});
+test('952 Shift-Command-Right marks the dossier of the focused card done once', () => {
+  const f = fixture();
+  f.feed.markDone = (stack, options) => f.acts.push(['mark-done', stack.id, options.focusId]);
+  assert.equal(f.press('child1', 'ArrowRight', { shiftKey: true }), true);
+  assert.equal(f.press('child1', 'ArrowRight', { shiftKey: true, repeat: true }), true);
+  assert.deepEqual(f.acts, [['mark-done', 'root1', 'child1']]);
 });
 test('327 a focused feed dossier with no confirmed position keeps Command-Backspace', () => {
   const f = fixture();
@@ -66,8 +74,11 @@ test('327 a focused feed dossier with no confirmed position keeps Command-Backsp
 test('1037 visible message legend and menu name the restored defaults', () => {
   const legend = new Map(MESSAGE_KEY_WORDS);
   assert.match(legend.get('⌘↓') ?? '', /down/); assert.doesNotMatch(legend.get('⌘↓') ?? '', /below More/);
-  assert.match(legend.get('⌘→') ?? '', /archiv/i);
+  assert.match(legend.get('⌘→') ?? '', /close a dossier into the Dock/i);
   const menu = stackMenuItems({ position: true, found: true, below: false }, () => {});
   assert.equal(menu.first.find(x => x.key === 'aside').keys, '⌘→');
   assert.equal(menu.last.find(x => x.key === 'move-down').keys, '⌘↓');
+  const dock = stackMenuItems({ position: true, found: true, below: false, keepDossier: true, dockShortcuts: true }, () => {});
+  assert.equal(dock.first.find(x => x.key === 'keep-dossier').keys, '⌘→');
+  assert.equal(dock.first.find(x => x.key === 'aside').keys, '');
 });

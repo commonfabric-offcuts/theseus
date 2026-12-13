@@ -4,15 +4,27 @@ import { openNotebookMenu } from './notebook-menu.mjs';
 import { readNotebookChanges } from './notebook-sheet.mjs';
 import { NotebookStart, notebookWriting } from './quick-create.mjs';
 import { routeHref } from './topic-navigation.mjs';
-import { cardText, textCard } from './deck.mjs';
+import { cardText, findCard, textCard } from './deck.mjs';
 import { timeNode } from './times.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { hasTitle } from './creation.mjs';
 import { glyph } from './glyphs.mjs';
+import { ActorStarChanges } from './freshness.mjs';
 
 const desktopQuery = '(min-width: 761px) and (pointer: fine)';
 const windowLimit = 6;
 const geometryLifetime = 30 * 24 * 60 * 60 * 1000;
+
+function savedWindows(win, key) {
+  try {
+    const records = JSON.parse(win.sessionStorage.getItem(key));
+    if (!Array.isArray(records)) return [];
+    const earliest = Date.now() - geometryLifetime;
+    return records.slice(0, windowLimit).filter(record => record?.seen > earliest &&
+      typeof record.id === 'string' && record.state &&
+      ['x', 'y', 'width', 'height'].every(name => Number.isFinite(record.state[name])));
+  } catch { return []; }
+}
 
 function node(doc, tag, className, words = '') {
   const element = doc.createElement(tag);
@@ -39,8 +51,8 @@ function closeKey(event, doc) {
 }
 
 class NotebookWindow {
-  constructor(owner, { id, opener, saved, scope, point, bottomRight = false, dockedDraft = false }) {
-    Object.assign(this, { owner, id, opener, scope });
+  constructor(owner, { id, opener, saved, scope, point, acrossTopics = false, bottomRight = false, dockedDraft = false }) {
+    Object.assign(this, { owner, id, opener, scope, acrossTopics });
     const { win, doc, layer } = owner;
     this.touch = !id && !owner.desktop.matches;
     this.dockedDraft = !id && !this.touch && dockedDraft;
@@ -62,6 +74,8 @@ class NotebookWindow {
     frame.closeButton.setAttribute('aria-label', 'Close, keeping your writing');
     frame.more.setAttribute('aria-label', 'This page');
     this.heading = node(doc, 'h2', 'notebook-window-heading', id ? 'Notebook page' : '');
+    this.topicLabel = node(doc, 'span', 'floating-window-byline notebook-window-topic');
+    this.topicLabel.hidden = true;
     this.saved = node(doc, 'span', 'notebook-window-saved');
     this.saved.setAttribute('role', 'status');
     this.add = node(doc, 'button', 'floating-window-action notebook-window-add', '+');
@@ -74,6 +88,7 @@ class NotebookWindow {
     this.dock.addEventListener('mousedown', event => event.preventDefault());
     this.dock.onclick = () => owner.dock?.(this);
     frame.header.insertBefore(this.heading, frame.more);
+    frame.header.insertBefore(this.topicLabel, frame.more);
     frame.header.insertBefore(this.saved, frame.more);
     frame.header.insertBefore(this.add, frame.more);
     frame.header.insertBefore(this.dock, frame.more);
@@ -146,6 +161,16 @@ class NotebookWindow {
     this.link.hidden = !title;
     const first = page?.deck.cards[0];
     frame.byline.textContent = first ? ' · ' + (first.title || first.words).split('\n')[0] : '';
+    this.paintTopic();
+  }
+
+  paintTopic() {
+    const scope = this.acrossTopics && this.page?.ownerScope?.(), room = this.page?.room;
+    const title = scope?.kind === 'topic' && scope.id !== this.owner.currentTopic() && room?.topicId === scope.id
+      ? room.title : null;
+    this.topicLabel.textContent = title ? ' · in ' + title : '';
+    this.topicLabel.title = title ?? '';
+    this.topicLabel.hidden = !title;
   }
 
   status(page, words, state, again) {
@@ -179,8 +204,32 @@ class NotebookWindow {
       page.changes = node(owner.doc, 'div', 'notebook-sheet-changes');
       page.changes.hidden = true;
     }
+    const wasHidden = Boolean(options.adopted?.host?.hidden);
     this.mountPage(page);
     if (options.adopted) {
+      if (!frame.state.folded) {
+        const starDeferred = page.hasPendingStarRefresh?.() ??
+          (Boolean(page.starUnconfirmed) || (page.pendingStarVersion ?? 0) > (page.writing?.pageState?.star_revision ?? 0));
+        if (wasHidden) {
+          let starBatch = null;
+          if (!owner.externalStarChanges() && owner.actorStars.enabled) {
+            try {
+              starBatch = await owner.actorStars.next();
+              owner.applyActorStarBatch(starBatch);
+            } catch { starBatch = null; }
+          }
+          try {
+            const ok = await page.load?.();
+            if (ok !== false) starBatch?.accept();
+          } catch (error) {
+            if (this.current()) page.say?.(error.message, 'attention', () => owner.refreshEntry(this));
+          }
+        } else if (starDeferred) {
+          await page.refreshStar?.().catch(() => {});
+        }
+      }
+      if (!this.current()) return false;
+      this.paint();
       this.focus();
       if (page.kept) { page.host.scrollTop = page.kept.host; page.text.scrollTop = page.kept.text; }
       owner.saw(this);
@@ -191,6 +240,13 @@ class NotebookWindow {
       if (!this.current()) return false;
       this.paint();
       if (loaded && options.card) page.pickCardId(options.card);
+      else if (loaded && options.saved && this.acrossTopics && typeof page.recalled?.text === 'string') {
+        const at = findCard(page.deck, page.recalled.text, page.recalled.at);
+        if (at >= 0) {
+          page.picked = at;
+          page.mark();
+        }
+      }
       const active = owner.doc.activeElement;
       const focusHere = active === focusFrom || frame.panel.contains(active) ||
         replacedFocus && !focusFrom.isConnected && active === owner.doc.body;
@@ -210,6 +266,7 @@ class NotebookWindow {
   mountPage(page) {
     const { frame, owner } = this;
     this.page = page;
+    page.inNotebookWindow = true;
     this.heading.replaceChildren(page.header.title);
     frame.body.replaceChildren(page.host);
     page.host.hidden = false;
@@ -231,6 +288,7 @@ class NotebookWindow {
       return owner.saw(this);
     };
     page.menuCurrent = () => this.current();
+    page.starReadDeferred = () => this.frame.state.folded || this.frame.panel.hidden || !owner.desktop.matches;
     page.menuExtras = place => place === 'afterImage' ? [this.fullPageItem()] : [];
     page.surfaceChanged = () => this.paint();
     page.presentStatus = (...args) => this.status(page, ...args);
@@ -385,16 +443,21 @@ class NotebookWindow {
 
 export class NotebookWindows {
   constructor({ layer, api, bootstrap, scope, make, current, openFull, openMobile, open: openCreated,
-    dock, read, readPage, readSource, created, sheetOwns = () => false }) {
-    Object.assign(this, { layer, api, bootstrap, make, current, openFull, openMobile, openCreated, dock, read, readPage, readSource, created, sheetOwns });
+    dock, read, readPage, readSource, created, currentTopic = () => null,
+    sheetOwns = () => false, externalStarChanges = () => false }) {
+    Object.assign(this, { layer, api, bootstrap, make, current, openFull, openMobile, openCreated, dock, read, readPage, readSource, created, currentTopic, sheetOwns, externalStarChanges });
+    this.actorStars = new ActorStarChanges({ bootstrap, read: (name, args) => this.read(name, args), current: () => this.current() });
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
     this.desktop = this.win.matchMedia(desktopQuery);
     this.wide = this.win.matchMedia('(min-width: 1280px)');
     const { authority_id, authority_epoch } = bootstrap.authority;
-    const identity = JSON.stringify([bootstrap.instance_id, bootstrap.actor, authority_id, authority_epoch, scope]);
+    const owner = [bootstrap.instance_id, bootstrap.actor, authority_id, authority_epoch];
+    const identity = JSON.stringify([...owner, scope]);
     this.storageKey = 'theseus-notebook-windows:' + identity;
     this.draftKey = 'theseus-notebook-start:' + identity;
+    this.acrossTopicsKey = 'theseus-notebook-windows:' + JSON.stringify(owner);
+    this.acrossTopics = new Map(savedWindows(this.win, this.acrossTopicsKey).map(record => [record.id, record]));
     this.windows = new Map();
     this.geometry = new Map();
     this.leaving = new Map();
@@ -451,6 +514,11 @@ export class NotebookWindows {
       if (!existing.current()) return false;
       if (options.mode) existing.page.switchView(options.mode);
       if (options.card) existing.page.pickCardId(options.card);
+      if (options.acrossTopics && !existing.acrossTopics) {
+        existing.acrossTopics = true;
+        existing.paintTopic();
+        this.changed();
+      }
       return existing.loading;
     }
     const prior = this.leaving.get(id);
@@ -461,6 +529,9 @@ export class NotebookWindows {
     const saved = options.saved ?? (options.bottomRight && previous ? { ...previous, folded: false } : undefined);
     const entry = new NotebookWindow(this, { id, ...options, saved });
     this.windows.set(id, entry);
+    if (!this.externalStarChanges() && this.actorStars.enabled && !this.actorStars.cursor) {
+      void this.actorStars.baseline().catch(() => {});
+    }
     entry.loading = entry.load(options);
     this.changed();
     return entry.loading;
@@ -493,6 +564,9 @@ export class NotebookWindows {
     entry.frame.body.replaceChildren();
     entry.frame.footer.replaceChildren(entry.link);
     this.windows.set(id, entry);
+    if (!this.externalStarChanges() && this.actorStars.enabled && !this.actorStars.cursor) {
+      void this.actorStars.baseline().catch(() => {});
+    }
     entry.loading = entry.load({ write: focusCard ? 'first' : null });
     this.changed();
     return entry.loading;
@@ -515,6 +589,7 @@ export class NotebookWindows {
     entry.menu?.close(false);
     entry.frame.panel.remove();
     this.windows.delete(entry.id);
+    if (entry.acrossTopics) this.acrossTopics.delete(entry.id);
     this.changed();
     return page;
   }
@@ -533,6 +608,7 @@ export class NotebookWindows {
     if (page) {
       if (!deleted) this.geometry.set(entry.id, { ...entry.frame.state });
       this.windows.delete(entry.id);
+      if (entry.acrossTopics && !preserve) this.acrossTopics.delete(entry.id);
       const settle = Promise.resolve(entry.loading).then(() => !deleted && !preserve && this.current() && page.writing?.flush()).catch(() => {}).finally(() => {
         page.close();
         this.leaving.delete(entry.id);
@@ -585,16 +661,35 @@ export class NotebookWindows {
   }
 
   refreshEntry(entry) {
-    entry.refreshing ??= (async () => {
-      await entry.loading;
-      if (!entry.current() || entry.frame.state.folded) return true;
-      try { return await entry.page.load(); }
-      catch (error) {
-        if (entry.current()) entry.page.say(error.message, 'attention', () => this.refreshEntry(entry));
-        return false;
+    if (entry.refreshing) return entry.refreshing;
+    let run;
+    run = (async () => {
+      try {
+        await entry.loading;
+        if (!entry.current() || entry.frame.state.folded) return true;
+        let starBatch = null;
+        if (!this.batch && !this.externalStarChanges() && this.actorStars.enabled) {
+          try {
+            starBatch = await this.actorStars.next();
+            this.applyActorStarBatch(starBatch);
+          } catch { starBatch = null; }
+        }
+        try {
+          const ok = await entry.page.load();
+          if (ok !== false) starBatch?.accept();
+          return ok;
+        }
+        catch (error) {
+          if (entry.current()) entry.page.say(error.message, 'attention', () => this.refreshEntry(entry));
+          return false;
+        }
+      } finally {
+        if (entry.refreshing === run) entry.refreshing = null;
+        this.saw(entry);
       }
-    })().finally(() => { entry.refreshing = null; this.saw(entry); });
-    return entry.refreshing;
+    })();
+    entry.refreshing = run;
+    return run;
   }
 
   readView(name, args) {
@@ -605,14 +700,83 @@ export class NotebookWindows {
     return reads.get(key);
   }
 
+  applyActorStarBatch(starBatch) {
+    if (!starBatch) return;
+    const stars = starBatch.stars;
+    if (stars === null || stars?.statusAll) {
+      for (const { page } of this.windows.values()) {
+        if (!page) continue;
+        if (page.notePendingStarVersion) page.notePendingStarVersion(null);
+        else page.starUnconfirmed = true;
+      }
+    }
+    if (stars?.size) {
+      for (const [id, version] of stars) {
+        const page = this.windows.get(id)?.page;
+        if (!page) continue;
+        if (page.notePendingStarVersion) page.notePendingStarVersion(version);
+        else if (version > (page.writing?.pageState?.star_revision ?? 0)) {
+          page.pendingStarVersion = Math.max(page.pendingStarVersion ?? 0, version);
+        }
+      }
+    }
+  }
+
+  observeMemoryStars(stars) {
+    if (!this.current() || stars === undefined) return Promise.resolve(true);
+    const jobs = [];
+    const defer = entry => entry.frame.state.folded || entry.frame.panel.hidden || !this.desktop.matches;
+    if (stars === null || stars?.statusAll) {
+      for (const entry of this.windows.values()) {
+        if (!entry.page) continue;
+        if (defer(entry)) {
+          if (entry.page.notePendingStarVersion) entry.page.notePendingStarVersion(null);
+          else entry.page.starUnconfirmed = true;
+        } else jobs.push(entry.page.observeStarVersion(null));
+      }
+    }
+    if (stars?.size) {
+      for (const [id, version] of stars) {
+        const entry = this.windows.get(id), page = entry?.page;
+        if (!page) continue;
+        if (defer(entry)) {
+          if (page.notePendingStarVersion) page.notePendingStarVersion(version);
+          else if (Number.isSafeInteger(version) && version > (page.writing?.pageState?.star_revision ?? 0)) {
+            page.pendingStarVersion = Math.max(page.pendingStarVersion ?? 0, version);
+          }
+        } else jobs.push(page.observeStarVersion(version));
+      }
+    }
+    return Promise.all(jobs).then(() => true);
+  }
+
   async refresh() {
     if (!this.current() || !this.desktop.matches) return true;
     if (this.batch) return this.batch;
     this.batchReads = new Map();
-    this.batch = Promise.all([...this.windows.values()].map(entry => this.refreshEntry(entry)))
-      .then(states => states.every(state => state !== false))
-      .finally(() => { this.batchReads = this.batch = null; });
-    return this.batch;
+    const hasUnfolded = [...this.windows.values()].some(entry => !entry.frame.state.folded);
+    const ownStars = hasUnfolded && !this.externalStarChanges() && this.actorStars.enabled;
+    let run;
+    run = (async () => {
+      try {
+        let starBatch = null;
+        if (ownStars) {
+          try {
+            starBatch = await this.actorStars.next();
+            this.applyActorStarBatch(starBatch);
+          } catch { starBatch = null; }
+        }
+        const states = await Promise.all([...this.windows.values()].map(entry => this.refreshEntry(entry)));
+        const ok = states.every(state => state !== false);
+        if (ok) starBatch?.accept();
+        return ok;
+      } finally {
+        this.batchReads = null;
+        if (this.batch === run) this.batch = null;
+      }
+    })();
+    this.batch = run;
+    return run;
   }
 
   refreshTalks() {
@@ -625,28 +789,40 @@ export class NotebookWindows {
     for (const entry of this.windows.values()) this.saw(entry);
     if (!save || this.restoring || !this.current() || !this.desktop.matches) return;
     try {
-      const records = [...this.windows.values()].sort((a, b) => Number(a.frame.panel.style.zIndex) - Number(b.frame.panel.style.zIndex))
-        .map(({ id, frame, page }) => ({ id, state: frame.state, mode: page?.mode, seen: Date.now() }));
+      const records = [];
+      const ordered = [...this.windows.values()].sort((a, b) => Number(a.frame.panel.style.zIndex) - Number(b.frame.panel.style.zIndex));
+      for (const { id, frame, page, acrossTopics } of ordered) {
+        const record = { id, state: frame.state, mode: page?.mode, seen: Date.now() };
+        if (acrossTopics) {
+          this.acrossTopics.delete(id);
+          this.acrossTopics.set(id, record);
+        } else records.push(record);
+      }
       this.win.sessionStorage.setItem(this.storageKey, JSON.stringify(records));
+      this.win.sessionStorage.setItem(this.acrossTopicsKey, JSON.stringify([...this.acrossTopics.values()].slice(-windowLimit)));
     } catch { /* Local storage is optional. */ }
   }
 
   async restore() {
     if (!this.current()) return;
-    let saved, draft;
-    try {
-      saved = JSON.parse(this.win.sessionStorage.getItem(this.storageKey));
-      draft = JSON.parse(this.win.sessionStorage.getItem(this.draftKey));
-    } catch { return; }
-    if (this.desktop.matches && !this.windows.size && Array.isArray(saved)) {
+    if (this.desktop.matches && !this.restoring) {
+      const jobs = [];
       this.restoring = true;
       try {
-        const jobs = saved.slice(0, windowLimit).filter(record => record?.seen > Date.now() - geometryLifetime &&
-          typeof record.id === 'string' && !this.sheetOwns(record.id) && record.state &&
-          ['x', 'y', 'width', 'height'].every(key => Number.isFinite(record.state[key])));
-        await Promise.all(jobs.map(({ id, state, mode }) => this.open(id, { saved: state, mode: mode === 'text' ? 'text' : 'cards' })));
+        const shared = [...this.acrossTopics.values()].map(record => ({ ...record, acrossTopics: true }));
+        const local = this.windows.size ? [] : savedWindows(this.win, this.storageKey);
+        const seen = new Set();
+        for (const { id, state, mode, acrossTopics } of [...shared, ...local]) {
+          if (seen.has(id) || this.sheetOwns(id)) continue;
+          seen.add(id);
+          jobs.push(this.open(id, { saved: state, mode: mode === 'text' ? 'text' : 'cards', acrossTopics }));
+        }
       } finally { this.restoring = false; }
+      // Visible windows can close while another page is still loading.
+      await Promise.all(jobs);
     }
+    let draft;
+    try { draft = JSON.parse(this.win.sessionStorage.getItem(this.draftKey)); } catch { return; }
     if (!this.draft && this.validDraft(draft)) this.start(draft.scope, { kept: draft, dockedDraft: draft.dockedDraft === true });
   }
 

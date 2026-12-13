@@ -158,7 +158,7 @@ test('526 a cover receipt clears its exact delivery even when the Record opens d
   assert.equal(views.unreadForDossier({ ...middle, revision: 2 }, false), true);
 });
 
-function appFixture({ headNew = false, failure = false, marked = false, short = false, waiting = false } = {}) {
+function appFixture({ headNew = false, failure = false, marked = false, short = false, waiting = false, floating = null } = {}) {
   const s = stack(); s.head.unread = headNew; if (short) s.replies = [{ ...oldest, unread: false }];
   const messages = new Map([s.head, ...s.replies].map(each => [each.id, each]));
   const entries = new Map();
@@ -194,7 +194,9 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
   const registry = { disposed: false, runtime: { current: { authority_id: 'a', authority_epoch: 'e' } } };
   const writing = { body: 'Unsent exact\nwords', destination: 'elsewhere', images: ['kept'], guard: 'retained' }, beforeWriting = structuredClone(writing);
   const pending = waiting ? s.replies.splice(s.replies.findIndex(each => each.id === newest.id), 1) : [];
-  const bindings = { messageEntries: entries, messageWindows: null,
+  const messageWindows = floating && { hasWindows: true, isMoved: id => id === floating,
+    land: id => id === floating ? entries.get(id) : null };
+  const bindings = { messageEntries: entries, messageWindows, lightWaitingCard: card => lights.push(card.dataset.id),
     releaseTopArrivals: () => { s.replies.push(...pending.splice(0)); }, newestNew: order.newestNew, cardRead, visitNew, topic: { id: 'fixture-topic' }, topicUnavailable: false, authorityReviewPending: () => false,
     registry, getEpoch: () => epoch, views: { messages }, stackState: () => ({ stacks: [s] }), $: id => id === 'messages' ? {} : { open: false, inert: false },
     entries: () => [...entries.values()], reveal: (entry, options) => { reveals.push([entry.dataset.id, options]); return entry; }, opened: entry => entry,
@@ -397,4 +399,15 @@ test('785 dossier New admits waiting replies before choosing the newest message'
   assert.equal(f.focuses.at(-1), newest.id);
   assert.equal(f.sent[0].args.seq, newest.seq);
   assert.deepEqual(f.writing, f.beforeWriting);
+});
+
+test('866 dossier New follows the displayed reply order while a new reply belongs to a window', async () => {
+  const f = appFixture({ waiting: true, floating: middle.id });
+  assert.deepEqual(f.s.replies.map(each => each.id), [middle.id, oldest.id]);
+  await f.openDossierNew(f.s, {});
+  assert.equal(f.focuses.at(-1), middle.id, 'the earlier display position wins over the older send sequence');
+  assert.deepEqual(f.reveals, []);
+  assert.deepEqual(f.s.replies.map(each => each.id), [middle.id, oldest.id], 'the window landing leaves the feed held');
+  await f.openDossierNew(f.s, {});
+  assert.equal(f.focuses.at(-1), newest.id, 'an ordinary landing admits the held arrival');
 });

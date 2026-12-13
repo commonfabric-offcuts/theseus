@@ -151,11 +151,13 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
                     with io.opened(media_root, True, code='BUNDLE_INVALID'):
                         for row in media:
                             io.copy_file(media_root/row['name'], root/'media'/row['name'],
-                                         {k: row[k] for k in ('size','sha256')}, clone=True)
+                                         {k: row[k] for k in ('size','sha256')}, clone=True, defer_full_flush=True)
             fence.verify()
         with timings.phase('verification'):
             manifest = dict(v=1, metadata=metadata, database=io.hash_file(target), media=media)
         with timings.phase('full_flush'):
+            # The database and media share this destination volume. Every fallback
+            # copy has already sent its data to the drive with fsync.
             io.flush_path(target)
             io.flush_path(root/'media', True)
             io.flush_path(root, True)

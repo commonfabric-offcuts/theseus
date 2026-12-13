@@ -81,7 +81,7 @@ try {
     const reply = await send({ operation_id: topic + '-reply', sender: agent, join: true, reply_to: root,
       addressees: [actor], reply_without_quote: 'This is a reply to the whole workshop plan.', body: longBody });
     const replyCard = floating.locator(`[data-floating-entry][data-id="${reply}"]`);
-    await floating.locator('.message-window-new').filter({ hasText: /↩ 1/ }).waitFor();
+    await floating.locator('.message-window-new').filter({ hasText: /1 new/ }).waitFor();
     assert.equal(await replyCard.isVisible(), false);
     assert.ok(!sightings.some(seen => seen?.[reply]), 'folded replies remain unread');
     await title.press('Enter');
