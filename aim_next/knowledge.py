@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import uuid
 
-from .contract import Refusal, _identifier, _json, _revision
+from .contract import READABLE, Refusal, _identifier, _json, _revision
 from .delivery import _now_ms
 from .search_index import INSERT as SEARCH_INSERT
 from .stacks import StackRoots
+from .whispers import VISIBLE
 from .workspace_links import canonical_url, unsafe_text
 
 PROJECT_FACT = SEARCH_INSERT + """
@@ -218,10 +219,40 @@ def _knowledge_result(fact_id, revision, changed=True):
     return {"fact_id": fact_id, "fact_revision": revision, "changed": changed}
 
 
+def _validation(fact):
+    status = "unchecked"
+    if fact["state"] == "wrong" or fact["wrong_by"] is not None:
+        status = "disputed"
+    elif fact["confirmed_by"] is not None:
+        status = "validated"
+    return dict(validation_status=status, confirmed_by=fact["confirmed_by"], confirmed_ms=fact["confirmed_ms"],
+                wrong_by=fact["wrong_by"], wrong_ms=fact["wrong_ms"])
+
+
+DISPUTED_DOSSIERS = ("""
+    WITH citations AS (
+        SELECT DISTINCT dossier_id FROM knowledge_uses
+        WHERE fact_id=:fact AND dossier_id IS NOT NULL
+    ),
+    readers AS (
+        SELECT owner_id AS actor_id FROM workspaces WHERE id=:workspace
+        UNION
+        SELECT actor_id FROM workspace_members WHERE workspace_id=:workspace
+    )
+    INSERT INTO changes(scope_kind,scope_id,resource_kind,resource_id,version)
+    SELECT 'actor',reader.actor_id,'knowledge_dispute',m.id,:version
+    FROM citations JOIN messages m ON m.id=citations.dossier_id
+    JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
+    CROSS JOIN readers reader
+    WHERE """ + READABLE.replace(":actor", "reader.actor_id") + " AND "
+              + VISIBLE.replace(":actor", "reader.actor_id"))
+
+
 class Knowledge:
     def _knowledge_fact(self, db, actor, fact_id):
         row = db.execute(
-            "SELECT id,workspace_id,topic_id,kind,state,pinned,revision FROM knowledge_facts WHERE id=?",
+            "SELECT id,workspace_id,topic_id,kind,state,pinned,revision,confirmed_by,confirmed_ms,wrong_by,wrong_ms "
+            "FROM knowledge_facts WHERE id=?",
             (_identifier(fact_id, "fact_id"),)).fetchone()
         if row is None:
             # Match the membership refusal, including its words, for an unknown ID.
@@ -304,10 +335,10 @@ class Knowledge:
         return dict(_knowledge_result(new_id, 1), superseded_fact_id=fact["id"],
                     superseded_fact_revision=revision), [replaced, added]
 
-    def _change_knowledge_fact(self, db, actor, envelope, fact, act, detail):
+    def _change_knowledge_fact(self, db, actor, envelope, fact, act, detail, *, now=None):
         revision = fact["revision"] + 1
         change = self._record_fact_change(db, actor, envelope["operation_id"], fact["workspace_id"],
-                                          fact["id"], revision, act, _now_ms(), detail)
+                                          fact["id"], revision, act, _now_ms() if now is None else now, detail)
         return _knowledge_result(fact["id"], revision), [change]
 
     def _command_knowledge_retire(self, db, actor, envelope):
@@ -363,3 +394,51 @@ class Knowledge:
         db.execute("UPDATE knowledge_facts SET revision=revision+1 WHERE id=?", (fact["id"],))
         detail = {"rel": rel, "target_kind": target_kind, "target_id": target_id}
         return self._change_knowledge_fact(db, actor, envelope, fact, "linked" if linked else "unlinked", detail)
+
+    def _command_knowledge_confirm(self, db, actor, envelope):
+        if envelope["args"]:
+            raise Refusal("INVALID_ARGUMENT", "Confirming a fact takes no arguments")
+        fact = self._knowledge_write_target(db, actor, envelope, ("current",))
+        already_confirmed = fact["confirmed_by"] == actor or db.execute(
+            "SELECT 1 FROM knowledge_history WHERE target_kind='fact' AND target_id=? "
+            "AND actor_id=? AND act='confirmed' LIMIT 1", (fact["id"], actor)).fetchone()
+        if already_confirmed:
+            return dict(_knowledge_result(fact["id"], fact["revision"], False), **_validation(fact)), []
+        now = _now_ms()
+        before = {"confirmed_by": fact["confirmed_by"], "confirmed_ms": fact["confirmed_ms"]}
+        after = {"confirmed_by": actor, "confirmed_ms": now}
+        db.execute("UPDATE knowledge_facts SET confirmed_by=?,confirmed_ms=?,revision=revision+1 WHERE id=?",
+                   (actor, now, fact["id"]))
+        result, changes = self._change_knowledge_fact(db, actor, envelope, fact, "confirmed",
+                                                     {"before": before, "after": after}, now=now)
+        return dict(result, **_validation(dict(fact, **after))), changes
+
+    def _command_knowledge_mark_wrong(self, db, actor, envelope):
+        if envelope["args"]:
+            raise Refusal("INVALID_ARGUMENT", "Marking a fact wrong takes no arguments")
+        fact = self._knowledge_write_target(db, actor, envelope, ("current", "wrong"))
+        if fact["state"] == "wrong":
+            return dict(_knowledge_result(fact["id"], fact["revision"], False), **_validation(fact)), []
+        now = _now_ms()
+        before = {"state": fact["state"], "wrong_by": fact["wrong_by"], "wrong_ms": fact["wrong_ms"]}
+        after = {"state": "wrong", "wrong_by": actor, "wrong_ms": now}
+        db.execute("UPDATE knowledge_facts SET state='wrong',wrong_by=?,wrong_ms=?,revision=revision+1 WHERE id=?",
+                   (actor, now, fact["id"]))
+        result, changes = self._change_knowledge_fact(db, actor, envelope, fact, "marked_wrong",
+                                                     {"before": before, "after": after}, now=now)
+        # Only the reader's own scope receives citation keys. The members of
+        # either outcome alone must not learn about the other end of a use.
+        db.execute(DISPUTED_DOSSIERS, {"fact": fact["id"], "workspace": fact["workspace_id"],
+                                       "version": self._commit_seq(db) + 1})
+        return dict(result, **_validation(dict(fact, **after))), changes
+
+    def _view_knowledge_citation(self, db, actor, args):
+        if set(args) != {"fact_id", "dossier_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Name one fact and one citing dossier")
+        fact = self._knowledge_fact(db, actor, args["fact_id"])
+        message, _ = self._acted_message(db, actor, {"message_id": args["dossier_id"]})
+        if not db.execute("SELECT 1 FROM knowledge_uses WHERE fact_id=? AND dossier_id=? LIMIT 1",
+                          (fact["id"], message["id"])).fetchone():
+            raise Refusal("KNOWLEDGE_USE_NOT_FOUND", "This dossier has no recorded use of the fact")
+        return dict(instance_id=self.instance_id, fact_id=fact["id"], fact_revision=fact["revision"],
+                    dossier_id=message["id"], state=fact["state"], **_validation(fact))
