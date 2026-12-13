@@ -906,7 +906,7 @@ class Conversation:
                 raise Refusal("FORBIDDEN", "No readable source")
         return row
 
-    def _source(self, db, actor, ref, *, include_edit_echo=False, for_quote=False):
+    def _source(self, db, actor, ref, *, include_edit_echo=False, for_quote=False, for_attachment=False):
         if isinstance(ref, dict) and ref.get("kind") == "memory":
             return self._memory_source(db, actor, ref)
         if not isinstance(ref, dict) or ref.get("kind") != "message":
@@ -927,6 +927,13 @@ class Conversation:
         echo_number = ref.get("edit_echo_revision")
         if "edit_echo_revision" in ref and (type(echo_number) is not int or not 2 <= echo_number <= current):
             raise Refusal("INVALID_ARGUMENT", "Choose an existing edited revision")
+        if for_attachment:
+            # Media uses the admitted source identity, hold and attachment list.
+            # The final media result still passes through the exposure boundary.
+            attachments = [] if held else json.loads(db.execute(
+                "SELECT attachments FROM messages WHERE id=?", (message_id,)).fetchone()[0])
+            return {"source_ref": {"kind": "message", "id": message_id},
+                    "attachments": attachments, "withheld": held}
         if for_quote:
             # Sending needs source words and access, without projecting reader state inside the write.
             return {"source_ref": {"kind": "message", "id": message_id}, "author": identity["author_id"],
