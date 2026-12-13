@@ -66,8 +66,11 @@ test('327 a focused feed dossier with no confirmed position keeps Command-Backsp
 test('1037 visible message legend and menu name the restored defaults', () => {
   const legend = new Map(MESSAGE_KEY_WORDS);
   assert.match(legend.get('⌘↓') ?? '', /down/); assert.doesNotMatch(legend.get('⌘↓') ?? '', /below More/);
-  assert.match(legend.get('⌘→') ?? '', /archiv/i);
+  assert.match(legend.get('⌘→') ?? '', /close a dossier into the Dock/i);
   const menu = stackMenuItems({ position: true, found: true, below: false }, () => {});
   assert.equal(menu.first.find(x => x.key === 'aside').keys, '⌘→');
   assert.equal(menu.last.find(x => x.key === 'move-down').keys, '⌘↓');
+  const dock = stackMenuItems({ position: true, found: true, below: false, keepDossier: true, dockShortcuts: true }, () => {});
+  assert.equal(dock.first.find(x => x.key === 'keep-dossier').keys, '⌘→');
+  assert.equal(dock.first.find(x => x.key === 'aside').keys, '');
 });

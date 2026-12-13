@@ -10,6 +10,7 @@ import { paintWithdrawal } from '../web/question-withdrawal.mjs';
 import { paintRemoval } from '../web/message-removal.mjs';
 import { rememberActorHistory } from '../web/retired-actors.mjs';
 import { messageUpdateHost } from '../web/cover-refresh.mjs';
+import { refreshFoldCue } from '../web/reply-stacks.mjs';
 import { clock } from '../web/times.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
@@ -39,7 +40,7 @@ function fixture(t, state = 'superseded') {
     questionOf, questionPill, bootstrap: { actor: 'viewer' }, here: null,
     stackFeed: { paintStar(line) {
       if (!line.querySelector('.star-witness')) { const star = doc.createElement('span'); star.className = 'star-witness'; star.textContent = 'Star'; line.append(star); }
-    } }, messageUpdateActivity: () => null, updateContext: () => ({}), visitNew: null, paintVisitNew() {} };
+    } }, messageUpdateActivity: () => null, updateContext: () => ({}), visitNew: null, paintVisitNew() {}, refreshFoldCue };
   const paint = new Function(...Object.keys(ports), code + '\nreturn paintCardAuthor;')(...Object.values(ports));
   return { doc, card, author, reactions, item, paint: () => paint(author, item) };
 }

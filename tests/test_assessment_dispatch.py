@@ -22,6 +22,8 @@ class Native:
         self.threads, self.calls, self.fail, self.active, self.source = {}, [], None, False, source
         self.passage = passage
         self.reason = None
+        self.body = 'Continue: the named artifact is present; the queue is external.'
+        self.no_tldr = None
 
     def call(self, method, params):
         self.calls.append((method,params))
@@ -41,7 +43,8 @@ class Native:
             result = {'turn':turn}
         elif method == 'thread/items/list':
             result = {'data':[{'turnId':params['turnId'],'item':{'type':'agentMessage','phase':'final_answer',
-                'text':json.dumps({'body':'Continue: the named artifact is present; the queue is external.',
+                'text':json.dumps({'body':self.body,
+                    **({'no_tldr': self.no_tldr} if self.no_tldr is not None else {}),
                     'recommendation':'continue','evidence_message_ids':[self.source],
                     'next_checkpoint':'Verify the deployed artifact',
                     **({'reply_without_quote':self.reason} if self.reason is not None else {'reply_passage':self.passage})})}}], 'nextCursor':None}
@@ -106,6 +109,25 @@ class DispatchCase(unittest.TestCase):
                 self.assertEqual(params['sandbox'],'read-only')
                 self.assertEqual(params['approvalPolicy'],'never')
                 self.assertEqual(params['cwd'],self.config.cwd)
+
+    def test_long_report_warning_and_exception_survive_dispatch_and_readback(self):
+        self.native.body = 'Details. ' * 69 + 'Finished.'
+        result = self.run_assessment()
+        self.assertEqual(result['status'], 'reported')
+        self.assertEqual(result['warnings'][0]['code'], 'TLDR_MISSING')
+        self.assertEqual(result['warnings'][0]['length'], len(self.native.body))
+        self.assertEqual(self.run_assessment(), result)
+        calls = self.count('turn/start')
+
+        self.identity = self.ok(self.request(op='summary-exception', assignment='Review the next artifact'))['assessment_id']
+        self.native.no_tldr = '  The result uses a fixed report format.  '
+        result = self.run_assessment()
+        self.assertEqual(result['status'], 'reported')
+        self.assertEqual(result['no_tldr'], self.native.no_tldr.strip())
+        self.assertNotIn('warnings', result)
+        self.assertEqual(self.run_assessment(), result)
+        self.assertEqual(self.count('turn/start'), calls + 1)
+        self.assertEqual(self.store.view("owner", "health", {})["tldr_missing"]["count"], 1)
 
     def test_1025_new_reason_report_readback_preserves_exact_fingerprint(self):
         self.native.reason = 'The whole requested artifact.'

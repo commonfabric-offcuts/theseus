@@ -12,6 +12,6 @@ export function writeTopicOnArrival({ route, topic, registry, shell, field, curr
   const here = shell.route();
   if (!here || routeKey(here) !== routeKey(route) || !consumeMenuRoute(route, win)) return false;
   shell.drawer?.close();
-  field.focus();
+  field?.focus();
   return true;
 }

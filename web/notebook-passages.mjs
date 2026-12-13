@@ -55,7 +55,7 @@ export class NotebookPassages {
     const mac = onMac(doc.defaultView.navigator);
     this.records = new WeakMap(); this.current = null;
     this.passages = new FeedPassages({ host: doc.body, doc,
-      entryOf: node => this.entryOf(node), wordsOf: entry => entry, fieldOf: words => words,
+      entryOf: node => this.entryOf(node), wordsOf: entry => entry,
       highlight: 'notebook-lit-passage', lights: () => this.returns(this.current) });
     this.selection = new DossierSelectionQuote({ host: doc.body, template,
       entryOf: node => this.entryOf(node), selected: entry => this.passages.selected(entry),

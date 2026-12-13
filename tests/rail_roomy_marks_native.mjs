@@ -18,7 +18,7 @@ let facts, browser;
 // Every mark the rail draws on a topic, with where it sits against its row and the row's first line of words.
 const marks = () => {
   const rect = el => { const r = el.getBoundingClientRect(); return { x: +r.x.toFixed(2), y: +r.y.toFixed(2), width: +r.width.toFixed(2), height: +r.height.toFixed(2) }; };
-  const look = (el, pseudo) => { const s = getComputedStyle(el, pseudo); return { display: s.display, background: s.backgroundColor, color: s.color, border: s.borderTopWidth, borderColor: s.borderTopColor, radius: s.borderTopLeftRadius, content: s.content, fontSize: s.fontSize, fontWeight: s.fontWeight }; };
+  const look = (el, pseudo) => { const s = getComputedStyle(el, pseudo); return { display: s.display, background: s.backgroundColor, color: s.color, border: s.borderTopWidth, borderColor: s.borderTopColor, radius: s.borderTopLeftRadius, content: s.content, fontSize: s.fontSize, fontWeight: s.fontWeight, cssWidth: s.width, cssHeight: s.height }; };
   const row = id => document.querySelector(`#outline a[data-topic-id="${id}"]`);
   const of = id => { const a = row(id), state = a.querySelector('.topic-state'), work = a.querySelector('.topic-work'), count = a.querySelector('.unread-count');
     // The title's own words: every text in the row outside its marks.
@@ -50,16 +50,23 @@ try {
     rows.push({ key, measured: m });
     if (spacing === 'roomy') {
       const size = 1.1 * m.rem;
-      check(key, 'your question is a small filled ? in the accent', () => {
-        assert.ok(Math.abs(m.mine.state.width - size) < 0.6 && Math.abs(m.mine.state.height - size) < 0.6, JSON.stringify(m.mine.state));
-        assert.equal(m.mine.state.radius, '50%'); assert.equal(m.mine.state.before.content, '"?"'); assert.equal(m.mine.state.fontSize, '0px');
+      check(key, 'your question is a 15px filled highlight mark', () => {
+        const mark = m.mine.state.before;
+        assert.equal(mark.cssWidth, '15px'); assert.equal(mark.cssHeight, '15px');
+        assert.equal(mark.radius, '50%'); assert.equal(mark.content, '"?"');
+        assert.equal(mark.background, 'rgb(226, 180, 95)'); assert.equal(mark.color, 'rgb(27, 20, 4)');
+        assert.equal(m.mine.state.border, '0px');
       });
-      check(key, 'another\'s question is an open ring with an ellipsis, the same size', () => {
-        assert.equal(m.other.state.width, m.mine.state.width); assert.equal(m.other.state.height, m.mine.state.height);
+      check(key, 'another\'s question is an open ring with an ellipsis', () => {
+        assert.ok(Math.abs(m.other.state.width - size) < 0.6 && Math.abs(m.other.state.height - size) < 0.6);
         assert.ok(parseFloat(m.other.state.border) > 0); assert.equal(m.other.state.background, 'rgba(0, 0, 0, 0)'); assert.equal(m.other.state.before.content, '"…"');
         assert.ok(m.other.state.title.includes(question), 'its hover names the question');
       });
-      check(key, 'no state pill and no activity ring', () => { for (const t of [m.mine, m.other]) { assert.equal(t.state.fontSize, '0px', 'the state\'s words are not drawn'); if (t.work) assert.equal(t.work.display, 'none'); } });
+      check(key, 'no state words and no activity ring', () => {
+        assert.equal(m.mine.state.text, '', 'the manually set wait has no count');
+        assert.equal(m.other.state.fontSize, '0px');
+        for (const t of [m.mine, m.other]) if (t.work) assert.equal(t.work.display, 'none');
+      });
       check(key, 'the mark sits against the title\'s first line, clear of its words', () => {
         for (const t of [m.mine, m.other]) {
           const middle = t.state.y + t.state.height / 2; assert.ok(middle > t.firstLine.top - 1 && middle < t.firstLine.bottom + 1, `${middle} in ${JSON.stringify(t.firstLine)}`);
@@ -71,8 +78,9 @@ try {
     } else if (baseline) {
       const prior = baseline.find(row => row.key === key && row.measured); assert.ok(prior, 'the tree before measured ' + key);
       // Its hover's words carry the clock time the question was asked: left out of the comparison.
-      const drawn = data => ({ ...data, other: { ...data.other, state: { ...data.other.state, title: undefined } }, mine: { ...data.mine, state: { ...data.mine.state, title: undefined } } });
-      check(key, 'Compact is unchanged: every mark equals the tree before', () => assert.deepEqual(drawn(m), drawn(prior.measured)));
+      const otherWait = data => ({ ...data.other, state: { ...data.other.state, title: undefined,
+        cssWidth: undefined, cssHeight: undefined, before: data.other.state.before.content } });
+      check(key, 'Compact keeps the mark for someone else’s wait', () => assert.deepEqual(otherWait(m), otherWait(prior.measured)));
     }
     await page.screenshot({ path: `${evidence}/${key}.png`, clip: { x: 0, y: 0, width: Math.min(width, 420), height: 1000 } });
     await context.close();

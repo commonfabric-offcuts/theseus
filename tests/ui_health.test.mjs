@@ -75,10 +75,21 @@ test('Codex quotas warn about approaching exhaustion and say when there are no r
 
 test('Health shows missing release review roles beside queue scheduling warnings', () => {
   const build = 'Queue wakes have several Build agents and no Build coordinator.';
-  const audit = 'Theseus Build has 2 eligible Audit agents (auditor, coder). Keep the role on one in Team.';
+  const audit = 'Theseus Build has no eligible Audit agent. Give one agent the Audit role in Team.';
   const preview = 'Theseus Build has no eligible Design agent. Give one agent the Design role in Team.';
   assert.deepEqual(healthProblems(answer({ queue_build_warning: build, queue_review_warnings: [audit, preview] }), { now: NOW }),
     [build, audit, preview]);
+});
+
+test('Health lists shared Audit holders outside the warnings', async () => {
+  const doc = miniDocument();
+  const host = doc.createElement('div');
+  const report = answer({ queue_audit: 'Auditor (primary), Carbon' });
+  const page = new HealthPage({ host, doc, read: async () => report, now: () => NOW });
+  await page.load();
+  assert.equal(host.querySelector('[data-key=queue-audit]').querySelector('summary').text,
+    'Audit: Auditor (primary), Carbon');
+  assert.deepEqual(healthProblems(report, { now: NOW }), []);
 });
 
 test('Health shows decimal disk space, the power source, and low readings', () => {

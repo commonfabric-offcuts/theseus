@@ -23,7 +23,7 @@ function railFixture() {
   const subject=Object.create(OutlineRail.prototype);
   Object.defineProperty(subject,'phone',{value:false});
   Object.assign(subject,{run:1,outcomes:new Map(),doc:{visibilityState:'visible',getElementById:()=>null},
-    dimming:{bind(){}},opened:{read(){}},initialize(){},paint(){},changeContext:context,
+    dimming:{bind(){}},opened:{read(){}},folderOpened:{read(){}},initialize(){},paint(){},changeContext:context,
     reload:async dirty=>{
       loads.push(dirty);
       const result = heldLoad ?? okay;
@@ -217,7 +217,7 @@ test('one topic appearing twice shares a single stars or memory_stars request pe
 test('actual load reads changed topics/counts without reloading empty stars or Notebook projections',async()=>{
   const calls=[],subject=Object.create(OutlineRail.prototype),ctx=context();
   const handles={bootstrap,route:{kind:'topic'},workspaceId:'w',view:async()=>{throw Error('unexpected projection');}};
-  Object.assign(subject,{handles,run:1,outcomesKey:'first',pages:{loaded:new Map(),order:null,next:null},
+  Object.assign(subject,{handles,run:1,outcomes:new Map(),outcomesKey:'first',pages:{loaded:new Map(),order:null,next:null},
     dossiers:{states:new Map(),refresh:async()=>{calls.push('stars');return[true];}},notebookStars:{states:new Map(),refresh:async()=>{calls.push('pages');return[true];}},
     paint(){},shownItems:()=>[{id:'w'},{id:'w2'}],isOpen:()=>true,outcome:item=>item,
     loadTopics:async item=>{calls.push('topics:'+item.id);return true;},loadCounts:async()=>calls.push('counts')});

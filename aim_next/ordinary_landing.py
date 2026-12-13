@@ -4,12 +4,14 @@ from __future__ import annotations
 import hashlib
 import re
 import shlex
+from heapq import merge
 from pathlib import PurePosixPath
 
-from .agent_roles import resolve_role, role_holders
+from .agent_roles import audit_holders, role_holders
 from .contract import Refusal, _json
 from .delivery import _now_ms
 from .health import HEALTH_ACTOR
+from .judgment import SHA
 from .message_edit import current_words
 from .release_options import current_merge_gate, group_status, read_plan, source_snapshot
 
@@ -21,8 +23,37 @@ VERDICT = re.compile(
 OFFER_KEY = "ordinary_landing_offer.v1:"
 
 
-def _audit_actor(db, workspace):
-    return resolve_role(db, workspace, "audit")["actor_id"]
+def independent_auditors(holders, freezer, recipient):
+    return [actor for actor in holders if actor not in (freezer, recipient)]
+
+
+def audit_decision(body):
+    line = next((line.strip() for line in (body or "").splitlines()
+                 if line.strip() and not line.lstrip().startswith(">")), "")
+    match = VERDICT.fullmatch(line)
+    if match is None:
+        return None
+    items = re.findall(r"[0-9]+", match["items"])
+    round_number = match["round"].lstrip("0") or "0"
+    if len(round_number) > 19 or any(len(number) > 19 for number in items):
+        return None
+    numbers = frozenset(map(int, items))
+    if len(numbers) != len(items):
+        return None
+    return match["status"].lower(), match["head"].lower(), int(round_number), numbers
+
+
+def audit_messages(db, topic, authors, since):
+    """Merge the indexed streams so agreement is decided by message order."""
+    streams = [
+        db.execute(
+            "SELECT m.id,m.seq,m.sent_ms FROM messages m INDEXED BY public_actor_writing "
+            "WHERE m.topic_id=? AND m.author_id=? AND m.private_to IS NULL AND m.sent_ms>=? "
+            "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent') "
+            "ORDER BY m.seq DESC", (topic, author, since))
+        for author in authors
+    ]
+    return merge(*streams, key=lambda row: row["seq"], reverse=True)
 
 
 def _build_actor(db, workspace):
@@ -35,46 +66,34 @@ def _build_actor(db, workspace):
     return None
 
 
-def _audit_verdict(db, workspace, piece, members, freeze, carry, recipient, approval):
-    author = _audit_actor(db, workspace)
-    if author is None or author == recipient:
+def _audit_verdict(db, piece, members, freeze, carry, authors, approval):
+    if not authors:
         return None
-    rows = db.execute(
-        "SELECT m.id FROM messages m INDEXED BY public_actor_writing "
-        "WHERE m.topic_id=? AND m.author_id=? AND m.private_to IS NULL AND m.sent_ms>=? "
-        "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent') "
-        "ORDER BY m.seq DESC",
-        (piece["topic_id"], author, freeze["at_ms"]),
-    )
+    review = db.execute("SELECT round FROM pipeline_stage_entries WHERE seq=? AND piece_id=?",
+                        (approval["seq"], piece["id"])).fetchone()
+    if review is None:
+        return None
     heads = {freeze["head_commit"], carry}
-    wanted = {str(number): number for number in members}
+    wanted = set(members)
     found = {}
-    for row in rows:
+    for row in audit_messages(db, piece["topic_id"], authors, freeze["at_ms"]):
         words, revision, _ = current_words(db, row["id"], plain=True)
-        line = next((line.strip() for line in (words or "").splitlines() if line.strip() and not line.lstrip().startswith(">")), "")
-        verdict = VERDICT.fullmatch(line)
-        if verdict is None or verdict["head"].lower() not in heads:
+        decision = audit_decision(words)
+        if decision is None:
             continue
-        numbers = re.findall(r"[0-9]+", verdict["items"])
-        if len(numbers) != len(set(numbers)) or any(number not in wanted for number in numbers):
+        status, head, round_number, numbers = decision
+        if head not in heads or round_number != review["round"] or not numbers <= wanted:
             continue
-        status = verdict["status"].lower()
         audit = {"message_id": row["id"], "revision": revision}
         if len(members) == 1:
             return status, audit
         for number in numbers:
-            found.setdefault(wanted[number], (status, audit, verdict["head"].lower(), verdict["round"]))
+            found.setdefault(number, (status, audit, head))
         if len(found) == len(members):
             break
-    if any(status == "hold" for status, _, _, _ in found.values()):
+    if any(status == "hold" for status, _, _ in found.values()):
         return "hold", None
-    if len(found) != len(members):
-        return None
-    reviewed = db.execute("SELECT round FROM pipeline_stage_entries WHERE seq=? AND piece_id=?",
-                          (approval["seq"], piece["id"])).fetchone()
-    if reviewed is None or any(round_number != str(reviewed["round"]) for _, _, _, round_number in found.values()):
-        return None
-    if len({head for _, _, head, _ in found.values()}) != 1:
+    if len(found) != len(members) or len({head for _, _, head in found.values()}) != 1:
         return None
     return "ship", [dict(found[number][1], item=number) for number in members]
 
@@ -92,15 +111,23 @@ def comparison_passed(reading, now_ms):
                 and all(comparison[key] == reading.get(key) for key in ("carry_commit", "base_commit")))
 
 
-def offer_state(store, db, workspace, piece, freeze, reading, members, stage, cache, *, comparison_at_ms=None):
-    if (not freeze or freeze["judged"] or not reading or len(members) not in (1, 2) or not stage
+def _ordinary_member_state(store, db, workspace, piece, freeze, reading, members, stage, cache, *,
+                           comparison_at_ms=None, require_comparison=True):
+    allowed_sizes = (1, 2) if require_comparison else (1,)
+    if (not freeze or freeze["judged"] or not reading or len(members) not in allowed_sizes or not stage
             or reading["path"] != "ordinary" or reading["needs_checking_again"]):
         return None
-    observation = reading["observation"]
-    if comparison_at_ms is None:
-        comparison_at_ms = _now_ms()
-    if observation["approval"] is None or not comparison_passed(reading, comparison_at_ms):
+    carry = reading.get("carry_commit")
+    if not isinstance(carry, str) or SHA.fullmatch(carry) is None:
         return None
+    observation = reading["observation"]
+    if observation["approval"] is None:
+        return None
+    if require_comparison:
+        if comparison_at_ms is None:
+            comparison_at_ms = _now_ms()
+        if not comparison_passed(reading, comparison_at_ms):
+            return None
     if "offers_enabled" not in cache:
         cache["offers_enabled"] = db.execute("SELECT 1 FROM pipelines WHERE workspace_id=? AND enabled=1 AND ships_in_releases=1",
                                               (workspace["id"],)).fetchone() is not None
@@ -109,18 +136,25 @@ def offer_state(store, db, workspace, piece, freeze, reading, members, stage, ca
     if reading["base_commit"] != landing_live_base(db, cache):
         return None
     item = members[0]
-    recipient = _build_actor(db, workspace)
+    routes = cache.setdefault("offer_roles", {})
+    workspace_id = workspace["id"]
+    if workspace_id not in routes:
+        routes[workspace_id] = (_build_actor(db, workspace), audit_holders(db, workspace_id))
+    recipient, holders = routes[workspace_id]
     if not recipient:
         return None
-    verdict, audit = _audit_verdict(db, workspace["id"], piece, members, freeze, reading["carry_commit"],
-                                    recipient, observation["approval"]) or (None, None)
+    authors = independent_auditors(holders, freeze["by"], recipient)
+    verdict, audit = _audit_verdict(db, piece, members, freeze, carry, authors,
+                                    observation["approval"]) or (None, None)
     if verdict == "hold":
         return {"status": "held", "reason": "an Audit hold"}
     if store._held(db, workspace["id"], "piece", piece["id"]):
         return {"status": "held", "reason": "a holding Ask"}
     if verdict != "ship" or stage["stage_id"] != "wait":
         return None
-    offer = {"item": item, "head": reading["carry_commit"], "base": reading["base_commit"], "recipient": recipient}
+    offer = {"item": item, "head": carry, "base": reading["base_commit"], "recipient": recipient}
+    if not require_comparison:
+        return dict(offer, status="batch_ready", audit=audit)
     identity = [piece["id"], offer]
     if len(members) == 2:
         offer["items"] = members
@@ -128,6 +162,16 @@ def offer_state(store, db, workspace, piece, freeze, reading, members, stage, ca
     key = OFFER_KEY + hashlib.sha256(_json(identity).encode()).hexdigest()
     sent = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
     return dict(offer, status="ready", key=key, audit=audit, message_id=sent[0] if sent else None)
+
+
+def offer_state(store, db, workspace, piece, freeze, reading, members, stage, cache, *, comparison_at_ms=None):
+    return _ordinary_member_state(store, db, workspace, piece, freeze, reading, members, stage, cache,
+                                  comparison_at_ms=comparison_at_ms, require_comparison=True)
+
+
+def group_member_state(store, db, workspace, piece, freeze, reading, members, stage, cache):
+    return _ordinary_member_state(store, db, workspace, piece, freeze, reading, members, stage, cache,
+                                  require_comparison=False)
 
 
 def combined_offer(store, db, workspace, release, members, link, cache):
@@ -221,8 +265,11 @@ def read_group_sources(store, db, workspace, snapshots, cache, *, admitted_at_ms
         freeze = store._piece_freeze(db, piece_id)
         reading = _shown(_reading(db, piece_id), observation)
         # Only expiry uses the old clock. Approval, holds and the comparison itself are current reads.
-        offer = offer_state(store, db, workspace, piece, freeze, reading, members, entry, cache,
-                            comparison_at_ms=admitted_at_ms)
+        if snapshot.get("node_comparison_sha256") is not None:
+            offer = offer_state(store, db, workspace, piece, freeze, reading, members, entry, cache,
+                                comparison_at_ms=admitted_at_ms)
+        else:
+            offer = group_member_state(store, db, workspace, piece, freeze, reading, members, entry, cache)
         current = source_snapshot(piece, members, freeze, reading, entry, offer)
         if current is not None:
             sources[piece_id] = current
@@ -261,7 +308,12 @@ def tell_offer(store, db, actor, topic, offer, argv):
         return {"message_id": offer["message_id"], "changed": False}, []
     if not store._health_author(db):
         raise Refusal("SYSTEM_AUTHOR_UNAVAILABLE", "The Theseus author is unavailable")
-    subject = f"Items {offer['items'][0]} and {offer['items'][1]} are" if "items" in offer else f"Item {offer['item']} is"
+    if "items" in offer:
+        items = offer["items"]
+        listed = f"{items[0]} and {items[1]}" if len(items) == 2 else ", ".join(str(item) for item in items[:-1]) + f", and {items[-1]}"
+        subject = f"Items {listed} are"
+    else:
+        subject = f"Item {offer['item']} is"
     body = (f"{subject} ready to land. The exact carry is `{offer['head']}` "
             f"on live `{offer['base']}`. The final preflight runs first.\n\n"
             f"```sh\n{shlex.join(argv)}\n```")

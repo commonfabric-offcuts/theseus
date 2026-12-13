@@ -13,6 +13,12 @@ const NO_WRITING = { body: '', attachments: [], quotes: [], addressees: [], inte
 export const WRITING_FIELDS = Object.freeze(Object.keys(NO_WRITING));
 export const noWriting = () => copy(NO_WRITING);
 
+// Keep the chosen way to send in the two fields Core reads from a draft.
+export function addressingChoice(choice) {
+  if (choice === 'whisper') return { whisper: true, intent: null };
+  return { whisper: false, intent: choice };
+}
+
 // Whether there is anything to send: words (a quote is words in the field) or
 // an image. With nothing written Send is dimmed, 👍 stands beside it, and the
 // quiet line shows no Draft. Who the reply goes to, how it asks and where it
@@ -139,6 +145,18 @@ export class Editor {
   // quote or image removed, or so saved before), those names are offered again,
   // as before the first word, so the empty reply is empty everywhere.
   offerAddressees(names) { this.offered = [...names]; reoffer(this.draft, this.offered); }
+  offerAddressing(names, intent) {
+    this.offerAddressees(names);
+    const applied = holdsWriting(this.draft);
+    if (applied) this.edit({ addressees: names, ...addressingChoice(intent) });
+    this.addressingOffer = { names: this.offered, intent, applied };
+  }
+  dismissAddressingOffer() {
+    this.offerAddressees([]);
+    // Fold the sheet without turning an automatically addressed draft into
+    // a deliberate choice. The same editor owns the writing back in Feed.
+    if (!this.addressingOffer?.applied) this.addressingOffer = null;
+  }
   declineAddressee(name) { if (this.offered) this.offered = this.offered.filter(item => item !== name); }
   get offeredAddressees() {
     return holdsWriting(this.draft) ? [] : (this.offered ?? []).filter(name => !this.draft.addressees.includes(name));
@@ -153,6 +171,11 @@ export class Editor {
 
   edit(patch) {
     const offered = this.offeredAddressees;
+    if (this.addressingOffer && ['addressees', 'intent', 'whisper'].some(field => Object.hasOwn(patch, field))) {
+      this.addressingOffer = null;
+      this.offerAddressees([]);
+    }
+    const addressing = this.addressingOffer;
     const editsReply = this.visibleReply && (Object.hasOwn(patch, 'body') && patch.body !== this.draft.body ||
       Object.hasOwn(patch, 'attachments') || Object.hasOwn(patch, 'quotes'));
     // An edit to already saved or recovered writing keeps its original start.
@@ -163,6 +186,18 @@ export class Editor {
     }
     if (offered.length && holdsWriting(this.draft)) {
       this.draft.addressees = [...offered, ...this.draft.addressees.filter(name => !offered.includes(name))];
+      if (addressing && this.draft.intent == null && this.draft.whisper == null) {
+        Object.assign(this.draft, addressingChoice(addressing.intent));
+        addressing.applied = true;
+      }
+    }
+    if (addressing?.applied && this.draft.addressees.every(name => addressing.names.includes(name)) &&
+        !holdsWriting({ ...this.draft, addressees: [] })) {
+      this.draft.addressees = [];
+      this.draft.intent = null;
+      this.draft.whisper = null;
+      addressing.applied = false;
+      if (!this.offered.length) this.addressingOffer = null;
     }
     reoffer(this.draft, this.offered);
     if (editsReply && !this.holdsReplyWriting) this.replyEdit = null;
@@ -209,7 +244,7 @@ export class Editor {
     return true;
   }
 
-  beginPrepare({ prepareOperationId, sendOperationId, submissionId, replySource = null, replyArchiveConfirmed }) {
+  beginPrepare({ prepareOperationId, sendOperationId, submissionId, replySource = null, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee }) {
     if (!this.validateComposition()) throw Error(this.conflict.error.message);
     if (this.context.kind === 'note') throw new Error('A private note cannot be sent.');
     const active = this.submissions.find(item => item.status === 'preparing' && !item.detached);
@@ -230,6 +265,9 @@ export class Editor {
         ? { replyEditCommit: this.replyEdit.commit } : {}),
       ...(replySource ? { replySource: copy(replySource) } : {}),
       ...(typeof replyArchiveConfirmed === 'boolean' ? { replyArchiveConfirmed } : {}),
+      ...(design ? { design: copy(design) } : {}),
+      ...(agentPageAddressee ? { agentPageAddressee } : {}),
+      ...(whisperAddressee ? { whisperAddressee } : {}),
       savedVersion: this.ackVersion, saveConflict: null,
       status: 'preparing', preparationConfirmed: false, receipt: null, presentPending: true,
     };
@@ -246,6 +284,12 @@ export class Editor {
     return submission;
   }
 
+  bindDraftIdentity({ id, revision, generation }) {
+    Object.assign(this.draft, { id, revision });
+    if (generation !== undefined) this.draft.generation = generation;
+    this.refreshComposeHeight?.();
+  }
+
   acceptPreparation(receipt, { bindDraft = true } = {}) {
     const item = this.submissions.find(entry => this.matches(receipt, entry.prepareOperationId, 'submission.prepare'));
     if (!item || item.preparationConfirmed || item.status === 'refused') return false;
@@ -255,9 +299,7 @@ export class Editor {
       // No server rotation happened. A remains recoverable as a rejected
       // snapshot; B can now be saved into the existing slot explicitly.
       if (bindDraft) {
-        this.draft.id = item.snapshot.id;
-        this.draft.revision = item.snapshot.revision;
-        this.draft.generation = item.snapshot.generation;
+        this.bindDraftIdentity(item.snapshot);
         if (Number.isSafeInteger(item.snapshot.reply_through)) this.draft.reply_through = item.snapshot.reply_through;
       }
       return true;
@@ -272,9 +314,7 @@ export class Editor {
     item.prepareReceipt = copy(receipt);
     // Bind the existing local B. Never replace its text with an empty server B.
     if (bindDraft) {
-      this.draft.id = next.id;
-      this.draft.revision = next.revision;
-      this.draft.generation = next.generation;
+      this.bindDraftIdentity(next);
       if (Number.isSafeInteger(next.reply_through)) {
         this.draft.reply_through = next.reply_through;
         if (this.conflict?.error?.code === 'REVISION_CONFLICT') this.conflict = null;
@@ -308,9 +348,7 @@ export class Editor {
           !Number.isSafeInteger(next.revision) || next.revision <= prepared.draft_revision ||
           typeof next.generation !== 'string' || next.generation === prepared.draft_generation) return false;
       if (bindDraft && this.draft.id === prepared.draft_id && this.draft.reply_through === next.reply_through) {
-        this.draft.id = next.id;
-        this.draft.revision = next.revision;
-        this.draft.generation = next.generation;
+        this.bindDraftIdentity(next);
         const remote = this.conflict?.remote;
         if (this.conflict?.error?.code === 'REVISION_CONFLICT' && remote?.id === next.id &&
             remote.revision === next.revision && remote.generation === next.generation) this.conflict = null;

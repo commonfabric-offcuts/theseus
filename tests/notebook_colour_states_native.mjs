@@ -254,11 +254,11 @@ try {
           .some(range => card.contains(range.commonAncestorContainer));
       }, agent);
       const lit = await style(feed(agent)), field = await style(preview, '::highlight(lit-passage)');
-      row.passage = {
-        rest: rest.backgroundColor, hover: lit.backgroundColor, field: field.backgroundColor, words: field.color,
-        layers: await preview.evaluate(el => [...new Set([el, ...el.querySelectorAll('*')]
-          .map(node => getComputedStyle(node).backgroundImage).filter(image => image !== 'none'))])
-      };
+      const layers = await preview.evaluate(el => [...new Set([el, ...el.querySelectorAll('*')]
+        .map(node => getComputedStyle(node).backgroundImage).filter(image => image !== 'none'))]);
+      const paint = layers.join(';').match(/linear-gradient\(((?:rgba?|color)\([^)]*\))/)?.[1];
+      row.passage = { rest: rest.backgroundColor, hover: lit.backgroundColor,
+        field: paint ?? field.backgroundColor, words: field.color, layers };
       if (baseline) continue;
       if (previous) assert.deepEqual(row.passage, previous.rows.find(row => row.key === key)?.passage, 'agent colours and passage');
       ring(lit, bench[theme]['--focus'], 'feed lit');

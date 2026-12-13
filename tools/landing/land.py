@@ -1,6 +1,6 @@
 from __future__ import annotations
 import time
-import datetime, hashlib, importlib.util, json, os, signal, sqlite3, subprocess, sys
+import datetime, hashlib, importlib.util, json, os, shutil, signal, sqlite3, subprocess, sys
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
 
@@ -31,7 +31,7 @@ PREFLIGHT = '--preflight' in sys.argv
 RECONCILE_GROUP = '--reconcile-group' in sys.argv
 GROUP_ORDINARY = 'source_piece_ids' in SPEC
 if GROUP_ORDINARY:
-    from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes
+    from landing_path_reading import Recorder, _atomic_write, _json_bytes
     from release_group import checked_group, clear_unmerged_gate, current_options, group_folder, resumed_group
 PAIRED_ORDINARY = KIND == 'ordinary' and len(ITEMS) == 2 and not GROUP_ORDINARY
 pair_offer_message = None
@@ -73,8 +73,35 @@ def require_free_group_gate(observed):
     if observed.get('release_merge_pending'):
         raise RuntimeError('Confirm the admitted group merge before another landing can merge')
 
+def clear_failed_group_merge():
+    clear_unmerged_gate(OUT, SPEC, Recorder(SETTINGS), read_pr(), BRANCH, remote_base,
+                        identity=f'{attempt_dir}:failed-merge')
+
+def require_deploy_resources(receipt):
+    # Apply the installed guard's backup destination, estimate and hard floor without running its cleanup.
+    instance = Path(deploy_config.instance).resolve(strict=True)
+    backups = instance / 'backups'
+    if backups.is_symlink():
+        raise ValueError('The backup directory must not be a symlink')
+    volume = backups if backups.is_dir() else instance
+    backup_space = deployment.backup_space
+    estimate = backup_space.expected_bytes(deployment.backup_database(deploy_config), volume)
+    free = shutil.disk_usage(volume).free
+    minimum = backup_space.MINIMUM + 1_500_000_000
+    projected = free - estimate
+    reading = {'free': free, 'estimated_backup_bytes': estimate, 'projected_free': projected,
+               'deploy_floor': backup_space.MINIMUM, 'premerge_floor': minimum}
+    try:
+        if projected < minimum:
+            raise RuntimeError(f'Projected free bytes after backup: {projected:,}. '
+                               f'Landing needs {minimum:,} before merging, including 1.5 GB above the deploy floor.')
+        reading['chrome'] = deployment.release_check.chrome_path()
+    finally:
+        save(receipt, reading)
+
 def before_merge(attempt):
     global pair_offer_message, group_offer
+    require_deploy_resources('DEPLOY-RESOURCES-PREMERGE.json')
     receipt = 'ITEM-STAGE-PREMERGE.json' if attempt == 1 else 'ITEM-STAGE-PRERETRY.json'
     observed = item(receipt)
     if GROUP_ORDINARY:
@@ -88,15 +115,8 @@ def before_merge(attempt):
         if attempt > 1 and json.loads(path.read_text()) != packet:
             raise RuntimeError('The group choice changed before the merge retry')
         _atomic_write(path, _json_bytes(packet))
-        recorder = Recorder(SETTINGS)
-        try:
-            recorder.group('pipeline.release_group_merge_gate', {'action': 'admit', 'message_id': group_offer['message_id']},
-                           group_offer['plan_revision'], identity=f'{attempt_dir}:merge:{attempt}')
-        except Refused as error:
-            if attempt > 1 and str(error).startswith('RELEASE_PLAN_STALE:'):
-                clear_unmerged_gate(OUT, SPEC, recorder, read_pr(), BRANCH, remote_base,
-                                    identity=f'{attempt_dir}:refused-retry')
-            raise
+        Recorder(SETTINGS).group('pipeline.release_group_merge_gate', {'action': 'admit', 'message_id': group_offer['message_id']},
+                                 group_offer['plan_revision'], identity=f'{attempt_dir}:merge:{attempt}')
         return group_offer, comparison
     require_free_group_gate(observed)
     require_offer(observed)
@@ -264,10 +284,16 @@ try:
     (OUT/'PRE-MERGE-MESSAGE.txt').write_text(TITLE+'\n\n'+(OUT/'MERGE-BODY.txt').read_text())
     pre=group_resume_merge or git('commit-tree',TREE,'-p',BASE,'-p',SOURCE,'-F',str(OUT/'PRE-MERGE-MESSAGE.txt')).strip()
     save('PRE-MERGE.json',{'candidate':pre,'tree':TREE,'parents':[BASE,SOURCE],'message':str(OUT/'PRE-MERGE-MESSAGE.txt')})
+    run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','fetch','--no-tags',str(WT),pre])
+    group = None
     if GROUP_ORDINARY:
         group_carries = git('show', '-s', '--format=%P', SOURCE).split()
-        group_logs = [run(releases.log_argv(WT, BASE, carry, topo_order=True)) for carry in group_carries]
-        releases.shipped_group(run(releases.log_argv(WT, BASE, pre)), pre, SOURCE, ITEMS, group_logs)
+        group = (SOURCE, group_carries, ITEMS)
+    items, _ = deployment.shipped_between(deploy_config, BASE, pre, group=group)
+    if items != ITEMS:
+        raise RuntimeError(f'Prospective merge ships Pipeline items {items}. Landing expects {ITEMS}.')
+    if not group_resume_merge:
+        require_deploy_resources('DEPLOY-RESOURCES-PREFLIGHT.json')
     if '--record-landing-path' in sys.argv and not REUSE_COMBINE and not GROUP_ORDINARY:
         reading = subprocess.run([sys.executable, '-I', '-B', str(KIT/'landing_path_reading.py'),
                                   'record', PIECE, pre, '--repo', str(WT),
@@ -277,7 +303,6 @@ try:
                                            'stdout':reading.stdout,'stderr':reading.stderr})
         if reading.returncode:
             print('LANDING PATH', reading.stderr.strip(), flush=True)
-    run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','fetch','--no-tags',str(WT),pre])
     if KIND == 'judged-first':
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)
         judgment = train.on_commit(github, REPO, JUDGMENT, SOURCE, 'the audited pull request head')
@@ -360,11 +385,11 @@ try:
                  '--subject', TITLE, '--body-file', str(OUT/'MERGE-BODY.txt')],
                 read_pr, number=PR, branch=BRANCH, base=BASE, head=SOURCE, tree=TREE, read_merge=read_merge,
                 before_merge=before_merge,
+                on_retry_refusal=clear_failed_group_merge if GROUP_ORDINARY else None,
             )
         except github_commands.CommandFailed:
             if GROUP_ORDINARY:
-                clear_unmerged_gate(OUT, SPEC, Recorder(SETTINGS), read_pr(), BRANCH, remote_base,
-                                    identity=f'{attempt_dir}:failed-merge')
+                clear_failed_group_merge()
             raise
         if GROUP_ORDINARY:
             _atomic_write(merge_record, _json_bytes(pr))
@@ -373,6 +398,7 @@ try:
         merge=pr['mergeCommit']['oid']
     log = run(releases.log_argv(WT, BASE, merge))
     if GROUP_ORDINARY:
+        group_logs = [run(releases.log_argv(WT, BASE, carry, topo_order=True)) for carry in group_carries]
         items, _ = releases.shipped_group(log, merge, SOURCE, ITEMS, group_logs)
     else:
         items, _ = releases.shipped(log)

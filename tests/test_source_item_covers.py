@@ -3,6 +3,8 @@ from __future__ import annotations
 """Automatic source-item cover rows, through real synthetic Core commands."""
 
 import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 from test_pipeline_steering import PipelineCase
 from tests.historical_fixture import untimed_operation_fixture
@@ -64,7 +66,6 @@ class ShippedPreviewCase(Fixture):
                    waiting=list(waiting))
 
     def ship(self, release, *items, deployed_at=None):
-        from datetime import datetime, timezone
         record = {"release": release, "commit": "%040x" % release, "items": list(items),
                   "deployed_at": deployed_at or datetime.now(timezone.utc).isoformat(), "source": "deploy"}
         self.assertTrue(self.store.record_release(record)["recorded"])
@@ -76,6 +77,220 @@ class ShippedPreviewCase(Fixture):
         return (topic["counts"]["waiting_by_author"].get("agent-a", {}).get("count", 0),
                 team["waiting_on_you"].get("agent-a", {}).get("count", 0),
                 outline["items"][0]["cover_waiting"])
+
+    def test_piece_payload_settles_at_its_last_shipment_and_keeps_the_ask(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "wait", "name": "Wait"},
+                    {"stage_id": "checks", "name": "Checks", "scope": "release"})
+        self.topic("release-notes")
+        self.topic("piece-work")
+        first, last = [self.file(title) for title in ("First repair", "Last repair")]
+        piece = self.committed(self.command("pipeline.piece_start",
+            {"numbers": [first, last], "topic_id": "piece-work", "stage_id": "wait"},
+            {"workspace_id": "w1"}))["piece_id"]
+        version = self.sql("SELECT version FROM pipeline_pieces WHERE id=?", (piece,))[0][0]
+        self.committed(self.command("pipeline.freeze", {"base_commit": "a" * 40, "head_commit": "b" * 40,
+            "files": ["web/stage-fixture.mjs"]}, {"piece_id": piece}, {"piece_revision": version}))
+        self.committed(self.command("pipeline.combine", {"piece_ids": [piece], "topic_id": "release-notes"},
+                                    {"workspace_id": "w1"}))
+        root = self.post("A choice for both repairs", topic="piece-work")
+        source = self.post("Here is the decision", actor="agent-a", topic="piece-work", reply_to=root,
+                           subjects=[{"kind": "item", "ref": first}])
+        self.deliver(root, source, kind="decision")
+        pending = self.shown(root)
+        def counts():
+            return self.store.view("owner", "topic_dossier_counts", {"topic_id": "piece-work"})["counts"]["wait_counts"]
+        self.assertEqual(counts(), {"questions": 0, "to_accept": 1})
+        self.ship(1, first)
+        self.assertIsNone(self.shown(root)["cover"]["payload"]["done"])
+        self.post("Check the words too?", actor="agent-a", topic="piece-work", reply_to=root,
+                  intent="ask", addressees=["owner"],
+                  ask_wait={"root_id": root, "cover_revision": pending["cover_revision"], "questions": [
+                      {"actor_id": "owner", "text": "Check the words too?", "options": ["Keep the words", "Change the words"],
+                       "default": "Keep the words", "reason": None},
+                  ]})
+        authored_revision = self.shown(root)["cover_revision"]
+        self.ship(2, last)
+        for _ in range(2):
+            self.assertEqual(self.shown(root)["cover"]["payload"]["done"],
+                             {"how": "release", "release": 2, "item": last, "workspace_id": "w1"})
+            self.assertEqual(counts(), {"questions": 1, "to_accept": 0})
+            entries = self.store.view("owner", "topic_open_dossiers", {"topic_id": "piece-work"})["items"]
+            row = next(entry for entry in entries if entry["root_id"] == root)
+            self.assertEqual((row["waits"], row["stage"]), (True, "Live · Release 2"))
+        self.assertEqual(self.shown(root)["cover_revision"], authored_revision)
+
+    def test_piece_payload_sent_between_shipments_and_after_both(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.topic("piece-work")
+        first, last = [self.file(title) for title in ("First repair", "Last repair")]
+        self.committed(self.command("pipeline.piece_start",
+            {"numbers": [first, last], "topic_id": "piece-work", "stage_id": "build"},
+            {"workspace_id": "w1"}))
+        before = datetime.now(timezone.utc) - timedelta(minutes=1)
+        self.ship(1, first, deployed_at=before.isoformat())
+        root = self.post("Delivery for the remaining work", topic="piece-work")
+        source = self.post("The answer", actor="agent-a", topic="piece-work", reply_to=root)
+        self.deliver(root, source, kind="answer")
+        self.assertIsNone(self.shown(root)["cover"]["payload"]["done"])
+        self.ship(2, last)
+        self.assertEqual(self.shown(root)["cover"]["payload"]["done"]["release"], 2)
+        with patch("aim_next.conversation._now_ms", return_value=int(datetime.now(timezone.utc).timestamp()*1000) + 1000):
+            newer = self.post("A new answer after the shipment", actor="agent-a", topic="piece-work", reply_to=root)
+        self.deliver(root, newer, kind="answer")
+        self.assertIsNone(self.shown(root)["cover"]["payload"]["done"])
+
+    def test_explicit_item_subject_reuses_the_original_payload_acceptance(self):
+        self.committed(self.on(ships_in_releases=True))
+        item = self.file("A separate repair")
+        root = self.post("A decision outside the build topic")
+        source = self.post("Here is the decision", actor="agent-a", reply_to=root,
+                           subjects=[{"kind": "item", "ref": item}])
+        self.deliver(root, source, kind="decision")
+        self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": source}, {"thumb_revision": 0}))
+        accepted = self.shown(root)["cover"]["payload"]["done"]
+        self.ship(1, item)
+        delivery = self.shown(root)["cover"]["payload"]
+        self.assertEqual(delivery["done"], accepted)
+        self.assertEqual(delivery["shipment"], {"how": "release", "release": 1, "item": item, "workspace_id": "w1"})
+        entries = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})["items"]
+        row = next(entry for entry in entries if entry["root_id"] == root)
+        self.assertEqual((row["waits"], row["stage"]), (False, "Live · Release 1"))
+
+    def test_an_answered_preview_keeps_both_its_answer_and_its_shipment(self):
+        self.committed(self.on(ships_in_releases=True))
+        for release, ship_first in ((1, False), (2, True)):
+            with self.subTest(ship_first=ship_first):
+                item = self.file("The previewed repair")
+                root = self.post("Review the repair")
+                source = self.post("Here is the preview", actor="agent-a", reply_to=root,
+                                   subjects=[{"kind": "item", "ref": item}])
+                self.deliver(root, source)
+                revision = self.shown(root)["cover_revision"]
+                ask = self.post(
+                    "Which version should we use?", actor="agent-a", reply_to=root, intent="ask", addressees=["owner"],
+                    ask_wait={"root_id": root, "cover_revision": revision, "questions": [{
+                        "actor_id": "owner", "text": "Which version should we use?", "options": ["First", "Second"],
+                        "default": "First", "reason": None,
+                    }]},
+                )
+                if ship_first:
+                    self.ship(release, item)
+                    self.assertEqual(self.shown(root)["cover"]["payload"]["done"]["how"], "release")
+                chosen = self.committed(self.command("message.choose", {"ordinal": 1},
+                    {"message_id": ask}, {"message_revision": 1}))["choice"]["reply_id"]
+                if not ship_first:
+                    self.assertEqual(self.shown(root)["cover"]["payload"]["done"]["message_id"], chosen)
+                    self.ship(release, item)
+                cover = self.shown(root)["cover"]
+                payload = cover["payload"]
+                self.assertEqual((payload["done"]["how"], payload["done"]["message_id"]), ("answer", chosen))
+                self.assertEqual(payload["shipment"], {"how": "release", "release": release, "item": item, "workspace_id": "w1"})
+                self.assertEqual(cover["waiting"], [])
+                self.assertEqual(self.store.view("owner", "for_you", {})["count"], 0)
+
+    def test_abandoned_piece_topic_does_not_settle_from_its_old_item_subject(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.topic("old-work")
+        number = self.file("The repair")
+        self.start(number, topic="old-work")
+        root = self.post("A decision about the old work", topic="old-work")
+        source = self.post("Keep this decision open", actor="agent-a", topic="old-work", reply_to=root,
+                           subjects=[{"kind": "item", "ref": number}])
+        self.deliver(root, source, kind="decision")
+        self.committed(self.move(number, section="dropped", underway_confirmed=True))
+        self.committed(self.move(number, section="now"))
+        self.start(number)
+        self.ship(1, number)
+
+        self.assertIsNone(self.shown(root)["cover"]["payload"]["done"])
+        counts = self.store.view("owner", "topic_dossier_counts", {"topic_id": "old-work"})["counts"]["wait_counts"]
+        self.assertEqual(counts, {"questions": 0, "to_accept": 1})
+
+    def test_release_payload_has_a_live_line_without_an_owner_wait(self):
+        from aim_next.cli_covers import cover_lines
+        from test_release_cards_1288 import payload as release_card
+
+        self.committed(self.on(ships_in_releases=True))
+        self.topic("release-notes")
+        root = self.post("Ship the result")
+        source = self.post("Release 9 is live", actor="agent-a", reply_to=root)
+        item = self.file("Ship the result", root)
+        card = self.committed(self.command(
+            "release_card.create", {"payload": release_card(commit="%040x" % 9),
+                                    "divergence_reason": "A distinct synthetic release"},
+            target={"topic_id": "release-notes"}))["message_id"]
+        self.ship(9, item)
+        self.committed(self.command("release_card.update", {"payload": release_card(commit="%040x" % 9, state="live")},
+                                    target={"message_id": card}, expected={"message_revision": 1}))
+        link = "?topic=release-notes&message=" + card
+
+        for waits in [[], [{"text": "Review the delivery", "default": "Keep working", "message_id": source}]]:
+            self.cover(root, payload={"text": "Live in Release 9", "message_id": source, "link": link, "kind": "release"},
+                       waiting=waits)
+            for scope in ({}, {"workspace_id": "w1"}):
+                inbox = self.store.view("owner", "for_you", dict(scope, window=True))
+                self.assertEqual(inbox["count"], 0, inbox)
+            self.assertEqual(self.waiting(), (0, 0, 0))
+            cover = self.shown(root)["cover"]
+            self.assertEqual(cover["waiting"], [])
+            self.assertIsNone(cover["payload"]["done"])
+            self.assertEqual(cover["payload"]["shipment"],
+                             {"release": 9, "workspace_id": "w1", "topic_id": "release-notes", "message_id": card})
+            self.assertNotIn("payload proposed", "\n".join(cover_lines(root, 1, cover, "owner")))
+            entries = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})["items"]
+            row = next(entry for entry in entries if entry["root_id"] == root)
+            self.assertEqual((row["waits"], row["stage"]), (False, "Live · Release 9"))
+
+        self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": source}, {"thumb_revision": 0}))
+        cover = self.shown(root)["cover"]
+        self.assertEqual(cover["payload"]["done"]["how"], "thumb")
+        self.assertEqual(cover["payload"]["shipment"]["release"], 9)
+        other = self.post("Check the wording too", actor="agent-a", reply_to=root)
+        self.cover(root, waiting=[{"text": "Check the wording", "default": "Keep it", "message_id": other}])
+        self.assertEqual(self.waiting(), (1, 1, 1))
+
+    def test_mention_of_an_unrelated_release_keeps_only_the_authored_delivery(self):
+        from aim_next.cli_covers import cover_lines
+
+        self.committed(self.on(ships_in_releases=True))
+        released = self.post("Desktop scope")
+        self.ship(9, self.file("Desktop scope", released))
+        root = self.post("Phone scope")
+        text = "Release 9 shipped the desktop scope. The phone work is still pending."
+        source = self.post(text, actor="agent-a", reply_to=root)
+        link = "https://example.test/phone-draft"
+        self.cover(root, payload={"text": text, "message_id": source, "link": link, "kind": "release"},
+                   waiting=[{"text": "Review the delivery", "default": "Keep working", "message_id": source}])
+
+        cover = self.shown(root)["cover"]
+        self.assertNotIn("shipment", cover["payload"])
+        self.assertEqual((cover["payload"]["text"], cover["payload"]["link"]), (text, link))
+        lines = "\n".join(cover_lines(root, 1, cover, "owner"))
+        self.assertIn(text, lines)
+        self.assertNotIn("Live in Release 9", lines)
+        entries = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})["items"]
+        row = next(entry for entry in entries if entry["root_id"] == root)
+        self.assertEqual((row["waits"], row["stage"]), (False, "Release"))
+        self.assertEqual(self.waiting(), (0, 0, 0))
+        self.assertEqual(self.store.view("owner", "for_you", {"window": True})["count"], 0)
+
+    def test_late_pinned_preview_uses_the_message_time(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("A linked design")
+        item = self.file("Ship the design", root)
+        deployed = datetime.now(timezone.utc) - timedelta(minutes=1)
+        with patch("aim_next.conversation._now_ms", return_value=int(deployed.timestamp()*1000) - 1000):
+            preview = self.post("Preview before shipment", actor="agent-a", reply_to=root)
+        self.ship(1, item, deployed_at=deployed.isoformat())
+        self.deliver(root, preview)
+        self.assertEqual(self.shown(root)["cover"]["payload"]["done"]["release"], 1)
+        self.assertEqual(self.waiting(), (0, 0, 0))
+
+        newer = self.post("Preview after shipment", actor="agent-a", reply_to=root)
+        self.deliver(root, newer, kind="page")
+        self.assertIsNone(self.shown(root)["cover"]["payload"]["done"])
+        self.assertEqual(self.waiting()[:2], (1, 1))
 
     def test_verified_release_settles_the_visible_dossier_for_its_owner_without_an_act(self):
         from aim_next.cli_covers import cover_lines
@@ -118,7 +333,7 @@ class ShippedPreviewCase(Fixture):
             self.assertIn("Live in Release 9", "\n".join(cover_lines(root, shown["cover_revision"], shown["cover"], "owner")))
             page = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})
             row = next(entry for entry in page["items"] if entry["root_id"] == root)
-            self.assertEqual((row["waits"], row["stage"]), (False, "Live in Release 9"))
+            self.assertEqual((row["waits"], row["stage"]), (False, "Live · Release 9"))
         self.assertEqual(self.sql("SELECT revision,value FROM message_acts WHERE message_id=? AND kind='cover'", (root,)), before)
         self.committed(self.command("stack.cover", {"stands": "Still editable"},
                                     {"message_id": root}, {"cover_revision": pending["cover_revision"]}, actor="agent-a"))

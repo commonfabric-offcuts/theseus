@@ -105,6 +105,9 @@ class AgentPostingCarryCase(ReaderCase):
         for cover, message in [(first, root), (second, ask)]:
             row = next(row for row in cover["cover"]["waiting"] if row["ask_id"] == message)
             self.assertEqual((row["options"], row["default"]), (["Ship this build", "Wait 🪴"], "Wait 🪴"))
+            self.assertNotIn("closes", row)
+        question = self.source({"kind": "message", "id": ask}, "owner")["question"]
+        self.assertNotIn("closes", question["choice_rows"][0])
         before_retry = self.public()
         self.assertEqual(self.run_cli(*command, "Which build now?")[1].split()[1], ask)
         changed = list(command)
@@ -128,6 +131,70 @@ class AgentPostingCarryCase(ReaderCase):
                 code, _, stderr = self.run_cli("post", "t1", *flags, "Which build?")
                 self.assertEqual(code, 2)
                 self.assertIn("INVALID_ARGUMENT", stderr)
+        self.assertEqual(self.public(), before)
+
+    def test_closing_label_maps_to_a_stored_choice_for_post_and_reply(self):
+        label = "Looks right · mArK dOnE"
+        flags = ("--asks", "owner", "--option", "Keep open", "--option", label, "--default", "Keep open")
+        code, stdout, stderr = self.run_cli("post", "t1", "--divergence-reason", "A separate decision",
+                                            *flags, "--closes", label, "Does this look right?")
+        self.assertEqual(code, 0, stderr)
+        root = stdout.split()[1]
+        first = self.store.view("owner", "dossier_cover", {"message_id": root})
+        first_question = self.source({"kind": "message", "id": root}, "owner")["question"]
+        reply = ("reply", root, "--quote", "Does this look right?", *flags, "--operation", "closing-choice")
+        code, stdout, stderr = self.run_cli(*reply, "--closes", label, "Does the revision look right?")
+        self.assertEqual(code, 0, stderr)
+        message = stdout.split()[1]
+        cover = self.store.view("owner", "dossier_cover", {"message_id": root})
+        question = self.source({"kind": "message", "id": message}, "owner")["question"]
+        for ask, snapshot, observed in ((root, first, first_question), (message, cover, question)):
+            saved = json.loads(self.sql("SELECT value FROM ask_cover_links WHERE ask_id=?", (ask,))[0][0])
+            self.assertEqual((saved["options"], saved["closes"]), (["Keep open", label], 1))
+            wait = next(row for row in snapshot["cover"]["waiting"] if row["ask_id"] == ask)
+            self.assertEqual(wait["closes"], 1)
+            self.assertEqual(observed["choice_rows"][0]["closes"], 1)
+        before_retry = self.public()
+        self.assertEqual(self.run_cli(*reply, "--closes", label, "Does the revision look right?")[1].split()[1], message)
+        code, _, stderr = self.run_cli(*reply, "Does the revision look right?")
+        self.assertEqual(code, 2)
+        self.assertIn("OPERATION_PAYLOAD_MISMATCH", stderr)
+        self.assertEqual(self.public(), before_retry)
+
+    def test_cli_rejects_an_ambiguous_or_inapplicable_closing_label(self):
+        label = "Mark done"
+        before = self.public()
+        for flags in (
+            ("--asks", "owner", "--option", label, "--closes", "mark done"),
+            ("--asks", "owner", "--option", label, "--option", label, "--closes", label),
+            ("--asks", "owner", "--option", label, "--closes", label, "--closes", label),
+            ("--asks", "owner", "--go-ahead", "--option", label, "--closes", label),
+            ("--asks", "owner", "--no-go-ahead", "--ask-wait", "{}", "--closes", label),
+            ("--tells", "owner", "--option", label, "--closes", label),
+        ):
+            with self.subTest(flags=flags):
+                code, _, stderr = self.run_cli("post", "t1", *flags, "Does this look right?")
+                self.assertEqual(code, 2)
+                self.assertIn("INVALID_ARGUMENT", stderr)
+        self.assertEqual(self.public(), before)
+
+    def test_core_rejects_invalid_closing_indices_and_labels_before_publication(self):
+        wait = self.wait(self.root())
+        question = wait["questions"][0]
+        question["options"] = ["Proceed", "Mark done"]
+        args = dict(body="Does this look right?", addressees=["owner"], intent="ask", go_ahead=False,
+                    reply_to=self.root(), reply_without_quote="This synthetic Ask concerns the whole dossier.",
+                    ask_wait=wait)
+        before = self.public()
+        for closes in (0, 2, -1, True, False, None, "1", 1.0, [1]):
+            with self.subTest(closes=closes):
+                question["closes"] = closes
+                receipt = self.post("agent-a", args)
+                self.rejected(receipt, "ASK_WAIT_REQUIRED")
+                self.assertIn("The option that closes the dossier says Mark done", receipt["error"]["message"])
+                self.assertFalse(receipt["recorded"])
+        question["closes"] = 1
+        self.rejected(self.post("agent-a", dict(args, go_ahead=True)), "ASK_WAIT_REQUIRED")
         self.assertEqual(self.public(), before)
 
     def test_fresh_asks_read_the_cover_after_attachment_upload(self):

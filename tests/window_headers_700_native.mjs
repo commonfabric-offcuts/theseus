@@ -60,7 +60,7 @@ try {
 
       const messageCard = page.locator(`.message-card[data-id="${message}"]`);
       await messageCard.locator(':scope > .message-author').hover();
-      await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+      await messageCard.getByRole('button', { name: 'Pop out message', exact: true }).click();
       const messagePanel = page.locator('.message-window[data-window-message]');
       await resize(messagePanel, messageCard.locator('.message-time'));
       let pill = messageCard.locator('.author-name');
@@ -103,7 +103,7 @@ try {
 
       const delegated = page.locator(`.message-card[data-id="${credited}"]`);
       await delegated.locator(':scope > .message-author').hover();
-      await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+      await delegated.getByRole('button', { name: 'Pop out message', exact: true }).click();
       const delegatedPanel = page.locator(`.message-window[data-window-message="${credited}"]`);
       const delegatedPill = delegated.locator('.author-name');
       result.checks.delegatedWriterPill = await open(delegatedPill);

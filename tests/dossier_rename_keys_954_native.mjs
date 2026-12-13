@@ -73,7 +73,7 @@ try {
     assert.equal(await title.evaluate(n=>n.tabIndex),-1);assert.equal(await star.evaluate(n=>n.tabIndex),0);
     await star.focus();const starResponse=page.waitForResponse(r=>{try{return r.request().postDataJSON()?.kind==='message.star';}catch{return false;}});
     await page.keyboard.press('Space');const starReceipt=await(await starResponse).json();assert.equal(starReceipt.status,'committed');
-    await page.waitForFunction(id=>document.querySelector(`.reply-stack[data-stack="${id}"] .stack-star`)?.getAttribute('aria-pressed')==='true',single);
+    await page.waitForFunction(id=>document.querySelector(`.reply-stack[data-stack="${id}"] .stack-star`)?.dataset.starred==='true',single);
     assert.equal(await star.evaluate(n=>n===document.activeElement),true);assert.equal(await title.evaluate(n=>n.tabIndex),-1,'actual repaint keeps the skipped stop');
     const stored=await control({method:'agent_view',actor:facts.actor,name:'topic_messages',args:{topic_id:tid,message_ids:[single]}});assert.equal(stored.items[0].acts.starred,true);result.starKeyboard=true;
     const chevron=page.locator(`.reply-stack[data-stack="${multi}"]>.stack-toggle`);await chevron.waitFor();assert.equal(await chevron.evaluate(n=>n.tabIndex),0);

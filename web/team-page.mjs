@@ -28,7 +28,7 @@ export const loadTeamCardViews = (shell, current) => loadTeamModule('./team-agen
 export const loadTeamAgentDay = (shell, current) => loadTeamModule('./team-agent-day.js', shell, current);
 
 // The caller still owns the view, the action to retry, and the place to reload.
-export function showTeamLoadFailure(host, { updated, words, back, retry, reload, backLabel = '‹ Feed' }) {
+export function showTeamLoadFailure(host, { updated, words, back, retry, reload, backLabel = '‹ Feed', feedBack = false }) {
   const doc = host.ownerDocument;
   const status = el(doc, 'p', 'team-note', updated ? 'Theseus updated.' : words);
   status.setAttribute('role', 'status');
@@ -42,6 +42,7 @@ export function showTeamLoadFailure(host, { updated, words, back, retry, reload,
     ? [button('Reload', reload)]
     : [button(backLabel, back), button('Try again', retry)];
   if (updated) actions[0].classList.add('updated-reload');
+  else if (feedBack) actions[0].dataset.topicFeedBack = '';
   host.classList.add('team-load-failure');
   host.hidden = false;
   host.replaceChildren(status, ...actions);
@@ -271,13 +272,14 @@ export class TeamPage {
 
   constructor({ host, workspace, member, read, reload, add, send, cards, current = () => true, doc = host.ownerDocument,
     backHost = host, color = defaultColor, agentColors = null, topicAgents = null, undoCurrent = current, createAgent = null,
-    shell = null, reloadAfterUpdate = null, personChoice = actorChoice, openAgentDay = null }) {
+    shell = null, reloadAfterUpdate = null, personChoice = actorChoice, openAgentDay = null, changeAgentTopic = null }) {
     Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, agentColors,
-      topicAgents, createAgent, shell, reloadAfterUpdate, personChoice, openAgentDay });
+      topicAgents, createAgent, shell, reloadAfterUpdate, personChoice, openAgentDay, changeAgentTopic });
     this.back = topicAgents ? el(doc, 'button', 'team-back', topicAgents.backLabel ?? '‹ Feed') : el(doc, 'a', 'team-back', '← Outcome');
     if (topicAgents) {
       this.back.type = 'button';
       this.back.onclick = topicAgents.back;
+      if (topicAgents.feedBack) this.back.dataset.topicFeedBack = '';
     } else this.back.href = routeHref({ kind: 'workspace', id: workspace });
     this.summary = el(doc, 'p', 'team-summary');
     this.filter = filters[0];
@@ -335,7 +337,7 @@ export class TeamPage {
       this.clearEditor();
       this.sheetContent.replaceChildren();
       const actions = this.buttons.get(member);
-      (actions?.get(action) ?? actions?.get('more') ?? this.back).focus({ preventScroll: true });
+      (actions?.get(action) ?? actions?.get('more') ?? this.backTarget()).focus({ preventScroll: true });
     });
     this.buttons = new Map();
     this.editAttempts = new Map();
@@ -373,7 +375,7 @@ export class TeamPage {
       other.click();
     });
     if (topicAgents && !topicAgents.roster) controls.append(scope);
-    if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload, current, undoCurrent});
+    if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload, current, undoCurrent, createAgent});
     if (this.management) {
       if (topicAgents && !topicAgents.roster) scopeLabel(doc, this.management.add, '+ New agent', '+ New');
       this.management.add.onclick = () => void this.openCreation();
@@ -391,6 +393,10 @@ export class TeamPage {
       focusScope: () => this.allAgents,
       exclude: id => this.outside && this.arrival?.agent.id === id });
     host.append(this.sheet);
+  }
+
+  backTarget() {
+    return this.topicAgents?.backFocus?.() ?? this.back;
   }
 
   selectScope(outside) {
@@ -416,24 +422,33 @@ export class TeamPage {
   }
 
   async openCreation() {
-    if (!this.createAgent || !this.answer?.can_add_agent || this.draft || this.openingCreation || !this.current()) return;
+    if (!this.createAgent || !this.answer?.can_add_agent || !this.current()) return;
+    if (this.draft) {
+      this.draft.reveal();
+      return;
+    }
+    // The first press will focus the card when the module finishes loading.
+    if (this.openingCreation) return;
     this.openingCreation = true;
     const current = this.topicAgents?.startCreation?.() ?? this.current;
     this.clearCreationFailure();
-    this.management.add.disabled = true;
     const outside = !this.topicRoster && Boolean(this.outside);
+    let code;
     try {
-      const code = await loadTeamModule('./agent-creation.mjs', this.shell, current).catch(error => {
-        if (current() && this.answer?.can_add_agent) showTeamLoadFailure(this.creationFailure, {
-          updated: error.updated, words: 'The new agent card could not open.',
-          back: () => this.back.click(), backLabel: this.back.textContent,
-          retry: () => void this.openCreation(), reload: this.reloadAfterUpdate,
-        });
-        return null;
+      code = await loadTeamModule('./agent-creation.mjs', this.shell, current);
+    } catch (error) {
+      if (current() && this.answer?.can_add_agent) showTeamLoadFailure(this.creationFailure, {
+        updated: error.updated, words: 'The new agent card could not open.',
+        back: () => this.back.click(), backLabel: this.back.textContent, feedBack: this.topicAgents?.feedBack,
+        retry: () => void this.openCreation(), reload: this.reloadAfterUpdate,
       });
-      if (!code) return;
+      return;
+    } finally {
+      this.openingCreation = false;
+    }
+    if (!current() || !this.answer?.can_add_agent) return;
+    try {
       const { AgentCreation, AgentDraft } = code;
-      if (!current() || !this.answer?.can_add_agent) return;
       const creation = new AgentCreation({ ...this.createAgent, read: this.read, workspace: this.workspace,
         topicId: this.topicRoster ? this.topicAgents.topicId : null });
       const draft = this.draft = new AgentDraft({ doc: this.doc, workspace: this.workspace, answer: this.answer,
@@ -454,16 +469,12 @@ export class TeamPage {
         this.note.hidden = false;
         this.note.textContent = error.message || 'The new agent card could not open.';
       }
-    } finally {
-      this.openingCreation = false;
-      this.management.add.disabled = Boolean(this.draft);
     }
   }
 
   closeCreation() {
     this.draft.card.remove();
     this.draft = null;
-    this.management.add.disabled = false;
     this.paint();
     this.additions?.paintCards();
     const landed = this.host.querySelector('[data-creation-arrival]');
@@ -491,7 +502,7 @@ export class TeamPage {
       if (!this.topicAgents || !this.answer || sourceName === null) return false;
       // This name came from the visible source message. Keep the Team read and its cards scoped to members.
       const entry = this.visitingAuthor = el(this.doc, 'section', 'team-card team-visiting-author');
-      const name = el(this.doc, 'h2', 'person-pill');
+      const name = el(this.doc, 'h2', 'person-pill agent-pill');
       name.dataset.teamAgent = member;
       const color = this.color(member);
       if (color) name.classList.add(`agent-${color}`);
@@ -883,7 +894,7 @@ export class TeamPage {
       button.onclick = () => {
         const opener = this.buttons.get(row.actor_id)?.get('more');
         this.closeSheet();
-        void this.management.openRetire(row, opener || this.back);
+        void this.management.openRetire(row, opener ?? this.backTarget());
       };
       this.sheetContent.append(button);
     }

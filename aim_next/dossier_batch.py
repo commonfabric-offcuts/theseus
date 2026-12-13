@@ -8,7 +8,7 @@ from . import dossier_order
 from .contract import LIMITS, Refusal, _identifier, _revision
 from .dossier_tags import _act_version, _tag_name
 from .stacks import MEMBERS, NONE, StackRoots, _dossier_totals, _seen_acts, _seen_seq, _value, dossier_members
-from .topic_reading import unread_groups
+from .topic_reading import unread_delivery, unread_groups
 
 
 TRASH_MEMBERS = dossier_members(
@@ -229,7 +229,7 @@ class DossierBatch:
         topic_id = _identifier(target["topic_id"], "topic_id")
         topic = self._topic(db, actor, topic_id)
         if topic["kind"] != "topic":
-            raise Refusal("INVALID_ARGUMENT", "Hide quiet belongs to Open dossiers in a topic")
+            raise Refusal("INVALID_ARGUMENT", "Hide quiet belongs to the Dock in a topic")
 
         from .dossier_feed import quiet_roots
 
@@ -299,6 +299,8 @@ class DossierBatch:
         changed_roots = [root for root, _ in plans]
         self._refresh_dossier_tags(db, changed_roots, actor=actor, version=version, tell=False)
         self._change(db, "actor", actor, "acts", topic_id, version)
+        if any(delta["kind"] in ("stack.aside", "stack.trash") for _, acts in plans for _, delta, _ in acts):
+            self._change(db, "actor", actor, "waiting", topic_id, version)
         return dict(result, acts_version=version), [{"kind": "acts", "id": topic_id, "version": version}]
 
     def _preflight_batch_act(self, db, actor, message, target, act, options, tag, latest):
@@ -354,9 +356,10 @@ class DossierBatch:
               WHERE m.seq<=p.through AND m.author_id<>:actor
             )
             SELECT p.root,p.id,p.topic_id,p.seq,d.id AS delivery_id
-            FROM eligible p CROSS JOIN deliveries d INDEXED BY ordinary_message_delivery
+            FROM eligible p CROSS JOIN messages m ON m.id=p.id CROSS JOIN deliveries d INDEXED BY ordinary_message_delivery
               ON d.message_id=p.id AND d.recipient_id=:actor AND d.answer_id IS NULL
             WHERE d.state='pending' AND d.group_id IN (SELECT value FROM json_each(:groups))
+              """ + unread_delivery(":actor", root="p.root") + """
             UNION ALL
             SELECT p.root,p.id,p.topic_id,p.seq,NULL FROM eligible p
             CROSS JOIN message_marks k ON k.message_id=p.id AND k.actor_id=:actor

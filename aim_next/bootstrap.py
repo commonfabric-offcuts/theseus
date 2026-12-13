@@ -88,7 +88,7 @@ def _agent(agent, outcomes):
     name = _name(name)
     identity = agent_id(name)
     _require(identity and len(name) <= NAME_MAX, "Use a valid agent invitation name.")
-    _require(isinstance(harness, str) and harness in HARNESSES, "Choose Codex or Claude Code for each agent.")
+    _require(isinstance(harness, str) and harness in HARNESSES, "Choose Codex, Claude Code, or Carbon for each agent.")
     _require(_unique(membership) and membership and set(membership) <= outcomes,
              "Each agent must name one or more distinct outcomes from this roster.")
     roles, skills = agent.get("roles", []), agent.get("skills", [])
@@ -102,7 +102,7 @@ def _agent(agent, outcomes):
     _require(model is None or (_words(model) and len(model) <= 200 and model.isprintable()), "Invalid model name.")
     _require(effort is None or effort in broker_routes.HOSTED_EFFORTS, "Invalid reasoning effort.")
     _require(_slug(template) if harness == "codex" else template is None,
-             "Each Codex agent needs a template. Claude Code agents use their own watcher.")
+             "Each Codex agent needs a template. Claude Code and Carbon agents use their own watcher.")
     body = agent.get("prompt")
     _require(body is None or _words(body), "An agent prompt must contain text.")
     parts = ([body] if body is not None else []) + ["\n".join(_skill(skill) for skill in skills)]

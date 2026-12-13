@@ -1,4 +1,6 @@
 import { inheritSourceSpan, markSourceDecoration } from './message-format.mjs';
+import { ANSWER_UNCONFIRMED, answerRefusal, finishAnswerFeedback, paintAnswerMark,
+  paintAnswerStatus, startAnswerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 
 const tables = new WeakMap();
 
@@ -74,29 +76,45 @@ export function prepareCoverRowChoices(doc, wrapper, block) {
   tables.set(wrapper, { rows, actions, send, preview, status, picks: new Map(), ask: null, busy: false });
 }
 
-export function refreshCoverRowChoices(sheet, scope, sendReply) {
+export function refreshCoverRowChoices(sheet, scope, sendReply, settled = () => {}) {
   const key = scope ? JSON.stringify([scope.wait.ask_id, scope.wait.revision, scope.topicId]) : null;
+  let showingChoices = false;
   for (const node of sheet.querySelectorAll('.cover-row-choice-table')) {
     const table = tables.get(node);
     if (!table) continue;
     const { rows, actions, send, preview, status, picks } = table;
-    if (table.ask !== key) { table.ask = key; picks.clear(); status.textContent = ''; }
+    const visibleKey = key ?? (table.busy ? table.ask : null);
+    if (table.ask !== visibleKey) {
+      finishAnswerFeedback(table.feedback, 'clear');
+      table.feedback = null;
+      table.ask = visibleKey;
+      picks.clear();
+      status.textContent = '';
+    }
     const enabled = Boolean(key && sendReply);
+    if (enabled || table.busy && visibleKey) showingChoices = true;
     const paint = () => {
-      const active = enabled && table.ask === key;
+      const active = Boolean(visibleKey && table.ask === visibleKey && (enabled || table.busy));
       actions.hidden = !active;
-      send.disabled = !active || table.busy || !picks.size;
+      send.disabled = !enabled || !active || table.busy || !picks.size;
       preview.textContent = active && picks.size ? `Posts “${coverRowChoiceText(picks)}” as your reply.` : '';
+      const feedback = table.feedback;
       for (const { number, words, group, buttons } of rows) {
         words.hidden = active;
         group.hidden = !active;
+        group.toggleAttribute('data-answer-sending', feedback?.phase === 'sending');
         for (const { button, label } of buttons) {
-          button.disabled = table.busy;
-          button.setAttribute('aria-pressed', String(picks.get(number) === label));
+          button.disabled = table.busy || feedback?.phase === 'uncertain';
+          const selected = picks.get(number) === label;
+          button.setAttribute('aria-pressed', String(selected));
+          paintAnswerMark(button, selected ? feedback?.phase : null);
         }
       }
+      const words = feedback?.slow ? 'Saving…' : feedback?.showingSaved ? 'Answer saved.' : feedback?.words ?? '';
+      paintAnswerStatus(status, feedback?.phase, words);
     };
     table.paint = paint;
+    watchAnswerFeedback(status, paint);
     for (const { number, buttons } of rows) {
       for (const { button, label } of buttons) {
         button.onclick = event => {
@@ -112,18 +130,36 @@ export function refreshCoverRowChoices(sheet, scope, sendReply) {
       event.stopPropagation();
       if (send.disabled || table.ask !== key) return;
       table.busy = true;
-      status.textContent = '';
+      const { wait } = scope;
+      const submission = table.feedback?.phase === 'uncertain' ? table.feedback.submission : null;
+      const feedback = table.feedback = startAnswerFeedback(node.ownerDocument,
+        `cover-rows:${wait.ask_id}`, wait.actor_id, wait.revision, 'table');
       paint();
       try {
-        await sendReply(scope, coverRowChoiceText(picks), send, () => node.isConnected && table.ask === key);
+        const result = await sendReply(scope, coverRowChoiceText(picks), send, () => node.isConnected && table.ask === key, submission);
+        if (result?.status === 'confirmed' && result.receipt?.result?.answered_ask?.id === wait.ask_id) {
+          finishAnswerFeedback(feedback, 'saved', result.receipt.result.message_id);
+          await feedback?.shown;
+        } else if (result?.status === 'refused') {
+          finishAnswerFeedback(feedback, 'refused', null, answerRefusal(result.receipt?.error).words);
+        } else if (['preparing', 'prepared'].includes(result?.status)) {
+          if (feedback) feedback.submission = result.id;
+          finishAnswerFeedback(feedback, 'uncertain', null, ANSWER_UNCONFIRMED);
+        } else finishAnswerFeedback(feedback, 'clear');
       } catch (error) {
-        if (table.ask === key) status.textContent = error.message;
+        finishAnswerFeedback(feedback, 'refused', null, error.message);
       } finally {
         table.busy = false;
+        if (table.feedback === feedback && feedback?.phase === 'saved') {
+          table.feedback = null;
+          finishAnswerFeedback(feedback, 'clear');
+        }
         table.paint();
+        settled();
       }
     };
     send.onkeydown = event => event.stopPropagation();
     paint();
   }
+  return showingChoices;
 }

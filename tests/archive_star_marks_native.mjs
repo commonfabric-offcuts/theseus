@@ -67,7 +67,7 @@ try {
   await page.goto(origin + (phone ? '/?conversation=' : '/?topic=') + workspace);
   await page.locator('body[data-ready=true]').waitFor();
   const stack = id => page.locator(`#messages .reply-stack[data-stack="${id}"]`);
-  const active = stack(ids.active).locator('.stack-star[aria-pressed=true]');
+  const active = stack(ids.active).locator('.stack-star[data-starred=true], .stack-star[aria-pressed=true]');
   await active.waitFor();
   const colour = await active.evaluate(node => getComputedStyle(node).color);
   const more = page.locator('#messages .stack-more');
@@ -92,16 +92,16 @@ try {
   if (mode === 'candidate') {
     if (phone) {
       for (const key of ['starred', 'reply']) {
-        const mark = stack(ids[key]).locator('.stack-head .archive-title-star');
+        const mark = stack(ids[key]).locator('.stack-tab-details .stack-star[data-starred=true]');
         await mark.waitFor();
         assert.equal(await mark.textContent(), '★︎');
         assert.equal(await mark.evaluate(node => getComputedStyle(node).color), colour);
         assert.equal(await mark.evaluate(node => {
-          const a = node.getBoundingClientRect(), b = node.parentElement.querySelector('.stack-name').getBoundingClientRect();
-          return a.left < b.left && Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2) < 5;
+          const a = node.getBoundingClientRect(), b = node.parentElement.querySelector('.stack-who').getBoundingClientRect();
+          return a.left >= b.right && Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2) < 5;
         }), true);
       }
-      assert.equal(await stack(ids.plain).locator('.archive-title-star').count(), 0);
+      assert.equal(await stack(ids.plain).locator('.stack-star[data-starred=true]').count(), 0);
       await stack(ids.starred).scrollIntoViewIfNeeded();
     } else {
       for (const key of ['starred', 'reply']) {

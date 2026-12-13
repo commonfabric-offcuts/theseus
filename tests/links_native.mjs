@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { pointTopicSettings } from './topic-settings-native.mjs';
 
 // Links in a message's words, and a click outside a pop-up (docs/links.md), in
 // the real browser against the real server: a link on a card and in the
@@ -124,7 +125,7 @@ export async function linksChecks({ check, page, until, control, view, facts, sh
   await check('header a selection dragged out of Topic settings and let go on the backdrop keeps it open; a press there closes it', async () => {
     const p = await page('links-outside-settings', null, true);
     await p.evaluate('scrollTo(0,0)');
-    await p.point('#settings-open');
+    await pointTopicSettings(p, until);
     await until(() => open(p, 'topic-settings'), 'Topic settings open');
     await until(() => p.evaluate("document.getAnimations().filter(x=>x.effect?.getTiming().iterations!==Infinity).every(a=>a.playState!=='running')"), 'the dialog settled');
     const box = await p.box('#topic-settings'), note = await centre(p, '#topic-state-note');
@@ -137,7 +138,7 @@ export async function linksChecks({ check, page, until, control, view, facts, sh
     assert.equal(await open(p, 'topic-settings'), true, 'a press from the backdrop let go on the note keeps it open');
     await pressAt(p, ...backdrop);
     await until(async () => !await open(p, 'topic-settings'), 'a press on the backdrop closes it');
-    assert.equal(await p.evaluate(`document.activeElement?.id`), 'settings-open', 'the focus is back on the gear');
+    assert.equal(await p.evaluate(`document.activeElement?.id`), 'topic-menu', 'the focus returns to the topic menu');
     assert.deepEqual(p.errors, []);
   });
 

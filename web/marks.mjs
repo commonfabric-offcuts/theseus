@@ -272,6 +272,8 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   const kept = names => names.flatMap(name => details.has(name) ? [details.get(name)] : []);
   const desired = at < 0 ? [...core, ...kept(['message-retracted', 'whisper-label', 'whisper-wait', 'asks-you'])]
     : [...core.slice(0, at), ...kept(['whisper-label', 'asks-you']), ...core.slice(at), ...kept(['message-retracted', 'whisper-wait'])];
+  const windowNew = children.find(child => child.classList.contains('cover-window-new-label'));
+  if (windowNew) desired.push(windowNew);
   const windowControls = children.find(child => child.classList.contains('message-window-controls'));
   if (windowControls) desired.push(windowControls);
   detailChildren(author, desired);

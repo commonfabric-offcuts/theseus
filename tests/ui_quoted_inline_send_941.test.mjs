@@ -72,7 +72,7 @@ function closing() {
   root.ownerDocument = doc; root.contains = el => el === root;
   const editor = { context: { kind: 'reply' }, submissions: [], draft: noWriting(), localVersion: 1, clientCycleId: 'successor' };
   const card = { editors: { reply: editor } }, p = { source: { source_ref: { id: 'parent' } }, editors: card.editors, fromCardReply: true, opener };
-  const row = { p: card, card: opener, ui: { root, opening: Symbol(), $: () => taller, bar: { close() {} } } };
+  const row = { p: card, card: opener, ui: { root, opening: Symbol(), $: () => taller, bar: { close() {}, setTall() {} } } };
   let release; const kept = new Promise(r => { release = r; }), landed = [];
   const registry = { current: p, close: () => kept.then(result => { if (result) { registry.current = null; opener.focus(); } return result; }) };
   const owner = Object.assign(Object.create(CardReplies.prototype), { rows: new Map([['parent', row]]), registry, closed: new Set(), changed() {},

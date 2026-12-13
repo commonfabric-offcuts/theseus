@@ -11,10 +11,7 @@ function element(doc, tag, className) {
 export function makeDossierListRow(doc, tag, { folder = false } = {}) {
   const button = element(doc, tag, 'open-dossier-row');
   const mark = element(doc, 'span', 'open-dossier-mark');
-  if (folder) {
-    mark.classList.add('open-dossier-folder');
-    mark.append(glyph('dossier', doc, 14));
-  }
+  if (folder) mark.classList.add('open-dossier-folder');
   const words = element(doc, 'span', 'open-dossier-words');
   const title = element(doc, 'span', 'open-dossier-title');
   const detail = element(doc, 'small', 'open-dossier-detail');
@@ -25,21 +22,35 @@ export function makeDossierListRow(doc, tag, { folder = false } = {}) {
   return { button, mark, title, detail, unread, folder };
 }
 
-export function paintDossierListRow(controls, row, current = false, { starInTitle = false, nameFeedState = false } = {}) {
+export function paintDossierListRow(controls, row, current = false, { starInTitle = false, inWindow = false } = {}) {
   const { button, mark, title, detail, unread, folder } = controls;
-  const words = [dossierKind(row.kind), row.stage, row.kept === true && 'not in the feed'].filter(Boolean).join(' · ');
+  const kind = row.stage?.startsWith('Live · Release ') ? null : dossierKind(row.kind);
+  const closed = row.kept === true;
+  const coverWords = [kind, row.stage].filter(Boolean).join(' · ');
+  const feedState = inWindow ? 'in a window' : closed ? 'closed' : 'in the feed';
+  const words = folder
+    ? [(inWindow || closed) && feedState, coverWords].filter(Boolean).join(' · ')
+    : [coverWords, closed && 'not in the feed'].filter(Boolean).join(' · ');
   const label = [row.title, row.waits && 'waits on you', row.unread && `${row.unread} new`,
-    row.starred && 'starred', words, waitWords(row.wait_counts), nameFeedState && !row.kept && 'in the feed'].filter(Boolean).join(', ');
+    row.starred && 'starred', folder ? coverWords : words, waitWords(row.wait_counts), folder && feedState].filter(Boolean).join(', ');
   if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
-  if (current) button.setAttribute('aria-current', 'true');
-  else button.removeAttribute('aria-current');
+  if (current) {
+    if (button.getAttribute('aria-current') !== 'true') button.setAttribute('aria-current', 'true');
+  } else button.removeAttribute('aria-current');
   if (starInTitle) button.toggleAttribute('data-title-star', Boolean(row.starred));
   if (title.textContent !== row.title) title.textContent = row.title;
   if (detail.textContent !== words) detail.textContent = words;
-  detail.hidden = !words;
+  const hideDetail = !words;
+  if (detail.hidden !== hideDetail) detail.hidden = hideDetail;
   const count = row.unread ? String(row.unread) : '';
-  if (unread.textContent !== count) unread.textContent = count;
+  const signal = !count ? '' : row.waits ? 'waiting' : 'new';
+  if (unread.dataset.signal !== signal) unread.dataset.signal = signal;
+  const visibleCount = signal === 'waiting' ? count : '';
+  if (unread.textContent !== visibleCount) unread.textContent = visibleCount;
   if (folder) {
+    button.toggleAttribute('data-in-window', inWindow);
+    const icon = closed && !inWindow ? 'dossier-closed' : 'dossier-open';
+    if (mark.firstElementChild?.dataset.glyph !== icon) mark.replaceChildren(glyph(icon, mark.ownerDocument, 14));
     const state = row.waits ? 'waiting' : row.unread ? 'new' : 'read';
     if (mark.dataset.state !== state) mark.dataset.state = state;
     return;

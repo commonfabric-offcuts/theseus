@@ -10,11 +10,12 @@ const short={reset:'reset place',moves:'move or join…'};
 // Classification changes presentation only; exact offered items/acts stay owned
 // by their source. In particular two start buttons never share an action.
 export function messagePaletteParts(items) {
-  const marks=new Map(),keys=[],rows=[],danger=[];let link=null;
+  const marks=new Map(),keys=[],rows=[],danger=[],leading=[];let link=null;
   for(const item of items) {
     const key=keyOf(item);
     if(key==='rename'||item.label==='Rename'||/^Break out paragraphs/.test(item.label))continue;
-    if(key==='Copy Link')link=item;
+    if(item.toolbarOverflow)leading.push(item);
+    else if(key==='Copy Link')link=item;
     else if(key==='Mark read'||key==='Mark unread'){if(!marks.has('read'))marks.set('read',item);}
     else if(key==='star'||key==='aside'&&!item.showLabel)marks.set(key,item);
     else if(keyItems.has(key))keys.push(item);
@@ -24,7 +25,7 @@ export function messagePaletteParts(items) {
   const rank=item=>{const n=rowOrder.indexOf(keyOf(item));return n<0?rowOrder.length:n;};
   rows.sort((a,b)=>rank(a)-rank(b));
   const topic=rows.find(item=>keyOf(item)==='Start a topic from this'),dossier=rows.find(item=>keyOf(item)==='Start a new dossier');
-  return {marks:['star','read','aside'].flatMap(key=>marks.has(key)?[marks.get(key)]:[]),link,keys,danger,
+  return {marks:['star','read','aside'].flatMap(key=>marks.has(key)?[marks.get(key)]:[]),link,keys,danger,leading,
     rows:topic&&dossier?rows.flatMap(item=>item===topic?[[topic,dossier]]:item===dossier?[]:[item]):rows};
 }
 
@@ -72,10 +73,15 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor}) {
     foot.append(span);
   }
   root.classList.add('menu-palette');
+  const leadingButtons=parts.leading.map(buttonFor);
+  if(leadingButtons.length){
+    const overflow=element('div','palette-rows');overflow.append(...leadingButtons);
+    root.append(overflow,separator());
+  }
   if(markButtons.length||linkButtons.length)root.append(marksRow);
   if(rowButtons.length){if(root.children.length)root.append(separator());root.append(rows);}
   if(dangerButtons.length){if(root.children.length)root.append(separator());root.append(...dangerButtons);}
   if(keyButtons.length){if(root.children.length)root.append(separator());root.append(foot);}
-  const buttons=[...markButtons,...linkButtons,...rowButtons,...dangerButtons,...keyButtons];
-  return {buttons,first:[...rowButtons,...dangerButtons,...keyButtons].find(button=>!button.disabled)};
+  const buttons=[...leadingButtons,...markButtons,...linkButtons,...rowButtons,...dangerButtons,...keyButtons];
+  return {buttons,first:[...leadingButtons,...rowButtons,...dangerButtons,...keyButtons].find(button=>!button.disabled)};
 }

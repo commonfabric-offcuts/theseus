@@ -4,7 +4,12 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [out, engine = 'chromium'] = process.argv.slice(2);
+const [out, engine = 'chromium', scope = 'all'] = process.argv.slice(2);
+const rowMatrix = scope === 'row-return';
+const matrix = rowMatrix
+  ? ['light', 'dark'].flatMap(scheme => ['bookends', 'paper', 'black'].map(look =>
+    [engine === 'webkit' ? 390 : 1280, scheme, look]))
+  : [[1280, 'light', 'bookends'], [390, 'dark', 'bookends']];
 await mkdir(out, { recursive: true });
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -13,10 +18,11 @@ let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const [width, colorScheme] of [[1280, 'light'], [390, 'dark']]) {
-    const phone = width === 390, topic_id = `kept-return-${width}`, label = `${width}-${colorScheme}`;
+  for (const [width, colorScheme, look] of matrix) {
+    const phone = width === 390, label = `${width}-${colorScheme}-${look}`, topic_id = `kept-return-${label}`;
     const page = await browser.newPage({ viewport: { width, height: 860 }, colorScheme,
       hasTouch: phone, isMobile: phone, reducedMotion: phone ? 'reduce' : 'no-preference' });
+    if (look !== 'bookends') await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
     const errors = [], asides = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('request', request => {
@@ -51,6 +57,8 @@ try {
     const refused = await post('Survey notes');
     const lostRead = await post('Meadow survey');
     const ordinary = await post('River watch');
+    const archived = rowMatrix ? await post('Archived field report') : null;
+    if (archived) await act(archived.message_id, 'stack.aside', { through: archived.seq, clear_new: true });
     for (const [dossier, seq] of [[title, title.seq], [badge, reply.seq], [stale, stale.seq], [refused, refused.seq], [lostRead, lostRead.seq]]) {
       await act(dossier.message_id, 'message.star', { starred: true });
       await act(dossier.message_id, 'stack.aside', { through: seq, clear_new: true });
@@ -64,13 +72,19 @@ try {
     const rowFor = (surface, dossier) => surface.locator(`button[data-open-dossier="${dossier.message_id}"]`);
     const section = dossier => page.locator(`#messages .reply-stack[data-stack="${dossier.message_id}"]`);
     const toast = page.locator('.kept-dossier-toast');
+    const returned = toast.getByRole('status').filter({ hasText: 'Brought back “Creek crossing”' });
     const showPopup = () => press(page.locator('#open-dossiers-count'));
     await page.goto(`${origin}/?topic=${topic_id}`);
     await page.locator('body[data-ready=true]').waitFor();
+    assert.equal(await page.locator('html').getAttribute('data-look'), look === 'bookends' ? null : look);
 
     await showPopup();
-    await press(rowFor(popup, title));
-    await toast.getByRole('status').filter({ hasText: 'Brought back “Creek crossing”' }).waitFor();
+    const firstRow = rowFor(popup, title);
+    await firstRow.waitFor();
+    assert.equal(await firstRow.locator('..').locator('[data-open-dossier-back]').count(), 0);
+    if (rowMatrix) await firstRow.screenshot({ path: join(out, `${label}-closed-row.png`) });
+    await press(firstRow);
+    await returned.waitFor();
     await section(title).waitFor();
     assert.equal(await isKept(title), false);
     assert.equal(await section(title).evaluate(el => el.contains(document.activeElement)), true);
@@ -83,9 +97,60 @@ try {
     assert.equal(await isKept(title), true);
     assert.deepEqual(asides.slice(0, 2).map(request => request.args.through), [null, title.seq]);
 
+    if (rowMatrix) {
+      await showPopup();
+      await firstRow.waitFor();
+      if (phone) await firstRow.press('Enter');
+      else {
+        const box = await firstRow.boundingBox();
+        const start = box.x + box.width * .75, y = box.y + box.height / 2;
+        await page.mouse.move(start, y);
+        await page.mouse.down();
+        await page.mouse.move(start - 100, y, { steps: 8 });
+        await page.mouse.up();
+      }
+      await returned.waitFor();
+      await section(title).waitFor();
+      assert.equal(await isKept(title), false);
+      await page.keyboard.press('Meta+z');
+      await section(title).waitFor({ state: 'hidden' });
+      assert.equal(await isKept(title), true);
+
+      await showPopup();
+      await post('Undirected field notes for everyone.', { reply_to: title.message_id,
+        reply_without_quote: 'An update for the topic.', read: false });
+      await firstRow.locator('.open-dossier-mark[data-state=new]').waitFor();
+      assert.equal(await isKept(title), true);
+      await firstRow.screenshot({ path: join(out, `${label}-new-closed-row.png`) });
+      await page.keyboard.press('Escape');
+      await popup.waitFor({ state: 'hidden' });
+      await post('Please check the crossing.', { reply_to: title.message_id, addressees: [actor], intent: 'tell',
+        reply_without_quote: 'A follow-up for the reader.', read: false });
+      await section(title).waitFor();
+      assert.equal(await isKept(title), false);
+
+      if (phone) await press(page.locator('#things-open'));
+      const shelfRow = page.locator(`#archive-shelf .shelf-dossier[data-id="${archived.message_id}"]`);
+      await shelfRow.waitFor();
+      await post('General update on the field report.', { reply_to: archived.message_id,
+        reply_without_quote: 'An update for the topic.', read: false });
+      await shelfRow.locator('.shelf-new').filter({ hasText: '1 new' }).waitFor();
+      assert.equal(await section(archived).isVisible(), false);
+      await shelfRow.screenshot({ path: join(out, `${label}-archived-new.png`) });
+      await post('Please check the archived report.', { reply_to: archived.message_id, addressees: [actor], intent: 'tell',
+        reply_without_quote: 'A follow-up for the reader.', read: false });
+      await section(archived).waitFor();
+      await shelfRow.waitFor({ state: 'hidden' });
+
+      assert.deepEqual(errors, []);
+      await page.close();
+      console.log(`${engine} ${label}: row return, Undo, and new marks and directed returns for closed and archived dossiers passed.`);
+      continue;
+    }
+
     if (phone) await press(page.locator('#things-open'));
-    const badgeRow = rowFor(pane, badge);
-    await press(badgeRow.locator('.unread-count[data-lands=unread]'));
+    const unreadAction = pane.locator(`button[data-open-dossier-unread="${badge.message_id}"]`);
+    await press(unreadAction);
     await page.waitForFunction(id => document.activeElement?.matches(`.message-card[data-id="${id}"]`), reply.message_id);
     assert.equal(await isKept(badge), false);
     assert.equal(asides.at(-1).target.message_id, badge.message_id);

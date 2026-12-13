@@ -74,7 +74,7 @@ try {
           strength: document.documentElement.dataset.agentColors ?? '' };
       });
       assert.equal(layout.overflow, false, id);
-      assert.equal(layout.columns, width === 390 ? 1 : 2, id);
+      assert.equal(layout.columns, 1, id);
       assert.equal(layout.pillColor, layout.headerColor, id);
       assert.equal(layout.pillHeight, 32, id);
       assert.ok(layout.pillPadding < 30, `the pill fits its name (${layout.pillPadding}px extra)`);
@@ -82,8 +82,8 @@ try {
       assert.ok(layout.queueFont < 16, `the Now text uses body sizing (${layout.queueFont}px)`);
       assert.equal(layout.outgoingFont, layout.queueFont, 'Waiting on others and Now use the same size');
       if (width === 1280) {
-        assert.ok(layout.unused < 8, `the agent day uses the right-hand space (${layout.unused}px left)`);
-        assert.equal(layout.rightRail, 'none');
+        assert.ok(layout.unused > 200, `the right rail keeps its space (${layout.unused}px)`);
+        assert.notEqual(layout.rightRail, 'none');
       }
       assert.equal(layout.strength, strength === 'vivid' ? 'vivid' : '');
       await page.evaluate(() => scrollTo(0, 0));
@@ -134,27 +134,28 @@ try {
 
         const message = day.getByRole('textbox', { name: 'Message smarter-agent', exact: true });
         const send = day.getByRole('button', { name: /^(Send|Tell)/ });
-        await message.fill('@agent-b This must not go to another recipient.');
-        await press(send);
-        await day.getByText('Start with the message text. This form already addresses the agent.', { exact: true }).waitFor();
-        const words = 'Start the next dossier for the agent.';
+        const words = '@agent-b Start the next dossier for both agents.';
         await message.fill(words);
         await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
         await day.waitFor({ state: 'detached' });
         await press(agent.getByRole('button', { name: 'Agent view ›', exact: true }));
         await message.waitFor();
         assert.equal(await message.inputValue(), words);
+        const sent = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+          response.request().postDataJSON()?.kind === 'message.send');
         if (width === 390) await press(send);
         else await message.press('Meta+Enter');
+        const sendReceipt = await (await sent).json();
+        assert.equal(sendReceipt.status, 'committed', JSON.stringify(sendReceipt));
         await day.getByText('The reply comes back in that dossier.', { exact: false }).waitFor();
         const records = await fixture.control({ method: 'agent-day-messages' });
         assert.deepEqual(records.filter(record => record.body === words),
-                         [{ body: words, to: ['agent-a'], reply_to: null, topic: 't1' }]);
+                         [{ body: words, to: ['agent-a', 'agent-b'], reply_to: null, topic: 't1' }]);
       }
       await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
       await day.waitFor({ state: 'detached' });
       assert.equal(await agent.isVisible(), true);
-      await press(page.locator('#topic-team-link'));
+      await press(page.getByRole('tab', { name: 'Feed', exact: true }));
       await page.locator('#messages').waitFor();
       assert.deepEqual(errors, []);
       report.push({ id, layout, reads });

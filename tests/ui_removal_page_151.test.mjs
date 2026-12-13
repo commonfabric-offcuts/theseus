@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { renderer799 } from './fixtures/renderer799.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
 import { DossierHeads } from '../web/stack-order.mjs';
-import { arrangeStacks, stackState } from '../web/reply-stacks.mjs';
+import { arrangeStacks, stackState, refreshFoldCue } from '../web/reply-stacks.mjs';
 import { cardIn, paintFoldWords } from '../web/fold.mjs';
 import { paintAuthor, carriesOf } from '../web/marks.mjs';
 import { delegationLabel, messageWriter } from '../web/message-attribution.mjs';
@@ -113,7 +113,7 @@ function cardEnvironment(t, { views, heads = null, entries = new Map(), registry
     cardIn, clearVisitNew() {}, paintFoldWords, paintAwaiting() {}, paintReactions() {},
     questionOf, questionPill, paintAuthor, delegationLabel, messageWriter, displayActor: id => id, marks: null, wasEdited, carriesOf, paintWithdrawal, paintRemoval,
     here: null, stackFeed: null, messageUpdateHost, messageUpdateActivity: () => null, updateContext: () => ({}),
-    visitNew: null, paintVisitNew() {}, cardObserver: null, middleObserver: null, seenEntries: new Map(), halfShown: new Set(), atMiddle: new Set(),
+    visitNew: null, paintVisitNew() {}, refreshFoldCue, cardObserver: null, middleObserver: null, seenEntries: new Map(), halfShown: new Set(), atMiddle: new Set(),
     menu: { paint() { counts.menu++; } },
     reader: { paintOrigin() { counts.origin++; }, hideUnavailableSource() { counts.hidden++; } },
     revokeMedia() {}, paintReaderMark() {}, paintReaderThumb$() {},
@@ -253,10 +253,8 @@ test('151 page compact: revealing the unread reply’s parent retains retraction
     message('new-reply', 3, { reply_to: 'parent', author_id: 'other', unread: true })], { unread: item => item.id === 'new-reply' });
   f.state.levels.set('root', 'folded');
   f.arrange();
-  assert.equal(f.entry('parent').hidden, true);
-  const disclosure = f.state.sections.get('root').querySelector('.stack-unread-disclosure');
-  assert.equal(disclosure.textContent, '1 new');
-  disclosure.onclick();
+  assert.equal(f.entry('parent').hidden, false);
+  assert.match(f.state.sections.get('root').querySelector('.stack-new-action').textContent, /1 new/);
   for (let paint = 0; paint < 2; ++paint) {
     f.arrange();
     assert.ok(f.state.contextRows.has('parent'), 'SETUP: actual new-reply context owner selected its parent');

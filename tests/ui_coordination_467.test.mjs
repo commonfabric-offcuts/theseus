@@ -56,6 +56,31 @@ test('467 a link reveals only its target dossier for the visit and does not reme
   assert.deepEqual(f.commands, []);
 });
 
+test('802 a jump keeps a quiet coordination dossier closed by default', () => {
+  const f = page({ items: [agent('root', 1),
+    agent('other', 2, { reply_to: 'root' }),
+    agent('target', 3, { reply_to: 'root' }),
+    agent('latest', 4, { reply_to: 'root' })] });
+  const toggle = () => f.state.sections.get('root').querySelector('.stack-toggle');
+  assert.equal(drawn(f.list, 'target'), false);
+  reveal(f.entry('target'), { full: true, landing: true });
+  assert.equal(toggle().dataset.state, 'head');
+  assert.equal(toggle().getAttribute('aria-expanded'), 'false');
+  assert.equal(drawn(f.list, 'target'), true);
+  assert.match(toggle().getAttribute('aria-label'), /Show all messages/);
+  assert.equal(drawn(f.list, 'other'), false);
+  assert.equal(drawn(f.list, 'latest'), false);
+  assert.equal(f.state.showCoordination, false);
+  assert.deepEqual(f.commands, []);
+
+  const explicitChoices = [];
+  f.state.on.level = (_stack, level) => explicitChoices.push(level);
+  toggle().onclick();
+  assert.deepEqual(explicitChoices, ['open']);
+  assert.equal(toggle().getAttribute('aria-expanded'), 'true');
+  assert.equal(drawn(f.list, 'other'), true);
+});
+
 test('467 arrivals update count and news without flipping, revealing, lifting or reordering coordination', () => {
   const f = page({ items: [person('p', 3), agent('a', 1)] });
   f.state.showCoordination = false; f.feed.arrange();

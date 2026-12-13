@@ -33,6 +33,45 @@ test('topic returns retain marks, but reload and identity changes begin fresh', 
   assert.equal(marks.has('m2'), false, 'an action before the live answer counts');
 });
 
+test('a human visit marks only arrivals Core counts as unread', () => {
+  const marks = visitNewFor({}, { instanceId: 'copy', actor: 'me', human: true });
+  marks.arrive([
+    message(1, 'other', { unread: false, addressees: ['another-agent'] }),
+    message(2, 'other', { unread: false, addressees: [] }),
+    message(3, 'other', { unread: true }),
+    message(4, 'me', { unread: true }),
+  ]);
+  assert.deepEqual([...marks.arrivals], ['m3']);
+  marks.arrive([message(3, 'other', { unread: false })]);
+  assert.equal(marks.has('m3'), true, 'on-screen read retains the visit marker');
+  marks.clear('m3');
+  marks.arrive([message(3, 'other', { unread: true })]);
+  assert.equal(marks.has('m3'), false, 'an explicit read retires the visit marker');
+});
+
+test('an accepted dossier join can quiet a loaded message even if a stale position arrives afterward', () => {
+  const marks = new VisitNew('me', { human: true });
+  const views = new TopicViews({ instanceId: 'copy', topicId: 'topic', reader: 'me',
+    audienceChanged: (id, forReader) => { if (!forReader) marks.clear(id); } });
+  const old = { root_id: 'mine', at: { acts: 1, messages: 2 } };
+  const current = { root_id: 'theirs', at: { acts: 2, messages: 2 } };
+  const item = message(2, 'other', { unread: true, stack_position: old });
+  views.messages.set(item.id, item);
+  marks.arrive([item]);
+  assert.equal(views.learnPositions([{ message_id: item.id, stack_position: current, unread: false, for_reader: false }]), true);
+  assert.equal(views.unreadForDossier(item, false), false);
+  assert.equal(marks.has(item.id), false);
+  assert.equal(views.learnPositions([{ message_id: item.id, stack_position: old, unread: true, for_reader: true }]), false);
+  assert.equal(views.unreadForDossier(item, false), false);
+  assert.equal(views.unreadForDossier(item, true), true, 'a manual mark remains eligible');
+
+  const other = message(3, 'other', { unread: true, stack_position: old });
+  marks.arrive([other]);
+  views.messages.set(other.id, { ...other, unread: false, stack_position: current });
+  views.learnPositions([{ message_id: other.id, stack_position: current, unread: false, for_reader: false }]);
+  assert.equal(marks.has(other.id), false, 'a message page that already learned the root does not leave an old badge');
+});
+
 test('folded counts and newest New include visit marks once, while opening a stack preserves them', () => {
   const marks = new VisitNew('me');
   const messages = [message(1, 'me'), message(2, 'other', { reply_to: 'm1', unread: true }), message(3, 'other', { reply_to: 'm1', unread: false })];

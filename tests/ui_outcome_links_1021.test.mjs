@@ -22,6 +22,29 @@ test('1021 topic changes admit own Link keys while still rejecting unknown kinds
   assert.throws(()=>changesPage({...answer,items:[{...linkChange,resource_kind:'unknown'}]},bootstrap,'t1',cursor(1)));
 });
 
+test('pending link writing survives a background build change', () => {
+  const links = Object.assign(Object.create(WorkspaceLinks.prototype), {
+    form: { hidden: true }, url: { value: '' }, title: { value: '' },
+    commands: { flights: new Map() },
+  });
+  assert.equal(links.hasUnprotectedWriting, false);
+  links.newDraft = { url: 'https://example.test/', title: '' };
+  assert.equal(links.hasUnprotectedWriting, true);
+  links.newDraft = null;
+  links.form.hidden = false;
+  links.record = { title: 'Saved link' };
+  links.title.value = 'Saved link';
+  assert.equal(links.hasUnprotectedWriting, false);
+  links.title.value = 'Edited link';
+  assert.equal(links.hasUnprotectedWriting, true);
+  links.form.hidden = true;
+  assert.equal(links.hasUnprotectedWriting, false);
+  links.commands.flights.set('rename', Promise.resolve());
+  assert.equal(links.hasUnprotectedWriting, true);
+  links.commands.flights.clear();
+  assert.equal(links.hasUnprotectedWriting, false);
+});
+
 test('1021 existing preview section is named Links and keeps its saved fold identity', () => {
   assert.equal(SECTIONS.find(([key]) => key === 'previews')[1], 'Links');
   const found = thingsIn([{ id: 'm1', body: '[Current preview](https://box.ts.net/preview/one)', sent_ms: 1 }]);

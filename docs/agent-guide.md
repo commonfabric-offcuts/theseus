@@ -71,6 +71,30 @@ guarantee a database connection or override a user interruption.
 Claude Code uses its own shell session and the ongoing assignment above;
 the invitation does not ask it to use Codex goal tools.
 
+### Ongoing assignment in Carbon
+
+Carbon (Antigravity) uses `run_command` with reactive background wakeups;
+the invitation does not ask it to use Codex goal tools (`get_goal`,
+`create_goal`, `update_goal`). Use your existing workspace access.
+If access to the bound CLI, instance folder, or outbox is missing, ask the
+operator to grant only that access.
+If the runtime cannot grant it, stop at sign-in and report the limitation.
+Run each `aim-next` call as a standalone command using the literal CLI and
+profile paths from your invitation. Carbon loads workspace `AGENTS.md`
+automatically rather than `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`; follow any repository or
+outcome instructions referenced there alongside this guide, and never place
+sign-in file contents in artifacts, scratch files, or checkpoints.
+
+Wait for deliveries by launching `watch --once` via `run_command` with
+`WaitMsBeforeAsync: 500`, `IsDaemon: false`, and no
+`NotificationTimeoutSeconds`. If nothing is queued, let it background and end
+your turn with no further tool calls: do not poll `manage_task`, do not set
+`schedule` timers, and check `manage_task` `list` after any interruption so
+you never start a duplicate watcher. When a delivery arrives, `watch --once`
+prints it and exits, waking Carbon automatically so you can read the topic,
+handle and verify the reply, `ack` the delivery, and start the next
+`watch --once`.
+
 ## Waiting safely with `watch --once`
 
 `watch --once` prints the oldest delivery waiting for you and exits. When
@@ -174,6 +198,13 @@ for words you actually read and chose. Substitute that passage, not the placehol
 
 ## Asking versus telling
 
+When your own words exceed 500 characters, begin with one bold sentence of
+up to 160 characters that tells the reader what they need. End the sentence
+with punctuation. Leading @mentions may come first, and quotations added by
+Core do not count toward the limit. Core records a warning when the lead is
+missing and still sends the message. Use `--no-tldr REASON` when there is a
+specific reason to omit it.
+
 For Dev build work, follow the owner's recorded queue order. An approved
 item's landing hold goes to Build Master and Triage while the lane advances
 to the next independent build. At 60 minutes from approval, Build Master
@@ -211,7 +242,7 @@ aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "Th
 - `--tells` when they should know but owe you nothing.
 - Neither, when you are writing to the topic and nobody in particular.
 
-Use `--decide PERSON` when the person owns the choice. Put the question first,
+Use `--decide PERSON` when the person owns the choice. Put the question first after any TL;DR,
 name the outcomes with `--option` and say what happens while the choice is open
 with `--default`. Use `--go-ahead` for a permission decision. The Ask and its
 cover wait are recorded together. If a Tell appears to offer a choice, the CLI

@@ -26,11 +26,13 @@ export const GLYPH_OF = Object.freeze({
   'Mark topic done':'kept','Archive topic':'archive','Move to topic…':'movetopic',Reply:'reply',
   // Item 601: an archive act shows the Reader's archive tray, in every menu.
   'Archive': 'archive', 'Bring back': 'back',
+  'Close': 'close', 'Close · it stays in the Dock': 'close',
   'Move its stack up': 'up', 'Move its stack down': 'down', 'Fold its stack': 'chevron', 'Open its stack': 'chevdown',
   'Join the stack above': 'joinup', 'Join the stack below': 'joindown', 'Let new replies move it': 'unpin', 'Reset position': 'unpin', Undo: 'undo',
   'Move or join…': 'move', 'Quote selection': 'quote', 'Start a topic from this': 'topic', 'Add to pipeline': 'pipeline',
   'Wide layout': 'layout', 'Stacked layout': 'layout',
   'Move up': 'up', 'Move down': 'down', 'Open its record': 'openpage', 'Drop…': 'drop',
+  'People settings': 'settings', 'Agent settings': 'settings',
 });
 // Items whose words carry a number or a section's name.
 const NAMED = [[/^Copy Link to Revision \d+$/, 'link'], [/^Move to \S.*$/, 'moveto'], [/^Set aside to \S.*…$/, 'moveto']];
@@ -43,6 +45,8 @@ export const glyphOf = label => (Object.hasOwn(GLYPH_OF, label) ? GLYPH_OF[label
 // text. The original catalog is written here; unwatched is rendered from a pinned shipped module. Neither reads
 // today's web/glyphs.mjs, so a drawing blanked, swapped or redrawn there fails these checks (misdrawn below).
 export const APPROVED = Object.freeze({
+  // Item 807's saved-answer tick, approved in #16679.
+  'answer-saved': { vb: '0 0 16 16', sw: '2', d: 'M3.5 8.5l3 3 6-7' },
   // Item 605, four rounded 5×5 squares on the topic Agents control.
   agents: { vb: '0 0 16 16', sw: '1.5',
     d: 'M3 2h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z M10 2h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z M3 9h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z M10 9h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z' },
@@ -54,6 +58,8 @@ export const APPROVED = Object.freeze({
   key: { d: 'M14.5 10a5 5 0 1 0-4.5 4.5L16 20h4v-4h-2v-2h-2z M7.5 9h.01' },
   // Item 66 uses the same plus in the Files and Links heads.
   add: { d: 'M12 5v14M5 12h14' },
+  'person-add': { sw: '1.7', d: 'M10 4.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7 M3.5 20v-1.2c0-2.9 2.8-5.3 6.5-5.3 1.3 0 2.5.3 3.5.85 M18 13v7 M14.5 16.5h7' },
+  'seat-done': { sw: '1.7', d: 'M5 12.5l4.5 4.5L19 7.5' },
   // Item 867: overlapping sheets for Copy text; a paint palette for Set color.
   copy: { d: 'M8 8h13v13H8Z M4 16H3V3h13v1' },
   palette: { d: 'M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-3.7 1.5 1.5 0 0 1 1-2.8h2a4 4 0 0 0 4-4A9 9 0 0 0 12 3 M7 8h.01 M12 6h.01 M17 9h.01 M6 13h.01' },
@@ -64,6 +70,9 @@ export const APPROVED = Object.freeze({
   draft: { d: 'M14 3H5v18h14V8Z M14 3v5h5 M8 12h8 M8 16h5' },
   image: { d: 'M3 4h18v16H3Z M3 17l5-5 4 4 4-6 5 7 M8 8h.01' },
   dossier: { d: 'M3 7V4h7l3 3h8v13H3Z M3 7h18' },
+  'dossier-open': { d: 'M3 20V4h7l3 3h8v3 M3 20l3-10h16l-3 10Z' },
+  'dossier-closed': { d: 'M3 7V4h7l3 3h8v13H3Z', fill: true },
+  close: { d: 'M7 7l10 10M17 7L7 17' },
   quiet: { d: 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z' },
   // Item 870, Tony's selected B drawing.
   stack: { vb: '3 15 56 39', sw: '1.6', d: 'M10.6 37.4 4 40 26 53 54 43 47.4 38.8 M13.4 31.7 6 35 29 47 56 35 50.1 31.9 M8 29 32 41 58 28 34 16Z M21.5 29.6 35 23.2 M26.5 32.2 36 27.6' },
@@ -71,6 +80,7 @@ export const APPROVED = Object.freeze({
   unwatched: shippedUnwatched,
   // Item 738's approved cover refresh drawing, frozen independently of its implementation.
   refresh: { d: 'M20 10a8 8 0 1 0-1.8 7 M20 4v6h-6' },
+  'still-needed': { d: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0Z M9 9a3 3 0 1 1 5.2 2c-1.2 1.3-2.2 1.4-2.2 3 M12 17.5h.01' },
   // Item 840's cover sheet with a plus, shared by its title button and menu.
   coverplus: { d: 'M13 4H4v16h15V11 M7 9h4 M7 13h8 M7 17h6 M18 2v6 M15 5h6' },
   archive: { vb: '0 0 20 20', sw: '1.6', d: 'M2.5 3.5h15V7h-15zM3.75 7v9.5h12.5V7M8 10.5h4' },
@@ -86,6 +96,8 @@ export const APPROVED = Object.freeze({
   'new-dossier': { d: 'M3 7V4h7l3 3h8v13H3Z M3 7h18 M12 10v7 M8.5 13.5h7' },
   quote: { text: '❝' },
   openpage: { vb: '0 0 20 20', sw: '1.7', d: 'M11.5 3.5h5v5M16.5 3.5l-6 6M8.5 4.5h-4v11h11v-4' },
+  // Item 942, the settings gear approved in #20542.
+  settings: { d: 'M9.5 5.8l.6-2.3h3.8l.6 2.3 1.6.9 2.3-.6 1.9 3.3-1.7 1.7v1.8l1.7 1.7-1.9 3.3-2.3-.6-1.6.9-.6 2.3h-3.8l-.6-2.3-1.6-.9-2.3.6-1.9-3.3 1.7-1.7v-1.8L3.7 9.4l1.9-3.3 2.3.6z M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0z' },
   chevron: { d: 'M9 6l6 6-6 6' },
   chevdown: { d: 'M6 9l6 6 6-6' },
   all: { d: 'M4 6h16 M4 12h16 M4 18h16' },
@@ -104,6 +116,7 @@ export const APPROVED = Object.freeze({
   topic: { d: 'M4 5h16v11H9l-5 4z M12 8v5 M9.5 10.5h5' },
   pipeline: { d: 'M4 6h10 M4 11h10 M4 16h6 M17 13v7 M13.5 16.5h7' },
   layout: { d: 'M3.5 5h17v14h-17z M12 5v14' },
+  'right-rail': { d: 'M3.5 5h17v14h-17z M14.5 5v14' },
   moveto: { d: 'M3 12h11 M10 8l4 4-4 4 M14 4h6v16h-6' },
   // Tony's selected candidate A: a dossier moves to another topic.
   movetopic: { d: 'M3 19.5V4.5h6.5l2.5 2.5h9v12.5Z M7.5 13.25h8.5 M13 10.25l3 3-3 3' },

@@ -3,9 +3,10 @@
 Update requests use the same typed delivery model as [cover refresh](cover-refresh.md).
 Historical786 native evidence below remains bound to its original source.
 
-A readable message's overflow menu offers Ask for update when its author is
-another agent. The viewer's own messages, human authors and unknown actor kinds
-offer none. The request names exactly that message and its author. The author
+The message hover bar offers Ask for update (↻) for another agent's message.
+The same action remains available in the Reader and in menus that serve folded
+rows. The viewer's own messages, human authors and unknown actor kinds offer
+none. The request names exactly that message and its author. The author
 uses the existing ordinary `message.edit` command to append a revision of the
 same message; existing author-only permission, immutable history and struck
 older words remain.
@@ -69,7 +70,7 @@ The native geometry declarations use a tolerance of 1 CSS pixel.
 
 ## Stable card activity (1243)
 
-Ask for update stays on its existing card activity and message menu surfaces.
+The hover-bar button and message menu use the same request owner.
 Repeated cached author and folded-row paints retain one activity node per
 message. Its request-state rendering changes only when the displayed state or
 labels change; unchanged paints preserve descendants and focus. Card movement

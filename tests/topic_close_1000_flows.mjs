@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { openTopicSettings } from './topic-settings-native.mjs';
 import { writeFile } from 'node:fs/promises';
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return{promise,resolve};};
 export async function topicCloseFlows({browser,control,facts,result,out,engine,canary=false,observe}){
@@ -35,15 +36,15 @@ export async function topicCloseFlows({browser,control,facts,result,out,engine,c
     if(width===390){await row.focus();await page.keyboard.press('Shift+F10');}else await row.click({button:'right'});
     await press(page.getByRole('menuitem',{name:kind==='railDone'?'Mark Done':'Archive',exact:true}));
    }else if(kind==='keyboardDone'){
-    await page.locator('#settings-open').focus();let stops=0;
+    await page.locator('#topic-menu').focus();let stops=0;
     while(!await page.locator('#topic-description .mark-done').evaluate(n=>n===document.activeElement)&&stops++<4)await page.keyboard.press(engine==='webkit'?'Alt+Tab':'Tab');
     assert.equal(await page.locator('#topic-description .mark-done').evaluate(n=>n===document.activeElement&&n.matches(':focus-visible')),true);
     await page.keyboard.press(width===390?'Space':'Enter');cell.nativeKeyboard=true;
    }else if(kind==='waitingUndo'){
-    await press(page.locator('#settings-open'));await press(page.locator('#topic-state button[data-state="done"]'));
+    await openTopicSettings(selector => press(page.locator(selector)));await press(page.locator('#topic-state button[data-state="done"]'));
    }else if(kind.startsWith('reader')){
     await press(page.locator('#reader-menu'));await press(page.getByRole('menuitem',{name:archive?'Archive topic':'Mark topic done',exact:true}));
-   }else if(archive){await press(page.locator('#settings-open'));await press(page.locator('#topic-settings button').filter({hasText:/^Archive$/}));}
+   }else if(archive){await openTopicSettings(selector => press(page.locator(selector)));await press(page.locator('#topic-settings button').filter({hasText:/^Archive$/}));}
    else await press(page.locator('#topic-description .mark-done'));
   };
   try{
@@ -55,7 +56,7 @@ export async function topicCloseFlows({browser,control,facts,result,out,engine,c
    if(kind==='remoteDone'){
     await control({method:'topic_state',operation_id:`1000-remote-done-${++serial}`,topic_id:'t1',args:{state:'done',note:'Other device done note'}});
     await page.waitForFunction(()=>document.querySelector('#topic-description')?.textContent.includes('Done Other device done note'));assert.equal(new URL(page.url()).searchParams.get('topic'),'t1','remote state never departs this person');
-    await press(page.locator('#settings-open'));await press(page.locator('#topic-state-note'));await page.keyboard.press('Meta+A');await page.keyboard.insertText(`Note after remote Done ${label}`);await page.keyboard.press('Enter');await page.waitForFunction(words=>document.querySelector('#topic-description')?.textContent.includes(words),`Note after remote Done ${label}`);assert.equal((await topic()).state_note,`Note after remote Done ${label}`);cell.remoteDonePreservesReading=true;
+    await openTopicSettings(selector => press(page.locator(selector)));await press(page.locator('#topic-state-note'));await page.keyboard.press('Meta+A');await page.keyboard.insertText(`Note after remote Done ${label}`);await page.keyboard.press('Enter');await page.waitForFunction(words=>document.querySelector('#topic-description')?.textContent.includes(words),`Note after remote Done ${label}`);assert.equal((await topic()).state_note,`Note after remote Done ${label}`);cell.remoteDonePreservesReading=true;
    }else if(kind==='storageFailure'){
     await page.evaluate(()=>{window.original1000Transaction=IDBDatabase.prototype.transaction;IDBDatabase.prototype.transaction=function(name,mode,...rest){if(this.name==='theseus-topic-close'&&mode==='readwrite')throw new DOMException('Controlled local keep refusal','QuotaExceededError');return original1000Transaction.call(this,name,mode,...rest);};});
     await act();await page.waitForFunction(()=>document.querySelector('#topic-close-notice')?.textContent?.includes('Controlled local keep refusal'));

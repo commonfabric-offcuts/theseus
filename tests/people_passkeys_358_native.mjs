@@ -283,7 +283,7 @@ try {
       await arrived(a.challenge);
       await arrived(b.challenge);
       await release(a.challenge);
-      assert.deepEqual(success(await firstResult), {enrolled: true});
+      assert.deepEqual(success(await firstResult), {enrolled: true, person_id: 'bob'});
       await release(b.challenge);
       refusal(await secondResult, 'SETUP_LINK_USED');
       assert.equal((await control('facts', {person:'bob'})).passkeys, 1);

@@ -22,8 +22,8 @@ class UnreadScaleCase(unittest.TestCase):
             measured = diagnostic(seed.root, view="topic_unread")
             expected = fixture.verify_unread(seed.root)
             target = [m for m in seed.ledger if m["topic_id"] == "target"]
-            self.assertEqual(expected["oldest_unread"]["id"], target[-30]["id"])
-            self.assertEqual(expected["oldest_unread"]["seq"], target[-30]["seq"])
+            self.assertEqual(expected["oldest_unread"]["id"], target[-5]["id"])
+            self.assertEqual(expected["oldest_unread"]["seq"], target[-5]["seq"])
             self.assertEqual(measured["view"], "topic_unread")
             self.assertEqual(measured["args"], {"topic_id": "target"})
             self.assertGreater(measured["vm_steps"], 0)

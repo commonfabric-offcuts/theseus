@@ -25,7 +25,7 @@ function fitTopicTitle(title, full) {
   title.textContent = shortened(low);
 }
 
-export function showAgentSendReceipt(notice, { agent, topic, message, open }) {
+export function showAgentSendReceipt(notice, { agent, topic, message, open, hold = paint => paint() }) {
   const doc = notice.ownerDocument, win = doc.defaultView;
   const receipt = doc.createElement('span');
   receipt.className = 'agent-send-receipt';
@@ -79,7 +79,7 @@ export function showAgentSendReceipt(notice, { agent, topic, message, open }) {
     resize.disconnect();
     win.clearTimeout(timer);
     fade?.cancel();
-    if (receipt.parentNode === notice) showLine(notice, '');
+    if (receipt.parentNode === notice) hold(() => showLine(notice, ''));
   };
   const expire = () => {
     timer = null;

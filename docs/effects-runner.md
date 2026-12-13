@@ -28,7 +28,7 @@ retries before faulting (1038); uncertain cleanup or a possible committed mutati
 is never replayed.
 
 One actual guard acquisition owns the entire process. The singleton lease is
-30 seconds, renewed every nine elapsed seconds or before a 20-second claim
+120 seconds, renewed every nine elapsed seconds or before a 20-second claim
 would lack coverage. Claims are taken one at a time, only when a successful
 schedule read or claim response reports due work. Both read only the actors the
 route map names, one primary-key probe each: a person or an agent without a
@@ -51,13 +51,26 @@ deadline. Idle operation has no periodic claim/write polling. Database
 replacement, deletion, revocation or watcher failure refuses further work.
 There is no generic-open or polling fallback.
 
-Each known clean DATABASE_BUSY call gets at most six attempts at the existing
-250ms SQLite timeout, with100/200/400/800/1000ms backoffs:4s configured contention
-waiting and a4s monotonic retry deadline. Core work/cleanup and OS scheduling are
-additional; an in-flight call may finish after that deadline. Non-busy faults
-are not retried. After those attempts, clean pre-claim busy in acquire, renew, claim or schedule uses
-independent 1, 2, 4, 8, 16, 32, 60 second pacing. A successful action resets only
-its own gate. Returned acquire-busy instead waits for the returned lease end.
+The bounded storage retry uses at most six attempts, with backoffs of 100,
+200, 400, 800 and 1,000 ms. Its monotonic retry deadline is the five-second
+SQLite write timeout plus the 2.5 seconds of backoff. A write can therefore
+retry after the first busy timeout. An in-flight call may finish after the
+deadline. Only confirmed busy or locked results with successful storage
+cleanup are eligible. After those attempts, acquire, renew, claim, schedule,
+Signal and machine health use independent pacing from one second to 60 seconds.
+A successful action resets only its own gate. Returned acquire-busy waits
+for the returned lease end.
+
+A hosted callback or wake settlement with a confirmed busy result retries
+the same storage call, leaving the callback and any external effect in place.
+Those calls may continue to retry with backoff while the lease remains valid.
+Lease expiry exits through idle lease loss, and a stop signal ends the retry.
+When a stop interrupts a hosted retry, the foreground runner reaps its host
+and records the stop after successful cleanup while still holding the guard.
+When an unsupervised runner is killed without its exit recorded, the next
+acquisition waits out the remainder of the previous runner's lease.
+Quota samples use the bounded budget and may drop a sample after contention.
+Ambiguous commits and uncertain cleanup still follow the storage-fault path.
 Lost idle ownership exits and requires a fresh process with bounded supervisor
 backoff; it never silently reacquires. A short-lease refusal gets one immediate
 renewal and retry, with subsequent cycles paced at least one second apart.
@@ -110,8 +123,10 @@ process entry, not an embeddable recovery mechanism.
 Output consists of fixed JSON events for ownership, contention entry/recovery,
 settlements, pause failure and exit. It excludes message bodies, route paths,
 tokens and raw exception text. A `startup_failed` status carries `reason`, the
-refusing error's own fixed code (such as `invalid_executable`), or `null`. Exit 0 means a graceful stop; 75 means idle
-lease loss; 2 means a refusal or pause requiring inspection. A stored pause
+refusing error's own fixed code (such as `invalid_executable`), or `null`.
+Exit 0 means a graceful stop. Exit 75 means idle lease loss. Exit 3 means
+startup failed with retryable `DATABASE_BUSY` and confirmed cleanup. Exit 2
+means a refusal or pause requiring inspection. A stored pause
 survives restart. Explicit `--resume-version INTEGER` uses the observed pause
 version with a fresh guard. `--resume-reason cleanup_confirmed` (only with a
 version, and only for a cleanup_failed pause) records why the resume is safe
@@ -278,13 +293,24 @@ Proof: `tests/test_runner_exit.py`, and for the loop's own stop
 ARGS`, in its own process group with no signal blocked), waits on the
 kernel's exit event for it, and reports the exit with `record_runner_exit`.
 TERM or INT is passed to the runner, the one process it started, and nothing
-more is started. Otherwise it starts the runner again only when Core recorded
-the exit (the runner still held the role, so no other runner took over and
-nothing paused it), the runner neither stopped cleanly (0) nor refused or
-paused (2), and fewer than three runs in a row ended within 30 seconds of
-starting. An exit Core could not record is reported as `unrecorded`, not as
-no role, and is not restarted. Before a restart it waits until no process
-holds the runner guard, since the ended runner's broker children inherit it.
+more is started. A normal restart requires a Core exit record from a runner
+that held the role when it ended. Clean stops, refusals, and pauses end the
+supervisor, apart from the cleanup pause described below. Three runs in a
+row ending within 30 seconds stop the restarts.
+
+The supervisor can also restart after an idle lease-loss exit (75) when Core
+could not record it because of retryable `DATABASE_BUSY`, or after confirmed
+retryable database contention during startup (3). The startup exit can retry
+if Core was busy, recorded the exit, or verified that the process held no
+runner role. Other unrecorded exits stop the supervisor. A failure to
+confirm SQLite cleanup or the result of recording an exit stays a storage
+fault even when the SQLite error says the database is locked. Each busy
+retry waits 1, 2, 4 seconds and so on up to 60 seconds, subject to the same
+three-fast-exit limit. An exit for a different reason resets the backoff.
+Before any restart, the supervisor waits for the bound runner guard to be
+free because a broker child of the ended runner may still hold it. The
+guard check verifies the authority and lock without opening SQLite, and
+starting a fresh runner still performs normal profile and role validation.
 
 One pause it resumes on its own: `cleanup_failed`, saved by the runner process
 it started (Core's `runner_pid`), which names the broker child whose group the
@@ -327,12 +353,11 @@ exit as proof the original group has gone would close it. A member that left
 the group (setsid) is the broker-contract breach the adapter cannot see
 either; the inherited runner guard still fences it.
 The runner's own output passes through, so its last stdout line is still its
-result; the supervisor's events (`runner_started`, `runner_exited`,
-`restarting`, `awaiting_child_group`, `resuming`, `not_restarting` with why,
-`stopped` with what it was waiting for: `starting`, `waiting_for_child_group`
-or `waiting_for_guard`) go to stderr. It keeps no timer and never polls; the
-one timed wake is the doubling pause above, only while a member it cannot
-watch is still listed live. `tools/deploy.py` starts the runner this way and stops
+result. Supervisor events go to stderr, including `retrying_database_busy`
+with `delay_s`, `not_restarting` with the reason, and `stopped` with the wait
+a stop interrupted. The running supervisor waits on kernel events. It uses
+timed waits for database-busy backoff and for the process observation pause
+described above. `tools/deploy.py` starts the runner this way and stops
 it by stopping the supervisor; it finds the supervised runner as the
 supervisor's child, by parent rather than by command line, since the
 supervisor starts it by its own interpreter and resolved checkout path. Proof: `tests/test_supervisor.py`.

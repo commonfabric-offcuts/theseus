@@ -83,6 +83,52 @@ class AuditHandoffCase(PipelineCase):
         self.tick(60_000)
         self.assertEqual(self.asks(), [(author, body)])
 
+    def add_auditor(self, actor="carbon"):
+        self.committed(self.command("agent_roles.set", {"roles": ["build"]}, {"actor_id": "agent-a"},
+                                    {"role_revision": 0}, actor="tony"))
+        workspace = self.store.view("owner", "workspace", WORKSPACE)["workspace"]
+        self.committed(self.command("workspace.coordinator_set", {"actor_id": "agent-a"}, WORKSPACE,
+                                    {"workspace_revision": workspace["version"]}, actor="owner"))
+        self.store.register_actor(actor, "agent", "Second Auditor")
+        workspace = self.store.view("owner", "workspace", WORKSPACE)["workspace"]
+        self.committed(self.command("workspace.member_set", {"actor_id": actor, "present": True},
+                                    WORKSPACE, {"workspace_revision": workspace["version"]}))
+        self.now += 1
+        self.committed(self.command("agent_roles.set", {"roles": ["audit", "build"]}, {"actor_id": actor},
+                                    {"role_revision": 0}, actor="tony"))
+
+    def test_shared_audit_routes_to_primary_and_reads_the_newest_other_verdict(self):
+        self.add_auditor()
+        self.freeze()
+        self.handoff()
+        self.tick(HANDOFF_MS)
+        self.assertEqual(self.sql("SELECT addressees FROM messages WHERE topic_id=? AND intent='ask'",
+                                  (self.topic,)), [('["agent-b"]',)])
+        self.post(f"(codex) ship item {self.number}, round 1 at {HEAD}", topic=self.topic, actor="carbon")
+        self.tick(HANDOFF_MS)
+        self.assertIn("act on the Audit approval", self.cover_words())
+        self.post(f"(codex) hold item {self.number}, round 1 at {HEAD}", topic=self.topic, actor="agent-b")
+        for number in range(64):
+            self.post(f"Follow-up {number}", topic=self.topic, actor="agent-b")
+        self.tick(HANDOFF_MS)
+        self.assertIn("act on the Audit hold", self.cover_words())
+        self.assertEqual(len(self.asks()), 1)
+
+    def test_primary_freezer_cannot_review_and_handoff_asks_the_next_holder(self):
+        self.add_auditor()
+        self.sql("UPDATE topics SET creator_id=? WHERE id=?", ("agent-b", self.topic))
+        target = {"piece_id": self.piece}
+        before = self.store.view("agent-b", "pipeline_freeze", target)
+        self.committed(self.command("pipeline.freeze", {
+            "base_commit": BASE, "head_commit": HEAD, "files": ["aim_next/sample.py"],
+        }, target, {"piece_revision": before["piece_revision"]}, actor="agent-b"))
+        self.post(f"Frozen at {HEAD}.", topic=self.topic, actor="agent-b")
+        self.post(f"(codex) ship item {self.number}, round 1 at {HEAD}", topic=self.topic, actor="agent-b")
+        self.tick(HANDOFF_MS)
+        self.assertEqual(self.sql("SELECT addressees FROM messages WHERE topic_id=? AND intent='ask'",
+                                  (self.topic,)), [('["carbon"]',)])
+        self.assertNotIn("act on the Audit approval", self.cover_words())
+
     def test_close_flushes_a_new_freeze_without_waiting_ten_minutes(self):
         self.rejected(self.window(True, actor="agent-b"), "FORBIDDEN")
         self.committed(self.window(True))

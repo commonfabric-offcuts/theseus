@@ -18,3 +18,37 @@ export function fixture({ wanted = 60, tall = false, fit = 'auto', normal = 100 
     win: { getComputedStyle: () => ({ getPropertyValue: () => fit, borderTopWidth:'1px', borderBottomWidth:'1px', maxHeight: `${root.hasAttribute('data-tall') ? 200 : normal}px` }) } });
   return { bar, root, field, changes, attrs, setNormal: value => { normal = value; } };
 }
+
+export function heightStorage() {
+  const values = new Map();
+  return {
+    getItem: name => values.get(name) ?? null,
+    setItem: (name, value) => values.set(name, value),
+    removeItem: name => values.delete(name),
+  };
+}
+
+export function openManualHeightBar(editor, localStorage) {
+  const previousObserver = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class { observe() {} };
+  try {
+    const f = fixture({ wanted: 160 });
+    const attributes = new Map([['aria-pressed', 'false']]);
+    let pressHeight;
+    const taller = {
+      addEventListener: (_name, press) => { pressHeight = press; },
+      setAttribute: (name, value) => attributes.set(name, value),
+      getAttribute: name => attributes.get(name) ?? null,
+      firstElementChild: {}, classList: { contains: () => false },
+    };
+    Object.assign(f.root, { ownerDocument: {}, dataset: {}, querySelector: () => null, addEventListener() {} });
+    Object.assign(f.field, { value: editor.draft.body, addEventListener() {}, focus() {} });
+    const win = Object.assign(f.bar.win, {
+      localStorage, matchMedia: () => ({ addEventListener() {} }), addEventListener() {},
+    });
+    const bar = new ComposeBar({ root: f.root, field: f.field, panels: {}, openers: {}, taller, editor: () => editor, win });
+    bar.state = 'writing';
+    bar.fit();
+    return { bar, field: f.field, tall: () => f.root.hasAttribute('data-tall'), pressHeight };
+  } finally { globalThis.ResizeObserver = previousObserver; }
+}

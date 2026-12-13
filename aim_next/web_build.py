@@ -32,8 +32,9 @@ import hashlib
 import html
 import json
 import re
+import threading
 from pathlib import Path
-from typing import Dict, Iterable, Optional, Tuple
+from typing import Callable, Dict, Iterable, Optional, Tuple
 from urllib.parse import unquote, urljoin, urlsplit
 
 from tools.steps_for import js_string, tokenize
@@ -175,27 +176,42 @@ def _startup_modules(root, files):
         return {}
 
 
-def _compressed(files):
-    result = {}
-    for name, data in files.items():
-        if Path(name).suffix in COMPRESSIBLE:
-            packed = gzip.compress(data, compresslevel=5, mtime=0)
-            if len(packed) < len(data):
-                result[name] = packed
-    return result
+_UNBUILT = object()
+
+
+def _compress_one(name: str, data: bytes) -> Optional[bytes]:
+    if Path(name).suffix in COMPRESSIBLE:
+        packed = gzip.compress(data, compresslevel=5, mtime=0)
+        if len(packed) < len(data):
+            return packed
+    return None
 
 
 @dataclass(frozen=True)
 class Build:
     stamp: str
     files: Dict[str, bytes]
-    # index.html with its entry under the build and the import map before it; None when web/ has none.
-    index: Optional[bytes]
     # The hashes of the page's inline scripts (the boot, the import map) for its Content-Security-Policy; none without an entry.
     script_hashes: Tuple[str, ...] = field(default=())
-    gzip_files: Dict[str, bytes] = field(default_factory=dict)
     startup_modules: Dict[str, bytes] = field(default_factory=dict)
-    gzip_startup_modules: Dict[str, bytes] = field(default_factory=dict)
+    # index.html with its entry under the build and the import map before it; computed lazily from the immutable startup snapshot.
+    _index_value: Optional[bytes] = field(default=None, repr=False, compare=False)
+    _index_builder: Optional[Callable[[], bytes]] = field(default=None, repr=False, compare=False)
+    _index_cache: list = field(default_factory=list, repr=False, compare=False)
+    _gzip_files: Dict[str, Optional[bytes]] = field(default_factory=dict, repr=False, compare=False)
+    _gzip_startup_modules: Dict[str, Optional[bytes]] = field(default_factory=dict, repr=False, compare=False)
+    _index_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+    _gzip_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+
+    @property
+    def index(self) -> Optional[bytes]:
+        if self._index_builder is None:
+            return self._index_value
+        if not self._index_cache:
+            with self._index_lock:
+                if not self._index_cache:
+                    self._index_cache.append(self._index_builder())
+        return self._index_cache[0]
 
     def asset(self, path: str, query: str = "") -> Optional[bytes]:
         name = self.asset_name(path, query)
@@ -205,9 +221,23 @@ class Build:
 
     def gzip_asset(self, path: str, query: str = "") -> Optional[bytes]:
         name = self.asset_name(path, query)
+        if name is None:
+            return None
         if path.startswith(PREFIX) and name in self.startup_modules:
-            return self.gzip_startup_modules.get(name)
-        return self.gzip_files.get(name)
+            cache, source = self._gzip_startup_modules, self.startup_modules
+        elif name in self.files:
+            cache, source = self._gzip_files, self.files
+        else:
+            return None
+        cached = cache.get(name, _UNBUILT)
+        if cached is not _UNBUILT:
+            return cached
+        with self._gzip_lock:
+            cached = cache.get(name, _UNBUILT)
+            if cached is _UNBUILT:
+                cached = _compress_one(name, source[name])
+                cache[name] = cached
+            return cached
 
     def asset_name(self, path: str, query: str) -> Optional[str]:
         """The file for a request's path and query, or None for a refused address.
@@ -253,6 +283,7 @@ def load(web_root) -> Build:
         _hash_files(digest, startup)
     stamp = digest.hexdigest()[:20]
     index, script_hashes = files.get("index.html"), ()
+    index_builder = None
     if index is not None and ENTRY in index:
         if index.count(ENTRY) != 1:
             raise ValueError("index.html names its entry script more than once")
@@ -270,18 +301,26 @@ def load(web_root) -> Build:
         # names a build already (a module's relative import, "/b/<stamp>/lines.mjs") stays as it is.
         text = json.dumps({"imports": {"/": PREFIX + stamp + "/", PREFIX: PREFIX}}, separators=(",", ":"), sort_keys=True)
         script_hashes = tuple("sha256-" + base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii") for script in (boot, text))
-        hints = modulepreloads({**files, **startup}, stamp, (tag[2].decode("utf-8") for tag in module_tags))
-        setup = ('<script type="importmap">%s</script>%s' % (text, hints)).encode("utf-8")
-        prefix = (PREFIX + stamp).encode("utf-8")
+        raw_index = index
+        entries = tuple(tag[2].decode("utf-8") for tag in module_tags)
+        module_sources = {**files, **startup}
 
-        def named_module(tag):
-            script = tag[1] + prefix + tag[2] + tag[3]
-            return setup + script if tag.start() == first_module else script
+        def build_index() -> bytes:
+            hints = modulepreloads(module_sources, stamp, entries)
+            setup = ('<script type="importmap">%s</script>%s' % (text, hints)).encode("utf-8")
+            prefix = (PREFIX + stamp).encode("utf-8")
 
-        index = MODULE_TAG.sub(named_module, index).replace(BOOT_TAG, ("<script>%s</script>" % boot).encode("utf-8"))
-        # Stylesheets share the same immutable namespace as the module graph;
-        # relative CSS assets then inherit that namespace too.
-        index = re.sub(rb'(<link\b[^>]*\bhref=")/([^"?#]+\.css)(")',
-                       lambda match: match[1] + (PREFIX + stamp + '/').encode() + match[2] + match[3], index)
-    return Build(stamp=stamp, files=files, index=index, script_hashes=script_hashes, gzip_files=_compressed(files),
-                 startup_modules=startup, gzip_startup_modules=_compressed(startup))
+            def named_module(tag):
+                script = tag[1] + prefix + tag[2] + tag[3]
+                return setup + script if tag.start() == first_module else script
+
+            rendered = MODULE_TAG.sub(named_module, raw_index).replace(BOOT_TAG, ("<script>%s</script>" % boot).encode("utf-8"))
+            # Stylesheets share the same immutable namespace as the module graph;
+            # relative CSS assets then inherit that namespace too.
+            return re.sub(rb'(<link\b[^>]*\bhref=")/([^"?#]+\.css)(")',
+                          lambda match: match[1] + (PREFIX + stamp + '/').encode() + match[2] + match[3], rendered)
+
+        index = None
+        index_builder = build_index
+    return Build(stamp=stamp, files=files, script_hashes=script_hashes, startup_modules=startup,
+                 _index_value=index, _index_builder=index_builder)

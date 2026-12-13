@@ -48,7 +48,7 @@ export function laterActs(known, answer) {
     if (!(revision in answer) || answer[revision] < known[revision]) { acts[field] = known[field]; acts[revision] = known[revision]; }
   }
   const aside = (answer.aside_revision ?? -1) >= (known?.aside_revision ?? 0) ? answer : known;
-  for (const field of ['archived_by', 'aside_keep']) {
+  for (const field of ['archived_by', 'aside_keep', 'aside_done']) {
     if (aside?.[field] === undefined) delete acts[field];
     else acts[field] = aside[field];
   }
@@ -348,8 +348,8 @@ export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () 
 // Missing-root branch heads stay reachable independently of history reveal.
 function replySelection(stack, options) {
   const { level = 'folded', kept = () => false, writing = () => false, newReply = () => false,
-    revealed = () => true, earlier = false, held = null, newOpen = null, reading = () => false,
-    record = null, peeked = () => false, openKeep = null } = options;
+    revealed = () => true, earlier = false, held = null, reading = () => false,
+    record = null, peeked = () => false, landed = () => false, openKeep = null } = options;
   const all = stack.replies, latest = newestReply(stack);
   const earliest = openKeep ? [] : earlierOf(stack, level, { held }), earlierIds = new Set(earliest.map(item => item.id));
   const selected = new Set(), context = new Set();
@@ -360,15 +360,21 @@ function replySelection(stack, options) {
       : stack.filled?.has(item.id) && revealed(item) ||
         (level === 'open' && (openKeep ? openKeep.has(item.id) || peeked(item) || reading(item) : earlier || !earlierIds.has(item.id))) ||
         (level === 'folded' && (actsOf(item).starred === true || item.seq === latest || reading(item) ||
-          (newOpen === null ? kept(item) || stack.branches?.has(item.id) : newOpen && newReply(item))));
+          kept(item) || newReply(item) || stack.branches?.has(item.id)));
     if (heldReply || openReply) selected.add(item.id);
   }
-  if (record === null && level === 'folded' && newOpen !== false) {
+  if (record === null && level === 'folded') {
     const loaded = new Set(all.map(item => item.id));
     for (const reply of all) {
-      if (!selected.has(reply.id) || !(newReply(reply) || newOpen === null && reply.seq === latest)) continue;
+      if (!selected.has(reply.id) || !newReply(reply)) continue;
       const parent = stack.parents?.get(reply.id);
       if (loaded.has(parent) && !selected.has(parent)) context.add(parent);
+    }
+  }
+  if (level !== 'open') {
+    for (const item of all) if (landed(item)) {
+      selected.add(item.id);
+      context.delete(item.id);
     }
   }
   return { selected, context, earliest, earlierIds };
@@ -407,8 +413,8 @@ const messages = n => (n === 1 ? 'message' : 'messages');
 // earlier: true } in its place. A first message shown whole by a landing
 // (headWhole, 875) is omitted from that row's count and press target, without
 // moving the held boundary for the newest seven.
-export function rowsOf(stack, { level = 'folded', kept, writing = () => false, unread = () => false, newReply = unread, revealed, peeked = () => false, earlier = false, held = null, headWhole = false, newOpen = null, reading = () => false, record = null, openKeep = null } = {}) {
-  const { selected, context, earliest, earlierIds } = replySelection(stack, { level, kept, writing, newReply, revealed, earlier, held, newOpen, reading, record, peeked, openKeep });
+export function rowsOf(stack, { level = 'folded', kept, writing = () => false, unread = () => false, newReply = unread, revealed, peeked = () => false, earlier = false, held = null, headWhole = false, reading = () => false, record = null, landed = () => false, openKeep = null } = {}) {
+  const { selected, context, earliest, earlierIds } = replySelection(stack, { level, kept, writing, newReply, revealed, earlier, held, reading, record, peeked, landed, openKeep });
   const rows = [], all = stack.replies;
   const hiddenEarlier = earliest.filter(item => !writing(item) && item.yours?.note !== true && (!headWhole || item !== stack.head));
   if (hiddenEarlier.length && !earlier) rows.push({ kind: 'earlier', items: hiddenEarlier, words: `${hiddenEarlier.length} earlier ${(headWhole ? replies : messages)(hiddenEarlier.length)}`, fresh: hiddenEarlier.filter(unread).length });
@@ -542,7 +548,7 @@ export function shownOrder(stacks, view) {
 // device, is another place, and the dossier is drawn as Core now holds it.
 export function drawnBelow(stack, here = () => null) {
   const position = positionOf(stack);
-  if (!position?.below) return false;
+  if (!position?.below || position.showingDoneAnswer) return false;
   const place = placeOf(position);
   return ![stack.head, ...stack.replies].some(item => here(item) === place);
 }
@@ -552,11 +558,38 @@ export function drawnBelow(stack, here = () => null) {
 // message the page has not loaded is drawn as more than one stack.
 export const dossierOf = stack => positionOf(stack)?.root_id ?? (stack.sourceStack ? dossierOf(stack.sourceStack) : stack.id);
 
-// The dossiers the reader starred a message in (item 635), by dossierOf: one
-// a stack drawn from it shows a starred message of (its acts as the page shows
-// them), or one whose position names a message the reader starred that the
-// page has not loaded (has(id), Core's word for the rest). Its title bar shows
-// the reader's star, and its archive row takes the starred position tier.
+export function compareDossierMembers(a, b, root) {
+  return Number(b.id === root) - Number(a.id === root) || compareReplies(a, b, root);
+}
+
+// Loaded message acts can be newer than the dossier position, including a
+// star the reader just changed. For unloaded messages use Core's known IDs.
+export function starredDossierMembers(stacks, has, starred = null) {
+  const groups = new Map();
+  for (const stack of stacks) {
+    const root = stack.dossier ?? dossierOf(stack);
+    if (starred && !starred.has(root)) continue;
+    const position = positionOf(stack);
+    const local = [stack.head, ...stack.replies].filter(item => actsOf(item).starred === true);
+    const group = groups.get(root) ?? { position: null, local: new Map() };
+    group.position = laterPosition(group.position, position);
+    for (const item of local) group.local.set(item.id, item);
+    groups.set(root, group);
+  }
+  const result = new Map();
+  for (const [root, { position, local }] of groups) {
+    const named = (position?.starred ?? []).filter(id => local.has(id) || !has(id));
+    const ids = [...new Set([...named, ...local.keys()])];
+    if (!ids.length) continue;
+    const replies = ids.filter(id => id !== root);
+    const readOrder = replies.length > 1 && replies.some(id => !local.has(id));
+    if (!readOrder && replies.length > 1) replies.sort((a, b) => compareReplies(local.get(a), local.get(b), root));
+    result.set(root, { ids: ids.includes(root) ? [root, ...replies] : replies, readOrder });
+  }
+  return result;
+}
+
+// Keep the starred tier for archive ordering and kept dossiers (item 635).
 export function starredDossiers(stacks, has) {
   const found = new Set();
   for (const stack of stacks) {

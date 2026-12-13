@@ -30,6 +30,126 @@ class RequestedArchive(StackCase):
         self.assertNotIn("error", answer, answer)
         return {row["root_id"] for row in answer["items"]}
 
+    def mark_done(self):
+        options = ["Looks right · Mark done", "Keep open"]
+        ask = self.post("Is the work ready?", addressees=["owner"], intent="ask", ask_wait={
+            "root_id": None, "cover_revision": 0, "questions": [{
+                "actor_id": "owner", "text": "Is the work ready?", "options": options,
+                "default": options[0], "reason": None, "closes": 0,
+            }],
+        })
+        chosen = self.committed(self.command("message.choose", {"ordinal": 0}, {"message_id": ask},
+                                             {"message_revision": 1}))
+        self.assertIn(ask, self.shelf("owner"))
+        return ask, chosen["choice"]["reply_id"]
+
+    def test_askers_tell_to_mark_done_choice_stays_archived_and_reads_only_its_delivery(self):
+        self.participation("other-reader", True)
+        ask, choice = self.mark_done()
+        old = self.shelf("owner")[ask]
+        outside = self.post("A different dossier stays unread", addressees=["owner"], intent="tell")
+        for words in ("Settled.", "Recorded in our notes."):
+            tell = self.post(words, reply_to=choice, addressees=["owner", "other-reader"], intent="tell")
+            shelf = self.shelf("owner")
+            self.assertIn(ask, shelf, "an acknowledgement of the choice must leave the dossier on the shelf")
+            archived = shelf[ask]
+            self.assertEqual(archived["through"], self.source({"kind": "message", "id": tell})["seq"])
+            self.assertEqual(archived["aside_revision"], old["aside_revision"] + 1)
+            self.assertEqual(archived["order_key"], old["order_key"])
+            self.assertEqual(archived["unread"], 0)
+            self.assertEqual(self.sql("SELECT recipient_id,state FROM deliveries WHERE message_id=? "
+                                      "ORDER BY recipient_id", (tell,)),
+                             [("other-reader", "pending"), ("owner", "acknowledged")])
+            old = archived
+        self.assertNotIn(ask, self.open_ids("owner"))
+        self.assertEqual(self.store.view("owner", "topic_unread", {"topic_id": "t1"})["oldest_unread"]["id"], outside)
+
+    def test_mark_done_returns_for_a_new_ask_and_later_acknowledgement_leaves_it_open(self):
+        ask, choice = self.mark_done()
+        for delivery, in self.sql("SELECT id FROM deliveries WHERE message_id=? AND recipient_id='agent-a' "
+                                  "AND state='pending'", (choice,)):
+            self.committed(self.command("delivery.ack", {}, {"delivery_id": delivery}, actor="agent-a"))
+        again = self.post("Can you check the follow-up?", reply_to=choice, addressees=["owner"], intent="ask")
+        self.assertIn(ask, self.open_ids("owner"))
+        self.assertNotIn(ask, self.shelf("owner"))
+        self.post("The earlier choice is recorded.", reply_to=choice, addressees=["owner"], intent="tell")
+        self.assertIn(ask, self.open_ids("owner"))
+        self.assertEqual(self.store.view("owner", "topic_unread", {"topic_id": "t1"})["oldest_unread"]["id"], again)
+
+    def test_mark_done_returns_for_another_writer_or_a_reply_to_the_ask(self):
+        self.participation("other-reader", True)
+        for writer, replies_to_choice in (("other-reader", True), ("agent-a", False)):
+            with self.subTest(writer=writer):
+                ask, choice = self.mark_done()
+                self.post("New words for you.", actor=writer, reply_to=choice if replies_to_choice else ask,
+                          addressees=["owner"], intent="tell")
+                self.assertIn(ask, self.open_ids("owner"))
+                self.assertNotIn(ask, self.shelf("owner"))
+
+    def test_requested_archive_clears_and_reports_only_the_requesters_unread(self):
+        self.participation("other-reader", True)
+        root = self.post("An addressed dossier", addressees=["owner", "other-reader"], intent="tell")
+        reply = self.post("An unread reply", reply_to=root)
+        outside = self.post("A separate dossier", addressees=["owner"], intent="tell")
+
+        def mark(reader, revision=0):
+            self.committed(self.command("message.mark", {"marked": True}, target={"message_id": root},
+                                        expected={"mark_revision": revision}, actor=reader))
+
+        def counts(viewer):
+            stats = self.store.view(viewer, "attention", {})
+            return stats["unread"], stats["addressed"]
+
+        def marked_ids(viewer):
+            return {row["message_id"] for row in self.store.view(viewer, "marks", {"topic_id": "t1"})["items"]}
+
+        mark("owner")
+        mark("other-reader")
+        request = self.request("Archive %s" % root)
+        before = counts("owner")
+        other_before = counts("other-reader")
+        self.assertEqual(before, (3, 2))
+        self.assertGreater(other_before[0], 0)
+        operation = "archive-request-clears-unread"
+        result = self.committed(self.archive(root, request, op=operation))
+        through = self.source({"kind": "message", "id": reply})["seq"]
+        self.assertEqual(counts("owner"), (1, 1))
+        self.assertEqual(result.get("cleared_new"), {"through": through, "deliveries": 2, "marks": 1})
+        self.assertEqual((result["through"], self.shelf("owner")[root]["through"]), (through, through))
+        self.assertEqual(counts("other-reader"), other_before)
+        self.assertEqual(marked_ids("owner"), set())
+        self.assertEqual(marked_ids("other-reader"), {root})
+        topic_rows = self.store.view("owner", "workspace_topics", {"workspace_id": "w1"})["items"]
+        topic = next(row for row in topic_rows if row["id"] == "t1")
+        rail = self.store.view("owner", "workspace_counts", {"workspace_ids": ["w1"]})["items"][0]
+        self.assertEqual([(row["unread"], row["addressed"]) for row in (topic, rail)], [(1, 1), (1, 1)])
+        self.assertEqual(self.store.view("owner", "topic_unread", {"topic_id": "t1"})["oldest_unread"]["id"], outside)
+        mark("owner", revision=2)
+        self.assertEqual(self.committed(self.archive(root, request, op=operation)), result)
+        self.assertEqual(marked_ids("owner"), {root}, "replaying the receipt leaves a renewed mark unread")
+        self.rejected(self.archive(root, request), "ARCHIVE_REQUEST_USED")
+        self.assertEqual(marked_ids("owner"), {root})
+
+    def test_requested_archive_receipt_hides_cleared_private_activity_from_the_agent(self):
+        root = self.post("A public dossier", addressees=["owner"], intent="tell")
+        whisper = self.post("A private question", actor="owner", reply_to=root, addressees=["agent-b"], whisper=True)
+        private = self.post("A private answer", actor="agent-b", reply_to=whisper, addressees=["owner"], whisper=True)
+        joined = self.post("A public message joined under the private answer", addressees=["owner"], intent="tell")
+        self.committed(self.join(joined, private, actor="owner"))
+        public = self.post("Later public context", reply_to=root)
+        self.committed(self.command("message.mark", {"marked": True}, target={"message_id": private}, expected={"mark_revision": 0}))
+        request = self.request("Archive %s" % root)
+        private_source = self.store.view("agent-a", "source", {"source_ref": {"kind": "message", "id": private}})
+        self.assertEqual(private_source["error"]["code"], "FORBIDDEN")
+        self.assertIn(joined, self.open_ids("agent-a"), "the joined message is a separate dossier for the agent")
+        self.assertNotIn(joined, self.open_ids("owner"), "the requester reads the joined message inside the archive target")
+        self.assertEqual(self.store.view("owner", "attention", {})["unread"], 3)
+        result = self.committed(self.archive(root, request))
+        self.assertEqual(self.store.view("owner", "attention", {})["unread"], 0)
+        self.assertEqual(self.store.view("owner", "marks", {"topic_id": "t1"})["items"], [])
+        through = self.source({"kind": "message", "id": public})["seq"]
+        self.assertEqual(result["cleared_new"], {"through": through, "deliveries": 1, "marks": 0})
+
     def test_one_request_archives_three_dossiers_in_only_its_readers_feed(self):
         self.participation("other-reader", True)
         roots = [self.post("A settled dossier %s" % number) for number in range(3)]
@@ -92,10 +212,21 @@ class RequestedArchive(StackCase):
         root = self.post("First dossier")
         before = self.post("Before the request", reply_to=root)
         request = self.request("Archive %s" % root)
-        self.post("After the request", reply_to=before)
+        later = self.post("For the reader after the request", reply_to=before, addressees=["owner"], intent="tell")
+        self.committed(self.command("message.mark", {"marked": True}, target={"message_id": later}, expected={"mark_revision": 0}))
+
+        def unread():
+            return self.store.view("owner", "topic_unread", {"topic_id": "t1"})["oldest_unread"]["id"]
+
+        self.assertEqual(unread(), root)
         self.rejected(self.archive(root, request, revision=2), "REVISION_CONFLICT")
+        self.assertEqual(unread(), root, "stale requests read nothing")
         result = self.committed(self.archive(root, request))
-        self.assertEqual(result["through"], self.source({"kind": "message", "id": before})["seq"])
+        through = self.source({"kind": "message", "id": before})["seq"]
+        self.assertEqual(result["through"], through)
+        self.assertEqual(unread(), later)
+        self.assertEqual(result.get("cleared_new"), {"through": through, "deliveries": 2, "marks": 0})
+        self.assertEqual([row["message_id"] for row in self.store.view("owner", "marks", {"topic_id": "t1"})["items"]], [later])
         self.assertIn(root, self.open_ids("owner"))
 
     def test_edit_grants_new_dossiers_through_that_revision_and_keeps_later_replies(self):

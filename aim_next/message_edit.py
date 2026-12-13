@@ -890,12 +890,10 @@ class MessageEdit:
     def _unread_again(self, db, message, readers, revision):
         """For each person among the readers who had read the message when its agent author edited it (item 614):
         their delivery of its first revision is settled (by reading it on screen, a read-through, a reply, a 👍 or an
-        ack; a message between others, sent by name to others and not answering theirs, was settled for them when it
-        was sent). Keeps the revision they had read (a person's row of message_exposures, which only grows), so they
-        see the words it took away struck through. Where that delivery counts, it is made pending again, as an
-        arrival, so the message is unread for them and the New line finds it; a message between others counts nowhere
-        for them, nor does a delivery in a subscription closed since, so those stay settled. The editor is an agent,
-        and agents are never among them. Returns how many people it made unread again."""
+        ack). Keeps the revision they had read, so they see the words it took away struck through. Only a delivery
+        that counts as New for the person is made pending again. Returns how many people it made unread again."""
+        from .topic_reading import sent_to_person
+
         row = db.execute("SELECT m.seq,m.addressees,p.author_id AS answers FROM messages m LEFT JOIN messages p ON p.id=m.reply_to WHERE m.id=?",
                          (message["id"],)).fetchone()
         addressees = json.loads(row["addressees"])
@@ -911,6 +909,10 @@ class MessageEdit:
                        "ON CONFLICT(actor_id,message_id) DO UPDATE SET revision=max(revision,excluded.revision)", (reader, message["id"], revision))
             between = bool(addressees) and reader not in addressees and reader != row["answers"]
             if between or not delivery["active"]:
+                continue
+            if not addressees and not db.execute(
+                "SELECT " + sent_to_person(":reader") + " FROM messages m WHERE m.id=:id",
+                {"reader": reader, "id": message["id"]}).fetchone()[0]:
                 continue
             db.execute("UPDATE deliveries SET state='pending' WHERE id=?", (delivery["id"],))
             db.execute("UPDATE delivery_groups SET pending_count=pending_count+1,first_pending_seq=min(coalesce(first_pending_seq,?),?) WHERE id=?",

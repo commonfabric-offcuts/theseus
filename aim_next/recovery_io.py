@@ -194,7 +194,8 @@ def _clone_file(source_fd, dest):
         return clonefile(source_fd, parent_fd, os.fsencode(dest.name), 1 | 2) == 0
 
 
-def copy_file(source, dest, expected, *, clone=False):
+def copy_file(source, dest, expected, *, clone=False, defer_full_flush=False):
+    """Copy verified bytes. A deferred copy requires a later full flush on its destination volume."""
     with opened(source, code='BUNDLE_INVALID') as source_fd:
         before = facts(os.fstat(source_fd))
         if clone and _clone_file(source_fd, dest):
@@ -212,7 +213,8 @@ def copy_file(source, dest, expected, *, clone=False):
                 require({'size': total, 'sha256': digest.hexdigest()} == expected, 'BUNDLE_INVALID')
                 require(facts(os.fstat(target_fd)) == target_before
                         and facts(os.fstat(source_fd)) == before, 'BUNDLE_INVALID')
-                full_flush(target_fd)
+                if not defer_full_flush:
+                    full_flush(target_fd)
             return
         fd = os.open(str(dest), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, 'wb') as target:
@@ -229,7 +231,11 @@ def copy_file(source, dest, expected, *, clone=False):
             require({'size': total, 'sha256': digest.hexdigest()} == expected, 'BUNDLE_INVALID')
             require(facts(os.fstat(source_fd)) == before, 'BUNDLE_INVALID')
             target.flush()
-            full_flush(target.fileno())
+            if defer_full_flush:
+                # Send this file's cached pages to the drive before the shared flush.
+                os.fsync(target.fileno())
+            else:
+                full_flush(target.fileno())
 
 
 RUNTIME = {'journal_mode': 'delete', 'synchronous': 3, 'fullfsync': 1,

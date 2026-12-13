@@ -18,12 +18,25 @@ PEOPLE_VIEWS = {
     "people_sessions": {"person_id", "cursor", "limit"},
 }
 
-
 COMMANDS = {
     **PEOPLE_COMMANDS,
+    "folder.create": "_command_folder_create",
+    "folder.rename": "_command_folder_rename",
+    "folder.delete": "_command_folder_delete",
+    "folder.place": "_command_folder_place",
+    "folder.place_undo": "_command_folder_place_undo",
+    "knowledge.add": "_command_knowledge_add",
+    "knowledge.supersede": "_command_knowledge_supersede",
+    "knowledge.retire": "_command_knowledge_retire",
+    "knowledge.pin": "_command_knowledge_pin",
+    "knowledge.link": "_command_knowledge_link",
+    "knowledge.confirm": "_command_knowledge_confirm",
+    "knowledge.mark_wrong": "_command_knowledge_mark_wrong",
     "schedule.save": "_command_schedule_save",
     "release_card.create": "_command_release_card_create", "release_card.update": "_command_release_card_update",
     "performance.record": "_command_performance_record",
+    "for_you.release_ack": "_command_for_you_release_ack",
+    "for_you.check": "_command_for_you_check", "for_you.uncheck": "_command_for_you_uncheck",
     "current_rule.update": "_command_current_rule_update",
     "pipeline.clock_record": "_command_pipeline_clock_record",
     "pipeline.day_cover_set": "_command_pipeline_day_cover_set",
@@ -55,12 +68,15 @@ COMMANDS = {
     "submission.prepare": "_command_submission_prepare",
     "submission.keep_discarded_reply": "_command_submission_keep_discarded_reply",
     "submission.set_aside": "_command_submission_set_aside",
+    "reply_draft_history.clear": "_command_reply_draft_history_clear",
+    "reply_draft_history.restore": "_command_reply_draft_history_restore",
     "topic.create_and_send": "_command_topic_create_and_send",
     "message.send": "_command_message_send",
     "message.post": "_command_message_post",
     "message.withdraw": "_command_message_withdraw", "message.unsend": "_command_message_unsend", "message.retract": "_command_message_retract",
     "message.resolve": "_command_message_resolve",
     "message.edit": "_command_message_edit",
+    "message.design": "_command_message_design",
     "message.refresh": "_command_message_refresh",
     "message.edit_open": "_command_message_edit_open", "message.edit_draft": "_command_message_edit_draft",
     "message.edit_close": "_command_message_edit_close",
@@ -132,8 +148,9 @@ COMMANDS = {
 EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "release_card.update": {"message_revision"}, "current_rule.update": {"rule_revision", "item_revision"},"workspace.link_set": {"link_revision"},**{"assessment."+name:set() for name in ("request","attach","finish","renew","abandon")},"agent.execution": {"execution_revision"}, "agent.retire": set(), "agent.retire_undo": set(), "workspace.create": {"workspace_revision"}, "draft.save": {"draft_revision"},
             "note.save": {"note_revision"}, "submission.prepare": {"draft_revision", "reply_archive_confirmed", "reply_through", "reply_edit_commit"},
             "submission.set_aside": set(), "submission.keep_discarded_reply": {"reply_through"},
+            "reply_draft_history.clear": set(), "reply_draft_history.restore": set(),
             "participation.set": {"topic_revision"}, "topic.update": {"topic_revision", "topic_fields"}, "message.send": set(), "topic.create_and_send": set(), "delivery.ack": set(),
-            "message.post": set(), "message.withdraw": set(), "message.unsend": set(), "message.retract": set(), "message.resolve": set(), "topic.read_through": set(), "message.edit": {"message_revision"}, "message.refresh": {"message_revision"},
+            "message.post": set(), "message.withdraw": set(), "message.unsend": set(), "message.retract": set(), "message.resolve": set(), "topic.read_through": set(), "message.edit": {"message_revision"}, "message.refresh": {"message_revision"}, "message.design": {"design_revision"},
             "message.edit_open": set(), "message.edit_draft": {"session_revision"}, "message.edit_close": set(),
             "memory.create": {"item_revision"}, "memory.revise": {"item_revision"}, "memory.read": set(), "memory.star": {"star_revision"}, "memory.delete": {"item_revision"},
             "memory.batch": set(), "memory.batch_undo": set(),
@@ -210,7 +227,7 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "workspace.hosted_seat_refresh": "workspace_revision",
                      "workspace.update": "workspace_revision", "opening.save": "opening_revision",
                      "opening.publish": "opening_revision", "opening.discard": "opening_revision",
-                     "message.mark": "mark_revision", "color.set": "color_revision", "outcome.color_set": "color_revision", "message.edit": "message_revision", "message.refresh": "message_revision",
+                     "message.mark": "mark_revision", "color.set": "color_revision", "outcome.color_set": "color_revision", "message.edit": "message_revision", "message.refresh": "message_revision", "message.design": "design_revision",
                      "message.edit_draft": "session_revision",
                      "message.react": "emoji_revision", "message.thumb": "thumb_revision", "message.answer": "answer_revision",
                      "message.choose": "message_revision", "message.close_stale": "message_revision", "stack.archive_for": "request_revision",
@@ -227,10 +244,23 @@ EXPECTED["pipeline.day_cover_set"] = {"day_cover_revision"}
 EXPECTED["pipeline.day_cover_refresh"] = {"day_cover_revision"}
 EXPECTED["pipeline.audit_window_set"] = {"audit_window_revision"}
 EXPECTED["performance.record"] = set()
+EXPECTED["for_you.release_ack"] = set()
+EXPECTED["for_you.check"] = set()
+EXPECTED["for_you.uncheck"] = {"checking_question_id"}
 EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
 EXPECTED.update({kind: set() for kind in PEOPLE_COMMANDS})
+for kind in ("folder.create", "folder.place", "folder.place_undo"):
+    EXPECTED[kind] = set()
+for kind in ("folder.rename", "folder.delete"):
+    EXPECTED[kind] = {"folder_revision"}
+    REQUIRED_EXPECTED[kind] = "folder_revision"
+EXPECTED["knowledge.add"] = set()
+for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link",
+             "knowledge.confirm", "knowledge.mark_wrong"):
+    EXPECTED[kind] = {"fact_revision"}
+    REQUIRED_EXPECTED[kind] = "fact_revision"
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
 REQUIRED_EXPECTED["pipeline.day_cover_set"] = "day_cover_revision"
 REQUIRED_EXPECTED["pipeline.day_cover_refresh"] = "day_cover_revision"
@@ -248,6 +278,7 @@ REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
 REQUIRED_EXPECTED["agent_roles.set"] = "role_revision"
 VIEWS = {
     **PEOPLE_VIEWS,
+    "knowledge_citation": {"fact_id", "dossier_id"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
     "workspace_team_card_day": {"workspace_id", "actor_id", "date", "time_zone"},
     "agent_roles": {"actor_id", "before_version", "limit"},
@@ -278,11 +309,12 @@ VIEWS = {
     "capabilities": set(), "operation": {"operation_id", "expected_fingerprint", "for_actor", "for_workspace"}, "workspace": {"workspace_id"},
     "operator_delegation": {"workspace_id"}, "my_operator_grants": {"cursor", "limit"},
     "workspaces": {"cursor", "limit", "reached", "ended"},
-    "workspace_counts": {"workspace_ids"},
-    "outcome_light": {"workspace_id"},
-    "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build"}, "topic": {"topic_id"},
+    "workspace_counts": {"workspace_ids", "folder_counts"},
+    "outcome_light": {"workspace_id", "oldest_wait"},
+    "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build", "scope", "folder_id"},
+    "topic": {"topic_id"},
     "reply_destination": {"topic_id"}, "topic_opening": {"topic_id"},
-    "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "position_format", "exchanges", "exchange_layout"}, "source": {"source_ref", "kind", "id", "revision"},
+    "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
     "topic_dossiers": {"topic_id", "cursor", "through", "limit"}, "topic_dossier_counts": {"topic_id", "window"},
     "topic_open_dossiers": {"topic_id", "cursor", "limit"},
     "dossier_oldest_unread": {"topic_id", "root_id"},
@@ -307,7 +339,8 @@ VIEWS = {
     "workspace_team_agent_setup": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
     "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor", "focus_wait", "wait_cards"},
-    "for_you": {"cursor"},
+    "for_you": {"workspace_id", "exclude_workspace_id", "cursor", "checking_cursor", "exclude_root", "dismissed", "window", "releases", "release_only"},
+    "workspace_team_agent_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_card_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
     "workspace_team_card_outputs": {"workspace_id", "actor_ids", "time_zone", "allow_missing"},
@@ -337,9 +370,9 @@ VIEWS = {
     "check_readings": {"workspace_id", "check_id", "cursor", "limit"},
     "outcome_live": {"workspace_id", "commit"},
     "topic_membership": {"topic_id", "message_ids"}, "dossier_move_targets": {"message_id", "cursor", "limit", "build"}, "dossier_moves": {"topic_id", "cursor", "limit"},
-    "stack_positions": {"topic_id", "message_ids", "position_format"},
+    "stack_positions": {"topic_id", "message_ids", "position_format", "reading"},
     "stack_namer": {"message_id", "include_examples"}, "dossier_cover": {"message_id"},
-    "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit"}, "stars": {"topic_id", "cursor", "limit"},
+    "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit", "versions"}, "stars": {"topic_id", "cursor", "limit"},
     "dossier_cover_revision": {"message_id", "revision"},
     "post_edit_hint": {"message_id", "topic_id", "reply_to"},
     "open_ask_replies": {"topic_id"},
@@ -396,7 +429,7 @@ def _command_envelope(envelope):
         raise Refusal("INVALID_ARGUMENT", "An explicit %s is required" % required)
     for key, value in expected.items():
         # topic.update may be fenced on field values instead (topic_state._fenced checks them).
-        if (kind, key) == ("stack.move", "source_topic_id"):
+        if (kind, key) in {("stack.move", "source_topic_id"), ("for_you.uncheck", "checking_question_id")}:
             _identifier(value, key)
             continue
         if key == "authority" or (kind, key) == ("topic.update", "topic_fields"):
@@ -431,6 +464,8 @@ def _view_arguments(name, args):
     if name == "topic_messages" and (args.get("audience", "all") not in ("all", "reader")
                                       or args.get("direction", "after") not in ("before", "after")):
         raise Refusal("INVALID_ARGUMENT", "Invalid message audience or direction")
+    if name == "stack_positions" and type(args.get("reading", False)) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "reading is true or false")
     if name == "topic_messages" and args.get("items") not in (None, "open"):
         raise Refusal("INVALID_ARGUMENT", "items is \"open\" or absent")
     if name == "stack_namer" and type(args.get("include_examples", False)) is not bool:
@@ -450,9 +485,17 @@ def _view_arguments(name, args):
     if name == "topic_messages" and "exchange_layout" in args and (
             "dossier_id" not in args or "exchanges" in args or type(args["exchange_layout"]) is not bool):
         raise Refusal("INVALID_ARGUMENT", "exchange_layout is a boolean on a dossier read")
+    if name == "topic_messages" and type(args.get("window_snapshot", False)) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "window_snapshot is true or false")
+    if name == "topic_messages" and type(args.get("read_marks", False)) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "read_marks is true or false")
+    if name == "topic_messages" and "dossier_branch" in args:
+        _identifier(args["dossier_branch"], "dossier_branch")
+        if "dossier_id" not in args or args["dossier_branch"] == args["dossier_id"] or set(args) & {"exchanges", "exchange_layout"}:
+            raise Refusal("INVALID_ARGUMENT", "A branch read names a member below the dossier's opening")
     if name == "topic_messages" and "dossier_id" in args:
         _identifier(args["dossier_id"], "dossier_id")
-        if set(args) - {"topic_id", "dossier_id", "cursor", "limit", "position_format", "exchanges", "exchange_layout"}:
+        if set(args) - {"topic_id", "dossier_id", "dossier_branch", "cursor", "limit", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}:
             raise Refusal("INVALID_ARGUMENT", "A dossier landing has its own page")
     if (name == "editor_state" and args.get("topic_id") is None
             and isinstance(args.get("source_ref"), dict) and args["source_ref"].get("kind") not in ("new_topic", "topic")):
@@ -475,12 +518,20 @@ def _view_arguments(name, args):
             if not isinstance(cursor, dict):
                 raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event cursor")
         elif name == "workspace_team_agent_dossiers":
-            priorities = (0, 1, 2) if args.get("wait_cards") and args.get("section") == "waiting" else (0, 1)
+            section = args.get("section")
+            priorities = (0,) if section == "with_you" else (0, 1)
+            if section == "waiting" and args.get("wait_cards"):
+                priorities = (0, 1, 2)
             if args.get("section") not in ("written_topics", "joined_topics") and (
                     not isinstance(cursor, list) or len(cursor) != 2
                     or any(type(part) is not int for part in cursor) or cursor[0] not in priorities
                     or not -(2**63) < cursor[1] < 2**63):
                 raise Refusal("INVALID_ARGUMENT", "Invalid agent dossiers cursor")
+        elif name == "workspace_team_agent_topics":
+            if (not isinstance(cursor, list) or len(cursor) != 2
+                    or type(cursor[0]) is not int or not 0 <= cursor[0] < 2**63):
+                raise Refusal("INVALID_ARGUMENT", "Invalid agent topics cursor")
+            _identifier(cursor[1], "cursor topic ID")
         elif name == "workspace_team_card_topics":
             if (not isinstance(cursor, dict) or set(cursor) != {"token"}
                     or not isinstance(cursor["token"], str)
@@ -526,6 +577,11 @@ def _view_arguments(name, args):
         elif name == "people_passkeys":
             from .passkey_end import credential_bytes
             credential_bytes(cursor)
+        elif name == "for_you" and args.get("releases") is True:
+            if (not isinstance(cursor, list) or len(cursor) != 3
+                    or any(type(part) is not int or not -(2**63) < part < 2**63 for part in cursor)
+                    or cursor[0] > 0 or cursor[1] not in (0, 1) or cursor[2] >= 0):
+                raise Refusal("INVALID_ARGUMENT", "Invalid For you release cursor")
         elif name in ("people_admin", "people_sessions", "workspaces", "openings", "workspace_members", "actors", "colors", "source_topics", "assessments", "hosted_seats",
                     "workspace_team_holds"):
             if cursor != "":

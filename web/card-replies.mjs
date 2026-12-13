@@ -2,6 +2,7 @@ import { timingCall } from './action-timing.mjs';
 import { InlineComposer } from './inline-composer.mjs';
 import { revealCardReply } from './compose-bar.mjs';
 import { holdsWriting } from './editor.mjs';
+import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { uploadWork, currentImages, imageBarrier } from './upload-state.mjs';
 
 const keepsReply = editor => holdsWriting(editor.draft) || uploadWork(editor) || editor.submissions?.length;
@@ -11,11 +12,17 @@ const keepsReply = editor => holdsWriting(editor.draft) || uploadWork(editor) ||
 export function holdReplyImages(field, delta, win = window) {
   if (!delta || !field.getClientRects().length) return;
   const rect = field.closest('.field-box').getBoundingClientRect(), vv = win.visualViewport;
-  const top = vv?.offsetTop ?? 0, bottom = top + (vv?.height ?? win.innerHeight);
+  const body = field.closest('.message-window-body');
+  if (!body && field.closest('.message-window-footer')) return;
+  const visible = body?.getBoundingClientRect();
+  const viewportTop = vv?.offsetTop ?? 0;
+  const top = Math.max(viewportTop, visible?.top ?? -Infinity);
+  const bottom = Math.min(viewportTop + (vv?.height ?? win.innerHeight), visible?.bottom ?? Infinity);
+  if (top >= bottom) return;
   const before = { top: rect.top - delta, bottom: rect.bottom - delta };
   if (before.bottom <= top || before.top >= bottom) return;
   const wanted = Math.max(top + Math.min(rect.height, bottom - top), Math.min(bottom, before.bottom));
-  win.scrollBy({ top: rect.bottom - wanted, behavior: 'instant' });
+  (body ?? win).scrollBy({ top: rect.bottom - wanted, behavior: 'instant' });
 }
 
 export function replyNeedsWide(field, draft, win = window) {
@@ -81,18 +88,21 @@ export class CardReplies {
       this.open(id, card, { focus: false }).catch(error => this.say(error)).finally(() => { --this.loading; this.drain(); });
     }
   }
-  async open(id, card, { focus = true, timing = null, coverOnly = false, inlineHost = false } = {}) {
+  async open(id, card, { focus = true, timing = null, coverOnly = false, inlineHost = false, opener = null,
+    destination = null, recipientScope = null } = {}) {
     if (!card?.isConnected || this.disposed || this.registry.disposed) return null;
     let row = this.rows.get(id);
     if (!row) {
       let load = this.loads.get(id);
       if (!load) {
-        load = this.registry.initializeCard({ kind: 'message', id }, this.topic(), timing).then(async p => {
+        load = this.registry.initializeCard({ kind: 'message', id }, destination ?? this.topic(), timing).then(async p => {
           if (!p || !card.isConnected || this.disposed || this.registry.disposed || this.loads.get(id) !== load) {
             if (p && this.registry.cards.get(id) === p && this.registry.current !== p) this.registry.cards.delete(id);
             return null;
           }
-          this.offer(p);
+          if (destination && (p.source.topic_id !== destination.id || p.topic.id !== destination.id))
+            throw Error('This message changed topics. Open its reply again.');
+          this.offer(p, recipientScope?.reach);
           const root = this.template.cloneNode(true), prefix = `reply-${id}-`;
           const ids = new Map([...root.querySelectorAll('[id]')].map(el => [el.id, el.id.replace(/^inline-/, prefix)]));
           root.id = `${prefix}composer`; root.classList.remove('inline-composer'); root.classList.add('card-reply-composer');
@@ -103,11 +113,11 @@ export class CardReplies {
             }
           }
           root.querySelector('.sheet-close')?.remove();
-          const ui = new InlineComposer({ ...this.callbacks,
-            captureSend: p => {
+          const ui = new InlineComposer({ ...this.callbacks, ...recipientScope,
+            captureSend: (p, field) => {
               const current = this.rows.get(id);
               if (current?.p === p && !current.coverOnly && !current.inlineHost && this.shown(id))
-                return this.callbacks.captureDossierSend?.(current.card, current.ui.field);
+                return this.callbacks.captureDossierSend?.(current.card, field);
               return null;
             },
             pending: (p, editor, item) => {
@@ -124,19 +134,19 @@ export class CardReplies {
           this.rows.set(id, row);
           root.addEventListener('click', event => event.stopPropagation());
           root.addEventListener('keydown', event => {
-            if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || ui.bar.panel || ui.naming.sheet.open) return;
+            if (root.hidden || event.key !== 'Escape' || event.defaultPrevented ||
+                event.isComposing || ui.bar.panel || ui.naming.sheet.open) return;
             event.preventDefault(); event.stopPropagation(); this.close(id).catch(error => ui.notice(error));
           });
           const close = root.ownerDocument.createElement('button'); close.type = 'button'; close.className = 'card-reply-close';
-          close.textContent = '×'; close.title = 'Close, keeping the writing'; close.setAttribute('aria-label', 'Close reply, keeping the writing');
-          close.onclick = () => this.close(id).catch(error => ui.notice(error)); root.append(close);
-          const taller = ui.$('taller-field'); root.insertBefore(taller, ui.$('plus-button'));
-          taller.classList.add('reply-height'); taller.setAttribute('aria-label', 'Double reply height'); taller.title = 'Double reply height';
-          const paintHeight = () => { const tall = root.hasAttribute('data-tall'); taller.firstElementChild.textContent = tall ? '⌄' : '⌃'; taller.title = tall ? 'Restore reply height' : 'Double reply height'; taller.setAttribute('aria-label', taller.title); };
-          row.paintHeight = paintHeight; taller.addEventListener('click', paintHeight); paintHeight();
+          close.textContent = '×'; close.title = 'Close and clear the reply'; close.setAttribute('aria-label', close.title);
+          close.onclick = () => this.clear(id).catch(error => ui.notice(error)); root.append(close);
+          ui.$('taller-field').classList.add('reply-height');
+          ui.bar.setTall(false);
           ui.field.placeholder = 'Write a reply…'; ui.$('writing-to').hidden = true;
           this.mount(() => {
             this.place(id, row);
+            if (recipientScope) ui.$('recipient-input').removeAttribute('list');
             ui.show(p); root.hidden = coverOnly;
             if (!coverOnly) ui.bar.expand();
           });
@@ -158,6 +168,8 @@ export class CardReplies {
       try { row = await load; } finally { waited?.(); }
     }
     if (!row || this.disposed || this.registry.disposed) return null;
+    if (destination && row.p.topic.id !== destination.id) throw Error('This reply belongs to another topic.');
+    if (recipientScope) Object.assign(row.ui.callbacks, recipientScope);
     if (row.card !== card && (inlineHost || (row.inlineHost && focus))) {
       row.card.removeAttribute('data-card-reply');
       row.card = card;
@@ -170,6 +182,7 @@ export class CardReplies {
       this.closed.delete(id);
     }
     if (focus) {
+      row.opener = opener;
       for (const [otherId, other] of this.rows) {
         const editor = other.p.editors.reply;
         if (other !== row && other.clickOpened && !other.p.hidden && !keepsReply(editor)) await this.close(otherId, { focus: false });
@@ -178,11 +191,12 @@ export class CardReplies {
     } else if (coverOnly && row.p.hidden) row.coverOnly = true;
     if (this.closed.has(id)) return row.p;
     this.mount(() => { row.p.hidden = false; this.paint(); });
+    this.changed(id);
     if (focus && !this.registry.current) {
       row.ui.bar.expand(); row.ui.field.focus({ preventScroll: true }); revealCardReply(row.ui.field);
       if (timing && row.ui.field.ownerDocument.activeElement === row.ui.field) timingCall(timing, 'endpoint', 'reply_focused');
     }
-    this.changed(); return row.p;
+    return row.p;
   }
   async close(id, { focus = true } = {}) {
     const row = this.rows.get(id);
@@ -192,11 +206,41 @@ export class CardReplies {
     if (!await this.registry.hideCard(row.p, { current }) || !current()) return false;
     return this.hide(id, row, { focus });
   }
+  async clear(id) {
+    const row = this.rows.get(id);
+    if (!row || row.p.closing) return false;
+    const { p, ui } = row, opening = ui.opening;
+    const current = () => this.rows.get(id) === row && ui.opening === opening && !this.disposed;
+    const undo = await this.registry.clearCardReply(p, { current });
+    if (!undo) return current() && this.close(id);
+    if (current()) {
+      ui.drawEditor();
+      ui.paintRecipients();
+      this.hide(id, row);
+    }
+    const report = error => this.say(error);
+    showDossierUndo(ui.root.ownerDocument, 'Reply cleared', async () => {
+      try {
+        if (this.disposed || !await undo.restore()) return;
+        if (this.rows.get(id) !== row || !row.card.isConnected) return;
+        ui.drawEditor();
+        ui.paintRecipients();
+        if (!this.registry.current && !this.registry.pendingOpen) await this.open(id, row.card, { opener: row.opener });
+      } catch (error) { report(error); }
+      finally { await undo.expire().catch(report); }
+    }, undefined, 'Undo', { duration: 6000, stack: 'card-reply-undo-tray', expired: () => undo.expire().catch(report) });
+    return true;
+  }
   hide(id, row, { focus = true } = {}) {
     row.p.hidden = true;
     this.closed.add(id); row.ui.bar.close(); row.ui.root.hidden = true; row.card.removeAttribute('data-card-reply');
-    row.ui.root.removeAttribute('data-tall'); row.ui.$('taller-field').setAttribute('aria-pressed', 'false'); row.paintHeight?.();
-    if (focus) row.card.focus({ preventScroll: true }); this.changed(id); return true;
+    row.ui.bar.setTall(false);
+    if (focus) {
+      row.opener?.focus({ preventScroll: true });
+      if (!row.opener || row.card.ownerDocument.activeElement !== row.opener) row.card.focus({ preventScroll: true });
+    }
+    this.changed(id);
+    return true;
   }
   // Capture only the visible empty reply on which the action began. A later
   // receipt cannot close writing, a different card, or a new opening.
@@ -303,8 +347,10 @@ export class CardReplies {
       if (!hidden && !row.card.hasAttribute('data-card-reply')) {
         row.card.style.setProperty('--reply-message-height', `${row.sourceHeight}px`);
       }
+      const shownAgain = !hidden && row.ui.root.hidden;
       row.ui.root.hidden = hidden; row.card.toggleAttribute('data-card-reply', !hidden);
-      if (!hidden && row.ui.field.value !== row.p.editors.reply.draft.body && row.ui.root.ownerDocument.activeElement !== row.ui.field) row.ui.drawEditor();
+      if (!hidden && row.ui.field.value !== reply.draft.body && row.ui.root.ownerDocument.activeElement !== row.ui.field) row.ui.drawEditor();
+      else if (shownAgain && row.ui.bar.state === 'writing') row.ui.bar.fit();
       row.ui.paintStatus(); if (!hidden) row.ui.bar.expand();
     }
   }

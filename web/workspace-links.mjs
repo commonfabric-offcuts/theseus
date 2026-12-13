@@ -114,6 +114,14 @@ export class WorkspaceLinks {
     });
     this.url.addEventListener('input', () => { try { this.title.placeholder = new URL(linkURL(this.url.value)).hostname; } catch { this.title.placeholder = 'Title (defaults to the site address)'; } });
   }
+  get hasUnprotectedWriting() {
+    if (this.busy || this.commands.flights.size) return true;
+    if (!this.form.hidden) {
+      if (!this.record) return Boolean(this.url.value || this.title.value);
+      if (this.title.value !== this.record.title) return true;
+    }
+    return Boolean(this.newDraft?.url || this.newDraft?.title);
+  }
   reset() {
     this.resetScope();
     this.newDraft = null;

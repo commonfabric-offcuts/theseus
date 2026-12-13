@@ -67,7 +67,7 @@ export class DeckPage {
     // held: a refusal stopped saving until Try again. notebook: the Notebook's version when the page was read.
     // room: where an ask goes. talks: each stack's {replies, unread}, by its first message. asking: the ask being written.
     Object.assign(this, { base: null, source: null, notebook: null, acts: [], undos: [], sending: null, owed: false, held: false,
-      readOnly: false, deck: parseDeck(''), picked: 0, editing: null, room: null, roomConfirmed: false, talks: new Map(), asking: null, drafts: new Map(),
+      readOnly: false, deck: parseDeck(''), picked: 0, editing: null, room: null, roomConfirmed: false, roomScope: null, headerScope: null, talks: new Map(), asking: null, drafts: new Map(),
       // keyed: a key is acting (show).
       keyed: false });
     // The cards selected together, by index, the picked card among them; and where a ⇧ selection began, with
@@ -140,18 +140,22 @@ export class DeckPage {
     try {
       let notebook = null;
       if (this.source) {
-        if (!this.room?.agents.length) await this.readRoom();
+        this.syncRoomScope();
+        if (this.needsRoom()) await this.readRoom();
         notebook = (await this.read('memory_items', { owner_scope: this.source.owner_scope, limit: 1 })).relevant_versions.notebook;
         if (notebook === this.notebook) { await this.loadTalks(); return this.resume(); }
       }
       const source = await this.read('memory_current', { item_id: this.item });
       if (this.sending) { this.owed = true; return true; }
       const first = !this.source;
-      Object.assign(this, { source, notebook });
+      Object.assign(this, { source, notebook: source.relevant_versions?.notebook ?? notebook });
+      this.syncRoomScope();
       if (source.source_ref.revision !== this.base?.revision) this.rebase({ revision: source.source_ref.revision, body: source.body ?? '' });
       if (first) {
         const at = typeof this.recalled?.text === 'string' ? findCard(this.deck, this.recalled.text, this.recalled.at) : -1;
         if (at >= 0 && at !== this.picked) this.pick(at);
+        await this.paintHeader();
+      } else if (this.headerOutdated()) {
         await this.paintHeader();
       }
       await this.loadTalks();
@@ -184,29 +188,73 @@ export class DeckPage {
     if (this.header.description) this.header.description.textContent = this.described();
   }
 
+  ownerScope() { return this.source?.owner_scope ?? null; }
+
+  headerOutdated() {
+    const scope = this.ownerScope();
+    return Boolean(scope) && (!this.headerScope || this.headerScope.kind !== scope.kind || this.headerScope.id !== scope.id);
+  }
+
   async paintHeader() {
+    const scope = this.ownerScope();
+    if (!scope) return;
     const { eyebrow, title, description } = this.header;
-    title.textContent = this.source.title || 'Notebook page';
+    if (this.titleControl) this.paintTitle();
+    else if (!this.renameSeen) title.textContent = (this.writing?.value?.title ?? this.source?.title) || 'Notebook page';
     description.textContent = this.described();
-    const place = await this.place(this.source.owner_scope), back = this.node('a', '', `← ${place.title}`);
+    const place = await this.place(scope);
+    if (this.listening.signal.aborted) return;
+    const current = this.ownerScope();
+    if (!current || current.kind !== scope.kind || current.id !== scope.id) return;
+    const back = this.node('a', '', `← ${place.title}`);
     back.href = place.href;
     eyebrow.replaceChildren(back);
+    this.headerScope = { kind: scope.kind, id: scope.id };
     await this.readRoom();
   }
 
   // An unavailable room is retried by the next followed commit or header paint.
-  // Share overlapping reads; failure stays quiet and keeps a previously known room.
+  // Once confirmed (including an agentless topic), unrelated commits do not re-read it.
+  // Share overlapping reads for the same scope; moving scopes drops the old room at once.
+  syncRoomScope() {
+    const scope = this.ownerScope();
+    if (this.roomScope && (!scope || this.roomScope.kind !== scope.kind || this.roomScope.id !== scope.id)) {
+      this.room = null;
+      this.roomConfirmed = false;
+      this.roomScope = null;
+    }
+  }
+
+  needsRoom() {
+    this.syncRoomScope();
+    const scope = this.ownerScope();
+    return Boolean(scope) && (!this.roomConfirmed || (!this.room && scope.kind === 'topic'));
+  }
+
   readRoom() {
-    if (this.listening.signal.aborted || !this.source) return;
-    if (this.roomReading) return this.roomReading;
-    const scope = {...this.source.owner_scope};
-    this.roomReading = Promise.resolve().then(() => this.askIn?.(scope)).then(room => {
-      if (this.listening.signal.aborted || this.source?.owner_scope.kind !== scope.kind || this.source?.owner_scope.id !== scope.id) return;
+    const current = this.ownerScope();
+    if (this.listening.signal.aborted || !current) return;
+    this.syncRoomScope();
+    const scope = { kind: current.kind, id: current.id };
+    if (this.roomReading && this.roomReadingScope?.kind === scope.kind && this.roomReadingScope?.id === scope.id) {
+      return this.roomReading;
+    }
+    this.roomReadingScope = scope;
+    const reading = Promise.resolve().then(() => this.askIn?.(scope)).then(room => {
+      const latest = this.ownerScope();
+      if (this.listening.signal.aborted || latest?.kind !== scope.kind || latest?.id !== scope.id) return;
       this.room = room ?? null;
       this.roomConfirmed = true;
+      this.roomScope = scope;
       this.paint();
-    }, () => {}).finally(() => { this.roomReading = null; });
-    return this.roomReading;
+    }, () => {}).finally(() => {
+      if (this.roomReading === reading) {
+        this.roomReading = null;
+        this.roomReadingScope = null;
+      }
+    });
+    this.roomReading = reading;
+    return reading;
   }
 
   // How many replies each card's stack has, and how many of them wait unread
@@ -931,7 +979,7 @@ export class DeckPage {
     const chatWhy=this.readOnly?'You cannot write this Notebook page.':
       this.drafted()?'Clear Draft to ask an agent about this card.':
       this.asking?'Finish or cancel the current question first.':
-      !this.room?.agents.length?(!this.room&&!this.roomConfirmed?'Who can be asked is not confirmed yet.':this.source?.owner_scope?.kind==='workspace'
+      !this.room?.agents.length?(!this.room&&!this.roomConfirmed?'Who can be asked is not confirmed yet.':this.ownerScope()?.kind==='workspace'
         ?'No agent in this outcome’s Conversation yet':'No agent in this topic yet'):'';
     const writable=()=>this.cardAt(ref)>=0&&this.cardWritable();
     const current=cardDetails(this.deck.cards[at].words).color??null;

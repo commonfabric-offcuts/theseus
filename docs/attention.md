@@ -1,8 +1,16 @@
 # What waits for the reader
 
+New and waiting signals on the page share one highlight palette. The outline
+shows a filled question mark for a wait on the reader, with the count beside
+it when Core supplies one. Plain unread and revision counts use neutral grey.
+In the Dock, the unread marker shows its count when the dossier waits on
+the reader and a dot when it is only new. The unread action still leads to the
+oldest unread message, and its row keeps the count in the accessible name.
+
 Unread counts come from the deliveries Core already keeps, plus the messages
 a person has marked unread to come back to (below). A message is unread for a
-reader while its delivery to them is pending, or while they have it marked.
+reader while an eligible delivery to them is pending, or while they have it
+marked.
 Reading through it on screen, replying to it, thumbing it up (docs/thumbs.md),
 or acknowledging it settles the delivery. Opening the message to read it
 clears a mark, and so does the person's 👍 given on it, or their ✅ or 🚫 on
@@ -13,34 +21,27 @@ Reader about it) settles their own delivery of that message, in the same act,
 when it is pending in an active group; it settles nothing else and clears no
 mark. An agent's deliveries are the work it is woken for, which it acknowledges
 itself with `delivery.ack` ([agent-cli.md](agent-cli.md)), so an agent's reply
-settles nothing. A message between others is never unread for a person
-(below).
+settles nothing.
 
 Signal also alerts a person named by another person if their sender is configured and the message is still unread in an open outcome.
 
 ## Messages between others
 
-A person sees every message in a topic, sorted by whom it is for:
+A person's pending delivery counts when the message names them, replies to
+one of their messages, or names nobody and belongs to a topic or dossier
+they started. Their own messages are always read. Core applies the same rule
+to existing deliveries, including any still pending for a broadcast in
+someone else's topic and dossier. An agent's pending deliveries continue
+to be its work.
 
-- **For them**: a message sent to them by name, a message to everyone in the
-  topic (it names nobody), a reply to a message of theirs, and their own
-  messages. These are shown and counted as before.
-- **Between others**: a message sent by name to others, which neither names
-  the person nor answers a message of theirs. It is shown, folded (below), and
-  it is never unread for them. Core records the person's delivery of it
-  already settled, in the act that sends it, so it adds to no count
-  (`workspace_topics`, `workspaces`, `attention`), raises no notification, and
-  never holds the New line; the counts and the line agree because both read
-  the same deliveries. Schema version 25 settles, once, what earlier versions
-  left pending for a person in such messages, and works each person's group
-  and schedule counters out again from their pending rows.
+Quiet messages remain on the record without a New badge, number, dot, or
+notification. An unaddressed message remains a full card. A message sent by
+name to others, which neither names the reader nor replies to their message,
+keeps its folded line (below). Core records the person's delivery of that
+message already settled at send. Schema version 25 settled older deliveries
+of that form.
 
-The rule uses the message's own addressees and the author of the message it
-answers; nothing new is stored. It applies to people only: an agent's
-deliveries are the work it is woken for, so an agent in the topic still gets a
-message between others queued as before, and its wakes are unchanged.
-
-A person who marks a message between others unread has it counted, like any
+A person who marks a quiet message unread has it counted, like any
 mark: one more unread, holding the New line, until they open it to read it or
 clear the mark. Reading through the topic leaves the mark, as it does
 anywhere.
@@ -108,6 +109,26 @@ Archiving settles nothing. `workspace_topics` with `archived: true` still
 shows each archived topic's own `unread`, `addressed` and `waiting_on`, and
 when the topic is unarchived its counts return everywhere.
 
+A dossier the reader archived or moved to Trash contributes no wait to their
+topic badge, Waiting on you, or For you. Counts use the same dossier placement
+as the feed. A wait counts when its dossier is back in the feed, and the
+Waiting on you link skips hidden asks to reach a visible one. A topic-level
+wait someone explicitly set still belongs to the whole topic. The dossier's
+cover and the Ask's answer state keep their recorded waits, and other readers
+keep their own views of them.
+
+For you shows a yellow drop when a new wait enters the existing list after
+the first read. Already counted dossiers, the reader's own acts, and release
+notices do not create drops. The drop lands on the counter or the folded
+window's yellow New badge. The phone header shows a drop while the sheet is
+closed, and opening the sheet or a closed desktop window plays up to three
+arrivals from the current scope. A hidden tab uses its existing refresh to
+catch up when shown again. Reduced motion uses a single brightness pulse.
+Rows and accessible totals use the existing read immediately. The arrival
+effect uses one overlay with up to three reusable marks, and its visual count
+steps on contact. A wait that arrives after a fall begins goes into the next
+batch. The animation makes no additional reads and does not move the feed.
+
 A person sent a message by name keeps reading that message after they lose
 its topic, but can no longer read through the topic; `topic_readable` is
 false, and they settle it with `delivery.ack`. When the topic is archived, a
@@ -129,8 +150,10 @@ any in archived topics of outcomes the reader owns or belongs to.
 
 Each waiting row keeps a copy of its topic's state time and archive flag, so
 what waits on a reader is read from one index on (reader, archived, state
-time): `waiting_on_me` counts the reader's rows in that index, without reading
-the topics, and `latest_waiting` reads the newest five in index order.
+time). `waiting_on_me` counts topics with a visible Ask or an explicit topic
+wait. When a dossier is archived or trashed, another visible Ask can represent
+its topic. `latest_waiting` orders those topics by the resulting wait time and
+loads the titles for the newest five.
 Schema version 12 adds those copies; the upgrade also drops any waiting row
 for someone who had already lost its topic, and stepping back keeps the rest.
 The first form of that upgrade timed messages without adding the copies, yet
@@ -143,10 +166,11 @@ step, and finishes it before stepping back too.
 A message sent to someone by name says whether it asks or tells them
 ([agent-cli.md](agent-cli.md#asking-and-telling)); an agent must say which,
 and a person's message that says neither is a tell. An asking message makes its
-topic wait on each person it asks, in the same act that sends it, and the
-wait ends by itself when that person next writes in the topic, whatever they
-write and whoever they name: writing there answers every ask that waits on
-them in that topic. A person's 👍 on one ask to them answers that ask alone,
+topic wait on each person it asks, in the same act that sends it. An eligible
+reply to that Ask clears its wait on the person who replied. If their reply
+is itself an Ask to the original asker, it gets its own wait and the original
+Ask stays open. Older writing retains its recorded effect. A person's 👍 on
+one ask to them answers that ask alone,
 yes, and taking the 👍 back makes it wait again ([thumbs.md](thumbs.md#a-thumbs-up-answers-an-ask)).
 A person's whisper that replies to one ask to them, sent to the agent that
 asked it, answers that ask alone in the same way (item 307,
@@ -437,7 +461,7 @@ anything. Messages are listed newest first, so everything the line sits under
 is either newer than that message or that message itself.
 
 Read is exactly what the counts above hold. A message is unread while its
-delivery to the reader is pending in an active group or while they have it
+eligible delivery to the reader is pending in an active group or while they have it
 marked unread; reading it on screen, opening it in the Reader, replying to it
 or Mark read settles its delivery, and opening it, or a 👍 or go-ahead
 answer given on it, clears a mark. The
@@ -675,14 +699,14 @@ opens the topic at the oldest message still unread for the reader
 topic list, pressing the rest of a row with an unread count makes that same
 landing (item 1174); without a count its opening behavior is unchanged. The
 right rail's pointer row keeps its existing opening behavior. The page reads
-in older pages of the topic as far as that message,
-however far up it is, and on to the first message of the dossier it is in, so
-the dossier is drawn whole rather than from the message; it opens the dossier,
-expands its earlier row as far as the message (docs/reply-stacks.md, "Earlier
-messages"), and brings it whole into view with the keys on it; on a phone the
-drawer closes first. Return on a topic row with an unread count makes the same
-landing, in either rail; without a count it opens the topic as before. The
-"More new below" button also brings the message whole into its open dossier.
+older topic pages as needed to reach the message and its dossier. In an open
+dossier the landing expands the earlier row as far as the message. In a closed
+dossier the landing shows just the target among the hidden messages and keeps
+the chevron and saved level closed (item 802, docs/reply-stacks.md, "Earlier
+messages"). The target comes into view whole with the keys on it. On a phone
+the drawer closes first. Return on a topic row with an unread count makes
+the same landing in either rail. The "More new below" button follows the same
+disclosure rules.
 These explicit reading acts capture the message's unread-mark revision before
 loading its older pages and clear only that revision once the card is shown,
 focused and on screen. A mark renewed while loading survives; a background

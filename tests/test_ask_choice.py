@@ -25,7 +25,7 @@ class AskChoiceCase(fixtures.ReaderCase):
                 self.assertEqual(_ask_wait_text(body), expected)
 
     def ask(self, *, topic="t1", people=("owner",), options=("First", "Second"), go_ahead=False, parent=None, sender="agent-a",
-            default=None, body="Which option?"):
+            default=None, body="Which option?", closes=None):
         cover = self.store.view(sender, "dossier_cover", {"message_id": parent}) if parent else None
         args = {
             "body": body, "addressees": list(people), "intent": "ask", "go_ahead": go_ahead,
@@ -34,7 +34,8 @@ class AskChoiceCase(fixtures.ReaderCase):
                 "cover_revision": cover["cover_revision"] if cover else 0,
                 "questions": [
                     {"actor_id": person, "text": "Which option?", "options": list(options),
-                     "default": options[0] if options else default, "reason": None if options else "An open question"}
+                     "default": options[0] if options else default, "reason": None if options else "An open question",
+                     **({"closes": closes} if closes is not None else {})}
                     for person in people
                 ],
             },
@@ -62,6 +63,158 @@ class AskChoiceCase(fixtures.ReaderCase):
     def reopen_stale(self, ask, reply, *, actor="owner", op=None):
         return self.command("message.reopen_stale", {"reply_id": reply}, target={"message_id": ask},
                             actor=actor, op=op)
+
+    def archive_roots(self, actor="owner"):
+        page = self.store.view(actor, "dossier_archive", {"topic_id": "t1"})
+        self.assertNotIn("error", page, page)
+        return [row["message_id"] for row in page["items"]]
+
+    def test_mark_done_archives_only_for_the_chooser_and_can_be_undone(self):
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
+                                    {"workspace_id": "w1"}, {"workspace_revision": version}))
+        self.participation("other-reader", True)
+        root = self.ask(people=("other-reader",))
+        ask = self.ask(parent=root, options=("Looks right · Mark done", "Something's off"), closes=0)
+        self.committed(self.command("message.mark", {"marked": True}, {"message_id": root}, {"mark_revision": 0}))
+        old_state = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["state"]
+        positions = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})
+        order_key = positions["items"][0]["stack_position"]["order_key"]
+        answered = self.choose(ask, 0, op="choose-and-close")
+        receipt = self.committed(answered)
+        reply = receipt["choice"]["reply_id"]
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (reply,))[0][0]
+        self.assertEqual(receipt.get("archived"), {"root_id": root, "through": through, "aside_revision": 1})
+        self.assertEqual(answered, self.choose(ask, 0, op="choose-and-close"))
+        self.assertEqual(self.archive_roots(), [root])
+        self.assertEqual(self.archive_roots("other-reader"), [])
+        done = {"ask_id": ask, "reply_id": reply}
+        archive = self.store.view("owner", "dossier_archive", {"topic_id": "t1"})
+        self.assertEqual(archive["items"][0]["aside_done"], done)
+        for actor, expected in (("owner", done), ("other-reader", None)):
+            positions = self.store.view(actor, "stack_positions", {"topic_id": "t1", "message_ids": [root]})
+            self.assertEqual(positions["items"][0]["stack_position"].get("aside_done"), expected)
+        feed = self.store.view("owner", "topic_dossiers", {"topic_id": "t1"})
+        self.assertNotIn(root, [item["root_id"] for item in feed["dossiers"]])
+        self.assertFalse(self.sql("SELECT 1 FROM deliveries WHERE message_id=? "
+                                  "AND recipient_id='owner' AND state='pending'", (ask,)))
+        self.assertEqual(self.store.view("owner", "marks", {"topic_id": "t1"})["items"], [])
+        self.assertTrue(self.sql("SELECT 1 FROM deliveries WHERE message_id=? "
+                                 "AND recipient_id='other-reader' AND state='pending'", (root,)))
+        (raw,), = self.sql("SELECT value FROM message_acts WHERE message_id=? AND kind='aside' AND owner='owner'", (root,))
+        self.assertEqual(json.loads(raw)["done"], {"ask_id": ask, "reply_id": reply})
+        self.assertEqual(self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["state"], old_state)
+        self.assertEqual(self.store.view("owner", "for_you", {})["count"], 0)
+        self.assertEqual(self.store.view("other-reader", "for_you", {})["count"], 1)
+
+        self.rejected(self.command("stack.aside", {"through": None}, {"message_id": root},
+                                   {"aside_revision": 0}), "REVISION_CONFLICT")
+        self.committed(self.command("stack.aside", {"through": None, "key": order_key},
+                                    {"message_id": root}, {"aside_revision": 1}))
+        self.assertEqual(self.archive_roots(), [])
+        positions = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})
+        self.assertNotIn("aside_done", positions["items"][0]["stack_position"])
+        active, link = self.link(ask)
+        self.assertEqual((active, link["choice"]), (0, receipt["choice"]))
+
+    def test_plain_stale_and_trash_choices_do_not_archive(self):
+        options = ("Looks right · Mark done", "Something's off", "Looks right")
+        for ordinal in (1, 2):
+            ask = self.ask(options=options, closes=0)
+            self.assertNotIn("archived", self.committed(self.choose(ask, ordinal)))
+        stale = self.ask(options=options, closes=0)
+        self.assertNotIn("archived", self.committed(self.close_stale(stale)))
+        trashed = self.ask(options=options, closes=0)
+        self.committed(self.command("stack.trash", {"trashed": True}, {"message_id": trashed}, {"trash_revision": 0}))
+        self.assertNotIn("archived", self.committed(self.choose(trashed, 0)))
+        self.assertEqual(self.archive_roots(), [])
+        self.assertEqual(self.sql("SELECT message_id FROM message_acts WHERE kind='aside'"), [])
+
+    def test_mark_done_cannot_archive_a_different_dossier_after_a_join(self):
+        closing = self.ask(options=("Looks right · Mark done", "Keep open"), closes=0)
+        unrelated = self.ask(sender="agent-b")
+        self.committed(self.command("stack.join", {"into": unrelated}, {"message_id": closing}, {"join_revision": 0}))
+        receipt = self.committed(self.choose(closing, 0))
+        self.assertNotIn("archived", receipt)
+        self.assertEqual(self.archive_roots(), [])
+        self.assertTrue(self.sql("SELECT 1 FROM deliveries WHERE message_id=? "
+                                 "AND recipient_id='owner' AND state='pending'", (unrelated,)))
+        self.assertEqual(self.link(closing)[0], 0)
+        self.assertEqual(self.link(unrelated)[0], 1)
+
+    def test_mark_done_shelves_a_starred_dossier(self):
+        ask = self.ask(options=("Looks right · Mark done", "Keep open"), closes=0)
+        self.committed(self.command("message.star", {"starred": True}, {"message_id": ask}, {"star_revision": 0}))
+        receipt = self.committed(self.choose(ask, 0))
+        self.assertEqual(receipt.get("archived", {}).get("root_id"), ask)
+        self.assertEqual(self.archive_roots(), [ask])
+        dock = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})
+        self.assertNotIn(ask, [item["root_id"] for item in dock["items"]])
+        archive = self.store.view("owner", "dossier_archive", {"topic_id": "t1"})
+        self.assertTrue(archive["items"][0]["starred"])
+        self.assertEqual(archive["items"][0]["aside_done"]["ask_id"], ask)
+        feed = self.store.view("owner", "topic_dossiers", {"topic_id": "t1"})
+        self.assertNotIn(ask, [item["root_id"] for item in feed["dossiers"]])
+
+    def test_written_default_reply_settles_the_ask_without_starting_another(self):
+        other = self.ask(sender="agent-b")
+        ask = self.ask(parent=other)
+        self.assertTrue(self.source({"kind": "message", "id": ask})["question"]["can_answer_by_reply"])
+        sent = self.send("i'm going to hold on this decision for now, ask me again tomorrow morning",
+                         addressees=["agent-a"], intent="reply_default")
+        self.assertEqual(self.sql("SELECT intent, reply_to FROM messages WHERE id=?", (sent["id"],)), [("tell", ask)])
+        answer = self.source({"kind": "message", "id": sent["id"]})
+        self.assertEqual(sent["receipt"]["result"]["answered_ask"], {"id": ask, "at_ms": answer["sent_ms"]})
+        self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["state"], "answered")
+        self.assertEqual(self.source({"kind": "message", "id": other})["question"]["waiting_on"], ["owner"])
+        self.assertEqual(self.waiting(ask), {(other, "owner")})
+        self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE topic_id='t1'"), [("owner",)])
+
+    def test_question_back_keeps_the_original_choices_and_cover_wait(self):
+        ask = self.ask()
+        back = self.send("Which dates do the options cover?", addressees=["agent-a"], intent="reply_default")["id"]
+
+        def state(message, actor="owner"):
+            return self.source({"kind": "message", "id": message}, actor)["question"]
+
+        original = state(ask)
+        self.assertEqual(original["waiting_on"], ["owner"])
+        self.assertTrue(original["choice_rows"][0]["can_choose"])
+        self.assertEqual(self.waiting(ask), {(ask, "owner")})
+        self.assertEqual(state(back, "agent-a")["waiting_on"], ["agent-a"])
+
+        self.committed(self.command("message.post", {
+            "body": "Both options cover Friday.",
+            "reply_to": back,
+            "reply_without_quote": "The dates answer the whole clarification.",
+            "addressees": ["owner"],
+            "intent": "tell",
+        }, target={"topic_id": "t1"}, actor="agent-a"))
+        self.assertEqual(state(back, "agent-a")["state"], "answered")
+        self.assertEqual(state(ask)["waiting_on"], ["owner"])
+        self.assertEqual(self.waiting(ask), {(ask, "owner")})
+
+        chosen = self.committed(self.choose(ask))["choice"]
+        self.assertEqual(state(ask)["state"], "answered")
+        self.assertEqual(self.waiting(ask), set())
+
+        self.committed(self.command("message.retract", {}, target={"message_id": chosen["reply_id"]}))
+        self.assertEqual(state(ask)["waiting_on"], ["owner"])
+        self.assertEqual(self.waiting(ask), {(ask, "owner")})
+        self.committed(self.choose(ask))
+        self.assertEqual(state(ask)["state"], "answered")
+
+    def test_only_an_ask_to_the_original_asker_keeps_the_cover_wait(self):
+        self.participation("agent-b", True)
+        for intent, recipient, body in (
+            ("ask", "agent-b", "Can you book the room?"),
+            ("tell", "agent-a", "The first date works."),
+        ):
+            with self.subTest(intent=intent, recipient=recipient):
+                ask = self.ask()
+                self.send(body, addressees=[recipient], intent=intent)
+                self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["state"], "answered")
+                self.assertEqual(self.waiting(ask), set())
 
     def test_stale_reply_settles_only_its_wait_and_either_party_can_reopen_it(self):
         self.participation("other-reader", True)
@@ -343,8 +496,8 @@ class AskChoiceCase(fixtures.ReaderCase):
         cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
         self.assertFalse(cover and any("ask_context" in row for row in cover["waiting"]))
 
-    def test_failure_after_link_update_rolls_back_reply_wait_and_receipt(self):
-        ask = self.ask()
+    def test_failure_after_link_update_rolls_back_reply_wait_archive_and_receipt(self):
+        ask = self.ask(options=("Keep open", "Looks right · Mark done"), closes=1)
         before = self.records()
         publish = self.store._command_message_choose
 
@@ -356,4 +509,5 @@ class AskChoiceCase(fixtures.ReaderCase):
             with self.assertRaisesRegex(RuntimeError, "injected before the Core receipt"):
                 self.choose(ask, op="interrupted-choice")
         self.assertEqual(self.records(), before)
-        self.committed(self.choose(ask, op="interrupted-choice"))
+        result = self.committed(self.choose(ask, op="interrupted-choice"))
+        self.assertEqual(result["archived"]["root_id"], ask)

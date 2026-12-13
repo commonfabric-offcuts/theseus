@@ -94,27 +94,28 @@ export async function archiveRevealOutcomes({browser,control,facts,evidence}){
       const outcome=page.locator(`.ol-outcome[data-workspace-id="${workspace}"]`),area=outcome.locator('.ol-own');
       await outcome.waitFor();if(await outcome.locator('.ol-topics').evaluate(el=>el.hidden))await outcome.locator('.ol-disclosure').click();
       await page.waitForFunction(({workspace,topic})=>{const o=document.querySelector(`.ol-outcome[data-workspace-id="${workspace}"]`);
-        return o?.querySelector(`a[data-topic-id="${topic}"]`)&&o.querySelectorAll('.ol-topic-list>a[data-topic-id]').length>=8&&o.querySelector('.ol-own[data-topic-fold]');},{workspace,topic});
+        const btn=o?.querySelector('button.ol-topic-more');
+        return o?.querySelector(`a[data-topic-id="${topic}"]`)&&btn&&!btn.hidden&&btn.getAttribute('aria-expanded')==='false';},{workspace,topic});
       const truth=()=>view(control,facts,'topic_messages',{topic_id:topic,message_ids:ids});
       row.before=await truth();check('exact two Core dossiers start unarchived',()=>{for(const id of ids)assert.equal(row.before.items.find(i=>i.id===id).stack_position.below,false);});
       const head=page.locator(`#messages .reply-stack[data-stack="${ids[0]}"] .stack-head`).first();await head.waitFor();
-      const peek=await area.locator('[data-rail-fold=peek]').boundingBox();assert.ok(peek);
-      await page.mouse.move(peek.x+30,peek.y+8);await page.waitForFunction(workspace=>document.querySelector(`.ol-outcome[data-workspace-id="${workspace}"] .ol-own`)?.hasAttribute('data-topic-revealed'),workspace);
+      await area.locator('button.ol-topic-more').click();
+      await page.waitForFunction(workspace=>document.querySelector(`.ol-outcome[data-workspace-id="${workspace}"] button.ol-topic-more`)?.getAttribute('aria-expanded')==='true',workspace);
       row.inputStart=await page.evaluate(()=>window.input1215.length);
       const point=await head.boundingBox();assert.ok(point);await page.mouse.move(point.x+point.width/2,point.y+point.height/2);await page.mouse.wheel(0,25);
       // Wait for the browser's native event to reach the page before inspecting it.
       await page.waitForFunction(()=>window.input1215.some(e=>e.type==='wheel'&&e.deltaY===25&&e.trusted));
-      row.afterVertical=await truth();check('native vertical scroll preserves reveal and both Core dossiers',()=>{
+      row.afterVertical=await truth();check('native vertical scroll preserves expanded topic list and both Core dossiers',()=>{
         assert.deepEqual(row.afterVertical.items.map(i=>[i.id,i.stack_position.below]),row.before.items.map(i=>[i.id,i.stack_position.below]));
-      });row.verticalReveal=await area.getAttribute('data-topic-revealed');
-      check('vertical wheel leaves pointer reveal latched',()=>assert.equal(row.verticalReveal,''));
+      });row.verticalReveal=await area.locator('button.ol-topic-more').getAttribute('aria-expanded');
+      check('vertical wheel leaves expanded topic list open',()=>assert.equal(row.verticalReveal,'true'));
       const next=await head.boundingBox();await page.mouse.move(next.x+next.width/2,next.y+next.height/2);await page.mouse.wheel(-120,0);
       const sent=await receipt('stack.aside');row.archiveReceipt=sent;
       check('horizontal gesture commits exact dossier archive operation',()=>{assert.equal(sent.receipt.status,'committed');assert.equal(sent.request.target.message_id,ids[0]);});
       row.afterArchive=await until(truth,s=>s.items.find(i=>i.id===ids[0])?.stack_position.below===true,'Exact Core dossier archive');
       check('Core archives intended dossier and preserves other dossier',()=>{assert.equal(row.afterArchive.items.find(i=>i.id===ids[0]).stack_position.below,true);assert.equal(row.afterArchive.items.find(i=>i.id===ids[1]).stack_position.below,false);});
-      row.horizontalReveal=await area.getAttribute('data-topic-revealed');
-      check('horizontal wheel closes pointer reveal',()=>assert.equal(row.horizontalReveal,null));
+      row.horizontalReveal=await area.locator('button.ol-topic-more').getAttribute('aria-expanded');
+      check('horizontal wheel leaves remembered expanded topic list open',()=>assert.equal(row.horizontalReveal,'true'));
       await page.locator(`.shelf-dossier[data-id="${ids[0]}"]`).waitFor();
       row.native=await page.evaluate(start=>window.input1215.slice(start),row.inputStart);
       check('archive used trusted wheel on exact dossier head with no click or key',()=>{

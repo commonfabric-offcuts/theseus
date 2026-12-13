@@ -351,7 +351,9 @@ export async function item721Compose(h) {
       await picture(p, 'item-721-source-selection');
       // Fold through the actual message menu, then use hover/touch Reply on its
       // row: the page reveals it for this visit without saving an unfold act.
-      await light(p, data.id); await press(p, '.message-bar [data-act="fold"]');
+      await light(p, data.id);
+      await press(p, '.message-bar [data-act="more"]');
+      await press(p, '.message-menu-list [role="menuitem"]:text-is("Fold")');
       await until(p, s => document.querySelector(s).dataset.folded === 'true', 'source saved folded', card(data.id));
       const commands = [];
       p.on('request', request => { if (request.url().endsWith('/api/command')) commands.push(request.postDataJSON()); });

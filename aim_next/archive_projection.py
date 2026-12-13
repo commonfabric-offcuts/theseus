@@ -9,7 +9,7 @@ from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import words
 from .stacks import ARCHIVED_ASIDE, MEMBERS, StackRoots, _dossier_totals, dossier_starred, human_reader, topic_stars
-from .topic_reading import unread_groups
+from .topic_reading import unread_delivery, unread_groups
 from .whispers import VISIBLE
 
 
@@ -52,7 +52,8 @@ def dossier_unread(db, actor, root, groups):
         " WHERE m.author_id<>:actor AND ("
         " EXISTS(SELECT 1 FROM deliveries d INDEXED BY ordinary_message_delivery"
         " WHERE d.message_id=m.id AND d.recipient_id=:actor AND d.answer_id IS NULL"
-        " AND d.state='pending' AND d.group_id IN (SELECT value FROM json_each(:groups)))"
+        " AND d.state='pending' AND d.group_id IN (SELECT value FROM json_each(:groups))"
+        + unread_delivery(":actor", root=":root", creator="t.creator_id") + ")"
         " OR EXISTS(SELECT 1 FROM message_marks k WHERE k.actor_id=:actor AND k.message_id=m.id AND " + MARKED_BY_MESSAGE + "))",
         {"actor": actor, "root": root, "groups": groups}).fetchone()[0]
 
@@ -84,6 +85,7 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
         "WITH ranked AS ("
         " SELECT a.message_id, a.revision, json_extract(a.value,'$.through') AS through,"
         " json_extract(a.value,'$.request.agent_id') AS archived_by,"
+        " json_extract(a.value,'$.done') AS aside_done,"
         " m.seq, m.author_id, author.kind AS author_kind,"
         " coalesce(o.key,m.seq) AS rank, coalesce(o.tie,m.seq) AS tie, coalesce(o.entry_key,m.seq) AS entry_key,"
         " " + starred + " AS starred"
@@ -97,7 +99,7 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
         " WHERE b.message_id=a.message_id AND b.kind='aside' AND b.owner=:actor)"
         " AND coalesce((SELECT json_extract(b.value,'$.trashed') FROM message_acts b"
         " WHERE b.message_id=a.message_id AND b.kind='trash' AND b.owner=:actor ORDER BY b.revision DESC LIMIT 1),0)=0"
-        ") SELECT * FROM ranked WHERE (NOT :keep_starred OR NOT starred)"
+        ") SELECT * FROM ranked WHERE (NOT :keep_starred OR NOT starred OR aside_done IS NOT NULL)"
         " AND (starred,rank,tie,seq)<(:tier,:rank,:tie,:seq)"
         " ORDER BY starred DESC,rank DESC,tie DESC,seq DESC LIMIT :budget", params).fetchall()
     items, at, following, last = [], 0, 0, None
@@ -128,6 +130,7 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
             "order_key": row["rank"], "order_tie": row["tie"], "order_entry_key": row["entry_key"], "latest": latest,
             "unread": dossier_unread(db, actor, root, groups),
             **({"archived_by": row["archived_by"]} if row["archived_by"] else {}),
+            **({"aside_done": json.loads(row["aside_done"])} if row["aside_done"] else {}),
         })
         last = row
     remaining = following if at == len(candidates) and following <= 8 else None

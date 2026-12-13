@@ -2,6 +2,7 @@
 // It captures only the selected card; opening, writing and quoting stay with
 // replyMessage / Reader.quoteFrom (docs/dossier-selection-quote.md).
 import { cardIn } from './fold.mjs';
+import { cardPassageWords } from './feed-passages.mjs';
 import { drawnText, drawnRevision, sourcePosition } from './message-format.mjs';
 
 const element = node => node?.nodeType === 1 ? node : node?.parentElement;
@@ -71,7 +72,7 @@ export class DossierSelectionQuote {
       const selection = this.doc.getSelection();
       if (!this.phone.matches || selection?.isCollapsed !== false) return;
       const at = element(event.target), entry = this.entryOf(at), card = entry && (this.surface ? this.surface.cardOf(entry) : cardIn(entry));
-      const words = this.surface ? this.surface.wordsOf(card) : card?.querySelector(':scope > .message-preview');
+      const words = this.surface ? this.surface.wordsOf(card) : cardPassageWords(card, at);
       if (!words || !(this.surface ? this.surface.accepts(card) : card.closest('.reply-stack')) || at.closest('a,input,textarea,select,[contenteditable]')) return;
       if (at.closest('button,[role=button]') !== card) return;
       let touchesWords = false;
@@ -127,7 +128,7 @@ export class DossierSelectionQuote {
     if (sameRange(range, this.invalid)) return null;
     this.invalid = null;
     const entry = this.entryOf(range.startContainer), card = entry && (this.surface ? this.surface.cardOf(entry) : cardIn(entry));
-    const words = this.surface ? this.surface.wordsOf(card) : card?.querySelector(':scope > .message-preview');
+    const words = this.surface ? this.surface.wordsOf(card) : cardPassageWords(card, range.startContainer);
     if (!words || !words.contains(range.startContainer) || !words.contains(range.endContainer) ||
         !(this.surface ? this.surface.accepts(card) : card.closest('.reply-stack'))) return null;
     // Use the same selection mapping as Return on the card, including whole
@@ -154,7 +155,7 @@ export class DossierSelectionQuote {
       : drawnRevision(words) === excerpt.revision && offsets();
     return this.available() && this.eligible(id, entry) && this.host.contains(entry) &&
       (this.surface ? this.surface.cardOf(entry) === card && this.surface.wordsOf(card) === words && this.surface.accepts(card) :
-        cardIn(entry) === card && card.querySelector(':scope > .message-preview') === words &&
+        cardIn(entry) === card && cardPassageWords(card, range.startContainer) === words &&
         Boolean(card.closest('.reply-stack'))) && target &&
       typeof body === 'string' && drawnText(words) === body && matchesRevision();
   }

@@ -11,6 +11,7 @@ import json
 import re
 import shlex
 
+from .agent_tldr import GUIDANCE as TLDR_GUIDANCE
 from .cover_echo import COVER_FIRST
 from .cover_values import COVER_KIND_GUIDANCE
 
@@ -107,6 +108,7 @@ def developer_instructions(actor_id, cli, profile_path, broker=None):
         "Every agent reply (reply, post --reply-to, whisper or prepared send) must name a passage or say why it has no quote.",
         "Read source's raw Markdown and current revision; use --quote-revision N --quote-start S --quote-end E (zero-based Unicode code points).",
         "Core inserts that exact passage. Alternatively pass --without-quote REASON; Core shows the reason. A missing or stale choice is refused.",
+        TLDR_GUIDANCE,
         "The reply examples below also need your actual chosen passage flags or explicit reason.",
         "For progress: cover MESSAGE --now \"The build is running\" --next \"Verify the build\"",
         "In an outcome's conversation add --part while work is still owed; ordinary topics do not accept --part.",

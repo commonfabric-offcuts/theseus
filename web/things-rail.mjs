@@ -1,6 +1,6 @@
 import { nameForId } from './actor-names.mjs';
 // The right rail of a topic or an outcome's Conversation (docs/rails.md).
-// Open dossiers comes above Notebook on ordinary topic pages. Pull requests, Files,
+// The Dock comes above Notebook on ordinary topic pages. Pull requests, Files,
 // Waiting for…, Previews and
 // Skills and tools show when present; Pipeline is last. A topic always lists
 // its own pages and references. There is no scope switch, name row or Starred
@@ -22,7 +22,7 @@ import { nameForId } from './actor-names.mjs';
 // read for a topic left behind draws nothing.
 import { DossierSelection, dossierRailRow } from './dossier-selection.mjs';
 import { DossierSetMenu } from './dossier-set-menu.mjs';
-import { afterId, paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, routeHref, topicTarget, TopicPages, hasUnread, findOutcomeUnread } from './topic-navigation.mjs';
+import { afterId, paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, landsOnWaiting, hasReaderWait, routeHref, topicTarget, TopicPages, hasUnread, findOutcomeUnread } from './topic-navigation.mjs';
 import { bindImageTile } from './image-window-links.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { clock, shownTime, datedTime } from './times.mjs';
@@ -61,7 +61,7 @@ export const SECTIONS = [
   ['notebook', 'Notebook'], ['prs', 'Pull requests'], ['images', 'Files'],
   ['waiting', 'Waiting for…'], ['previews', 'Links'], ['tools', 'Skills and tools'], ['pipeline', 'Pipeline'],
 ];
-const OPEN_DOSSIERS = ['dossiers', 'Open dossiers'];
+const DOCK_SECTION = ['dossiers', 'Dock'];
 function railImageLabel(resource) {
   return resource?.tags.length ? `Open image in a new tab, tags: ${railTileTagNames(resource.tags)}` : 'Open image in a new tab';
 }
@@ -95,9 +95,13 @@ export function buildRows(pieces, builds, { titles = new Map(), building = null,
     if (shown.has(topic) || (building && !rows.has(topic))) return false;
     shown.add(topic);
     return true;
-  }).map(piece => ({
-    title: piece.topic?.title || (piece.items ?? []).map(number => titles.get(number) ?? `Item ${number}`).join(', '),
-    topic: piece.topic?.id ?? null, stage: piece.stage?.name ?? null, since: piece.stage?.entered_ms ?? null, item: rows.get(piece.topic?.id) ?? null })));
+  }).map(piece => {
+    const topic = piece.topic?.id ?? null;
+    const item = rows.get(topic) ?? null;
+    const title = item?.title_truncated ? item.title : piece.topic?.title;
+    return { title: title || (piece.items ?? []).map(number => titles.get(number) ?? `Item ${number}`).join(', '),
+      topic, stage: piece.stage?.name ?? null, since: piece.stage?.entered_ms ?? null, item };
+  }));
   const rest = placed((builds ?? []).filter(item => !shown.has(item.id)).map(item => ({ title: item.title, topic: item.id, item })));
   return { now, review: rest.filter(row => row.item.state === 'review'), other: rest.filter(row => row.item.state !== 'review') };
 }
@@ -371,10 +375,14 @@ export class ThingsRail {
     controls.dataset.selectionOccluder = 'top';
     this.sections = new Map();
     const holder = this.holder = element(doc, 'div', { className: 'things-sections' });
-    for (const [key, label] of [OPEN_DOSSIERS, ...SECTIONS]) {
+    for (const [key, label] of [DOCK_SECTION, ...SECTIONS]) {
       const sum = element(doc, 'span', { className: 'sum' }), body = element(doc, 'div', { className: 'things-body' });
       const disclosure = element(doc, 'button', { type: 'button', className: 'things-disclosure ol-disclosure', tabIndex: 0 }, glyph('chevron', doc));
       const name = element(doc, 'span', { className: 'things-section-name', textContent: label });
+      if (key === 'dossiers') {
+        name.classList.add('dock-heading');
+        name.prepend(glyph('dossier', doc, 13));
+      }
       const summary = element(doc, 'summary', {}, disclosure, name);
       if (key === 'images') name.append(' ', sum);
       else summary.append(sum);
@@ -459,8 +467,12 @@ export class ThingsRail {
     event.stopPropagation();
     if (event.repeat) return true;
     if (move) this.moveDossier(targets.row, action);
-    else if (!(action === 'aside' && targets.section === 'archived'))
-      this.dossierSetMenu.shortcut(targets.row, targets.ids, action);
+    else if (action === 'aside') {
+      if (targets.section === 'open') {
+        const roster = this.handles?.openDossiers;
+        if (roster) Promise.resolve(roster.dockShortcut(targets.row, targets.ids)).catch(roster.failed);
+      }
+    } else this.dossierSetMenu.shortcut(targets.row, targets.ids, action);
     return true;
   }
 
@@ -717,7 +729,11 @@ export class ThingsRail {
     if (!shown) { this.control()?.remove(); return; }
     const row = this.doc.querySelector('#main .eyebrow-row');
     if (row && !this.control()) {
-      const button = element(this.doc, 'button', { type: 'button', id: 'things-open', className: 'things-open', textContent: 'Pipeline & pages' });
+      const icon = glyph('right-rail', this.doc, 22);
+      icon.classList.add('things-open-glyph');
+      const label = element(this.doc, 'span', { className: 'things-open-label', textContent: 'Pipeline & pages' });
+      const button = element(this.doc, 'button', { type: 'button', id: 'things-open', className: 'things-open' }, icon, label);
+      button.setAttribute('aria-label', label.textContent);
       button.setAttribute('aria-controls', 'things'); button.setAttribute('aria-expanded', 'false');
       button.onclick = () => (this.isOpen() ? this.close(true) : this.open());
       row.append(button);
@@ -732,6 +748,7 @@ export class ThingsRail {
     this.openingNotebook = this.shows() ? handles.openingNotebook : null;
     if (handles.openDossiers) {
       handles.openDossiers.archiveRow = (root, callbacks) => this.dossierSetMenu.archiveRow(root, callbacks);
+      handles.openDossiers.archiveShortcut = (row, ids) => this.dossierSetMenu.shortcut(row, ids, 'aside');
       handles.openDossiers.hideDossiers = (args, feedback) => this.dossierSetMenu.hideDossiers(args, feedback);
     }
     this.folds ??= new SectionFolds(this.storage, `aim-next.things.${handles.bootstrap.instance_id}.${handles.bootstrap.actor}`);
@@ -1193,7 +1210,7 @@ export class ThingsRail {
     if (!items) return null;
     const { now, review, other } = items.rows;
     if (!now.length && !review.length && !other.length) return null;
-    const marks = row => row.item ? [row.item.title, row.item.unread, row.item.addressed, row.item.state, row.item.waiting_on, row.item.asks, row.item.state_note, row.item.work] : null;
+    const marks = row => row.item ? [row.item.title, row.item.unread, row.item.addressed, row.item.state, row.item.waiting_on, row.item.asks, row.item.state_note, row.item.work, row.item.wait_counts] : null;
     const said = rows => rows.map(row => [row.title, row.topic, row.stage ?? null, row.since ?? null, marks(row), row.topic === here]);
     const key = JSON.stringify(['pipe', said(now), said(review), said(other), items.more]);
     // Folded, the section still says what is new in its Build topics, which no other list shows.
@@ -1201,13 +1218,15 @@ export class ThingsRail {
     // A Build topic's row: its title and what the outline's row would carry after it, then the line under it.
     const topicRow = (row, sub = null) => {
       if (!row.topic) return element(doc, 'span', { className: 'row' }, row.title, sub);
-      const link = this.placeLink(topicTarget(row.topic, questionOf(row.item, reader), 'waiting'), row.title);
+      const question = questionOf(row.item, reader), waiting = hasReaderWait(row.item, reader);
+      const link = this.placeLink(topicTarget(row.topic, question, waiting || question ? 'waiting' : null), row.title);
       link.onclick = event => {
         if (!plainClick(event) || !this.handles) return;
         event.preventDefault();
-        const unread = landsOnUnread(event.target, event);
+        const badge = landsOnWaiting(event.target), unread = !badge && landsOnUnread(event.target, event);
         const message = !unread && row.item ? nextQuestionOf(row.item, reader) : null;
-        const target = topicTarget(row.topic, message, unread ? 'unread' : 'waiting');
+        const at = unread ? 'unread' : badge || message || waiting ? 'waiting' : null;
+        const target = topicTarget(row.topic, message, at);
         if (!this.wide?.matches) this.close(false);
         this.handles.open(target, row.title, link);
       };

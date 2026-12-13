@@ -1,4 +1,4 @@
-// Native Chrome for Testing coverage of the link occupying the faded slot.
+// Native Chrome for Testing coverage of current topic visibility in normal list flow (item 828).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fixtureControl } from './fixture_control.mjs';
@@ -37,11 +37,17 @@ try {
       const area = outcome.locator('.ol-own');
       await outcome.waitFor();
       if (await outcome.locator('.ol-topics').evaluate(node => node.hidden)) await outcome.locator('.ol-disclosure').click();
-      await outcome.locator('[data-topic-fold][data-topic-current]').waitFor();
-      const peek = area.locator('[data-rail-fold=peek]');
-      const box = await peek.boundingBox();
+      const current = area.locator(`a[data-topic-id="${id}"][aria-current="page"]`);
+      await current.waitFor({ state: 'visible' });
+      const style = await current.evaluate(node => ({
+        position: getComputedStyle(node).position,
+        mask: getComputedStyle(node.closest('.topic-list')).maskImage,
+      }));
+      assert.notEqual(style.position, 'absolute', 'current topic sits in normal flow without projection');
+      assert.equal(style.mask, 'none', 'no mask-image remains on the list');
+      const box = await current.boundingBox();
       assert.ok(box);
-      const point = { x: box.x + 35, y: box.y + 8 };
+      const point = { x: box.x + 35, y: box.y + Math.min(8, box.height / 2) };
       const topicAtPoint = () => page.evaluate(({ x, y }) =>
         document.elementFromPoint(x, y)?.closest('a[data-topic-id]')?.dataset.topicId, point);
       assert.equal(await topicAtPoint(), id);
@@ -49,22 +55,19 @@ try {
       await page.keyboard.down(modifier);
       await page.mouse.move(point.x, point.y);
       await page.mouse.down();
-      const revealedOnDown = await area.getAttribute('data-topic-revealed') === '';
       await page.mouse.up();
       await page.keyboard.up(modifier);
       const opened = await newPage;
       if (opened) await opened.waitForURL(url, { timeout: 5000 });
       const click = await page.evaluate(() => window.projectedClicks.at(-1));
-      console.log(JSON.stringify({ kind, browser: browser.version(), id, modifier, revealedOnDown, click, opened: opened?.url() ?? null }));
-      assert.equal(revealedOnDown, false, 'modified press keeps the anchor in the faded slot through release');
+      console.log(JSON.stringify({ kind, browser: browser.version(), id, modifier, click, opened: opened?.url() ?? null }));
       assert.deepEqual(click, { trusted: true, topic: id });
       assert.equal(opened?.url(), url, 'the browser follows the original link in a new tab');
       assert.equal(page.url(), url);
       await page.mouse.move(point.x, point.y);
       await page.mouse.down();
-      assert.equal(await topicAtPoint(), id, 'the projected link stays under the primary press');
+      assert.equal(await topicAtPoint(), id, 'the visible current link stays under the primary press');
       await page.mouse.up();
-      assert.equal(await area.getAttribute('data-topic-revealed'), '', 'the primary click opens the list');
       assert.deepEqual(await page.evaluate(() => window.projectedClicks.at(-1)), { trusted: true, topic: id });
     } catch (error) {
       failures.push({ kind, error: error.message });

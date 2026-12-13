@@ -387,8 +387,8 @@ class StandingConversation:
         if private is None and actor not in (coordinator, HEALTH_ACTOR) and not answering and not open_ask and not reply_only:
             db.execute("INSERT INTO conversation_items(message_id) VALUES (?)", (message_id,))
         if answering:
-            # An answer even when it asks the item's author back: its ask waits on them apart (below).
-            # An answerer who still owes the rest says so with part, which leaves the item New.
+            # A reply can answer an ordinary item while opening a wait of its
+            # own. A reply that leaves the item's Ask open keeps the item New.
             self._record_take(db, parent_id, "answer", message_id, actor, part=partial(snapshot) or (open_ask and not settles_ask))
         touched = []
         if open_ask and settles_ask:

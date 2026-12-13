@@ -1,6 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TopicPages, TopicNavigation, readTopicList, topicPosition, routeHref, parseRoute, topicTarget } from '../web/topic-navigation.mjs';
+import { TopicPages, TopicNavigation, TopicRail, readTopicList, topicPosition, routeHref, parseRoute, topicTarget } from '../web/topic-navigation.mjs';
+
+test('the question badge opens its cover wait even beside an unread count', () => {
+  const item = { id: 'topic', unread: 3, wait_counts: { questions: 0, to_accept: 1 } };
+  const link = {}, landings = [];
+  const rail = { reader: 'reader', links: new Map([[item.id, link]]), rowItems: new Map([[link, item]]),
+    question: () => null, title: () => 'Topic', open: (...args) => landings.push(args) };
+  const press = selector => TopicRail.prototype.activate.call(rail, item.id, {
+    button: 0, target: { closest: query => query === selector ? {} : null }, preventDefault() {},
+  });
+  press('.topic-state[data-lands]');
+  press('.unread-count[data-lands]');
+  assert.deepEqual(landings, [[item.id, 'Topic', null, 'waiting'], [item.id, 'Topic', null, 'unread']]);
+  const target = topicTarget(item.id, null, 'waiting');
+  assert.deepEqual(parseRoute(new URL(routeHref(target), 'https://example.test/')), target);
+  assert.equal(target.at, 'waiting');
+});
 
 test('Team links can name one member while retaining the plain Team route', () => {
   const main = { kind: 'team', id: 'w1' };
@@ -60,6 +76,21 @@ test('topic pages preserve current identity and allow repeated titles without du
   assert.deepEqual(pages.items.map(x => x.id), ['a', 'b', 'z']); assert.equal(pages.next, null);
   pages.current = topic('z', 'Renamed'); assert.equal(pages.items.at(-1).title, 'Renamed');
 });
+test('a topic list caps the open topic title without changing its header value', () => {
+  const full = '😀'.repeat(1000) + 'end';
+  const shown = '😀'.repeat(999) + '…';
+  const current = topic('z', full);
+  const pages = new TopicPages('i1', 'w1', current, 'active', false, 1000);
+  pages.accept(answer([topic('a')], 'a'));
+  assert.equal(pages.items.find(item => item.id === 'z').title, shown);
+  pages.accept(answer([{ ...topic('z', shown), title_truncated: true }]), pages.next);
+  assert.equal(pages.items.find(item => item.id === 'z').title, shown);
+  assert.equal(pages.current.title, full);
+  pages.current = topic('z', 'Shorter');
+  assert.equal(pages.items.find(item => item.id === 'z').title, 'Shorter');
+  assert.equal(pages.items.find(item => item.id === 'z').title_truncated, undefined);
+});
+
 test('topic pages reject foreign identity, repeated cursor and malformed rows without changing links', () => {
   const pages = new TopicPages('i1', 'w1', topic('z'));
   pages.accept(answer([topic('a')], 'a'), null); const before = structuredClone(pages.items), at = pages.next;

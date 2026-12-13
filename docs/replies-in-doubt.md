@@ -203,3 +203,20 @@ confirmed that its unsaved words are kept. **Discarded reply drafts** in the
 source message's menu shows the person's saved and unsaved versions. The
 history view and the send fence both read by the person, source message and
 destination topic.
+
+## Clearing Draft history
+
+`reply_draft_history.clear` takes an empty target and args `source_ref` and
+`topic_id`. Core saves the latest accepted submission sequence as the caller's
+cutoff for this source and destination. The receipt gives `cleared_through`,
+`previous_cleared_through`, and `history_revision`. It also gives
+`published_through` and `previous_published_through`, the message sequence
+cutoffs. A send accepted later appears in Draft history even if somebody
+prepared it before a cleared send. All submission and send receipts stay
+available.
+
+Undo uses `reply_draft_history.restore` with the same target and args plus
+`clear_operation_id`, the operation ID from the clear receipt. Core restores
+that receipt's previous cutoff if it is still the latest change in this scope.
+A stale Undo returns `REVISION_CONFLICT`. Other sources, destinations and
+readers each have their own history.

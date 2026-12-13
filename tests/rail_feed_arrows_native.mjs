@@ -42,6 +42,7 @@ try {
     const outcome = page.locator(`#outline .ol-outcome[data-workspace-id="${workspace}"]`);
     const list = outcome.locator('.ol-topic-list');
     const area = outcome.locator('.ol-own');
+    const foldBtn = area.locator('button.ol-topic-more');
     const topicRow = id => list.locator(`a[data-topic-id="${id}"]`);
     const snap = name => page.screenshot({ path: join(out, `${colorScheme}-${name}.png`), animations: 'disabled' });
     page.on('pageerror', error => pageErrors.push(error.message));
@@ -59,13 +60,13 @@ try {
         const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
         const list = at.closest('.ol-topic-list');
         return { topic: at.closest('#outline a[data-topic-id]')?.dataset.topicId,
+          foldToggle: at.matches?.('button.ol-topic-more') ?? false,
           message: at.closest('#messages [data-id]')?.dataset.id,
           focused: at.className, ring: at.matches(':focus-visible'), tabIndex: at.tabIndex,
           lit: [...document.querySelectorAll('#messages [data-id].lit')].map(el => el.dataset.id),
           current: document.querySelector('#outline a[data-topic-id][aria-current=page]')?.dataset.topicId,
           visible: Boolean(hit && at.contains(hit)),
-          overflow: list && getComputedStyle(list).overflow,
-          clip: Boolean(at.closest('[data-topic-fold]:not([data-topic-keys],[data-topic-revealed])')) };
+          overflow: list && getComputedStyle(list).overflow };
       });
       trace.push({ action, ...state });
       return state;
@@ -80,17 +81,22 @@ try {
         if (phone) await disclosure.tap();
         else await disclosure.click();
       }
-      await area.locator('.ol-topic-list > [data-rail-fold=peek]').waitFor();
-      assert.equal(await area.getAttribute('data-topic-current'), '');
-      if (projected) {
-        const peek = await area.locator('[data-rail-fold=peek]').boundingBox();
-        assert.ok(peek);
-        const point = { x: peek.x + 35, y: peek.y + 8 };
-        assert.equal(await page.evaluate(({ x, y }) =>
-          document.elementFromPoint(x, y)?.closest('a[data-topic-id]')?.dataset.topicId, point), target.id);
-        if (phone) await page.touchscreen.tap(point.x, point.y);
-        else await page.mouse.click(point.x, point.y);
-      } else await topicRow(target.id).click();
+      await foldBtn.waitFor({ state: 'visible' });
+      assert.equal(await foldBtn.getAttribute('aria-expanded'), 'false');
+      // Open the topic fold button so all topics are in the key tree for full-list arrow traversal.
+      if (phone) {
+        await foldBtn.tap();
+        assert.equal(await foldBtn.getAttribute('aria-expanded'), 'true');
+        assert.equal(await page.evaluate(() => document.activeElement?.matches('button.ol-topic-more')), true);
+        // Step up from "− Show fewer" to target inside the open phone drawer.
+        for (let step = 0; step < 20 && await page.evaluate(id => document.activeElement?.dataset.topicId !== id, target.id); step++) {
+          await page.keyboard.press('ArrowUp');
+        }
+      } else {
+        await foldBtn.click();
+        assert.equal(await foldBtn.getAttribute('aria-expanded'), 'true');
+        await topicRow(target.id).click();
+      }
       await page.waitForURL(url => url.searchParams.get('topic') === target.id);
       await page.waitForFunction(title => document.querySelector('#topic-title')?.textContent.trim() === title, target.title);
       await page.waitForFunction(({ id, message }) =>
@@ -107,8 +113,7 @@ try {
         const state = await record(key);
         assert.equal(state.topic, expected, `${key} reaches the next topic in list order`);
         assert.equal(state.ring, true);
-        assert.equal(state.clip, false);
-        assert.equal(state.overflow, 'visible', 'the focused topic’s outline is clear of the clip');
+        assert.equal(state.overflow, 'visible', 'the focused topic’s outline is clear');
       }
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await snap('rail-focus');

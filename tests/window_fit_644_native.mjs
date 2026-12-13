@@ -85,7 +85,7 @@ try {
       : page.locator(`[data-cover-window-source="${id}"]`);
     await source.hover();
     const feedInk = kind === 'message' ? await source.evaluate(card => getComputedStyle(card).color) : null;
-    const actionRow = kind === 'message' ? page.getByRole('toolbar', { name: 'This message' }) : source;
+    const actionRow = kind === 'message' ? source.locator(':scope > .message-reactions') : source;
     await actionRow.getByRole('button', { name: button }).click();
     const panel = page.locator(`.message-window[data-window-${kind}="${id}"]`);
     await panel.waitFor();

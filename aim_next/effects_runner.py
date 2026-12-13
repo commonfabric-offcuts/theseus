@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 from pathlib import Path
 import re
@@ -12,8 +13,8 @@ from . import broker_routes, codex_host, hosted_notice, machine_health, owner_si
 from .contract import Refusal, StoreError
 from .authority import AuthorityError, GuardBusy
 from .route_pins import RoutePinError
-from .runner import RunnerError
-from .store import StoreOpenError
+from .runner import LEASE_LOST_EXIT, STARTUP_DATABASE_BUSY_EXIT, RunnerError
+from .store import WRITE_BUSY_MS, StoreOpenError
 from .effects_watch import NativeWatch
 from .profile import ProfileError, load_profile
 from .seat_host import SeatHost
@@ -24,9 +25,9 @@ from .owner_signal_transport import SignalTransport
 _UNCONFIRMED_WATCHES = []
 # A hosted notice reads at most this many pages of the recipient's pending deliveries.
 NOTICE_PAGES = 5
-# Six250ms busy waits plus2.5s backoff:4s configured contention budget.
 STORAGE_BACKOFF = (.1, .2, .4, .8, 1.0)
-STORAGE_BUDGET = 4.0
+STORAGE_BUDGET = WRITE_BUSY_MS / 1000 + sum(STORAGE_BACKOFF)
+RUNNER_LEASE_MS = 120_000
 _STARTUP_CODE = re.compile(r'[A-Za-z_]{1,64}')
 
 
@@ -126,6 +127,8 @@ class EffectsLoop:
         # exit instead of pretending it can establish connection-close order.
         self.cleanup_uncertain = False
         self.storage_clock, self.storage_sleep = self.clock.monotonic, self.clock.sleep
+        self.running = False
+        self.stop_after_host_close = False
         # Hosted routes share this process: their children's output and exits
         # arrive through the same watch, and their claims settle from responses.
         self.hosted = frozenset(hosted)
@@ -175,16 +178,18 @@ class EffectsLoop:
         if isinstance(error,wake_adapter.RouteUnavailable):
             return True
         if type(error) is ProfileError:
-            # Coded wrappers may come from a Store.view result that flattened
-            # failed setup cleanup into busy. Keep all of them conservative.
-            # Storage-stage OSError/ValueError now has its own uncertainty code;
-            # ordinary file/parse failures remain uncoded.
-            return error.code is None and not isinstance(error.__cause__,StoreError)
+            # Profile validation forwards a busy result only after the Store
+            # finished cleanup. Other coded failures still need inspection.
+            if error.code == 'DATABASE_BUSY' and error.retryable is True:
+                cause = error.__cause__
+                return cause is None or (type(cause) is StoreOpenError and cause.code == 'DATABASE_BUSY'
+                                         and cause.retryable is True)
+            return error.code is None and not isinstance(error.__cause__, StoreError)
         return False
 
-    def _storage(self, operation):
+    def _storage(self, operation, *, retry_while_leased=False):
         deadline = self.storage_clock() + STORAGE_BUDGET
-        for attempt in range(len(STORAGE_BACKOFF) + 1):
+        for attempt in itertools.count():
             try:
                 return operation()
             except BaseException as error:
@@ -195,17 +200,34 @@ class EffectsLoop:
                 # close. Strings on unknown errors or uncertain commits do not.
                 retry = (known and getattr(error, 'code', None) == 'DATABASE_BUSY'
                          and getattr(error, 'retryable', False) is True)
-                remaining = deadline - self.storage_clock()
-                if not retry or attempt == len(STORAGE_BACKOFF) or remaining <= 0:
+                if not retry:
                     raise
-                self.storage_sleep(min(STORAGE_BACKOFF[attempt], remaining))
-                if self.storage_clock() >= deadline:
-                    raise
+                delay = STORAGE_BACKOFF[min(attempt, len(STORAGE_BACKOFF) - 1)]
+                if retry_while_leased and self.token is not None:
+                    # A Core call inside a hosted callback must finish before
+                    # the callback can continue. Replay only that rolled-back
+                    # call while we still own the lease.
+                    remaining = (self.lease - self.clock.wall_ms()) / 1000
+                    if remaining > 0 and not self.watch.stopped:
+                        self.storage_sleep(min(delay, remaining))
+                    if self.watch.stopped:
+                        raise LoopFault('stopped_during_contention') from error
+                    if self.clock.wall_ms() >= self.lease:
+                        raise LoopFault('idle_lease_lost') from error
+                else:
+                    remaining = deadline - self.storage_clock()
+                    if attempt >= len(STORAGE_BACKOFF) or remaining <= 0:
+                        raise
+                    self.storage_sleep(min(delay, remaining))
+                    if self.storage_clock() >= deadline:
+                        raise
 
     def _core(self, name, *args):
         """One Core runner act for the host, under this process's guard and token."""
         try:
-            return self._response(self._storage(lambda: getattr(self.store, name)(self.guard, self.token, *args)))
+            return self._response(self._storage(
+                lambda: getattr(self.store, name)(self.guard, self.token, *args),
+                retry_while_leased=self.running and name != 'record_hosted_quota'))
         except LoopFault:
             raise
         except Exception as error:
@@ -258,9 +280,9 @@ class EffectsLoop:
         templates = self.seats.template_options() if self.seats is not None else []
         def operation():
             if self.resume_version is not None:
-                return self.store.resume_runner(self.guard,self.resume_version,lease_ms=30000,
+                return self.store.resume_runner(self.guard,self.resume_version,lease_ms=RUNNER_LEASE_MS,
                                                 reason=self.resume_reason,seat_templates=templates)
-            return self.store.acquire_runner(self.guard,lease_ms=30000,seat_templates=templates)
+            return self.store.acquire_runner(self.guard,lease_ms=RUNNER_LEASE_MS,seat_templates=templates)
         value = self._preclaim('acquire',operation)
         if value is None: return None
         if value.get('status')=='paused':
@@ -285,7 +307,7 @@ class EffectsLoop:
 
     def _renew(self):
         try:
-            value = self._preclaim('renew',lambda:self.store.renew_runner(self.guard,self.token,lease_ms=30000))
+            value = self._preclaim('renew',lambda:self.store.renew_runner(self.guard,self.token,lease_ms=RUNNER_LEASE_MS))
         except ShortLease:
             self.force_renew = True
             self.gates['renew'] = self.clock.monotonic()+1
@@ -343,7 +365,8 @@ class EffectsLoop:
     def _finish(self, claim, outcome, turn=None, reason=None, from_turn=None):
         try:
             result = self._response(self._storage(lambda:self.store.finish_wake(
-                self.guard,self.token,claim['claim_token'],outcome,turn=turn,reason=reason,from_turn=from_turn)))
+                self.guard,self.token,claim['claim_token'],outcome,turn=turn,reason=reason,from_turn=from_turn),
+                retry_while_leased=True))
         except LoopFault:
             raise
         except Exception as error:
@@ -426,7 +449,10 @@ class EffectsLoop:
     def _dispatch_hosted(self, claim, route):
         actor = claim['recipient_id']
         try:
-            config = self._storage(lambda:broker_routes.preflight_hosted(route,actor,self.profile))
+            config = self._storage(lambda:broker_routes.preflight_hosted(route,actor,self.profile),
+                                   retry_while_leased=True)
+        except LoopFault:
+            raise
         except broker_routes.BrokerBindingError as error:
             raise LoopFault('route_binding_changed') from error
         except wake_adapter.RouteUnavailable:
@@ -545,7 +571,8 @@ class EffectsLoop:
                 or (result.outcome=='queued' and result.exit_code != wake_adapter.QUEUED_EXIT)):
             raise LoopFault()
         settled = self._response(self._storage(lambda:self.store.finish_wake(
-            self.guard,self.token,claim['claim_token'],result.outcome,reason=result.reason)))
+            self.guard,self.token,claim['claim_token'],result.outcome,reason=result.reason),
+            retry_while_leased=True))
         stale = settled.get('status') == 'stale'
         if not stale and settled.get('status') != 'settled':
             raise LoopFault()
@@ -613,6 +640,10 @@ class EffectsLoop:
             return self._result('fatal_unsaved',reason=reason,pause_saved=False,**diagnosed,**unsaved)
         self._event('paused',**said)
         return self._result('paused',reason=reason,pause_saved=True,**diagnosed)
+
+    def _lost_idle_lease(self):
+        self._event('idle_lease_lost')
+        return self._result('idle_lease_lost', pause_saved=False)
 
     def _stopped(self):
         """A graceful stop says so in Core, so a page can tell it from a runner that died, and frees the lease."""
@@ -737,6 +768,7 @@ class EffectsLoop:
         return True
 
     def run(self):
+        self.running = True
         try:
             while True:
                 self._wait(0)
@@ -751,8 +783,7 @@ class EffectsLoop:
                     return self._stopped()
                 now,wall = self.clock.monotonic(),self.clock.wall_ms()
                 if self.token is not None and wall >= self.lease:
-                    self._event('idle_lease_lost')
-                    return self._result('idle_lease_lost',pause_saved=False)
+                    return self._lost_idle_lease()
                 if self._expire():
                     continue
                 renew = self.token is not None and self._renew_needed(now,wall)
@@ -804,6 +835,15 @@ class EffectsLoop:
                 timeout = max(0,min(60,min(deadlines)-now))
                 self._wait(timeout)
         except LoopFault as error:
+            if error.reason == 'idle_lease_lost':
+                return self._lost_idle_lease()
+            if error.reason == 'stopped_during_contention':
+                if self.host is not None:
+                    # The foreground entry still owns and reaps the host.
+                    # Keep the Core lease in place for those exit receipts.
+                    self.stop_after_host_close = True
+                    return self._result('stopped', stop_recorded=False)
+                return self._stopped()
             return self._fault(error.reason,error.child,error.detail,safe_fault(error))
         except codex_host.HostFault as error:
             if error.reason in ('runner_lease_lost', 'seat_runner_paused'):
@@ -812,6 +852,10 @@ class EffectsLoop:
         except (Exception,KeyboardInterrupt) as error:
             self.cleanup_uncertain = True
             return self._fault('storage_failure',fault=safe_fault(error))
+        finally:
+            # Host.close still calls Core after this loop exits. Those cleanup
+            # receipts use the bounded retry and cannot keep a stopped host alive.
+            self.running = False
 
 
 def _fault_code(cause):
@@ -895,13 +939,15 @@ def run_foreground(profile_path, runner_id, routes_path, *, resume_version=None,
         result = dict(status='startup_failed',code='DATABASE_BUSY' if busy else 'STARTUP_REFUSED',reason=reason,
                       retryable=busy and getattr(error,'retryable',False) is True,pause_saved=False,
                       fault=safe_fault(error),
-                      cleanup_confirmed=not (loop is not None and loop.cleanup_uncertain))
+                      cleanup_confirmed=reason != 'STORE_OPEN_UNCONFIRMED' and not (loop is not None and loop.cleanup_uncertain))
     finally:
         if loop is not None and loop.host is not None:
             # Every child is reaped before the guard and watch close.
             try:
                 if not loop.host.close():
                     result = dict(result,cleanup_confirmed=False)
+                elif loop.stop_after_host_close and not loop.cleanup_uncertain:
+                    result = loop._stopped()
             except BaseException as error:
                 result = _cleanup_result(result, 'children_unconfirmed', error)
         if host_log is not None:
@@ -952,4 +998,11 @@ def main(argv=None):
                             emit=report,host_dir=args.host_dir,seat_template=args.seat_template,
                             **({'selected_executable': args.broker_executable} if args.broker_executable else {}))
     report(result)
-    return 0 if result['status']=='stopped' else (75 if result['status']=='idle_lease_lost' else 2)
+    if result['status'] == 'stopped':
+        return 0
+    if result['status'] == 'idle_lease_lost':
+        return LEASE_LOST_EXIT
+    if (result['status'] == 'startup_failed' and result.get('code') == 'DATABASE_BUSY'
+            and result.get('retryable') is True and result.get('cleanup_confirmed') is True):
+        return STARTUP_DATABASE_BUSY_EXIT
+    return 2

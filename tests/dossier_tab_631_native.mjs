@@ -22,7 +22,7 @@ function measureTab(tab) {
     const style = getComputedStyle(node);
     const box = rect(node);
     return {
-      box, title: rect(title), star: node.querySelector('.dossier-reply-star') ? get('.dossier-reply-star') : null,
+      box, title: rect(title), star: node.querySelector('.stack-star[data-starred=true]') ? get('.stack-star') : null,
       pen: get('.stack-pen'), who: get('.stack-who'), count: get('.stack-count'),
       unread: node.querySelector('.stack-new-action') ? get('.stack-new-action') : null,
       cover: rect(node.closest('.reply-stack').querySelector('.dossier-cover')),
@@ -40,7 +40,7 @@ function assertRows(m) {
   assert.ok(Math.abs(m.title.top - m.pen.top) <= 2, 'pencil stays on the first line');
   const middle = rect => (rect.top + rect.bottom) / 2;
   assert.ok(Math.abs(middle(m.title) - middle(m.toggle)) <= 2, 'chevron aligns with the first line');
-  if (m.star) assert.ok(m.star.top >= m.title.top - 1 && m.star.bottom <= m.title.bottom + 1, 'star stays on the first line');
+  if (m.star) assert.ok(Math.abs(m.star.top - m.who.top) <= 2 && m.star.right <= m.box.right, 'star stays on the metadata line');
   assert.ok(Math.abs(m.who.top - (m.contentTop + m.titleHeight)) <= 2, 'metadata immediately follows the first line');
   assert.ok(Math.abs(m.count.top - m.who.top) <= 2, 'reply count stays on the metadata line');
   if (m.unread) assert.ok(Math.abs(m.unread.top - m.who.top) <= 2 && m.unread.right <= m.box.right, 'unread stays on the line and reachable');

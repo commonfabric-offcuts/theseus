@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { coverSheet, coverPills, copyOfCover, waitWords } from '../web/dossier-cover.mjs';
-import { configureCoverRefresh } from '../web/cover-refresh.mjs';
+import { configureCoverRefresh, messageWindowUpdate } from '../web/cover-refresh.mjs';
 import { configureCoverAnswers } from '../web/cover-answers.mjs';
 
-function fixture(t) {
+function fixture(t, execute = async () => { throw Error('synthetic interrupted transport'); }) {
   const doc = miniDocument(), create = doc.createElement, storage = new Map();
   doc.createElement = tag => {
     const node = create(tag); node.style = {};
@@ -23,7 +23,7 @@ function fixture(t) {
   doc.defaultView = { addEventListener() {}, localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) } };
   const sent = [], instance = 'cover853-' + crypto.randomUUID();
   configureCoverRefresh(() => ({ bootstrap: { instance_id: instance, actor: 'owner', authority: { authority_id: 'a', authority_epoch: 1 } },
-    api: { command: async command => { sent.push(command); throw Error('synthetic interrupted transport'); } }, changed() {} }));
+    api: { command: async command => { sent.push(command); return execute(command); } }, changed() {} }));
   t.after(() => configureCoverRefresh(null));
   const context = { viewer: 'owner', nameOf: id => id, topicId: 'topic', rootId: 'root' };
   const cover = { stands: null, payload: null, waiting: [], owner: 'owner', root_id: 'root', revision: 4, refresh_revision: 0, refresh: null };
@@ -45,7 +45,8 @@ test('sheets put the existing refresh beside the revision in the footer without 
     assert.equal(refresh.parent.children[0], footer.querySelector('.cover-revision-line'));
     assert.equal(refresh.parent.children[1], refresh);
     const lines = sheet.querySelectorAll('.cover-line');
-    assert.equal(sheet.querySelectorAll('.cover-heading').length, extra.stands ? 1 : 0);
+    assert.equal(sheet.querySelectorAll('.cover-heading').length, 1);
+    assert.equal(sheet.querySelector('.cover-lead-empty')?.text, extra.stands ? undefined : 'not written yet');
     assert.equal(sheet.children.length, lines.length + 1);
     assert.equal(sheet.children.at(-1), footer);
     assert.equal(refresh.querySelector('.cover-refresh-glyph').tag, 'button');
@@ -64,15 +65,14 @@ test('853 waits render Markdown while preserving source links, explicit answers 
   assert.equal(words.querySelector('code').text, 'Saturday');
   assert.equal(words.querySelector('a'), null);
   assert.equal(sheet.querySelector('.cover-wait-link').href, 'https://example.test/date');
-  assert.match(sheet.querySelector('.topic-state').href, /message=source/);
-  assert.equal(sheet.querySelector('.cover-note').text, 'Waiting for your answer.');
+  assert.match(sheet.querySelector('.cover-wait-reply').href, /message=source/);
   assert.equal(waitWords({ text: 'Legacy wait', default: null }), 'Waiting for an answer.');
   assert.equal(waitWords({ options: ['Friday', 'Saturday'], default: 'Friday', reason: 'Already booked' }), 'Options: Friday | Saturday · Default: Friday. · Already booked');
   assert.match(coverPills(f.doc, value, f.context).querySelector('.pill-waits').title, /Waiting for your answer\./);
   assert.equal(JSON.stringify(value), before);
 });
 
-test('a projected met wait keeps its existing text, source link and row when its status changes', t => {
+test('a projected met wait leaves the block, keeps its source, and retains the other pending row', t => {
   const { doc, cover, context } = fixture(t);
   const first = { text: 'Prepare **item:407**.', default: 'Keep the current plan', message_id: 'source' };
   const second = { text: 'Confirm the date.', default: null, message_id: 'other' };
@@ -80,15 +80,14 @@ test('a projected met wait keeps its existing text, source link and row when its
   const updated = { ...base, waiting: [{ ...first, met: true }, second] };
   const sheet = coverSheet(doc, base, context);
   const [row, other] = sheet.querySelectorAll('.cover-wait');
-  const source = row.children[0], words = row.querySelector('.cover-words'), note = row.querySelector('.cover-note');
-  assert.equal(source.text, 'Waits on you');
+  assert.match(row.querySelector('.cover-wait-reply').href, /message=source/);
   assert.equal(coverSheet(doc, updated, context, sheet), sheet);
-  assert.deepEqual(sheet.querySelectorAll('.cover-wait'), [row, other]);
-  assert.equal(row.querySelector('.cover-wait-met'), source);
-  assert.equal(source.querySelector('.pill-words').text, 'Met');
-  assert.match(source.href, /message=source/);
-  assert.equal(row.querySelector('.cover-words'), words);
-  assert.equal(row.querySelector('.cover-note'), note);
+  assert.equal(sheet.querySelector('.cover-reader-waits').querySelector('.cover-wait'), other);
+  assert.equal(sheet.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+  const met = sheet.querySelector('.cover-wait-met');
+  assert.equal(met.querySelector('.pill-words').text, 'Met');
+  assert.match(met.href, /message=source/);
+  assert.equal(met.parent.querySelector('.cover-words').text, row.querySelector('.cover-words').text);
   assert.match(copyOfCover(sheet)(), /Met: Prepare \*\*item:407\*\*\. \(default: Keep the current plan\)/);
   const pills = coverPills(doc, updated, context);
   assert.match(pills.querySelector('.cover-wait-met').href, /message=source/);
@@ -96,8 +95,8 @@ test('a projected met wait keeps its existing text, source link and row when its
   assert.equal(pending.querySelector('.pill-words').text, 'waits on you');
   assert.match(pending.href, /message=other/);
   coverSheet(doc, base, context, sheet);
-  assert.equal(row.children[0], source);
-  assert.equal(source.text, 'Waits on you');
+  assert.equal(sheet.querySelector('.cover-wait-block-title').text, 'Waits on you · 2');
+  assert.equal(sheet.querySelectorAll('.cover-wait')[1], other);
 });
 
 test('853 moved refresh keeps an interrupted request and retries its exact envelope', async t => {
@@ -190,4 +189,57 @@ test('869 an idle refresh still waits for hover or focus on a fine pointer', t =
   const { hover } = activityRule();
   assert.match(hover, /\.cover-footer-meta>\.cover-refresh\{opacity:0;pointer-events:none\}/);
   assert.match(hover, /\.dossier-cover:is\(:hover,:focus-within\) \.cover-footer-meta>\.cover-refresh\{opacity:1;pointer-events:auto\}/);
+});
+
+
+test('894 a refused update removes the window dots and announces the refusal', async t => {
+  let giveReceipt;
+  const f = fixture(t, request => new Promise(resolve => { giveReceipt = error => resolve({
+    instance_id: request.instance_id, operation_id: request.operation_id, kind: request.kind,
+    status: 'rejected', recorded: true, error: { code: 'REFRESH_UNAVAILABLE', message: error },
+  }); }));
+  f.doc.defaultView.clearTimeout = () => {};
+  const message = { id: 'message', author_id: 'writer', author_kind: 'agent', revision: 1 };
+  const open = () => {
+    const windowStatus = f.doc.createElement('div');
+    const control = messageWindowUpdate(f.doc, message, { ...f.context, windowStatus });
+    f.root.replaceChildren(control, windowStatus);
+    return { control, windowStatus, ask: () => control.querySelector('.message-window-update').onclick({ stopPropagation() {} }) };
+  };
+  const refusal = 'The writer is unavailable.';
+  const first = open();
+  const send = first.ask();
+  const waiting = first.control.querySelector('.item-waiting');
+  assert.equal(waiting.getAttribute('role'), 'status');
+  assert.equal(waiting.getAttribute('aria-label'), 'Asked writer to update this message');
+  giveReceipt(refusal);
+  await send;
+  assert.equal(first.control.querySelector('.item-waiting'), null);
+  assert.equal(first.control.querySelector('.message-window-update').getAttribute('aria-disabled'), 'false');
+  assert.equal(first.windowStatus.textContent, `Couldn't ask for an update: ${refusal}`);
+  assert.equal(f.storage.size, 0);
+
+  f.root.replaceChildren();
+  const reopened = open();
+  assert.equal(reopened.windowStatus.textContent, '', 'reopening does not announce the earlier refusal');
+  const retry = reopened.ask();
+  giveReceipt(refusal);
+  await retry;
+  assert.equal(reopened.windowStatus.textContent, `Couldn't ask for an update: ${refusal}`, 'a fresh refusal is announced');
+  assert.notEqual(f.sent[0].operation_id, f.sent[1].operation_id);
+});
+
+test('894 a legacy pending update keeps its link in the window header', t => {
+  const f = fixture(t);
+  f.doc.defaultView.clearTimeout = () => {};
+  const message = { id: 'message', author_id: 'writer', author_kind: 'agent', revision: 1, acts: {
+    message_refresh_revision: 1,
+    message_refresh: { state: 'pending', recipient: 'writer', observed_revision: 1, request_message_id: 'request' },
+  } };
+  const host = messageWindowUpdate(f.doc, message, { ...f.context, windowStatus: f.doc.createElement('div') });
+  const link = host.querySelector('.message-window-update');
+  assert.equal(link.tagName, 'A');
+  assert.equal(link.href, '?topic=topic&message=request');
+  assert.equal(link.title, 'Asked writer to update this message. Open the request');
+  assert.equal(link.querySelector('.item-waiting').getAttribute('role'), 'status');
 });

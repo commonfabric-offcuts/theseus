@@ -155,6 +155,39 @@ test('858 temporary link reveal survives unchanged reads but a later explicit Co
   assert.equal(page.state.kept.has('r2'), true, 'remote projection does not release writing/reading holds');
 });
 
+test('802 a jump shows a hidden reply without disclosing the dossier or saving a level', () => {
+  const page = renderer('folded', 1);
+  const levelWrites = [];
+  page.state.on = { level: (...args) => levelWrites.push(args) };
+  const target = page.cards.get('r2');
+  const hidden = page.cards.get('r1');
+  const toggle = () => page.state.sections.get('root').querySelector('.stack-toggle');
+  assert.equal(target.hidden, true);
+  assert.equal(hidden.hidden, true);
+
+  reveal(target, { full: true, open: true, landing: true });
+  assert.equal(target.hidden, false);
+  assert.equal(hidden.hidden, true);
+  assert.equal(levelOf(page.state, 'root'), 'folded');
+  assert.equal(toggle().getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(levelWrites, []);
+
+  page.draw();
+  assert.equal(target.hidden, false, 'the peek survives later paints in this visit');
+  page.messages.get('r2').acts = { folded: true, fold_revision: 1 };
+  page.state.peeked.delete('r2');
+  page.draw();
+  assert.equal(target.hidden, false, 'a personal fold leaves the visited row in place');
+  assert.equal(page.state.folded.has('r2'), true);
+  reveal(target, { full: true, landing: true });
+  assert.equal(page.state.folded.has('r2'), false, 'jumping here again shows the whole message');
+  assert.equal(renderer('folded', 1).cards.get('r2').hidden, true, 'a fresh visit starts without the peek');
+  setLevel(page.state, page.state.stacks[0], 'open');
+  page.draw();
+  assert.equal(toggle().getAttribute('aria-expanded'), 'true');
+  assert.equal(hidden.hidden, false);
+});
+
 test('858 the existing quiet-header fallback remains a default, outside the two explicit states', () => {
   const state = { levels: new Map(), coordination: new Set(['agents']) };
   assert.equal(levelOf(state, 'ordinary'), 'open');

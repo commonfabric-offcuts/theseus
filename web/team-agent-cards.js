@@ -11,13 +11,14 @@ import { paintWork } from './topic-state.mjs';
 import { TeamCardOutputs } from './team-agent-outputs.js';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
-import { inlineNodes } from './message-format.mjs';
+import { forYouRow } from './for-you-row.mjs';
 
 export { outputHref, outputLabel } from './team-agent-outputs.js';
 
 const MINUTE = 60_000;
 const MAX_BATCH = 8;
 const WAIT_RECEIPT_MS = 3000;
+const TOPIC_UNDO_MS = 6000;
 const seatStates = {
   pending: 'Setting up seat', preparing: 'Setting up seat', refused: 'Setup needs attention',
   ending: 'Ending seat', ended: 'Seat ended',
@@ -109,6 +110,12 @@ export function makeAgentSetup(page, row, doc) {
     const edit = page.button(row, 'prompt', 'Edit role and prompt…', () => page.openEditor(row, 'prompt'));
     panel.append(edit);
   }
+  if (row.kind !== 'person' && page.changeAgentTopic) {
+    const topics = page.button(row, 'setup-topics', 'Topics…', event =>
+      void page.cards.openTopics(row.actor_id, page.identityName(row), event.currentTarget, page));
+    topics.setAttribute('aria-haspopup', 'dialog');
+    panel.append(topics);
+  }
   if (row.can_retire && page.management) {
     const retire = page.button(row, 'retire', 'Retire…', () =>
       void page.management.openRetire(row, page.buttons.get(row.actor_id)?.get('retire') ?? page.back));
@@ -119,7 +126,7 @@ export function makeAgentSetup(page, row, doc) {
 
 export function openInlineAgentSetup(host, page, row, options) {
   const setup = new TeamInlineSetup({ host, page, row, colors: page.agentColors, ...options });
-  void setup.load();
+  setup.loading = setup.load();
   return setup;
 }
 
@@ -249,7 +256,6 @@ export class TeamCardViews {
     if (page.topicAgents?.topicId) {
       entry.waitHost = element(doc, 'section', 'agent-card-waits');
       entry.waitHost.hidden = true;
-      card.append(entry.waitHost);
       this.waits.paint(page, row, entry);
     }
     if (row.kind !== 'person' && page.send) {
@@ -315,7 +321,9 @@ export class TeamCardViews {
       all.setAttribute('aria-label', `All topics for ${name}`);
       const topics = element(doc, 'ul', 'agent-card-topic-list');
       section.append(heading, all, topics);
-      card.append(where, section);
+      card.append(where);
+      if (entry.waitHost) card.append(entry.waitHost);
+      card.append(section);
       view = { card, row, where, topics, all, gallery };
       this.nodes.set(row.actor_id, view);
       this.paintTopics(view, this.cache.get(row.actor_id)?.value);
@@ -361,7 +369,7 @@ export class TeamCardViews {
     }
     if (!actions.childElementCount) actions.append(element(doc, gallery ? 'li' : 'span', 'agent-card-empty', 'Nothing waiting'));
     waiting.append(actions);
-    if (gallery) view.where.after(waiting);
+    if (gallery) (entry.waitHost ?? view.where).after(waiting);
     else card.append(waiting);
     if (view) this.calendar.mount(card, row, { bars: gallery });
     const teams = row.holds?.teams;
@@ -538,13 +546,13 @@ export class TeamCardViews {
     }
   }
 
-  async openTopics(actor, name, opener) {
+  async openTopics(actor, name, opener, membership = null) {
     if (this.dialog) return;
     const { doc } = this;
     const dialog = element(doc, 'dialog', 'team-sheet agent-card-all-sheet');
     this.dialog = dialog;
-    const title = element(doc, 'h2', '', `Topics · ${name}`);
-    title.id = 'agent-card-all-title';
+    const title = element(doc, 'h2', '', membership ? `Topics ${name} is in` : `Topics · ${name}`);
+    title.id = membership ? 'agent-setup-topics-title' : 'agent-card-all-title';
     dialog.setAttribute('aria-labelledby', title.id);
     const close = element(doc, 'button', 'quiet', 'Close');
     close.type = 'button';
@@ -554,41 +562,182 @@ export class TeamCardViews {
     const list = element(doc, 'ul', 'agent-card-topic-list');
     const status = element(doc, 'p', 'agent-card-empty');
     status.setAttribute('role', 'status');
+    const feedback = element(doc, 'div', 'agent-setup-topic-feedback');
+    const notice = element(doc, 'span', 'agent-card-empty');
+    notice.setAttribute('role', 'status');
+    const undo = element(doc, 'button', 'quiet', 'Undo');
+    undo.type = 'button';
+    undo.hidden = true;
+    feedback.append(notice, undo);
     const more = element(doc, 'button', 'quiet', 'Earlier topics');
     more.type = 'button';
     more.hidden = true;
-    content.append(list, status, more);
+    content.append(list);
+    if (membership) content.append(feedback);
+    content.append(status, more);
     dialog.append(header, content);
-    this.host.append(dialog);
+    // A membership change can remove the card that opened the sheet.
+    (membership ? doc.body : this.host).append(dialog);
     close.onclick = () => dialog.close();
     dialog.addEventListener('close', () => {
       dialog.remove();
       if (this.dialog === dialog) this.dialog = null;
-      const current = this.nodes.get(actor)?.all ?? opener;
+      const current = membership ? opener : this.nodes.get(actor)?.all ?? opener;
       if (current.isConnected) current.focus();
+      else if (membership?.current()) membership.backTarget().focus();
     });
     dialog.showModal();
     let cursor;
+    let pending = null;
+    let removal = null, timer;
+    const current = () => dialog.open && (!membership || membership.current());
+    const enqueue = action => {
+      const task = Promise.resolve(pending).then(action).finally(() => {
+        if (pending === task) pending = null;
+      });
+      pending = task;
+      return task;
+    };
+    const clearUndo = (words = '', focus = list.querySelector('a') ?? close) => {
+      this.win.clearTimeout(timer);
+      removal = null;
+      const focused = doc.activeElement === undo;
+      undo.hidden = true;
+      notice.textContent = words;
+      if (focused && current()) focus.focus({ preventScroll: true });
+    };
+    dialog.addEventListener('close', () => this.win.clearTimeout(timer), { once: true });
+    const change = async (item, present, removed) => {
+      const receipt = await membership.changeAgentTopic(actor, item, present, removed);
+      if (receipt?.status !== 'committed')
+        throw Object.assign(Error(receipt?.error?.message ?? 'The topic could not be updated.'), { code: receipt?.error?.code });
+      return receipt;
+    };
+    undo.onclick = () => {
+      const accepted = removal;
+      if (!accepted || accepted.requested || !current()) return;
+      if (Date.now() >= accepted.deadline) { clearUndo(); return; }
+      accepted.requested = true;
+      this.win.clearTimeout(timer);
+      undo.setAttribute('aria-disabled', 'true');
+      notice.textContent = 'Undoing…';
+      return enqueue(() => undoRemoval(accepted));
+    };
+    const undoRemoval = async accepted => {
+      const { item, removed, index } = accepted;
+      if (!membership.current()) return;
+      try {
+        const receipt = await change(item, true, removed);
+        if (!current()) return;
+        const row = [...list.children].find(row => row.dataset.topicId === item.topic_id) ??
+          list.insertBefore(memberRow({ ...item, topic_revision: receipt.result?.version ?? item.topic_revision }), list.children[index] ?? null);
+        if (status.textContent === 'Not in any topics') status.textContent = '';
+        const words = `Added back to ${item.title}`;
+        if (!removal || removal === accepted) clearUndo(words, row.querySelector('a'));
+        else status.textContent = words;
+      } catch (error) {
+        if (!current()) return;
+        const words = error.code === 'TOO_MANY_PARTICIPANTS'
+          ? `${item.title} is full, so ${name} wasn't added back.`
+          : `Couldn't add ${name} back: ${error.message}`;
+        if (!removal || removal === accepted) clearUndo(words);
+        else status.textContent = words;
+      }
+    };
+    const memberRow = item => {
+      const row = element(doc, 'li', 'agent-card-topic agent-setup-topic');
+      row.dataset.topicId = item.topic_id;
+      const link = topicLink(doc, item, 'agent-card-topic-link');
+      link.title = item.title;
+      link.setAttribute('aria-label', item.title);
+      link.replaceChildren(element(doc, 'span', 'agent-card-topic-title', item.title));
+      if (item.title_truncated) {
+        let reading = false;
+        const readTitle = async () => {
+          if (reading || link.title !== item.title || !current()) return;
+          reading = true;
+          try {
+            const { topic } = await membership.read('reply_destination', { topic_id: item.topic_id });
+            if (current() && link.isConnected && topic?.id === item.topic_id) {
+              link.title = topic.title;
+              link.setAttribute('aria-label', topic.title);
+            }
+          } catch { /* Keep the bounded title until the next hover or focus. */ }
+          finally { reading = false; }
+        };
+        link.addEventListener('pointerenter', readTitle);
+        link.addEventListener('focus', readTitle);
+      }
+      if (Number.isFinite(item.activity_ms)) link.append(timeNode(item.activity_ms, doc));
+      row.append(link);
+      if (!item.may_remove) return row;
+      const remove = element(doc, 'button', 'quiet', 'Remove');
+      const rowRefusal = element(doc, 'span', 'agent-card-empty agent-setup-topic-refusal');
+      rowRefusal.setAttribute('role', 'status');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', `Remove ${name} from ${item.title}`);
+      const removeTopic = async () => {
+        if (!current()) return;
+        const hadUndo = Boolean(removal);
+        remove.disabled = true;
+        status.textContent = '';
+        rowRefusal.textContent = '';
+        try {
+          const receipt = await change(item, false);
+          if (!current()) return;
+          const next = row.nextElementSibling ?? row.previousElementSibling;
+          const index = [...list.children].indexOf(row);
+          row.remove();
+          (next?.querySelector('a') ?? close).focus({ preventScroll: true });
+          this.win.clearTimeout(timer);
+          removal = { item: { ...item, topic_revision: receipt.result?.version ?? item.topic_revision },
+            removed: { ...receipt, person: receipt.person ?? { actor_id: actor, name, kind: 'agent' } },
+            index, deadline: Date.now() + TOPIC_UNDO_MS };
+          notice.textContent = `Removed from ${item.title}`;
+          undo.removeAttribute('aria-disabled');
+          undo.hidden = false;
+          timer = this.win.setTimeout(() => clearUndo(), TOPIC_UNDO_MS);
+          if (!list.childElementCount) {
+            if (cursor === null) status.textContent = 'Not in any topics';
+            else void load();
+          }
+        } catch (error) {
+          if (current()) {
+            if (hadUndo) rowRefusal.textContent = error.message;
+            else clearUndo(error.message);
+          }
+        } finally {
+          remove.disabled = false;
+        }
+      };
+      remove.onclick = () => { if (!pending && current()) return enqueue(removeTopic); };
+      row.append(remove, rowRefusal);
+      return row;
+    };
     const load = async () => {
       if (cursor === null || more.getAttribute('aria-disabled') === 'true') return;
       const earlier = Boolean(cursor);
       more.setAttribute('aria-disabled', 'true');
       status.textContent = 'Reading topics…';
       try {
-        const result = await this.read('workspace_team_card_topics', {
+        const args = {
           workspace_id: this.workspace, actor_id: actor, ...(cursor && { cursor }),
-        });
-        if (!dialog.open) return;
-        list.append(...result.items.map(item => topicRow(doc, item, this.reader)));
+        };
+        const result = membership ? await membership.read('workspace_team_agent_topics', args)
+          : await this.read('workspace_team_card_topics', args);
+        if (!current()) return;
+        list.append(...result.items.map(item => membership ? memberRow(item) : topicRow(doc, item, this.reader)));
         cursor = result.next_cursor ?? null;
-        if (Number.isInteger(result.topic_count)) {
+        if (!membership && Number.isInteger(result.topic_count)) {
           title.textContent = `Topics (${result.topic_count}) · ${name}`;
           this.topicCounts.set(actor, result.topic_count);
           const cardButton = this.nodes.get(actor)?.all;
           if (cardButton) cardButton.textContent = `All ${result.topic_count} ›`;
         }
         status.textContent = '';
-        if (earlier && !result.items.length) {
+        if (membership && cursor === null && !list.childElementCount) {
+          status.textContent = 'Not in any topics';
+        } else if (earlier && !result.items.length) {
           status.textContent = cursor === null ? 'No earlier topics' : 'No earlier topics in this part of history';
         } else if (cursor === null && !list.childElementCount) {
           status.textContent = 'No topics recorded';
@@ -596,7 +745,7 @@ export class TeamCardViews {
         more.textContent = 'Earlier topics';
         more.hidden = more.hidden && cursor === null;
       } catch (error) {
-        if (!dialog.open) return;
+        if (!current()) return;
         const code = error?.details?.error?.code ?? error?.code;
         if (code === 'RESYNC_REQUIRED') {
           cursor = undefined;
@@ -642,18 +791,21 @@ export class TeamCardViews {
   }
 }
 
+export { forYouRow };
+
 export class AgentCardWaits {
   constructor(doc, reader, mountOf) {
     Object.assign(this, { doc, reader, mountOf });
     this.win = doc.defaultView;
     this.receipts = new Map();
+    this.latestActions = new Map();
   }
 
   paint(page, row, entry) {
     const panel = entry.waitHost;
     if (!panel) return;
     const { doc, reader } = this;
-    const { topicId, accept, reply, nameOf, openAgent, openWaiting, externalAgentLink } = page.topicAgents;
+    const { topicId, accept, reply, nameOf, openAgent, openWaiting } = page.topicAgents;
     const summary = page.waitSummary(row.actor_id);
     const first = summary?.first;
     const source = first?.ask_id ?? first?.message_id;
@@ -667,24 +819,41 @@ export class AgentCardWaits {
     entry.waitKey = key;
     const active = doc.activeElement;
     const hadFocus = panel.contains(active);
+    const agentLinkFocused = active && (active === entry.waitLink || active === entry.waitFallback);
+    const openFocused = active && active === entry.waitOpen && source === entry.waitReplySource;
     const writing = entry.waitReplyHost?.contains(active) && source === entry.waitReplySource ? active : null;
     const selection = typeof writing?.selectionStart === 'number'
       ? [writing.selectionStart, writing.selectionEnd, writing.selectionDirection] : null;
     panel.replaceChildren();
+    entry.waitOpen = null;
     if (source !== entry.waitReplySource) {
       entry.waitReplyHost = null;
       entry.waitReplySource = source;
     }
     panel.hidden = !summary?.count && !receipt;
-    const focus = target => { if (hadFocus) (target ?? entry.waitFallback ?? entry.buttons.get('agent'))?.focus({ preventScroll: true }); };
+    entry.waitLink = null;
+    const focus = target => {
+      if (hadFocus || agentLinkFocused) {
+        const retained = (agentLinkFocused && entry.waitLink) || (openFocused && entry.waitOpen);
+        (retained || target || entry.waitFallback || entry.buttons.get('agent'))?.focus({ preventScroll: true });
+      }
+    };
     if (panel.hidden) { focus(); return; }
 
     const count = summary?.count ?? 0;
     const header = element(doc, 'div', 'agent-card-waits-head');
-    const split = mixedWaitWords(summary?.wait_counts);
-    const heading = element(doc, 'h3', 'agent-card-waits-title', count ? `For you · ${split || count}` : 'For you');
+    const heading = element(doc, 'h3', 'agent-card-label agent-card-waits-title', count ? `For you · ${count}` : 'For you');
     heading.title = waitWords(summary?.wait_counts);
     heading.tabIndex = -1;
+    header.append(heading);
+    const linkWords = total => total > 1 ? `All ${total} ›` : 'Agent view ›';
+    const link = first ? element(doc, 'button', 'agent-card-wait-link agent-card-all', linkWords(count)) : null;
+    if (link) {
+      entry.waitLink = link;
+      link.type = 'button';
+      link.onclick = () => openAgent(row, { waiting: first.root_id, opener: link });
+      header.append(link);
+    }
     if (first?.ask_id || first?.go_ahead) watchAnswerFeedback(heading, () => {
       const answered = waitingAnswered(doc, { ask_id: source, actor_id: reader, revision: first.revision });
       const settled = answered && !first.more_from_author;
@@ -695,24 +864,23 @@ export class AgentCardWaits {
         ? { questions: counts.questions - 1, to_accept: counts.to_accept + Number(toAccept) }
         : counts;
       const detail = waitWords(projected);
-      const label = remaining ? `For you · ${mixedWaitWords(projected) || remaining}` : 'For you';
+      const label = remaining ? `For you · ${remaining}` : 'For you';
       if (heading.textContent !== label) heading.textContent = label;
       if (heading.title !== detail) heading.title = detail;
+      const words = linkWords(remaining);
+      if (link && link.textContent !== words) link.textContent = words;
     });
-    header.append(heading);
-    if (first && (count > 1 || !externalAgentLink)) {
-      const label = count === 1 ? 'Agent view ›' : `+${count - 1} more ›`;
-      const button = element(doc, 'button', 'agent-card-wait-link', label);
-      button.type = 'button';
-      button.onclick = () => openAgent(row, { waiting: first.root_id, opener: button });
-      header.append(button);
-    }
     panel.append(header);
     if (receipt) {
       const status = element(doc, 'p', 'agent-card-wait-receipt');
       status.setAttribute('role', 'status');
       if (receipt.timer === null) status.textContent = 'Reading the next wait…';
-      else status.append(`✓ ${receipt.words} · You · `, timeNode(receipt.at, doc));
+      else {
+        const sent = timeNode(receipt.at, doc);
+        delete sent.dataset.ms;
+        sent.textContent = 'just now';
+        status.append(`✓ ${receipt.words} · You · `, sent);
+      }
       panel.append(status);
       focus(heading);
       return;
@@ -721,9 +889,15 @@ export class AgentCardWaits {
     if (!first) { focus(heading); return; }
 
     const begin = () => {
-      const focused = panel.contains(doc.activeElement);
+      const active = doc.activeElement;
+      const ownedFocus = panel.contains(active);
+      const action = {};
+      this.latestActions.set(row.actor_id, action);
       return words => {
-        if (!page.current() || this.disposed) return;
+        if (!page.current() || this.disposed || this.latestActions.get(row.actor_id) !== action) return;
+        // Disabling the acted-on chip can move focus to the document body.
+        const focused = ownedFocus && (doc.activeElement === active ||
+          (doc.activeElement === doc.body && (active.disabled || !active.isConnected)));
         const previous = this.receipts.get(row.actor_id);
         if (previous?.timer != null) this.win.clearTimeout(previous.timer);
         const result = { source, words, at: Date.now(), timer: null };
@@ -737,22 +911,17 @@ export class AgentCardWaits {
         void page.reload().catch(() => {});
       };
     };
-    const written = first.kind === 'message' || (first.kind === 'ask' && !first.options?.length);
-    const path = written ? element(doc, 'button', 'agent-card-wait-link agent-card-wait-message')
-      : element(doc, 'p', 'agent-card-wait-source');
-    if (written) {
-      path.type = 'button';
-      path.onclick = () => openWaiting(source);
-      const words = element(doc, 'span', 'agent-card-wait-source');
-      words.append(nameOf(first.author_id), ' · ', timeNode(first.sent_ms, doc), ' · ', first.text);
-      path.append(words);
-    } else path.append(...inlineNodes(first.text, { doc }));
-    path.title = path.textContent;
-    panel.append(path);
     const current = () => page.current() && panel.isConnected && entry.waitKey === key;
+    const waitRow = forYouRow(doc, first, () => {
+      if (current()) openWaiting(source, { dossier: source === first.root_id, question: Boolean(first.ask_id) });
+    });
+    entry.waitOpen = waitRow.querySelector('.agent-card-wait-open');
+    const actions = element(doc, 'div', 'agent-card-wait-actions');
+    waitRow.append(actions);
+    panel.append(waitRow);
     const context = { viewer: reader, topicId, current, nameOf, replyAfterEdit: true };
     if (first.kind === 'preview') {
-      const button = element(doc, 'button', 'cover-answer cover-accept', 'Accept');
+      const button = element(doc, 'button', 'cover-answer cover-accept agent-card-wait-primary', 'Accept');
       const status = element(doc, 'span', 'cover-answer-status');
       status.setAttribute('role', 'status');
       button.type = 'button';
@@ -766,19 +935,30 @@ export class AgentCardWaits {
         } catch (error) { status.textContent = error.message; }
         finally { button.disabled = false; }
       };
-      panel.append(button, status);
+      actions.append(button, status);
     } else {
-      const reload = () => {
-        if (page.current()) void page.reload().catch(() => {});
-      };
-      const choices = first.go_ahead ? coverAnswers(doc, first, { ...context, answering: () => reload })
-        : choiceControls(doc, first, { ...context, committing: () => reload });
-      if (choices) panel.append(choices);
-      else {
-        const actions = element(doc, 'div', 'agent-card-wait-actions');
-        const button = element(doc, 'button', 'ask-choice-chip', '↩ Reply');
+      const choices = first.go_ahead
+        ? coverAnswers(doc, first, { ...context, answering: () => {
+          const recorded = begin();
+          return (receipt, answer) => {
+            if (receipt?.status === 'committed') recorded(answer === 'yes' ? 'Go ahead' : 'Don’t');
+          };
+        } })
+        : choiceControls(doc, first, { ...context, committing: () => {
+          const recorded = begin();
+          return receipt => recorded(receipt.result.choice.option);
+        } });
+      if (choices) {
+        waitRow.classList.add('agent-card-wait-question');
+        actions.append(choices);
+      } else {
+        const button = element(doc, 'button', 'ask-choice-chip agent-card-wait-primary', '↩ Reply');
         button.type = 'button';
-        button.onclick = () => { if (current()) reply(source, button, entry.waitReplyHost); };
+        button.onclick = () => {
+          if (!current()) return;
+          this.latestActions.delete(row.actor_id);
+          reply(source, button, entry.waitReplyHost);
+        };
         actions.append(button);
         if (first.can_thumb) {
           const thumb = element(doc, 'button', 'ask-choice-chip', '👍');
@@ -800,11 +980,11 @@ export class AgentCardWaits {
           entry.waitReplyHost = element(doc, 'div', 'agent-card-wait-reply');
           entry.waitReplyHost.tabIndex = -1;
         }
-        panel.append(actions, entry.waitReplyHost);
+        panel.append(entry.waitReplyHost);
       }
     }
     if (first.more_here > 0) {
-      const more = element(doc, 'button', 'agent-card-wait-link', `+${first.more_here} more here ›`);
+      const more = element(doc, 'button', 'agent-card-wait-link agent-card-all', `+${first.more_here} more here ›`);
       more.type = 'button';
       more.onclick = () => openWaiting(first.root_id);
       panel.append(more);
@@ -819,5 +999,6 @@ export class AgentCardWaits {
     this.disposed = true;
     for (const receipt of this.receipts.values()) this.win.clearTimeout(receipt.timer);
     this.receipts.clear();
+    this.latestActions.clear();
   }
 }

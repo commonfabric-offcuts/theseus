@@ -23,11 +23,11 @@ const deferred = () => { let resolve; const promise = new Promise(done => { reso
 function fixture(count = 3) {
   const nodes = [], records = new Map(), entries = new Map(), observers = [], envelopes = [], sighted = [], opened = [], events = {};
   let walks = 0, visits = 0, geometry = 0, operations = 0;
-  const list = { hidden: false }, main = { inert: false };
+  const list = { hidden: false }, main = { inert: false }, forYouSheet = { open: false };
   const document = { visibilityState: 'visible', focused: true, hasFocus() { return this.focused; } };
   let receipt = { recorded: true, status: 'committed', result: { acknowledged: 1 } };
   const context = { retired: false, readingStopped: false, unreadLandingBusy: false, topicUnavailable: false, denied: false, atUnread: false,
-    laidOut: true, messageWindows: null, innerWidth: 1200, innerHeight: 800, listAccessEpoch: 0, halfShown: new Set(), atMiddle: new Set(), seenEntries: new Map(),
+    laidOut: true, desktopTopicBar: null, messageWindows: null, innerWidth: 1200, innerHeight: 800, listAccessEpoch: 0, halfShown: new Set(), atMiddle: new Set(), seenEntries: new Map(),
     coverReadEntries: new Map(),
     bootstrap: { instance_id: 'fixture1263', actor: 'viewer', authority: { authority_id: 'a', authority_epoch: 'e' } },
     topic: { id: 't' }, registry: { disposed: false, cards: new Map(), current: null }, review: { open: false },
@@ -35,7 +35,7 @@ function fixture(count = 3) {
     $: () => list, entries: () => { walks++; return { *[Symbol.iterator]() { for (const entry of nodes) { visits++; yield entry; } } }; },
     messageEntries: entries, views: { messages: records, runOf: id => records.get(id)?.run ?? 'run',
       opened: seq => opened.push(seq), sighted: (...args) => sighted.push(args), windowRoots: new Set(), windowHints: new Map() },
-    newAbove: new Set(), paintNewAbove() {}, openedHere: id => opened.push(id), seenRanges, ReadThrough, sightingArgs, revisionOf,
+    newAbove: new Set(), paintNewAbove() {}, paintNewBelow() {}, sightNewArrivals() {}, openedHere: id => opened.push(id), seenRanges, ReadThrough, sightingArgs, revisionOf,
     crypto: { randomUUID: () => 'operation-' + ++operations }, api: { command: async envelope => {
       envelopes.push(envelope);
       const answer = await receipt;
@@ -48,7 +48,7 @@ function fixture(count = 3) {
     cardIn: x => x, drawnRevision: face => face.revision, cardReplies: null, messageChanges: null, questionStates: null, visitNew: null,
     reader: null, messageEdit: null, forgetStackMessages() {}, anchorHold: null,
   };
-  context.$ = id => id === 'main' ? main : list;
+  context.$ = id => id === 'main' ? main : id === 'for-you-sheet' ? forYouSheet : list;
   const actions = vm.runInNewContext(reading + refreshOpeningUnread + setup + release + '\n' + dispose + '\n' +
     '({ noteRead, register: (item, entry) => {' + register + '}, releaseWindowReferences });', context);
   function add(id, seq, extra = {}) {
@@ -61,7 +61,7 @@ function fixture(count = 3) {
   }
   for (let n = 1; n <= count; n++) add('m' + n, n);
   const event = (target, on = true, ratio = on ? 0.5 : 0) => ({ target, isIntersecting: on, intersectionRatio: ratio });
-  return { context, actions, nodes, records, entries, observers, envelopes, sighted, opened, list, main, document, add,
+  return { context, actions, nodes, records, entries, observers, envelopes, sighted, opened, list, main, forYouSheet, document, add,
     half: (targets, on = true, ratio) => observers[0].callback(targets.map(target => event(target, on, ratio))),
     middle: (targets, on = true) => observers[1].callback(targets.map(target => event(target, on))),
     retire(id) { context.windowEvictions.add(id); records.delete(id); actions.releaseWindowReferences(); },
@@ -179,6 +179,19 @@ test('1263 an open window over the feed defers the read until the card is uncove
   await f.flush();
   assert.equal(f.envelopes.length, 0);
   panels.length = 0;
+  f.actions.noteRead();
+  await f.flush();
+  assert.deepEqual(f.envelopes.map(envelope => envelope.args.seen_revisions), [{ m1: 1 }]);
+});
+
+test('723 the phone For you sheet pauses feed reading until the sheet closes', async () => {
+  const f = fixture(1);
+  f.forYouSheet.open = true;
+  f.half([f.nodes[0]]);
+  await f.flush();
+  assert.equal(f.envelopes.length, 0);
+
+  f.forYouSheet.open = false;
   f.actions.noteRead();
   await f.flush();
   assert.deepEqual(f.envelopes.map(envelope => envelope.args.seen_revisions), [{ m1: 1 }]);

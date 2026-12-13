@@ -149,6 +149,12 @@ export class TopicStart {
 // The line itself: an input sized to a sentence and a quiet status after it.
 // submit(text) resolves when made (the caller moves on) or throws an Error
 // whose words are shown, with any links it carries; the text stays as typed.
+// The line's input and unanswered creation belong to this document.
+export function hasPendingQuickCreate(doc) {
+  return Array.from(doc.querySelectorAll?.('.one-line > input') ?? [])
+    .some(input => input.value || input.getAttribute('aria-busy') === 'true');
+}
+
 export class OneLine {
   constructor({ id, label, placeholder = '', value = '', submit, cancel, open = () => {}, className = '' }) {
     Object.assign(this, { submit, cancel, open });

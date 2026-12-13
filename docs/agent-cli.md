@@ -158,6 +158,20 @@ A stale revision, invalid span or missing choice sends nothing. See
 [the full contract](agent-reply-passages.md). Human manual replies retain
 their existing behavior.
 
+An agent's own message body over 500 Unicode code points starts with a
+single-line bold sentence of up to 160 code points and ending punctuation.
+Leading @mentions are allowed. A quote added by Core is outside the count.
+Human-authored messages are exempt.
+`post`, `reply`, `whisper`, and `start` accept `--no-tldr REASON`. The flag
+also applies to Asks sent by `target --ask-in` or by a new signaled `state` wait.
+Raw senders set `no_tldr` with their reason. A missing or invalid lead commits with
+`result.warnings[].code = "TLDR_MISSING"` and the CLI prints the warning on
+stderr. The receipt records the sender, operation and authored length.
+When an initialism may either continue a name or end a sentence, the
+receipt and stderr say `TLDR_AMBIGUOUS`. The health reading `tldr_missing`
+counts committed `TLDR_MISSING` warnings and reports the time of the last
+one. A nonblank exception is recorded in the send result.
+
 ## Public writing for a person
 
 The delegated posting contract uses the agent's own profile. Once delegation
@@ -189,6 +203,10 @@ above; `binding`, `view` and `command` are unchanged.
 | `link-rename OUTCOME URL TITLE`, `link-remove OUTCOME URL` | Renames a kept Link or removes a saved Link, preserving its identity; removal retains the title/override and repeating removal is a no-op. Missing rows, or renaming a removed row, refuse instead of adding. All three verbs read bounded `workspace_links` pages before the write and independently after its receipt. `--json` includes these reads and the real receipt. A conflict never retries automatically; an uncertain receipt uses `retry OPERATION`, and a failed readback says `READ_BACK_UNCONFIRMED`/exit1 without resending. See [Links](links.md). |
 | `owner OUTCOME ACTOR` | Hands the outcome to ACTOR (`workspace.owner_set`, fenced on the outcome's version as read). Only its owner can, and only to someone already on its team; the former owner stays on the team, and the coordinator is unchanged. Prints `OUTCOME is now owned by ACTOR (was FORMER)`, or `OUTCOME is already owned by ACTOR` when nothing changed. The new owner and the coordinator, beside each topic's creator, change the team, rename and archive the outcome's topics, say where any of them stands and remove participants; any topic reader adds participants; only the owner hands the outcome on, and the `wakes` notice goes to the owner ([openings.md](openings.md#workspaceowner_set)). |
 | `topics OUTCOME [--archived]` | Lists an outcome's topics, latest activity first, each with where it stands, then the done ones under `done (N):`, and says how many are archived; `--archived` lists only its archived topics ([topic-list.md](topic-list.md)). |
+| `folder new OUTCOME NAME [--parent FOLDER] [--topic TOPIC]…` | Creates a folder and optionally moves the supplied topics into it in the same write. Prints the new folder ID and revision. |
+| `folder move OUTCOME TOPIC… (--to FOLDER \| --root)` | Moves the topics' homes to the folder or the outcome's outermost level. |
+| `folder alias OUTCOME TOPIC… --to FOLDER`, `folder unalias OUTCOME TOPIC… --from FOLDER` | Adds or removes aliases and leaves the topics' homes in place. |
+| `folder rename OUTCOME FOLDER NAME --expected REV`, `folder delete OUTCOME FOLDER --expected REV` | Renames or deletes at the supplied folder revision. Delete moves the folder's children and home topics one level up. |
 | `read TOPIC [--after SEQ \| --dossier ROOT [--before SEQ]] [--limit N]` | Prints messages with sequence (instance-wide, so not contiguous within a topic), ID, author, addressees, full body and one line per attachment (see [Attachments](#attachments)). An authored exchange label appears in the heading. The dossier form shows derived exchange membership, state and readable continuations. An edited message prints its latest words, with "(edited, revision N)" after its heading; the `source` view carries `revision` and `edited_ms` too. A message its author has open in Edit prints "(held: its author is editing it)" in place of its words, and a `[waiting]` line on it prints "(held)"; the views carry `withheld: true` ([message-edit.md](message-edit.md#holding-a-message-while-it-is-edited)). Acknowledges nothing. |
 | `inbox` | Lists pending deliveries, oldest first: topic title, sequence, author, preview, delivery ID. A correction (its author edited a message you were sent) prints as `correction "TITLE" #SEQ AUTHOR edited m-… to revision N: PREVIEW  [d-… in t-…]`, its preview the words of that revision ([message-edit.md](message-edit.md)). |
 | `reply MESSAGE [--asks A,B \| --tells A,B] [--ask-wait JSON] [--part] [--exchange LABEL [--continues MESSAGE]] [--go-ahead] [--subject KIND:REF,...] [--blocks piece:P\|release:N] [--operation ID] [--attach FILE]... TEXT\|-` | Reads that exact message through `source`, derives its topic and sends `message.post` with `reply_to=MESSAGE`. Use for progress, questions and completion in an existing stack; `post TOPIC` deliberately starts a new subject. An exchange label is shared within the dossier, and a continuation names a message of the earlier exchange. Recipients remain explicit, and deliveries are not acknowledged. Accepts the same sending options as `post`, without a topic or reply-target override; `--part` applies only to an assigned outcome-conversation item. Missing/unreadable targets send nothing; delivery ids get a message-id diagnostic; whispers require `whisper`. With `--json`, a successful text-only reply prints two lines: the source view, then the post receipt. Attachment results, if any, appear between them. The source view alone is not proof of sending; check the exit status and receipt. See [agent-replies.md](agent-replies.md). |
@@ -201,7 +219,7 @@ above; `binding`, `view` and `command` are unchanged.
 | `whisper TOPIC --to NAME [--reply-to MESSAGE] TEXT\|-` | Sends one `message.post` with `whisper: true` to NAME alone (see [whispers.md](whispers.md)). An agent only answers: `--reply-to` names a whisper sent to it, and `--to` the person who sent it. Prints `whispered m-… to NAME in t-…`. `read` shows a whisper you are in as `#470 m-… tony whispers to aim-ux` with a note under its body; `inbox` and `watch` print `whisper "TITLE" …` for one sent to you. Nobody else ever sees it. |
 | `coordinator OUTCOME NAME\|--none` | Chooses who answers in the outcome's conversation (`workspace.coordinator_set`, any outcome reader, recorded as the caller); see [conversation.md](conversation.md). |
 | `participant TOPIC ACTOR` | Adds an enabled person or agent to an existing topic (`participation.set`, fenced on the topic revision read). Any topic reader may, under their own identity. Prints `ACTOR takes part in TOPIC`; `--json` prints the topic view and receipt. `retry OPERATION` returns the saved act's receipt ([agent-settings.md](agent-settings.md)). |
-| `conversation OUTCOME [--new]` | Prints `conversation t-… in "TITLE": build-master answers; 1 new`, then its newest messages as `read` prints them, with what became of each item under it (`[new]`, `[answered]`, `[topic]`, `[pipeline]`, `[waiting]`). `--new` lists only items not yet settled. `topics` prints the conversation's line first; `reply --part`, `post --part` and `start --from … --part` take only part of an item, so it stays New; an answerer's reply that asks the item's author back answers it unless it carries `--part`. |
+| `conversation OUTCOME [--new]` | Prints `conversation t-… in "TITLE": build-master answers; 1 new`, then its newest messages as `read` prints them, with what became of each item under it (`[new]`, `[answered]`, `[topic]`, `[pipeline]`, `[waiting]`). `--new` lists only items not yet settled. `topics` prints the conversation's line first; `reply --part`, `post --part` and `start --from … --part` take only part of an item, so it stays New; an answerer's question back to the author of an open Ask also keeps that item New. |
 | `start OUTCOME --title TITLE [--with A,B] [--from MESSAGE [--seen T1,T2]] [--operation ID] [--attach FILE]... TEXT\|-` | Saves and publishes an opening, its first message carrying any `--attach` files. With `--operation ID`, the opening, its topic and both writes are named from that id, so starting again with the same words answers with the topic already started (how a deploy run again opens a fix topic once), and other words under it are refused; like `post`, it takes no `--attach` with `--operation`. With `--from`, the topic answers that message: the topics already started from it are listed first, and the start is refused (`ALREADY_STARTED`, nothing saved) until `--seen` names each one you have read; see [sources.md](sources.md). If the save is unconfirmed, names the opening and its topic to `publish` once `retry` records the save; `retry` of the save names them again. If the publish fails after the save is recorded, names them to `publish`. |
 | `publish OPENING [--seen T1,T2]` | Publishes a saved opening at its current revision; `--seen` names the topics already started from the message it answers. |
 | `state TOPIC active\|waiting\|review\|done [--note TEXT] [--waiting-on A,B]` | Says where a topic stands (`topic.update`). A new state clears the note and who it waits on unless they are given; only a waiting topic waits on someone, and only on people and agents who can read it; someone who loses the topic, by leaving it or the outcome, is taken off the list. Its participants, its creator, the outcome's owner or coordinator and anyone who has written in it can say it. Writing in a topic does not make you a participant: you are not woken for what is written there next, unless it names you. A topic is done until someone posts in it, which makes it active again. A topic read's `reader_may_say` says whether its reader may say it. |
@@ -337,8 +355,11 @@ writing (up to 300 characters), skipping quote lines and stripping leading
 none were supplied. No remaining writing uses "Please respond to this message."
 Replies read the actual root and cover revision. `--ask-wait JSON` overrides
 this with literal metadata; read `cover MESSAGE` for its root and revision,
-or use null/0 for a new root. A repeated `--operation` reuses the saved metadata
-even if the cover has since changed; different words still refuse. In `--json`
+or use null/0 for a new root. With explicit `--option` choices, `--closes TEXT`
+matches one label exactly and records its zero-based index. The label must
+contain “Mark done” case-insensitively. A repeated `--operation` reuses the
+saved metadata even if the cover has since changed; different words still
+refuse. In `--json`
 mode these derived reads add result lines before the publication receipt; a
 view result alone never proves sending. Raw commands
 without metadata refuse without publication. Prepared writing and
@@ -348,8 +369,9 @@ without metadata refuse without publication. Prepared writing and
 It waits on the person until an eligible answer to that exact question; `topics` shows it as "asked owner since 2026-11-05 22:10", and the
 asked person's `attention` lists it (see [attention.md](attention.md#asked-and-waited-on)).
 Already-recorded legacy asks and ordinary human asks keep broad topic clearing.
-Unrelated writing never clears a new linked question. Manual cover waiting
-edits leave linked questions in place.
+An Ask back to the original asker opens its own wait and leaves the original
+question on its cover. Unrelated writing never clears a new linked question.
+Manual cover waiting edits leave linked questions in place.
 
 An ask that offers to do something, or asks permission, adds `--go-ahead`
 (`post TOPIC --asks owner --go-ahead -`): the person answers with one tap, ✅
@@ -396,10 +418,11 @@ still go. For public replies to named agents in the same topic, the browser
 can freeze `intent: "reply_default"`. Core records a clear acknowledgement
 as a Tell with the reply and its addressed delivery. Inline emphasis on the
 authored words preserves their intent. Block quotes are left out of that
-decision. Clear requests and explicit Asks keep their waits. If the default
-reply's intent is unclear, Core records an Ask that a named agent can close for themselves with
-`message.thumb` or `delivery.ack`. Choosing Ask explicitly keeps a reply
-owed. The message read still carries `ask` or `tell`.
+decision. Clear requests and explicit Asks keep their waits. An unclear
+default reply addressed to the author of an open Ask waiting on the writer
+is a Tell that settles that Ask if a written answer is allowed. Other unclear
+default replies become Asks that a named agent can close for themselves with
+`message.thumb` or `delivery.ack`. The message read still carries `ask` or `tell`.
 
 ## Attachments
 

@@ -64,14 +64,12 @@ function whole(f) {
   assert.notEqual(f.head().dataset.earlier, 'true', 'no second temporary single line replaces the unfolded first message');
   assert.equal(f.head().querySelector('.message-earlier'), null);
   assert.equal(f.menu().label, 'Fold');
-  assert.equal(f.feed.foldState(f.messages.get('m1')), 'fold', 'hover-bar action agrees with the menu');
 }
 function folded(f) {
   assert.equal(f.head().dataset.folded, 'true');
   assert.notEqual(f.head().dataset.earlier, 'true');
   assert.equal(f.head().querySelector('.message-folded').children[1].textContent, 'Exact first line 1');
   assert.equal(f.menu().label, 'Unfold');
-  assert.equal(f.feed.foldState(f.messages.get('m1')), 'unfold');
 }
 
 test('556 one context row per parent, with a time link on later nonadjacent replies', () => {

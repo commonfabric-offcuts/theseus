@@ -107,6 +107,97 @@ const editedAsk = { ...row, can_choose: false, can_reply_after_edit: true };
 const unknown = request => ({ instance_id: request.instance_id, operation_id: request.operation_id,
   status: 'unknown', recorded: false });
 
+for (const order of ['before the response is lost', 'after the first operation read']) {
+  test('Mark done recovers an exact choice when the live answer arrives ' + order, async () => {
+    const closing = { ...row, closes: 0 }, archive = { root_id: 'root', through: 72, aside_revision: 2 };
+    const updated = { ...closing, answer: { reply_id: 'answer', ordinal: 0, kind: 'choice' } };
+    const requests = [], reads = [], archived = [];
+    let rejected, announce;
+    const presented = new Promise(resolve => { announce = resolve; });
+    const beforeLoss = order === 'before the response is lost';
+    const choices = new AskChoices({
+      instanceId: 'fixture', authority: () => ({ authority_id: 'fixture-authority', authority_epoch: 2 }),
+      prepareArchive: () => result => { archived.push(result.archived); announce(); },
+      api: {
+        command: request => { requests.push(request); return new Promise((_, reject) => { rejected = reject; }); },
+        view: async (name, args) => {
+          reads.push([name, args]);
+          if (!beforeLoss && reads.length === 1) return unknown(requests[0]);
+          const answer = receipt(requests[0]);
+          return { ...answer, result: { ...answer.result, archived: archive } };
+        },
+      },
+    });
+    const answer = choices.choose(closing, 0, () => {});
+    if (beforeLoss) choices.learn(updated);
+    rejected(Error('Connection lost after the choice committed'));
+    await answer;
+    if (!beforeLoss) {
+      assert.equal(choices.state(closing).request, requests[0]);
+      choices.learn(updated);
+      choices.learn(updated);
+    }
+    await Promise.race([presented, new Promise(resolve => setImmediate(resolve))]);
+    assert.deepEqual(archived, [archive]);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(reads, Array.from({ length: beforeLoss ? 1 : 2 }, () =>
+      ['operation', { operation_id: requests[0].operation_id }]));
+    assert.equal(choices.state(closing), undefined);
+  });
+}
+
+test('Mark done still recovers Undo after a busy retry of the original choice', async () => {
+  const closing = { ...row, closes: 0 }, writes = [], reads = [], archived = [];
+  const choices = new AskChoices({
+    instanceId: 'fixture', authority: () => ({ authority_id: 'fixture-authority', authority_epoch: 2 }),
+    prepareArchive: () => result => archived.push(result.archived),
+    api: {
+      command: async request => {
+        writes.push(request);
+        if (writes.length === 1) throw Error('Connection lost after commit');
+        return { ...unknown(request), kind: request.kind, status: 'retryable', error: { code: 'DATABASE_BUSY' } };
+      },
+      view: async (name, { operation_id }) => {
+        reads.push(operation_id);
+        if (reads.length <= writes.length) return unknown(writes[0]);
+        const saved = receipt(writes[0]);
+        return { ...saved, result: { ...saved.result, archived: { root_id: 'root', through: 72, aside_revision: 2 } } };
+      },
+    },
+  });
+  await choices.choose(closing, 0, () => {});
+  await choices.choose(closing, 0, () => {});
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1], writes[0]);
+  choices.learn({ ...closing, answer: { reply_id: 'answer', ordinal: 0, kind: 'choice' } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(archived, [{ root_id: 'root', through: 72, aside_revision: 2 }]);
+  assert.deepEqual(reads, Array(3).fill(writes[0].operation_id));
+});
+
+test('Mark done ignores an operation receipt for a different choice reply', async () => {
+  const closing = { ...row, closes: 0 }, archived = [];
+  let fail;
+  const choices = new AskChoices({
+    instanceId: 'fixture', authority: () => ({ authority_id: 'fixture-authority', authority_epoch: 2 }),
+    prepareArchive: () => result => archived.push(result),
+    api: {
+      command: () => new Promise((_, reject) => { fail = () => reject(Error('Connection lost')); }),
+      view: async () => {
+        const saved = receipt(choices.state(closing).request);
+        return { ...saved, result: { ...saved.result,
+          choice: { ...saved.result.choice, reply_id: 'different-answer' },
+          archived: { root_id: 'root', through: 72, aside_revision: 2 } } };
+      },
+    },
+  });
+  const answer = choices.choose(closing, 0, () => {});
+  choices.learn({ ...closing, answer: { reply_id: 'answer', ordinal: 0, kind: 'choice' } });
+  fail();
+  await answer;
+  assert.deepEqual(archived, []);
+});
+
 for (const [outcome, result, reply] of [
   ['absent', unknown, undefined],
   ['rejected', request => ({ ...receipt(request), status: 'rejected', result: null,

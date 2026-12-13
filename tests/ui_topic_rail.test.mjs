@@ -20,6 +20,11 @@ function fixture(t, { folds = false, storage = null, current = null } = {}) {
     remove() { if (this.parent) this.parent.children = this.parent.children.filter(x => x !== this); if (document.activeElement === this) document.activeElement = null; }
     focus() { document.activeElement = this; }
     append(...nodes) { for (const node of nodes) node.parent = this; this.children.push(...nodes); }
+    replaceChildren(...nodes) {
+      for (const child of [...this.children]) child.remove();
+      this.words = '';
+      this.append(...nodes);
+    }
     contains(node) { for (let at = node; at; at = at.parent) if (at === this) return true; return false; }
     // Enough of a browser's closest for '.name' and '.name[data-key]'.
     closest(selector) {
@@ -654,4 +659,63 @@ test('1005 leaving a current topic beyond the first page cannot drop its already
  f.rail.updateCurrent(null);assert.deepEqual(f.host.children.map(n=>n.dataset.topicId),before);
  await f.rail.load();for(const id of before)assert.ok(f.host.children.some(n=>n.dataset.topicId===id),id);
  assert.equal(f.rail.pages.current,null);assert.ok(f.reads.every(q=>q.limit<=20));
+});
+
+
+test('918 a retained outline extent rereads every page in the first packet’s confirmed scope', async t => {
+  const f = fixture(t);
+  f.rail.outline = true;
+  f.rail.updateCurrent(null);
+  const rows = [...'abcdefghijklmnopqrstuvwxyz'].map((id, index) => ({
+    ...f.item(id), home: index % 2 ? 'filed' : null, aliases: [],
+  }));
+  let truncated = false;
+  f.rail.read = async args => {
+    f.calls.push(args);
+    const root = args.scope === 'root' && !truncated;
+    const pool = root ? rows.filter(item => item.home === null) : rows;
+    const start = args.cursor ? pool.findIndex(item => topicPosition(item) === args.cursor) + 1 : 0;
+    // Simulate a bounded frame smaller than the requested limit.
+    const items = pool.slice(start, start + 5);
+    return { instance_id: 'i1', items,
+      next_cursor: start + items.length < pool.length ? topicPosition(items.at(-1)) : null,
+      ...(args.cursor ? {} : { outline_scope: root ? 'root' : 'flat', ...(root ? { folders: [] } : {}) }) };
+  };
+  await f.rail.load();
+  while (f.rail.pages.next) await f.rail.load(true);
+  assert.deepEqual(f.rail.pages.items.map(row => row.id), rows.filter(item => item.home === null).map(row => row.id));
+
+  for (const fallback of [true, false]) {
+    truncated = fallback; f.calls.length = 0;
+    await f.rail.load();
+    assert.ok(f.calls.length > 1);
+    assert.equal(f.calls[0].scope, 'root');
+    assert.ok(f.calls.slice(1).every(call => call.scope === (fallback ? undefined : 'root')));
+    assert.equal(f.rail.pages.items.some(row => row.home === 'filed'), fallback);
+  }
+});
+
+test('918 an empty tree keeps the current topic reachable while unavailable rows stay out of the root', t => {
+  const f = fixture(t), current = f.item('z');
+  const pages = new TopicPages('i1', 'w1', current);
+  pages.accept({ ...f.page(['a']), outline_scope: 'root', folders: [] });
+  assert.deepEqual(pages.items.map(row => row.id), ['z']);
+  pages.accept({ ...f.page(['a']), outline_scope: 'root', folders: [{ id: 'f' }] });
+  assert.deepEqual(pages.items, []);
+});
+
+
+test('918 the root starts with the reader’s old list folds and keeps subsequent choices separately', t => {
+  const entries = new Map(), storage = {
+    getItem: name => entries.get(name) ?? null,
+    setItem: (name, value) => entries.set(name, value),
+  };
+  const { rail } = fixture(t, { folds: true, storage });
+  rail.keep('done', true);
+  rail.outline = true;
+  assert.equal(rail.kept().done, true);
+  rail.keep('done', false);
+  assert.equal(rail.kept().done, false);
+  rail.outline = false;
+  assert.equal(rail.kept().done, true);
 });

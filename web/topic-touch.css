@@ -3,12 +3,12 @@
    no hover), and fits the add panel to a narrow page. */
 @media (pointer:coarse){
   .topic-header{--sheet-chip-h:2rem;--topic-ctl:2.5rem}
-  .topic-header :is(.new-message,.settings-gear,.message-menu){width:var(--topic-ctl);height:var(--topic-ctl)}
+  .topic-header :is(.new-message,.message-menu){width:var(--topic-ctl);height:var(--topic-ctl)}
   .topic-header #new-message:not([data-outcome-pencil]){min-width:44px;min-height:44px}
   .topic-people .person-pill{font-size:.85rem}
   .topic-people .person-pill .pill-name{padding:0 .7rem}
   .topic-people .add-chip{padding:0 .75rem;font-size:.85rem}
-  .topic-people .participants:has(.add-chip[aria-expanded=true]) .person-pill .pill-remove{width:2rem;margin-left:-.35rem;opacity:.85}
+  .topic-people :is(.participants:has(.add-chip[aria-expanded=true]),.topic-header-measure) .person-pill .pill-remove{width:2rem;margin-left:-.35rem;opacity:.85}
   :is(.topic-people .people-add, #team-people>.people-add) input{font-size:1rem}
 }
 @media (max-width:760px){

@@ -27,6 +27,7 @@ from .removal import value as removal_value
 
 
 EXACT_REPLY_START = "ask_reply_from_seq.62"
+QUESTION_BACK = "ask_question_back.v1:"
 
 
 def record_exact_reply_start(db, seq):
@@ -36,6 +37,17 @@ def record_exact_reply_start(db, seq):
 def exact_reply_start(db):
     row = db.execute("SELECT value FROM metadata WHERE key=?", (EXACT_REPLY_START,)).fetchone()
     return int(row[0]) if row else 9223372036854775807
+
+
+def record_question_back(db, message_id, parent, actor, private, intent, addressees):
+    if (parent is None or parent["intent"] != "ask" or parent["private_to"] is not None
+            or private is not None or intent != "ask" or actor == parent["author_id"]
+            or parent["author_id"] not in addressees or actor not in json.loads(parent["addressees"])):
+        return False
+    # Keep the decision made at publication so reads agree with the stored
+    # waits and replies sent under the previous rule keep their effect.
+    db.execute("INSERT INTO metadata VALUES (?, '1')", (QUESTION_BACK + message_id,))
+    return True
 
 
 class Questions:
@@ -70,8 +82,13 @@ class Questions:
             return value
         waiting = [who for who in json.loads(message['addressees']) if self._ask_waits(db, topic, message, who)]
         coordinator = db.execute("SELECT coordinator_id FROM workspaces WHERE id=?", (topic['workspace_id'],)).fetchone()[0]
-        allowed = actor in (message['author_id'], coordinator) and not record_ask(db, message_id, topic['workspace_id'], topic['id'])
-        return dict(value, state='waiting' if waiting else 'answered', waiting_on=waiting, may_resolve=bool(waiting) and allowed)
+        may_resolve = bool(waiting) and actor in (message['author_id'], coordinator)
+        may_reply = actor in waiting and not message['go_ahead']
+        if (may_resolve or may_reply) and record_ask(db, message_id, topic['workspace_id'], topic['id']):
+            may_resolve = may_reply = False
+        if may_reply:
+            value['can_answer_by_reply'] = True
+        return dict(value, state='waiting' if waiting else 'answered', waiting_on=waiting, may_resolve=may_resolve)
 
     def _question_fields(self, db, actor, items):
         # The caller's bounded page, not unrelated messages.
@@ -159,7 +176,9 @@ class Questions:
             return [], []
         recipients = set(json.loads(message['addressees'])) - {actor}
         candidates = db.execute(MEMBERS + " SELECT m.id,m.seq,m.topic_id,m.author_id,m.addressees,m.private_to,m.intent,m.sent_ms "
-            "FROM members p JOIN messages m ON m.id=p.id WHERE m.id<>:new AND m.author_id=:actor AND m.intent='ask' AND m.private_to IS NULL",
+            "FROM members p JOIN messages m ON m.id=p.id WHERE m.id<>:new AND m.author_id=:actor AND m.intent='ask' AND m.private_to IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM operations o WHERE o.actor_id=m.author_id AND o.id=m.operation_id "
+            "AND o.kind='for_you.check')",
             {'root': root, 'actor': actor, 'new': message_id}).fetchall()
         affected, closed = [], []
         for older in candidates:

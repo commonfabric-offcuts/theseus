@@ -148,10 +148,7 @@ try {
       if (phone) await page.keyboard.press('Escape');
       console.log(`PASS ${engine} ${width}: Trash from kept row twice, restore from Trash shelf, Undo in both directions`);
 
-      const archiveFromFeed = async () => {
-        if (phone) await ordinary.locator('.stack-name').first().press('Meta+ArrowRight');
-        else await menu(ordinaryHead, 'Archive');
-      };
+      const archiveFromFeed = () => menu(ordinaryHead, 'Archive');
       await ordinary.waitFor();
       await archiveFromFeed();
       await ordinary.waitFor({ state: 'hidden' });
@@ -197,7 +194,7 @@ try {
       const keptAgain = page.locator(`${rail} [data-open-dossier="${plain}"][data-kept]`);
       const keep = receiptFor('stack.aside', plain);
       if (phone) await ordinary.locator('.stack-name').first().press('Meta+ArrowRight');
-      else await menu(ordinaryHead, 'Keep');
+      else await menu(ordinaryHead, 'Close');
       await recorded(keep);
       await ordinary.waitFor({ state: 'hidden' });
       await open();

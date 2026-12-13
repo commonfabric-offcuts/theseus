@@ -76,7 +76,8 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (at?.matches?.('.stack-run, .stack-run-more, .reply-echo-marker, .stack-edit-marker, .message-edit-history-button, .message-edit-history button') && host.contains(at)) return null;
   if (at?.closest?.('.archive-trash') && at.matches?.('summary, button')) return null;
   if (at?.matches?.('.tag-switch, .tag-switch-more, .rail-tag-clear')) return null;
-  if (at?.matches?.('.open-dossiers-below')) return null;
+  if (at?.matches?.('.open-dossiers-below, .topic-first-message')) return null;
+  if (at?.matches?.('.ol-topic-more') && returnShown(at, doc)) return null;
   if (at?.matches?.('#things button[data-open-dossier]') && !at.closest('[inert], [hidden]') &&
       (doc.documentElement.hasAttribute('data-things-open') || returnShown(at, doc))) return null;
   if (at?.matches?.('[data-card-image-control], .edit-echo-controls button, button[data-react="thumb"], button.ask-choice-close, button.ask-choice-reopen') &&
@@ -139,9 +140,9 @@ export const MESSAGE_KEY_WORDS = [
   ['↑ ↓', 'move the light from message to message, down a stack to its newer replies and on to the stack below'],
   ['⌘↑', 'move the message\'s stack up; your order is yours, kept wherever you sign in'],
   ['⌘↓', 'move the message\'s stack down; your order is yours, kept wherever you sign in'],
-  ['⌘→', 'archive a dossier from its chevron or one of its messages'],
+  ['⌘→', 'close a dossier into the Dock from its chevron or one of its messages'],
   ['⌘⌫', 'move a dossier to Trash from its chevron or one of its messages'],
-  ['⇧↓', 'after clicking or tapping a row in the right rail’s Open dossiers section, press this on its feed title to select that row and the next'],
+  ['⇧↓', 'after clicking or tapping a row in the right rail’s Dock, press this on its feed title to select that row and the next'],
   ['→', 'shows every message in a stack, then goes to the visible right rail'],
   ['←', 'goes straight to the current topic in the visible left rail and leaves the dossier open. With the rail hidden, ← folds to latest and unread. The chevron folds the dossier in either layout'],
   ['⇧⌘↑ ⇧⌘↓', 'open a named Join choice for the stack above or below; confirm it to join for everyone here. Split back out in ⋯ takes it out again'],
@@ -149,11 +150,11 @@ export const MESSAGE_KEY_WORDS = [
   ['⌘Z', 'puts back your last move, fold, rename or join'],
 ];
 
-// Shortcuts on the Open dossiers rows beside the feed.
+// Shortcuts on the Dock rows beside the feed.
 export const DOSSIER_RAIL_KEY_WORDS = [
   ['⌘↑ ⌘↓', 'move the dossier up or down, as in the feed'],
   ['⇧↑ ⇧↓', 'extend the selection from its starting row to the next row in that direction'],
-  ['⌘→', 'archive the focused dossier or its selected set'],
+  ['⌘→', 'close a dossier into the Dock, then press again on its closed row to archive it'],
   ['⌘⌫', 'move the focused dossier or its selected set to Trash'],
   ['⌘Z', 'undo the last action, including Archive, Trash or a move'],
 ];

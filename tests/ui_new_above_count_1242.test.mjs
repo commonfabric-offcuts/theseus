@@ -6,15 +6,16 @@ import { seenRanges } from '../web/card-reading.mjs';
 
 const source = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const start = source.indexOf('function paintNewAbove() {');
-const end = source.indexOf('function watchListAnchor()', start);
+const end = source.indexOf('const newBelow =', start);
 assert.ok(start >= 0 && end > start, 'actual New above painter boundaries');
 const code = source.slice(start, end);
 const observerStart = source.indexOf('const cardsSeen =');
 const observerEnd = source.indexOf('function revokeMedia()', observerStart);
 assert.ok(observerStart >= 0 && observerEnd > observerStart, 'actual visibility callback boundaries');
 const observerCode = source.slice(observerStart, observerEnd);
-const geometryStart = source.indexOf('function onScreen(');
+const geometryStart = source.indexOf('function readingFeedTop(');
 const geometryCode = source.slice(geometryStart, observerStart);
+const windowLandingCode = source.slice(source.indexOf('function arrivalFocused('), source.indexOf('function jumpToNewArrival('));
 const eligibilityStart = source.indexOf('function readingAllowed()');
 const readStart = source.indexOf('function noteRead()');
 const readEnd = source.indexOf('// A card counts as on screen', readStart);
@@ -28,17 +29,20 @@ function fixture() {
   list.getBoundingClientRect = () => { columnReads++; return { left: 40 }; };
   const records = new Map(), entries = new Map(), flags = { authority: false, geometry: false, unavailable: false, unfocused: false };
   const writing = { text: 'Exact draft', selection: [2, 5] }; doc.activeElement = writing;
-  const ports = { messageWindows: null, document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
-    authorityReviewPending: () => flags.authority, topic: { id: 'topic' }, bootstrap: { actor: 'viewer' },
+  const desktopTopicBar = { get visible() { return !!flags.pinned; },
+    bar: { getBoundingClientRect: () => ({ bottom: 48 }) } };
+  const ports = { desktopTopicBar, feedViewportTop: () => 48, messageWindows: null, document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
+    authorityReviewPending: () => flags.authority, topic: { id: 'topic' }, topicAgents: null, bootstrap: { actor: 'viewer' },
     cardIn: entry => entry, drawnRevision: () => 1, revisionOf: () => 1,
     views: { messages: records, runOf: () => 0, sighted() {} }, seenRanges, halfShown, atMiddle, unreadLandingBusy: false, readThrough: { seen: (...args) => { reports.push(args); return Promise.resolve(null); } }, registry: {}, laidOut: true, review: { open: false }, messageEntries: entries, anchorHold: null,
     button: (text, activate) => { const control = doc.createElement('button'); control.textContent = text; control.style = {}; control.activate = activate; return control; },
     releaseTopArrivals: () => { released++; }, reveal() {}, opened: entry => entry,
+    lightWaitingCard: () => {}, floatingReadingPanels: () => [], innerWidth: 1280,
     rememberListAnchor: () => { remembered++; }, readWitness: () => { noteReads++; },
     $: id => ({ messages: list, main })[id], entries: () => list.children,
     stackState: () => ({ waiting: new Set() }), drawn: (_, id) => entries.get(id)?.drawn !== false };
-  const api = new Function(...Object.keys(ports), 'const newAbove = new Set(); let newAboveButton = null;\n' + code + eligibilityCode + readCode.replace('function noteRead()', 'function actualNoteRead()') + geometryCode + '\nfunction noteRead(){readWitness(); actualNoteRead();}\n' + observerCode +
-    '\nreturn { paintNewAbove, cardsSeen, offers: newAbove, pill: () => newAboveButton, unavailable: value => { topicUnavailable = value; }, retire: () => { retired = true; }, review: value => { review.open = value; }, reading: value => { readThrough = value; }, layout: value => { laidOut = value; }, landing: value => { unreadLandingBusy = value; }, reader: value => { registry.current = value; } };')(...Object.values(ports));
+  const api = new Function(...Object.keys(ports), 'const newAbove = new Set(), newBelow = new Map(); function sightNewArrivals() {} function paintNewBelow() {} let newAboveButton = null;\n' + code + eligibilityCode + readCode.replace('function noteRead()', 'function actualNoteRead()') + geometryCode + windowLandingCode + '\nfunction noteRead(){readWitness(); actualNoteRead();}\n' + observerCode +
+    '\nreturn { paintNewAbove, cardsSeen, offers: newAbove, pill: () => newAboveButton, unavailable: value => { topicUnavailable = value; }, retire: () => { retired = true; }, review: value => { review.open = value; }, reading: value => { readThrough = value; }, layout: value => { laidOut = value; }, landing: value => { unreadLandingBusy = value; }, reader: value => { registry.current = value; }, windows: value => { messageWindows = value; } };')(...Object.values(ports));
   const add = (id, extra = {}) => {
     const entry = doc.createElement('article'); entry.dataset.id = id; entry.dataset.seq = String(records.size + 1); entry.drawn = true; entry.top = -100;
     entry.contains = node => node === entry;
@@ -92,6 +96,23 @@ test('1242 failed focus, stale source and out-of-view activation retain the offe
     f.api.pill().activate();
     assert.equal(f.api.offers.has('arrival'), true, fault);
   }
+});
+
+test('866 New above keeps its offer while the owning window clips the focused card', () => {
+  const f = fixture(), card = f.add('in-window');
+  const body = { clientTop: 0, clientHeight: 0, getBoundingClientRect: () => ({ left: 20, right: 480, top: 720 }),
+    closest: () => null };
+  card.closest = () => body;
+  card.getBoundingClientRect = () => ({ left: 20, right: 480, top: 720, bottom: 800, height: 80 });
+  f.api.windows({ isMoved: id => id === 'in-window', land: () => card });
+  f.api.paintNewAbove();
+  f.api.pill().activate();
+  assert.equal(f.doc.activeElement, card);
+  assert.equal(f.api.offers.has('in-window'), true);
+  body.clientHeight = 80;
+  f.api.pill().activate();
+  assert.equal(f.api.offers.has('in-window'), false);
+  assert.equal(f.counts().scrolls, 0);
 });
 
 test('1242 unavailable, authority, retired and hidden pages cannot activate an old offer', () => {
@@ -161,7 +182,7 @@ test('1242 observer and actual read owner share refusal eligibility', () => {
     const notePorts = { retired: false, readingStopped: false, unreadLandingBusy: fault === 'landing', $: id => ({main:f.main,messages:f.list})[id],
       readThrough: fault === 'no-read-owner' ? null : {}, topic: {id:'topic'}, topicUnavailable: false,
       authorityReviewPending: () => false, review: {open:fault === 'review'}, document:f.doc,
-      registry:{}, laidOut:false };
+      registry:{}, laidOut:false, sightNewArrivals() {} };
     const read = new Function(...Object.keys(notePorts), eligibilityCode + readCode + ';return noteRead;')(...Object.values(notePorts));
     assert.doesNotThrow(read, 'actual read owner refuses this context before reading');
     const shown = new Set();
@@ -190,4 +211,21 @@ test('1242 stale true observer event preserves the offer until current geometry 
  card.top=0; observe([{target:card,isIntersecting:true}]);
  assert.equal(f.counts().geometryReads,2,'one existing read measurement per pass, no duplicate scan');
  assert.equal(f.api.offers.has('stale'),false); assert.deepEqual(f.reports, [['topic', 1, 1, [], new Map([[1, { id: 'stale', revision: 1 }]])]]);
+});
+
+test('747 the pinned bar keeps a covered arrival out of the read report', () => {
+  const f = fixture(), card = f.add('covered');
+  f.flags.geometry = f.flags.pinned = true;
+  card.getBoundingClientRect = () => ({ top: card.top, bottom: card.top + 40, height: 40 });
+  f.api.paintNewAbove();
+  const visible = f.api.cardsSeen(f.halfShown, entry => entry.isIntersecting);
+  const intersection = [{ target: card, isIntersecting: true }];
+  card.top = 2;
+  visible(intersection);
+  assert.equal(f.api.offers.has('covered'), true);
+  assert.deepEqual(f.reports, []);
+  card.top = 50;
+  visible(intersection);
+  assert.equal(f.api.offers.has('covered'), false);
+  assert.deepEqual(f.reports, [['topic', 1, 1, [], new Map([[1, { id: 'covered', revision: 1 }]])]]);
 });

@@ -133,13 +133,13 @@ try {
 
     const card = page.locator(`#messages .message-card[data-id="${short}"]`);
     await card.locator(':scope > .message-author').hover();
-    await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+    await card.getByRole('button', { name: 'Pop out message', exact: true }).click();
     const shortWindow = page.locator(`[data-window-message="${short}"]`);
     await shortWindow.waitFor();
     await page.evaluate(() => scrollTo(0, 140));
     await settled();
     await wheel(shortWindow.locator('.message-window-body'), 0, 200, 'short message does not pass the wheel through');
-    await wheel(shortWindow.locator('.message-window-body'), -180, 0, 'short message sideways swipe folds nothing');
+    await wheel(shortWindow.locator('.message-window-body'), 180, 0, 'short message left swipe folds nothing');
     await shortWindow.locator('.message-preview').hover();
     const windowBar = page.locator('.message-bar[data-window-controls]:visible');
     await wheel(windowBar, 0, 180, 'floating message toolbar contains a wheel');

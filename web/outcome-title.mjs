@@ -63,6 +63,10 @@ export class OutcomeTitle {
     return true;
   }
 
+  get hasUnprotectedWriting() {
+    return Boolean(this.busy || (this.editing && this.input.value !== this.editing.title));
+  }
+
   close(restoreFocus) {
     this.editing = null;
     this.input.value = '';

@@ -12,7 +12,7 @@ function fixture({status='confirmed',body='',clickOpened=false,readerOpen=false}
  root.ownerDocument=doc;root.contains=node=>node===field||node===taller;field.value='';card.hasAttribute=name=>card.getAttribute(name)!==null;card.style={setProperty(){}};card.append(root);root.append(field,taller);doc.body.append(card);
  const editor={context:{kind:'reply'},draft:{...noWriting(),body},submissions:[{status,detached:false}],dirty:false,clientCycleId:'successor',localVersion:2};
  const p={source:{source_ref:{kind:'message',id:'middle'}},editors:{reply:editor},hidden:false};
- const ui={root,field,opening:Symbol(),$:()=>taller,bar:{close(){},expand(){}},drawEditor(){field.value=editor.draft.body;},paintStatus(){},published(){}};
+ const ui={root,field,opening:Symbol(),$:()=>taller,bar:{close(){},expand(){},setTall(){}},drawEditor(){field.value=editor.draft.body;},paintStatus(){},published(){}};
  const row={p,ui,card,clickOpened,sourceHeight:40};
  const registry={current:readerOpen?{editors:p.editors}:null,disposed:false,pendingOpen:null,doubt:()=>({label:''}),isCurrent:()=>!registry.current&&!registry.pendingOpen,saveSign:()=>({state:'saved'})};
  const changes=[];

@@ -149,6 +149,15 @@ class NativeSpeedCleanup(unittest.TestCase):
 
 
 class OwnedCopies(unittest.TestCase):
+    def test_reply_classifies_only_matching_audit_verdicts(self):
+        topic = 't-request'
+        head = 'a' * 40
+        self.assertIsNone(audit_copies.verdict(topic, 'I read the proposal.'))
+        done = audit_copies.verdict(topic, f'(codex) ship — item 692, round 2 at {head}')
+        saved = {'topic': topic, 'head': head, 'round': 2, 'item': 692}
+        self.assertTrue(done(saved))
+        self.assertFalse(done(dict(saved, round=1)))
+
     def test_verdict_and_review_departure_remove_only_matching_audit_copies(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()

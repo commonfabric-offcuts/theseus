@@ -99,7 +99,7 @@ try {
       await page.locator('body[data-ready=true]').waitFor();
       if (kind === 'message') {
         await page.locator(`#messages .message-card[data-id="${root}"] > .message-author`).hover();
-        await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+        await page.locator(`#messages .message-card[data-id="${root}"]`).getByRole('button', { name: 'Pop out message', exact: true }).click();
       } else {
         await page.locator(`#messages [data-cover-window-source="${root}"]`)
           .getByRole('button', { name: 'Pop out cover' }).press('Enter');

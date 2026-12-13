@@ -53,6 +53,8 @@ def _answer(db, reader, ask, link, question):
 def _row(question, answer, actions):
     row = dict({key: question[key] for key in ("ask_id", "actor_id", "revision", "text", "options", "default", "reason")},
                answer=answer, **actions)
+    if "closes" in question:
+        row["closes"] = question["closes"]
     if answer and answer["kind"] == "stale":
         row["stale_generation"] = question.get("stale_generation", 0)
     return row

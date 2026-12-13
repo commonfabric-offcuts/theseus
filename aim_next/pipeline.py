@@ -42,9 +42,10 @@ from .piece_freeze import PieceFreezes
 from . import prediction_miss
 from .release_chart import MAX_DATE_MS, UP_NEXT_COUNT
 from .piece_landing_path import PieceLandingPaths, UNCHECKED_FORECAST, forecast_wait
-from .ordinary_landing import (combined_group_offer, combined_offer, group_offer, landing_live_base,
+from .ordinary_landing import (combined_group_offer, combined_offer, group_member_state, group_offer, landing_live_base,
                                offer_state, read_group_sources, tell_offer)
-from .release_options import current_merge_gate, read_plan, release_options, save_plan, source_snapshot
+from .release_options import (GROUP_FALLBACK_WINDOW_MS, MAX_GROUP_PIECES, MIN_GROUP_PIECES, current_merge_gate,
+                              read_plan, release_options, save_plan, source_snapshot)
 from .judgment import SHA
 from .blocking import ASK_COLUMNS
 
@@ -1414,20 +1415,21 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
                 return None
         record = record if record is not None else read_plan(db, workspace["id"])
         sources = cache.get("release_plan_sources", {})
+        group_sources = cache.get("release_group_sources", sources)
         live_base = landing_live_base(db, cache)
         gate = current_merge_gate(record, live_base)
         if gate and not release_piece:
-            sources = read_group_sources(self, db, workspace, record["group"]["sources"], cache,
-                                         admitted_at_ms=gate["at_ms"])
+            group_sources = read_group_sources(self, db, workspace, record["group"]["sources"], cache,
+                                               admitted_at_ms=gate["at_ms"])
         transfer = record.get("transfer")
         release = (db.execute("SELECT commit_sha,items FROM releases WHERE number=?", (transfer["release"],)).fetchone()
                    if transfer and (not release_piece or release_piece["id"] != transfer["piece_id"]) else None)
         shipped = bool(release and release["commit_sha"] == transfer["merge_commit"]
                        and _loads(release["items"], []) == record["selected"]["items"])
         options = release_options(work_pieces, release_piece, stage_rows, _now_ms(), record=record,
-                                  sources=sources, live_base=live_base, shipped=shipped)
+                                  sources=sources, group_sources=group_sources, live_base=live_base, shipped=shipped)
         if options and not release_piece and options["selected"]:
-            offer = group_offer(self, db, workspace, record, sources, cache, admitted=bool(gate))
+            offer = group_offer(self, db, workspace, record, group_sources, cache, admitted=bool(gate))
             options["selected_offer"] = {key: value for key, value in offer.items() if key != "key"} if offer else None
         return options
 
@@ -1460,28 +1462,30 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         if set(args) != {"piece_ids", "sources", "base_commit", "candidate_commit", "comparison_sha256", "fallback_at_ms"}:
             raise Refusal("INVALID_ARGUMENT", "Record the ordered pieces, exact group comparison, and fallback time")
         ids = args["piece_ids"]
-        if (not isinstance(ids, list) or len(ids) != 2 or any(not isinstance(key, str) for key in ids)
-                or ids[0] == ids[1] or any(not isinstance(args[key], str) or not SHA.fullmatch(args[key])
-                                         for key in ("base_commit", "candidate_commit"))
+        if (not isinstance(ids, list) or not (MIN_GROUP_PIECES <= len(ids) <= MAX_GROUP_PIECES)
+                or any(not isinstance(key, str) for key in ids)
+                or len(set(ids)) != len(ids)
+                or any(not isinstance(args[key], str) or not SHA.fullmatch(args[key])
+                       for key in ("base_commit", "candidate_commit"))
                 or args["base_commit"] == args["candidate_commit"]
                 or not isinstance(args["comparison_sha256"], str)
                 or re.fullmatch("[0-9a-f]{64}", args["comparison_sha256"]) is None
                 or type(args["fallback_at_ms"]) is not int):
-            raise Refusal("INVALID_ARGUMENT", "A group comparison names two distinct pieces, full commits and a comparison digest")
-        workspace, _, pieces, cache, record = self._change_release_plan(db, actor, envelope)
+            raise Refusal("INVALID_ARGUMENT",
+                          f"A group comparison names {MIN_GROUP_PIECES} to {MAX_GROUP_PIECES} distinct pieces, full commits and a comparison digest")
+        workspace, _, _, cache, record = self._change_release_plan(db, actor, envelope)
         live_base = landing_live_base(db, cache)
-        sources = cache.get("release_plan_sources", {})
-        options = self._shown_release_options(db, workspace, pieces, None, [], cache, record) or {}
-        first = (options.get("single") or {}).get("sources", ())
-        if (args["base_commit"] != live_base or not first or first[0]["piece_id"] != ids[0]
-                or any(key not in sources for key in ids)):
-            raise Refusal("RELEASE_PLAN_STALE", "The group must start with the first ready fix and keep current evidence for both pieces")
-        selected = [sources[key] for key in ids]
+        group_sources = cache.get("release_group_sources", {})
+        if args["base_commit"] != live_base or any(key not in group_sources for key in ids):
+            raise Refusal("RELEASE_PLAN_STALE", "The group must keep current evidence for all selected pieces")
+        selected = [group_sources[key] for key in ids]
         if _json(args["sources"]) != _json(selected):
             raise Refusal("RELEASE_PLAN_STALE", "A source changed after the combined comparison")
         now_ms = _now_ms()
-        if not now_ms < args["fallback_at_ms"] <= min(source["comparison_expires_ms"] for source in selected):
-            raise Refusal("INVALID_ARGUMENT", "The fallback must be in the future and within both source comparisons")
+        expiries = [source["comparison_expires_ms"] for source in selected if source["comparison_expires_ms"] is not None]
+        max_fallback = min([now_ms + GROUP_FALLBACK_WINDOW_MS, *expiries])
+        if not now_ms < args["fallback_at_ms"] <= max_fallback:
+            raise Refusal("INVALID_ARGUMENT", "The fallback must be in the future and within the group comparison window")
         previous = record["group"]
         if previous and all(previous.get(key) == value for key, value in args.items()):
             return {"release_plan": record, "changed": False}, []
@@ -1513,7 +1517,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         if set(args) != {"topic_id", "argv"}:
             raise Refusal("INVALID_ARGUMENT", "Name the group’s topic and detached landing command")
         workspace, _, _, cache, record = self._change_release_plan(db, actor, envelope)
-        offer = group_offer(self, db, workspace, record, cache.get("release_plan_sources", {}), cache)
+        offer = group_offer(self, db, workspace, record, cache.get("release_group_sources", {}), cache)
         if not offer:
             raise Refusal("RELEASE_PLAN_STALE", "The chosen group no longer has current evidence")
         topic = self._topic(db, actor, args["topic_id"])
@@ -1536,7 +1540,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             del record["merge_gate"]
         else:
             now_ms = _now_ms()
-            offer = group_offer(self, db, workspace, record, cache.get("release_plan_sources", {}), cache, now_ms=now_ms)
+            offer = group_offer(self, db, workspace, record, cache.get("release_group_sources", {}), cache, now_ms=now_ms)
             if not offer or not offer["message_id"] or offer["message_id"] != args["message_id"] or offer["recipient"] != actor:
                 raise Refusal("RELEASE_PLAN_STALE", "The offer is no longer current before merging")
             if gate:
@@ -1625,8 +1629,10 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             raise Refusal("ORDINARY_PAIR_MERGE", "An ordinary merge receipt names one exact two-item piece and its verified merge")
         ordinary_group = None
         if "ordinary_group" in args:
-            if paired_merge is not None or len(selected) != 2 or any(judged) or any(len(members) != 1 for _, _, members, _ in selected):
-                raise Refusal("ORDINARY_GROUP_MERGE", "An ordinary group transfers two independent ordinary pieces")
+            if (paired_merge is not None or not (MIN_GROUP_PIECES <= len(selected) <= MAX_GROUP_PIECES)
+                    or any(judged) or any(len(members) != 1 for _, _, members, _ in selected)):
+                raise Refusal("ORDINARY_GROUP_MERGE",
+                              f"An ordinary group transfers {MIN_GROUP_PIECES} to {MAX_GROUP_PIECES} independent ordinary pieces")
             ordinary_group = self._ordinary_group_transfer(db, actor, workspace, piece_ids, args.get("commit_sha"),
                                                           args["ordinary_group"])
         train_sources = None
@@ -1831,6 +1837,15 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             snapshot = source_snapshot(piece, members, view["freeze"], reading, current, offer)
             if snapshot:
                 cache.setdefault("release_plan_sources", {})[piece["id"]] = snapshot
+                cache.setdefault("release_group_sources", {})[piece["id"]] = snapshot
+            elif offer is None and len(members) == 1:
+                member = group_member_state(self, db, workspace, piece, view["freeze"], reading, members, current, cache)
+                if member and member["status"] == "held":
+                    offer = member
+                else:
+                    group_snapshot = source_snapshot(piece, members, view["freeze"], reading, current, member)
+                    if group_snapshot:
+                        cache.setdefault("release_group_sources", {})[piece["id"]] = group_snapshot
             if offer and (offer["status"] == "held" or offer["message_id"]):
                 view["landing_offer"] = {key: value for key, value in offer.items() if key != "key"}
             elif offer:

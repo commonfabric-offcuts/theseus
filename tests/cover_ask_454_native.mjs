@@ -137,6 +137,40 @@ try {
       assert.equal(await field.getAttribute('placeholder'), `Ask ${agent} about this…`);
       assert.equal(await field.getAttribute('aria-label'), `Ask ${agent} about this…`);
       await cover.screenshot({ path: `${out}/${label}-empty.png` });
+      if (width === 1280) {
+        for (const message of ['check the release copy', 'check the release title']) {
+          await field.fill(message);
+          await field.press('End');
+          await field.press('Control+w');
+          assert.equal(await field.inputValue(), 'check the release ', 'Control-W deletes the last word');
+          await field.press('Control+u');
+          assert.equal(await field.inputValue(), '', 'Control-U clears to the line start');
+        }
+        await field.fill('North\nSouth');
+        await field.evaluate(node => node.setSelectionRange(2, 2));
+        if (process.platform === 'darwin') {
+          await field.press('Control+e');
+          assert.equal(await field.evaluate(node => node.selectionStart), 5);
+          await field.press('Control+a');
+          assert.equal(await field.evaluate(node => node.selectionStart), 0);
+        } else await field.press('Home');
+        await field.press('Control+k');
+        assert.equal(await field.inputValue(), '\nSouth', 'Control-K clears to the line end');
+        await field.fill('North\nSouth');
+        await field.evaluate(node => node.setSelectionRange(0, 0));
+        await field.press('Alt+ArrowDown');
+        assert.equal(await field.inputValue(), 'South\nNorth');
+        await field.press('Alt+ArrowUp');
+        assert.equal(await field.inputValue(), 'North\nSouth');
+        const mentionDraft = 'Could @' + agent.slice(0, 3);
+        await field.fill(mentionDraft);
+        const mention = cover.locator('.mention-pick [data-actor-id="' + agent + '"]');
+        await mention.waitFor();
+        await field.press('Escape');
+        await mention.waitFor({ state: 'hidden' });
+        assert.equal(await field.inputValue(), mentionDraft, 'Escape dismisses the picker and keeps the draft');
+        await field.fill('');
+      }
       const words = 'Confirm the transfer.\nCheck north access.\nCheck evening access.';
       const countBeforeTyping = requests.filter(row => ['source', 'editor_state'].includes(row[1])).length;
       const [line, ...rest] = words.split('\n');

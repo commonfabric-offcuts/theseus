@@ -179,7 +179,7 @@ try {
         }
         if (surface !== 'side' || id === '1280-light-quiet') {
           const leaveWithUndo = id === '1280-light-quiet' && surface !== 'team';
-          const backToFeed = page.getByRole('button', { name: '‹ Feed', exact: true });
+          const backToFeed = page.getByRole('tab', { name: 'Feed', exact: true });
           const setupBack = surface === 'side' ? day.getByRole('button', { name: '‹ Agents', exact: true }) : backToFeed;
           await press(setup.getByRole('button', { name: 'Retire…', exact: true }));
           const handoff = setup.getByRole('combobox', { name: 'What happens to its open work' });

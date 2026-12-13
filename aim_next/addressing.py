@@ -31,6 +31,16 @@ _LEAD = re.compile("[" + _SPACE + "]*")
 _WORD = re.compile(r"@([A-Za-z0-9_.\-]+)(?=[" + _SPACE + r",:;!?]|\Z)[" + _SPACE + r",:;]*")
 
 
+def leading_mention_end(body):
+    """Start of the words after any syntactic leading @mentions."""
+    at = _LEAD.match(body).end()
+    while True:
+        mention = _WORD.match(body, at)
+        if mention is None:
+            return at
+        at = mention.end()
+
+
 def leading_names(body, members):
     """The ids of the members the writing's leading @names name, in order, each once.
 

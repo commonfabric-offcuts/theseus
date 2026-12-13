@@ -24,7 +24,7 @@ function fixture({ supplemental = false, replyHead = false } = {}) {
   const env = { messageWindows: null, windowTargets: new Set(), document: doc, messageEntries: entries,
     halfShown: new Set(), atMiddle: new Set(), pressHold: { down: false }, reader: null,
     registry: { current: null, cards: new Map(), sessions: new Map() }, messageEdit: null, menu: null,
-    views: null, listActAnchor: null, anchorHold: null, pendingSendCard: () => null,
+    views: null, listActAnchor: null, anchorHold: null, pendingSendCard: () => null, writtenMessageId: () => null,
     $: () => r.list, innerHeight: 900 };
   let getOptions;
   const views = new TopicViews({ instanceId: 'i', topicId: 't', window: () => getOptions() }); env.views = views;

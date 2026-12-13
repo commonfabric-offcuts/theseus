@@ -44,6 +44,6 @@ bytes; a longer note from before this bound is cut there, with
 
 - CLI: `responsible TOPIC TEXT|-` sets the actor's own note, fenced on the
   revision it has just read; `read TOPIC` lists each note under the title.
-- Page: in Topic settings (the gear beside the topic's title), a participant
+- Page: in Topic settings (from the header or rail topic menu), a participant
   writes their own note on the one line under "Your part", saved on Return
   or on leaving the line; the other participants' notes are listed under it.

@@ -23,16 +23,14 @@ selects1. The rail menu uses the same choice writer.
   pipeline, as a sheet from the bottom on a phone), which a right-click on the
   message also opens. The bar is only as wide as its buttons (one taking more
   than half its card, as on a phone, sits flush with the card's end), and never
-  wider than the window less 8px each side. Where its buttons, each a finger
-  wide on a phone, do not fit in one row (a go-ahead ask its card cuts off has
-  seven, too many for a 320px window, and "Link copied" widens its ⋯), it puts
-  Fold, then Show full message, behind its ⋯, whose menu offers both, and they
-  come back once there is room again. It never covers
+  wider than the window less 8px each side. The ⋯ menu also offers Fold and
+  Show full message where available. The bar keeps clear of
   the reply arrow beside the card's time (docs/topic-reading.md): where it
   would, it sits above that line, or below it at the window's top. ↑ and ↓
   move the light; Tab onto a message lights it, and Tab again goes through
-  the star in its header (docs/reply-stacks.md) and its bar's buttons, ⋯ last, then on from the message (Shift-Tab from the
-  bar's first button comes back to it). Moving the pointer off the messages
+  the star in its header (docs/reply-stacks.md), its bar's buttons through ⋯,
+  and the reaction row from left to right. Shift-Tab from the bar's first
+  button comes back to the card. Moving the pointer off the messages
   and their bar, or focusing another pane, clears the feed's light. Its last
   message is still remembered for returning with the keys. A rail's old DOM
   focus never draws a second ring while the pointer selects a message;
@@ -41,9 +39,11 @@ selects1. The rail menu uses the same choice writer.
   On a lit message the passage under the pointer lights too, as in the Reader,
   on a topic's card and a dossier's alike: a sentence of a paragraph, or a
   heading, a list item, a quote, a code block or a table, read as the Reader
-  reads them (`passageSpans` in `web/message-format.mjs`). Off the words
-  (between lines, beside a short line, on the author's line) the passage lit
-  last stays lit. Moving with Shift held, or a Shift-click, grows the light
+  reads them (`passageSpans` in `web/message-format.mjs`). The empty space
+  beside a short line takes the same light up to the edge of its words block.
+  When several passages share one row, the one Return quotes is underlined.
+  In a paragraph gap or on the author's line, the passage lit last stays lit.
+  Moving with Shift held, or a Shift-click, grows the light
   from the passage lit first to the one under the pointer, from words dragged
   over when there are some, and opens nothing; a Shift-click on a link in the
   words is the browser's, which opens the link in a new window as it always
@@ -145,6 +145,11 @@ selects1. The rail menu uses the same choice writer.
   dossier, the visible first card and newest reply use their full text and
   height by default. A one-message dossier has one such card. A new reply
   takes the latest place without moving the reader's place on the page.
+  While the bottom action row is stuck on a scrolling card, the words fade
+  over 16 pixels and stop 8 pixels above the row. The controls have
+  transparent fills. Keyboard focus scrolls a link or control above the fade
+  so its outline stays visible. The row sits below the last line at the end of
+  the card.
   In a topic or Conversation feed, a capped card's ⋯ also offers **Show full
   message**: the one card grows to the whole message, without opening the
   Reader, and the words the reader had scrolled to inside the card stay where
@@ -200,6 +205,13 @@ selects1. The rail menu uses the same choice writer.
   A cancelled press does not close them. These rules also hold while an add
   is out or refused; a late answer never opens the controls again. A reader
   who cannot change the Team sees no Add or Done. (item 643)
+  Right-click, a held touch, the Context Menu key or Shift+F10 opens the
+  pill's action menu. Ask and Tell address the pencil sheet and update its
+  saved recipient and intent while keeping the writing. An agent's menu
+  can jump to its oldest waiting question, open its page or card, or show it
+  in Agents. The dashed visitor pill offers Add to topic to managers. A
+  manager can remove another participant and has six seconds to Undo. Escape
+  or an outside press dismisses the menu and returns focus to its pill.
 - **A Notebook page** opens in that sheet, over the feed, from wherever it is
   listed or linked as it stands; ✕, Escape (a second one while a card is
   written) or a press outside closes it, keeping a card half written, and puts
@@ -251,6 +263,13 @@ selects1. The rail menu uses the same choice writer.
   held drag restores its width. Tab reaches either edge; Left/Right moves it.
   Writing, destination and sending stay as they were. (item 650,
   [composer-width.md](composer-width.md))
+- On a desktop with a fine pointer, drag the top edge of the pencil sheet to
+  set its starting height on this device. The bottom stays put. The sheet can
+  grow for a taller mode and keeps that room until it closes or you resize
+  it again. The height applies across Dossier, Note, Search and Conversation.
+  Tab to Sheet height and use Up or Down to move it by 24 pixels, or Home and
+  End to reach its limits. Double-click the edge to clear the device height
+  and bring back the draft's own Taller Writing choice.
 
 - **The reply in the Reader** is one quiet line while you read (+, the field
   saying whom it answers, 👍) and opens to the who chip, the field and Send when
@@ -448,8 +467,8 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   new dossiers enter first and reawakened dossiers return last above More (731).
   On a message (its card holding the keys), ⌘↑ and ⌘↓ move its reply stack
   up and down in the reader's own order, as the moves in ⋯ do.
-  ⌘→ archives the selected dossier; a selected message archives its
-  containing dossier. This uses Return's pointer, keyboard or last-touch
+  ⌘→ closes the selected dossier into the Dock. A selected message closes
+  its containing dossier. This uses Return's pointer, keyboard or last-touch
   selection. With nothing selected it does nothing. → and ←
   switch it between its two states (latest plus unread, and all messages), x
   folds the message to its row for the reader alone (x again unfolds it), ⇧⌘↑ and
@@ -457,27 +476,32 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   last of these back (docs/reply-stacks.md). After a reorder the keys stay
   on its message. ⌘⌫ moves the picked dossier to Trash. A screen reader
   hears what happened.
-- **Open dossiers.** On a focused rail row, ⌘↑ and ⌘↓ move the dossier up
-  or down, as in the feed. ⌘→ archives and ⌘⌫ moves to Trash, acting on the
-  focused row or its selected set. Hold ⇧ and move over rows to select from
+- **Dock.** On a focused rail row, ⌘↑ and ⌘↓ move the dossier up or down, as
+  in the feed. ⌘→ closes an open row and archives a closed row. For a
+  selection, it first closes any open rows, then archives the closed set.
+  ⌘⌫ moves the focused row or selection to Trash. Hold ⇧ and move over rows to select from
   the last row you clicked. The range starts at the first row you point at
   if you have yet to click a row. ⌘Z undoes the last action, including Archive,
-  Trash or a move. After clicking or tapping a row in the right
-  rail’s Open dossiers section, press ⇧↓ on its feed title to select that
-  row and the next.
-- **Put a dossier aside.** On a laptop, swipe right with two fingers on
-  its title in the feed. The dossier archives as the swipe passes 80 pixels
-  across. On a phone, swipe the title at least 80 pixels to the right and
-  lift. Rows in Open dossiers swipe right too, on either device. A kept
-  row only flashes.
-  The menu offers Archive and Bring back. In a topic, the Archive action
-  for a starred dossier is named Keep in Open dossiers. ⌘Z undoes the last
-  action. In the Reader the archive button beside the star
-  is the same act, labelled with how many messages move with it (the whole dossier's, one stack on the page whatever of it is loaded, and any older message of it Earlier messages showed where its button was, item 550)
-  (item 378). Your own replies leave it there; a new reply from
-  someone else brings it back. Other messages still swipe to fold individually.
+  Trash or a move. After clicking or tapping a row in the Dock, press ⇧↓
+  on its feed title to select that row and the next.
+- **Swipe a dossier.** On a laptop, swipe right with two fingers on its title
+  in the feed, at least 80 pixels across. On a phone, swipe the title at least
+  80 pixels to the right and lift. A starred dossier closes into the Dock.
+  Other dossiers archive. Swiping right on a starred message also closes
+  its dossier. Swiping right on a closed Dock row flashes that row.
+  The dossier contains Archive and Bring back in its ⋯ menu. In a topic,
+  ✕ Close is the last control in the dossier tools and on the message hover
+  bar, with or without a star. It is also available in the dossier's ⋯ menu.
+  Press a kept row in the Dock or swipe it left to return it to the feed.
+  ⌘Z undoes the last action.
+  In the Reader the archive button beside the star is the same act, labelled with how many messages move with it (the whole dossier's, one stack on the page whatever of it is loaded, and any older message of it Earlier messages showed where its button was, item 550)
+  (item 378). An Ask, mention, or reply directed to you brings a closed or
+  archived dossier back. General updates stay there and can mark the dossier
+  as new under the usual New rules. Other messages still swipe to fold
+  individually.
   In a topic, an archived dossier with any starred message stays listed
-  under Open dossiers. Remove its last star to move it to Archived.
+  in the Dock. Removing the last star moves it to Archived if it
+  was kept there by the star alone.
 - **Where the keys do nothing.** In writing (a text field, the Reader, a
   composer) and in a pop-up the keys are the writing's: ⌘← and ⌘→ are the
   line's start and end, ⌘↑ and ⌘↓ the writing's, and no stack moves. A pane not on screen (the
@@ -523,8 +547,8 @@ rule above. (`web/arrow-reach.mjs`)
   at the page's end.
   On a message's bar ← and → move along its buttons, and ↑ and ↓ go on to the
   message above or below, as from the message. On a dossier's title bar glyphs
-  ← and → move along the title bar, from ⋯ to Archive, Reply and the
-  chevron, and past its end on to the pane beside; ↑ and ↓ stay the messages'
+  ← and → move along the title bar between Reply, Pop out when offered, ⋯ and
+  Close, and past its end on to the pane beside. ↑ and ↓ stay the messages'
   (docs/reply-stacks.md, "The title bar and the message bar").
 - **In a pane, off its keys.** On the logo block, the outline's chips, Keys,
   the rail's foot, People and the right rail's Notebook controls, ↑ and ↓ move within that

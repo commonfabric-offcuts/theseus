@@ -1,20 +1,29 @@
 // Messages that arrived during this document's visit, not a second read state.
 // Shared modules survive in-place topic navigation; a reload gets a new document.
 const visits = new WeakMap();
-export function visitNewFor(doc, { instanceId, actor, authority }) {
+export function visitNewFor(doc, { instanceId, actor, authority, human = false }) {
   const key = JSON.stringify([instanceId, actor, authority?.authority_id, authority?.authority_epoch]);
   let visit = visits.get(doc);
-  if (visit?.key !== key) { visit = { key, marks: new VisitNew(actor) }; visits.set(doc, visit); }
+  if (visit?.key !== key) { visit = { key, marks: new VisitNew(actor, { human }) }; visits.set(doc, visit); }
   return visit.marks;
 }
 
 export class VisitNew {
-  constructor(reader) { this.reader = reader; this.arrivals = new Set(); this.handled = new Set(); }
+  constructor(reader, { human = false } = {}) {
+    this.reader = reader;
+    this.human = human;
+    this.arrivals = new Set();
+    this.handled = new Set();
+  }
   has(id) { return this.arrivals.has(id); }
   // Only accepted live pages call this; startup, older history and moved dossiers
   // are not arrivals. A repeated answer never restores a mark the person cleared.
   arrive(items) {
-    for (const item of items) if (item.author_id !== this.reader && !this.handled.has(item.id)) this.arrivals.add(item.id);
+    for (const item of items) {
+      if (item.author_id !== this.reader && !this.handled.has(item.id) && (!this.human || item.unread === true)) {
+        this.arrivals.add(item.id);
+      }
+    }
   }
   clear(id) {
     this.handled.add(id);
@@ -34,5 +43,9 @@ export function paintVisitNew(entry, host, marked) {
   if (!marked || !host) { previous?.remove(); return; }
   const label = previous ?? host.ownerDocument.createElement('span');
   if (!previous) { label.className = 'message-visit-new'; label.textContent = 'new'; }
-  if (label.parentElement !== host) host.append(label);
+  const update = host.querySelector?.(':scope > .message-update') ?? null;
+  if (update ? (label.parentElement !== host || label.nextSibling !== update) : label.parentElement !== host) {
+    if (update && host.insertBefore) host.insertBefore(label, update);
+    else host.append(label);
+  }
 }

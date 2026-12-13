@@ -38,7 +38,7 @@ try {
       try { await page.locator('body[data-ready=true]').waitFor(); }
       catch (error) { console.error(await page.locator('#app-status').textContent()); throw error; }
       const feedCard = page.locator(`#messages .message-card[data-id="${id}"]`);
-      const pop = page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' });
+      const pop = feedCard.getByRole('button', { name: 'Pop out message', exact: true });
       const window = page.locator(`.message-window[data-window-message="${id}"]`);
       const title = window.locator('.message-window-title');
       const header = feedCard.locator(':scope > .message-author');
@@ -190,13 +190,13 @@ try {
         await arrivals.or(agentCard.filter({ visible: true })).first().waitFor();
         if (await arrivals.isVisible()) await arrivals.click();
         await agentCard.hover();
-        await pop.click();
+        await agentCard.getByRole('button', { name: 'Pop out message', exact: true }).click();
         const reportWindow = page.locator(`.message-window[data-window-message="${reportId}"]`);
         const request = page.waitForResponse(response => response.request().method() === 'POST' &&
           response.request().postDataJSON()?.kind === 'message.refresh');
         await reportWindow.locator('.message-window-update[title="Ask for update"]').click();
         assert.equal((await (await request).json()).status, 'committed');
-        await reportWindow.locator('.message-window-update[title="Asked just now"]').waitFor();
+        await reportWindow.locator('.message-window-update .item-waiting[role="status"]').waitFor();
         const revision = await control({ method: 'agent_edit', sender: agent, message_id: reportId,
           operation_id: topic + '-updated', revision: 1, body: 'Registration opens at noon.' });
         assert.equal(revision.status, 'committed', JSON.stringify(revision));

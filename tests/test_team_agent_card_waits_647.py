@@ -83,6 +83,7 @@ class TeamAgentCardWaitsCase(ReaderCase):
         before = waits()
         self.assertEqual(before["agent-a"]["count"], 3)
         self.assertEqual(before["agent-a"]["first"]["ask_id"], first)
+        self.assertEqual(before["agent-a"]["first"]["dossier_title"], "Which evening?")
         self.assertEqual(before["agent-a"]["first"]["options"], ["Tonight", "Tomorrow"])
         self.assertTrue(before["agent-a"]["first"]["can_choose"])
         self.assertEqual(before["agent-b"]["first"]["ask_id"], other)
@@ -107,6 +108,20 @@ class TeamAgentCardWaitsCase(ReaderCase):
                                     expected={"thumb_revision": 0}))
         self.assertNotIn("agent-a", waits())
         self.assertEqual(waits()["agent-b"]["first"]["ask_id"], other)
+
+    def test_a_topic_wait_uses_the_current_dossier_title_from_the_rail(self):
+        root = self.ask("Which date works?")
+        args = {"topic_id": "t1"}
+        def titles():
+            wait = self.team(**args)["waiting_on_you"]["agent-a"]["first"]
+            rail = next(row for row in self.store.view("owner", "topic_open_dossiers", args)["items"]
+                        if row["root_id"] == root)
+            return wait["dossier_title"], rail["title"]
+
+        self.assertEqual(titles(), ("Which date works?",) * 2)
+        self.committed(self.command("stack.name", {"name": "Cabin dates"}, target={"message_id": root},
+                                    expected={"name_revision": 0}))
+        self.assertEqual(titles(), ("Cabin dates",) * 2)
 
     def test_archiving_a_dossier_quiets_the_payload_until_a_new_delivery_or_bring_back(self):
         root = self.post("Check the cabin dates", actor="owner")
@@ -322,7 +337,7 @@ class TeamAgentCardWaitsCase(ReaderCase):
         check(2, 2)
         listing = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})["items"]
         released = next(row for row in listing if row["root_id"] == previews[0][0])
-        self.assertEqual((released["waits"], released["stage"]), (False, "Live in Release 9"))
+        self.assertEqual((released["waits"], released["stage"]), (False, "Live · Release 9"))
         for ask in (first, second):
             self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": ask},
                                         expected={"thumb_revision": 0}))

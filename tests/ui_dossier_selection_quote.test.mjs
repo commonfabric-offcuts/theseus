@@ -5,11 +5,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
+import { cardPassageWords } from '../web/feed-passages.mjs';
 const source=readFileSync(new URL('../web/dossier-selection-quote.mjs',import.meta.url),'utf8');
 const readerSource=readFileSync(new URL('../web/reader.mjs',import.meta.url),'utf8');
 const sha=s=>createHash('sha256').update(s).digest('hex');
 const load=s=>vm.runInNewContext(s.replace(/^import .*;\n/gm,'').replace('export class','class')+'\nDossierSelectionQuote',{
-  cardIn:e=>e.card??e,drawnText:w=>w.body,drawnRevision:w=>w.revision,sourcePosition:(n,o)=>n.base+o,
+  cardPassageWords,cardIn:e=>e.card??e,drawnText:w=>w.body,drawnRevision:w=>w.revision,sourcePosition:(n,o)=>n.base+o,
 });
 function fixture(text=source){
   const words={body:'Amber birds',revision:2},a={base:0},b={base:0};
@@ -37,7 +38,7 @@ const guards=[
   ['current entry authority','this.eligible(id, entry) &&','true &&', f=>{f.c.eligible=()=>false;}],
   ['detached entry','this.host.contains(entry) &&','true &&',f=>{f.c.host.contains=()=>false;}],
   ['same card identity','cardIn(entry) === card &&','true &&',f=>{f.entry.card={};}],
-  ['same drawn words','card.querySelector(\':scope > .message-preview\') === words &&','true &&',f=>{f.card.querySelector=()=>({});}],
+  ['same drawn words','cardPassageWords(card, range.startContainer) === words &&','true &&',f=>{f.card.querySelector=()=>({});}],
   ['dossier membership','Boolean(card.closest(\'.reply-stack\'))','true',f=>{f.card.closest=()=>null;}],
   ['entry id','entry.dataset.id === id &&','true &&',f=>{f.entry.dataset.id='other';}],
   ['card id','card.dataset.id === id &&','true &&',f=>{f.card.dataset.id='other';}],

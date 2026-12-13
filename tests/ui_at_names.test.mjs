@@ -28,6 +28,14 @@ test('the members a message goes to replace the default, and anything else keeps
   assert.deepEqual(addressedTo(undefined, members, ['fable']), ['fable']);
 });
 
+test('the agent page keeps its agent and previews the other leading names', () => {
+  const members = [{ id: 'auditor' }, { id: 'fable' }];
+  assert.deepEqual(addressedTo('@auditor @fable Both of you', members, [], undefined, 'fable'), ['fable', 'auditor']);
+  const warned = [];
+  assert.deepEqual(addressedTo('@nobody Please look', members, [], issue => warned.push(issue), 'fable'), ['fable']);
+  assert.equal(warned[0].kind, 'unmatched');
+});
+
 test('the first unresolved leading mention is reported without changing the audience', () => {
   const matches = ['x1', 'x2', 'p-22222222222222222222222222222222'];
   for (const [body, names, problem] of [

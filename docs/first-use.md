@@ -66,7 +66,7 @@ provisioning path to start, persist and pin its thread using that signed-in
 home. Bootstrap checks the account once per selected home before creating
 the destination, and the host checks it again when provisioning each seat.
 Core delivers any saved standing prompt to a seat without a repository
-role file on its first work delivery. A roster may also name a `claude-code` agent. It receives a profile and
+role file on its first work delivery. A roster may also name a `claude-code` or `carbon` agent. It receives a profile and
 setup records for its own watcher. Its harness settings stay in the roster.
 The optional agent fields are color, model, effort, roles, prompt and skills.
 Older version 1 rosters can still provide `triage` and `filing` for Intake

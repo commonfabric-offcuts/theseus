@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 from aim_next.agent_roles import AGENT_ROLES, resolve_role
 import test_store as fixture
@@ -145,6 +146,25 @@ class RoleCase(unittest.TestCase):
         self.accepted(self.write(['audit'], 1))
         self.assertEqual(self.resolve('build'), {'status': 'unassigned', 'actor_id': None})
         self.assertEqual(self.resolve('audit'), {'status': 'assigned', 'actor_id': 'agent-a'})
+
+    def test_audit_primary_uses_the_start_of_each_current_assignment(self):
+        with patch('aim_next.agent_roles._now_ms', return_value=100):
+            self.accepted(self.write(['audit'], agent='agent-b'))
+        with patch('aim_next.agent_roles._now_ms', return_value=200):
+            self.accepted(self.write(['audit']))
+        with patch('aim_next.agent_roles._now_ms', return_value=300):
+            self.accepted(self.write(['audit', 'build'], 1, agent='agent-b'))
+        self.assertEqual(self.resolve('audit')['actor_id'], 'agent-b')
+        with patch('aim_next.agent_roles._now_ms', return_value=400):
+            self.accepted(self.write(['build'], 2, agent='agent-b'))
+            self.accepted(self.write(['audit', 'build'], 3, agent='agent-b'))
+        self.assertEqual(self.resolve('audit')['actor_id'], 'agent-a')
+        with patch('aim_next.agent_roles._now_ms', return_value=400):
+            self.accepted(self.write([], 1))
+            self.accepted(self.write(['audit'], 2))
+        self.assertEqual(self.resolve('audit')['actor_id'], 'agent-a')
+        self.sql("UPDATE actors SET enabled=0 WHERE id='agent-a'")
+        self.assertEqual(self.resolve('audit')['actor_id'], 'agent-b')
 
     def test_ending_or_ended_hosted_seat_leaves_resolution_but_keeps_roles(self):
         self.accepted(self.write(['build']))

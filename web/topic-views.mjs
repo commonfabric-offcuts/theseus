@@ -3,12 +3,22 @@ import { oldestUnreadOf } from './unanswered.mjs';
 import { learnReactions, reactionsOf } from './reactions.mjs';
 import { laterActs, laterPosition } from './stack-order.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
-import { planTopicWindow, boundMap, topicActRanges } from './topic-working-set.mjs';
+import { planTopicWindow, boundMap, topicActRanges, TOPIC_RECORD_BUDGET, TOPIC_RUN_BUDGET } from './topic-working-set.mjs';
+
+const LIVE_MESSAGE_BATCH_SIZE = 30;
+
 // The version of the person's own writing on a message (0 before any, or from an older server), and the marks it shows.
 const yoursVersion = yours => (Number.isSafeInteger(yours?.version) ? yours.version : 0);
 const carried = yours => [yours?.note === true, yours?.reply === true];
 
 const integer = n => Number.isSafeInteger(n) && n >= 0;
+const designRevision = item => integer(item?.design_revision) ? item.design_revision : 0;
+function takeDesign(item, source) {
+  if (designRevision(source) <= designRevision(item)) return false;
+  item.design = source.design;
+  item.design_revision = source.design_revision;
+  return true;
+}
 // What places a dossier for the reader (docs/dossier-below-more.md): its first
 // message, through, below and the revision of the act that set them, and the
 // Revisions of the dossier's name, cover and personal place, its historical
@@ -55,8 +65,8 @@ export class TopicViews {
   // reading(what): a read of what shows the cards ('acts', 'reaction:<id>')
   // begins; the function it returns is called once that read has landed, so
   // what was said of an act on a card goes (stack-feed.mjs answered).
-  constructor({ instanceId, topicId, reader = null, paint = () => {}, invalidate = () => {}, holds = () => false, reading = () => () => {}, actMessages = null, arrived = () => {}, window = null, evicted = () => {}, offPageActs = () => {} }) {
-    Object.assign(this, { instanceId, topicId, reader, paint, invalidate, holds, reading, actMessages, arrived, offPageActs });
+  constructor({ instanceId, topicId, reader = null, paint = () => {}, invalidate = () => {}, holds = () => false, reading = () => () => {}, actMessages = null, arrived = () => {}, audienceChanged = null, window = null, evicted = () => {}, offPageActs = () => {} }) {
+    Object.assign(this, { instanceId, topicId, reader, paint, invalidate, holds, reading, actMessages, arrived, audienceChanged, offPageActs });
     this.windowOptions = window; this.evicted = evicted; this.windowEpoch = 0;
     this.windowHints = new Map(); this.windowGaps = []; this.windowRoots = new Set(); this.windowPressure = null;
     this.windowKnowledge = 0; this.windowReadFloor = 0; this.windowAt = 0;
@@ -224,6 +234,7 @@ export class TopicViews {
     if (known.acts) item.acts = laterActs(known.acts, item.acts);
     item.yours = this.laterYours(known, item);
     item.stack_position = laterPosition(known.stack_position, item.stack_position);
+    if (item.stack_position?.root_id === item.id) takeDesign(item, known);
     this.messages.set(item.id, item); this.revised.add(item.id);
     this.requote(item);
     return true;
@@ -272,7 +283,7 @@ export class TopicViews {
     return answer;
   }
   messagesPage(answer, { initial = false, cursor, live = false, anchored = false, contiguous = false, draw = true, sparse = false,
-    windowEpoch = this.windowEpoch, windowReadStart = this.windowKnowledge } = {}) {
+    windowEpoch = this.windowEpoch, windowReadStart = this.windowKnowledge, reserveArrival = false } = {}) {
     if (windowEpoch !== this.windowEpoch || windowReadStart < this.windowReadFloor) return false;
     // An explicit return to an old message adds one bounded run without moving the ordinary paging frontier.
     this.page(answer, 'topic');
@@ -330,7 +341,11 @@ export class TopicViews {
     // Reserve the pinned dossier root and give the latest replies priority
     // when the page spans more history runs than the window can retain.
     const preferred = sparse ? [...answer.items].reverse() : answer.items;
-    const windowOptions = this.windowOptions?.(answer.items) ?? null;
+    const capacity = this.windowOptions?.(answer.items) ?? null;
+    const windowOptions = capacity && reserveArrival ? { ...capacity,
+      budget: Math.max(0, (capacity.budget ?? TOPIC_RECORD_BUDGET) - LIVE_MESSAGE_BATCH_SIZE),
+      maxRuns: Math.max(0, (capacity.maxRuns ?? TOPIC_RUN_BUDGET) - 1),
+    } : capacity;
     if (windowOptions) {
       const candidate = new Map(this.messages), candidateRuns = new Map(this.runs);
       for (const [id, other] of candidateRuns) if (joined.has(other)) candidateRuns.set(id, run);
@@ -381,12 +396,14 @@ export class TopicViews {
           known.withdrawal ??= item.withdrawal;
           known.removal ??= item.removal;
           known.yours = this.laterYours(known, item);
+          if (known.stack_position?.root_id === known.id) takeDesign(known, item);
         }
         this.runs.set(item.id, runs?.get(item.id) ?? run); continue;
       }
       if (known?.acts) item.acts = laterActs(known.acts, item.acts);
       item.yours = this.laterYours(known, item);
       item.stack_position = laterPosition(known?.stack_position, item.stack_position);
+      if (item.stack_position?.root_id === item.id) takeDesign(item, known);
       this.messages.set(item.id, item); this.runs.set(item.id, runs?.get(item.id) ?? run);
     }
     this.learnPositions(answer.items.map(item => ({ message_id: item.id, stack_position: item.stack_position })));
@@ -695,6 +712,13 @@ export class TopicViews {
       const item = messages.get(row.message_id);
       if (!item) continue;
       const position = laterPosition(item.stack_position, row.stack_position);
+      if (position === row.stack_position && typeof row.unread === 'boolean') {
+        const changedReading = position.root_id !== item.stack_position?.root_id && item.unread !== row.unread;
+        if (changedReading) item.unread = row.unread;
+        // An edit or message page may already know the new root. The
+        // position's confirmed audience still retires an earlier arrival cue.
+        if (changedReading || row.for_reader === false) this.audienceChanged?.(item.id, row.for_reader, changedReading);
+      }
       if (!samePlace(position, item.stack_position)) changed = true;
       item.stack_position = position;
       for (const [id, other] of messages) {
@@ -715,7 +739,12 @@ export class TopicViews {
     // A page learned before a later one fails is drawn, as in readActs.
     try {
       for (let start = 0; start < ids.length; start += 100) {
-        const answer = checkedView(await read('stack_positions', { topic_id: this.topicId, message_ids: ids.slice(start, start + 100) }), this.instanceId);
+        const args = { topic_id: this.topicId, message_ids: ids.slice(start, start + 100) };
+        let raw = await read('stack_positions', this.audienceChanged ? { ...args, reading: true } : args);
+        if (!current()) return;
+        // An open tab can outlast the Core advertising dossier reading.
+        if (this.audienceChanged && raw?.error?.code === 'INVALID_ARGUMENT') raw = await read('stack_positions', args);
+        const answer = checkedView(raw, this.instanceId);
         if (!current()) return;
         if (answer.topic_id !== this.topicId || !Array.isArray(answer.items)) throw invalid('The dossier positions belong to another topic.');
         changed = this.learnPositions(answer.items) || changed;
@@ -842,7 +871,7 @@ export class TopicViews {
       if (!this.messageTarget || this.messages.has(this.messageTarget)) return true;
       const cursor = this.newest;
       const windowEpoch = this.windowEpoch;
-      const answer = await read('topic_messages', { topic_id: this.topicId, audience: 'all', direction: 'after', cursor, limit: 30 });
+      const answer = await read('topic_messages', { topic_id: this.topicId, audience: 'all', direction: 'after', cursor, limit: LIVE_MESSAGE_BATCH_SIZE });
       if (!current()) return false;
       if (!this.messagesPage(answer, { live: true, cursor, windowEpoch })) return false;
       if (!answer.items.length && !this.messages.has(this.messageTarget)) {
@@ -857,7 +886,7 @@ export class TopicViews {
       if (this.newest >= seq) return true;
       const cursor = this.newest;
       const windowEpoch = this.windowEpoch;
-      const answer = await read('topic_messages', { topic_id: this.topicId, audience: 'all', direction: 'after', cursor, limit: 30 });
+      const answer = await read('topic_messages', { topic_id: this.topicId, audience: 'all', direction: 'after', cursor, limit: LIVE_MESSAGE_BATCH_SIZE });
       if (!current()) return false;
       if (!this.messagesPage(answer, { live: true, cursor, windowEpoch })) return false;
       return this.newest >= seq || !answer.items.length;
@@ -886,6 +915,24 @@ export class TopicViews {
         throw invalid('The answer link is for another message.');
       known.answered_in = item.answered_in;
       this.paint('answered_in', id);
+      return true;
+    }
+    if (key.startsWith('design:')) {
+      const id = key.slice('design:'.length);
+      const loaded = () => this.messages.get(id) ?? this.actMessages?.().get(id);
+      const before = loaded();
+      if (!before || before.removal || before.stack_position?.root_id !== id || designRevision(before) >= version) return true;
+      const answer = await this.named(id, read, current);
+      if (typeof answer === 'boolean') return answer;
+      if (!Array.isArray(answer.items) || answer.items.length > 1) throw invalid('The design answer is malformed.');
+      const item = answer.items[0], known = loaded();
+      if (!item || !known || known.removal || known.stack_position?.root_id !== id) return true;
+      if (item.id !== id || item.seq !== known.seq ||
+          item.topic_id !== this.topicId || item.author_id !== known.author_id)
+        throw invalid('The design answer is for another message.');
+      if (item.removal || item.withheld || item.stack_position?.root_id !== id) return true;
+      if (!integer(item.design_revision) || !Object.hasOwn(item, 'design') || item.design_revision < version) throw behind();
+      if (takeDesign(known, item)) this.paint('message_design', id);
       return true;
     }
     if (key.startsWith('edit:')) {

@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
 import { foldCard, cardIn, show } from '../web/fold.mjs';
 import { VisitNew, paintVisitNew } from '../web/visit-new.mjs';
+import { refreshFoldCue } from '../web/reply-stacks.mjs';
 import { messageUpdateHost } from '../web/cover-refresh.mjs';
 
 Object.defineProperties(Element.prototype, {
@@ -14,18 +15,19 @@ Object.defineProperties(Element.prototype, {
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const body = app.slice(app.indexOf('function paintMessageUpdates('), app.indexOf('function paintCardAuthor('));
 const css = readFileSync(new URL('../web/stack-look.css', import.meta.url), 'utf8');
-function fixture() {
-  const doc = miniDocument(), visitNew = new VisitNew('reader'), messages = new Map(), messageEntries = new Map();
+function fixture({ human = false } = {}) {
+  const doc = miniDocument(), visitNew = new VisitNew('reader', { human }), messages = new Map(), messageEntries = new Map();
   doc.createTextNode = text => text;
-  const make = (id, folded = false) => {
-    const item = { id, seq: messages.size + 1, body: 'Long excerpt '.repeat(30), author_id: 'writer', addressees: ['another'] };
+  const make = (id, folded = false, unread = true) => {
+    const item = { id, seq: messages.size + 1, body: 'Long excerpt '.repeat(30), author_id: 'writer',
+      addressees: ['another'], unread };
     const card = doc.createElement('article'), author = doc.createElement('span');
     author.className = 'message-author'; card.append(author); messages.set(id, item);
     const entry = folded ? foldCard(card, item, doc) : card; messageEntries.set(id, entry);
     visitNew.arrive([item]); return { item, entry, card, author };
   };
   const bindings = { messageWindows: null, messageEntries, views: { messages }, cardIn, messageUpdateHost, messageUpdateActivity: () => null,
-    document: doc, updateContext: () => ({}), paintVisitNew, visitNew, reader: null };
+    document: doc, updateContext: () => ({}), paintVisitNew, refreshFoldCue, visitNew, reader: null };
   const paint = new Function(...Object.keys(bindings), body + '; return paintMessageUpdates;')(...Object.values(bindings));
   return { doc, make, paint, visitNew };
 }
@@ -47,6 +49,15 @@ test('843 actual app keeps a between-others new label inside its folded button, 
   f.visitNew.clear('one'); f.paint();
   assert.equal(a.entry.querySelector('.message-visit-new'), null);
   assert.ok(b.entry.querySelector('.message-visit-new'), 'other rows retain their mark');
+});
+
+test('756 a quiet live reply carries no New label in the human reader’s folded line', () => {
+  const f = fixture({ human: true }), { entry } = f.make('quiet', true, false);
+  f.paint();
+  assert.ok(entry.querySelector('.fold-line'));
+  assert.equal(entry.querySelector('.message-visit-new'), null);
+  show(entry, true); f.paint();
+  assert.equal(entry.querySelector('.message-visit-new'), null);
 });
 
 test('843 ordinary folded and earlier rows keep the badge in their row; opening keeps one in the author', () => {

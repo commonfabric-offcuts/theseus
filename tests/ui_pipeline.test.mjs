@@ -140,11 +140,37 @@ test('the ready fix keeps its estimate when the group still needs approval', () 
   assert.deepEqual(options[1].items, items);
   assert.equal(options[1].blocker, 'Waiting for 8’s approval.');
   assert.equal(options[1].savings, '1 fewer deploy if grouped');
+  const [batch] = releaseOptionWords({ group: {
+    items: [...items, { number: 9, title: 'Third fix' }, { number: 10, title: 'Fourth fix' }],
+    estimated_live_ms: null, deploys_saved: 3, blocker: 'combined_evidence',
+  } }, NOW);
+  assert.equal(batch.savings, '3 fewer deploys if grouped');
   const [group] = releaseOptionWords({ group: {
     items, estimated_live_ms: at(7, 48), evidence: { fallback_at_ms: at(7, 50) },
   } }, NOW);
   assert.equal(group.estimate, 'Live about 7:48 AM');
   assert.equal(group.fallback, 'If the group isn’t cleared to merge by 7:50 AM, ship 7 on its own.');
+  const [optimistic] = releaseOptionWords({
+    single: null,
+    group: {
+      items: [{ number: 10 }, { number: 11 }, { number: 12 }],
+      deploys_saved: 2,
+      estimated_live_ms: at(7, 48),
+      evidence: { fallback_at_ms: at(7, 50), sources: [{ node_comparison_sha256: null }] },
+    },
+  }, NOW);
+  assert.equal(optimistic.savings, '2 fewer deploys if grouped');
+  assert.equal(optimistic.fallback, 'This group check expires at 7:50 AM.');
+  const [, bisect] = releaseOptionWords({
+    single: { items: [{ number: 1 }], estimated_live_ms: at(7, 45), deploys_saved: 0, blocker: null },
+    group: {
+      items: [{ number: 2 }, { number: 3 }, { number: 4 }],
+      deploys_saved: 2,
+      estimated_live_ms: at(7, 48),
+      evidence: { fallback_at_ms: at(7, 50), sources: [{ node_comparison_sha256: null }] },
+    },
+  }, NOW);
+  assert.equal(bisect.fallback, 'If the group isn’t cleared to merge by 7:50 AM, ship 1 on its own.');
 });
 
 test('the approval blocker names the pending items in Core’s projection', () => {

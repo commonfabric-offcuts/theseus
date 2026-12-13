@@ -26,10 +26,10 @@ try {
   const root = await post('Plan the workshop.', {}, 'person');
   const addressed = await post('Check the workshop list.', { reply_to: root, exchange: 'Workshop updates',
     reply_without_quote: 'This follows the whole opening.' });
-  await post('Two updates for the workshop.\nThe second line stays in the message.', {
+  await post('@a @b **Two updates** for the workshop.\nThe second line stays in the message.', {
     reply_to: addressed, reply_without_quote: 'This follows the earlier answer.\u2028This is still the reply reason.',
   });
-  await post('The signs are ready.', { reply_to: root, exchange: 'Signs',
+  const signs = await post('The signs are ready.', { reply_to: root, exchange: 'Signs',
     reply_passage: { source: { kind: 'message', id: root, revision: 1 }, start: 0, end: 8 },
   });
   const earlier = await post('Use the earlier answer.', { reply_to: root, exchange: 'Tables',
@@ -42,6 +42,13 @@ try {
     sender: agent, reply_to: legacy, reply_without_quote: 'A historical reply reason.', legacy_reason_1025: true,
     body: 'The workshop opens at ten.' });
   assert.equal(historical.status, 'committed', JSON.stringify(historical));
+  const longLabel = 'An exchange with a longer heading';
+  const longPreview = 'A long exchange preview '.repeat(8).padEnd(200, 'x');
+  await post(longPreview, { reply_to: root, exchange: longLabel,
+    reply_without_quote: 'This answers the opening.' });
+  const destination = await post('Neighborhood signs', {}, 'person');
+  await post('Use this dossier for the new signs.', { reply_to: destination, exchange: 'Next signs', continues: signs,
+    reply_without_quote: 'This continues the workshop exchange.' });
   const expected = {
     'Workshop updates': 'Two updates for the workshop.',
     Signs: 'The signs are ready.',
@@ -49,11 +56,12 @@ try {
     'Opening time': 'The workshop opens at ten.',
   };
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const [width, colorScheme] of [[1280, 'dark'], [390, 'light']]) {
+  for (const [width, look] of [[1280, 'bookends'], [390, 'bookends'], [1280, 'paper'], [390, 'paper']]) {
+    const colorScheme = look === 'paper' ? 'light' : 'dark';
     const context = await browser.newContext({ viewport: { width, height: 850 }, colorScheme,
       hasTouch: width === 390, isMobile: width === 390, reducedMotion: 'reduce' });
     try {
-      if (colorScheme === 'light') await context.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
+      await context.addInitScript(look => localStorage.setItem('theseus-look', look), look === 'paper' ? 'paper' : '');
       const page = await context.newPage();
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -73,25 +81,53 @@ try {
           if (await toggle.getAttribute('aria-expanded') === 'true') await toggle.click();
         }
         await heading.scrollIntoViewIfNeeded();
+        const dossierSize = await dossier.locator('.stack-name').evaluate(node => parseFloat(getComputedStyle(node).fontSize));
         const summaries = await toggles.evaluateAll(toggles => toggles.map(toggle => {
           const preview = toggle.querySelector('.stack-exchange-preview');
+          const label = toggle.querySelector('.stack-exchange-label');
           return {
-            label: toggle.querySelector('.stack-exchange-label').textContent,
+            label: label.textContent,
+            labelSize: parseFloat(getComputedStyle(label).fontSize),
+            labelEllipsis: getComputedStyle(label).textOverflow === 'ellipsis',
             preview: preview.textContent.slice(preview.textContent.indexOf(': ') + 2),
             visible: !preview.hidden && Boolean(preview.getClientRects().length),
             oneLine: getComputedStyle(preview).whiteSpace === 'nowrap',
             ellipsis: getComputedStyle(preview).textOverflow === 'ellipsis',
+            timeVisible: Boolean(toggle.querySelector('.stack-exchange-time').getClientRects().length),
           };
         }));
-        results.push({ width, colorScheme, route, summaries });
-        await page.screenshot({ path: join(output, `${width}-${route}.png`) });
+        const pageFits = await toggles.filter({ hasText: longLabel }).locator('.stack-exchange-label').evaluate(label => {
+          const original = label.textContent;
+          label.textContent = 'Wide exchange title '.repeat(10);
+          const fits = label.scrollWidth > label.clientWidth && document.documentElement.scrollWidth <= innerWidth;
+          label.textContent = original;
+          return fits;
+        });
+        results.push({ width, look, route, dossierSize, summaries, pageFits });
+        const continuation = dossier.locator('.stack-exchange[data-state="moved_on"] .stack-exchange-continues');
+        await continuation.waitFor();
+        const exchange = toggles.filter({ hasText: 'Workshop updates' });
+        await exchange.click();
+        assert.equal(await exchange.getAttribute('aria-expanded'), 'true');
+        assert.equal(await exchange.locator('.stack-exchange-preview').isVisible(), false);
+        const opened = dossier.locator('[data-dossier-exchange]:visible');
+        assert.equal(await opened.first().evaluate(node => getComputedStyle(node).borderInlineStartWidth), '2px');
+        const rootEdge = await dossier.locator('.stack-head-card').evaluate(node => node.getBoundingClientRect().right);
+        const replyEdges = await opened.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().right));
+        assert.ok(replyEdges.every(edge => Math.abs(edge - rootEdge) < 1), `Exchange replies align with the root card at ${width}px`);
+        await page.screenshot({ path: join(output, `${look}-${width}-${route}.png`) });
         assert.deepEqual(errors, []);
       }
     } finally { await context.close(); }
   }
-  for (const { route, width, summaries } of results) {
-    assert.deepEqual(Object.fromEntries(summaries.map(row => [row.label, row.preview])), expected, `${route} at ${width}px`);
-    assert.ok(summaries.every(row => row.visible && row.oneLine && row.ellipsis));
+  for (const { route, width, summaries, pageFits, dossierSize } of results) {
+    const previews = Object.fromEntries(summaries.map(row => [row.label, row.preview]));
+    assert.match(previews[longLabel], /^A long exchange preview .*…$/);
+    delete previews[longLabel];
+    assert.deepEqual(previews, expected, `${route} at ${width}px`);
+    assert.ok(pageFits);
+    assert.ok(summaries.every(row => row.labelSize < dossierSize && row.labelEllipsis));
+    assert.ok(summaries.every(row => row.visible && row.oneLine && row.ellipsis && row.timeVisible === (width > 540)));
   }
 } finally {
   await browser?.close();

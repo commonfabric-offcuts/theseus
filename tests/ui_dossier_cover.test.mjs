@@ -150,7 +150,8 @@ test('the sheet says where it stands, its payload with its label, pill and the m
   const doc = miniDocument(), sheet = coverSheet(doc, COVER, context());
   assert.equal(sheet.className, 'dossier-cover');
   assert.deepEqual(sheet.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-line cover-payload', 'cover-footer']);
-  assert.equal(sheet.children[0].text, 'Answered: the second weekend');
+  assert.equal(of(sheet, 'cover-label')[0].text, 'TL;DR');
+  assert.equal(of(sheet, 'cover-stands')[0].text, 'Answered: the second weekend');
   assert.equal(of(sheet, 'cover-delivery-kind')[0].text, 'ANSWER');
   const cite = of(sheet, 'cover-src')[0];
   assert.match(cite.text, /^Scout · /);
@@ -159,8 +160,8 @@ test('the sheet says where it stands, its payload with its label, pill and the m
   assert.equal(acceptance.text, 'Waiting for Ana');
   assert.match(cite.getAttribute?.('href') ?? cite.href, /m-answer/, 'a link that opens that message');
   const wait = sheet.children[1];
-  assert.equal(of(wait, 'topic-state')[0].text, 'Waits on you', 'the owner reads "you"');
-  assert.ok(of(wait, 'topic-state')[0].classList.contains('mine'));
+  assert.equal(of(wait, 'cover-wait-block-title')[0].text, 'Waits on you · 1');
+  assert.equal(of(wait, 'cover-wait-byline')[0].text.includes('asks you'), true);
   assert.equal(of(wait, 'cover-note')[0].text, 'Default: booked Friday.');
   assert.equal(sheet.dataset.done, 'false');
   // Anyone else reads the owner's name, not "you", and no "mine".
@@ -172,7 +173,8 @@ test('the sheet says where it stands, its payload with its label, pill and the m
 test('a sheet holds only the lines its cover says, and one done with nothing waiting says so', () => {
   const doc = miniDocument();
   const bare = coverSheet(doc, { ...COVER, stands: null, waiting: [], payload: { ...COVER.payload, kind: null, done: DONE_BY_THUMB } }, context());
-  assert.deepEqual(bare.children.map(line => line.className), ['cover-line cover-payload', 'cover-footer']);
+  assert.deepEqual(bare.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-payload', 'cover-footer']);
+  assert.equal(of(bare, 'cover-lead-empty')[0].text, 'not written yet');
   assert.equal(of(bare, 'cover-delivery-kind')[0].text, 'Payload', 'no kind, no kind in the label');
   assert.equal(bare.dataset.done, 'true');
   const waits = coverSheet(doc, { ...COVER, payload: null }, context());
@@ -247,6 +249,33 @@ test('a payload’s title links to the written address; a message on its own tak
   assert.deepEqual(many.children.map(pill => pill.className), ['row-pill pill-waits', 'cover-revision-line']);
   assert.deepEqual(of(many, 'row-pill').map(pill => of(pill, 'pill-words')[0].text), ['2 wait on Ana']);
   assert.equal(coverPills(doc, { ...COVER, payload: null, waiting: [] }, context()), null, 'stands alone gives no pill');
+});
+
+test('a release keeps its live link separate from acceptance and never prompts the owner', () => {
+  const doc = miniDocument();
+  const shipment = { release: 9, workspace_id: 'w1', topic_id: 't-release', message_id: 'm-release' };
+  const payload = { ...COVER.payload, kind: 'release', text: 'The new view is live',
+    link: 'https://example.test/notice', shipment };
+  const cover = { ...COVER, owner_name: 'Ana', waiting: [], payload };
+  configureCoverActions({ accept: () => {} });
+  try {
+    const published = coverSheet(doc, cover, context());
+    const release = of(published, 'cover-payload-accepted')[0];
+    assert.equal(release.text.trim(), 'Live in Release 9');
+    assert.equal(release.href, '?topic=t-release&message=m-release');
+    assert.equal(of(published, 'cover-delivery-link')[0].href, 'https://example.test/notice');
+    assert.equal(of(published, 'cover-reader-wait').length, 0);
+    assert.equal(of(published, 'cover-accept').length, 0);
+    assert.doesNotMatch(published.text, /Waiting for|payload proposed/);
+
+    const accepted = coverSheet(doc, { ...cover, payload: { ...payload, done: DONE_BY_THUMB } }, context());
+    const [live, receipt] = of(accepted, 'cover-payload-accepted');
+    assert.equal(live.href, release.href);
+    assert.match(receipt.text, /· Accepted /);
+    assert.equal(of(accepted, 'cover-accept').length, 0);
+  } finally {
+    configureCoverActions(null);
+  }
 });
 
 test('a shipped preview replaces Accept with its release link and keeps the preview link', () => {

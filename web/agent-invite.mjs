@@ -3,7 +3,7 @@ import { closeOnOutsidePress } from './dismiss.mjs';
 // Inviting an agent to an outcome, from its Team panel (item 324,
 // docs/agents.md "Inviting an agent"). Whoever organises the outcome (its
 // owner or coordinator) presses "+ Invite agent", types the agent's name, taps
-// the program it runs in (Claude Code or Codex) and presses Return. Core
+// the program it runs in (Claude Code, Codex, or Carbon) and presses Return. Core
 // registers the agent and adds it to the team; the server writes its sign-in
 // file and answers with the prompt to paste into the agent, which shows here
 // with a copy glyph. Core decides who may invite; the page only hides the
@@ -23,7 +23,7 @@ import { closeOnOutsidePress } from './dismiss.mjs';
 const copy = structuredClone;
 const element = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
 const AGAIN = ' Press Return to try once more.';
-export const HARNESSES = [['claude-code', 'Claude Code'], ['codex', 'Codex']];
+export const HARNESSES = [['claude-code', 'Claude Code'], ['codex', 'Codex'], ['carbon', 'Carbon']];
 // Puts text on the clipboard; settles true when it is there.
 const copyText = async text => { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } };
 const harnessName = id => HARNESSES.find(([key]) => key === id)?.[1] ?? id;

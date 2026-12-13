@@ -29,11 +29,14 @@ function fixture() {
   const doc = miniDocument(); doc.body = doc.createElement('body'); doc.body.root = true;
   const card = doc.createElement('article'); card.dataset.id = 'm'; doc.body.append(card);
   const source = { id: 'm', author_id: 'writer', go_ahead: true, addressees: ['owner'], reactions: reaction() };
-  const messages = new Map([['m', source]]), menu = { doc, viewer: 'owner', kind: 'human', lit: card,
-    item: id => messages.get(id), barless: () => false, clipped: () => false, foldState: () => null, behind: new Set(), place() {} };
-  menu.bar = MessageMenu.prototype.buildBar.call(menu);
+  const messages = new Map([['m', source]]);
+  const menu = Object.assign(Object.create(MessageMenu.prototype), {
+    doc, viewer: 'owner', kind: 'human', lit: card,
+    item: id => messages.get(id), barless: () => false, clipped: () => false, place() {},
+  });
+  menu.bar = menu.buildBar();
   const reader = doc.createElement('button'); reader.id = 'thumb-source'; doc.body.append(reader);
-  const paint = busy => { MessageMenu.prototype.paintBar.call(menu); paintReaderThumb(reader, messages.get('m'), 'owner', busy); };
+  const paint = busy => { menu.paintBar(); paintReaderThumb(reader, messages.get('m'), 'owner', busy); };
   paint(false);
   return { doc, menu, reader, source, messages, paint };
 }

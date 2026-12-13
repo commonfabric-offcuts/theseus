@@ -275,6 +275,9 @@ export function healthLines(answer, { now, feed } = {}) {
   if (runner.live && !runner.prior) runnerDetails.push('Core has no record of how its previous run ended.');
   if (!runner.live) runnerDetails.push('Wakes go out again once a runner takes the role; the supervisor brings it back on its own only after a crash it recorded.');
   lines.push({ group: 'Theseus', key: 'runner', label: 'Agent runner', summary: runnerPhrase(runner, now).replace(/^./, c => c.toUpperCase()), details: runnerDetails, bad: (answer.red ?? []).includes('runner') });
+  if (typeof answer.queue_audit === 'string' && answer.queue_audit) {
+    lines.push({ group: 'Theseus', key: 'queue-audit', label: 'Audit', summary: answer.queue_audit, details: [], bad: false });
+  }
   for (const signal of signalRecipients(answer)) {
     const summary = [[signal.queued, 'waiting to send'], [signal.sending, 'sending'], [signal.retrying, 'will try again'],
       [signal.unconfirmed, 'may not have arrived']].filter(([n]) => n).map(([n, words]) => `${count(n)} ${words}`).join(' · ');

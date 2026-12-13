@@ -31,7 +31,7 @@ function app({loaded=false, readerOpen=false}={}) {
   if(loaded) views.messages.set('root',item);
   const presentation=readerOpen?{source:'existing',writing:'exact unsaved words'}:null;
   const registry={disposed:false,generation:0,current:presentation,cleanup:{foreground:()=>({read:job=>job({readClass:'foreground'}),release:()=>calls.push(['release'])})}};
-  const scope={console,structuredClone,checkedView,document:doc,routeHref,topicLinkNeedsLookup,resolveTopicLink,
+  const scope={desktopTopicBar:null,console,structuredClone,checkedView,document:doc,routeHref,topicLinkNeedsLookup,resolveTopicLink,
     registry,topic:{id:'t',workspace_id:'w1'},views,topicUnavailable:false,listAccessEpoch:0,retired:null,landingSerial:0,windowReadSerial:0,windowTargets:new Set(),
     linkOwnerScope:null,pageHereOutcome:null, messageWindows:null,
     messageEntries:{get:id=>views.messages.has(id)&&id===card.dataset.id?card:undefined},
@@ -58,7 +58,7 @@ function app({loaded=false, readerOpen=false}={}) {
   Object.defineProperty(scope.stackFeed,'state',{get:()=>({stacks:views.messages.has('root')?[{head:views.messages.get('root'),replies:[]}]:[]})});
   scope.stackFeed.entryFor=id=>scope.entries().find(entry=>entry.dataset.id===id)??null;
   const context=vm.createContext(scope);
-  vm.runInContext(between('function landOn(id,','// A message a link on the page names'),context);
+  vm.runInContext(between('function revealLanding(','// A message a link on the page names'),context);
   vm.runInContext(between('async function openDestination(', '// Why the page stayed,'),context);
   return {scope,calls,card,views,doc,presentation,open:route=>context.openDestination(route,'fixture'),
     initial:async (route, { beforeRecovery = () => {} } = {})=>{
@@ -76,6 +76,7 @@ function app({loaded=false, readerOpen=false}={}) {
       await vm.runInContext(`(async () => {
         const arrivalNavigation = landingSerial;
         let finishWritingArrival;
+        const pickTopicAgents = false;
         const linkedWriting = null;
         ${anchors}
         let arrivingMessage = openingMessageLink;
@@ -183,7 +184,7 @@ for(const loaded of [true,false]) test(`780 same-topic ${loaded?'loaded':'unload
   assert.equal(f.scope.reader.dialog.open,false);
   assert.equal(f.calls.some(c=>c[0]==='openSource'),false);
   assert.equal(f.doc.activeElement,f.card);
-  assert.deepEqual(f.calls.filter(c=>c[0]==='reveal').map(c=>copy(c[1])),[{full:true}]);
+  assert.deepEqual(f.calls.filter(c=>c[0]==='reveal').map(c=>copy(c[1])),[{full:true, landing:true}]);
   assert.equal(f.calls.filter(c=>c[0]==='scroll').length,1);
   if(!loaded){assert.ok(f.views.messages.has('root'));const reads=f.calls.filter(c=>c[0]==='read');
     assert.deepEqual(reads.map(c=>c[1]),['source','topic_messages']);
@@ -194,7 +195,7 @@ test('780 cross-topic initial anchor retains landing intent after URL consumptio
   const f=app();await f.initial(target());
   assert.equal(f.scope.reader.dialog.open,false);assert.equal(f.doc.activeElement,f.card);
   assert.equal(f.calls.some(c=>c[0]==='openSource'),false);
-  assert.deepEqual(copy(f.calls.find(c=>c[0]==='reveal')?.[1]),{full:true});
+  assert.deepEqual(copy(f.calls.find(c=>c[0]==='reveal')?.[1]),{full:true, landing:true});
 });
 
 for(const initial of [false,true]) test(`780 ordinary ${initial?'initial':'same-topic'} message still opens Reader`,async()=>{

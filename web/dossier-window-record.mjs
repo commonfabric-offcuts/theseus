@@ -1,5 +1,6 @@
 import { dossierExchangeRows } from './dossier-exchange-rows.mjs';
 import { animateRecordFolds, captureRecordFolds, recordFoldAnchor, recordToggle } from './fold-motion.mjs';
+import { holdInteraction, interactionTarget } from './interaction-anchor.mjs';
 import { foldReadOnArrival } from './stack-order.mjs';
 
 function placeRows(host, rows, fixed) {
@@ -41,8 +42,8 @@ function windowExchangeItems(items, folded) {
 }
 
 export class DossierWindowRecord {
-  constructor({ id, body, stream, heading, viewer, unread, writing, current, reading }) {
-    Object.assign(this, { id, body, stream, viewer, unread, writing, current, reading });
+  constructor({ id, body, stream, heading, viewer, unread, writing, current, reading, history, earlier = () => false }) {
+    Object.assign(this, { id, body, stream, viewer, unread, writing, current, reading, history, earlier });
     this.doc = body.ownerDocument;
     this.ids = new Set();
     this.groups = new Map();
@@ -52,6 +53,7 @@ export class DossierWindowRecord {
     this.record = this.doc.createElement('div');
     this.record.className = 'cover-window-record';
     this.record.id = 'cover-window-record-' + id;
+    if (history) this.record.append(history);
     this.toggle.hidden = this.record.hidden = true;
     this.toggle.setAttribute('aria-controls', this.record.id);
     this.toggle.onclick = () => this.show(this.record.hidden);
@@ -95,7 +97,7 @@ export class DossierWindowRecord {
   }
 
   show(open) {
-    if (open === !this.record.hidden || !this.ids.size) return;
+    if (open === !this.record.hidden || this.toggle.hidden) return;
     this.finish?.();
     const cards = [...this.stream.querySelectorAll('[data-floating-entry]')];
     const before = this.snapshot(cards, true);
@@ -114,9 +116,11 @@ export class DossierWindowRecord {
     const selection = this.doc.getSelection?.();
     const ranges = selection && !selection.isCollapsed
       ? Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index)) : [];
+    const interaction = interactionTarget(this.body);
     const inUse = item => {
       const entry = entries.get(item.id);
       return this.writing(item.id) || entry.contains(this.doc.activeElement) ||
+        Boolean(interaction && entry.contains(interaction.node)) ||
         ranges.some(range => range.intersectsNode(entry));
     };
     const held = item => item.yours?.note === true || item.acts?.starred === true || inUse(item);
@@ -128,15 +132,17 @@ export class DossierWindowRecord {
     });
     this.ids = new Set(items.filter(item => {
       if (!this.record.hidden && prior.has(item.id) && held(item)) return true;
-      return (next ?? prior).has(item.id) && !this.unread(item) && !held(item);
+      return (this.earlier(item) || (next ?? prior).has(item.id) && !this.unread(item)) && !held(item);
     }).map(item => item.id));
     const folding = new Set([...this.ids].filter(id => !prior.has(id)));
     if (folding.size) this.finish?.();
     const open = !this.record.hidden;
-    const before = folding.size || (open && (next || this.groupingPending))
+    const restore = holdInteraction(this.body, interaction);
+    const before = !restore && (folding.size || (open && (next || this.groupingPending)))
       ? this.snapshot(cards.map(({ entry }) => entry), open) : null;
     placeRows(this.stream, rows.filter(({ item }) => !this.ids.has(item.id)).map(({ entry }) => entry));
     this.paintRecord(this.ids.size ? windowExchangeItems(items, this.ids) : [], entries, inUse);
+    restore?.();
     if (!before) return;
     if (open) {
       const anchor = recordFoldAnchor(before);
@@ -169,7 +175,7 @@ export class DossierWindowRecord {
       this.groupingPending = true;
       return false;
     };
-    const groups = new Map(), rows = [];
+    const groups = new Map(), rows = this.history ? [this.history] : [];
     for (const row of grouped?.rows ?? items.map(item => ({ item }))) {
       if (row.item) {
         const entry = entries.get(row.item.id);
@@ -197,9 +203,9 @@ export class DossierWindowRecord {
       else group.remove();
     }
     this.groups = groups;
-    const count = items.length, words = `Record · ${count}`;
-    this.toggle.hidden = !count;
-    if (!count) this.record.hidden = true;
+    const count = items.length, words = count ? `Record · ${count}` : 'Record';
+    this.toggle.hidden = !count && (!this.history || this.history.hidden);
+    if (this.toggle.hidden) this.record.hidden = true;
     if (this.toggle.firstElementChild.textContent !== words) this.toggle.firstElementChild.textContent = words;
     this.toggle.setAttribute('aria-label', words);
     this.toggle.setAttribute('aria-expanded', String(!this.record.hidden));

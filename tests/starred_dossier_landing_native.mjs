@@ -65,7 +65,7 @@ try {
   report.dossier = await dossier.evaluate(section => ({
     summary: section.querySelector('.stack-meta')?.textContent,
     members: [...section.querySelectorAll('.message-card[data-id]')].map(card => card.dataset.id),
-    titleStars: [...section.querySelectorAll('.stack-head [aria-pressed], .stack-head [aria-label="Starred dossier"]')]
+    titleStars: [...section.querySelectorAll('.stack-head .stack-star')]
       .map(star => ({ label: star.getAttribute('aria-label'), text: star.textContent })),
     stars: [...section.querySelectorAll('.message-card[data-starred=true]')].map(card => card.dataset.id),
     focused: document.activeElement?.dataset.id,
@@ -74,8 +74,7 @@ try {
   assert.match(report.dossier.summary, /2 replies/);
   assert.deepEqual(report.dossier.members, [root, starred, later]);
   assert.deepEqual(report.dossier.stars, [starred]);
-  assert.ok(report.dossier.titleStars.some(star => star.text.startsWith('★')));
-  assert.ok(report.dossier.titleStars.some(star => star.label === 'Star first message' && star.text.startsWith('☆')));
+  assert.deepEqual(report.dossier.titleStars, [{ label: 'Go to starred message', text: '★\uFE0E' }]);
   assert.deepEqual(report.reads.filter(read => read.args.dossier_id).map(({ args }) => [args.dossier_id, args.limit]), [[root, 30]]);
   assert.equal(await page.locator('#reader[open], #new-message-sheet[open], .card-reply-composer:not([hidden])').count(), 0);
   assert.deepEqual(report.errors, []);

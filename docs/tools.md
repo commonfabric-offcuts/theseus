@@ -755,14 +755,32 @@ In the paired browser check, every view has 25 ms of added delay. A second
 Reader open adds 80 ms to its editor-state read with the ordinary open as its
 control.
 
-Each measure has three samples per tree. Measurements shows the median and
-keeps the first and replay samples from both sides. When the application,
-web and tools Git trees and their archived contents match Live, the deploy
-records that match and lets the speed check pass. For changed trees, a
+Each measure has three samples per tree. Measurements keeps the first and
+replay samples from both sides. The eleven relative checks pass when the
+application, web and tools Git trees and their archived contents match
+Live. For changed trees, a relative
 timing can hold a candidate only if it exceeds the timing floor in both
 pairs. Each side's replay uses the same tools and archived contents as the
 first comparison. Read counts use their initial comparison. The timing
 floor and owner acceptance are described in [What got worse](targets.md#what-got-worse).
+The window and outcome checks added by item 678 use fixed limits. The
+fixture opens the same topic cold with zero and three saved windows. It
+records the first restored card and the point at which all three windows
+and the topic's writing controls are ready. Each window timing measures the
+page work after the latest opening or window read that finished by that
+endpoint. The fixture restores two resident roots and one older root that
+requires a history read. The trace retains restore start, each window read's
+start and finish, and both endpoints from navigation start. It also records a
+cold outcome's first visible topic card from navigation start alongside its
+opening marks and reads. The timing limits use the 18-sample medians from three
+same-code paired runs on Release 702 (`e393049e`) plus the largest of 15%, 5 ms
+or the widest gap between those runs' medians. The fixture follows one committed
+edit until the new words appear inside a window and counts the resulting views.
+Each sample must stay at or below the baseline read count. The fixed limits
+apply even when the paired live reading is slower or the trees match.
+A timing over its limit triggers a confirmation run against that same
+fixed limit, and the release stops when the median of the candidate's first and
+confirmation samples together exceeds it.
 Targets describe what the outcome wants to keep. The Reader and
 authored-link ceilings subtract the requested improvement from the upper end
 of Triage's Release 389 readings. The existing owner acceptance applies to one

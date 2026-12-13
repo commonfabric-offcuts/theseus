@@ -78,6 +78,21 @@ class RosterBootstrap(unittest.TestCase):
         self.assertEqual(self.bootstrap()[0], 2)
         self.assertEqual(Path(receipt["owner_profile"]).read_bytes(), owner_contents)
 
+    def test_carbon_agent_bootstraps_without_template_and_refuses_a_template(self):
+        self.roster["agents"][0]["harness"] = "carbon"
+        code, out, err = self.bootstrap()
+        self.assertEqual(code, 0, (out, err))
+        receipt = json.loads(out)
+        self.assertEqual(load_profile(receipt["agents"]["harbor-builder"]["profile"]).actor_id, "harbor-builder")
+        self.destination = self.root / "carbon-with-template"
+        self.roster["agents"][0]["template"] = "codex-home"
+        code, out, err = self.bootstrap()
+        self.assertEqual(code, 2, (out, err))
+        error = json.loads(out)["error"]
+        self.assertEqual(error["code"], "INVALID_ROSTER")
+        self.assertIn("Claude Code and Carbon agents use their own watcher.", error["message"])
+        self.assertFalse(self.destination.exists())
+
     def test_legacy_roster_roles_project_to_the_current_catalog(self):
         self.roster["agents"][0]["roles"] = ["design", "preview", "triage", "filing", "coordinate", "build"]
         self.roster["agents"].append({

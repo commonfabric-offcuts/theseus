@@ -132,7 +132,7 @@ try {
       assert.deepEqual(writes(offset).map(write => write.kind), ["stack.aside"]);
       assert.deepEqual(placementReads(offset).map(read => read.name), []);
       quiet.release.resolve();
-      await toast.getByText('Quieted “Creek crossing”').waitFor();
+      await toast.getByText('Closed “Creek crossing”').waitFor();
       assert.equal(await toast.getByRole('button', { name: 'Undo ⌘Z' }).count(), 1);
       assert.ok((await page.evaluate(() => window.flights)).includes(440));
       await page.waitForFunction(() => document.querySelectorAll('.shelf-ghost').length === 0);
@@ -152,13 +152,14 @@ try {
         await page.mouse.wheel(106, 0);
       }
     };
+    const returnKey = (await placement()).placement.order_key;
     const returned = pause(), offset = requests.length;
     await left(row(surface));
     const request = await arrived(returned);
     await landed(id);
     assert.equal(await popup.isVisible(), false);
     assert.equal((await placement()).kept, true);
-    assert.deepEqual(request.args, { through: null });
+    assert.deepEqual(request.args, { through: null, key: returnKey });
     assert.equal(request.expected.aside_revision, 1);
     assert.deepEqual(writes(offset).map(write => write.kind), ["stack.aside"]);
     if (!phone) assert.deepEqual(placementReads(offset).map(read => read.name), []);

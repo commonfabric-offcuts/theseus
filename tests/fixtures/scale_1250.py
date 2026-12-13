@@ -255,7 +255,9 @@ def verify_unread(root):
     verify(root)
     store, ledger = open_seed(root)
     target = [m for m in ledger["messages"] if m["topic_id"] == "target"]
-    first = target[-30]
+    # The reader didn't start this topic or dossier. The 25 pending broadcasts
+    # before the five messages naming the reader are quiet.
+    first = next(message for message in target[-30:] if "reader" in message["addressees"])
     with sqlite3.connect(str(store.path)) as db:
         pending = dict(db.execute(
             "SELECT g.kind,count(*) FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "

@@ -76,6 +76,7 @@ test('871 actual composer pop, close and confirmed send preserve docked page, sc
   // This prototype-only adapter supplies the constructor's Message mode and queued dialog close.
   const close=f.dialog.close;f.dialog.close=()=>{close();queueMicrotask(()=>f.dialog.listeners.close?.());};
   const composer={kind:'message',finishSend:InlineComposer.prototype.finishSend,sheet:f.dialog,root:f.doc.getElementById('inline-composer'),field,bar:{fit(){},fold(){},holdSend:()=>false},naming:{sheet:{open:false}},
+    resetSheetHeight(){},trackSheetHeight(){}, // Native pencil tests cover the layout observer.
     editor:{draft:{body:'Message',addressees:[],attachments:[],whisper:false},context:{kind:'new'},localVersion:1,clientCycleId:'cycle',edit(){}},
     admits:()=>true,state:()=>({sendDisabled:false}),names:()=>[],kindOf:()=>null,callbacks:{send:async()=>({status:'confirmed'})},notice(error){throw error;}};
   InlineComposer.prototype.pop.call(composer);assert.equal(f.dialog.open,true,'pencil opens existing New message');
@@ -141,7 +142,10 @@ test('871 CSS confines New message to the docked feed column and gives Notebook 
   const css=readFileSync(new URL('../web/aim.css',import.meta.url),'utf8');
   assert.ok(/dialog\.notebook-sheet-dialog\.notebook-docked\[open\]/.test(css),'dedicated Notebook dock CSS');
   const rule=css.match(/body\.notebook-docked #new-message-sheet\[open\]\[data-width-edges\]\{([^}]+)\}/)?.[1];assert.ok(rule,'late width rule owns feed-column message placement');
-  assert.match(rule,/inset:auto auto 1\.5rem 19rem/);assert.match(rule,/width:min\(var\(--composer-width/);assert.match(rule,/max-width:calc\(\(100vw - 18rem\)\/2 - 2rem\)/);
+  assert.match(rule,/inset:auto auto 1\.5rem 19rem/);
+  assert.match(rule,/width:min\(var\(--composer-preferred-width\),calc\(\(100vw - 18rem\)\/2 - 2rem\)\)/);
+  assert.match(css,/--composer-preferred-width:max\(var\(--composer-width,var\(--widest\)\),var\(--pencil-held-width,0px\)\)/);
+  assert.match(rule,/max-width:calc\(\(100vw - 18rem\)\/2 - 2rem\)/);
 });
 
 

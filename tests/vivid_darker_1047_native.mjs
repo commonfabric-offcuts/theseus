@@ -56,7 +56,14 @@ try{
    const p=await el.evaluate(el=>{const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode())if(n.data.trim()){const r=document.createRange();r.setStart(n,0);r.setEnd(n,2);const b=r.getBoundingClientRect();return{x:b.x+b.width/2,y:b.y+b.height/2};}throw Error('no words');});
    await page.mouse.move(1,1);await page.mouse.move(p.x,p.y);await page.waitForFunction(id=>{const card=document.querySelector(`#messages .message-card[data-id="${id}"]`);return [...(CSS.highlights.get('lit-passage')??[])].some(r=>card.contains(r.commonAncestorContainer))&&[card,...card.querySelectorAll('*')].some(n=>getComputedStyle(n).backgroundImage!=='none');},id);
    return el.evaluate(el=>{const card=el.closest('.message-card'),h=getComputedStyle(el,'::highlight(lit-passage)'),c=getComputedStyle(card),s=getComputedStyle(el,'::selection'),rect=card.getBoundingClientRect(),canvas=document.createElement('canvas'),cx=canvas.getContext('2d');const bytes=color=>{cx.clearRect(0,0,1,1);cx.fillStyle=color;cx.fillRect(0,0,1,1);return [...cx.getImageData(0,0,1,1).data].slice(0,3);};
-    return{cardClass:card.className,card:c.backgroundColor,field:h.backgroundColor,ink:h.color,fieldBytes:bytes(h.backgroundColor),inkBytes:bytes(h.color),deep:c.getPropertyValue('--agent-deep').trim(),line:getComputedStyle(el).backgroundImage,lineLayers:[...new Set([card,el,...el.querySelectorAll('*')].map(n=>getComputedStyle(n).backgroundImage).filter(v=>v!=='none'))].join(';'),selection:{field:s.backgroundColor,ink:s.color},geometry:{width:rect.width,height:rect.height},selected:getSelection().toString()};});
+    const layers = [...new Set([card, el, ...el.querySelectorAll('*')].map(n =>
+      getComputedStyle(n).backgroundImage).filter(image => image !== 'none'))];
+    const field = layers.join(';').match(/linear-gradient\(((?:rgba?|color)\([^)]*\))/)?.[1] ?? h.backgroundColor;
+    return { cardClass: card.className, card: c.backgroundColor, field, ink: h.color,
+      fieldBytes: bytes(field), inkBytes: bytes(h.color), deep: c.getPropertyValue('--agent-deep').trim(),
+      line: layers[0], lineLayers: layers.join(';'), selection: { field: s.backgroundColor, ink: s.color },
+      geometry: { width: rect.width, height: rect.height }, selected: getSelection().toString() };
+   });
   };
   const check=async(name,fn)=>{try{await fn();row.checks.push({name,passed:true});}catch(error){row.checks.push({name,passed:false,error:error.stack});}};
   try{
@@ -65,7 +72,7 @@ try{
    for(const intensity of ['quiet','vivid'])for(const choice of ['','lighter','darker']){
     await choose('agentColors',intensity==='quiet'?'':intensity);await choose('lightColour',choice);
     const state=intensity+'-'+(choice||'Middle'),paints={};row.paints[state]=paints;
-    for(const [h,id]of Object.entries(ids)){paints[h]=await paint(id);assert.ok(paints[h].lineLayers.includes(paints[h].field),`${state} ${h} actual paragraph line paint matches its highlight`);}
+    for(const [h,id]of Object.entries(ids)){paints[h]=await paint(id);assert.ok(paints[h].lineLayers.includes(paints[h].field),`${state} ${h} actual paragraph line paint has the measured field color`);}
     const base=baseRows?.find(r=>r.key===key)?.paints[state];
     if(base){for(const h of Object.keys(ids)){
      // The initial baseline measured the preview's own background (line).

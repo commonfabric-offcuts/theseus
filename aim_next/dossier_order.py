@@ -70,11 +70,13 @@ def raise_to_top(db, actor, topic, root, seq):
 
 def published(db, readers, message):
     """Only this publication's roots/readers are touched, inside its publication transaction."""
+    from .dossier_feed import _archived
     from .stacks import StackRoots, MEMBERS
     topic, seq = message['topic_id'], message['seq']
     addressees, answers = message['addressees'], message['answers']
     for actor in readers:
-        root = StackRoots(db, actor).root(message['id'])
+        roots = StackRoots(db, actor)
+        root = roots.root(message['id'])
         if root == message['id']:
             raise_to_top(db, actor, topic, root, seq)
             continue
@@ -85,14 +87,16 @@ def published(db, readers, message):
             "WHERE message_id=? AND kind='trash' AND owner=? ORDER BY revision DESC LIMIT 1",
             (root, actor)).fetchone()
         if not trashed or not trashed[0]:
-            if addressees and actor not in addressees and actor != answers:
+            if actor not in addressees and actor != answers:
                 below = db.execute(
                     "SELECT (SELECT json_extract(value,'$.through') FROM message_acts "
                     "WHERE message_id=? AND kind='aside' AND owner=? ORDER BY revision DESC LIMIT 1) "
                     "FROM actors WHERE id=? AND kind='human'", (root, actor, actor)).fetchone()
                 if below and below[0] is not None:
-                    continue
-            # The existing aside boundary still decides whether the dossier is open.
+                    # A general reply only moves a dossier if an earlier
+                    # directed reply has already returned it.
+                    if addressees or _archived(db, actor, topic, root, below[0], {"roots": roots, "human_reader": True}):
+                        continue
             raise_to_top(db, actor, topic, root, seq)
             continue
         # Trash keeps its previous archival and Undo semantics.

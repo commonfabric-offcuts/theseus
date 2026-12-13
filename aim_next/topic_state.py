@@ -20,6 +20,7 @@ it is said, else the ask's.
 
 from .contract import LIMITS, READABLE, Refusal, organises, _body, _identifier, _prefix, _revision
 from .delivery import _now_ms
+from .for_you_checks import pending_checks
 from .whispers import VISIBLE, redact_topic
 from .message_edit import mark, revision, words, withheld
 from .standing_conversation import excerpt, is_conversation
@@ -179,8 +180,10 @@ class TopicState:
                 "state": topic["state"], "note": topic["state_note"], "waiting_on": old_waiting})
         args = envelope.get("args", {})
         self._conversation_update_refused(topic, args)
-        if not args or not set(args) <= {"title", "archived", "state", "note", "waiting_on", "keep_note"}:
+        if not args or not set(args) <= {"title", "archived", "state", "note", "waiting_on", "keep_note", "no_tldr"}:
             raise Refusal("INVALID_ARGUMENT", "A topic update changes its title, whether it is archived, its state, note or who it waits on")
+        if "no_tldr" in args and not args.keys() & {"state", "note", "waiting_on"}:
+            raise Refusal("INVALID_ARGUMENT", "A TL;DR exception accompanies the words or state of a topic wait")
         keep = "keep_note" in args
         if keep and (args["keep_note"] is not True or "note" in args or "state" not in args):
             raise Refusal("INVALID_ARGUMENT", "keep_note is true, with a state and without a note")
@@ -200,6 +203,7 @@ class TopicState:
         topic_id = topic["id"]
         old_waiting = [row[0] for row in db.execute("SELECT actor_id FROM topic_waiting WHERE topic_id=? AND said=1 ORDER BY actor_id", (topic_id,))]
         affected, resolved = [], []
+        warnings, exception = [], None
         version = None
         keep = "keep_note" in args
         if "title" in args:
@@ -251,7 +255,10 @@ class TopicState:
                     if question is not None:
                         owner_signal.bind_wait_source(db, topic_id, recipient, question, generated=False, by=actor)
                     else:
-                        sent, changes = self._publish_wait_question(db, topic_id, actor, recipient, operation_id, note)
+                        sent, changes = self._publish_wait_question(
+                            db, topic_id, actor, recipient, operation_id, note, no_tldr=args.get("no_tldr"))
+                        warnings.extend(sent.get("warnings", ()))
+                        exception = sent.get("no_tldr", exception)
                         version = sent["topic"]["version"]
                         affected.extend(changes)
         else:
@@ -275,13 +282,19 @@ class TopicState:
             wait_source = next(iter(wait_sources.values()))
         if wait_source:
             result["wait_message_id"] = wait_source["message_id"]
+        if warnings:
+            result["warnings"] = warnings
+        if exception is not None:
+            result["no_tldr"] = exception
         return result, [{"kind": "topic", "id": topic["id"], "version": version}] + [
             change for change in affected if change["kind"] != "topic"]
 
-    def _publish_wait_question(self, db, topic_id, actor, recipient, operation_id, note):
+    def _publish_wait_question(self, db, topic_id, actor, recipient, operation_id, note, *, no_tldr=None):
         """Give a new explicit wait its own answerable source in the same commit."""
         body = note.strip() or "Please reply with what this topic needs to move forward."
         snapshot = {"body": body, "attachments": [], "quotes": [], "intent": "ask", "addressees": [recipient]}
+        if no_tldr is not None:
+            snapshot["no_tldr"] = no_tldr
         if self._actor_kind(db, actor) == "agent":
             snapshot["ask_wait"] = {"root_id": None, "cover_revision": 0,
                                     "questions": [{"actor_id": recipient, "text": body[:300],
@@ -380,7 +393,7 @@ class TopicState:
         return newly
 
     def _iter_waiting_asks(self, db, topic, actor, include_archived=False, *, after=0, author=None,
-                           skip_settled=False):
+                           skip_settled=False, with_revision=False):
         """Yield the eligible asks to this reader in one waiting place, without message bodies.
 
         The addressee key bounds candidates to this topic and reader; _ask_waits
@@ -399,7 +412,9 @@ class TopicState:
                 settled += (" AND EXISTS (SELECT 1 FROM conversation_waits q "
                             "WHERE q.ask_id=m.id AND q.actor_id=:actor)")
         rows = db.execute(
-            "SELECT m.id,m.seq,m.topic_id,m.author_id,m.sent_ms,m.intent,m.addressees,m.private_to,m.go_ahead "
+            "SELECT m.id,m.seq,m.topic_id,m.author_id,m.sent_ms,m.intent,m.addressees,m.private_to,m.go_ahead"
+            + ("," + revision("m") + " AS revision" if with_revision else "") +
+            " "
             "FROM message_addressees a CROSS JOIN messages m ON m.seq=a.seq "
             "CROSS JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
             "WHERE a.topic_id=:topic AND a.actor_id=:actor AND a.seq>:after AND m.intent='ask' AND " + READABLE + " AND " + VISIBLE
@@ -409,9 +424,10 @@ class TopicState:
             if self._ask_waits(db, topic, row, actor, include_archived=include_archived):
                 yield row
 
-    def _waiting_asks(self, db, topic, actor, include_archived=False):
+    def _waiting_asks(self, db, topic, actor, include_archived=False, *, visibility=None):
         return [{"actor_id": actor, "message_id": row["id"], "by": row["author_id"], "since_ms": row["sent_ms"]}
-                for row in self._iter_waiting_asks(db, topic, actor, include_archived)]
+                for row in self._iter_waiting_asks(db, topic, actor, include_archived)
+                if visibility is None or visibility.includes(topic["id"], row["id"])]
 
     def _view_open_ask_replies(self, db, actor, args):
         """Current reply targets for the plain CLI, after a root-post refusal."""
@@ -451,8 +467,12 @@ class TopicState:
 
     def _waits_by_topic(self, db, topic_ids, reader=None):
         """{topic_id: (waiting_on, asks)} for the given topics: who the topic was said to wait
-        on, and each open ask, {actor_id, message_id, by, since_ms}, both in actor order."""
+        on, and each open ask in actor order, including the reader's Checking state."""
+        from .dossier_feed import VisibleWaitDossiers
+
         waits = {topic_id: ([], []) for topic_id in topic_ids}
+        own_asks = []
+        visibility = VisibleWaitDossiers(db, reader) if reader is not None else None
         if topic_ids:
             marks = ",".join("?" * len(topic_ids))
             for row in db.execute("SELECT q.topic_id,q.actor_id,q.said,q.ask_message_id,t.kind,m.author_id,m.sent_ms,"
@@ -466,7 +486,7 @@ class TopicState:
                     said.append(row["actor_id"])
                 if row["ask_message_id"] is not None and row["actor_id"] == reader:
                     topic = db.execute("SELECT id,kind,workspace_id FROM topics WHERE id=?", (row["topic_id"],)).fetchone()
-                    questions = self._waiting_asks(db, topic, reader, include_archived=True)
+                    questions = self._waiting_asks(db, topic, reader, include_archived=True, visibility=visibility)
                     for ask in questions:
                         preview = db.execute("SELECT CASE WHEN m.private_to IS NULL THEN " + words("m", chars=1024, plain=True)
                                              + " ELSE '' END AS body," + revision("m") + " AS revision FROM messages m WHERE m.id=?",
@@ -474,45 +494,51 @@ class TopicState:
                         ask["excerpt"] = mark(ask["message_id"], preview["revision"], excerpt(preview["body"]))
                         ask["withheld"] = withheld(ask["message_id"])
                     asks.extend(questions)
+                    own_asks.extend(ask for ask in questions if not ask["withheld"])
                 elif row["ask_message_id"] is not None:
                     asks.append({"actor_id": row["actor_id"], "message_id": row["ask_message_id"],
                                  "by": row["author_id"], "since_ms": row["sent_ms"],
                                  "excerpt": mark(row["ask_message_id"], row["revision"], excerpt(row["body"])),
                                  "withheld": withheld(row["ask_message_id"])})
+        checking = pending_checks(db, reader, {ask["message_id"] for ask in own_asks})
+        for ask in own_asks:
+            if ask["message_id"] in checking:
+                ask["checking"] = True
         return waits
 
-    def _waiting_outcomes(self, db, actor, workspace_id=None):
-        """How many distinct outcomes hold an unarchived topic waiting on this reader,
-        and whether workspace_id is one of them. It walks the same rows the waiting
-        count walks, so an outcome counts however old its wait is."""
-        # Distinct here, not in SQL, which would sort every row in a temporary B-tree.
-        rows = db.execute("SELECT t.workspace_id FROM topic_waiting q INDEXED BY reader_waiting "
-                          "CROSS JOIN topics t ON t.id=q.topic_id WHERE q.actor_id=? AND q.archived=0", (actor,)).fetchall()
-        outcomes = {row[0] for row in rows}
-        return {"count": len(outcomes), "here": workspace_id is not None and workspace_id in outcomes}
+    def _waiting_on_reader(self, db, actor, workspace_id=None, limit=5):
+        """Count the reader's visible waiting topics and show the newest few."""
+        from .dossier_feed import VisibleWaitDossiers
 
-    def _waiting_on_reader(self, db, actor, limit=5):
-        """(count, newest first) of the topics that wait on this reader, archived ones left out.
-
-        The count walks the reader's rows in a covering index; the list reads the
-        newest few in that index's order."""
-        count = db.execute("SELECT count(*) FROM topic_waiting INDEXED BY reader_waiting WHERE actor_id=? AND archived=0",
-                           (actor,)).fetchone()[0]
-        rows = db.execute("SELECT t.id,substr(CAST(t.title AS BLOB),1,1025) AS title_prefix,t.state_note,t.state_by,t.state_ms,"
-                          "q.said,q.ask_message_id,m.author_id AS asked_by,m.sent_ms AS asked_ms,"
-                          "w.id AS workspace_id,substr(CAST(w.title AS BLOB),1,1025) AS workspace_title_prefix "
-                          "FROM topic_waiting q INDEXED BY reader_waiting CROSS JOIN topics t ON t.id=q.topic_id "
-                          "JOIN workspaces w ON w.id=t.workspace_id "
-                          "LEFT JOIN messages m ON m.id=q.ask_message_id "
-                          "WHERE q.actor_id=? AND q.archived=0 ORDER BY q.state_ms DESC,q.topic_id LIMIT ?", (actor, limit)).fetchall()
-        items = []
+        visibility = VisibleWaitDossiers(db, actor)
+        rows = db.execute(
+            "SELECT t.id,t.kind,t.workspace_id,q.said,q.ask_message_id,q.state_ms "
+            "FROM topic_waiting q INDEXED BY reader_waiting CROSS JOIN topics t ON t.id=q.topic_id "
+            "WHERE q.actor_id=? AND q.archived=0", (actor,))
+        visible_topics, items, outcomes = [], [], set()
         for row in rows:
-            title, truncated = _prefix(row["title_prefix"])
-            ask = None if row["ask_message_id"] is None else {"message_id": row["ask_message_id"], "by": row["asked_by"], "since_ms": row["asked_ms"]}
-            # Which outcome it is in, so the Waiting on you list names it (item 86).
-            outcome_title, outcome_truncated = _prefix(row["workspace_title_prefix"])
+            ask_id, state_ms = row["ask_message_id"], row["state_ms"]
+            if ask_id is not None and not visibility.includes(row["id"], ask_id):
+                visible = next((ask for ask in self._iter_waiting_asks(db, row, actor)
+                                if visibility.includes(row["id"], ask["id"])), None)
+                ask_id = visible["id"] if visible is not None else None
+                if visible is not None and not row["said"]:
+                    state_ms = visible["sent_ms"]
+            if ask_id is not None or row["said"]:
+                visible_topics.append((-(state_ms if state_ms is not None else -1), row["id"], ask_id, row))
+                outcomes.add(row["workspace_id"])
+        for _, topic_id, ask_id, row in sorted(visible_topics)[:limit]:
+            detail = db.execute(
+                "SELECT substr(CAST(t.title AS BLOB),1,1025) AS title_prefix,t.state_note,t.state_by,t.state_ms,"
+                "m.author_id AS asked_by,m.sent_ms AS asked_ms,"
+                "substr(CAST(w.title AS BLOB),1,1025) AS workspace_title_prefix "
+                "FROM topics t JOIN workspaces w ON w.id=t.workspace_id LEFT JOIN messages m ON m.id=? WHERE t.id=?",
+                (ask_id, topic_id)).fetchone()
+            title, truncated = _prefix(detail["title_prefix"])
+            ask = None if ask_id is None else {"message_id": ask_id, "by": detail["asked_by"], "since_ms": detail["asked_ms"]}
+            outcome_title, outcome_truncated = _prefix(detail["workspace_title_prefix"])
             items.append({"id": row["id"], "title": title, "title_truncated": truncated,
-                          "note": row["state_note"], "state_by": row["state_by"], "state_ms": row["state_ms"],
+                          "note": detail["state_note"], "state_by": detail["state_by"], "state_ms": detail["state_ms"],
                           "said": bool(row["said"]), "ask": ask,
                           "workspace": {"id": row["workspace_id"], "title": outcome_title, "title_truncated": outcome_truncated}})
-        return count, items
+        return len(visible_topics), items, {"count": len(outcomes), "here": workspace_id in outcomes}

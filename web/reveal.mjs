@@ -54,21 +54,22 @@ export function revealBy(selection, area, margin = MARGIN) {
 
 // A box's scroll-padding on one side, in pixels: how much of its edge a bar
 // that stays put there (sticky or fixed) covers, as the page declares it.
-function padding(style, side) {
+export function scrollPadding(style, side) {
   const value = parseFloat(style[`scrollPadding${side}`]);
   return Number.isFinite(value) ? value : 0;
 }
 
-// Scrolls el's nearest scrolling box, at once, by revealBy. The area is what
-// of that box shows in the window, less its scroll-padding.
-export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffscreen = false, scroller } = {}) {
+// Scrolls el's nearest scrolling box by revealBy. The area is what of that
+// box shows in the window, less its scroll-padding.
+export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffscreen = false,
+  scroller, bottomGap = 0, scrollerBehavior = 'instant' } = {}) {
   if (!el?.getBoundingClientRect || !el.isConnected) return;
   const doc = el.ownerDocument, view = doc.defaultView, box = scroller ?? scrollerOf(el);
   const shown = box ? box.getBoundingClientRect() : { top: 0, bottom: view.innerHeight };
   const style = view.getComputedStyle(box ?? doc.documentElement);
   const top = viewport?.offsetTop ?? 0;
   const bottom = top + (viewport?.height ?? view.innerHeight);
-  const area = { top: Math.max(shown.top, top) + padding(style, 'Top'), bottom: Math.min(shown.bottom, bottom) - padding(style, 'Bottom') };
+  const area = { top: Math.max(shown.top, top) + scrollPadding(style, 'Top'), bottom: Math.min(shown.bottom, bottom) - scrollPadding(style, 'Bottom') };
   const selection = el.getBoundingClientRect();
   // Sticky controls and the bottom shelf declare what they cover.
   for (const cover of box?.querySelectorAll?.('[data-selection-occluder]') ?? []) {
@@ -80,8 +81,24 @@ export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffs
     if (cover.dataset.selectionOccluder === 'bottom') area.bottom = Math.max(area.top, rect.top);
   }
   if (onlyOffscreen && selection.bottom > area.top && selection.top < area.bottom) return;
+  if (bottomGap && selection.bottom > area.bottom) {
+    const spare = area.bottom - area.top - (selection.bottom - selection.top);
+    area.bottom -= Math.max(0, Math.min(bottomGap, spare));
+  }
   const by = Math.round(revealBy(selection, area, margin));
   if (!by) return;
-  if (box) box.scrollBy({ top: by, behavior: 'instant' });
+  if (box) box.scrollBy({ top: by, behavior: scrollerBehavior });
   else view.scrollBy({ top: by, behavior: 'instant' });
+}
+
+export function flashAttention(element, id, duration) {
+  const accent = 'color-mix(in srgb, var(--accent) 18%, transparent)';
+  for (const animation of element.getAnimations()) {
+    if (animation.id === id) animation.cancel();
+  }
+  const flash = element.animate([
+    { backgroundColor: accent, boxShadow: 'inset 0 0 0 2px var(--accent)' },
+    { backgroundColor: getComputedStyle(element).backgroundColor, boxShadow: 'inset 0 0 0 2px transparent' },
+  ], { duration, easing: 'ease-out' });
+  flash.id = id;
 }

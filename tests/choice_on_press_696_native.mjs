@@ -5,8 +5,9 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
-const [output, mode = 'candidate'] = process.argv.slice(2);
+const browsers = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const [output, mode = 'candidate', engine = 'chromium', cell] = process.argv.slice(2);
+const lostGoAhead = mode === 'lost-go-ahead';
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 let browser;
@@ -14,11 +15,12 @@ const results = [];
 try {
   const facts = await control({ method: 'ready' });
   await mkdir(output, { recursive: true });
-  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  const cases = ['baseline', 'immediate', 'surfaces', 'windows'].includes(mode) ? [[1280, 'light']]
+  browser = await browsers[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  const cases = lostGoAhead || ['baseline', 'immediate', 'surfaces', 'windows', 'read-first'].includes(mode) ? [[1280, 'light']]
     : mode === 'edit' ? [[390, 'light']] : mode === 'waits' ? [[390, 'dark'], [1280, 'light']]
     : [[390, 'light'], [390, 'dark'], [1280, 'light'], [1280, 'dark']];
-  for (const [width, theme] of cases) for (const goAhead of mode === 'edit' ? [false] : [false, true]) {
+  for (const [width, theme] of cases) for (const goAhead of lostGoAhead ? [true] : ['edit', 'read-first'].includes(mode) ? [false] : [false, true]) {
+    if (cell && cell !== `${width}-${theme}-${goAhead ? 'go-ahead' : 'option'}`) continue;
     const phone = width === 390, form = goAhead ? 'go-ahead' : 'option';
     const topic = `choice-press-${width}-${theme}-${form}`;
     const question = goAhead ? 'Send the plan?' : 'Which plan should we send?';
@@ -34,7 +36,7 @@ try {
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     const id = receipt.result.message_id;
     const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, hasTouch: phone,
-      reducedMotion: 'reduce' });
+      reducedMotion: ['feedback', 'fast', 'uncertain', 'for-you'].includes(mode) ? 'no-preference' : 'reduce' });
     if (theme === 'light') await context.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
     await context.addInitScript(() => {
       const start = performance.now();
@@ -44,6 +46,14 @@ try {
       document.addEventListener('click', event => {
         if (active || !event.target.closest('button.ask-choice-chip, button.cover-answer, .reaction-choice')) return;
         active = true; note('press');
+        const chip = event.target.closest('button.ask-choice-chip, button.cover-answer, .reaction-choice');
+        const watchMark = () => {
+          const mark = chip.querySelector('.answer-mark');
+          if (mark?.dataset.answerMark === 'saved') { note('check'); return; }
+          if (mark && getComputedStyle(mark).visibility === 'visible' && !events.some(event => event.name === 'ring')) note('ring');
+          if (chip.isConnected && performance.now() - start < 10000) requestAnimationFrame(watchMark);
+        };
+        requestAnimationFrame(watchMark);
         requestAnimationFrame(() => {
           const cover = document.querySelector('#messages .dossier-cover, [data-window-cover] .dossier-cover');
           const chosen = cover?.querySelector('[data-result="chosen"], .cover-answer.mine');
@@ -83,7 +93,7 @@ try {
     const faults = [];
     page.on('pageerror', error => faults.push(error.message));
     page.setDefaultTimeout(9000);
-    await page.goto(facts.origin + '/?topic=' + topic);
+    await page.goto(facts.origin + '/?topic=' + (mode === 'for-you' ? 't1' : topic));
     await page.locator('body[data-ready=true]').waitFor();
     let cover = page.locator('#messages .dossier-cover').filter({ hasText: question }).first();
     if (mode === 'windows' && !goAhead) {
@@ -93,12 +103,19 @@ try {
       cover = page.locator(`[data-window-cover="${id}"] .dossier-cover`);
       await cover.waitFor();
     }
+    let row;
+    if (mode === 'for-you') {
+      if (phone) await page.locator('#phone-for-you[aria-haspopup=dialog]').tap();
+      else await page.locator('.for-you-window .floating-window-title').click();
+      row = page.locator(`.for-you-list-row[data-dossier="${id}"]`);
+      cover = row;
+    }
     const group = cover.getByRole('group', { name: question, exact: true });
     let button = group.getByRole('button', { name: label, exact: true });
     if (mode === 'windows' && goAhead) {
       const card = page.locator(`#messages .message-card[data-id="${id}"]`);
       await card.locator('.message-author').hover();
-      await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+      await card.getByRole('button', { name: 'Pop out message', exact: true }).click();
       button = page.locator(`[data-window-message="${id}"]`).getByRole('button', { name: label, exact: true });
     }
     try { await button.waitFor(); }
@@ -112,8 +129,11 @@ try {
       feed = card.locator(goAhead ? '.message-reactions' : '.message-ask-choices');
       if (!await feed.isVisible()) await card.locator('.stack-head .stack-who').click();
       await feed.waitFor();
-      await cover.getByRole('link', { name: 'Waits on you' }).click();
-      reader = page.locator('#reader:modal').locator(goAhead ? '#reader-reactions' : '#reader-ask-choices');
+      const words = card.locator(':scope > .message-preview');
+      await words.click();
+      await card.locator('.card-reply-composer').waitFor();
+      await words.click();
+      reader = page.locator('#reader[open]').locator(goAhead ? '#reader-reactions' : '#reader-ask-choices');
       trigger = reader.getByRole('button', { name: label, exact: true });
       await trigger.waitFor();
     }
@@ -132,14 +152,18 @@ try {
       await page.keyboard.press('Escape');
       await dossierPopup.waitFor({ state: 'hidden' });
     }
-    let release, releaseReads, pendingRead = false, commandCount = 0;
+    let release, releaseReads, pendingRead = false, commandCount = 0, readFirst = false;
+    const operations = [];
     const held = new Promise(resolve => { release = resolve; });
     const heldReads = new Promise(resolve => { releaseReads = resolve; });
     const changed = 'The question changed while you chose. Read it again, then choose.';
     const interrupted = "That didn't save. Try again.";
     const diagnostic = 'Internal fixture diagnostic';
     await page.route('**/api/view', async route => {
-      if (mode === 'candidate' && commandCount && ['message_acts', 'reactions', 'topic_messages'].includes(route.request().postDataJSON()?.name)) {
+      const view = route.request().postDataJSON();
+      if (lostGoAhead && commandCount && view?.name === 'reactions' && view.args?.message_id === id) {
+        await heldReads;
+      } else if (mode === 'candidate' && commandCount && ['message_acts', 'reactions', 'topic_messages'].includes(view?.name)) {
         pendingRead = true;
         await Promise.all([heldReads, new Promise(resolve => setTimeout(resolve, 2000))]);
       }
@@ -149,6 +173,7 @@ try {
       const command = route.request().postDataJSON();
       if (command?.kind !== kind || command.target?.message_id !== id) return route.continue();
       commandCount++;
+      operations.push(command.operation_id);
       if ((mode === 'refusal' || mode === 'waits') && commandCount === 1) {
         if (mode === 'waits') await Promise.all([held, new Promise(resolve => setTimeout(resolve, 2000))]);
         else await new Promise(resolve => setTimeout(resolve, 110));
@@ -162,7 +187,37 @@ try {
           message_id: id, legacy_ask_revision: true, body: 'Which of these plans should we send tomorrow?' });
         assert.equal(edited.status, 'committed', JSON.stringify(edited));
       }
-      if (mode === 'candidate') await Promise.all([held, new Promise(resolve => setTimeout(resolve, 2000))]);
+      if (['candidate', 'feedback', 'for-you', 'reduced'].includes(mode)) {
+        await Promise.all([held, new Promise(resolve => setTimeout(resolve, 2000))]);
+      }
+      if (mode === 'uncertain' && commandCount === 1) {
+        await held;
+        return route.abort();
+      }
+      if (lostGoAhead) {
+        await held;
+        const receipt = await (await route.fetch()).json();
+        assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+        return route.abort();
+      }
+      if (mode === 'read-first') {
+        await held;
+        const receipt = await (await route.fetch()).json();
+        assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        await page.locator('#messages .message-ask-choices span.ask-choice-chip[data-result=chosen]')
+          .filter({ hasText: '✓ Ship' }).waitFor({ state: 'attached' });
+        readFirst = true;
+        return route.abort();
+      }
+      if (mode === 'fast') {
+        const reply_id = 'fixture-answer';
+        const result = goAhead
+          ? { message_id: id, answer: decline ? 'no' : 'yes', answer_revision: 1, reply_id }
+          : { message_id: id, choice: { ordinal: command.args.ordinal, option: label, reply_id } };
+        return route.fulfill({ status: 200, json: { instance_id: command.instance_id, operation_id: command.operation_id,
+          kind, status: 'committed', recorded: true, affected: [], result } });
+      }
       if (mode === 'surfaces' || mode === 'windows') await held;
       return route.continue();
     });
@@ -171,14 +226,18 @@ try {
       if (mode === 'refusal') await target.focus();
       return target.click();
     };
-    const chosenWords = goAhead ? decline ? '✓ Don’t' : '✓ Go ahead' : '✓ ' + label;
+    const chosenWords = goAhead ? decline ? 'Don’t' : 'Go ahead' : label;
+    const selected = group.locator('[data-result="chosen"]');
+    const mark = selected.locator('.answer-mark');
     try {
       await press(trigger);
       await page.waitForFunction(() => window.choiceTiming.some(event => event.name === 'first-frame'));
-      if (!['baseline', 'edit'].includes(mode)) {
+      if (!['baseline', 'edit', 'fast', 'for-you'].includes(mode)) {
         const first = await page.evaluate(() => window.choiceTiming.find(event => event.name === 'first-frame'));
         assert.equal(first.detail.chosen, chosenWords);
-        assert.equal(first.detail.met, true);
+        if (!lostGoAhead && !['feedback', 'uncertain', 'reduced', 'refusal', 'surfaces', 'read-first'].includes(mode)) {
+          assert.equal(first.detail.met, true);
+        }
         assert.equal(first.detail.saving, false);
       }
       if (mode === 'waits') {
@@ -221,15 +280,82 @@ try {
         assert.ok(ms >= 995, `Saving appeared early at ${ms} ms`);
         await page.screenshot({ path: join(output, `${width}-${theme}-${form}-saving.png`) });
       }
+      if (lostGoAhead || ['feedback', 'uncertain', 'for-you', 'reduced', 'read-first'].includes(mode)) {
+        assert.equal(await selected.locator('[data-answer-mark=saved]').count(), 0);
+        await mark.filter({ visible: true }).waitFor();
+        const ring = await mark.evaluate(element => {
+          const style = getComputedStyle(element), box = element.getBoundingClientRect();
+          return { width: box.width, height: box.height, animation: style.animationName,
+            label: element.parentElement.textContent, top: style.borderTopColor, side: style.borderRightColor };
+        });
+        if (lostGoAhead || mode === 'reduced' || mode === 'read-first') assert.equal(ring.animation, 'answer-mark-show');
+        else assert.match(ring.animation, /answer-mark-spin/);
+        assert.equal(ring.label, chosenWords);
+        assert.notEqual(ring.top, ring.side);
+        assert.ok(ring.width >= 12 && ring.height >= 12);
+        if (phone) assert.ok((await selected.boundingBox()).height >= 44);
+        if (mode === 'feedback' || mode === 'reduced') {
+          const saving = group.getByRole('status').filter({ hasText: 'Saving your answer…' });
+          await saving.waitFor();
+          assert.equal(await saving.locator('.answer-saving-short').isVisible(), mode === 'reduced');
+        }
+        await page.screenshot({ path: join(output, `${width}-${theme}-${form}-ring.png`) });
+      }
     } finally { release(); }
     try {
-      await page.waitForFunction(() => window.choiceTiming.some(event => event.name === 'receipt'));
-      assert.equal(commandCount, 1);
+      if (lostGoAhead || mode === 'uncertain') {
+        await group.getByText('Answer unconfirmed. Press the same option again to check.', { exact: true }).waitFor();
+        assert.equal(await mark.count(), 0);
+        assert.equal(await selected.isEnabled(), true);
+        assert.ok(await group.locator('[data-result=other]:disabled').count());
+        assert.equal(await selected.textContent(), chosenWords);
+        if (lostGoAhead) releaseReads();
+        else await press(selected);
+      }
+      if (lostGoAhead || ['feedback', 'fast', 'uncertain', 'for-you', 'reduced', 'read-first'].includes(mode)) {
+        const saved = selected.locator('[data-answer-mark=saved]');
+        if (mode === 'read-first') {
+          const uncertain = cover.getByText('Answer unconfirmed. Press the same option again to check.', { exact: true });
+          await Promise.race([saved.waitFor(), uncertain.waitFor()]);
+          assert.equal(await uncertain.count(), 0, 'a lost reply cannot override the confirming read');
+        }
+        await saved.waitFor();
+        assert.equal(await saved.getAttribute('aria-hidden'), 'true');
+        const tick = saved.locator('svg[data-glyph=answer-saved]');
+        assert.equal(await tick.getAttribute('width'), '13');
+        assert.equal(await tick.locator('path').getAttribute('stroke-width'), '2');
+        if (mode === 'fast') assert.equal(await page.evaluate(() => window.choiceTiming.some(event => event.name === 'ring')), false);
+        if (mode === 'reduced') assert.equal(await saved.evaluate(mark => getComputedStyle(mark).animationName), 'none');
+        if (!row) await group.getByRole('status').filter({ hasText: 'Answer saved.' }).waitFor();
+        await page.screenshot({ path: join(output, `${width}-${theme}-${form}-check.png`) });
+        if (row) {
+          assert.equal(await row.locator('.for-you-result').count(), 0);
+          await row.waitFor({ state: 'detached' });
+        }
+        if (['feedback', 'uncertain', 'reduced'].includes(mode)) {
+          const receipt = page.locator('#messages .cover-wait-receipt').filter({ hasText: `✓ ${chosenWords} · You` });
+          await receipt.waitFor();
+        }
+      }
+      if (mode === 'read-first') {
+        assert.equal(readFirst, true);
+        await mark.waitFor({ state: 'detached' });
+        assert.equal(await cover.getByText('Answer unconfirmed. Press the same option again to check.', { exact: true }).count(), 0);
+      } else if (lostGoAhead) {
+        await group.waitFor({ state: 'detached' });
+        assert.equal(await cover.locator('.cover-wait-receipt').count(), 0);
+        await page.locator('#messages .message-preview').getByText('✅ Go ahead', { exact: true }).waitFor();
+        const events = await page.evaluate(() => window.choiceTiming);
+        assert.ok(events.some(event => event.name === 'check'));
+        assert.ok(events.every(event => event.name !== 'receipt'));
+      } else await page.waitForFunction(() => window.choiceTiming.some(event => event.name === 'receipt'));
+      assert.equal(commandCount, mode === 'uncertain' ? 2 : 1);
+      if (mode === 'uncertain') assert.equal(operations[0], operations[1]);
       if (mode === 'candidate') {
         await group.getByText('Saving…', { exact: true }).waitFor({ state: 'hidden' });
-        assert.equal(await group.getByText(chosenWords, { exact: true }).isVisible(), true);
+        await selected.locator('[data-answer-mark=saved]').waitFor();
         assert.equal(await cover.locator('.cover-wait-met').isVisible(), true);
-        assert.equal(await group.getByText('Answer saved.', { exact: true }).count(), 0);
+        await group.getByRole('status').filter({ hasText: 'Answer saved.' }).waitFor();
         if (!pendingRead) await page.waitForFunction(() => window.choiceTiming.some(event => event.name === 'read-start' &&
           ['message_acts', 'reactions', 'topic_messages'].includes(event.detail)));
         const readGate = await page.evaluate(() => window.choiceTiming.filter(event =>
@@ -275,7 +401,7 @@ try {
         ['command-sent', 'receipt', 'refused', 'first-frame', 'chosen'].includes(event.name))));
       throw error;
     } finally { releaseReads(); }
-    if (mode === 'surfaces') await page.locator('#reader:modal').waitFor({ state: 'hidden' });
+    if (mode === 'surfaces') await page.locator('#reader[open]').waitFor({ state: 'hidden' });
     if (mode === 'candidate') await page.waitForFunction(() => window.choiceTiming.some(event =>
       event.name === 'read-finish' && ['message_acts', 'reactions', 'topic_messages'].includes(event.detail) &&
       event.ms - window.choiceTiming.find(item => item.name === 'receipt').ms >= 1900));

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 // starts as a Tell, whisper_native.mjs; these choose Tell or Ask.)
 export async function asksChecks({ check, page, until, control, view, facts, replace, shot }) {
   const row = '#topics .nav-item[data-topic-id="t1"]';
-  const mark = p => p.evaluate(`(()=>{const m=document.querySelector(${JSON.stringify(row + ' .topic-state')});return m?{text:m.textContent,title:m.title,state:m.dataset.state,mine:m.classList.contains('mine')}:null})()`);
+  const mark = p => p.evaluate(`(()=>{const m=document.querySelector(${JSON.stringify(row + ' .topic-state')});return m?{text:m.getAttribute('aria-label') ?? m.textContent,title:m.title,state:m.dataset.state,mine:m.classList.contains('mine')}:null})()`);
   const choice = p => p.evaluate(`Object.fromEntries([...document.querySelectorAll('#intent-row button[data-intent]')].map(c=>[c.dataset.intent,
     (c.getAttribute('aria-pressed')==='true'?'checked':'')+(c.disabled?'disabled':'')]))`);
   const asks = async () => (await view('topic', { topic_id: 't1' })).topic.asks ?? [];

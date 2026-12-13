@@ -131,6 +131,13 @@ export class OutcomeTargets {
     this.writer = null;
   }
 
+  get hasUnprotectedWriting() {
+    const { writer, reaching } = this;
+    return Boolean((writer && (writer.busy || writer.text !== writer.original)) ||
+      (reaching && (reaching.busy || reaching.words || reaching.anyway)) ||
+      [...this.accepting.values()].some(draft => draft.busy || draft.words));
+  }
+
   async load() {
     try {
       const view = await this.read('outcome_checks', { workspace_id: this.workspace });

@@ -56,7 +56,7 @@ try {
       assert.equal(await page.locator('html').getAttribute('data-look'),look==='paper'?'paper':null);
       const card=page.locator(`.message-card[data-id="${id}"]`),words=card.locator(':scope > .message-preview');
       if((['named-control','keyboard-send'].includes(scenario)||quoteOnly)){await card.hover();await page.locator('.message-bar [data-act=reply]').click();}else await words.click();
-      const root=page.locator(`[id="reply-${id}-composer"]`),field=root.locator('textarea'),taller=page.locator(`[id="reply-${id}-taller-field"]`);
+      const root=page.locator(`[id="reply-${id}-composer"]`),field=root.locator('textarea[id$=-writing-body]'),taller=page.locator(`[id="reply-${id}-taller-field"]`);
       await field.waitFor();await field.fill(scenario==='height'?'Short reply':`Sent exact reply ${key}`);
       if(scenario==='height') {
         result.short={visible:await taller.isVisible(),height:await field.evaluate(n=>n.getBoundingClientRect().height)};
@@ -65,12 +65,14 @@ try {
         const geometry=async()=>root.evaluate(n=>Object.fromEntries(['.reply-height','.field-box','[id$=plus-button]','[id$=send]'].map(selector=>{const e=n.querySelector(selector),r=e.getBoundingClientRect(),base=n.getBoundingClientRect();return [selector,{x:r.x-base.x,width:r.width}];})));
         const before=await geometry(),long=Array.from({length:16},(_,i)=>`Full line ${i}`).join('\n');
         await field.fill(long);assert.equal(await taller.isVisible(),true,'full field shows height control');
-        assert.deepEqual(await geometry(),before,'visibility reserves the control column');
+        assert.deepEqual(await geometry(),before,'showing the height control keeps the writing width');
         await page.screenshot({path:`${evidence}/${key}-full.png`});
-        const normal=await field.evaluate(n=>n.getBoundingClientRect().height);await taller.click();
-        assert.ok(await field.evaluate(n=>n.getBoundingClientRect().height)>normal+10);assert.equal(await taller.getAttribute('aria-pressed'),'true');
-        await field.fill('Short again');assert.equal(await taller.isVisible(),false);assert.equal(await root.getAttribute('data-tall'),'');
-        await field.fill(long);assert.equal(await taller.isVisible(),true);await taller.click();assert.equal(await taller.getAttribute('aria-pressed'),'false');
+        assert.equal(await taller.getAttribute('aria-pressed'),'true');
+        const expanded=await field.evaluate(n=>n.getBoundingClientRect().height);await taller.click();
+        assert.ok(await field.evaluate(n=>n.getBoundingClientRect().height)<expanded-10);assert.equal(await taller.getAttribute('aria-pressed'),'false');
+        await field.fill('Short again');assert.equal(await taller.isVisible(),false);
+        await field.fill(long);assert.equal(await taller.isVisible(),true);assert.equal(await taller.getAttribute('aria-pressed'),'false');
+        await field.fill('');
         // Find writing just below the wide field's cap, then change width
         // without an input event. This must actually cross the threshold.
         await page.setViewportSize({width:width===390?700:1280,height:900});
@@ -88,7 +90,7 @@ try {
         const rf=page.locator('#writing-body'),rt=page.locator('#taller-field');
         await rf.fill('Short Reader');assert.equal(await rt.isVisible(),false);
         await rf.fill(long);
-        if(width===390){assert.equal(await rt.isVisible(),true);await rt.click();assert.equal(await rt.getAttribute('aria-pressed'),'true');await rf.fill('Short Reader again');assert.equal(await rt.isVisible(),false);
+        if(width===390){assert.equal(await rt.isVisible(),true);assert.equal(await rt.getAttribute('aria-pressed'),'true');await rt.click();assert.equal(await rt.getAttribute('aria-pressed'),'false');await rf.fill('Short Reader again');assert.equal(await rt.isVisible(),false);
           await page.locator('#plus-button').click();await page.locator('#toggle-note').click();await rf.fill('Private note');
           assert.equal(await rt.isVisible(),true,'private note retains its existing height control');
           await page.locator('#note-chip').click();assert.equal(await rf.inputValue(),'Short Reader again');assert.equal(await rt.isVisible(),false);

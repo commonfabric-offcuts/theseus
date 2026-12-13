@@ -106,6 +106,7 @@ class CoverRefresh:
             body = (opening +
                     "Read the whole dossier and its current cover, retain source attribution, waits and defaults, "
                     "payload kind/link and the owner's Done record. "
+                    "Put one sentence the reader needs first in --stands, or use --settled for a closed cover. "
                     "Put current facts and numbers in a simple table in plain language: one row per thing the reader "
                     "tracks, with its name in the first column; 2 to 4 columns and at most 7 rows; dates written out "
                     "(Nov 27, 3 PM), units in the column header, and no IDs or hashes. Place each table under the "

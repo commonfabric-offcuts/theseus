@@ -35,7 +35,6 @@ try {
     if (!caseFilter.test(key)) continue;
     const root = (await control({ method: 'agent_message', sender: 'person', whole_topic: true, body: `Header star ${key}`, operation_id: `646-root-${key}` })).result.message_id;
     const reply = (await control({ method: 'agent_message', sender: 'person', whole_topic: true, post_args: { reply_to: root }, body: `Reply ${key}`, operation_id: `646-reply-${key}`, read: true })).result.message_id;
-    await control({ method: 'stack_act', sender: facts.actor, message_id: reply, kind: 'message.star', args: { starred: true }, operation_id: `646-reply-star-${key}` });
     const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme, hasTouch: width === 390 });
     const page = await context.newPage(); activePage = page; page.setDefaultTimeout(7000);
     const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -45,14 +44,13 @@ try {
     const section = page.locator('.reply-stack').filter({ has: actual });
     const star = actual.locator('.stack-star[role="button"]');
     assert.equal(await star.count(), 1, '646: real dossier header has one always-visible star toggle');
-    assert.equal(await star.getAttribute('aria-pressed'), 'false', 'a starred reply does not fill the first-message toggle');
+    assert.equal(await star.getAttribute('aria-label'), 'Star this dossier');
     await star.scrollIntoViewIfNeeded();
     const header = async () => ({ url: page.url(), name: await actual.locator('.stack-name').textContent(),
       who: await actual.locator('.stack-who').textContent(), count: await actual.locator('.stack-count').textContent(),
       level: await section.locator(':scope > .stack-toggle').getAttribute('data-state'),
       reader: await page.locator('#reader').isVisible(), rename: await section.getAttribute('data-renaming'),
       titleBox: await actual.locator('.stack-name').boundingBox() });
-    const before = await header();
     const look = await star.evaluate(el => { const s = getComputedStyle(el), b = el.getBoundingClientRect(), t = el.closest('.stack-head-card > .stack-head').querySelector('.stack-name').getBoundingClientRect();
       return { visible: s.visibility, background: s.backgroundColor, width: b.width, height: b.height, top: b.top, titleBottom: t.bottom }; });
     assert.equal(look.visible, 'visible'); assert.equal(look.background, 'rgba(0, 0, 0, 0)');
@@ -69,15 +67,19 @@ try {
     const commands = [];
     const toggle = async (expected, point = null) => {
       const response = page.waitForResponse(r => { try { return r.request().postDataJSON()?.kind === 'message.star'; } catch { return false; } });
-      if (point) {
+      if (!expected) {
+        await (width === 390 ? star.tap() : star.click());
+        const cardStar = actual.locator('..').locator(':scope > .message-author .card-star');
+        await (width === 390 ? cardStar.tap() : cardStar.click());
+      } else if (point) {
         if (width === 390) await page.touchscreen.tap(point.x, point.y); else await page.mouse.click(point.x, point.y);
       } else if (width === 390) await star.tap(); else await star.click();
       const http = await response, envelope = http.request().postDataJSON(), receipt = await http.json();
       assert.equal(envelope.target.message_id, root); assert.equal(envelope.args.starred, expected); assert.equal(receipt.status, 'committed');
-      await page.waitForFunction(({ root, expected }) => document.querySelector(`.message-card[data-id="${root}"] .stack-star`)?.getAttribute('aria-pressed') === String(expected), { root, expected });
+      await page.waitForFunction(({ root, expected }) => document.querySelector(`.message-card[data-id="${root}"] .stack-star`)?.dataset.starred === String(expected), { root, expected });
       const stored = await control({ method: 'agent_view', actor: facts.actor, name: 'topic_messages', args: { topic_id: 't1', message_ids: [root, reply] } });
       assert.equal(stored.items.find(i => i.id === root).acts.starred, expected);
-      assert.equal(stored.items.find(i => i.id === reply).acts.starred, true);
+      assert.equal(stored.items.find(i => i.id === reply).acts.starred, false);
       commands.push({ target: envelope.target.message_id, starred: expected, revision: receipt.result.star_revision,
         storedFirst: stored.items.find(i => i.id === root).acts.starred, storedReply: stored.items.find(i => i.id === reply).acts.starred });
     };
@@ -87,31 +89,33 @@ try {
     const firstResponse = page.waitForResponse(r => { try { return r.request().postDataJSON()?.kind === 'message.star'; } catch { return false; } });
     await page.keyboard.press('Space');
     assert.equal((await (await firstResponse).json()).status, 'committed');
-    await page.waitForFunction(root => document.querySelector(`.message-card[data-id="${root}"] .stack-star`)?.getAttribute('aria-pressed') === 'true', root);
+    await page.waitForFunction(root => document.querySelector(`.message-card[data-id="${root}"] .stack-star`)?.dataset.starred === 'true', root);
     await toggle(false);
+    const before = await header();
     const box = await star.boundingBox(), point = { x: box.x + box.width - 4, y: box.y + box.height / 2 };
     await toggle(true, point); assert.deepEqual(await header(), before, 'toggling leaves other header state/layout and navigation alone');
     const filled = await paint();
     await writeFile(`${evidence}/${key}-filled.json`, JSON.stringify(filled, null, 2));
-    await toggle(false, point); //951: same point and visit, no reload between presses.
+    await toggle(false);
     const emptied = await paint();
     await toggle(true);
     await page.reload(); await actual.waitFor();
-    assert.equal(await star.getAttribute('aria-pressed'), 'true', 'already-starred first message starts filled');
+    assert.equal(await star.getAttribute('aria-label'), 'Go to starred message', 'already-starred first message starts filled');
     await toggle(false);
     await star.focus();
     assert.equal(await star.evaluate(el => document.activeElement === el), true, 'star receives keyboard focus');
     const response = page.waitForResponse(r => { try { return r.request().postDataJSON()?.kind === 'message.star'; } catch { return false; } });
     await page.keyboard.press('Space'); assert.equal((await (await response).json()).status, 'committed');
-    await page.waitForFunction(root => document.querySelector(`.message-card[data-id="${root}"] .stack-star`)?.getAttribute('aria-pressed') === 'true', root);
+    await page.waitForFunction(root => document.querySelector(`.message-card[data-id="${root}"] .stack-star`)?.dataset.starred === 'true', root);
     assert.equal(await star.evaluate(el => document.activeElement === el), true, 'keyboard focus survives repaint');
     // Latest-and-unread (the current ordinary dossier's closed state) stays closed.
     const chevron = section.locator(':scope > .stack-toggle');
+    await toggle(false);
     for (let n = 0; n < 3 && await chevron.getAttribute('data-state') !== 'folded'; n++) await chevron.click();
     assert.equal(await chevron.getAttribute('data-state'), 'folded');
-    await toggle(false); assert.equal(await chevron.getAttribute('data-state'), 'folded');
+    await toggle(true); assert.equal(await chevron.getAttribute('data-state'), 'folded');
     // Writing in the card keeps its cursor and exact text while its header stars.
-    await chevron.click();
+    await toggle(false);
     const card = page.locator(`.message-card[data-id="${root}"]`), words = card.locator(':scope > .message-preview');
     // The floating toolbar can cover the centre of a short folded row.
     // Open its exposed left edge with native input, without forcing a hit.
