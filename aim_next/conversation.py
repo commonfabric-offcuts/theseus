@@ -5,6 +5,7 @@ from . import delegation, dossier_exchanges, mail_delivery, message_design
 from . import agent_tldr, reply_passages
 from .dossier_positions import pack_positions
 from . import data_subjects
+from .wiki_notes import NOTES_PREFIX, visible_notes_quote
 
 import json
 import uuid
@@ -597,7 +598,8 @@ class Conversation:
 
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False,
-                 supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None):
+                 supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
+                 message_id=None):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -719,7 +721,8 @@ class Conversation:
             counts = private is None or self._actor(db, actor)["kind"] == "human"
         done_aside = (self._done_aside_for_acknowledgement(db, actor, parent, topic)
                       if intent == "tell" and private is None and parent is not None and not record_only else None)
-        message_id, sent_ms = "m-" + uuid.uuid4().hex, _now_ms()
+        message_id = message_id or "m-" + uuid.uuid4().hex
+        sent_ms = _now_ms()
         advisory = {}
         if (actor != HEALTH_ACTOR and (len(authored) > agent_tldr.BODY_LIMIT or "no_tldr" in snapshot)
                 and self._actor_kind(db, writer) == "agent"):
@@ -1006,6 +1009,11 @@ class Conversation:
             source = kept.get("source") if isinstance(kept, dict) else None
             from .removal import unsent
             if isinstance(source, dict) and source.get('kind') in ('message', 'cover') and unsent(db, source.get('id')):
+                continue
+            if (isinstance(source, dict) and source.get("kind") == "memory"
+                    and isinstance(source.get("id"), str) and source["id"].startswith(NOTES_PREFIX)
+                    and not visible_notes_quote(db, actor, source["id"])):
+                quotes.append(dict(quote, source=None, excerpt="", withheld=True))
                 continue
             if not isinstance(quote, dict) or not isinstance(source, dict) or source.get("kind") != "message":
                 quotes.append(quote)

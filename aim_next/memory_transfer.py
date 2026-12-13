@@ -9,6 +9,7 @@ from .contract import Refusal, _body, _identifier, _revision
 from .delivery import _now_ms
 from .message_edit import is_held
 from .whispers import actor_kind, private_source_refused
+from .wiki_notes import NOTES_PREFIX, write_page_links
 
 
 # Two pages can receive one act (copy and its inverse). Keep the real parent
@@ -152,10 +153,12 @@ class MemoryTransfers:
                           "This page is a pipeline item's source; keep it in that item's outcome or copy it instead. Nothing was changed")
 
     def _transfer_revision(self, db, actor, operation, item_id, revision, current, title=None, body=None, deleted=0):
+        words = current["body"] if body is None else body
         db.execute("INSERT INTO memory_revisions(item_id,revision,author_id,operation_id,title,body,attachments,refs,draft,deleted) "
                    "VALUES (?,?,?,?,?,?,?,?,?,?)", (item_id, revision, actor, operation,
-                   current["title"] if title is None else title, current["body"] if body is None else body,
+                   current["title"] if title is None else title, words,
                    current["attachments"], current["refs"], current["draft"], deleted))
+        write_page_links(db, actor, item_id, revision, words)
         db.execute("UPDATE memory_items SET current_revision=? WHERE id=?", (revision, item_id))
         db.execute("INSERT INTO memory_reads VALUES (?,?,?) ON CONFLICT(actor_id,item_id) DO UPDATE SET revision=excluded.revision",
                    (actor, item_id, revision))
@@ -197,6 +200,8 @@ class MemoryTransfers:
         if set(target) != {"item_id"} or set(args) != ({"owner_scope", "copy_id"} if copying else {"owner_scope"}):
             raise Refusal("INVALID_ARGUMENT", "Name a page, destination Notebook and, for a copy, its kept new id")
         item, current = self._transfer_page(db, actor, target["item_id"], envelope["expected"])
+        if not copying and item['id'].startswith(NOTES_PREFIX):
+            raise Refusal('INVALID_ARGUMENT', 'Wiki Notes stay with their Wiki page')
         destination = self._transfer_destination(db, actor, args["owner_scope"])
         old_scope = _scope(item)
         if not copying and destination == old_scope:
@@ -204,6 +209,8 @@ class MemoryTransfers:
         copy_id = None
         if copying:
             copy_id = _identifier(args["copy_id"], "copy_id")
+            if copy_id.startswith(NOTES_PREFIX):
+                raise Refusal('INVALID_ARGUMENT', 'Choose a standalone Notebook identity for the copy')
             _revision(envelope["expected"], "copy_revision", 0)
             if db.execute("SELECT 1 FROM memory_items WHERE id=?", (copy_id,)).fetchone():
                 raise Refusal("REVISION_CONFLICT", "That copy identity already exists; nothing was changed")

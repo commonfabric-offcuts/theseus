@@ -35,6 +35,8 @@ COMMANDS = {
     "knowledge.research": "_command_knowledge_research",
     "knowledge.research_agent": "_command_knowledge_research_agent",
     "knowledge.page_create": "_command_knowledge_page_create",
+    "knowledge.page_notes_open": "_command_knowledge_page_notes_open",
+    "knowledge.page_notes_pause": "_command_knowledge_page_notes_pause",
     "knowledge.page_rename": "_command_knowledge_page_rename",
     "knowledge.page_retire": "_command_knowledge_page_retire",
     "knowledge.page_done": "_command_knowledge_page_done",
@@ -285,6 +287,9 @@ for kind in ("wiki.update", "wiki.reading_mode_set"):
     EXPECTED[kind] = {"topic_revision"}
     REQUIRED_EXPECTED[kind] = "topic_revision"
 EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = EXPECTED["knowledge.research"] = set()
+EXPECTED["knowledge.page_notes_open"] = set()
+EXPECTED["knowledge.page_notes_pause"] = {"item_revision"}
+REQUIRED_EXPECTED["knowledge.page_notes_pause"] = "item_revision"
 for kind in ("knowledge.page_create", "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done",
              "knowledge.propose", "knowledge.record_proposed", "knowledge.record_undo",
              "knowledge.research_agent", "knowledge.task_add", "knowledge.wiki_questions"):
@@ -320,6 +325,8 @@ VIEWS = {
     "knowledge_page": {"page_id", "history", "cursor", "limit"},
     "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit"},
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
+    "knowledge_page_mentions_in": {"page_id", "cursor", "limit"},
+    "knowledge_page_note_mentions": {"page_id", "cursor", "limit"},
     "knowledge_page_duplicates": {"workspace_id", "name", "limit"},
     "knowledge_page_kinds": {"workspace_id", "cursor", "limit"},
     "knowledge_proposed": {"wiki_id", "tonight", "set_aside", "query", "cursor", "limit"},
@@ -656,8 +663,8 @@ def _view_arguments(name, args):
         elif name == "knowledge":
             if not isinstance(cursor, str) or len(cursor) > 230:
                 raise Refusal("INVALID_ARGUMENT", "Invalid Knowledge cursor")
-        elif name == "knowledge_subject_messages":
-            _identifier(cursor, "message cursor")
+        elif name in ("knowledge_subject_messages", "knowledge_page_note_mentions", "knowledge_page_mentions_in"):
+            _identifier(cursor, "message or Notebook cursor")
         elif type(cursor) is not int or not 0 <= cursor <= 9223372036854775807:
             raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
     return args
