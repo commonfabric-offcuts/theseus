@@ -733,7 +733,8 @@ def current_legacy_rows(path):
                   "person_setup_links", "person_sessions", "person_challenges", "message_exchanges",
                   "health_post_answers", "message_emoji_reactions", "message_designs",
                   "topic_folders", "folder_entries",
-                  "knowledge_facts", "knowledge_sources", "knowledge_links", "knowledge_uses", "knowledge_history"):
+                  "knowledge_facts", "knowledge_sources", "knowledge_links", "knowledge_uses", "knowledge_history",
+                  "knowledge_pages", "knowledge_wikis", "knowledge_wiki_pages", "knowledge_fields"):
         assert rows.pop(table) == [], "no post-48 act in this fixture: " + table
     assert rows.pop("message_links") == [], "the old messages in these fixtures share no indexed links"
     with sqlite3.connect(str(path)) as db:

@@ -13,7 +13,8 @@ place. A use can name its message and dossier, or record a recall before a
 message exists. The index on fact and dossier supports finding the dossiers
 that cited a fact when someone later marks it wrong.
 
-Only current facts have a search document. Its source, kind and field are
+The original fact projection in schemas 101 and 102 indexes current facts.
+Its source, kind and field are
 `knowledge`, its scope is the source topic, and its words are the subject
 and fact text. SQLite triggers insert, replace or delete that document in the
 same transaction as the fact. The existing full-text index reads that
@@ -55,6 +56,39 @@ confirmation fields still hold the latest confirmation.
 The migration leaves existing Knowledge tables and search rows in place.
 An empty history can step back to schema 101. A single history row prevents
 that downgrade.
+
+## Wiki core
+
+Schema 103 adds the Wiki storage and search projections.
+
+| Table | Records |
+| --- | --- |
+| `knowledge_pages` | Page ID, outcome and topic, display name and case-folded name key, free-text kind, state, optional Notebook page and photo reference, and creation time. |
+| `knowledge_wikis` | Wiki ID and outcome, name, mode, purpose, keeper, cadence, approval flag, and section order. |
+| `knowledge_wiki_pages` | Contents entries keyed by wiki and page, with a position. A page can appear in multiple wikis. |
+| `knowledge_fields` | Field display name, case-folded key, and cardinality, keyed by topic and name key. |
+
+Facts gain nullable `about` (page ID), `field`, `section`, `value`,
+`date_ms`, `done_by`, and `done_ms`. The original sentence remains in
+`words`. Later writers supply the case-folded names and validate
+vocabularies. Page names have a non-unique lookup index.
+
+Current facts keep their `knowledge` search document and include the
+short value when present. Set-aside facts project separately under
+`knowledge_set_aside`. Proposed, superseded, retired and wrong facts
+have no document. Current Wiki pages project their name under
+`knowledge_page`. The trigger writes each projection in the source
+transaction. The old document text stays the same for facts without a value.
+
+Page facts and dated facts have separate indexes. The existing
+`knowledge_topic_recent` covers proposed counts by topic and state.
+Contents can page by position and page ID. Sources can be found by kind and
+reference. Topic open adds no reads.
+
+The up migration builds indexes and replaces triggers without backfilling
+records. The down migration restores the previous fact triggers and
+removes the added columns and tables. It refuses while a new table
+contains a row or any fact has a value in an added column.
 
 ## Writing facts
 

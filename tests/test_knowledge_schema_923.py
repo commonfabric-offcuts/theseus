@@ -3,17 +3,18 @@ from __future__ import annotations
 import sqlite3
 
 from aim_next.migrations import MigrationError, STEPS, migrate
-from aim_next.store import SCHEMA_VERSION
 from reader_fixture import ReaderCase
 from tests.migration_fixtures import everything, schema
 
 
+KNOWLEDGE_LAYOUT = "102"
 TABLES = ("knowledge_facts", "knowledge_sources", "knowledge_links", "knowledge_uses", "knowledge_history")
 
 
 class KnowledgeSchemaCase(ReaderCase):
     def setUp(self):
         super().setUp()
+        self.migrate_to(KNOWLEDGE_LAYOUT)
         tables = self.sql("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE 'knowledge_%'")
         self.assertEqual({name for name, in tables}, set(TABLES))
         self.db = sqlite3.connect(str(self.path))
@@ -60,7 +61,7 @@ class KnowledgeSchemaCase(ReaderCase):
                 self.assertEqual(self.sql("SELECT name FROM sqlite_schema WHERE tbl_name LIKE 'knowledge_%'"), [])
                 self.assertEqual(everything(self.path), head_rows)
 
-                self.assertEqual(self.migrate_to(SCHEMA_VERSION)["schema_version"], SCHEMA_VERSION)
+                self.assertEqual(self.migrate_to(KNOWLEDGE_LAYOUT)["schema_version"], KNOWLEDGE_LAYOUT)
                 self.assertEqual(schema(self.path), head_layout)
                 self.assertEqual(self.sql("SELECT * FROM search_documents ORDER BY id"), docs)
                 self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
