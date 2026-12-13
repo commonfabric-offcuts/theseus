@@ -2,7 +2,7 @@ import { withReaderArchive } from './fixtures/reader_archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
-import { arrangeStacks, stackState, fillFrom } from '../web/reply-stacks.mjs';
+import { arrangeStacks, stackState, fillFrom, drawn, lineSeq } from '../web/reply-stacks.mjs';
 const query = Element.prototype.querySelectorAll;
 Element.prototype.querySelectorAll = function(selector) {
   if (selector === '*') return [...this.descendants()];
@@ -51,6 +51,36 @@ test('799 actual renderer draws the real head and reply once, keeps More frontie
   assert.equal(state.filled.has('root') || state.apart.has('root'), false);
   assert.equal([...list.descendants()].filter(e => e.dataset.id === 'root').length, 1);
   assert.equal(cards.get('reply').parentElement.className, 'stack-replies');
+});
+
+test('986 a waiting dossier keeps its replies out of layout and reading until revealed', () => {
+  const doc = miniDocument(); withReaderArchive(doc);
+  const list = doc.createElement('div'); list.root = true;
+  const position = { root_id: 'root', at: { acts: 1, messages: 2 }, name: null };
+  const root = { id: 'root', topic_id: 't', seq: 1, author_id: 'a', body: 'First message', acts: {}, stack_position: position };
+  const reply = { ...root, id: 'reply', seq: 2, reply_to: 'root', author_id: 'b', body: 'Live reply' };
+  const messages = new Map([['root', root], ['reply', reply]]);
+  const cards = new Map();
+  for (const item of messages.values()) {
+    const card = doc.createElement('button'); card.className = 'message-card'; card.dataset.id = item.id; card.dataset.seq = String(item.seq);
+    const author = doc.createElement('span'); author.className = 'message-author';
+    const body = doc.createElement('span'); body.className = 'message-preview';
+    card.append(author, body); list.append(card); cards.set(item.id, card);
+  }
+  const state = stackState(list);
+  state.waiting.add(root.id);
+  const draw = () => arrangeStacks(list, messages, { doc, viewer: 'me' });
+  draw();
+  assert.deepEqual(state.stacks, []);
+  assert.equal(cards.get(reply.id).hidden, true);
+  assert.equal(drawn(list, reply.id), false);
+  assert.equal(lineSeq(list, reply.seq), null);
+  state.waiting.clear();
+  draw();
+  assert.equal(state.stacks[0].head.id, root.id);
+  assert.deepEqual(state.stacks[0].replies.map(item => item.id), [reply.id]);
+  assert.equal(drawn(list, reply.id), true);
+  assert.equal(lineSeq(list, reply.seq), reply.seq);
 });
 
 for (const filtered of [false, true]) test(`954 separate rename handle stays out of reading order; Only-new=${filtered}`, () => {

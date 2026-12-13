@@ -247,6 +247,7 @@ let messageEdit = null;
 // What the person does to reply stacks: star, rename, move, join, fold (stack-feed.mjs).
 let stackFeed = null, dossierHeads = null, visitNew = null, messageWindows = null;
 let arrivalsForFeed = null;
+const coldReplyIds = new Set();
 const feedMessages = () => dossierHeads?.messages(views.messages) ?? views.messages;
 // A press held down on the page: the repaints that would move the list under it wait for it to end (press-hold.mjs).
 const pressHold = new PressHold(document);
@@ -3563,6 +3564,23 @@ function paintViews(kind, reactionId = null) {
   if (kind === 'messages' && views.windowOptions) { releaseWindowReferences(); syncDossierHeads(); }
   // Newest first, so where each new card goes is at or after where the one before it went.
   const renderedMessages = kind === 'messages' ? feedMessages() : null;
+  const arriving = renderedMessages && arrivalsForFeed;
+  const delayedReplies = new Set();
+  const arrivals = arriving && new Set();
+  if (renderedMessages) for (const id of new Set([...(arriving ?? []), ...coldReplyIds])) {
+    const item = renderedMessages.get(id);
+    if (!item) { coldReplyIds.delete(id); continue; }
+    const root = item.stack_position?.root_id;
+    // A live reply needs its actual dossier head for its first paint. The
+    // named head read uses the full TopicViews map, including held replies.
+    if (dossierHeads && item.reply_to && root && root !== id && !renderedMessages.has(root) && !messageEntries.has(id)) {
+      delayedReplies.add(id);
+      renderedMessages.delete(id);
+    } else {
+      coldReplyIds.delete(id);
+      if (arriving?.has(id)) arrivals.add(id);
+    }
+  }
   if (kind === 'messages') for (const [id, entry] of messageEntries) if (!renderedMessages.has(id)) {
     dropCardDocuments(entry); dropCardImages(entry); forgetReadEntry(entry); entry.remove(); messageEntries.delete(id);
   }
@@ -3602,12 +3620,14 @@ function paintViews(kind, reactionId = null) {
   }
   if (kind === 'messages') {
     syncDossierHeads();
-    messageWindows?.sync(arrivalsForFeed);
+    messageWindows?.sync(arrivals);
     // A direct answer settles the Ask before the folded summary is drawn.
     paintCardReading();
-    const arrivals = arrivalsForFeed;
-    arrivalsForFeed = null;
-    feedOf().arrived([...views.messages.values()], reading, firstEntries, arrivals);
+    const delayedArrivals = [...delayedReplies].filter(id => arriving?.has(id));
+    arrivalsForFeed = delayedArrivals.length ? new Set(delayedArrivals) : null;
+    const items = [...views.messages.values()];
+    feedOf().arrived(delayedReplies.size ? items.filter(item => !delayedReplies.has(item.id)) : items,
+      reading, firstEntries, arrivals);
   }
   if (kind === 'messages') {
     movedDossiers.paint($('messages'), views.movedPointers ?? []);
@@ -3689,9 +3709,11 @@ function queueWindowEvictions(ids) {
 function releaseWindowReferences() {
   if (!windowEvictions.size) return;
   for (const id of windowEvictions) {
-    const entry = messageEntries.get(id), seq = Number(entry?.dataset.seq);
+    const entry = messageEntries.get(id), seq = Number(entry?.dataset.seq ?? views.windowHints.get(id)?.seq);
+    const pending = arrivalsForFeed?.delete(id);
+    const cold = coldReplyIds.delete(id);
     if (!views.messages.has(id)) views.dossierPaging?.replies.delete(id);
-    if (newAbove.delete(id) && Number.isSafeInteger(seq)) coldArrivals = {
+    if ((newAbove.delete(id) || pending || cold) && Number.isSafeInteger(seq)) coldArrivals = {
       before: Math.max(coldArrivals?.before ?? 0, seq + 1), after: Math.min(coldArrivals?.after ?? seq - 1, seq - 1) };
     if (entry) {
       dropCardDocuments(entry); dropCardImages(entry); cardScroll?.forget(id, cardIn(entry));
@@ -3716,7 +3738,7 @@ function releaseWindowReferences() {
   }
   forgetStackMessages($('messages'), retained); stackFeed?.forgetMessages(retained);
 }
-async function readWindowGap(gap) {
+async function readWindowGap(gap, arrival = false) {
   if (retired || topicUnavailable || registry.disposed || authorityReviewPending()) return false;
   const request = ++windowReadSerial, currentViews = views, currentTopic = topic, access = listAccessEpoch, generation = registry.generation;
   const windowReadStart = views.windowKnowledge;
@@ -3732,10 +3754,23 @@ async function readWindowGap(gap) {
     try {
       // This still-current foreground navigation admits into today's window;
       // passive arrivals alone do not cancel the person's read-back gesture.
-      if (!views.messagesPage(page, { anchored: true, contiguous: true, cursor: gap.before, windowEpoch: views.windowEpoch, windowReadStart })) return false;
+      if (!views.messagesPage(page, { anchored: true, contiguous: true, cursor: gap.before, draw: !arrival,
+        windowEpoch: views.windowEpoch, windowReadStart })) return false;
       if (coldArrivals === gap) coldArrivals = page.next_cursor !== null && page.next_cursor > gap.after
         ? { before: page.next_cursor, after: gap.after } : null;
-      if (wanted && current()) { const card = landOn(wanted.id, { full: true }); card?.focus({ preventScroll: true }); }
+      if (arrival) {
+        // New messages can re-admit a reply evicted during its head read.
+        // Hold their presentation until their dossier is present, without
+        // producing the reading and placement effects of a new delivery.
+        for (const item of page.items) if (item.seq > gap.after && item.reply_to) coldReplyIds.add(item.id);
+        views.paintMessages();
+      }
+      if (wanted && current()) {
+        if (arrival && coldReplyIds.has(wanted.id)) await landOnMessage(wanted.id, { exact: true });
+        else {
+          const card = landOn(wanted.id, { full: true }); card?.focus({ preventScroll: true });
+        }
+      }
       paintWindowGaps(); return true;
     } finally { if (wanted) windowTargets.delete(wanted.id); }
   } finally { foreground.release(); }
@@ -3753,7 +3788,7 @@ function paintWindowGaps() {
     const key = `${gap.arrival ? 'new' : 'gap'}:${gap.before}:${gap.after}`;
     const control = before.get(key) ?? node('button', gap.arrival ? 'New messages' : 'More messages');
     control.type = 'button'; control.dataset.windowGap = key;
-    control.onclick = () => run(() => readWindowGap(gap.original ?? gap));
+    control.onclick = () => run(() => readWindowGap(gap.original ?? gap, gap.arrival));
     return control;
   });
   if (dossierPaging?.counts?.open) {
@@ -3972,30 +4007,64 @@ function paintStarredStatus() {
 }
 // The fallback is a real canonical dossier route, guarded by the same writing
 // preservation as all other in-app links. No source body is inferred here.
+function dossierSourceNotice(root, state, linkWords, message = null) {
+  const line = node('span', undefined, 'dossier-source-status');
+  line.setAttribute('role', 'status');
+  line.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); });
+  line.dataset.dossierSource = root; line.dataset.sourceState = state;
+  line.classList.toggle('sr-only', state === 'loading');
+  const link = node('a', linkWords);
+  link.href = routeHref({ kind: 'topic', id: topic.id, message: root });
+  link.onclick = event => { event.preventDefault(); event.stopPropagation(); run(() => openSource({ kind: 'message', id: root }, link)); };
+  const words = { loading: 'Loading first message… ', error: 'Could not load first message. ', refused: 'First message unavailable. ', missing: 'First message unavailable. ' };
+  line.append(node('span', message ?? words[state]));
+  if (state !== 'loading') {
+    if (message) line.append(' · ');
+    line.append(link);
+  }
+  if (state === 'error') {
+    const retry = node('button', 'Retry'); retry.type = 'button';
+    retry.onclick = event => { event.stopPropagation(); refreshDossierHeads(root); stackMessages(); };
+    if (message) line.append(' · ');
+    line.append(retry);
+  }
+  return line;
+}
+
 function paintDossierSourceStatus() {
-  for (const line of $('messages').querySelectorAll('.dossier-source-status')) line.remove();
+  const list = $('messages'), shown = new Set();
+  const stale = new Set(list.querySelectorAll('.dossier-source-status'));
+  const show = (parent, root, state, linkWords, message = null) => {
+    const line = [...parent.children].find(child => child.dataset.dossierSource === root);
+    if (line?.dataset.sourceState === state && (state === 'loading' || line.querySelector('a')?.textContent === linkWords) &&
+        (!message || line.querySelector('span')?.textContent === message)) {
+      stale.delete(line);
+    } else parent.prepend(dossierSourceNotice(root, state, linkWords, message));
+  };
   for (const stack of stackFeed?.state.stacks ?? []) {
     const record = dossierHeads?.records.get(stack.dossier);
     if (!record || record.state === 'available') continue;
     const entry = messageEntries.get(stack.id);
     if (!entry) continue;
-    const line = node('span', undefined, 'dossier-source-status');
-    line.setAttribute('role', 'status');
-    line.classList.toggle('sr-only', record.state === 'loading');
     const label = stack.head.stack_position?.name?.text || 'this dossier';
-    const link = node('a', `Reply in ${label}`);
-    link.href = routeHref({ kind: 'topic', id: topic.id, message: stack.dossier });
-    link.onclick = event => { event.preventDefault(); event.stopPropagation(); run(() => openSource({ kind: 'message', id: stack.dossier }, link)); };
-    const words = { loading: 'Loading first message… ', error: 'Could not load first message. ', refused: 'First message unavailable. ', missing: 'First message unavailable. ' };
-    line.append(node('span', words[record.state]));
-    if (record.state !== 'loading') line.append(link);
-    if (record.state === 'error') {
-      const retry = node('button', 'Retry'); retry.type = 'button';
-      retry.onclick = event => { event.stopPropagation(); refreshDossierHeads(stack.dossier); stackMessages(); };
-      line.append(retry);
-    }
-    cardIn(entry).prepend(line);
+    shown.add(stack.dossier);
+    show(cardIn(entry), stack.dossier, record.state, `Reply in ${label}`);
   }
+  // A held live reply has no card for the usual failed-source notice.
+  for (const id of new Set([...(arrivalsForFeed ?? []), ...coldReplyIds])) {
+    const item = views.messages.get(id), position = item?.stack_position, root = position?.root_id;
+    if (!root || shown.has(root) || messageEntries.has(id)) continue;
+    const state = dossierHeads?.records.get(root)?.state ??
+      (views.removals?.get(root)?.kind === 'unsent' ? 'missing' : null);
+    if (!['error', 'refused', 'missing'].includes(state)) continue;
+    shown.add(root);
+    const title = position.name?.text || openDossiers?.titleOf(root);
+    const author = item.reply_to === root && displayActor(item.reply_to_author);
+    const where = title ? `in “${title}”` : author ? `in a dossier from ${author}` : 'in a dossier';
+    const failure = state === 'error' ? 'didn’t load' : 'is unavailable';
+    show(list, root, state, 'Open', `A reply arrived ${where}, but its first message ${failure}.`);
+  }
+  for (const line of stale) line.remove();
 }
 // The page's reply stacks and what the person does to them, made with the first messages.
 async function readRecordCover(view, args) {
@@ -8575,6 +8644,7 @@ async function initialize() {
   visitNew = visitNewFor(document, { instanceId: bootstrap.instance_id, actor: bootstrap.actor, authority: bootstrap.authority,
     human: bootstrap.actor_kind === 'human' });
   arrivalsForFeed = null;
+  coldReplyIds.clear();
   const positionReading = bootstrap.actor_kind === 'human' && bootstrap.read_formats?.dossier_reading?.includes('dossier-reading-v1');
   const audienceChanged = positionReading ? (id, forReader, changedReading) => {
     if (forReader === false && visitNew?.has(id)) clearVisitNew(id);
