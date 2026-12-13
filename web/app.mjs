@@ -5377,6 +5377,9 @@ function pencilSearchOptions(workspaceId) {
     read: (...args) => readPencilSearch(workspaceId, ...args),
     open: (...args) => openPencilResult(workspaceId, ...args),
     outcomes: readPencilOutcomes,
+    watchFacts: refresh => live?.listen(event => {
+      if (refreshesContent(event)) refresh();
+    }),
     actorName: displayActor,
     outcomeColor: id => outcomeColors.get(id)?.color,
     factCard: ({ host, current, ...detail }) => new TopicKnowledge({ host, detail, ...knowledgeControls(current) }),
@@ -8050,7 +8053,16 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       if (topics.has(topic?.id) || workspaces.has(topic?.workspace_id)) stackFeed?.shelf?.refresh();
     },
     actorRead: cursor => shell.fileChangesRead(cursor),
-    actorChanges: items => messageWindows?.cross?.changed(items),
+    actorChanges: items => {
+      messageWindows?.cross?.changed(items);
+      const linked = items.filter(item => item.resource_kind === 'workspace' ||
+        item.resource_kind === 'linked_knowledge' && item.resource_id === topic?.workspace_id);
+      if (!linked.length) return;
+      if (topicKnowledge) {
+        topicKnowledge.invalidated = true;
+        freshness.invalidate('knowledge', linked.at(-1).seq);
+      } else desktopTopicBar?.setKnowledgeCount(null);
+    },
     changeGap: () => {
       shell.fileChangesGap();
       topicSharedLinks?.refresh({ clear: true });
@@ -11070,6 +11082,7 @@ function showTopicKnowledge() {
     !retired && !topicUnavailable && !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
   const shown = new TopicKnowledge({
     host: $('topic-knowledge'), topic, ...knowledgeControls(current),
+    destinations: async () => (await readPencilOutcomes(current))?.rows ?? [],
     updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
   });
   topicKnowledge = shown;
