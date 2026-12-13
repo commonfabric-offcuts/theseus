@@ -261,8 +261,9 @@ class WikiSchemaCase(ReaderCase):
         connect = store._connect
 
         def authorize(action, table, *_):
-            if action == sqlite3.SQLITE_READ and table.startswith("knowledge_"):
-                reads.append(table)
+            if action == sqlite3.SQLITE_READ:
+                if table.startswith("knowledge_") or table in ("page_links", "wiki_reads", "message_data_subjects"):
+                    reads.append(table)
             return sqlite3.SQLITE_OK
 
         def tracked(*args, **kwargs):
