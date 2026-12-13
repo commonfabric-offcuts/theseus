@@ -114,6 +114,11 @@ try {
     const originalOrder = await rowIds();
     assert.deepEqual(originalOrder, order.ids);
 
+    const selection = page.getByRole('group', { name: 'Topic selection', exact: true });
+    if (!phone) {
+      await folder(root).locator(`a[data-topic-id="${ids[1]}"]`).click({ modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] });
+      await selection.waitFor();
+    }
     const renamed = await rename('Renamed for Undo');
     await heading.locator('.ol-folder-title').getByText('Renamed for Undo', { exact: true }).waitFor();
     const shortName = longName.slice(0, 39) + '…';
@@ -122,6 +127,10 @@ try {
     assert.equal(restoredName.undo_of, renamed.undo.operation_id);
     assert.equal(restoredName.folder.name, longName);
     await heading.locator('.ol-folder-title').getByText(longName, { exact: true }).waitFor();
+    if (!phone) {
+      assert.equal(await selection.getByText('Saving…', { exact: true }).isVisible(), false);
+      await selection.getByRole('button', { name: 'Clear topic selection', exact: true }).click();
+    }
 
     await openMenu();
     const removed = await run('folder.delete', () => click(menu.getByRole('menuitem', { name: /^Delete folder/ })));
@@ -183,6 +192,36 @@ try {
         await page.unroute('**/api/command', holdRename);
       }
       await rename('Later sibling', siblingHeading);
+
+      await openMenu();
+      const created = await run('folder.create', () => click(menu.getByRole('menuitem', { name: 'New folder inside' })));
+      await name.fill('Named while Undo is offered');
+      let acknowledgeName, nameKept;
+      const pendingName = new Promise(resolve => { acknowledgeName = resolve; });
+      const keptName = new Promise(resolve => { nameKept = resolve; });
+      const holdName = async route => {
+        if (route.request().postDataJSON().kind !== 'folder.rename') return route.continue();
+        const response = await route.fetch();
+        committed(await response.json());
+        nameKept();
+        await pendingName;
+        await route.fulfill({ response });
+      };
+      await page.route('**/api/command', holdName);
+      try {
+        await name.press('Enter');
+        await keptName;
+        const undone = await run('folder.place_undo', async () => {
+          await click(undo);
+          await undo.waitFor({ state: 'hidden' });
+          acknowledgeName();
+        });
+        assert.equal(undone.undo_of, created.undo.operation_id);
+        await folder(created.folder.id).waitFor({ state: 'detached' });
+      } finally {
+        acknowledgeName();
+        await page.unroute('**/api/command', holdName);
+      }
     }
     if (phone) {
       await page.clock.install();

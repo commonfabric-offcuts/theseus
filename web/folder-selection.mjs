@@ -370,9 +370,14 @@ export class FolderSelection {
     return new Promise(complete => { void this.submit({ envelope, complete }); });
   }
 
-  async finish({ outcome, mode, name, parentId, creationId, settleRename }, answer, sameRun) {
+  async finish({ outcome, mode, name, parentId, creationId, settleRename, undoCreation }, answer, sameRun) {
     const handles = this.outline.handles;
     if (!this.admits(handles)) return;
+    this.say('');
+    if (undoCreation) {
+      this.undo(undoCreation);
+      return;
+    }
     const handledByForm = settleRename?.(answer);
     if (answer.status !== 'committed') {
       if (handledByForm) return;
@@ -476,7 +481,12 @@ export class FolderSelection {
   undo(change) {
     const { outcome, operationId, edit } = change;
     const handles = this.outline.handles;
-    if (!operationId || this.pending || !this.admits(handles)) return false;
+    if (!operationId || !this.admits(handles)) return false;
+    if (this.pending) {
+      if (this.pending.creationId !== operationId) return false;
+      this.pending.undoCreation = change;
+      return;
+    }
     change.undone = true;
     this.cancelRename?.();
     const envelope = this.envelope(handles, edit ? 'folder.edit_undo' : 'folder.place_undo',
