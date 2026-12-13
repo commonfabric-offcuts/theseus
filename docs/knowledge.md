@@ -72,8 +72,9 @@ does not enroll agents or start seats.
 
 The command opens a Find out topic, publishes a Question addressed to the
 researcher, and queues ordinary directed delivery together. The receipt
-names the topic and its first message. An exact retry returns the same
-receipt. The request asks for sourced facts in that dossier and one page in
+names the topic and its first message. The Pencil retains the exact request
+until it confirms the result and reaches that topic. An exact retry returns
+the same receipt. The request asks for sourced facts in that dossier and one page in
 the outcome's Notebook. The researcher writes them through the existing
 Knowledge and Notebook commands, under that outcome's membership checks.
 Opening a topic adds no Research read.

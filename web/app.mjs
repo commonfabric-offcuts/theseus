@@ -5372,12 +5372,14 @@ async function readPencilOutcomes(current) {
   return { rows: pages.items, total: pages.items.length + ended + reached };
 }
 
-function pencilSearchOptions(workspaceId) {
+function pencilSearchOptions(workspaceId, openedTopic = null) {
+  const research = new PencilResearch({ api, bootstrap, workspaceId });
+  if (openedTopic) research.opened(openedTopic);
   return {
     scopeName: () => here?.title,
     read: (...args) => readPencilSearch(workspaceId, ...args),
     open: (...args) => openPencilResult(workspaceId, ...args),
-    research: new PencilResearch({ api, bootstrap, workspaceId }),
+    research,
     outcomes: readPencilOutcomes,
     actorName: displayActor,
     outcomeColor: id => outcomeColors.get(id)?.color,
@@ -8983,7 +8985,7 @@ async function initialize() {
     notebook: { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
       start: (scope, options) => notebookWindowsOf().start(scope, options),
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => openedNotebook(id)?.appendNote(job) ?? notebookSheetOf().appendNote(id, job) },
-    search: pencilSearchOptions(topic.workspace_id),
+    search: pencilSearchOptions(topic.workspace_id, topic.id),
     conversation: { api, bootstrap, workspaceId: topic.workspace_id, sourceTopicId: topic.id, title: () => here.title,
       live: () => live, replyRegistry: () => registry, seen: (topicId, item) => readThrough?.seenMessage(topicId, item), actorName: displayActor, displayRules,
       ownsDraft: (p, editor) => registry?.ownsInlineDraft(p, editor),

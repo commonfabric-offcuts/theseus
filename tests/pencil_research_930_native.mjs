@@ -98,6 +98,10 @@ try {
       assert.equal(topic.title, 'Find out: ' + word);
       assert.equal(topic.workspace_id, 'research-outcome');
       await page.screenshot({ path: join(output, `find-out-${width}.png`) });
+      await page.goto(origin + '/?workspace=research-outcome');
+      await ready();
+      await pencil();
+      assert.equal(await sheet.getByRole('option').filter({ hasText: /^(Check|Open) Research/ }).count(), 0);
       assert.deepEqual(faults, []);
       report.push({ engine, width, writes, topic: topic.id, usedSameOperationAfterReload: width > 761 });
     } finally {

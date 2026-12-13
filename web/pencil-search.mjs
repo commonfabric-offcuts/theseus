@@ -227,10 +227,11 @@ export class PencilSearch {
       this.options.push(option);
       nodes.push(option);
     }
-    const pendingResearch = this.active && this.research?.pendingQuery;
-    const research = pendingResearch || (this.research && researchQuery);
+    const pendingResearch = this.active && this.research?.recovery;
+    const research = pendingResearch?.query || (this.research && researchQuery);
     if (research) {
-      const title = (pendingResearch ? 'Check Research' : '✦ Research') + ` “${research}”`;
+      const action = pendingResearch ? (pendingResearch.confirmed ? 'Open Research' : 'Check Research') : '✦ Research';
+      const title = action + ` “${research}”`;
       const row = { research, title };
       const option = this.option(row, this.rows.length);
       this.rows.push(row);
@@ -506,12 +507,11 @@ export class PencilSearch {
     this.select(index);
     this.status.textContent = 'Opening the Find out dossier…';
     try {
-      const { operationId, topicId, dossierId, query } = await this.research.start(row.research);
+      const { topicId, dossierId, query } = await this.research.start(row.research);
       if (!current()) return;
       const url = '?' + new URLSearchParams({ topic: topicId, message: dossierId });
       this.setActive(false);
-      const opened = await this.open({ kind: 'dossier', title: `Find out: ${query}`, url, match: { dossier_id: dossierId } }, { newTab: false });
-      if (opened === true) this.research.clear(operationId);
+      return this.open({ kind: 'dossier', title: `Find out: ${query}`, url, match: { dossier_id: dossierId } }, { newTab: false });
     } catch (error) {
       if (!current()) return;
       this.paint(this.groups, { ...this.lastPaint, selected: row });
