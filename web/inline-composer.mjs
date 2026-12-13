@@ -87,6 +87,7 @@ export class InlineComposer {
         scope: this.$('search-scope'),
         tab: this.$('kind-search'), read: callbacks.search.read, scopeName: callbacks.search.scopeName,
         outcomes: callbacks.search.outcomes, factCard: callbacks.search.factCard, watchFacts: callbacks.search.watchFacts,
+        research: callbacks.search.research,
         modeTab: event => pencilModeTab(event, this),
         actorName: callbacks.search.actorName, outcomeColor: callbacks.search.outcomeColor,
         current: () => this.mode === 'search' && !this.root.hidden && this.root.isConnected && this.admits(),

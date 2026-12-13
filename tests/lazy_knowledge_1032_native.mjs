@@ -9,7 +9,7 @@ import { fixtureControl } from './fixture_control.mjs';
 const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const output = process.argv[2];
 await mkdir(output, { recursive: true });
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--media', '--live']);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--media', '--live', '--research-fixture']);
 const { control, exit, errors } = fixtureControl(fixture);
 const cases = [];
 const secondTopic = 't-1032-next';
@@ -185,10 +185,47 @@ try {
     await addFact(2, 'Harborwatch records a third tide.');
     await sheet().getByRole('group', { name: 'Knowledge 3', exact: true }).waitFor();
     assert.equal(await fact(0).getAttribute('aria-selected'), 'true');
+    const research = sheet().getByRole('option', { name: /✦ Research “Harborwatch”/ });
+    assert.equal(await research.isVisible(), true);
+    assert.equal(await research.getAttribute('aria-selected'), 'false');
     await finishImport(pending);
     const card = sheet().getByRole('complementary', { name: 'Fact card' });
     await card.getByText(words[0], { exact: true }).waitFor({ timeout: 3000 });
     assert.equal(reads.filter(read => read === 'knowledge_fact').length, 1);
+  });
+  await verify(browser, origin, 'A live fact refresh preserves the in-flight Research action', async ({ page, sheet }) => {
+    assert.equal((await control({ method: 'research_setup' })).status, 'committed');
+    await page.goto(origin + '/?workspace=research-outcome');
+    await page.locator('body[data-ready=true]').waitFor();
+    await page.locator('#new-message').click();
+    await sheet().getByRole('tab', { name: 'Search' }).click();
+    const query = 'Tern migration';
+    await sheet().getByRole('combobox').fill(query);
+    const research = sheet().getByRole('option').filter({ hasText: '✦ Research “' + query + '”' });
+    const recovery = sheet().getByRole('option').filter({ hasText: 'Check Research “' + query + '”' });
+    const opening = sheet().getByText('Opening the Find out dossier…', { exact: true });
+    let releaseResponse;
+    const held = new Promise(resolve => { releaseResponse = resolve; });
+    await page.route('**/api/command', async route => {
+      if (route.request().postDataJSON().kind !== 'knowledge.research') return route.continue();
+      const receipt = await route.fetch();
+      assert.equal((await receipt.json()).status, 'committed');
+      await held;
+      await route.abort('failed');
+    });
+    try {
+      await research.click();
+      await opening.waitFor();
+      const words = 'Tern migration follows the coastline.';
+      await addFact(3, words);
+      await sheet().getByRole('group', { name: /^Knowledge/ }).getByRole('option').filter({ hasText: words }).waitFor();
+      assert.equal(await opening.isVisible(), true);
+      assert.equal(await research.getAttribute('aria-selected'), 'true');
+      assert.equal(await recovery.count(), 0);
+    } finally {
+      releaseResponse();
+    }
+    await recovery.waitFor();
   });
 } finally {
   try {

@@ -132,6 +132,11 @@ dialog.composer-home[open]:not(.notebook-mode){
   .pencil-search [role=group]>h3>span{margin-left:.35rem;font-weight:450}
   .pencil-search-layout>[role=listbox]>[role=option]:not(:first-child){margin-top:.4rem;border-top:1px solid var(--sheet-hair)}
   .pencil-search :is(.pencil-search-more,.pencil-search-scope)>strong{color:var(--accent);font-weight:600}
+  .pencil-search-layout>[role=listbox]>.pencil-search-research[role=option] {
+    border: 1px dashed var(--sheet-hair);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pencil-search-research > strong { color: var(--accent); }
   .pencil-search [role=option]{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;column-gap:.5rem;min-height:2.75rem;padding:.45rem .6rem;border-radius:.45rem;cursor:pointer}
   .pencil-search [role=option]:is([aria-selected=true],:hover){background:var(--soft)}
   .pencil-search [role=option]>strong,.pencil-search-tagged-title>strong{min-width:0;font-size:.83rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
