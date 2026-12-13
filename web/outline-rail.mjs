@@ -577,6 +577,7 @@ export class OutlineRail {
     else if (this.handles && this.doc.visibilityState === 'visible') this.reload();
   }
   topicChanged() {
+    this.folderSelection?.resumeCompleted();
     const item = this.currentTopicIn(this.here), outcome = this.outcomes.get(this.here);
     const before = outcome?.rail?.selected;
     this.updateCurrentRows();
