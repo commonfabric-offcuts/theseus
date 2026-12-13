@@ -780,7 +780,7 @@ export class EditorSession {
       if (moved && (holdsWriting(this.editor.draft) || this.editor.dirty)) {
         throw new Error('Your current writing is about another revision of this page and is kept. Send it, or clear it and let it save, before preparing the earlier reply again.');
       }
-      const item = { ...copy(refused), id: this.id(), prepareOperationId: this.id(), sendOperationId: this.id(),
+      const item = { ...copy(refused), id: this.id(), prepareOperationId: this.id(), sendOperationId: this.id(), attemptedMs: Date.now(),
         authority: authorityPair(this.authority), replyArchiveConfirmed: options.replyArchiveConfirmed,
         snapshot: { ...copy(refused.snapshot), id: state.draft.id, revision: state.draft.revision, generation: state.draft.generation },
         savedVersion: -1, saveConflict: null, status: 'preparing', preparationConfirmed: false, receipt: null };
