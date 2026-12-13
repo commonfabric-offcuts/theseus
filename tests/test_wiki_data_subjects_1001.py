@@ -56,6 +56,9 @@ class DataSubjectCase(ReaderCase):
         self.assertIsNone(rest["next_cursor"])
         self.assertEqual(self.about(subject)["thread_count"], 2)
         self.assertEqual(self.feed()[root]["subjects"], [{**subject, "title": "Allergies"}])
+        opening = self.store.view("owner", "topic_opening", {"topic_id": "t1"})
+        opening_root = next(item for item in opening["feed"]["items"] if item["id"] == root)
+        self.assertEqual(opening_root["subjects"], [{**subject, "title": "Allergies"}])
         self.assertNotIn(private, self.feed("agent-a"))
 
         self.committed(self.command("message.retract", target={"message_id": one}))
