@@ -8,32 +8,31 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from urllib.parse import quote
 
 if __name__ == '__main__':
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools import ci_input_reads
-from tools.landing import github_commands
 
 
-def start_checks(repo, base, head, repository, branch, *, push):
+def start_checks(repo, base, head, repository, *, push_branch=None):
     """Start one Checks run after the comparison succeeds."""
     ci_input_reads.require(re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository), 'name the GitHub OWNER/REPO')
-    ref = 'refs/heads/' + branch
-    ci_input_reads.git(repo, 'check-ref-format', ref)
+    if push_branch is not None:
+        ci_input_reads.git(repo, 'check-ref-format', 'refs/heads/' + push_branch)
     counts = ci_input_reads.require_matching_reads(repo, base, head)
-    if push:
-        command = ['/usr/bin/git', '-C', str(repo), 'push', '--',
-                   'https://github.com/' + repository + '.git', head + ':' + ref]
-    else:
-        remote = github_commands.read_command(
-            ['gh', 'api', 'repos/' + repository + '/git/ref/heads/' + quote(branch), '--jq', '.object.sha']).strip()
-        ci_input_reads.require(remote == head, 'dispatch branch does not name the audited head ' + head)
-        command = ['gh', 'workflow', 'run', 'checks.yml', '--repo', repository, '--ref', branch]
     print('Read audit matched %(paths)d paths and %(read_sites)d read sites '
           'with %(findings)d existing findings.' % counts, flush=True)
-    subprocess.run(command, check=True)
+    # Push the audited value directly. The dispatch tag is named for that
+    # value and base. Git accepts its existing value or creates it, and a
+    # conflicting tag refuses because this push never forces an update.
+    remote = 'https://github.com/' + repository + '.git'
+    tag = 'theseus-checks/' + base + '/' + head
+    ref = 'refs/tags/' + tag if push_branch is None else 'refs/heads/' + push_branch
+    subprocess.run(['/usr/bin/git', '-C', str(repo), 'push', '--no-follow-tags', '--',
+                    remote, head + ':' + ref], check=True)
+    if push_branch is None:
+        subprocess.run(['gh', 'workflow', 'run', 'checks.yml', '--repo', repository, '--ref', tag], check=True)
 
 
 def main(argv=None):
@@ -43,14 +42,12 @@ def main(argv=None):
     parser.add_argument('--head', required=True, help='exact candidate commit')
     parser.add_argument('--repository', required=True, help='GitHub OWNER/REPO')
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument('--dispatch-ref', metavar='BRANCH', help='dispatch on a branch already at the audited head')
+    mode.add_argument('--dispatch', action='store_true', help='dispatch on a tag pinned to the audited head')
     mode.add_argument('--push-branch', metavar='BRANCH', help='push the audited head to the PR branch')
     args = parser.parse_args(argv)
     try:
-        start_checks(args.repo, args.base, args.head, args.repository,
-                     args.push_branch if args.push_branch is not None else args.dispatch_ref,
-                     push=args.push_branch is not None)
-    except (ci_input_reads.Refused, github_commands.CommandFailed, OSError, subprocess.CalledProcessError) as error:
+        start_checks(args.repo, args.base, args.head, args.repository, push_branch=args.push_branch)
+    except (ci_input_reads.Refused, OSError, subprocess.CalledProcessError) as error:
         print('Hosted Checks stopped: %s' % error, file=sys.stderr)
         return 2
     return 0

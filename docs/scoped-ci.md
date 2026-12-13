@@ -43,7 +43,7 @@ composition adds no schedule or controller and retains the installed job layout.
 
 ## Before hosted Checks
 
-Start a deliberate hosted Checks run through `tools/hosted_checks.py` in the
+Start a deliberate hosted Checks run through `tools/landing/hosted_checks.py` in the
 serving checkout. Give it the candidate repository and the full base and head
 commits. The command reads both committed trees using the base's read
 declarations. It compares the discovered input paths, read sites, and audit
@@ -51,8 +51,9 @@ diagnostics. Any difference stops before a workflow dispatch or PR push and
 names what was added or removed. Diagnostics already present on the base are
 reported in the matching count.
 
-For a preliminary run, give `--dispatch-ref` the dedicated branch already
-pinned to the audited head on GitHub. For a confirming PR run, give
-`--push-branch` the PR's source branch. The push names the audited commit
-directly. The command leaves the protected Checks workflows and their verdict
-rules in place.
+For a preliminary run, use `--dispatch`. The command pushes a tag named
+for the base and audited head and dispatches the workflow using that tag.
+Git refuses an update to an existing tag that points elsewhere. For a
+confirming PR run, use `--push-branch` with the PR's source branch. The push
+names the audited commit directly. The protected workflows and verdict rules
+continue to apply.

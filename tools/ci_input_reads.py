@@ -140,8 +140,16 @@ def discover(files, declarations, *, read_sites=None, findings=None):
                 finding(path, signature, 'invalid', path + ': invalid read declaration')
                 continue
             inputs = declaration['inputs']
-            if not isinstance(inputs, list) or not all(isinstance(p, str) and p in files for p in inputs):
-                finding(path, signature, 'missing-input', path + ': declared read input missing from tracked source')
+            if not isinstance(inputs, list) or not all(isinstance(p, str) for p in inputs):
+                finding(path, signature, 'invalid-inputs', path + ': declared read input missing from tracked source')
+                continue
+            missing = set(inputs) - files.keys()
+            if missing:
+                errors.append(path + ': declared read input missing from tracked source')
+                if findings is not None:
+                    for name in missing:
+                        findings[path, signature, 'missing-input', name] = (
+                            '%s: declared read input %r missing from tracked source' % (path, name))
                 continue
             # Definition freezing and execution reachability are separate.
             # Product stays editable; the execution graph retains these real edges.

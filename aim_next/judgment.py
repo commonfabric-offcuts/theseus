@@ -13,13 +13,13 @@ from pathlib import Path
 # their real owners, so a newly loaded module must still be guarded.
 PLANNING_PATHS = ("tools/unit_shards.py", ".github/check-weights.json", "tools/ci-input-reads.json")
 DEPLOY_TOOL = ("tools/deploy.py", "tools/backup_retention.py", "tools/release_check.py", "tools/known_reds.py", "tools/releases.py", "tools/train.py",
-               "tools/checks.py", "tools/ci_known_reds.py", "tools/ci_input_reads.py", "tools/hosted_checks.py",
+               "tools/checks.py", "tools/ci_known_reds.py", "tools/ci_input_reads.py",
                "tools/quarantine.py", "tools/steps_for.py", "tools/base_move.py", "tools/own_case_receipt.py", "tools/continuation_envelope.py",
                "tools/runner_runtime.py", "tools/gauntlet_admission.py", "aim_next/judgment.py", "aim_next/backup.py",
                "tools/browser_parts.py", "tools/release_speed.py", "tools/release_speed_native.mjs", "tools/release_speed_fixture.py",
                "tools/release_speed_probe.mjs",
                "tools/release_speed_seed.py",
-               "tools/landing/carry_ordinary.sh", "tools/landing/startup_archive_carry.py",
+               "tools/landing/carry_ordinary.sh", "tools/landing/startup_archive_carry.py", "tools/landing/hosted_checks.py",
                "tools/landing/land.py", "tools/landing/release_group.py", "tools/landing/verify_published_release.py",
                "tools/landing/backup_live.py", "tools/landing/backup_space.py", "tools/landing/cleanup_released_work.py",
                "tools/landing/config.py", "tools/landing/shipping_instance.py", "tools/landing/publish.sh",
