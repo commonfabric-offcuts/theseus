@@ -2,7 +2,7 @@ from __future__ import annotations
 
 """A dated, read-only projection of pipeline and clock records."""
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import datetime, time, timedelta
 import json
@@ -135,35 +135,54 @@ def report_bounds(day, window):
     return timestamp(sh, sm), timestamp(eh, em)
 
 
-def audit_intervals(db, scope, ships_in_releases):
-    shipping = [(row["ms"], bool(row["on"])) for row in db.execute(
-        "SELECT ms,json_extract(payload,'$.on') AS 'on' FROM pipeline_facts "
-        "WHERE workspace_id=:workspace AND kind='ships' ORDER BY ms,seq", scope)]
-    times = [ms for ms, _ in shipping]
-    # A first recorded transfer away also proves this pipeline shipped before it.
-    initially_shipping = not shipping[0][1] if shipping else ships_in_releases
+def audit_intervals(db, scope):
+    history = defaultdict(list)
+    for row in db.execute("SELECT workspace_id,ms,json_extract(payload,'$.on') AS 'on' FROM pipeline_facts "
+                          "WHERE kind='ships' ORDER BY ms,seq"):
+        history[row["workspace_id"]].append((row["ms"], bool(row["on"])))
+    shipping = []
+    for row in db.execute("SELECT workspace_id,ships_in_releases FROM pipelines"):
+        workspace = row["workspace_id"]
+        transitions = history[workspace]
+        times = [ms for ms, _ in transitions]
+        initial = not transitions[0][1] if transitions else bool(row["ships_in_releases"])
+        shipping.append((workspace, times, [initial] + [enabled for _, enabled in transitions]))
+
+    def possible_owners(state):
+        if state.get("workspace_id") is not None:
+            return {state["workspace_id"]}
+        when = state["at_ms"]
+        # The legacy receipt has no outcome ID. A release-setting change
+        # and a window transition can have the same wall-clock timestamp.
+        return {workspace for workspace, times, states in shipping
+                if any(states[bisect_left(times, when):bisect_right(times, when) + 1])}
+
     intervals = []
-    opened = None
+    opened = defaultdict(list)
+    wanted = {scope["workspace"]}
     for row in db.execute(AUDIT_TRANSITIONS, scope):
         state = json.loads(row["state"])
-        source_workspace = state.get("workspace_id")
-        if source_workspace is not None and source_workspace != scope["workspace"]:
+        start = state["opened_ms"]
+        if start is None:
             continue
+        owners = possible_owners(state)
+        revision = state["revision"]
         closed = state["closed_ms"]
-        # Match the close to the open already attributed to this outcome.
-        # Its timestamp can coincide with a later transfer of release shipping.
-        if closed is not None:
-            if opened is not None and state["opened_ms"] == opened:
-                if opened < closed:
-                    intervals.append((opened, closed))
-                opened = None
-            continue
-        index = bisect_right(times, state["at_ms"]) - 1
-        shipping_at_open = shipping[index][1] if index >= 0 else initially_shipping
-        if opened is None and (source_workspace is not None or shipping_at_open):
-            opened = state["opened_ms"]
-    if opened is not None:
-        intervals.append((opened, scope["end"]))
+        if closed is None:
+            matches = opened[start, revision]
+            if owners and owners not in matches:
+                matches.append(owners)
+        else:
+            matches = opened.get((start, revision - 1), [])
+            compatible = [prior for prior in matches if prior & owners]
+            if len(compatible) == 1:
+                prior = compatible[0]
+                matches.remove(prior)
+                if prior & owners == wanted and start < closed:
+                    intervals.append((start, closed))
+    for (start, _), matches in opened.items():
+        if matches == [wanted]:
+            intervals.append((start, scope["end"]))
     return intervals
 
 
@@ -301,7 +320,7 @@ class PipelineReport:
         first_waits = [dict(row) for row in db.execute(FIRST_WAITS, {**scope, "items": wait_items})]
         starts = build_starts(db, scope, shipping, pipeline["ships_in_releases"])
         cycle = build_to_live(self, db, scope, shipping)
-        audit = audit_intervals(db, scope, pipeline["ships_in_releases"])
+        audit = audit_intervals(db, scope)
         durations = defaultdict(list)
         inside = defaultdict(int)
         for row in db.execute(STAGE_DURATIONS, scope):

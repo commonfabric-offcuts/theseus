@@ -874,6 +874,8 @@ milliseconds and durations are elapsed milliseconds.
   entry contributes its full elapsed time, including time before the window.
   Stage totals split that same elapsed time inside and outside recorded
   audit windows, using the overlap with each explicit open and close.
+  A legacy receipt without an outcome ID is attributed through the recorded
+  release-pipeline settings and its matching transition.
 - Build-to-Live cycle time covers items whose first Build and shipment both
   fall in the window. Stage shares use the sum of recorded time in each
   stage, clipped at shipment, divided by total cycle time across those items.

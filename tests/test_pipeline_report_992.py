@@ -214,7 +214,7 @@ class PipelineReportCase(PipelineCase):
     def test_audit_close_and_release_setting_at_the_same_time_keep_the_closed_interval(self):
         self.assert_audit_close_survives_release_setting("w1")
 
-    def test_legacy_audit_close_at_the_release_setting_time_keeps_the_closed_interval(self):
+    def without_audit_workspace(self):
         original = type(self.store)._command_pipeline_audit_window_set
 
         def legacy(store, db, actor, envelope):
@@ -222,8 +222,31 @@ class PipelineReportCase(PipelineCase):
             result.pop("workspace_id")
             return result, affected
 
-        with patch.object(type(self.store), "_command_pipeline_audit_window_set", legacy):
+        return patch.object(type(self.store), "_command_pipeline_audit_window_set", legacy)
+
+    def test_legacy_audit_close_at_the_release_setting_time_keeps_the_closed_interval(self):
+        with self.without_audit_workspace():
             self.assert_audit_close_survives_release_setting(None)
+
+    def test_legacy_audit_open_at_a_release_transfer_can_be_attributed_by_its_close(self):
+        target = {"workspace_id": "alternate"}
+        self.committed(self.command("workspace.create", {"id": "alternate", "title": "Alternate pipeline"}))
+        self.at(0)
+        _, piece = self.start("Build crossing legacy Audit window")
+        with self.without_audit_workspace():
+            self.audit_window(10, True)
+            self.committed(self.on(ships_in_releases=False))
+            alternate = self.committed(self.command("pipeline.configure", {"enabled": True, "ships_in_releases": True},
+                                                    target, {"pipeline_revision": 0}))
+            self.at(19)
+            self.committed(self.command("pipeline.configure", {"enabled": True, "ships_in_releases": False},
+                                        target, {"pipeline_revision": alternate["pipeline_revision"]}))
+            self.committed(self.on(ships_in_releases=True))
+            self.audit_window(20, False)
+        self.at(30)
+        self.wait(piece)
+        stage = next(row for row in self.report()["stages"] if row["stage_id"] == "build")
+        self.assertEqual((stage["inside_audit_ms"], stage["outside_audit_ms"]), (10 * MINUTE, 20 * MINUTE))
 
     def test_window_is_local_and_accepts_the_next_midnight_only_as_the_end(self):
         self.assertEqual(self.report(window="00:00-24:00")["end_ms"], MIDNIGHT + 23 * 60 * MINUTE)
