@@ -26,5 +26,6 @@ test('1041 link refusal uses the readable topic name only when unambiguous', t =
   assert.match(reason, /smarter-agent can't open the link to Secret plans/);
   assert.doesNotMatch(reason, /TOPIC|aim-next|follows/);
   assert.equal(sendFailureDetail(error), 'Recipient smarter-agent cannot open the destination.');
-  assert.match(sendFailureReason(error, { ...options, body: `?topic=${id} and ?topic=${other}` }), /can't open a link in this message/);
+  assert.match(sendFailureReason(error, { ...options, body: `[one](?topic=${id}) and [two](?topic=${other})` }), /can't open a link in this message/);
+  assert.match(sendFailureReason(error, { ...options, body: `[topic](?topic=${id}) and [page](?workspace=w&page=n-example)` }), /can't open a link in this message/);
 });

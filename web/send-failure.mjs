@@ -1,5 +1,5 @@
 import { shownTime } from './times.mjs';
-import { webLinks } from './links.mjs';
+import { webLinks, writtenLink } from './links.mjs';
 
 export function notSentLabel(item, count = 1) {
   const times = count > 1 ? ` ×${count}` : '';
@@ -11,6 +11,17 @@ export function sendFailureDetail(error) {
   const message = error?.message?.trim();
   if (!message) return '';
   return error.code === 'LINK_UNOPENABLE' ? message.split(' Use ?topic=TOPIC', 1)[0] : message;
+}
+
+// The refusal does not identify a destination. Only name one when the
+// composer has one possible link and it is to a topic.
+function singleTopicLink(body) {
+  const markers = [...body.matchAll(/\]\(\s*<?(?:https?:\/\/)?|https?:\/\//gi)];
+  if (markers.length !== 1) return null;
+  const marker = markers[0], start = marker.index;
+  const written = /^\]\(\s*<?([^>\s)]+)/.exec(body.slice(start));
+  const route = written ? writtenLink(written[1])?.route : webLinks(body).find(link => link.start === start)?.route;
+  return route?.kind === 'topic' && !route.page && !route.message ? route.id : null;
 }
 
 export function sendFailureReason(error, { body = '', restored = false, topicName = () => null,
@@ -38,11 +49,7 @@ export function sendFailureReason(error, { body = '', restored = false, topicNam
       const detail = sendFailureDetail(error);
       const recipient = /^Recipient (\S+) cannot open the destination\.$/.exec(detail)?.[1];
       if (!recipient) return 'Not sent: this link cannot be opened. Remove the link, or use one everyone here can open.';
-      // Release 812 identifies the recipient but omits which link they could
-      // not open. Use its name only when the attempted words point to one topic.
-      const targets = webLinks(body).filter(link => link.route);
-      const topics = new Set(targets.map(link => link.route.kind === 'topic' ? link.route.id : null));
-      const target = topics.size === 1 ? topics.values().next().value : null;
+      const target = singleTopicLink(body);
       const name = target ? topicName(target) : null;
       const link = name ? `the link to ${name}` : 'a link in this message';
       const nameOfRecipient = actorName(recipient) || recipient;
