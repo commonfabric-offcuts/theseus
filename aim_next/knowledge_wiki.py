@@ -7,7 +7,7 @@ from .search_index import INSERT as SEARCH_INSERT
 
 
 PROJECT_WIKI_FACT = SEARCH_INSERT + """
-    SELECT source,NEW.id,source,'topic',NEW.topic_id,source,'',
+    SELECT source,NEW.id,source,'topic',NEW.topic_id,source,coalesce(NEW.about,''),
            NEW.subject || char(10) || NEW.words || coalesce(char(10) || NEW.value,'')
     FROM (SELECT CASE NEW.state WHEN 'current' THEN 'knowledge'
                                 WHEN 'set_aside' THEN 'knowledge_set_aside' END AS source)
@@ -15,7 +15,7 @@ PROJECT_WIKI_FACT = SEARCH_INSERT + """
 """
 
 PROJECT_WIKI_PAGE = SEARCH_INSERT + """
-    SELECT 'knowledge_page',NEW.id,'knowledge_page','topic',NEW.topic_id,'name','',NEW.name
+    SELECT 'knowledge_page',NEW.id,'knowledge_page','topic',NEW.topic_id,'name',NEW.id,NEW.name
     WHERE NEW.state='current';
 """
 
@@ -74,9 +74,10 @@ WIKI_UP = [
            DELETE FROM search_documents WHERE source IN ('knowledge','knowledge_set_aside') AND source_id=NEW.id;
            {PROJECT_WIKI_FACT}
        END""",
-    f"""CREATE TRIGGER search_knowledge_edit AFTER UPDATE OF id,topic_id,subject,words,state,value ON knowledge_facts
-       WHEN NEW.id IS NOT OLD.id OR NEW.topic_id IS NOT OLD.topic_id OR NEW.subject IS NOT OLD.subject
-         OR NEW.words IS NOT OLD.words OR NEW.state IS NOT OLD.state OR NEW.value IS NOT OLD.value
+    f"""CREATE TRIGGER search_knowledge_edit AFTER UPDATE OF id,topic_id,about,subject,value,words,state ON knowledge_facts
+       WHEN NEW.id IS NOT OLD.id OR NEW.topic_id IS NOT OLD.topic_id OR NEW.about IS NOT OLD.about
+         OR NEW.subject IS NOT OLD.subject OR NEW.value IS NOT OLD.value OR NEW.words IS NOT OLD.words
+         OR NEW.state IS NOT OLD.state
        BEGIN
            DELETE FROM search_documents WHERE source IN ('knowledge','knowledge_set_aside') AND source_id IN (OLD.id,NEW.id);
            {PROJECT_WIKI_FACT}

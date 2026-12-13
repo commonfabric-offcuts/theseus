@@ -138,6 +138,38 @@ class WikiSchemaCase(ReaderCase):
                                   ("Glacier journal".casefold(),)), [("p1",), ("p2",)])
         self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
 
+    def test_search_refs_follow_membership_without_reindexing_task_metadata(self):
+        with self.db:
+            self.page()
+            self.page("p2")
+            self.wiki()
+            self.db.execute("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES ('w-a','p1',0)")
+            self.fact(value="Glacier")
+        query = """SELECT d.source,d.source_id,d.ref FROM search_documents d
+                   JOIN search_fts ON search_fts.rowid=d.id
+                   WHERE search_fts MATCH 'Glacier' AND EXISTS (
+                        SELECT 1 FROM knowledge_wiki_pages wp WHERE wp.wiki_id='w-a' AND wp.page_id=d.ref
+                   ) ORDER BY d.source,d.source_id"""
+        page = ("knowledge_page", "p1", "p1")
+        fact = ("knowledge", "f1", "p1")
+        self.assertEqual(self.sql(query), [page])
+        with self.db:
+            self.db.execute("UPDATE knowledge_facts SET about='p1' WHERE id='f1'")
+        self.assertEqual(self.sql(query), [fact, page])
+
+        lookup = "SELECT * FROM search_documents WHERE source_id='f1'"
+        before = self.sql(lookup)
+        with self.db:
+            changes = self.db.total_changes
+            self.db.execute("UPDATE knowledge_facts SET done_by='owner',done_ms=3,pinned=1,date_ms=5,"
+                            "confirmed_by='owner',confirmed_ms=4 WHERE id='f1'")
+            self.assertEqual(self.db.total_changes - changes, 1)
+        self.assertEqual(self.sql(lookup), before)
+        with self.db:
+            self.db.execute("UPDATE knowledge_facts SET about='p2' WHERE id='f1'")
+        self.assertEqual(self.sql(query), [page])
+        self.assertEqual(self.sql("SELECT ref FROM search_documents WHERE source_id='f1'"), [("p2",)])
+
     def test_page_facts_timeline_sources_and_contents_use_their_indexes(self):
         for index, query in (
             ("knowledge_page_facts", "SELECT id FROM knowledge_facts WHERE about='p1' AND state='current' "

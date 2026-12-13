@@ -79,6 +79,10 @@ short value when present. Set-aside facts project separately under
 have no document. Current Wiki pages project their name under
 `knowledge_page`. The trigger writes each projection in the source
 transaction. The old document text stays the same for facts without a value.
+The search reference names the fact's page when placed, or the page itself
+for Wiki page results. A wiki-scoped search can test Contents membership by
+that reference. Fact placement refreshes the projection. Done, pin,
+confirmation and date changes leave it alone.
 
 Page facts and dated facts have separate indexes. The existing
 `knowledge_topic_recent` covers proposed counts by topic and state.
