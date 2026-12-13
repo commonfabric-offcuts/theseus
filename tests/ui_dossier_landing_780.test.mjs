@@ -39,7 +39,7 @@ function app({loaded=false, readerOpen=false}={}) {
     $:id=>doc.byId(id),entries:()=>views.messages.has('root')?[{dataset:{id:'root'}}]:[],
     reveal:(_entry,opts)=>calls.push(['reveal',opts]),opened:()=>card,
     releaseTopArrivals:()=>calls.push(['releaseTopArrivals']),anchorHold:null,rememberListAnchor:()=>{},
-    run:job=>Promise.resolve().then(job),
+    run:job=>Promise.resolve().then(job), closeTopicKnowledge:()=>{},
     openSource:async ref=>{calls.push(['openSource',copy(ref)]); scope.reader.dialog.open=true;},
     notebookReturning:()=>false,notebookSheetOf:()=>({resume:()=>calls.push(['resume'])}),
     paintConversationPage:()=>calls.push(['conversation']),
@@ -180,7 +180,11 @@ test('780 rejects malformed landing routes and preserves ordinary message routes
 });
 
 for(const loaded of [true,false]) test(`780 same-topic ${loaded?'loaded':'unloaded'} lands full, scrolls/selects, opens nothing`,async()=>{
-  const f=app({loaded});await f.open(target());
+  const f=app({loaded});
+  f.scope.closeTopicKnowledge=()=>f.calls.push(['closeKnowledge']);
+  await f.open(target());
+  const closeAt = f.calls.findIndex(call=>call[0]==='closeKnowledge');
+  assert.ok(closeAt >= 0 && closeAt < f.calls.findIndex(call=>call[0]==='reveal'));
   assert.equal(f.scope.reader.dialog.open,false);
   assert.equal(f.calls.some(c=>c[0]==='openSource'),false);
   assert.equal(f.doc.activeElement,f.card);

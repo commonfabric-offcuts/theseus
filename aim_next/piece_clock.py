@@ -11,7 +11,7 @@ from . import delegation
 from .agent_roles import role_holders
 from .contract import Refusal, StoreError, _identifier, _json
 from .delivery import _now_ms
-from .piece_freeze import BLOCKED_HANDOFF_SEQ, HANDOFF, HANDOFF_OFFER, RETURN_OFFER
+from .piece_freeze import APPROVED_BUILD_BASE, BLOCKED_HANDOFF_SEQ, HANDOFF, HANDOFF_OFFER, RETURN_OFFER
 from .queue_wake import _record, _save
 
 PREFIX = "piece_clock.v1:"
@@ -485,7 +485,9 @@ class PieceClock:
             return False
         member_set = set(members)
         completions = None
-        checked = {}
+        sources = None
+        approved = None
+        checked, cache = {}, {}
         for number in members:
             row = db.execute("SELECT needs FROM pipeline_items WHERE workspace_id=? AND number=?",
                              (workspace_id, number)).fetchone()
@@ -495,9 +497,18 @@ class PieceClock:
                 if dep in member_set:
                     continue
                 if dep not in checked:
-                    if completions is None:
-                        completions = self._item_completions(db, pipeline)
-                    checked[dep] = self._prerequisite_finished(db, pipeline, dep, completions)
+                    if approved is None:
+                        base = _record(db, APPROVED_BUILD_BASE + piece_id) or {}
+                        approved = {need["number"]: need for need in base.get("needs", ())}
+                    if dep in approved:
+                        if sources is None:
+                            workspace = db.execute("SELECT * FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
+                            sources = self._shipped_numbers(db)
+                        checked[dep] = self._build_base_need_current(db, workspace, piece_id, approved[dep], sources, cache)
+                    else:
+                        if completions is None:
+                            completions = self._item_completions(db, pipeline)
+                        checked[dep] = self._prerequisite_finished(db, pipeline, dep, completions)
                 if not checked[dep]:
                     return True
         return False
@@ -570,12 +581,13 @@ class PieceClock:
         for row in rows:
             self._sync_build_lane_handoff(db, row["workspace_id"], row["piece_id"], now=now)
 
-    def _sync_blocked_pieces_in_workspace(self, db, workspace_id, now=None):
+    def _sync_blocked_pieces_in_workspace(self, db, workspace_id, now=None, *, stacked_only=False):
         rows = db.execute(
             "SELECT p.id FROM pipeline_stage_entries e INDEXED BY open_entries "
             "JOIN pipeline_pieces p ON p.id=e.piece_id "
-            "WHERE e.workspace_id=? AND e.stage_id='build' AND e.left_ms IS NULL AND p.kind='piece'",
-            (workspace_id,)).fetchall()
+            "WHERE e.workspace_id=? AND e.stage_id='build' AND e.left_ms IS NULL AND p.kind='piece' "
+            "AND (NOT ? OR EXISTS (SELECT 1 FROM metadata WHERE key=?||p.id))",
+            (workspace_id, stacked_only, APPROVED_BUILD_BASE)).fetchall()
         for row in rows:
             self._sync_build_lane_handoff(db, workspace_id, row["id"], now=now)
 
@@ -624,13 +636,15 @@ class PieceClock:
             raise Refusal("LANE_BUSY", f"{lane} is already bound to Build piece {occupied['id']}")
         pipeline = self._pipeline_on(db, workspace["id"])
         releases = self._item_completions(db, pipeline)
-        item, skipped = self._next_startable(db, pipeline, releases)
+        item, skipped, base = self._next_startable(db, pipeline, releases)
         if item is None:
             raise Refusal("NO_STARTABLE_ITEM", "No item in Next can start yet")
         number = item["number"]
         if number != numbers[0]:
             raise Refusal("NEXT_ITEM_REQUIRED", f"Take item {number} ({item['title']}), the first independent item in Next")
         advance = {"lane": lane, "passed": skipped}
+        if base is not None:
+            advance["build_base"] = base
         self._command_pipeline_item_move(db, actor, {
             "target": {"workspace_id": workspace["id"], "number": number},
             "args": {"section": "now"},
@@ -660,6 +674,11 @@ class PieceClock:
         advance = self._advance_for_lane(db, actor, workspace, args, clock) if take_next else None
         result, affected = super()._command_pipeline_piece_start(db, actor, reduced)
         piece, _ = self._piece(db, actor, result["piece_id"])
+        if advance is not None:
+            result["lane_advance"] = advance
+            if "build_base" in advance:
+                self._record_build_base(db, piece["id"], advance["build_base"])
+                result["build_base"] = advance["build_base"]
         state = empty(piece["id"])
         self._clock_event(db, actor, piece, workspace, state,
                           {"kind": "lane", "lane": clock["lane"], "work_class": clock["work_class"], "source": clock["source"]},
@@ -668,8 +687,6 @@ class PieceClock:
             if not isinstance(forecast, dict) or forecast.get("kind") != "forecast":
                 raise Refusal("INVALID_ARGUMENT", "Initial forecasts are typed forecast events")
             self._clock_event(db, actor, piece, workspace, state, forecast, envelope["operation_id"], at_build=True)
-        if advance is not None:
-            result["lane_advance"] = advance
         self._remember_chart_first_live(db, workspace["id"], result, state)
         return dict(result, clock_revision=state["revision"], clock=state), affected
 

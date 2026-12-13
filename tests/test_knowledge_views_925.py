@@ -233,3 +233,30 @@ class KnowledgeViewsCase(ReaderCase):
         for offset in (-1, True, "2", 32):
             self.assertEqual(self.store.view("owner", "knowledge_fact", {"fact_id": fact, "source_offset": offset})
                              ["error"]["code"], "INVALID_ARGUMENT", offset)
+
+    def test_topic_changes_signal_knowledge_to_outcome_readers_only(self):
+        self.participation("other-reader", True)
+        scope = {"kind": "topic", "id": "t1"}
+        readers = ("owner", "agent-a", "other-reader")
+        checkpoints = {actor: self.store.view(actor, "changes", {"scope": scope})["checkpoint"] for actor in readers}
+        fact = self.add("Metals", "First rotor")
+        self.change("supersede", fact, 1, subject="Metals", words="Second rotor", sources=[])
+        for actor in readers:
+            cursor = checkpoints[actor]
+            keys = []
+            while True:
+                page = self.store.view(actor, "changes", {
+                    "scope": scope, "cursor": cursor, "limit": 1, "topic_knowledge": True,
+                })
+                self.assertNotIn("error", page, page)
+                keys.extend(item for item in page["items"] if item["resource_kind"] == "topic_knowledge")
+                if not page["has_more"]:
+                    break
+                cursor = page["continuation"]
+            self.assertEqual([item["resource_id"] for item in keys], [] if actor == "other-reader" else ["t1", "t1"])
+            self.assertNotIn(fact, _json(keys))
+        self.assertEqual(self.store.view("other-reader", "changes", {
+            "scope": {"kind": "topic_knowledge", "id": "t1"},
+        })["error"]["code"], "INVALID_ARGUMENT")
+        old_client = self.store.view("owner", "changes", {"scope": scope, "cursor": checkpoints["owner"]})
+        self.assertFalse(any(item["resource_kind"] == "topic_knowledge" for item in old_client["items"]))

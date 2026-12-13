@@ -32,8 +32,11 @@ Posts are not rules; only that page is.
   Read the current order, take the first eligible item with `--take-next` and
   your bound actor ID as `lane` in the clock file, then post your estimate in
   the item's topic before implementation.
-- Work in your own clone. Use the verified Live release or the approved
-  predecessor named in Build Master's assignment and record that base commit.
+- Work in your own clone. Use the verified Live release, the exact approved
+  predecessor take-next reports, or the approved predecessor named in
+  Build Master's assignment. Record that base commit. If the item view
+  flags the base for rechecking, check the changed prerequisite before
+  handing off the build.
 - Put changes to guarded release tools or the guarded speed test board in
   their own items. When a product item needs the guarded change to work or
   pass its checks, add the guarded item to the product item's prerequisites.
@@ -80,7 +83,7 @@ Posts are not rules; only that page is.
   identical product diff carries approval to the exact new head, and the
   freeze records both heads. Send a changed product diff to Designer.
   For an ordinary piece, ask Auditor for Review on that frozen head and open
-  the Review round when the judged window is closed. In the item's topic,
+  the Review round during or outside a judged window. In the item's topic,
   give the PR, exact head and tree, live base, caller checks and results,
   what the red team found and how you fixed it, any required Designer
   approval, and any remaining limits. For
@@ -102,15 +105,13 @@ Posts are not rules; only that page is.
   commit as you go. After an interruption, resume from your branch, the PR,
   the red team's findings and your test results.
 - During a judged window, freeze and hand off ready ordinary pieces and
-  take the next eligible assignment. Read `aim-next audit-window OUTCOME`
-  before sending an ordinary Audit request. Hold ordinary requests while
-  the window is open, and resume in queue order when Build Master closes it.
-  Pre-window GitHub Checks can run while ordinary Audit is open.
+  take the next eligible assignment. Ordinary Review keeps running.
+  The approved piece stays in Review until Build Master can enter Wait
+  after the window closes.
 - If a judged run fails and needs a new head, Build Master may offer the
-  next release slot to one already-frozen ordinary item when Audit can
-  review it immediately and no other approved judged item is waiting.
-  Build Master names the item in Build and sends its exact Review request
-  by hand while the window stays open. Supply the normal evidence and
+  next release slot to one ordinary item already approved and in Wait,
+  when no other approved judged item is waiting. Build Master names the
+  item in Build. Supply the normal evidence and
   keep its Audit and verified Live times for
   [the trial record](build-master.md#one-ordinary-slot-after-a-judged-failure).
 - During a schema step, keep building pieces that can pass on the current

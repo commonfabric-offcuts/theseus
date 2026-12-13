@@ -346,7 +346,7 @@ def _next_offer(store, db, actor):
             continue
         recorded = queue_wake._shipped(store, db) if pipeline["ships_in_releases"] else {}
         releases = store._item_completions(db, pipeline, recorded)
-        item, _ = store._next_startable(db, pipeline, releases)
+        item, _, _ = store._next_startable(db, pipeline, releases)
         if item is not None:
             ready[workspace] = item
     previous = queue_wake._record(db, CLAIM + actor)
