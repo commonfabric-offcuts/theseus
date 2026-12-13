@@ -4,6 +4,7 @@ from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
 from . import delegation, dossier_exchanges, mail_delivery, message_design
 from . import agent_tldr, reply_passages
 from .dossier_positions import pack_positions
+from . import data_subjects
 
 import json
 import uuid
@@ -443,8 +444,8 @@ class Conversation:
             dossier_exchanges.write_label(db, result["message_id"], actor, exchange)
         if subjects is not None:
             # A post's subjects are written with it, so an ask and its subject never come apart (pipeline.py).
-            workspace_id = db.execute("SELECT workspace_id FROM topics WHERE id=?", (target["topic_id"],)).fetchone()[0]
-            self._record_subjects(db, workspace_id, result["message_id"], subjects)
+            topic = db.execute("SELECT id,workspace_id FROM topics WHERE id=?", (topic_id,)).fetchone()
+            self._record_subjects(db, actor, topic, result["message_id"], subjects)
         if blocks is not None:
             # What an ask holds is written with it, so the ask and the piece or release it holds never come apart (blocking.py).
             result = dict(result, blocks=self._record_blocks(db, result["message_id"], blocks))
@@ -1248,7 +1249,8 @@ class Conversation:
                    "CASE WHEN m.reply_to IS NOT NULL AND m.quotes<>'[]' THEN "
                    "(SELECT json_extract(q.value,'$.section') FROM json_each(m.quotes) q "
                    "WHERE json_extract(q.value,'$.source.kind')='cover' AND json_extract(q.value,'$.source.id')=m.reply_to "
-                   "AND json_type(q.value,'$.section')='text' LIMIT 1) END AS reply_cover_section")
+                   "AND json_type(q.value,'$.section')='text' LIMIT 1) END AS reply_cover_section,"
+                   + data_subjects.FEED_SUBJECTS)
         parent = (" JOIN actors w ON w.id=m.author_id LEFT JOIN messages p ON p.id=m.reply_to"
                   " LEFT JOIN actors pw ON pw.id=p.author_id LEFT JOIN message_withdrawals px ON px.message_id=p.id")
         # Every form reads only what the reader may see (whispers.VISIBLE), so a
@@ -1259,8 +1261,8 @@ class Conversation:
         exchanges = None
         if dossier_preview_ids is not None:
             records = db.execute("SELECT " + columns + " FROM messages m" + parent +
-                                 " WHERE m.id IN (SELECT value FROM json_each(?))",
-                                 (json.dumps(dossier_preview_ids),))
+                                 " WHERE m.id IN (SELECT value FROM json_each(:ids))",
+                                 {"ids": _json(dossier_preview_ids), "actor": actor})
             by_id = {record["id"]: record for record in records}
             rows, limit = [by_id[mid] for mid in dossier_preview_ids], len(dossier_preview_ids)
         elif dossier is not None:
@@ -1276,9 +1278,9 @@ class Conversation:
                 dossier_context = {"roots": roots}
                 ids, exchanges, limit = dossier_exchanges.page(
                     self, db, actor, topic, dossier, args.get("cursor"), limit + 1, layout=args.get("exchange_layout", False))
-                rows = db.execute("SELECT " + columns + " FROM json_each(?) window "
+                rows = db.execute("SELECT " + columns + " FROM json_each(:ids) window "
                                   "CROSS JOIN messages m ON m.id=window.value" + parent +
-                                  " ORDER BY window.key", (_json(ids),)).fetchall()
+                                  " ORDER BY window.key", {"ids": _json(ids), "actor": actor}).fetchall()
             else:
                 # Admit the root even when the newest members fill the rest of
                 # the page. Unrelated topic messages never enter the walk.
@@ -1321,6 +1323,7 @@ class Conversation:
             # A message its author has open in Edit is held from agents: its item stays, without its words or images,
             # and a reply to it says so in place of its line (docs/message-edit.md).
             item["withheld"] = withheld(item["id"])
+            data_subjects.feed_fields(item)
             item["reply_to_withheld"] = not hidden and item["reply_to"] is not None and withheld(item["reply_to"])
             if item["reply_to_withheld"]:
                 item["reply_to_excerpt"] = None

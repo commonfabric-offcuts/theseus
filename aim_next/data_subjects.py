@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+import json
+
+from . import message_edit, whispers
+from .contract import LIMITS, Refusal, _bounded_page, _identifier, _page_size
+from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
+from .removal import ACTIVE
+from .stacks import _LATEST_STACK_JOIN
+
+
+DATA_KINDS = ("fact", "page", "file", "wiki")
+UNREADABLE = "No readable data subject in this topic"
+
+# The topic has already been admitted. Facts, Wiki pages and Wikis also
+# require read access to the outcome where they live.
+_WORKSPACE_ACCESS = """
+    EXISTS (SELECT 1 FROM workspaces w WHERE w.id=s.workspace_id AND
+        (w.owner_id=:actor OR EXISTS (
+            SELECT 1 FROM workspace_members member
+            WHERE member.workspace_id=w.id AND member.actor_id=:actor)))
+"""
+
+_FILE_LABEL = """
+    SELECT i.name FROM media_intents i WHERE i.id=s.ref AND
+""" + FILE_AVAILABLE + """ AND EXISTS (
+        SELECT 1 FROM message_file_carriers carrier
+        CROSS JOIN messages m ON m.id=carrier.message_id AND m.topic_id=carrier.topic_id
+        WHERE carrier.media_id=i.id AND carrier.topic_id=s.topic_id
+            AND (NOT s.public_file OR m.private_to IS NULL) AND
+""" + FILE_CARRIER_VISIBLE + " AND " + ACTIVE + ")"
+
+# Resolve labels and authorization from current data, including File carrier
+# visibility. Both a one-subject lookup and the Feed use this projection.
+_SUBJECT_ROWS = """
+    SELECT s.kind,s.ref,
+        CASE WHEN s.kind='file' THEN (""" + _FILE_LABEL + """)
+             WHEN """ + _WORKSPACE_ACCESS + """ THEN
+                CASE s.kind WHEN 'fact' THEN f.subject WHEN 'page' THEN p.name WHEN 'wiki' THEN k.name END
+        END AS title,
+        fact_page.name AS page,field_def.name AS field
+    FROM {subjects} s
+    LEFT JOIN knowledge_facts f ON s.kind='fact' AND f.id=s.ref AND f.topic_id=s.topic_id AND f.workspace_id=s.workspace_id
+    LEFT JOIN knowledge_pages p ON s.kind='page' AND p.id=s.ref AND p.topic_id=s.topic_id AND p.workspace_id=s.workspace_id
+    LEFT JOIN knowledge_wikis k ON s.kind='wiki' AND k.id=s.ref AND k.topic_id=s.topic_id
+        AND k.workspace_id=s.workspace_id AND k.state='current'
+    LEFT JOIN knowledge_pages fact_page ON fact_page.id=f.about AND fact_page.workspace_id=f.workspace_id
+    LEFT JOIN knowledge_fields field_def ON field_def.topic_id=fact_page.topic_id AND field_def.name_key=f.field
+"""
+
+_ONE_SUBJECT = _SUBJECT_ROWS.format(
+    subjects="(SELECT :topic AS topic_id,:workspace AS workspace_id,:kind AS kind,:ref AS ref,:public_file AS public_file)")
+
+# The scalar subqueries are keyed by the Feed's selected message. Keep the
+# two tables separate so 16 subjects never multiply the Feed's page rows.
+FEED_SUBJECTS = (
+    "CASE WHEN " + ACTIVE + " THEN (SELECT json_group_array(json_object('kind',s.kind,'ref',"
+    " CASE s.kind WHEN 'item' THEN CAST(s.ref AS INTEGER) ELSE s.ref END))"
+    " FROM message_subjects s WHERE s.message_id=m.id AND " + _WORKSPACE_ACCESS + ") END AS pipeline_subjects,"
+    "CASE WHEN " + ACTIVE + " THEN (SELECT json_group_array(json_object("
+    " 'kind',kind,'ref',ref,'title',title,'page',page,'field',field)) FROM ("
+    + _SUBJECT_ROWS.format(subjects="(SELECT data.*,m.topic_id,0 AS public_file "
+                                    "FROM message_data_subjects data WHERE data.message_id=m.id)")
+    + ") WHERE title IS NOT NULL) END AS data_subjects"
+)
+
+
+def check_subject(db, actor, topic, kind, ref, *, public_file=False):
+    if kind not in DATA_KINDS:
+        raise Refusal("INVALID_ARGUMENT", "A data subject names a fact, page, file or wiki")
+    ref = _identifier(ref, "data subject")
+    row = db.execute(_ONE_SUBJECT, dict(actor=actor, topic=topic["id"], workspace=topic["workspace_id"],
+                                       kind=kind, ref=ref, public_file=public_file)).fetchone()
+    if row["title"] is None:
+        raise Refusal("FORBIDDEN", UNREADABLE)
+    return ref
+
+
+def feed_fields(item):
+    legacy = item.pop("pipeline_subjects")
+    data = item.pop("data_subjects")
+    if item["withheld"]:
+        return
+    subjects = []
+    if legacy and legacy != "[]":
+        subjects.extend(json.loads(legacy))
+    if data and data != "[]":
+        subjects.extend({key: value for key, value in row.items() if value is not None} for row in json.loads(data))
+    if subjects:
+        item["subjects"] = subjects
+
+
+_MATCH_FROM = """
+    FROM message_data_subjects s INDEXED BY message_data_subject_ref
+    CROSS JOIN messages m ON m.id=s.message_id AND m.topic_id=:topic
+"""
+_MATCH_WHERE = """
+    WHERE s.workspace_id=:workspace AND s.kind=:kind AND s.ref=:ref AND
+""" + whispers.VISIBLE + " AND " + ACTIVE + """
+      AND (:held_after IS NULL OR NOT EXISTS (
+          SELECT 1 FROM message_edit_sessions h WHERE h.message_id=m.id
+            AND h.state='open' AND h.released_ms IS NULL AND h.renewed_ms>:held_after))
+"""
+
+_PARENT = (
+    " LEFT JOIN messages p ON p.id=coalesce(nullif(" + _LATEST_STACK_JOIN + ",''),m.reply_to)"
+    " AND p.topic_id=m.topic_id AND " + whispers.VISIBLE.replace("m.", "p.")
+)
+
+# UNION shares converging ancestors. The count uses the same parent as the
+# Feed, following both natural replies and the current dossier joins.
+_COUNT_THREADS = (
+    "WITH RECURSIVE ancestors(id,parent) AS ("
+    "SELECT m.id,p.id" + _MATCH_FROM + _PARENT + _MATCH_WHERE
+    + " UNION SELECT m.id,p.id FROM ancestors a CROSS JOIN messages m ON m.id=a.parent"
+    + _PARENT + ") SELECT count(*) FROM ancestors WHERE parent IS NULL"
+)
+
+_MESSAGE_PAGE = (
+    "SELECT m.id AS message_id,m.seq,m.author_id,m.sent_ms," + message_edit.revision("m")
+    + " AS revision," + message_edit.words("m", chars=240, plain=True) + " AS excerpt"
+    + _MATCH_FROM + _MATCH_WHERE
+)
+
+
+class DataSubjectMessages:
+    def _view_knowledge_subject_messages(self, db, actor, args):
+        topic = self._topic(db, actor, args.get("topic_id"))
+        kind = args.get("kind")
+        ref = check_subject(db, actor, topic, kind, args.get("ref"))
+        limit = _page_size(args)
+        before = args.get("cursor")
+        reading = message_edit.reading.get()
+        held_after = reading.now - LIMITS["edit_hold_ms"] if reading is not None and reading.agent else None
+        params = dict(actor=actor, topic=topic["id"], workspace=topic["workspace_id"], kind=kind, ref=ref,
+                      before=before, held_after=held_after, limit=limit + 1)
+        answer = {"instance_id": self.instance_id, "topic_id": topic["id"], "kind": kind, "ref": ref}
+        if before is None:
+            answer["thread_count"] = db.execute(_COUNT_THREADS, params).fetchone()[0]
+        continuation = " AND s.message_id<:before" if before is not None else ""
+        rows = db.execute(_MESSAGE_PAGE + continuation + " ORDER BY s.message_id DESC LIMIT :limit", params).fetchall()
+
+        def project(row):
+            item = dict(row)
+            item["excerpt"] = message_edit.mark(row["message_id"], row["revision"], row["excerpt"])
+            return item
+
+        return _bounded_page(answer, rows, limit, project, "message_id")
