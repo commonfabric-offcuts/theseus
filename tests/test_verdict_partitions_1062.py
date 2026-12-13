@@ -13,19 +13,23 @@ C = H.CONTROLLER
 
 class BrowserPartitionPlan(unittest.TestCase):
     def test_browser_halves_must_be_exactly_the_two_planned_jobs(self):
-        jobs = [
-            {'name': 'first', 'steps': 'native-rail', 'browser_parts': {'native-rail': 1}},
-            {'name': 'second', 'steps': 'native-rail', 'browser_parts': {'native-rail': 2}},
-            {'name': 'whole', 'steps': 'native-notebook'},
-        ]
-        self.assertEqual(C.partition_plan(jobs, {'native-rail', 'native-notebook'}), {})
-        for wrong_plan in (
-                jobs[1:],
-                [jobs[0], *jobs],
-                [*jobs, {'name': 'duplicate', 'steps': 'native-rail'}],
-                [dict(jobs[0], browser_parts={'native-rail': True}), *jobs[1:]]):
-            with self.subTest(wrong_plan=wrong_plan), self.assertRaises(C.Refused):
-                C.partition_plan(wrong_plan, {'native-rail', 'native-notebook'})
+        for mode in ('native-rail', 'native-reading', 'native-webkit-reading'):
+            with self.subTest(mode=mode):
+                jobs = [
+                    {'name': 'first', 'steps': mode, 'browser_parts': {mode: 1}},
+                    {'name': 'second', 'steps': mode, 'browser_parts': {mode: 2}},
+                    {'name': 'whole', 'steps': 'native-notebook'},
+                ]
+                required = {mode, 'native-notebook'}
+                self.assertEqual(C.partition_plan(jobs, required), {})
+                for wrong_plan in (
+                        jobs[1:],
+                        [jobs[0], *jobs],
+                        [*jobs, {'name': 'duplicate', 'steps': mode}],
+                        [dict(jobs[0], browser_parts={mode: True}), *jobs[1:]]):
+                    with self.subTest(wrong_plan=wrong_plan), self.assertRaises(C.Refused):
+                        C.partition_plan(wrong_plan, required)
+
 
 class BrowserPartitionEvidence(unittest.TestCase):
     git = H.VerdictHistoryCase.git
