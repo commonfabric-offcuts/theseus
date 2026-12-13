@@ -29,8 +29,25 @@ def register(verb):
     search.add_argument("--limit", type=int)
     search.add_argument("--operation")
 
+    wiki = verb("wiki").add_subparsers(dest="wiki_action", required=True)
+    wiki.add_parser("show").add_argument("wiki_id")
+    ran = wiki.add_parser("ran")
+    ran.add_argument("wiki_id")
+    ran.add_argument("--operation")
+
 
 class KnowledgeVerbs:
+    def do_wiki(self):
+        target = {"wiki_id": self.options.wiki_id}
+        if self.options.wiki_action == "show":
+            wiki = self.view("knowledge_wiki", target)["wiki"]
+            self.out.plain(f"{wiki['id']} · {wiki['name']} · {wiki['purpose']}")
+            if wiki["keeps"]:
+                self.out.plain(wiki["keeps"])
+            return
+        result = self.command("wiki.ran", target, {}, operation=self.operation_of())
+        self.out.plain(f"Recorded run for {result['wiki_id']}")
+
     def do_know(self):
         options = self.options
         action = options.knowledge_action
