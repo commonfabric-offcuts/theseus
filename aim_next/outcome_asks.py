@@ -80,3 +80,4 @@ def release_held(store, db, message_id):
         version = store._touch_topic(db, topic)
         for actor in actors:
             store._change(db, "actor", actor, "waiting", topic_id, version)
+    store._sync_blocked_piece_for_message(db, message_id)
