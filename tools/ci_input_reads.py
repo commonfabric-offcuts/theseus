@@ -104,7 +104,7 @@ def referenced_paths(path, literals, tracked):
     return found
 
 
-def discover(files, declarations):
+def discover(files, declarations, *, read_sites=None, findings=None):
     """files is tracked path -> bytes; declarations come from trusted verifier.
 
     A declared opaque expression is a review obligation, not proof of arbitrary
@@ -114,26 +114,34 @@ def discover(files, declarations):
     frozen = {p for p in files if p.startswith(('tests/', 'tools/'))}
     frozen |= EXTERNAL & set(files)
     errors = []
+
+    def finding(path, signature, kind, message):
+        errors.append(message)
+        if findings is not None:
+            findings[path, signature, kind] = message
+
     for path, data in files.items():
         if not path.startswith('tests/') or not path.endswith(('.py', '.mjs', '.js')):
             continue
         calls, literals = read_calls(path, data.decode('utf-8-sig'))
         if not calls:
             continue
+        if read_sites is not None:
+            read_sites.update({(path, signature): expression for signature, expression in calls.items()})
         referenced = referenced_paths(path, literals, files)
         frozen |= referenced
         known = declarations.get(path, {})
         for signature, expression in calls.items():
             declaration = known.get(signature)
             if declaration is None:
-                errors.append('%s: undeclared file read %s; declare its repository inputs or generated/system/product scope in tools/ci-input-reads.json' % (path, expression[:160]))
+                finding(path, signature, 'undeclared', '%s: undeclared file read %s; declare its repository inputs or generated/system/product scope in tools/ci-input-reads.json' % (path, expression[:160]))
                 continue
             if not isinstance(declaration, dict) or set(declaration) != {'scope', 'inputs'} or declaration['scope'] not in ('repository', 'generated/system/product'):
-                errors.append(path + ': invalid read declaration')
+                finding(path, signature, 'invalid', path + ': invalid read declaration')
                 continue
             inputs = declaration['inputs']
             if not isinstance(inputs, list) or not all(isinstance(p, str) and p in files for p in inputs):
-                errors.append(path + ': declared read input missing from tracked source')
+                finding(path, signature, 'missing-input', path + ': declared read input missing from tracked source')
                 continue
             # Definition freezing and execution reachability are separate.
             # Product stays editable; the execution graph retains these real edges.
@@ -196,6 +204,32 @@ def source_files(root, head):
         files[path] = data
     require(cursor == len(raw), 'unexpected source objects')
     return files
+
+
+def require_matching_reads(root, base, head):
+    """Check the audited input lists before starting a hosted run."""
+    before, after = source_files(root, base), source_files(root, head)
+    before_sites, after_sites = {}, {}
+    before_findings, after_findings = {}, {}
+    try:
+        declarations = json.loads(before['tools/ci-input-reads.json'])
+        require(isinstance(declarations, dict), 'invalid base read declarations')
+        before_paths, _ = discover(before, declarations, read_sites=before_sites, findings=before_findings)
+        after_paths, _ = discover(after, declarations, read_sites=after_sites, findings=after_findings)
+    except (ValueError, KeyError, SyntaxError, TypeError, AttributeError, RecursionError) as error:
+        raise Refused('unreadable test input audit: %s' % error) from error
+
+    differences = []
+    for label, paths, sites, other_sites, findings, other_findings in (
+            ('added', after_paths - before_paths, after_sites, before_sites, after_findings, before_findings),
+            ('missing', before_paths - after_paths, before_sites, after_sites, before_findings, after_findings)):
+        differences.extend('%s path %r' % (label, path) for path in sorted(paths))
+        differences.extend('%s read in %r: %r' % (label, path, sites[path, key])
+                           for path, key in sorted(sites.keys() - other_sites.keys()))
+        differences.extend('%s audit finding: %r' % (label, findings[key])
+                           for key in sorted(findings.keys() - other_findings.keys()))
+    require(not differences, 'test input reads differ from the base:\n' + '\n'.join(differences))
+    return {'paths': len(before_paths), 'read_sites': len(before_sites), 'findings': len(before_findings)}
 
 
 def _module(name, files):

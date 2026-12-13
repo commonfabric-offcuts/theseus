@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
 from pathlib import Path
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
 
 from tools import release_check
 from tools import ci_input_reads as scoped
+from tools import hosted_checks
 
 
 def fixture():
@@ -21,6 +25,79 @@ def fixture():
         'aim_next/store.py': b'from __future__ import annotations\n',
         'web/app.mjs': b'export const x = 1;\n',
     }
+
+
+class HostedChecksReadGate(unittest.TestCase):
+    base, head = 'a' * 40, 'b' * 40
+    branch = 'fixture/checked'
+    path = 'tests/test_audit.py'
+    old_call = b"open(known_name)\n"
+
+    def start(self, before, after, mode, *, remote_head=None):
+        argv = ['--repo', '/checkout', '--base', self.base, '--head', self.head,
+                '--repository', 'owner/repo', mode, self.branch]
+        trees = {self.base: before, self.head: after}
+        console, errors = io.StringIO(), io.StringIO()
+        with patch.object(scoped, 'git') as git, \
+                patch.object(scoped, 'source_files', side_effect=lambda _, sha: trees[sha]) as source, \
+                patch.object(hosted_checks.github_commands, 'read_command',
+                             return_value=self.head if remote_head is None else remote_head) as remote, \
+                patch.object(hosted_checks.subprocess, 'run') as dispatch, \
+                redirect_stdout(console), redirect_stderr(errors):
+            status = hosted_checks.main(argv)
+        self.assertEqual([call.args[1] for call in source.call_args_list], [self.base, self.head])
+        git.assert_called_once_with(Path('/checkout'), 'check-ref-format', 'refs/heads/' + self.branch)
+        return status, errors.getvalue(), remote, dispatch
+
+    def test_same_read_list_dispatches_and_preserves_base_findings(self):
+        before = dict(fixture(), **{self.path: self.old_call})
+        after = dict(before, **{'web/app.mjs': b'export const x = 2;\n',
+                               self.path: b'open( known_name )\n'})
+        status, errors, remote, dispatch = self.start(before, after, '--dispatch-ref')
+        self.assertEqual((status, errors), (0, ''))
+        remote.assert_called_once()
+        dispatch.assert_called_once_with(
+            ['gh', 'workflow', 'run', 'checks.yml', '--repo', 'owner/repo', '--ref', self.branch], check=True)
+
+    def test_new_or_missing_reads_refuse_before_any_dispatch(self):
+        before = dict(fixture(), **{self.path: self.old_call})
+        for calls, expected in (
+                (self.old_call + b"open(other_name)\n", "added read in 'tests/test_audit.py': 'open(other_name)'"),
+                (b'pass\n', "missing read in 'tests/test_audit.py': 'open(known_name)'"),
+                (self.old_call * 2, "added read in 'tests/test_audit.py': 'open(known_name)'")):
+            for mode in ('--dispatch-ref', '--push-branch'):
+                with self.subTest(calls=calls, mode=mode):
+                    status, errors, remote, dispatch = self.start(before, dict(before, **{self.path: calls}), mode)
+                    self.assertEqual(status, 2)
+                    self.assertIn(expected, errors)
+                    remote.assert_not_called()
+                    dispatch.assert_not_called()
+
+    def test_discover_paths_change_if_a_read_literal_starts_resolving(self):
+        before = dict(fixture(), **{self.path: b"open('docs/fixture.md')\n"})
+        after = dict(before, **{'docs/fixture.md': b'a new committed file'})
+        status, errors, remote, dispatch = self.start(before, after, '--dispatch-ref')
+        self.assertEqual(status, 2)
+        self.assertIn("added path 'docs/fixture.md'", errors)
+        remote.assert_not_called()
+        dispatch.assert_not_called()
+
+    def test_dispatch_ref_must_still_name_the_audited_commit(self):
+        files = fixture()
+        status, errors, remote, dispatch = self.start(files, files, '--dispatch-ref', remote_head=self.base)
+        self.assertEqual(status, 2)
+        self.assertIn('does not name the audited head', errors)
+        remote.assert_called_once()
+        dispatch.assert_not_called()
+
+    def test_equal_lists_push_the_exact_commit(self):
+        files = fixture()
+        status, errors, remote, dispatch = self.start(files, files, '--push-branch')
+        self.assertEqual((status, errors), (0, ''))
+        remote.assert_not_called()
+        dispatch.assert_called_once_with(
+            ['/usr/bin/git', '-C', '/checkout', 'push', '--', 'https://github.com/owner/repo.git',
+             self.head + ':refs/heads/' + self.branch], check=True)
 
 
 class Reachability(unittest.TestCase):

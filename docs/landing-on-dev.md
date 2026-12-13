@@ -334,6 +334,12 @@ directory for inspection and use a fresh destination for the next attempt.
 - Keep draft and stacked PRs on scoped checks. Push drafts with `[skip ci]`
   or the equivalent. Run full GitHub Checks only on a ready, unstacked PR
   for a schema step or immediately before build-master freezes its exact head.
+- Start deliberate full runs from the serving checkout's
+  `tools/hosted_checks.py`. Pass the candidate checkout via `--repo`, the
+  full verified `--base` and `--head` commits, and GitHub `--repository OWNER/REPO`.
+  Use `--dispatch-ref BRANCH` for a dedicated preliminary branch that already
+  names the head and `--push-branch BRANCH` to start a confirming PR run by
+  pushing the exact head. The command checks read equality before either action.
 - Before starting a schema step's full run, run these locally on both the
   candidate and the Dev control tree: the schema test fixtures, every Python
   test that exercises a migration (old steps included, not only the new
