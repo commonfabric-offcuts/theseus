@@ -9,8 +9,10 @@ import sqlite3
 import time
 from urllib.parse import urlencode
 
-from .contract import LIMITS, READABLE, Refusal, _json
+from .contract import LIMITS, READABLE, Refusal, _identifier, _json
 from .dossier_tags import PLACE_NAMES, _normalize, _tag_name, shown_tags
+from .file_tags import FILE_AVAILABLE, visible_file_carrier
+from .knowledge import RECALL_READABLE, SOURCE_LIMIT
 from .message_edit import mark, plain, withheld
 from .notebook_cards import searchable_cards
 from .search_index import CURRENT_MESSAGE
@@ -20,11 +22,12 @@ from .stacks import StackRoots, current_acts, dossier_members
 from .whispers import VISIBLE
 
 
-KINDS = ('dossier', 'page', 'file', 'link', 'topic', 'outcome', 'person', 'release', 'item', 'trash')
+KINDS = ('knowledge', 'dossier', 'page', 'file', 'link', 'topic', 'outcome', 'person', 'release', 'item', 'trash')
 DEFAULT_KINDS = KINDS[:-2]
 TAG_RESOURCE_KINDS = ('page', 'file', 'link')
 MAX_RESULTS = 30
 MAX_MATCH_ROWS = 1536
+KNOWLEDGE_SOURCE_PREVIEW = 2
 BUDGET_SECONDS = .075
 TAG_SUGGESTION_SECONDS = .005
 # A message's source remains fenced by the same topic and whisper rules as a
@@ -41,6 +44,14 @@ SEARCH_FIELDS = f"""
 d.id,d.source,d.source_id,d.kind,d.scope_kind,d.scope_id,d.field,d.ref,{RESULT_COLUMNS},
 CASE WHEN d.field='waiting' THEN d.words END AS waiting_words,coalesce(edited.revision,1) AS revision
 """
+NOTEBOOK_FIELDS = """
+saved.title AS page_title,saved.author_id AS page_author,saved.revision AS page_revision,
+saved.deleted AS page_deleted
+"""
+NOTEBOOK_JOIN = """
+LEFT JOIN memory_items notebook ON d.source='page' AND notebook.id=d.source_id
+LEFT JOIN memory_revisions saved ON saved.item_id=notebook.id AND saved.revision=notebook.current_revision
+"""
 SEARCH_COLUMNS = f"""
 SELECT {SEARCH_FIELDS},
        CASE WHEN d.source='page' AND d.field='page' THEN
@@ -48,12 +59,14 @@ SELECT {SEARCH_FIELDS},
                  THEN highlight(search_fts,0,:open,:close) END
             ELSE snippet(search_fts,0,:open,:close,'…',24) END AS marked
 """
-MATCH = SEARCH_COLUMNS + f"""
+NOTEBOOK_COLUMNS = SEARCH_COLUMNS + ", " + NOTEBOOK_FIELDS
+MATCH = NOTEBOOK_COLUMNS + f"""
 FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
 LEFT JOIN topics t ON d.scope_kind='topic' AND t.id=d.scope_id
 LEFT JOIN workspaces w ON w.id=CASE d.scope_kind WHEN 'topic' THEN t.workspace_id WHEN 'workspace' THEN d.scope_id END
 LEFT JOIN messages m ON d.source IN ('message','cover','release') AND m.id=d.source_id AND m.topic_id=t.id
 {LATEST_EDIT}
+{NOTEBOOK_JOIN}
 WHERE search_fts MATCH :expression
   AND (d.source NOT IN ('message','cover','release') OR (m.id IS NOT NULL AND {VISIBLE}))
   AND (d.scope_kind='instance' OR (d.scope_kind='topic' AND t.id IS NOT NULL AND {READABLE})
@@ -70,11 +83,67 @@ WHERE search_fts MATCH :expression
   AND (d.source<>'page' OR CASE
        WHEN d.field='draft_title' THEN :agent
        WHEN NOT :agent THEN 1
-       ELSE NOT EXISTS (
-           SELECT 1 FROM memory_items p JOIN memory_revisions r ON r.item_id=p.id AND r.revision=p.current_revision
-           WHERE p.id=d.source_id AND r.draft=1)
+       ELSE saved.draft IS NOT 1
        END)
 """
+
+# Fact keys use a separate allowance so new Knowledge hits cannot crowd out
+# existing groups. Fetch snippets and source previews only for returned hits.
+KNOWLEDGE_FROM = """
+FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
+CROSS JOIN knowledge_facts f ON f.id=d.source_id AND f.topic_id=d.scope_id
+CROSS JOIN workspaces w ON w.id=f.workspace_id
+"""
+KNOWLEDGE_KEYS = "SELECT d.id,d.source_id " + KNOWLEDGE_FROM + """
+WHERE search_fts MATCH :expression AND d.source='knowledge' AND d.kind='knowledge'
+  AND f.state='current'
+  AND (:topic IS NULL OR f.topic_id=:topic)
+  AND (:workspace IS NULL OR f.workspace_id=:workspace OR EXISTS (
+      SELECT 1 FROM knowledge_links link WHERE link.fact_id=f.id AND link.target_kind='workspace'
+        AND link.rel='linked_into' AND link.target_id=:workspace))
+  AND search_fts.rowid BETWEEN :fact_floor AND :fact_ceiling
+  AND (w.owner_id=:actor OR EXISTS (
+       SELECT 1 FROM workspace_members s WHERE s.workspace_id=w.id AND s.actor_id=:actor))
+ORDER BY search_fts.rowid DESC
+"""
+KNOWLEDGE_HIT = """
+SELECT d.id AS document,f.id,f.topic_id,f.subject,f.words,f.revision,f.author_id,f.created_ms,
+       w.id AS workspace_id,w.title AS workspace_title,
+       (SELECT title FROM topics WHERE id=f.topic_id) AS topic_title,
+       snippet(search_fts,0,:open,:close,'…',24) AS marked
+""" + KNOWLEDGE_FROM + """
+WHERE search_fts MATCH :expression
+"""
+
+KNOWLEDGE_SOURCES = """
+SELECT s.fact_id,s.kind,s.ref,s.label
+FROM json_each(:facts) f CROSS JOIN knowledge_sources s ON s.rowid IN (
+    SELECT rowid FROM knowledge_sources WHERE fact_id=f.value ORDER BY kind,ref LIMIT :source_limit
+)
+ORDER BY s.fact_id,s.kind,s.ref
+"""
+
+# Match _message_access, including a source delivered directly to a reader
+# who cannot see the rest of the topic.
+KNOWLEDGE_SOURCE_MESSAGES = f"""
+SELECT m.id,m.topic_id FROM json_each(:refs) r CROSS JOIN messages m ON m.id=r.value
+LEFT JOIN topics t ON t.id=m.topic_id LEFT JOIN workspaces w ON w.id=t.workspace_id
+WHERE {VISIBLE} AND ((w.id IS NOT NULL AND {READABLE}) OR EXISTS (
+    SELECT 1 FROM deliveries d INDEXED BY ordinary_message_delivery
+    CROSS JOIN delivery_reasons reason ON reason.delivery_id=d.id
+    WHERE d.message_id=m.id AND d.recipient_id=:actor AND d.answer_id IS NULL AND reason.reason='addressed'
+))
+"""
+
+KNOWLEDGE_SOURCE_PAGES = f"""
+SELECT p.id,p.scope_id FROM json_each(:refs) r CROSS JOIN memory_items p ON p.id=r.value
+CROSS JOIN memory_revisions v ON v.item_id=p.id AND v.revision=p.current_revision
+LEFT JOIN topics t ON p.scope_kind='topic' AND t.id=p.scope_id
+JOIN workspaces w ON w.id=CASE p.scope_kind WHEN 'topic' THEN t.workspace_id WHEN 'workspace' THEN p.scope_id END
+WHERE v.deleted=0 AND (:agent=0 OR v.draft=0)
+  AND ((p.scope_kind='topic' AND {READABLE}) OR (p.scope_kind='workspace' AND {RECALL_READABLE}))
+"""
+
 
 TAG_MATCH = dossier_members("SELECT value FROM json_each(:tagged)") + SEARCH_COLUMNS + f"""
 FROM members p CROSS JOIN messages m ON m.id=p.id
@@ -108,12 +177,13 @@ LEFT JOIN topics t ON d.scope_kind='topic' AND t.id=d.scope_id
 JOIN workspaces w ON w.id=CASE d.scope_kind WHEN 'topic' THEN t.workspace_id ELSE d.scope_id END
 LEFT JOIN messages m ON d.source='message' AND m.id=d.source_id AND m.topic_id=t.id
 {LATEST_EDIT}
+{NOTEBOOK_JOIN}
 """
-TAG_RESOURCE_MATCH = SEARCH_COLUMNS + TAG_RESOURCE_FROM + """
+TAG_RESOURCE_MATCH = NOTEBOOK_COLUMNS + TAG_RESOURCE_FROM + """
 CROSS JOIN search_fts ON search_fts.rowid=d.id WHERE search_fts MATCH :expression
 """
 TAG_RESOURCE_ONLY = f"""
-SELECT {SEARCH_FIELDS},
+SELECT {SEARCH_FIELDS},{NOTEBOOK_FIELDS},
        CASE WHEN d.source!='page' OR instr(d.words,'<!-- theseus-card: ')=0
             THEN substr(d.words,1,{MAX_EXCERPT_CHARACTERS}) END AS marked
 {TAG_RESOURCE_FROM}
@@ -238,7 +308,6 @@ class SearchResults:
         self.db, self.actor = db, actor
         self.roots = StackRoots(db, actor)
         self.acts = {}
-        self.pages = {}
 
     def _acts(self, identity):
         if identity not in self.acts:
@@ -286,23 +355,18 @@ class SearchResults:
 
     def _page(self, row):
         identity = row['source_id']
-        if identity not in self.pages:
-            self.pages[identity] = self.db.execute(
-                'SELECT r.title,r.author_id,r.revision,r.deleted FROM memory_items p JOIN memory_revisions r '
-                'ON r.item_id=p.id AND r.revision=p.current_revision WHERE p.id=?', (identity,)).fetchone()
-        page = self.pages[identity]
-        if page is None or page['deleted']:
+        if row['page_revision'] is None or row['page_deleted']:
             return None
         location = {row['scope_kind']: row['scope_id'], 'page': identity}
         field = 'title' if row['field'] == 'draft_title' else row['field']
-        match = {'field': field, 'page_id': identity, 'revision': page['revision']}
+        match = {'field': field, 'page_id': identity, 'revision': row['page_revision']}
         if row['kind'] == 'file':
             found = self.db.execute('SELECT name FROM media_intents WHERE id=?', (row['ref'],)).fetchone()
             if found is None:
                 return None
             match['media_id'] = row['ref']
-            return 'file', row['ref'], found['name'], page['author_id'], None, False, match, location
-        return 'page', identity, page['title'], page['author_id'], None, False, match, location
+            return 'file', row['ref'], found['name'], row['page_author'], None, False, match, location
+        return 'page', identity, row['page_title'], row['page_author'], None, False, match, location
 
     def read(self, row, *, tagged_file=False):
         source, key, scope = (row[name] for name in ('source', 'source_id', 'scope_id'))
@@ -371,6 +435,82 @@ class Search:
                           'Choose --outcome, --topic, or --everywhere when there is no single outcome')
         return {'outcome': workspaces[0][0]}
 
+    def _search_fact_sources(self, db, actor, actor_kind, hits, topics):
+        # Read at most SOURCE_LIMIT candidates per fact in the selected page.
+        sources = db.execute(KNOWLEDGE_SOURCES, {'facts': _json(list(hits)), 'source_limit': SOURCE_LIMIT}).fetchall()
+        refs = {'message': set(), 'page': set()}
+        for source in sources:
+            kind, ref = source['kind'], source['ref']
+            if kind not in refs or kind == 'message' and withheld(ref):
+                continue
+            try:
+                refs[kind].add(_identifier(ref))
+            except Refusal:
+                continue
+        visible = {'message': set(), 'page': set()}
+        if refs['message']:
+            for row in db.execute(KNOWLEDGE_SOURCE_MESSAGES, {'refs': _json(sorted(refs['message'])), 'actor': actor}):
+                try:
+                    _identifier(row['topic_id'])
+                except Refusal:
+                    # A malformed stored topic cannot grant access. An
+                    # addressed delivery can still grant access to its source.
+                    try:
+                        self._message_access(db, actor, row['id'])
+                    except Refusal:
+                        continue
+                visible['message'].add(row['id'])
+        if refs['page']:
+            params = {'refs': _json(sorted(refs['page'])), 'actor': actor, 'agent': actor_kind == 'agent'}
+            for row in db.execute(KNOWLEDGE_SOURCE_PAGES, params):
+                try:
+                    _identifier(row['scope_id'])
+                except Refusal:
+                    continue
+                visible['page'].add(row['id'])
+        for source in sources:
+            fact_id, kind, ref = source['fact_id'], source['kind'], source['ref']
+            preview = hits[fact_id]['sources']
+            if len(preview) == KNOWLEDGE_SOURCE_PREVIEW or (kind in visible and ref not in visible[kind]):
+                continue
+            if kind == 'file':
+                owned = db.execute("SELECT 1 FROM media_intents i WHERE i.id=? AND i.actor_id=? AND " +
+                                   FILE_AVAILABLE, (ref, actor)).fetchone()
+                if not owned and not visible_file_carrier(db, actor, topics[fact_id], ref):
+                    continue
+            preview.append({'kind': kind, 'ref': ref, 'label': _label(source['label'])})
+
+    def _search_fact_page(self, db, documents, params):
+        first, last = min(documents), max(documents)
+        if last - first <= MAX_MATCH_ROWS:
+            # Use one posting-list seek for nearby hits, while keeping just
+            # the keys selected by the authorized scan and cursor.
+            return db.execute(
+                KNOWLEDGE_HIT + " AND search_fts.rowid BETWEEN :first AND :last "
+                "AND d.id IN (SELECT value FROM json_each(:documents)) ORDER BY search_fts.rowid DESC",
+                dict(params, first=first, last=last, documents=_json(documents)))
+        return (db.execute(KNOWLEDGE_HIT + " AND search_fts.rowid=:document",
+                           dict(params, document=document)).fetchone() for document in documents)
+
+    def _search_fact_hit(self, fact, params):
+        if fact is None:
+            return None
+        excerpt = _snippet(fact['marked'], params['open'], params['close'])
+        if excerpt is None:
+            return None
+        return {
+            'id': fact['id'], 'title': _label(fact['subject']), 'words': _label(fact['words']),
+            'path': [_label(fact['workspace_title']), _label(fact['topic_title'])],
+            'outcome': {'id': fact['workspace_id'], 'title': _label(fact['workspace_title'])},
+            'excerpt': excerpt['text'], 'match': {
+                'field': 'knowledge', 'fact_id': fact['id'], 'revision': fact['revision'],
+                'count': 1, 'start': excerpt['start'], 'end': excerpt['end'],
+            },
+            'archived': False, 'updated_at': fact['created_ms'], 'author': fact['author_id'],
+            'url': '?' + urlencode({'topic': fact['topic_id']}),
+            'sources': [],
+        }
+
     def _view_search(self, db, actor, args):
         query = args.get('query')
         tag, words = tag_filter(query)
@@ -427,12 +567,13 @@ class Search:
         actor_kind = self._actor(db, actor)['kind']
         params = {'expression': expression, 'actor': actor, 'agent': actor_kind == 'agent',
                   'open': opening, 'close': closing, 'topic': scope.get('topic'), 'workspace': scope.get('outcome')}
-        for index, kind in enumerate(sorted(sources)):
+        indexed_kinds = sorted(sources - {'knowledge'})
+        for index, kind in enumerate(indexed_kinds):
             params[f'k{index}'] = kind
-        placeholders = ','.join(f':k{index}' for index in range(len(sources)))
+        placeholders = ','.join(f':k{index}' for index in range(len(indexed_kinds)))
         budget_finished = False
         too_many_tags = False
-        too_many_matches = False
+        capped_matches = set()
         deadline = time.monotonic() + BUDGET_SECONDS
 
         def expire():
@@ -440,12 +581,11 @@ class Search:
             budget_finished |= time.monotonic() >= deadline
             return int(budget_finished)
 
-        def bounded_matches(statement):
-            nonlocal too_many_matches
+        def bounded_matches(statement, kind=None):
             rows = db.execute(statement + f' LIMIT {MAX_MATCH_ROWS + 1}', params)
             for ordinal, row in enumerate(rows):
                 if ordinal == MAX_MATCH_ROWS:
-                    too_many_matches = True
+                    capped_matches.add(kind)
                     break
                 yield row
 
@@ -469,7 +609,8 @@ class Search:
             statements = []
             tagged_files = []
             if tag is None or (place in ('Archived', 'Trash') and expression):
-                statements.append(MATCH + f' AND d.kind IN ({placeholders}) ORDER BY search_fts.rowid DESC')
+                if placeholders:
+                    statements.append(MATCH + f' AND d.kind IN ({placeholders}) ORDER BY search_fts.rowid DESC')
             else:
                 params['tag_key'] = tag_key
                 if params['topic'] is not None:
@@ -549,8 +690,32 @@ class Search:
             db.set_progress_handler(None, 0)
             notebook.close()
 
-        budget_finished |= too_many_tags or too_many_matches
+        # A completed scan retains its totals and cursors when the other scan
+        # hits its row cap or runs out of the shared time budget afterward.
+        other_partial = budget_finished or too_many_tags or None in capped_matches
+        if 'knowledge' in groups and not expire():
+            db.set_progress_handler(expire, 250)
+            try:
+                count, first, last = db.execute(
+                    "SELECT count(*),min(id),max(id) FROM (SELECT id FROM search_documents "
+                    "INDEXED BY search_document_source WHERE source='knowledge' LIMIT ?)",
+                    (MAX_MATCH_ROWS + 1,),
+                ).fetchone()
+                if count:
+                    # A short indexed probe supplies the FTS interval when it
+                    # covers every fact. A full probe leaves the interval open.
+                    params['fact_floor'], params['fact_ceiling'] = ((first, last) if count <= MAX_MATCH_ROWS
+                                                                    else (1, 2**63 - 1))
+                    for row in bounded_matches(KNOWLEDGE_KEYS, 'knowledge'):
+                        groups['knowledge'][row['source_id']] = {'id': row['source_id'], '_ordinal': row['id']}
+            except sqlite3.OperationalError as error:
+                if not budget_finished or str(error) != 'interrupted':
+                    raise
+            finally:
+                db.set_progress_handler(None, 0)
+
         output = []
+        any_partial = False
         group_budget = (LIMITS['summary_utf8_bytes'] - 2048) // len(groups)
         for kind, records in groups.items():
             rows = sorted(records.values(), key=lambda row: (-row['_ordinal'], row['id']))
@@ -558,19 +723,53 @@ class Search:
             candidates = remaining[:limit]
             tags = (shown_tags(db, actor, [row['id'] for row in candidates])
                     if kind == 'dossier' and actor_kind == 'human' and candidates else {})
+            hits = {}
+            if kind == 'knowledge' and candidates and not expire():
+                db.set_progress_handler(expire, 250)
+                try:
+                    fact_hits, topics, origins = {}, {}, {}
+                    for fact in self._search_fact_page(db, [row['_ordinal'] for row in candidates], params):
+                        hit = self._search_fact_hit(fact, params)
+                        if hit is not None:
+                            origin = fact['workspace_id']
+                            if params['workspace'] is not None and origin != params['workspace']:
+                                if origin not in origins:
+                                    origins[origin] = self._knowledge_outcome(
+                                        db, actor, {"id": origin, "title": fact['workspace_title']})
+                                hit['linked_from'] = origins[origin]
+                            hits[fact['document']] = hit
+                            fact_hits[fact['id']] = hit
+                            topics[fact['id']] = fact['topic_id']
+                    if fact_hits:
+                        self._search_fact_sources(db, actor, actor_kind, fact_hits, topics)
+                except sqlite3.OperationalError as error:
+                    if not budget_finished or str(error) != 'interrupted':
+                        raise
+                finally:
+                    db.set_progress_handler(None, 0)
             page, page_bytes = [], 0
             for row in candidates:
+                if kind == 'knowledge':
+                    hit = hits.get(row['_ordinal'])
+                    if hit is None:
+                        continue
+                    row.update(hit)
                 names = tags.get(row['id'])
                 if names:
                     row.update(tags=[tag['name'] for tag in names[:2]], more_tags=max(0, len(names) - 2))
                 item_bytes = len(_json(plain(row)).encode('utf-8')) + 1
+                while item_bytes > group_budget and row.get('sources'):
+                    row['sources'].pop()
+                    item_bytes = len(_json(plain(row)).encode('utf-8')) + 1
                 if page_bytes + item_bytes > group_budget:
                     break
                 page.append(row)
                 page_bytes += item_bytes
-            more = (None if budget_finished or not page or len(remaining) <= len(page) else
+            partial = (budget_finished or 'knowledge' in capped_matches) if kind == 'knowledge' else other_partial
+            any_partial |= partial
+            more = (None if partial or not page or len(remaining) <= len(page) else
                     _page_token(fingerprint, kind, page[-1]['_ordinal'], page[-1]['id']))
-            output.append({'kind': kind, 'total': None if budget_finished else len(rows), 'more': more,
+            output.append({'kind': kind, 'total': None if partial else len(rows), 'more': more,
                            'results': [{key: value for key, value in row.items() if key != '_ordinal'} for row in page]})
-        answer.update(partial=budget_finished, groups=output)
+        answer.update(partial=any_partial, groups=output)
         return answer

@@ -1,5 +1,7 @@
 import { notTaken, NOT_TAKEN } from './api.mjs';
+import { AGENT_PALETTE } from './author-colors.mjs';
 import { messageOf } from './links.mjs';
+import { openMessageMenu } from './message-menu.mjs';
 import { searchExcerpt } from './search-excerpt.mjs';
 
 const count = value => value.toLocaleString();
@@ -15,16 +17,31 @@ function httpUrl(words) {
   return null;
 }
 
+function pathReference(words) {
+  const split = words.lastIndexOf(':');
+  if (split < 1 || !words.slice(0, split).trim() || !/^0*[1-9][0-9]*$/.test(words.slice(split + 1))) return null;
+  return words;
+}
+
 const messageReference = words => /^m-[a-zA-Z0-9_-]+$/.test(words) ? words : messageOf(words)?.messageId;
 
 export class TopicKnowledge {
-  constructor({ host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions }) {
-    Object.assign(this, { host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions });
+  constructor({ host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations }) {
+    Object.assign(this, { host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail });
     this.doc = host.ownerDocument;
+    this.destinations = destinations ?? detail?.destinations;
     this.groups = new Map();
     this.cursors = new Set();
     this.abort = new AbortController();
     this.cursor = null;
+    this.card = this.node('aside', 'knowledge-card');
+    this.card.id = detail ? 'pencil-fact-card' : 'knowledge-fact-card';
+    this.card.setAttribute('aria-label', 'Fact card');
+    this.card.hidden = true;
+    if (detail) {
+      host.replaceChildren(this.card);
+      return;
+    }
     this.summary = this.node('p', 'knowledge-summary');
     this.sectionCount = this.node('span', 'knowledge-section-count');
     this.status = this.node('p', 'knowledge-status');
@@ -33,14 +50,10 @@ export class TopicKnowledge {
     this.list.id = 'knowledge-groups';
     this.more = this.button('More facts', () => this.load({ reset: this.retryReset }), 'knowledge-more');
     this.more.hidden = true;
-    this.card = this.node('aside', 'knowledge-card');
-    this.card.id = 'knowledge-fact-card';
-    this.card.setAttribute('aria-label', 'Fact card');
-    this.card.hidden = true;
-    this.cardSheet = this.node('dialog', 'knowledge-card-sheet');
-    this.cardSheet.setAttribute('aria-label', 'Fact details');
-    this.cardSheet.addEventListener('cancel', event => {
+    this.card.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
+      event.stopPropagation();
       this.closeCard();
     });
     this.add = this.button('＋ Add a fact', () => this.edit(), 'knowledge-outline');
@@ -55,10 +68,8 @@ export class TopicKnowledge {
     this.columns.append(this.list, this.card);
     section.append(head, this.status, this.columns, this.more);
     const eyebrow = this.node('p', 'knowledge-small-caps knowledge-eyebrow', 'Knowledge');
-    host.replaceChildren(eyebrow, this.summary, section, this.cardSheet);
+    host.replaceChildren(eyebrow, this.summary, section);
     this.phone = this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)');
-    this.syncCardPlacement = () => this.placeCard();
-    this.phone.addEventListener('change', this.syncCardPlacement);
     host.hidden = false;
   }
 
@@ -83,6 +94,7 @@ export class TopicKnowledge {
   }
 
   load({ reset = false, read = null } = {}) {
+    if (this.detail) return this.detail.refresh();
     if (this.loading) {
       return reset ? this.loading.catch(() => {}).then(() => {
         if (this.active()) return this.load({ reset, read });
@@ -105,7 +117,15 @@ export class TopicKnowledge {
       if (!this.active()) return;
       if (answer.topic_id !== this.topic.id || answer.outcome.id !== this.topic.workspace_id)
         throw Error('The facts belong to a different topic.');
+      const firstPage = cursor ? null : JSON.stringify(answer);
+      if (firstPage && firstPage === this.firstPage && this.cursors.size === 1 && !this.retryReset) {
+        this.status.textContent = this.groups.size ? '' : 'No facts in this topic yet.';
+        return;
+      }
+      const menuAnchor = !cursor && this.factMenu?.root.contains(this.doc.activeElement) ? this.factMenu.anchor : null;
       if (!cursor) {
+        this.firstPage = firstPage;
+        this.factMenu?.close(false);
         this.groups.clear();
         this.cursors.clear();
         this.list.replaceChildren();
@@ -122,11 +142,13 @@ export class TopicKnowledge {
       this.more.hidden = !this.cursor;
       this.status.textContent = this.groups.size ? '' : 'No facts in this topic yet.';
       this.restoreCardFocus();
+      if (menuAnchor) this.replacementButton(menuAnchor).focus({ preventScroll: true });
     } catch (error) {
       if (!this.active()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
-        this.cursor = null;
+        this.cursor = this.firstPage = null;
         this.cursors.clear();
+        this.factMenu?.close(false);
         this.groups.clear();
         this.list.replaceChildren();
         this.dialog?.close();
@@ -156,6 +178,16 @@ export class TopicKnowledge {
     if (this.active() && this.cardId) await this.showCard(this.cardId, this.cardOpener, false, read);
   }
 
+  async refreshSearchCard(anchor) {
+    if (!this.active() || !this.cardId) return;
+    if (!this.cardSnapshot) {
+      // The first read must finish its Search revision check before any content can paint.
+      this.searchRecheck = { request: this.cardRequest, requireCurrent: this.cardId === anchor };
+      return;
+    }
+    await this.showCard(this.cardId, this.cardOpener, false, this.view.bind(this), { requireCurrent: this.cardId === anchor });
+  }
+
   appendGroup({ subject, current_count: currentCount, facts }) {
     let group = this.groups.get(subject);
     if (!group) {
@@ -178,18 +210,57 @@ export class TopicKnowledge {
       line.append(words);
       if (fact.in_context) line.append(this.contextMark());
       if (fact.state === 'wrong') line.append(this.node('span', 'knowledge-disputed', 'Disputed'));
-      const actions = this.button('⋯', () => this.showCard(fact.fact_id, actions, true), 'knowledge-fact-actions');
+      const actions = this.button('⋯', () => this.showActions(fact, actions), 'knowledge-fact-actions');
       actions.setAttribute('aria-label', 'Actions for ' + fact.words);
-      actions.setAttribute('aria-controls', 'knowledge-fact-card');
+      actions.setAttribute('aria-haspopup', 'menu');
+      actions.setAttribute('aria-expanded', 'false');
+      actions.dataset.actionFactId = fact.fact_id;
       line.append(actions);
       const meta = this.node('div', 'knowledge-fact-meta');
       this.addSources(meta, fact.sources, true);
       if (meta.childElementCount) this.addSourceSeparator(meta);
       meta.append(this.node('span', '', this.actorName(fact.author_id) + ' · ' + date.format(fact.created_ms)));
-      row.append(line, meta);
+      row.append(line);
+      if (fact.linked_from) {
+        const origin = fact.linked_from;
+        words.dataset.linkedFact = actions.dataset.linkedFact = fact.fact_id;
+        const source = this.node('div', 'knowledge-linked-from', '↗ from ');
+        const chip = this.node('span', 'knowledge-outcome', origin.title);
+        chip.title = origin.title;
+        if (AGENT_PALETTE.includes(origin.color)) chip.dataset.color = origin.color;
+        source.append(chip);
+        row.append(source);
+      }
+      row.append(meta);
       if (fact.supersedes) this.appendHistory(row, fact.supersedes, fact.created_ms);
       group.list.append(row);
     }
+  }
+
+  factActions(fact) {
+    const actions = [];
+    if (fact.state === 'current') {
+      actions.push({ key: 'pin', label: fact.pinned ? 'Unpin' : 'Pin', glyph: fact.pinned ? 'unpin' : 'star' });
+    }
+    actions.push({ key: 'correct', label: 'Correct…', glyph: 'pencil' },
+      { key: 'retire', label: 'Retire', glyph: 'trash' });
+    if (fact.state === 'current' && this.destinations) actions.push({ key: 'link', label: 'Link into…', glyph: 'link' });
+    return actions;
+  }
+
+  showActions(fact, anchor) {
+    const items = this.factActions(fact).map(action => ({ ...action, act: async () => {
+      const opened = await this.showCard(fact.fact_id, anchor);
+      if (!opened || !this.active() || this.cardId !== fact.fact_id ||
+          this.cardOpener?.dataset.actionFactId !== fact.fact_id) return;
+      if (opened.fact_revision !== fact.fact_revision) {
+        this.card.querySelector('.knowledge-status').textContent = 'This fact changed. Review its actions and try again.';
+        return;
+      }
+      this.card.querySelector(`[data-fact-action="${action.key}"]`)?.click();
+    } }));
+    this.factMenu = openMessageMenu({ anchor, items, label: 'Fact actions', sheet: this.phone?.matches, fit: true,
+      selectRow: false, doc: this.doc, win: this.doc.defaultView });
   }
 
   contextMark() {
@@ -203,7 +274,7 @@ export class TopicKnowledge {
   factButton(fact, classes = 'knowledge-fact-words') {
     const words = this.button(fact.words, () => this.showCard(fact.fact_id, words), classes);
     words.dataset.factId = fact.fact_id;
-    words.setAttribute('aria-controls', 'knowledge-fact-card');
+    words.setAttribute('aria-controls', this.card.id);
     return words;
   }
 
@@ -265,7 +336,7 @@ export class TopicKnowledge {
     return fact;
   }
 
-  async showCard(id, opener, actions = false, read = null) {
+  async showCard(id, opener, actions = false, read = null, { searchHit = null, requireCurrent = false } = {}) {
     let request = this.cardRequest;
     const close = this.button('Close', () => this.closeCard(), 'knowledge-outline');
     const status = this.node('p', 'knowledge-status', 'Opening fact…');
@@ -278,14 +349,30 @@ export class TopicKnowledge {
       if (!this.card.contains(opener)) this.cardOpener = opener;
       this.card.hidden = false;
       this.card.replaceChildren(close, status);
-      this.placeCard();
+      if (this.detail) this.host.hidden = false;
       close.focus({ preventScroll: true });
       this.card.scrollIntoView({ block: 'nearest' });
     }
     const current = () => this.active() && this.cardRequest === request;
     try {
-      const fact = await this.readFact(id, undefined, read);
+      let fact = await this.readFact(id, undefined, read);
+      while (this.searchRecheck && current() && this.searchRecheck.request === request) {
+        requireCurrent ||= this.searchRecheck.requireCurrent;
+        this.searchRecheck = null;
+        fact = await this.readFact(id, undefined, read);
+      }
       if (!current()) return;
+      if (searchHit && (fact.state !== 'current' || fact.fact_revision !== searchHit.revision)) {
+        this.cardId = null;
+        status.textContent = 'This fact changed after the search. Choose a current result.';
+        this.detail.refresh();
+        return;
+      }
+      if (requireCurrent && fact.state !== 'current') {
+        this.dialog?.close();
+        this.closeCard();
+        return;
+      }
       const snapshot = JSON.stringify(fact);
       if (read && this.cardSnapshot === snapshot) return;
       this.cardSnapshot = snapshot;
@@ -298,37 +385,58 @@ export class TopicKnowledge {
       }
       status.textContent = '';
       const meta = this.node('div', 'knowledge-card-meta');
-      meta.append(this.node('span', 'knowledge-outcome', fact.outcome.title),
-        this.node('span', 'knowledge-state', states[fact.state] ?? fact.state));
+      const outcome = this.node('span', 'knowledge-outcome', fact.outcome.title);
+      if (AGENT_PALETTE.includes(fact.outcome.color)) outcome.dataset.color = fact.outcome.color;
+      const state = this.node('span', 'knowledge-state', states[fact.state] ?? fact.state);
+      state.dataset.state = fact.state;
+      meta.append(outcome, state);
       if (fact.in_context) meta.append(this.contextMark());
       const sourceList = this.node('div', 'knowledge-source-list');
       this.addSources(sourceList, fact.sources);
       this.moreSources(sourceList, fact, current, status);
-      this.card.append(meta, this.node('p', 'knowledge-card-words', fact.words));
-      this.cardField('Sources', sourceList);
-      this.cardField('Added', (fact.added_by?.name ?? fact.author_id) + ' · ' + date.format(fact.created_ms));
-      if (fact.used_by.length) this.cardField('Used by', fact.used_by.map(use => use.actor?.name ?? use.user_id).join(', '));
-      if (fact.replaced_by) this.cardField('Replaced by', this.factButton(fact.replaced_by));
-      if (fact.supersedes) this.cardField('Earlier version', this.factButton(fact.supersedes, 'knowledge-history-words'));
+      const content = this.detail ? this.node('div', 'knowledge-card-content') : this.card;
+      if (this.detail) this.card.append(content);
+      content.append(meta, this.node('p', 'knowledge-card-words', fact.words));
+      this.cardField(content, 'Sources', sourceList);
+      this.cardField(content, 'Added', (fact.added_by?.name ?? fact.author_id) + ' · ' + date.format(fact.created_ms));
+      if (fact.used_by.length) this.cardField(content, 'Used by', fact.used_by.map(use => use.actor?.name ?? use.user_id).join(', '));
+      if (fact.replaced_by) this.cardField(content, 'Replaced by', this.factButton(fact.replaced_by));
+      if (fact.supersedes) this.cardField(content, 'Earlier version', this.factButton(fact.supersedes, 'knowledge-history-words'));
       if (fact.related.length) {
         const related = this.node('div', 'knowledge-related');
         for (const other of fact.related) related.append(this.factButton(other));
-        this.cardField('Related', related);
+        this.cardField(content, 'Related', related);
       }
-      this.cardField('Who reads', fact.who_reads);
-      if (fact.unchecked) this.cardField('Unchecked', fact.unchecked);
-      if (fact.topic_id === this.topic.id && ['current', 'wrong'].includes(fact.state)) {
+      this.cardField(content, 'Who reads', fact.who_reads);
+      if (fact.unchecked) this.cardField(content, 'Unchecked', fact.unchecked);
+      const isLinkedRow = this.cardOpener?.dataset.linkedFact === fact.fact_id;
+      if ((this.detail || fact.topic_id === this.topic?.id || isLinkedRow) && ['current', 'wrong'].includes(fact.state)) {
         const bar = this.node('div', 'knowledge-card-actions');
-        if (fact.state === 'current') bar.append(this.actionButton(fact, 'pin', fact.pinned ? 'Unpin' : 'Pin', status));
-        bar.append(this.button('Correct…', () => this.edit(fact), 'knowledge-outline'),
-          this.actionButton(fact, 'retire', 'Retire', status));
+        for (const { key, label } of this.factActions(fact)) {
+          const button = key === 'correct' ? this.button(label, () => this.edit(fact), 'knowledge-outline')
+            : key === 'link' ? this.button(label, () => this.link(fact), 'knowledge-outline')
+            : this.actionButton(fact, key, label, status);
+          button.dataset.factAction = key;
+          bar.append(button);
+        }
         this.card.append(bar);
         if (actions) bar.firstElementChild.focus({ preventScroll: true });
       }
+      if (this.detail && !read) this.card.scrollIntoView({ block: 'nearest' });
+      return fact;
     } catch (error) {
       if (!current()) return;
       if (read && error.details?.error?.code !== 'FORBIDDEN') throw error;
-      if (error.details?.error?.code === 'FORBIDDEN') this.cardId = this.cardTopicId = null;
+      if (error.details?.error?.code === 'FORBIDDEN') {
+        // An older response must not reopen a card after access is denied.
+        this.cardRequest = this.searchRecheck = null;
+        this.dialog?.close();
+        if (this.detail && read) {
+          this.closeCard();
+          return;
+        }
+        this.cardId = this.cardTopicId = null;
+      }
       this.cardSnapshot = null;
       this.card.replaceChildren(close, status);
       status.textContent = error.message || 'Couldn’t open the fact.';
@@ -352,22 +460,11 @@ export class TopicKnowledge {
     host.append(more);
   }
 
-  cardField(label, content) {
+  cardField(host, label, content) {
     const field = this.node('div', 'knowledge-card-field');
-    field.append(this.node('span', 'knowledge-small-caps', label), content);
-    this.card.append(field);
-  }
-
-  placeCard() {
-    if (!this.card.hidden && this.phone.matches) {
-      if (!this.cardSheet.open) {
-        this.cardSheet.append(this.card);
-        this.cardSheet.showModal();
-      }
-    } else if (this.cardSheet.open) {
-      this.cardSheet.close();
-      this.columns.append(this.card);
-    }
+    field.append(this.node('span', 'knowledge-small-caps', label),
+      typeof content === 'string' ? this.node('span', '', content) : content);
+    host.append(field);
   }
 
   closeCard() {
@@ -375,16 +472,25 @@ export class TopicKnowledge {
     this.cardId = this.cardTopicId = this.cardSnapshot = null;
     this.card.hidden = true;
     this.card.replaceChildren();
-    this.placeCard();
+    if (this.detail) this.host.hidden = true;
     const opener = this.cardOpener;
-    (opener?.isConnected ? opener : this.add).focus();
+    if (opener?.isConnected) opener.focus();
+    else if (this.detail) this.detail.focus();
+    else this.add.focus();
     this.cardOpener = null;
   }
 
   restoreCardFocus() {
-    if (this.cardOpener?.isConnected || !this.cardOpener?.dataset.factId) return;
-    this.cardOpener = Array.from(this.list.querySelectorAll('[data-fact-id]'))
-      .find(button => button.dataset.factId === this.cardOpener.dataset.factId) ?? this.add;
+    if (!this.cardOpener || this.cardOpener.isConnected) return;
+    this.cardOpener = this.replacementButton(this.cardOpener);
+  }
+
+  replacementButton(opener) {
+    const { factId, actionFactId } = opener.dataset;
+    const key = actionFactId ? 'actionFactId' : 'factId';
+    const attribute = actionFactId ? 'data-action-fact-id' : 'data-fact-id';
+    return Array.from(this.list.querySelectorAll(`[${attribute}]`)).find(button =>
+      button.dataset[key] === (actionFactId ?? factId)) ?? this.add;
   }
 
   actionButton(fact, kind, text, status) {
@@ -458,6 +564,90 @@ export class TopicKnowledge {
     return { retry, conflict: kind === 'conflict', message: message + (retry ? '. Retry the same change.' : '.') };
   }
 
+  link(fact) {
+    if (this.dialog) return;
+    const opener = this.doc.activeElement;
+    const dialog = this.dialog = this.node('dialog', 'knowledge-editor');
+    const form = this.node('form', 'knowledge-form');
+    dialog.setAttribute('aria-label', 'Link fact into an outcome');
+    const label = this.node('label', 'knowledge-input', 'Link into');
+    const list = this.node('select', '');
+    list.required = true;
+    const placeholder = this.node('option', '', 'Choose an outcome');
+    placeholder.value = '';
+    list.append(placeholder);
+    label.append(list);
+    list.disabled = true;
+    const status = this.node('p', 'knowledge-status', 'Loading outcomes…');
+    status.setAttribute('role', 'status');
+    const cancel = this.button('Cancel', () => dialog.close(), 'knowledge-outline');
+    const save = this.node('button', 'knowledge-primary', 'Link fact');
+    save.type = 'submit';
+    save.disabled = true;
+    const buttons = this.node('div', 'knowledge-editor-actions');
+    buttons.append(cancel, save);
+    form.append(label, status, buttons);
+    dialog.append(form);
+    this.host.append(dialog);
+    let operation;
+    const key = fact.fact_id + ':link';
+    if (this.pendingActions.get(key)?.command) {
+      operation = this.pendingActions.get(key).command;
+      save.textContent = 'Retry link';
+    }
+    dialog.addEventListener('cancel', event => { if (save.disabled && operation) event.preventDefault(); });
+    dialog.addEventListener('close', () => {
+      this.dialog = null;
+      dialog.remove();
+      if (this.active()) opener?.focus({ preventScroll: true });
+    }, { once: true });
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (!this.active() || save.disabled || (!operation && !list.value)) return;
+      operation ??= this.command('link', fact, { rel: 'linked_into', target_kind: 'workspace', target_id: list.value });
+      this.pendingActions.set(key, { command: operation });
+      list.disabled = cancel.disabled = save.disabled = true;
+      status.textContent = 'Linking…';
+      const result = await this.write(operation);
+      if (!result.retry) this.pendingActions.delete(key);
+      if (!this.active() || this.dialog !== dialog) return;
+      if (result.ok || result.conflict) {
+        dialog.close();
+        void this.showCard(fact.fact_id, this.cardOpener);
+        return;
+      }
+      status.textContent = result.message;
+      if (!result.retry) operation = null;
+      list.disabled = Boolean(operation);
+      cancel.disabled = save.disabled = false;
+      save.textContent = result.retry ? 'Retry link' : 'Link fact';
+    };
+    dialog.showModal();
+    void Promise.resolve().then(() => this.destinations()).then(outcomes => {
+      if (!this.active() || this.dialog !== dialog) return;
+      for (const outcome of outcomes ?? []) {
+        if (outcome.id === fact.outcome.id) continue;
+        const choice = this.node('option', '', outcome.title);
+        choice.value = outcome.id;
+        list.append(choice);
+      }
+      if (operation) {
+        list.value = operation.args.target_id;
+        if (!list.value) {
+          placeholder.value = operation.args.target_id;
+          placeholder.textContent = 'Original destination';
+          list.value = placeholder.value;
+        }
+      }
+      save.disabled = !operation && list.options.length === 1;
+      list.disabled = Boolean(operation) || save.disabled;
+      status.textContent = save.disabled ? 'There is no other open outcome available.' : '';
+    }).catch(error => {
+      if (this.active() && this.dialog === dialog)
+        status.textContent = error.message || 'Couldn’t load the outcomes.';
+    });
+  }
+
   edit(fact = null) {
     if (this.dialog) return;
     const opener = this.doc.activeElement;
@@ -479,7 +669,7 @@ export class TopicKnowledge {
     const words = field('Fact', fact?.words);
     const status = this.node('p', 'knowledge-status');
     status.setAttribute('role', 'status');
-    const sources = this.sourcePicker();
+    const sources = this.sourcePicker(fact?.workspace_id ?? this.topic?.workspace_id);
     const cancel = this.button('Cancel', () => dialog.close(), 'knowledge-outline');
     const save = this.node('button', 'knowledge-primary', fact ? 'Save correction' : 'Add fact');
     save.type = 'submit';
@@ -502,7 +692,7 @@ export class TopicKnowledge {
       if (!operation) {
         const pointers = sources.value();
         if (!pointers) {
-          status.textContent = 'Enter an HTTP or HTTPS address for the URL source.';
+          status.textContent = sources.error();
           return;
         }
         if (!subject.input.value.trim() || !words.input.value.trim() || !pointers.length) {
@@ -559,23 +749,32 @@ export class TopicKnowledge {
     subject.input.focus();
   }
 
-  sourcePicker() {
+  sourcePicker(workspaceId) {
     const host = this.node('fieldset', 'knowledge-picker');
     host.append(this.node('legend', '', 'Source'));
     const kind = this.node('select', '');
     kind.setAttribute('aria-label', 'Source type');
-    for (const [value, words] of [['message', 'Message'], ['file', 'File'], ['url', 'URL']]) {
+    for (const [value, words] of [['message', 'Message'], ['file', 'File'], ['path', 'File path'], ['url', 'URL']]) {
       const option = this.node('option', '', words);
       option.value = value;
       kind.append(option);
     }
     const input = this.node('input', '');
-    const useUrl = this.button('Use URL', () => {
-      const address = httpUrl(draftUrl.trim());
-      if (!address) { status.textContent = 'Enter an HTTP or HTTPS address.'; return; }
-      if (!selected.some(pointer => pointer.kind === 'url' && pointer.ref === address))
-        selected.push({ kind: 'url', ref: address });
-      draftUrl = input.value = '';
+    const drafts = { path: '', url: '' };
+    const manual = () => Object.hasOwn(drafts, kind.value);
+    const reference = () => {
+      const value = drafts[kind.value].trim();
+      return kind.value === 'url' ? httpUrl(value) : pathReference(value);
+    };
+    const error = () => kind.value === 'path' ? 'Enter a file path and positive line number as path:line.'
+      : 'Enter an HTTP or HTTPS address for the URL source.';
+    const pointer = ref => ({ kind: kind.value, ref });
+    const has = ref => selected.some(source => source.kind === kind.value && source.ref === ref);
+    const keep = this.button('Use URL', () => {
+      const ref = reference();
+      if (!ref) { status.textContent = error(); return; }
+      if (!has(ref)) selected.push(pointer(ref));
+      drafts[kind.value] = input.value = '';
       search();
       paint();
       input.focus();
@@ -585,7 +784,7 @@ export class TopicKnowledge {
     status.setAttribute('role', 'status');
     const kept = this.node('div', 'knowledge-picker-kept');
     let selected = [];
-    let timer, request = 0, searchAbort, draftUrl = '';
+    let timer, request = 0, searchAbort;
     const paint = () => {
       kept.replaceChildren();
       for (const pointer of selected) {
@@ -616,7 +815,7 @@ export class TopicKnowledge {
       const serial = ++request, query = input.value.trim();
       results.replaceChildren();
       status.textContent = '';
-      if (kind.value === 'url' || Array.from(query).length < 2) return;
+      if (manual() || Array.from(query).length < 2) return;
       const type = kind.value;
       timer = setTimeout(async () => {
         searchAbort = new AbortController();
@@ -632,7 +831,7 @@ export class TopicKnowledge {
             return;
           }
           const group = type === 'message' ? 'dossier' : 'file';
-          const answer = await this.read('search', { workspace_id: this.topic.workspace_id, query, kinds: [group], limit: 8 },
+          const answer = await this.read('search', { workspace_id: workspaceId, query, kinds: [group], limit: 8 },
             searchAbort.signal, current);
           if (!current()) return;
           const rows = answer.groups.find(item => item.kind === group)?.results ?? [];
@@ -649,30 +848,33 @@ export class TopicKnowledge {
       }, 200);
     };
     const typeChanged = () => {
-      const label = kind.value === 'url' ? 'https://…' : kind.value === 'message' ? 'Find a message or paste its link' : 'Find a file';
-      input.placeholder = label;
-      input.setAttribute('aria-label', kind.value === 'url' ? 'Source URL' : label);
-      input.type = kind.value === 'url' ? 'url' : 'search';
-      input.value = kind.value === 'url' ? draftUrl : '';
-      useUrl.hidden = kind.value !== 'url';
+      const labels = { url: 'Source URL', path: 'File path with line number',
+        message: 'Find a message or paste its link', file: 'Find a file' };
+      const placeholders = { url: 'https://…', path: 'path/to/file:42' };
+      const type = kind.value;
+      input.placeholder = placeholders[type] ?? labels[type];
+      input.setAttribute('aria-label', labels[type]);
+      input.type = type === 'url' ? 'url' : type === 'path' ? 'text' : 'search';
+      input.value = drafts[type] ?? '';
+      keep.textContent = type === 'path' ? 'Use path' : 'Use URL';
+      keep.hidden = !manual();
       search();
     };
     input.addEventListener('input', () => {
-      if (kind.value === 'url') draftUrl = input.value;
+      if (manual()) drafts[kind.value] = input.value;
       search();
     });
     kind.addEventListener('change', typeChanged);
-    host.append(kind, input, useUrl, status, results, kept);
+    host.append(kind, input, keep, status, results, kept);
     typeChanged();
     paint();
     return {
-      host,
+      host, error,
       value: () => {
-        const draft = kind.value === 'url' ? draftUrl.trim() : '';
-        const url = draft && httpUrl(draft);
-        if (draft && !url) return null;
-        return url && !selected.some(pointer => pointer.kind === 'url' && pointer.ref === url)
-          ? [...selected, { kind: 'url', ref: url }] : selected;
+        if (!manual() || !drafts[kind.value].trim()) return selected;
+        const ref = reference();
+        if (!ref) return null;
+        return has(ref) ? selected : [...selected, pointer(ref)];
       },
       dispose: () => { ++request; clearTimeout(timer); searchAbort?.abort(); },
     };
@@ -680,9 +882,8 @@ export class TopicKnowledge {
 
   dispose() {
     this.abort.abort();
+    this.factMenu?.close(false);
     this.dialog?.close();
-    this.cardSheet.close();
-    this.phone.removeEventListener('change', this.syncCardPlacement);
     this.host.hidden = true;
     this.host.replaceChildren();
   }

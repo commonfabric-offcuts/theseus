@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
 from unittest.mock import patch
 
-from aim_next import cli
+from aim_next import audit_handoff, cli
 from aim_next.profile import write_profile
 import test_piece_clock_1199 as clock_fixture
 from test_pipeline_steering import PipelineCase
@@ -28,7 +29,7 @@ class PipelineReportCase(PipelineCase):
     def setUp(self):
         super().setUp()
         self.at(-60)
-        for module in ("delivery", "pipeline", "conversation", "store", "piece_clock"):
+        for module in ("audit_handoff", "delivery", "pipeline", "conversation", "store", "piece_clock"):
             change = patch("aim_next.%s._now_ms" % module, side_effect=lambda: self.now)
             change.start()
             self.addCleanup(change.stop)
@@ -57,13 +58,22 @@ class PipelineReportCase(PipelineCase):
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "wait", "left_outcome": "passed"},
                                     {"piece_id": piece}))
 
-    def report(self, day=DAY, actor="agent-b", workspace="w1"):
-        return self.store.view(actor, "pipeline_report", {"day": day, "workspace_id": workspace})
+    def audit_window(self, minute, opened):
+        self.at(minute)
+        target = {"workspace_id": "w1"}
+        current = self.store.view("owner", "pipeline_audit_window", target)
+        return self.committed(self.command("pipeline.audit_window_set", {"open": opened}, target,
+                                           {"audit_window_revision": current["revision"]}))
 
-    def invoke(self, *flags):
+    def report(self, day=DAY, actor="agent-b", workspace="w1", **fields):
+        return self.store.view(actor, "pipeline_report", {"day": day, "workspace_id": workspace, **fields})
+
+    def invoke(self, *flags, window=None):
         output, error = StringIO(), StringIO()
-        code = cli.main(["--profile", str(self.profile), *flags, "pipeline-report", "w1", "--day", DAY],
-                        stdin=BytesIO(), stdout=output, stderr=error)
+        args = ["--profile", str(self.profile), *flags, "pipeline-report", "w1", "--day", DAY]
+        if window is not None:
+            args.extend(["--window", window])
+        code = cli.main(args, stdin=BytesIO(), stdout=output, stderr=error)
         self.assertEqual(code, 0, (output.getvalue(), error.getvalue()))
         return output.getvalue()
 
@@ -143,6 +153,133 @@ class PipelineReportCase(PipelineCase):
         self.assertEqual(self.report(), result)
         self.rejected(self.report(actor="outsider"), "FORBIDDEN")
         self.rejected(self.report(day="2026-3-8"), "INVALID_ARGUMENT")
+
+    def test_window_keeps_lifetime_wait_and_cycle_history_and_splits_stage_time(self):
+        self.at(-35)
+        old, old_piece = self.start("Started before the window")
+        self.at(-20)
+        self.wait(old_piece)
+        self.at(5)
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"},
+                                    {"piece_id": old_piece}))
+        self.audit_window(5, True)
+        self.at(10)
+        fresh, fresh_piece = self.start("Started at the inclusive lower bound")
+        self.audit_window(15, False)
+        self.at(16)
+        self.wait(old_piece)
+        self.at(20)
+        self.wait(fresh_piece)
+        self.audit_window(20, True)
+        self.audit_window(20, False)
+        self.audit_window(20, True)
+        self.audit_window(25, False)
+        self.audit_window(29, True)
+        self.at(30)
+        self.live(numbers=(fresh,), number=1)
+        self.at(35)
+        self.live(numbers=(old,), number=2)
+        self.at(40)
+        self.start("Started at the exclusive upper bound")
+
+        result = self.report(window="00:10-00:40")
+        self.assertEqual((result["start_ms"], result["end_ms"]), (MIDNIGHT + 10 * MINUTE, MIDNIGHT + 40 * MINUTE))
+        self.assertEqual([row["items"] for row in result["shipments"]], [[fresh], [old]])
+        self.assertEqual(result["counts"]["build_starts"], 1)
+        self.assertEqual(result["counts"]["wait_arrivals"], 2)
+        self.assertEqual(result["first_wait_arrivals"], [{"number": fresh, "entered_ms": MIDNIGHT + 20 * MINUTE}])
+        splits = {row["stage_id"]: (row["inside_audit_ms"], row["outside_audit_ms"]) for row in result["stages"]}
+        self.assertEqual(splits, {"build": (5 * MINUTE, 5 * MINUTE), "wait": (17 * MINUTE, 12 * MINUTE),
+                                  "review": (10 * MINUTE, MINUTE)})
+        self.assertEqual(result["build_to_live"], {
+            "count": 1, "median_ms": 20 * MINUTE, "total_ms": 20 * MINUTE, "unrecorded_ms": 0,
+            "stages": [{"stage_id": stage, "duration_ms": 10 * MINUTE, "share": 0.5} for stage in ("build", "wait")],
+        })
+        self.assertEqual(json.loads(self.invoke("--json", window="00:10-00:40")), result)
+        plain = self.invoke(window="00:10-00:40")
+        self.assertIn("First Wait arrivals 1", plain)
+        self.assertIn("Build to Live · 1 item · median 20.00 min", plain)
+
+    def assert_audit_close_survives_release_setting(self, workspace_id):
+        self.at(0)
+        _, piece = self.start("Build crossing the selected Audit slot")
+        self.audit_window(10, True)
+        close = self.audit_window(20, False)
+        self.assertEqual(close.get("workspace_id"), workspace_id)
+        self.committed(self.on(ships_in_releases=False))
+        self.at(30)
+        self.wait(piece)
+        stage = next(row for row in self.report()["stages"] if row["stage_id"] == "build")
+        self.assertEqual((stage["inside_audit_ms"], stage["outside_audit_ms"]), (10 * MINUTE, 20 * MINUTE))
+
+    def test_audit_close_and_release_setting_at_the_same_time_keep_the_closed_interval(self):
+        self.assert_audit_close_survives_release_setting("w1")
+
+    @contextmanager
+    def without_audit_workspace(self):
+        original = type(self.store)._command_pipeline_audit_window_set
+        save = audit_handoff._save
+
+        def legacy(store, db, actor, envelope):
+            result, affected = original(store, db, actor, envelope)
+            result.pop("workspace_id")
+            return result, affected
+
+        def legacy_save(db, key, record):
+            if key.startswith(audit_handoff.WINDOW):
+                record = {field: value for field, value in record.items() if field != "workspace_id"}
+            save(db, key, record)
+
+        with patch.object(type(self.store), "_command_pipeline_audit_window_set", legacy), \
+                patch.object(audit_handoff, "_save", legacy_save):
+            yield
+
+    def test_legacy_audit_close_at_the_release_setting_time_keeps_the_closed_interval(self):
+        with self.without_audit_workspace():
+            self.assert_audit_close_survives_release_setting(None)
+
+    def open_legacy_audit_at_release_transfer(self):
+        target = {"workspace_id": "alternate"}
+        self.committed(self.command("workspace.create", {"id": "alternate", "title": "Alternate pipeline"}))
+        self.at(0)
+        _, piece = self.start("Build crossing legacy Audit window")
+        with self.without_audit_workspace():
+            opened = self.audit_window(10, True)
+        self.committed(self.on(ships_in_releases=False))
+        alternate = self.committed(self.command("pipeline.configure", {"enabled": True, "ships_in_releases": True},
+                                                target, {"pipeline_revision": 0}))
+        self.at(19)
+        self.committed(self.command("pipeline.configure", {"enabled": True, "ships_in_releases": False},
+                                    target, {"pipeline_revision": alternate["pipeline_revision"]}))
+        self.committed(self.on(ships_in_releases=True))
+        self.assertEqual(self.audit_window(19, True), opened)
+        return piece
+
+    def test_legacy_audit_open_at_a_release_transfer_can_be_attributed_by_its_close(self):
+        piece = self.open_legacy_audit_at_release_transfer()
+        self.assertEqual(self.audit_window(20, False)["workspace_id"], "w1")
+        self.at(30)
+        self.wait(piece)
+        stage = next(row for row in self.report()["stages"] if row["stage_id"] == "build")
+        self.assertEqual((stage["inside_audit_ms"], stage["outside_audit_ms"]), (10 * MINUTE, 20 * MINUTE))
+
+    def test_short_window_matches_a_legacy_open_with_a_later_close(self):
+        piece = self.open_legacy_audit_at_release_transfer()
+        self.at(25)
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"},
+                                    {"piece_id": piece}))
+        self.audit_window(30, False)
+
+        for window in (None, "00:00-00:26"):
+            with self.subTest(window=window):
+                stage = next(row for row in self.report(window=window)["stages"] if row["stage_id"] == "build")
+                self.assertEqual((stage["inside_audit_ms"], stage["outside_audit_ms"]), (15 * MINUTE, 10 * MINUTE))
+
+    def test_window_is_local_and_accepts_the_next_midnight_only_as_the_end(self):
+        self.assertEqual(self.report(window="00:00-24:00")["end_ms"], MIDNIGHT + 23 * 60 * MINUTE)
+        for window in ("9:00-18:00", "18:00-09:00", "09:00-09:00", "09:00-24:01", "02:30-03:30", 17):
+            with self.subTest(window=window):
+                self.rejected(self.report(window=window), "INVALID_ARGUMENT")
 
     def test_other_pipelines_do_not_inherit_shared_release_item_numbers(self):
         self.at(5)

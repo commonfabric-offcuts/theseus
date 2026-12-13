@@ -32,6 +32,7 @@ COMMANDS = {
     "knowledge.supersede": "_command_knowledge_supersede",
     "knowledge.retire": "_command_knowledge_retire",
     "knowledge.recall": "_command_knowledge_recall",
+    "knowledge.research": "_command_knowledge_research",
     "knowledge.pin": "_command_knowledge_pin",
     "knowledge.link": "_command_knowledge_link",
     "knowledge.confirm": "_command_knowledge_confirm",
@@ -260,7 +261,7 @@ for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_
 for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
-EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = set()
+EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = EXPECTED["knowledge.research"] = set()
 for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link",
              "knowledge.confirm", "knowledge.mark_wrong"):
     EXPECTED[kind] = {"fact_revision"}
@@ -302,7 +303,7 @@ VIEWS = {
     "pipeline_day_cover": {"workspace_id"},
     "pipeline_audit_window": {"workspace_id"},
     "pipeline_predictions": {"workspace_id", "piece_ids", "from_ms", "until_ms", "work_class"},
-    "pipeline_report": {"workspace_id", "day"},
+    "pipeline_report": {"workspace_id", "day", "window"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
     "internal_link": {"kind", "id", "revision"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
@@ -318,6 +319,7 @@ VIEWS = {
     "operator_delegation": {"workspace_id"}, "my_operator_grants": {"cursor", "limit"},
     "workspaces": {"cursor", "limit", "reached", "ended"},
     "workspace_counts": {"workspace_ids", "folder_counts"},
+    "folder_topic_count": {"workspace_id", "folder_id"},
     "outcome_light": {"workspace_id", "oldest_wait"},
     "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build", "scope", "folder_id"},
     "topic": {"topic_id"},

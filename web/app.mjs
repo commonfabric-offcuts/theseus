@@ -65,7 +65,7 @@ import { captureArchivedNew } from './archive-new.mjs';
 import { resolveTopicLink, topicLinkNeedsLookup } from './topic-link-route.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
 import { readBuildUnread } from './things-rail.mjs';
-import { readTopicList, readOutcomeUnread, TopicPages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, paintChanged, changedSince, firstActiveQuestionOf, questionOf as topicQuestionOf } from './topic-navigation.mjs';
+import { readTopicList, readOutcomeUnread, TopicPages, WorkspacePages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, paintChanged, changedSince, firstActiveQuestionOf, questionOf as topicQuestionOf } from './topic-navigation.mjs';
 import { ImagePage } from './image-page.mjs';
 import { OnboardingPrompt } from './onboarding.mjs';
 import { OutcomeRail } from './outcomes.mjs';
@@ -90,7 +90,7 @@ import { Attention } from './attention.mjs';
 import { TopicStatePanel, activeAskFor, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
 import { paintTopicHeader } from './topic-header.mjs';
 import { TopicHeaderBar } from './topic-header-bar.mjs';
-import { TopicKnowledge } from './topic-knowledge.mjs';
+import { outcomeColors } from './outcome-colors.mjs';
 import { TopicSettings } from './topic-settings.mjs';
 import { repaintTimes, timeNode, watchDays } from './times.mjs';
 import { PeoplePanel, CoordinatorChoice, fillNames, markSeatEnded, readDirectory, readMembers } from './people.mjs';
@@ -165,6 +165,7 @@ import { captureRecordFolds, animateRecordFolds } from './fold-motion.mjs';
 import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFloatingFolded, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './image-pick.mjs';
+import { PencilResearch } from './pencil-research.mjs';
 import { newestNew, rowFolded } from './stack-order.mjs';
 import { StackFeed } from './stack-feed.mjs';
 import { messagePreview } from './message-preview.mjs';
@@ -202,6 +203,8 @@ let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderF
 let teamRefresh = null;
 let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null, stopForYouActivation = null;
 let topicKnowledge = null;
+let topicKnowledgeHost = null;
+let topicKnowledgeOpening = null;
 let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0;
 const agentsReloadKey = 'agents-reload';
@@ -2632,7 +2635,7 @@ let newArrivalSightTimer = null;
 let newBelowButton = null, recordFoldEnd = null, newBelowJump = null;
 let newBelowRoom = 0, newBelowTail = 0;
 const feedDistance = () => Math.max(0, document.scrollingElement.scrollHeight - innerHeight - window.scrollY);
-const canFollowRecord = () => !topicAgents && !topicKnowledge && document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
+const canFollowRecord = () => !topicAgents && !topicKnowledgeHost && document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
   !typingField(document.activeElement) && !activeWritingPlace();
 const smoothRecord = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
 const canJumpNew = list => !retired && !topicUnavailable && !authorityReviewPending() && list.isConnected &&
@@ -5350,6 +5353,47 @@ async function readPencilSearch(workspaceId, query, kinds, limit, current, more,
   return answer;
 }
 
+async function readPencilOutcomes(current) {
+  const pages = new WorkspacePages(bootstrap.instance_id);
+  let ended = 0, reached = 0;
+  let cursor = null;
+  do {
+    if (!current()) return null;
+    const answer = checkedView(await api.view('workspaces', {
+      limit: bootstrap.limits.page_max, ...(cursor ? { cursor } : {}),
+    }, { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
+    if (!current()) return null;
+    if (!cursor) {
+      ended = answer.ended_count ?? 0;
+      reached = answer.reached_count ?? 0;
+    }
+    if (!pages.accept(answer, cursor)) return null;
+    cursor = pages.next;
+  } while (cursor !== null);
+  return { rows: pages.items, total: pages.items.length + ended + reached };
+}
+
+function pencilSearchOptions(workspaceId, openedTopic = null) {
+  const research = new PencilResearch({ api, bootstrap, workspaceId });
+  if (openedTopic) research.opened(openedTopic);
+  return {
+    scopeName: () => here?.title,
+    read: (...args) => readPencilSearch(workspaceId, ...args),
+    open: (...args) => openPencilResult(workspaceId, ...args),
+    research,
+    outcomes: readPencilOutcomes,
+    watchFacts: refresh => live?.listen(event => {
+      if (refreshesContent(event)) refresh();
+    }),
+    actorName: displayActor,
+    outcomeColor: id => outcomeColors.get(id)?.color,
+    factCard: async () => {
+      const { TopicKnowledge } = await import('./topic-knowledge.mjs');
+      return ({ host, current, ...detail }) => new TopicKnowledge({ host, detail, ...knowledgeControls(current) });
+    },
+  };
+}
+
 function openPencilResult(workspaceId, result, { newTab }) {
   return run(() => {
     const opener = $('new-message');
@@ -8017,7 +8061,16 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       if (topics.has(topic?.id) || workspaces.has(topic?.workspace_id)) stackFeed?.shelf?.refresh();
     },
     actorRead: cursor => shell.fileChangesRead(cursor),
-    actorChanges: items => messageWindows?.cross?.changed(items),
+    actorChanges: items => {
+      messageWindows?.cross?.changed(items);
+      const linked = items.filter(item => item.resource_kind === 'workspace' ||
+        item.resource_kind === 'linked_knowledge' && item.resource_id === topic?.workspace_id);
+      if (!linked.length) return;
+      if (topicKnowledge) {
+        topicKnowledge.invalidated = true;
+        freshness.invalidate('knowledge', linked.at(-1).seq);
+      } else desktopTopicBar?.setKnowledgeCount(null);
+    },
     changeGap: () => {
       shell.fileChangesGap();
       topicSharedLinks?.refresh({ clear: true });
@@ -8948,11 +9001,7 @@ async function initialize() {
     notebook: { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
       start: (scope, options) => notebookWindowsOf().start(scope, options),
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => openedNotebook(id)?.appendNote(job) ?? notebookSheetOf().appendNote(id, job) },
-    search: {
-      scopeName: () => here.title,
-      read: (...args) => readPencilSearch(topic.workspace_id, ...args),
-      open: (...args) => openPencilResult(topic.workspace_id, ...args),
-    },
+    search: pencilSearchOptions(topic.workspace_id, topic.id),
     conversation: { api, bootstrap, workspaceId: topic.workspace_id, sourceTopicId: topic.id, title: () => here.title,
       live: () => live, replyRegistry: () => registry, seen: (topicId, item) => readThrough?.seenMessage(topicId, item), actorName: displayActor, displayRules,
       ownsDraft: (p, editor) => registry?.ownsInlineDraft(p, editor),
@@ -10641,11 +10690,7 @@ async function initializeOutcomePage(route) {
     outcomePencil = new OutcomePencil({ api, bootstrap, live: () => live, actorName: displayActor, displayRules, workspace: () => permitted && !retired ? onboarding.workspace : null,
       button: $('new-message'), sheet: $('new-message-sheet'),
       recovery: { state: reviewState, changed: invalidateComparison, open: (...args) => run(() => showVersions(...args)) },
-      search: {
-        scopeName: () => here.title,
-        read: (...args) => readPencilSearch(route.id, ...args),
-        open: (...args) => openPencilResult(route.id, ...args),
-      } });
+      search: pencilSearchOptions(route.id) });
     outcomePencil.available();
     shell.guard(() => outcomePencil?.hasUnprotectedWriting === true);
     const changes = new OutcomeChanges({ api, bootstrap, workspaceId: route.id, outcomesKey: live?.outcomes ?? null, current: () => !retired && shell.page === thisRun, onMemoryStars: typeof observeOpenNotebookStars === 'function' ? observeOpenNotebookStars : null });
@@ -10978,26 +11023,25 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
 }
 
 function closeTopicKnowledge() {
-  if (!topicKnowledge) return;
-  if (topicKnowledge.invalidated) desktopTopicBar?.setKnowledgeCount(null);
-  topicKnowledge.dispose();
+  topicKnowledgeOpening = null;
+  const host = topicKnowledgeHost;
+  if (!host) return;
+  topicKnowledgeHost = null;
+  if (topicKnowledge) {
+    if (topicKnowledge.invalidated) desktopTopicBar?.setKnowledgeCount(null);
+    topicKnowledge.dispose();
+  } else {
+    host.hidden = true;
+    host.replaceChildren();
+  }
   topicKnowledge = null;
   delete document.body.dataset.topicKnowledge;
   desktopTopicBar?.select('feed');
 }
 
-function showTopicKnowledge() {
-  if (topicKnowledge || !topic || retired || topicUnavailable || shell.peopleFenced || api.signedOut ||
-      authorityReviewPending() || !closeTopicAgents(false)) return;
-  participantsPanel?.toggle(false, false);
-  closeWindowAgentCard();
-  const topicId = topic.id, access = listAccessEpoch;
-  const current = () => topicKnowledge === shown && topic?.id === topicId && listAccessEpoch === access &&
-    !retired && !topicUnavailable && !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
-  const shown = new TopicKnowledge({
-    host: $('topic-knowledge'), topic, current, actorName: displayActor,
-    pendingActions: pendingKnowledgeActions ??= new Map(),
-    updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
+function knowledgeControls(current) {
+  return {
+    current, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
     read: async (name, args, signal, whileBusy) => checkedView(
       await api.view(name, args, { readClass: 'foreground', signal, whileBusy }), bootstrap.instance_id),
     envelope: command => {
@@ -11009,8 +11053,23 @@ function showTopicKnowledge() {
     openSource: (source, opener) => run(async () => {
       const attached = () => current() && opener.isConnected;
       if (source.kind === 'message' || source.kind === 'page') {
-        const ref = source.kind === 'page' ? await pageSource({ id: source.ref }) : { kind: 'message', id: source.ref };
-        if (attached()) await openSource(ref, opener, null, 'reply', null, { still: attached });
+        if (topic && views) {
+          const ref = source.kind === 'page' ? await pageSource({ id: source.ref }) : { kind: 'message', id: source.ref };
+          if (attached()) await openSource(ref, opener, null, 'reply', null, { still: attached });
+          return;
+        }
+        if (source.kind === 'page') {
+          if (attached()) await openNotebook(source.ref, { opener });
+          return;
+        }
+        const ref = { kind: 'message', id: source.ref };
+        const answer = checkedView(await api.view('source', ref, { readClass: 'foreground', whileBusy: attached }), bootstrap.instance_id);
+        if (!attached()) return;
+        if (!answer.topic_id || answer.source_ref?.id !== source.ref || answer.withheld || answer.removal || answer.withdrawal) {
+          stayedWhy('The source message is no longer available.');
+          return;
+        }
+        await openDestination({ kind: 'topic', id: answer.topic_id, message: source.ref, land: true }, source.label, opener);
         return;
       }
       const sourceRef = source.source_ref;
@@ -11026,12 +11085,52 @@ function showTopicKnowledge() {
         },
       });
     }),
-  });
-  topicKnowledge = shown;
+  };
+}
+
+function showTopicKnowledge() {
+  if (topicKnowledgeOpening) return topicKnowledgeOpening;
+  if (topicKnowledge || !topic || retired || topicUnavailable || shell.peopleFenced || api.signedOut ||
+      authorityReviewPending() || !closeTopicAgents(false)) return;
+  participantsPanel?.toggle(false, false);
+  closeWindowAgentCard();
+  const host = topicKnowledgeHost = $('topic-knowledge');
+  const status = node('p', 'Opening Knowledge…', 'knowledge-status');
+  status.setAttribute('role', 'status');
+  host.replaceChildren(status);
+  host.hidden = false;
   document.body.dataset.topicKnowledge = '';
   desktopTopicBar?.select('knowledge');
   window.scrollTo({ top: 0, behavior: 'instant' });
-  return shown.load();
+  const topicId = topic.id, access = listAccessEpoch, landing = landingSerial;
+  const placeCurrent = () => topic?.id === topicId && listAccessEpoch === access &&
+    !retired && !topicUnavailable && !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
+  const stillOpening = () => topicKnowledgeOpening === opening && landingSerial === landing && placeCurrent();
+  const opening = import('./topic-knowledge.mjs').then(({ TopicKnowledge }) => {
+    if (!stillOpening()) return;
+    const current = () => topicKnowledge === shown && placeCurrent();
+    const shown = new TopicKnowledge({
+      host, topic, ...knowledgeControls(current),
+      destinations: async () => (await readPencilOutcomes(current))?.rows ?? [],
+      updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
+    });
+    topicKnowledge = shown;
+    return shown.load();
+  }).catch(error => {
+    if (!stillOpening()) return;
+    if (topicKnowledge) throw error;
+    status.textContent = 'Couldn’t open Knowledge. Try again.';
+    const retry = node('button', 'Retry', 'knowledge-more');
+    retry.type = 'button';
+    retry.onclick = () => run(showTopicKnowledge);
+    host.replaceChildren(status, retry);
+  }).finally(() => {
+    if (topicKnowledgeOpening !== opening) return;
+    if (!topicKnowledge && !stillOpening()) closeTopicKnowledge();
+    else topicKnowledgeOpening = null;
+  });
+  topicKnowledgeOpening = opening;
+  return opening;
 }
 
 function closeTopicAgents(restore = true, force = false) {

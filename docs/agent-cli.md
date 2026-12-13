@@ -308,7 +308,13 @@ delivery, with its latest words.
 uses the same Core search as the server. The default scope is the hosted
 seat's outcome or the actor's single readable outcome. When scope is
 ambiguous, choose `--outcome` or `--topic`. Use `--everywhere` to search
-across everything the actor can read.
+across everything the actor can read. Knowledge leads the default groups.
+A Knowledge hit carries `outcome: {id, title}`, `match.fact_id`, `match.revision`,
+and up to two `sources: [{kind, ref, label}]`. Its URL opens the fact's topic.
+Knowledge uses the existing outcome membership rule, including in a topic's
+search, and includes only current facts. Source previews check what the reader
+can open. A file is included if it is readable through a message in the
+fact's topic or is the reader's own ready attachment.
 Words are case-insensitive and all are required. Quoted phrases match whole
 words in order. If the query ends in an unquoted word, that word matches as a
 prefix.
@@ -322,9 +328,10 @@ and opens at a readable message in a topic where the person tagged it.
 The default is ten results per group, with a limit of 30. Archived dossiers
 are included and marked. Select `item` or `trash` to search those groups.
 A complete group carries its visible total and a cursor for more. JSON
-reports `partial` when the query reaches its budget and returns the results
-it has, with totals and cursors unavailable for that pass. Excerpts are plain
-text of at most 160 characters, with offsets for the match.
+reports `partial` if any scan reaches its budget. An incomplete scan returns
+the results it has with null totals and cursors for its groups. The other
+groups keep their totals and cursors when their scan completed. Excerpts are
+plain text of at most 160 characters, with offsets for the match.
 
 ## Asking and telling
 
@@ -667,10 +674,17 @@ are absolute local times.
   `stage-note PIECE TEXT`, `combine OUTCOME --pieces P,... --topic T [--release N] [--commit SHA] [--ask MSG]`
   and `finish PIECE` move it along.
   For the first item in Next with its prerequisites finished, use
-  `piece OUTCOME N --topic T --stage build --take-next --clock FILE`.
-  A builder can bind its own free lane. The owner or coordinator can bind
-  another lane. A verified ship can wake a free hosted lane to take the next
-  item. The same command moves it to Now and binds the lane. `item` shows any
+  `piece OUTCOME N --stage build --take-next --clock FILE`.
+  An agent can bind its own free lane. An agent coordinator can bind another
+  lane. Core moves the item to Now, binds the lane, and publishes the Build
+  topic and its opening in one transaction. With a new topic, the clock
+  can set `"source": null` to cite the opening. Read the returned topic and
+  post the estimate there. `ITEM_TAKEN` names the winning lane when available.
+  Reread Next before a new claim. Use `--operation ID` or the saved outbox
+  operation to recover a claim after interruption.
+  A person steering the outcome uses `--topic T` with an existing agent-opened
+  topic and a public clock source. If you already opened a stray topic, close
+  it with a pointer to the bound topic from `item`. The item also shows any
   prerequisites that kept earlier items in Next.
 - `audit-window OUTCOME [open|closed] [--expected N]` reads the release
   pipeline's judged window, or records a transition by the owner or

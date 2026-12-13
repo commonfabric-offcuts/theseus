@@ -68,6 +68,7 @@ async function verify(context, facts, run) {
   const searchFor = async words => {
     if (!await sheet.evaluate(node => node.open)) await page.locator('#new-message').click();
     await sheet.getByRole('tab', { name: 'Search', exact: true }).click();
+    await sheet.getByRole('group', { name: 'Search scope' }).getByRole('button', { name: 'Isolated wiring', exact: true }).click();
     await search.fill(words);
   };
   const capture = async label => {

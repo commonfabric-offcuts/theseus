@@ -52,7 +52,7 @@ def builder_notice(wake, announced_seq, deliveries=None, *, lane=None):
     if next_item:
         workspace = wake["workspace"]
         name = workspace if SAFE_ID.fullmatch(workspace) else "your outcome"
-        command = (f"aim-next piece {workspace} ITEM --topic TOPIC --stage build --take-next --clock FILE"
+        command = (f"aim-next piece {workspace} ITEM --stage build --take-next --clock FILE"
                    if SAFE_ID.fullmatch(workspace) else "aim-next piece with --take-next and --clock FILE")
         seat = f"Lane {lane} is free." if lane is not None and SAFE_ID.fullmatch(lane) else "Your lane is free."
         event = (f"Theseus verified Release {wake['release']}." if wake["kind"] == "ship"
@@ -60,8 +60,8 @@ def builder_notice(wake, announced_seq, deliveries=None, *, lane=None):
                  else "Theseus recorded the freeze handoff.")
         why = f"{event} {seat}"
         task = (f"Read the current Next order in {name}. Take the first eligible item with {command}, "
-                "using your own lane in the clock file. If a sized pipeline's item has no size, set it with --size. "
-                "If Next changed, read the queue again.")
+                'using your own lane and "source": null in the clock file. The claim creates the Build topic. '
+                "If a sized pipeline's item has no size, set it with --size. If Next changed, read the queue again.")
         if wake.get("next_item"):
             item = wake["next_item"]
             title = " ".join(item["title"].split())

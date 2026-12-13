@@ -456,10 +456,11 @@ owner-placed item still require the owner's go-ahead, including skipping
 ahead in Next, choosing a relative position, or undoing a move.
 
 To start the first eligible item on a free lane, use
-`piece OUTCOME ITEM --topic TOPIC --stage build --take-next --clock FILE`.
+`piece OUTCOME ITEM --stage build --take-next --clock FILE`.
 A Build role holder may take the next item for its own lane. An agent with
 no role record may also do so after a lane binding in that outcome. The
-owner or coordinator may name another lane. Core checks that the lane has no piece in Build and
+owner or coordinator may name another lane. A person steering the pipeline
+supplies an existing agent-opened topic with `--topic`. Core checks that the lane has no piece in Build and
 finds the first item in Next whose prerequisites can be used. In a release
 pipeline, an ordinary prerequisite in Wait can supply its exact frozen head
 when an independent Auditor has approved that head in the current round.
@@ -467,8 +468,9 @@ Schema prerequisites wait for recorded Live completion. A shipped bundle
 can settle a slice through its recorded coverage. Prerequisites that would
 supply different heads wait until one exact base is sufficient.
 
-A refusal to take a later item names the one that can start. The move into
-Now and the new Build binding commit together. The move event's
+A refusal to take a later item names the one that can start. A refused claim
+creates no topic. The move into Now, Build topic and lane binding commit
+together. The move event's
 `lane_advance` records the lane and each earlier item's unfinished
 prerequisites. A stacked claim also records `build_base` with the exact
 `head_commit` and each approved prerequisite's number, piece, freeze
@@ -852,28 +854,42 @@ Views:
 
 ## Daily report
 
-`aim-next pipeline-report OUTCOME --day YYYY-MM-DD` reads the selected
-outcome's board records. Days run between consecutive midnights in
-`America/Los_Angeles`. JSON timestamps are epoch milliseconds and durations
-are elapsed milliseconds.
+`aim-next pipeline-report OUTCOME --day YYYY-MM-DD [--window HH:MM-HH:MM]`
+reads the selected outcome's board records. Without a window, the report runs
+between consecutive midnights. Window bounds use `America/Los_Angeles` wall
+time, including the start and excluding the end. An end of `24:00` means
+the next midnight. An ambiguous time uses its first occurrence. A time
+skipped by the spring clock change is refused. JSON timestamps are epoch
+milliseconds and durations are elapsed milliseconds.
 
-- Shipments use the deployment date recorded in the release table, including
-  backfilled records. Wait arrivals count entries into the Wait stage.
+- Shipments use the deployment time recorded in the release table, including
+  backfilled records. Wait arrivals count entries into Wait in the window.
+  First Wait arrivals list each item whose earliest Wait entry anywhere in
+  its history falls in the window.
 - Pieces started in Build use the immutable start facts. Each start lists the release
   live at that time and the release containing each recorded prerequisite,
   when known. The first prerequisite edit after the start supplies its prior
   list. If an edit and a start share a timestamp, the prerequisite list is
   unknown (`null` in JSON). The report compares the start with the last
   prerequisite release. A negative interval means Build started early.
-- Stage medians and worst times use entries closed during the day. They
-  measure the full entry elapsed time, including entries opened earlier.
+- Stage medians and worst times use entries closed within the window. Each
+  entry contributes its full elapsed time, including time before the window.
+  Stage totals split that same elapsed time inside and outside recorded
+  audit windows, using the overlap with each explicit open and close.
+  A legacy receipt without an outcome ID is attributed through the recorded
+  release-pipeline settings and its matching transition.
+- Build-to-Live cycle time covers items whose first Build and shipment both
+  fall in the window. Stage shares use the sum of recorded time in each
+  stage, clipped at shipment, divided by total cycle time across those items.
+  Any interval without a recorded stage is shown separately.
 - Forecasts are scored on the day of their recorded first push or Live
   receipt. The report compares the original deadline and the last revision
   recorded before that milestone with the actual time. A forecast with the
   same timestamp counts if the clock records it before an immediate push.
   Positive errors are late.
 
-The `pipeline_report` view takes `workspace_id` and `day`. The report uses
+The `pipeline_report` view takes `workspace_id`, `day`, and an optional
+`window`. The report uses
 outcome membership and performs no writes. An empty day has zero counts
 and zero median and worst times.
 

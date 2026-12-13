@@ -18,8 +18,8 @@ Its source, kind and field are
 `knowledge`, its scope is the source topic, and its words are the subject
 and fact text. SQLite triggers insert, replace or delete that document in the
 same transaction as the fact. The existing full-text index reads that
-projection. Choosing Knowledge in Search and admitting viewers to its
-results belong to the search slice.
+projection. [Search](agent-cli.md#search) uses outcome membership and the
+existing paging and excerpt limits. Opening a topic adds no Knowledge read.
 
 Knowledge statements name their columns, including those in triggers and
 tests. Adding nullable fact columns leaves existing writes and search
@@ -56,6 +56,30 @@ confirmation fields still hold the latest confirmation.
 The migration leaves existing Knowledge tables and search rows in place.
 An empty history can step back to schema 101. A single history row prevents
 that downgrade.
+
+## Research from Pencil Search
+
+The last row for a text search offers **Research “query”**. Research goes to
+the open topic's outcome, or to the current Outcome page. Searching all
+outcomes changes where matches come from and keeps the Research destination
+shown in the row.
+
+`knowledge.research` takes `target.workspace_id` and `args.query` (a nonblank
+Pencil Search query of up to 256 characters). The requester must be an outcome
+member or its owner. The named `researcher` agent must have the same access and
+be addressable, including a ready, unended seat when hosted. A missing or
+ineligible researcher returns `FORBIDDEN` before opening a topic. Research
+does not enroll agents or start seats.
+
+The command opens a Find out topic, publishes a Question addressed to the
+researcher, and queues ordinary directed delivery together. The query leads
+the first message so it labels the dossier preview. The receipt
+names the topic and its first message. The Pencil retains the exact request
+until it confirms the result and reaches that topic. An exact retry returns
+the same receipt. The request asks for sourced facts in that dossier and one page in
+the outcome's Notebook. The researcher writes them through the existing
+Knowledge and Notebook commands, under that outcome's membership checks.
+Opening a topic adds no Research read.
 
 ## Wiki core
 
@@ -239,7 +263,19 @@ Topic participation alone does not grant access. The context flag and count
 use a shared selector over the first 100 current candidates, pinned first
 and then newest. It skips entries that cannot fit within 3 KiB of JSON.
 The explicit Knowledge reads compute counts
-from the topic's facts. Opening a topic makes no Knowledge reads.
+from the topic's facts and current facts linked into the topic's outcome.
+Linked rows have `linked_from` with the original outcome's ID, title and
+color. They use the original fact ID and revision. The link does not add
+the fact to the topic's agent context. Counts and list pages include a
+linked fact only while its source outcome is readable to the caller.
+Retirement or supersession removes it from the linked list. The
+replacement must be linked separately.
+
+Search scoped to the destination outcome includes the same readable
+current links with `linked_from`. All-outcomes Search returns each readable
+fact once, with its original outcome. Search and the Knowledge tab open
+the original card for reading and revision-checked actions. Opening a
+topic makes no Knowledge reads.
 
 ## All facts in the topic
 
@@ -250,7 +286,8 @@ a fact card or asking for an earlier version uses `knowledge_fact` by ID.
 No fact list or card is requested by opening or switching topics in Feed.
 
 **Add a fact** supplies a subject, one sentence and a source. The picker uses
-outcome-scoped Search for messages and files and accepts an HTTP(S) URL.
+outcome-scoped Search for messages and files and accepts a file path
+with a positive line number or an HTTP(S) URL.
 The page uses the existing `knowledge.add` command and refreshes the explicit
 Knowledge view after a confirmed write. Correction, pinning and retirement use
 the revision from the fact card. The list and card apply Core's source access
@@ -259,8 +296,11 @@ checks through their normal views.
 Fact writes and recall publish an opaque Knowledge key for the affected topic
 inside the write transaction. Incremental topic change pages with
 `topic_knowledge: true` merge that indexed range for outcome members and owners.
-Keep the option consistent across continuations. The default changes stream
-retains its existing shape.
+Linked facts notify readers in both outcomes through their existing
+actor changes range. Its key names only the destination outcome, and
+Core rechecks membership in both outcomes when delivering it. Keep the option consistent
+across continuations. The default changes stream retains its existing
+shape.
 
 An open All facts view rereads its first page and selected fact after a fact
 change. A recall only rereads an open card because it changes the Used by
