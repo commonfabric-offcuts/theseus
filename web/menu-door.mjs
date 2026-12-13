@@ -7,7 +7,7 @@ export function followsRailMenuPress(row, event) {
 // Shared doors for rail menus. A hold owns only its subsequent synthetic click;
 // moving, scrolling or lifting before the threshold leaves navigation alone.
 export function menuDoor(root, locate, open, {
-  doc = root.ownerDocument, clock = globalThis, context = true, touchHold = true, clearSecondarySelection = false,
+  doc = root.ownerDocument, clock = globalThis, context = true, keyboard = true, touchHold = true, clearSecondarySelection = false,
 } = {}) {
   let hold = null, timer = null, suppress = null, secondary = null;
   const cancel = () => { if (timer !== null) clock.clearTimeout(timer); timer = null; hold = null; };
@@ -45,7 +45,7 @@ export function menuDoor(root, locate, open, {
     if (press) press.opened = true;
     show(event, row, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null);
   });
-  root.addEventListener('keydown', event => {
+  if (keyboard) root.addEventListener('keydown', event => {
     secondary = null;
     if (!(event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) || event.ctrlKey || event.altKey || event.metaKey) return;
     const row = locate(event.target); if (row) show(event, row, null);
@@ -68,7 +68,7 @@ export function menuDoor(root, locate, open, {
       if (!pending || pending.row.isConnected === false || doc.getSelection?.()?.isCollapsed === false) return;
       const row = suppress = pending.row, at = { x: pending.x, y: pending.y };
       selectedMenuPresses.set(row, event => suppress === row && row.contains(event.target));
-      if (row.getAttribute('aria-selected') === 'true' &&
+      if ((context || keyboard) && row.getAttribute('aria-selected') === 'true' &&
           doc.defaultView.matchMedia?.('(max-width: 760px)').matches && setMenu(row, at)) return;
       open(row, at);
     }, 500);
