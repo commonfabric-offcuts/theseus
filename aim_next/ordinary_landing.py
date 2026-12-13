@@ -133,6 +133,9 @@ def _ordinary_member_state(store, db, workspace, piece, freeze, reading, members
                                               (workspace["id"],)).fetchone() is not None
     if not cache["offers_enabled"]:
         return None
+    base = store._build_base_view(db, workspace, piece["id"], stage, cache)
+    if base and (base["waiting_for_live"] or base["needs_recheck"]):
+        return {"status": "held", "reason": "a stacked prerequisite is waiting for Live or rechecking"}
     if reading["base_commit"] != landing_live_base(db, cache):
         return None
     item = members[0]
