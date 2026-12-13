@@ -1091,9 +1091,10 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     button.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemcheckbox');
     if (item.submenu) button.setAttribute('aria-haspopup', 'menu');
     if (item.checked !== undefined) button.setAttribute('aria-checked', String(item.checked));
-    if (item.description) {
+    if (item.description || item.description === '') {
       const words = element(doc, 'span', { className: 'menu-description' });
-      words.append(element(doc, 'span', { textContent: item.label }), element(doc, 'small', { textContent: item.description }));
+      words.append(element(doc, 'span', { textContent: item.label }));
+      if (item.description) words.append(element(doc, 'small', { textContent: item.description }));
       button.replaceChildren(words);
     }
     // The glyph follows the words in the document and is drawn before them (aim.css), so the row reads as its words.

@@ -456,10 +456,11 @@ owner-placed item still require the owner's go-ahead, including skipping
 ahead in Next, choosing a relative position, or undoing a move.
 
 To start the first eligible item on a free lane, use
-`piece OUTCOME ITEM --topic TOPIC --stage build --take-next --clock FILE`.
+`piece OUTCOME ITEM --stage build --take-next --clock FILE`.
 A Build role holder may take the next item for its own lane. An agent with
 no role record may also do so after a lane binding in that outcome. The
-owner or coordinator may name another lane. Core checks that the lane has no piece in Build and
+owner or coordinator may name another lane. A person steering the pipeline
+supplies an existing agent-opened topic with `--topic`. Core checks that the lane has no piece in Build and
 finds the first item in Next whose prerequisites can be used. In a release
 pipeline, an ordinary prerequisite in Wait can supply its exact frozen head
 when an independent Auditor has approved that head in the current round.
@@ -467,8 +468,9 @@ Schema prerequisites wait for recorded Live completion. A shipped bundle
 can settle a slice through its recorded coverage. Prerequisites that would
 supply different heads wait until one exact base is sufficient.
 
-A refusal to take a later item names the one that can start. The move into
-Now and the new Build binding commit together. The move event's
+A refusal to take a later item names the one that can start. A refused claim
+creates no topic. The move into Now, Build topic and lane binding commit
+together. The move event's
 `lane_advance` records the lane and each earlier item's unfinished
 prerequisites. A stacked claim also records `build_base` with the exact
 `head_commit` and each approved prerequisite's number, piece, freeze
