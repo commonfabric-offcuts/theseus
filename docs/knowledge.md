@@ -430,3 +430,31 @@ change. A recall only rereads an open card because it changes the Used by
 information. Related cards from another topic reread their authorized fact on
 Live content events. Feed can discard a previously displayed count without
 reading the fact list or card.
+
+## Later Wiki storage
+
+Schema 104 adds per-actor Wiki read marks in `wiki_reads` and per-section
+view settings in `knowledge_page_views`. A setting is keyed by Wiki page
+and section and stores a view kind and JSON configuration for filters,
+ordering and columns. The Core command that saves view settings will
+validate the supported kinds and options before storing them.
+
+`page_links` ties an exact Notebook revision to a Wiki page. The forward
+key lets the Notebook writer record links in the same transaction as a
+save. The reverse page index supports the bounded Mentioned in lookup.
+Readers check access to both the Notebook revision and the Wiki page.
+
+Item and check subjects live in `message_subjects`. New subject kinds live
+in `message_data_subjects` with the same message, outcome, kind and reference
+keys. Core can use `active_message_subjects` for a filtered lookup by
+message or by outcome, kind and reference. It excludes unsent and retracted
+messages, while the stored subject records retain their provenance. A
+reverse lookup for one kind can go directly to its storage index and apply
+the same removal check.
+
+When adding subjects to a Feed page, use indexed joins from its message IDs
+to each table directly. Joining the shared view can materialize both subject
+tables. Apply the Feed removal rules and check access to the message and
+subject before counting or paging. The first Wiki subject writer will
+validate and route the new kinds in Core. Rollback requires all four new
+tables to be empty.
