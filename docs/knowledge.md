@@ -107,6 +107,8 @@ proposal.
 question in the same outcome. `know link QUESTION --find-out DOSSIER`
 links a question to a readable public dossier root. Both accept `--off`
 to remove the link and use the existing versioned `knowledge.link` act.
+To remove a Find out link after a dossier join, pass the same message ID
+you used to add it.
 
 `know research WIKI` reads `knowledge_research` with `wiki_id`. The
 Wiki outcome's members can read the header, Open questions, Frontier,
@@ -136,10 +138,11 @@ partial, read on with its `next_cursor` until the section is complete.
 
 For an open question without a Find out link, check whether a person
 already started a Find out dossier for it. Reuse that dossier if present.
-Otherwise use Start in the Wiki's outcome, give the dossier the title
-“Find out: <question>” and open it with a Tell. Set its kind with
-`cover DOSSIER --nature Question` and link the opening with
-`know link QUESTION --find-out DOSSIER`. When you post the first update
+Otherwise start a title-only topic in the Wiki's outcome with
+`start OUTCOME --title "Find out: <question>" ""`. Post its first message
+as a Tell to the outcome owner with `post TOPIC --tells OWNER TEXT`.
+Use that Tell's message ID as DOSSIER in `cover DOSSIER --nature Question`
+and `know link QUESTION --find-out DOSSIER`. When you post the first update
 as a reply in that dossier, use the `birth` command returned for that
 reply. Use its current name and cover revisions, set the kind to
 Question, and set `--done-when` to “The outcome has sourced facts and a

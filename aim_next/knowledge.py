@@ -786,7 +786,7 @@ class Knowledge:
             if fact["kind"] != "question":
                 raise Refusal("INVALID_ARGUMENT", "Link a Find out dossier from a question")
             target = self._message_access(db, actor, target_id)
-            if target["private_to"] is not None or StackRoots(db, actor).root(target_id) != target_id:
+            if target["private_to"] is not None or (linked and StackRoots(db, actor).root(target_id) != target_id):
                 raise Refusal("INVALID_ARGUMENT", "Choose a public dossier root")
         elif (rel, target_kind) == ("linked_into", "workspace") and target_id != fact["workspace_id"]:
             self._workspace(db, actor, target_id)

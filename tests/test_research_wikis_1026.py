@@ -171,6 +171,29 @@ class ResearchWikiCase(ReaderCase):
         current = self.home()["open_questions"][0]
         self.assertEqual((current["answer"]["id"], current["status"]), (replacement, "answered"))
 
+    def test_joined_find_out_can_be_unlinked_but_cannot_be_added_as_a_root(self):
+        question, other = [row["fact_id"] for row in self.committed(self.questions("Why?", "How?"))["facts"]]
+        dossier = self.research()
+        old_root = dossier["message_id"]
+        self.committed(self.link(question, old_root, "find_out"))
+        into = self.committed(self.command("message.post", {"body": "Related fieldwork"},
+                                           {"topic_id": dossier["topic"]["id"]}))["message_id"]
+        self.committed(self.command("stack.join", {"into": into}, {"message_id": old_root}, {"join_revision": 0}))
+
+        self.rejected(self.link(other, old_root, "find_out"), "INVALID_ARGUMENT")
+        rows = {row["id"]: row for row in self.home()["open_questions"]}
+        self.assertEqual(rows[question]["status"], "in_progress")
+        removed = self.committed(self.link(question, old_root, "find_out", revision=2, linked=False))
+        self.assertEqual(removed["fact_revision"], 3)
+        self.assertTrue(removed["changed"])
+        remaining = self.committed(self.link(question, old_root, "find_out", revision=3, linked=False))
+        self.assertFalse(remaining["changed"])
+        self.assertEqual(self.sql("SELECT count(*) FROM knowledge_history WHERE target_id=? AND act='unlinked'",
+                                  (question,)), [(1,)])
+        rows = {row["id"]: row for row in self.home()["open_questions"]}
+        self.assertEqual(rows[question]["status"], "open")
+        self.assertIsNone(rows[question]["find_out"])
+
     def test_links_check_each_outcome_and_recheck_dossier_visibility(self):
         self.committed(self.command("workspace.create", {"id": "w2", "title": "Adjacent outcome",
                                                         "team": ["agent-b"]}))
