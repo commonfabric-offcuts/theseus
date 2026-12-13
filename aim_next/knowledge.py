@@ -22,6 +22,31 @@ PROJECT_FACT = SEARCH_INSERT + """
     WHERE NEW.state='current';
 """
 
+KNOWLEDGE_SEARCH_UP = [
+    # REPLACE need not fire the old row's DELETE trigger. Clean the old
+    # projection at the insert as well, using the existing source index.
+    f"""CREATE TRIGGER search_knowledge_add AFTER INSERT ON knowledge_facts BEGIN
+           DELETE FROM search_documents WHERE source='knowledge' AND source_id=NEW.id;
+           {PROJECT_FACT}
+       END""",
+    f"""CREATE TRIGGER search_knowledge_edit AFTER UPDATE OF id,topic_id,subject,words,state ON knowledge_facts
+       WHEN NEW.id IS NOT OLD.id OR NEW.topic_id IS NOT OLD.topic_id OR NEW.subject IS NOT OLD.subject
+         OR NEW.words IS NOT OLD.words OR NEW.state IS NOT OLD.state
+       BEGIN
+           DELETE FROM search_documents WHERE source='knowledge' AND source_id IN (OLD.id,NEW.id);
+           {PROJECT_FACT}
+       END""",
+    """CREATE TRIGGER search_knowledge_delete AFTER DELETE ON knowledge_facts BEGIN
+           DELETE FROM search_documents WHERE source='knowledge' AND source_id=OLD.id;
+       END""",
+]
+
+KNOWLEDGE_SEARCH_DOWN = [
+    "DROP TRIGGER search_knowledge_delete",
+    "DROP TRIGGER search_knowledge_edit",
+    "DROP TRIGGER search_knowledge_add",
+]
+
 KNOWLEDGE_UP = [
     """CREATE TABLE knowledge_facts (
            id TEXT PRIMARY KEY NOT NULL,
@@ -72,28 +97,11 @@ KNOWLEDGE_UP = [
     "CREATE INDEX knowledge_use_recent ON knowledge_uses(fact_id,at_ms DESC)",
     """CREATE INDEX knowledge_use_dossiers ON knowledge_uses(fact_id,dossier_id)
        WHERE dossier_id IS NOT NULL""",
-    # REPLACE need not fire the old row's DELETE trigger. Clean the old
-    # projection at the insert as well, using the existing source index.
-    f"""CREATE TRIGGER search_knowledge_add AFTER INSERT ON knowledge_facts BEGIN
-           DELETE FROM search_documents WHERE source='knowledge' AND source_id=NEW.id;
-           {PROJECT_FACT}
-       END""",
-    f"""CREATE TRIGGER search_knowledge_edit AFTER UPDATE OF id,topic_id,subject,words,state ON knowledge_facts
-       WHEN NEW.id IS NOT OLD.id OR NEW.topic_id IS NOT OLD.topic_id OR NEW.subject IS NOT OLD.subject
-         OR NEW.words IS NOT OLD.words OR NEW.state IS NOT OLD.state
-       BEGIN
-           DELETE FROM search_documents WHERE source='knowledge' AND source_id IN (OLD.id,NEW.id);
-           {PROJECT_FACT}
-       END""",
-    """CREATE TRIGGER search_knowledge_delete AFTER DELETE ON knowledge_facts BEGIN
-           DELETE FROM search_documents WHERE source='knowledge' AND source_id=OLD.id;
-       END""",
+    *KNOWLEDGE_SEARCH_UP,
 ]
 
 KNOWLEDGE_DOWN = [
-    "DROP TRIGGER search_knowledge_delete",
-    "DROP TRIGGER search_knowledge_edit",
-    "DROP TRIGGER search_knowledge_add",
+    *KNOWLEDGE_SEARCH_DOWN,
     "DELETE FROM search_documents WHERE source='knowledge'",
     "DROP TABLE knowledge_uses",
     "DROP TABLE knowledge_links",
