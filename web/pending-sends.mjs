@@ -110,7 +110,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
   windowTarget = () => null,
   check = () => {}, underway = () => false, checking = () => false, restored = () => {}, current = () => true,
   errorOf = (_editor, item) => item.status === 'refused' ? item.receipt?.error ?? null : null,
-  failureReason = () => '', review = () => {}, hidden = () => false,
+  failureReason = () => '', review = () => {}, retargetReview = () => {}, hidden = () => false,
   visual = (editor, item) => pendingSendVisual(editor, item), nameOf = id => id,
   author = (node, item) => paintAuthor(node, nameOf(item.author_id), null, false),
   readImage = async () => null, displayRules = [], end = null } = {}) {
@@ -129,7 +129,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       }
       const error = errorOf(editor, item), refused = item.status === 'refused' || Boolean(error);
       const key = refused ? sendFailureKey(item, error) : null;
-      const floating = windowTarget(item);
+      const offeredWindow = windowTarget(item), floating = offeredWindow?.isConnected ? offeredWindow : null;
       const prior = rows.at(-1);
       if (key && prior?.key === key && prior.floating === floating) {
         prior.folded.push(prior.item.id);
@@ -178,7 +178,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
           reason = doc.createElement('p'); reason.className = 'pending-send-reason';
           card.insertBefore(reason, heading.nextElementSibling);
         }
-        reason.textContent = failureReason(editor, item, error);
+        reason.textContent = failureReason(item, error);
       } else reason?.remove();
       if (folded.some(id => cards.get(id)?.contains(doc.activeElement))) {
         const focused = doc.activeElement;
@@ -191,6 +191,10 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       const action = card.querySelector('.pending-send-check'); action.hidden = active && !refused;
       action.textContent = refused ? 'Review replies ›' : item.status === 'confirmed' ? 'Show sent reply' : 'Check confirmation';
       action.onclick = event => { event?.stopPropagation(); return refused ? review(editor, action) : check(editor, item); };
+      for (const foldedId of folded) {
+        const oldAction = cards.get(foldedId)?.querySelector('.pending-send-check');
+        if (oldAction) retargetReview(oldAction, action);
+      }
       // The frozen reply destination resolves a dossier container, never the
       // immediate parent card. Canonical records and local submissions stay apart.
       const offered = target(message.reply_to ? { kind: 'message', id: message.reply_to } : null, item);

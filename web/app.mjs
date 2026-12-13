@@ -270,7 +270,7 @@ let laidOut = false;
 const listLoads = new Map();
 const candidates = new Map(), mediaURLs = new Set(), readerFileDownloads = new Set();
 const review = $('version-review');
-let comparison = null, reviewSerial = 0, reviewOpener = null;
+let comparison = null, reviewSerial = 0, reviewOpener = null, redrawPendingReview = null;
 // Whether each agent's wakes are getting through, said on its name where it is not.
 const wakeLights = new WakeLights({ read: async () => checkedView(await api.view('wakes', {}, { readClass: 'background' }), bootstrap.instance_id),
   painted: () => { const words = wakeLights.notice(); $('wakes-status').textContent = words ?? ''; $('wakes-status').hidden = !words; finishPageNotice($('wakes-status')); } });
@@ -307,7 +307,7 @@ const paintVersionButton = (button, editor) => {
   const state = reviewState(editor); button.hidden = state.hidden; button.textContent = state.text; button.title = state.title;
 };
 function closeReview() {
-  ++reviewSerial; comparison = null; review.close();
+  ++reviewSerial; comparison = null; redrawPendingReview = null; review.close();
   if (reviewOpener?.isConnected) reviewOpener.focus({ preventScroll: true });
 }
 $('review-close').onclick = closeReview; $('review-keep').onclick = closeReview;
@@ -316,7 +316,7 @@ closeOnOutsideClick(review, closeReview, window);
 // The version review covers the page while open; what it hides is read once it closes.
 review.addEventListener('close', () => noteRead());
 function beginReview(title, opener) {
-  comparison = null; const serial = ++reviewSerial;
+  comparison = null; redrawPendingReview = null; const serial = ++reviewSerial;
   review.classList.remove('reply-draft-history');
   $('review-clear-history').hidden = $('review-clear-history').disabled = true;
   $('review-clear-history').onclick = null;
@@ -1034,10 +1034,10 @@ async function handoffReaderSend(p, editor, item, current, owns) {
   if (!registry.current && !registry.pendingOpen && available() && owns(false)) focusPendingSend(item);
   return true;
 }
-function refusalWords(editor, item, error) {
+function refusalWords(item, error) {
   return sendFailureReason(error, {
     body: item.snapshot?.body ?? registry.pendingDetails?.get(item.id)?.body,
-    restored: item.restoredWriting, topicName: knownTopicName, sourceTopic: knownTopicName(editor.context.topicId),
+    restored: item.restoredWriting, topicName: knownTopicName,
     actorName: id => {
       const name = displayActor(id);
       return name === 'Someone' ? id : name;
@@ -1070,6 +1070,7 @@ function paintSubmittedWriting() {
       ? registry.pendingError(editor, item) : null,
     failureReason: refusalWords,
     review: (editor, control) => run(() => showPending(editor.key, control)),
+    retargetReview: (old, replacement) => { if (review.open && reviewOpener === old) reviewOpener = replacement; },
     checking: (editor, item) => registry.placingSubmissions?.has(item) || registry.checkingConfirmation?.(editor, item),
     target: pendingSendTarget,
     windowTarget: item => sendWindows.get(item),
@@ -1314,7 +1315,7 @@ async function showPending(key, opener) {
       card.querySelector('[data-check-confirmation]').hidden =
         refused || ['confirmed', 'committed'].includes(statusKey) || Boolean(registry.checkingConfirmation?.(editor, item));
       const explanation = card.querySelector('[data-refusal]');
-      explanation.textContent = refused ? refusalWords(editor, item, error) : '';
+      explanation.textContent = refused ? refusalWords(item, error) : '';
       explanation.hidden = !refused;
       const detail = card.querySelector('[data-refusal-detail]');
       detail.textContent = sendFailureDetail(error);
@@ -1326,12 +1327,22 @@ async function showPending(key, opener) {
         void registry.inspectPending(editor, item.id).then(draw, () => {});
       }
     }
-    host.querySelector('[data-more]')?.remove();
-    if (registry.pending(editor).next_cursor !== null) {
-      const more = button('More pending replies', async () => { more.disabled = true; await registry.morePending(writing()); draw(); });
-      more.dataset.more = ''; host.append(more);
+    let more = host.querySelector('[data-more]');
+    if (registry.pending(editor).next_cursor === null) more?.remove();
+    else {
+      if (!more) {
+        more = button('More pending replies', async () => {
+          more.disabled = true;
+          try { await registry.morePending(writing()); }
+          finally { more.disabled = false; draw(); }
+        });
+        more.dataset.more = '';
+        host.append(more);
+      } else if (more !== host.lastElementChild) host.append(more);
     }
-  }; draw();
+  };
+  redrawPendingReview = editorKey => { if (editorKey === key) draw(); };
+  draw();
 }
 
 // The registry tells the page of every change. The Review buttons are drawn
@@ -1341,6 +1352,7 @@ const checkedReplacedReplies = new WeakSet();
 function changed(editor) {
   paintReview();
   if (registry.sessions.get(editor.key)?.editor !== editor) return;
+  redrawPendingReview?.(editor.key);
   if (reader?.sessions && Object.values(reader.sessions).includes(editor)) {
     reader.paintStatus();
     paintVersionButton($('review-versions'), reader.editor);

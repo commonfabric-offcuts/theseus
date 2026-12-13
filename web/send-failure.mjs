@@ -14,12 +14,20 @@ export function sendFailureDetail(error) {
 }
 
 export function sendFailureReason(error, { body = '', restored = false, topicName = () => null,
-  actorName = () => null, sourceTopic = null } = {}) {
+  actorName = () => null } = {}) {
   const kept = restored ? 'Your words are back in the box.' : 'Your attempted words are kept here.';
   switch (error?.code) {
     case 'REVISION_CONFLICT':
       return `Not sent: this draft changed on another device. ${kept}`;
-    case 'FORBIDDEN':
+    case 'FORBIDDEN': {
+      const detail = sendFailureDetail(error);
+      if (detail === 'No permission for this topic') return "Not sent: you can't post here any more.";
+      if (detail === 'No private draft for this actor') return `Not sent: Theseus couldn't open this draft. ${kept}`;
+      if (detail === 'This agent is no longer addressable from the topic') {
+        return `Not sent: you can't address this agent from this topic. ${kept}`;
+      }
+      return detail ? `Not sent: ${detail.replace(/[.!?]?$/, '.')} ${kept}` : `Not sent: Theseus refused it (FORBIDDEN). ${kept}`;
+    }
     case 'TOPIC_NOT_FOUND':
       return "Not sent: you can't post here any more.";
     case 'OFFLINE':
@@ -37,9 +45,8 @@ export function sendFailureReason(error, { body = '', restored = false, topicNam
       const target = topics.size === 1 ? topics.values().next().value : null;
       const name = target ? topicName(target) : null;
       const link = name ? `the link to ${name}` : 'a link in this message';
-      const follower = actorName(recipient) || recipient;
-      const topic = sourceTopic ?? 'this topic';
-      return `Not sent: ${follower} follows ${topic} and can't open ${link}. Remove the link, or use one everyone here can open.`;
+      const nameOfRecipient = actorName(recipient) || recipient;
+      return `Not sent: ${nameOfRecipient} can't open ${link}. Remove the link, or use one everyone here can open.`;
     }
     default:
       return error?.code ? `Not sent: Theseus refused it (${error.code}). ${kept}` : 'Not sent: Theseus refused this attempt.';
@@ -51,6 +58,6 @@ export const sendAttemptTime = item => Number.isFinite(item.attemptedMs) ? shown
 export function sendFailureKey(item, error) {
   if (!error?.code) return null;
   const words = item.snapshot;
-  return JSON.stringify([error.code, error.message, error.details, words.body, words.attachments, words.quotes,
+  return JSON.stringify([error.code, error.message, words.body, words.attachments, words.quotes,
     words.addressees, words.whisper, words.intent, words.reply_to, words.exchange_id, item.authority, item.design]);
 }

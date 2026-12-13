@@ -1872,6 +1872,13 @@ test('the Review list shows the replies its button counts, and keeps one checked
   await f.get('review-content').children[0].children.find(child => child.textContent === 'Check confirmation').onclick(); await settle();
   assert.equal(control.textContent, 'Review 1 reply', 'checked as sent, it is no longer counted');
   assert.deepEqual(cards(), [['held', 'Sent to Theseus'], ['lost', 'Confirmation unknown']], 'but its card stays, and says so in place');
+  modal.submissions.push({ ...kept('retry', 'refused'), restoredWriting: true,
+    attemptedMs: TODAY, receipt: { error: { code: 'FORBIDDEN', message: 'No private draft for this actor' } } });
+  f.registry.pendingError = (_editor, item) => item.receipt?.error ?? null;
+  f.changed(modal);
+  const retry = f.get('review-content').children.find(card => card.dataset.id === 'retry');
+  assert.match(retry.querySelector('h3').textContent, /Not sent — your words are back in the box/);
+  assert.match(retry.querySelector('[data-refusal]').textContent, /couldn't open this draft/);
 });
 
 // The Review list belongs to the writing registered under its button's key:
