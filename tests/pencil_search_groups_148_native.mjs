@@ -37,6 +37,7 @@ async function verify(page, origin, run) {
   run.served = await verifyPencilBuild(page, build);
   await page.locator('#new-message').click();
   await page.getByRole('tab', { name: 'Search', exact: true }).click();
+  await page.getByRole('group', { name: 'Search scope' }).getByRole('button', { name: 'Isolated wiring', exact: true }).click();
   const query = page.getByRole('combobox', { name: 'Search this outcome' });
   const group = page.getByRole('group', { name: 'Topics 40', exact: true });
   const options = group.getByRole('option');

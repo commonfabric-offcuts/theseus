@@ -8,6 +8,7 @@ import { miniDocument } from './fixtures/mini_dom.mjs';
 import { mayAnswer } from '../web/reactions.mjs';
 import { foldCard, paintFoldWords } from '../web/fold.mjs';
 import { OutlineDossiers } from '../web/outline-dossiers.mjs';
+import { dossierReplyMenuItem } from '../web/stack-menu-items.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const removal = await import('../web/message-removal.mjs').catch(error => {
@@ -24,7 +25,7 @@ function menu(item, actorKind = 'human') {
     editRights: () => ({ actor: 'owner', actorKind }), stackFeed: null, topic: null, cardIn: () => null,
     messageEntries: new Map(), cardScroll: null, mayEdit: () => false, messageEdit: null, updateMenuItem: () => null,
     updateContext: () => ({}), withdrawalItem: () => null, removalItem: removal.removalItem,
-    removals: { remove() {} }, marks: null, bootstrap: { actor: 'owner' }, mayStartFrom: () => false,
+    removals: { remove() {} }, marks: null, bootstrap: { actor: 'owner' }, mayStartFrom: () => false, dossierReplyMenuItem,
     textDisplayMenuItems: () => [], run: f => f(),
   };
   const found = runInNewContext(app.slice(start, end) + '; sharedMessageMenuItems', context);

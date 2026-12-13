@@ -375,7 +375,7 @@ export function setLevel(state, stack, level, { save = false } = {}) {
 // stack-look.css).
 const archivedStarred = (state, stack) => state.starred?.has(dossierOf(stack)) === true;
 const keptInOpenDossiers = (state, stack) => state.keepArchivedStarred && state.below.has(stack.id) &&
-  !positionOf(stack)?.aside_done && (positionOf(stack)?.aside_keep === true || archivedStarred(state, stack));
+  !positionOf(stack)?.aside_done?.ask_id && (positionOf(stack)?.aside_keep === true || archivedStarred(state, stack));
 const coordinationRevealed = (state, stack) => [stack.head, ...stack.replies].some(item => state.coordinationHere.has(item.id) || item.yours?.note === true);
 export function shownView(state) {
   // shelved: the archive shelf is drawn beside the page, holding what More would show, so More does not open the feed.
@@ -559,7 +559,7 @@ export function reveal(entry, { full = false, open = false, record: showRecord =
   if (state.folded.has(own)) { state.peeked.add(own); changed = true; }
   if (stack && positionOf(stack)?.below) {
     const mark = { place: placeOf(positionOf(stack)), pending: true,
-      ...(state.keepArchivedStarred && { kept: !positionOf(stack)?.aside_done && archivedStarred(state, stack) }) };
+      ...(state.keepArchivedStarred && { kept: !positionOf(stack)?.aside_done?.ask_id && archivedStarred(state, stack) }) };
     state.here.set(own, mark); state.on?.landedBelow?.(own, mark); changed = true;
   }
   if (openingRecord && stack && state.on?.readCoverRevisions && hasDossierRecord(state, stack)) {
@@ -830,7 +830,14 @@ function makeStack(doc, id) {
 function makeTools(doc) {
   const tools = element(doc, 'div', 'stack-tools');
   tools.setAttribute('role', 'group');
-  for (const name of ['reply', 'menu', 'keep']) {
+  tools.addEventListener('mousedown', event => {
+    if (event.button !== 0 || !doc.documentElement.hasAttribute('data-touch-card-tools')) return;
+    const cover = tools.parentElement?.querySelector(':scope > .dossier-cover.scroll-in-place');
+    // A touch sends mousedown between pointerup and click. Moving focus
+    // off the cover in that gap would hide the selected tools before click.
+    if (cover?.contains(doc.activeElement)) event.preventDefault();
+  });
+  for (const name of ['reply', 'dossier-reply', 'menu', 'keep']) {
     const button = element(doc, 'button', 'stack-tool'); button.type = 'button'; button.dataset.tool = name;
     tools.append(button);
   }
@@ -852,7 +859,7 @@ export function toggleDossierArchive(state, stack) {
 
 function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
   const reply = tools.querySelector('[data-tool=reply]'), keep = tools.querySelector('[data-tool=keep]'),
-    menu = tools.querySelector('[data-tool=menu]');
+    menu = tools.querySelector('[data-tool=menu]'), dossierReply = tools.querySelector('[data-tool=dossier-reply]');
   const target = firstCoverTarget(stack), key = JSON.stringify([target, target?.refresh?.recipient ? nameOf(target.refresh.recipient) : null]);
   let kept = coverTools.get(tools);
   if (!kept || kept.key !== key) {
@@ -867,6 +874,11 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
   // belongs to the latest loaded message, including in a gathered stack (907).
   const original = stack.id === stack.dossier;
   reply.disabled = false; menu.disabled = !original;
+  dossierReply.hidden = !original || !state.on?.replyToDossier || stack.head.withheld ||
+    Boolean(stack.head.removal || stack.head.withdrawal);
+  nameTool(dossierReply, 'Reply');
+  showGlyph(dossierReply, 'reply', doc);
+  dossierReply.onclick = () => state.on?.replyToDossier?.(stack, dossierReply);
   tools.setAttribute('aria-label', `Dossier: ${shown.name}`);
   const coverAsk = state.only ? null : sheet?.querySelector('.cover-ask-field');
   const canAsk = () => coverAsk && !coverAsk.disabled && !coverAsk.hidden && !coverAsk.parentElement?.hidden;
@@ -917,11 +929,12 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
     button.onclick = () => open(button);
     if (!pop) tools.insertBefore(button, menu);
   } else pop?.remove();
-  // On a phone, More provides the same Reply action as the title tools.
-  // The shared menu provides Close and Archive.
+  // Keep the cover Ask and latest-message shortcut available when the
+  // desktop tool is hidden. The shared menu supplies Reply, Close and Archive.
   menu.onclick = () => {
     const folded = !reply.getClientRects().length;
-    state.on?.menu?.(stack, menu, folded ? [{ label: replyLabel(), glyph: latestReply.glyph, act: replyAction }] : []);
+    const label = replyLabel();
+    state.on?.menu?.(stack, menu, folded ? [{ label, glyph: canAsk() ? 'waits' : latestReply.glyph, act: replyAction }] : []);
   };
 }
 
@@ -2614,6 +2627,7 @@ function paintStack(section, stack, byId, context) {
   if (key !== p.coverKey) {
     const previous = p.cover;
     p.cover = cover ? coverSheet(doc, cover, coverContext, previous) : null;
+    if (p.cover) p.cover.tabIndex = -1;
     if (previous !== p.cover) previous?.remove();
     p.coverKey = key;
   }
@@ -2913,7 +2927,7 @@ export function arrangeStacks(list, messages, options = {}) {
       const mark = state.here.get(item.id);
       // A reveal keeps its reading position when the last star is removed.
       // Adding a star to an ordinary archive reveal still makes it kept.
-      if (mark && state.keepArchivedStarred && !mark.kept && !positionOf(stack)?.aside_done && archivedStarred(state, stack)) {
+      if (mark && state.keepArchivedStarred && !mark.kept && !positionOf(stack)?.aside_done?.ask_id && archivedStarred(state, stack)) {
         state.here.delete(item.id);
         return null;
       }

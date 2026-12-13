@@ -70,6 +70,7 @@ async function verify(context, origin, run) {
     captures.push({ label, path, width: run.width, theme: run.theme });
   };
 
+  await sheet.getByRole('group', { name: 'Search scope' }).getByRole('button', { name: 'Isolated wiring', exact: true }).click();
   await query.fill('farharbor');
   await sheet.locator('#inline-search-status').filter({ hasText: 'Nothing in Isolated wiring matches "farharbor".' }).waitFor();
   assert.equal(await scopeLine.isVisible(), false);
@@ -79,8 +80,7 @@ async function verify(context, origin, run) {
   await query.press('Enter');
   const farharbor = result('Farharbor readings');
   await farharbor.waitFor();
-  assert.equal(await scopeLine.isVisible(), true);
-  assert.equal(await scopeLine.textContent(), 'Everywhere');
+  assert.equal(await sheet.getByRole('button', { name: /^All my outcomes/ }).getAttribute('aria-pressed'), 'true');
   assert.equal(await farharbor.locator(':scope > span').first().textContent(), 'Beyond this outcome');
   assert.equal(await query.inputValue(), 'farharbor');
   assert.equal(await query.getAttribute('aria-label'), 'Search everywhere');

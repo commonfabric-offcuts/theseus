@@ -44,6 +44,7 @@ from .cli_tools import ToolVerbs, register as register_tools
 from .cli_covers import CoverVerbs, register as register_covers
 from .cli_links import LinkVerbs, register as register_links
 from .cli_folders import FolderVerbs, register as register_folders
+from .cli_knowledge import KnowledgeVerbs, register as register_knowledge
 from .cli_current_rule import CurrentRuleVerbs, register as register_current_rule
 
 
@@ -193,7 +194,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| delegate OUTCOME AGENT [--off] | owner OUTCOME ACTOR | coordinator OUTCOME ACTOR|--none | participant TOPIC ACTOR "
          "| seat-add OUTCOME NAME --role TEXT|- [--template ID] [--model MODEL] [--effort LEVEL] [--operation ID] | seat-retry OUTCOME SEAT_REQUEST [--template ID] [--operation ID] | seat-templates OUTCOME | seat-end OUTCOME SEAT_REQUEST [--operation ID] | seat-status OUTCOME [SEAT_REQUEST] "
          "| link-add OUTCOME URL [--title TITLE] | link-rename OUTCOME URL TITLE | link-remove OUTCOME URL "
-         "| folder new|move|alias|unalias|rename|delete OUTCOME ... "
+         "| folder new|move|undo-move|alias|unalias|rename|delete OUTCOME ... "
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ | --dossier ROOT [--before SEQ]] [--limit N] "
          "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--closes TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
          "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--closes TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
@@ -213,14 +214,16 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| note read ITEM [--revision N] | note link ITEM [--revision N] [--origin URL] [--url-only] | link TARGET [--url-only] "
          "| current-rule OUTCOME [--history JSON] | current-rule-update OUTCOME FILE|- --expected N --notebook-expected N [--operation ID] "
          "| work-context (--outcome OUTCOME | --piece PIECE | --topic TOPIC) "
-         "| pipeline OUTCOME [--section S] | item OUTCOME N | item-edit OUTCOME N [--title T] [--size S] [--group G] [--needs N,M] [--words FILE|-] "
+         "| know add|search|supersede|retire ... | page new|rename|retire|done|show|duplicates|kinds ... | fact place ... "
+         "| pipeline OUTCOME [--section S] | item OUTCOME N | item-edit OUTCOME N [--title T] [--size S] [--group G] [--needs N,M] [--bundle-slices N,M | --track-slices N,M] [--words FILE|-] "
+         "| pipeline-report OUTCOME --day YYYY-MM-DD [--window HH:MM-HH:MM] "
          "| clock PIECE | clock-record PIECE --expected N [--operation ID] FILE|- | predictions OUTCOME --pieces P,Q "
          "| clock-run PIECE --attempt ID --source MESSAGE --source-revision N --argv JSON [--phase test|command] [--timeout SECONDS] "
          "| pipeline-on OUTCOME [--title T] [--unit one,many] [--unsized] [--releases] [--off] "
          "| stages OUTCOME [--set FILE] | add OUTCOME --title T [--size S] [--section S] [--group G] [--from m-…] [--note TEXT] TEXT|- "
          "| add-source OUTCOME N (--from m-… | --page ID | --note TEXT) | move OUTCOME N (--above M | --below M | --to SECTION [--note TEXT] | --undo EVENT) "
-         "| freeze PIECE --repo ABSOLUTE_REPO --base FULL_SHA --head FULL_SHA "
-         "| piece OUTCOME N,M --topic TOPIC --stage S [--take-next --clock FILE] | enter-stage PIECE STAGE [--round N] [--left approved|sent-back|passed|held] "
+         "| freeze PIECE --repo ABSOLUTE_REPO --base FULL_SHA --head FULL_SHA [--check-design] "
+         "| piece OUTCOME N,M --stage S [--topic TOPIC | --take-next --clock FILE] [--operation ID] | enter-stage PIECE STAGE [--round N] [--left approved|sent-back|passed|held] "
          "| move-piece PIECE --topic TOPIC --expected N | stage-note PIECE TEXT | combine OUTCOME --release N --pieces P,Q --topic TOPIC [--ask MSG] | finish PIECE "
          "| checks OUTCOME [--readings] [--live COMMIT] | target OUTCOME [--origin NOTE] [--ask m-… | --ask-in TOPIC --ask-wait JSON --no-tldr REASON] TEXT|- | target-settle OUTCOME REVISION accepted|declined "
          "| check-define OUTCOME FILE | check-report OUTCOME FILE | accept-worse OUTCOME CHECK RUN TEXT|- "
@@ -534,6 +537,7 @@ def _parser(verbs_out=None):
     register_covers(verb)
     register_links(verb)
     register_folders(verb, Parser)
+    register_knowledge(verb)
     return parser
 
 
@@ -856,7 +860,8 @@ class Failed(Exception):
         self.code, self.recorded = code, recorded
 
 
-class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs, CoverVerbs, LinkVerbs, FolderVerbs):
+class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs, CoverVerbs, LinkVerbs,
+            FolderVerbs, KnowledgeVerbs):
     """The everyday verbs: each builds its envelopes, saves each request before dispatch."""
 
     def __init__(self, profile, options, stdin, lines):

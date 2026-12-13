@@ -213,6 +213,7 @@ class Removal:
         affected += self._removed_waits(db, message['author_id'], topic, message['id'], by=actor)
         db.execute('UPDATE conversation_items SET settled=1 WHERE message_id=?', (message['id'],))
         self._removed_conversation_answer(db, message['id'])
+        self._sync_blocked_pieces_in_topic(db, topic['id'], now=now)
         if kind == 'unsent':
             affected += self._clear_unsent_reopening(db, message['id'], topic['id'])
             if message['private_to'] is None:
