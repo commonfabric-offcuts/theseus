@@ -463,7 +463,7 @@ export class PencilSearch {
         destinations: () => this.outcomeList?.rows ?? [],
       });
       this.card = card;
-      return card.showCard(row.id, this.input);
+      return card.showCard(row.id, this.input, false, null, row.match);
     }
     if (!newTab) this.setActive(false);
     this.open(row, { newTab });

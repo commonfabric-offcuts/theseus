@@ -158,6 +158,78 @@ try {
       await browser.close();
     }
   }
+
+  const recorded = await control({ method: 'agent_message', sender: 'person', whole_topic: true,
+    operation_id: '928-source-message', topic_id: 't1', body: 'A message cited by the field study.' });
+  const sourceMessage = recorded.result.message_id;
+  const sourcePage = 'n-928-source-page';
+  await control({ method: 'agent_page', operation_id: '928-source-page', item_id: sourcePage, topic_id: 't1',
+    title: 'Study Notebook', body: 'Notebook words cited by the field study.' });
+  const sourced = 'Fieldstudy uses a message and a Notebook page.';
+  await command('knowledge.add', { topic_id: 't1' }, { subject: 'Field study', words: sourced, sources: [
+    { kind: 'message', ref: sourceMessage, label: 'Study message' },
+    { kind: 'page', ref: sourcePage, label: 'Study Notebook' },
+  ] });
+  const browser = await engines.chromium.launch({ executablePath: process.env.AIM_CHROME });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 844 } });
+    page.setDefaultTimeout(10000);
+    const pageErrors = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    await page.goto(origin + '/?workspace=w1');
+    await page.locator('body[data-ready=true]').waitFor();
+    const sheet = page.locator('#new-message-sheet');
+    const query = sheet.locator('#inline-search-query');
+    const card = sheet.getByRole('complementary', { name: 'Fact card' });
+    const hit = words => sheet.getByRole('option').filter({ hasText: words });
+    const search = async words => {
+      if (!await sheet.evaluate(node => node.open)) await page.locator('#new-message').click();
+      await sheet.getByRole('tab', { name: 'Search' }).click();
+      await query.fill(words);
+    };
+
+    for (const [term, kind, args] of [
+      ['Retirementcheck', 'knowledge.retire', {}],
+      ['Revisioncheck', 'knowledge.pin', { pinned: true }],
+    ]) {
+      const words = term + ' appears in a previous Search answer.';
+      const fact = await command('knowledge.add', { topic_id: 't1' }, { subject: term, words, sources: links });
+      await search(term);
+      await hit(words).waitFor();
+      await command(kind, { fact_id: fact.fact_id }, args, { fact_revision: fact.fact_revision });
+      await hit(words).click();
+      await card.getByRole('status').filter({ hasText: 'This fact changed after the search.' }).waitFor();
+      assert.equal(await card.getByText(words, { exact: true }).count(), 0);
+      assert.equal(await card.getByRole('button', { name: 'Correct…' }).count(), 0);
+      if (kind === 'knowledge.retire') await hit(words).waitFor({ state: 'hidden' });
+      else {
+        const fresh = page.waitForResponse(response => response.url().endsWith('/api/view') &&
+          response.request().postDataJSON().name === 'search');
+        await query.fill('');
+        await query.fill(term);
+        await fresh;
+        await hit(words).click();
+        await card.getByRole('button', { name: 'Unpin', exact: true }).waitFor();
+      }
+    }
+
+    await search('Fieldstudy');
+    await hit(sourced).click();
+    await card.getByRole('button', { name: 'Study Notebook' }).click();
+    const notebook = page.locator('#notebook-sheet-dialog');
+    await notebook.locator('#notebook-sheet-title').filter({ hasText: 'Study Notebook' }).waitFor();
+    await notebook.locator('.notebook-sheet-close').click();
+    await search('Fieldstudy');
+    await hit(sourced).click();
+    await card.getByRole('button', { name: 'Study message' }).click();
+    await page.waitForURL(url => url.searchParams.get('topic') === 't1' && url.searchParams.get('message') === sourceMessage);
+    await page.getByText('A message cited by the field study.', { exact: true }).first().waitFor();
+    assert.deepEqual(pageErrors, []);
+    results.push({ engine: 'chromium', width: 1280, checks: ['reject retired hit', 'reject stale current revision',
+      'open Notebook and message sources from Outcome Pencil'] });
+  } finally {
+    await browser.close();
+  }
 } finally {
   fixture.stdin.end();
   assert.deepEqual(await exit, { code: 0, signal: null }, errors());

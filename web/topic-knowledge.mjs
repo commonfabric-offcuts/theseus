@@ -271,7 +271,7 @@ export class TopicKnowledge {
     return fact;
   }
 
-  async showCard(id, opener, actions = false, read = null) {
+  async showCard(id, opener, actions = false, read = null, searchHit = null) {
     let request = this.cardRequest;
     const close = this.button('Close', () => this.closeCard(), 'knowledge-outline');
     const status = this.node('p', 'knowledge-status', 'Opening fact…');
@@ -292,6 +292,12 @@ export class TopicKnowledge {
     try {
       const fact = await this.readFact(id, undefined, read);
       if (!current()) return;
+      if (searchHit && (fact.state !== 'current' || fact.fact_revision !== searchHit.revision)) {
+        this.cardId = null;
+        status.textContent = 'This fact changed after the search. Choose a current result.';
+        this.detail.refresh();
+        return;
+      }
       const snapshot = JSON.stringify(fact);
       if (read && this.cardSnapshot === snapshot) return;
       this.cardSnapshot = snapshot;
