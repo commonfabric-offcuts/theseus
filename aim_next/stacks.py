@@ -248,6 +248,8 @@ def _shown(kind, row):
         shown = {"aside": value["through"]}
         if value.get("keep") is True:
             shown["aside_keep"] = True
+        if value.get("done"):
+            shown["aside_done"] = value["done"]
         if by:
             shown["archived_by"] = by
         return shown
@@ -943,7 +945,7 @@ def stack_positions(db, actor, items, *, context=None):
             trash = {key: acts[key] for key in ("trashed", "trash_revision")} if "trash_revision" in acts else {}
             positions[root] = {**move_fields(db, actor, root), **trash,
                                **{field: acts[field] for field in
-                                  ("answered_choices", "answered_choices_at_ms", "archived_by", "aside_keep") if field in acts},
+                                  ("answered_choices", "answered_choices_at_ms", "archived_by", "aside_keep", "aside_done") if field in acts},
                                "root_id": root, "through": through, "aside_revision": acts["aside_revision"],
                                "name": acts["name"], "name_revision": acts["name_revision"], "join_revision": acts["join_revision"],
                                "placed": acts["placed"], "place_revision": acts["place_revision"],

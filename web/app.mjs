@@ -9124,6 +9124,7 @@ async function initialize() {
     }, reading: id => reading('reaction:' + id) });
   const askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority: () => reactionRegistry.runtime.current,
     removed: id => questionStates.removed.has(id),
+    prepareArchive: (row, group, current) => stackFeed?.prepareDoneChoice(row.ask_id, group, current),
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed && !authorityReviewPending(),
     refresh: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); freshness?.invalidate('acts', 0, true); freshness?.request(); attention?.refresh(); if (commitReload) run(commitReload); },
     other: (row, opener) => run(() => replyToChoice(row, opener)) });
