@@ -2,7 +2,7 @@ import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoot
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, timingCall } from './action-timing.mjs';
-import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
+import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, openAttachment, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
 import { fileArchive } from './image-rail-menu.mjs';
 let actionTimings = null;
 const appStarted = globalThis.performance?.now() ?? 0;
@@ -90,6 +90,7 @@ import { Attention } from './attention.mjs';
 import { TopicStatePanel, activeAskFor, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
 import { paintTopicHeader } from './topic-header.mjs';
 import { TopicHeaderBar } from './topic-header-bar.mjs';
+import { TopicKnowledge } from './topic-knowledge.mjs';
 import { TopicSettings } from './topic-settings.mjs';
 import { repaintTimes, timeNode, watchDays } from './times.mjs';
 import { PeoplePanel, CoordinatorChoice, fillNames, markSeatEnded, readDirectory, readMembers } from './people.mjs';
@@ -200,10 +201,12 @@ const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
 let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null, stopForYouActivation = null;
+let topicKnowledge = null;
+let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.things?.links?.hasUnprotectedWriting);
@@ -2625,7 +2628,7 @@ let newArrivalSightTimer = null;
 let newBelowButton = null, recordFoldEnd = null, newBelowJump = null;
 let newBelowRoom = 0, newBelowTail = 0;
 const feedDistance = () => Math.max(0, document.scrollingElement.scrollHeight - innerHeight - window.scrollY);
-const canFollowRecord = () => !topicAgents && document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
+const canFollowRecord = () => !topicAgents && !topicKnowledge && document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
   !typingField(document.activeElement) && !activeWritingPlace();
 const smoothRecord = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
 const canJumpNew = list => !retired && !topicUnavailable && !authorityReviewPending() && list.isConnected &&
@@ -7802,6 +7805,7 @@ async function checkAvailability(read, current, topicDenied = true) {
   if (topicDenied) {
     closeWindowAgentCard();
     closeTopicAgents(false, true);
+    closeTopicKnowledge();
     desktopTopicBar?.setAvailable(false);
     topicUnavailable = true; ++listAccessEpoch;
     imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
@@ -8815,11 +8819,13 @@ async function initialize() {
     reader: bootstrap.actor,
     pillMenu: openTopicPillMenu,
     feed: () => {
+      closeTopicKnowledge();
       const opener = topicAgents?.opener;
       if (opener?.isConnected && opener !== teamLink) closeTopicAgents();
       else if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' });
     },
     agents: openAgentsTab,
+    knowledge: () => run(showTopicKnowledge),
     refresh: () => { participantsPanel?.paint(); panes.outline?.paintHeader(); if (topic) paintHeader(topic); },
     closePicker: () => { if (participantsPanel && !participantsPanel.row.hidden) participantsPanel.toggle(false, false); },
     forYou: bootstrap.actor_kind === 'human' ? async opener => {
@@ -8834,7 +8840,10 @@ async function initialize() {
         return panel.openTopic(opener);
       }) === true;
     } : null,
-    jump: id => run(() => closeTopicAgents(false) && landOnTopicWait(id, ++landingSerial, { fromHeader: true })),
+    jump: id => run(() => {
+      closeTopicKnowledge();
+      return closeTopicAgents(false) && landOnTopicWait(id, ++landingSerial, { fromHeader: true });
+    }),
     done: () => topicState?.markDone(),
     sourceTime: (id, record) => record?.asks?.find(ask => ask.message_id === id)?.since_ms ??
       (views?.messages.get(id) ?? (views && feedMessages().get(id)))?.sent_ms,
@@ -8875,6 +8884,7 @@ async function initialize() {
   const headerNote = topic.kind === 'conversation' ? null : $('phone-note');
   for (const button of [$('new-message'), headerNote]) {
     button?.addEventListener('click', event => {
+      closeTopicKnowledge();
       if (closeTopicAgents(false)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -10003,14 +10013,19 @@ let membersRead = null;
 function refreshMembers(memberApi = api, current = null) {
   if (!topic) return null;
   if (current && membersRead) return membersRead.catch(() => {}).then(() => current() && refreshMembers(memberApi, current));
+  let denied = false;
   membersRead ??= readMembers(memberApi, bootstrap.instance_id, topic.workspace_id)
     .catch(error => {
-      if (error.details?.error?.code === 'FORBIDDEN') return null;
+      if (error.details?.error?.code === 'FORBIDDEN') { denied = true; return null; }
       if (current) throw error;
       return outcomeMembers;
     })
     .then(members => {
       if (retired || current && !current()) return false;
+      if (denied) {
+        closeTopicKnowledge();
+        desktopTopicBar?.setKnowledgeCount(null);
+      }
       outcomeMembers = members;
       if (views?.participants) paintParticipants(topic, views.participants);
       return true;
@@ -10354,11 +10369,13 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   }
   if (target.kind === 'topic' && target.id === topic?.id && views &&
       (target.at === 'waiting' || target.land === 'waiting')) {
+    closeTopicKnowledge();
     return run(() => landOnTopicWait(target.message, landing));
   }
   // A link to a message in the open topic opens it in the Reader, here.
   if (target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {
     if (target.land) return run(async () => {
+      closeTopicKnowledge();
       if (typeof closeTopicAgents === 'function' && !closeTopicAgents(false)) return false;
       if (target.land === 'question' && reader?.dialog.open) await reader.close('parent');
       if (!await landOnMessage(target.message, { serial: landing, dossier: target.land === 'dossier',
@@ -10935,6 +10952,62 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
   document.body.dataset.ready = 'true';
 }
 
+function closeTopicKnowledge() {
+  if (!topicKnowledge) return;
+  topicKnowledge.dispose();
+  topicKnowledge = null;
+  delete document.body.dataset.topicKnowledge;
+  desktopTopicBar?.select('feed');
+}
+
+function showTopicKnowledge() {
+  if (topicKnowledge || !topic || retired || topicUnavailable || shell.peopleFenced || api.signedOut ||
+      authorityReviewPending() || !closeTopicAgents(false)) return;
+  participantsPanel?.toggle(false, false);
+  closeWindowAgentCard();
+  const topicId = topic.id, access = listAccessEpoch;
+  const current = () => topicKnowledge === shown && topic?.id === topicId && listAccessEpoch === access &&
+    !retired && !topicUnavailable && !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
+  const shown = new TopicKnowledge({
+    host: $('topic-knowledge'), topic, current, actorName: displayActor,
+    pendingActions: pendingKnowledgeActions ??= new Map(),
+    updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
+    read: async (name, args, signal, whileBusy) => checkedView(
+      await api.view(name, args, { readClass: 'foreground', signal, whileBusy }), bootstrap.instance_id),
+    envelope: command => {
+      const { authority_id, authority_epoch } = bootstrap.authority;
+      return { v: 1, instance_id: bootstrap.instance_id, ...command,
+        expected: { ...command.expected, authority: { authority_id, authority_epoch } } };
+    },
+    send: command => api.command(command),
+    openSource: (source, opener) => run(async () => {
+      const attached = () => current() && opener.isConnected;
+      if (source.kind === 'message' || source.kind === 'page') {
+        const ref = source.kind === 'page' ? await pageSource({ id: source.ref }) : { kind: 'message', id: source.ref };
+        if (attached()) await openSource(ref, opener, null, 'reply', null, { still: attached });
+        return;
+      }
+      const sourceRef = source.source_ref;
+      return openAttachment(opener, {
+        name: source.label || source.ref, current: attached, notice: error => { if (error) stayedWhy(error); },
+        read: async () => {
+          const answer = checkedView(await api.view('media', {
+            media_id: source.ref, ...(sourceRef ? { source_ref: sourceRef } : {}),
+          }, { readClass: 'foreground', whileBusy: attached }), bootstrap.instance_id);
+          if (!attached() || answer.media_id !== source.ref) throw Error('The file is no longer available here.');
+          const { blob } = await api.media(bootstrap.instance_id, { ...answer, id: answer.media_id }, sourceRef);
+          return { blob, name: answer.name };
+        },
+      });
+    }),
+  });
+  topicKnowledge = shown;
+  document.body.dataset.topicKnowledge = '';
+  desktopTopicBar?.select('knowledge');
+  window.scrollTo({ top: 0, behavior: 'instant' });
+  return shown.load();
+}
+
 function closeTopicAgents(restore = true, force = false) {
   if (force) for (const toast of document.querySelectorAll('[data-agent-undo-pin]')) toast.remove();
   const showing = topicAgents;
@@ -11150,6 +11223,7 @@ function emptyTopicForFirstMessage() {
 async function showTopicAgents({ member = null, gridMember = null, opener = null, setup = false, sourceName = null, outside = false,
   creation = false, returnToAgents = false, returnToTeam = false, waiting = null, focusComposer = false } = {}) {
   if (!topic || retired || topicUnavailable || authorityReviewPending()) return;
+  closeTopicKnowledge();
   if (topicAgents) {
     if (!gridMember) {
       if (member) {

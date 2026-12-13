@@ -840,6 +840,29 @@ def main():
                                   "freshness": freshness, "agent": "fixture-notebook-agent" if freshness else None}
                         if request.get("runtime_evidence"):
                             answer["runtime_evidence"] = {"python": sys.version, "pycache_prefix": sys.pycache_prefix}
+                    elif "--knowledge-fixture" in sys.argv and request["method"] == "knowledge_seed":
+                        pointers = [{"kind": "message", "ref": sources[0]["id"], "label": "Survey notes"},
+                                    {"kind": "file", "ref": media[1]["id"], "label": "Survey map"}]
+                        for n in range(20):
+                            subject = "Water" if n % 2 == 0 else "Wildlife"
+                            command("knowledge.add", "knowledge-fixture-%d" % n, {
+                                "subject": subject, "words": "Survey observation %02d." % n, "sources": pointers,
+                            }, {"topic_id": "t1"})
+                        facts = ["The first survey found no otters.", "The winter survey found two otters.",
+                                 "The spring survey found four otters."]
+                        latest = command("knowledge.add", "knowledge-fixture-original", {
+                            "subject": "Wildlife", "words": facts[0], "sources": pointers,
+                        }, {"topic_id": "t1"})["result"]
+                        for n, words in enumerate(facts[1:]):
+                            latest = command("knowledge.supersede", "knowledge-fixture-correction-%d" % n,
+                                             {"subject": "Wildlife", "words": words, "sources": pointers},
+                                             {"fact_id": latest["fact_id"]},
+                                             {"fact_revision": latest["fact_revision"]})["result"]
+                        answer = {"latest": latest["fact_id"], "facts": facts}
+                    elif "--knowledge-fixture" in sys.argv and request["method"] == "knowledge_pin":
+                        fact = store().view(actor, "knowledge_fact", {"fact_id": request["fact_id"]})["fact"]
+                        answer = command("knowledge.pin", request["operation_id"], {"pinned": True},
+                                         {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                     elif request["method"] == "people_directory_register_398":
                         answer = store().register_actor("fixture-new-person", "human", "Fixture New Person")
                     elif request["method"] == "people_colours_403":

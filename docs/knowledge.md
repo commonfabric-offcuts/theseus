@@ -197,3 +197,18 @@ use a shared selector over the first 100 current candidates, pinned first
 and then newest. It skips entries that cannot fit within 3 KiB of JSON.
 The explicit Knowledge reads compute counts
 from the topic's facts. Opening a topic makes no Knowledge reads.
+
+## All facts in the topic
+
+The Knowledge tab reads the first `knowledge` page when selected. Until that
+read succeeds the tab has no count. **More facts** advances the existing cursor
+and merges groups by subject. The rows show the immediate predecessor. Opening
+a fact card or asking for an earlier version uses `knowledge_fact` by ID.
+No fact list or card is requested by opening or switching topics in Feed.
+
+**Add a fact** supplies a subject, one sentence and a source. The picker uses
+outcome-scoped Search for messages and files and accepts an HTTP(S) URL.
+The page uses the existing `knowledge.add` command and refreshes the explicit
+Knowledge view after a confirmed write. Correction, pinning and retirement use
+the revision from the fact card. The list and card apply Core's source access
+checks through their normal views.
