@@ -38,13 +38,14 @@ _SUBJECT_ROWS = """
              WHEN """ + _WORKSPACE_ACCESS + """ THEN
                 CASE s.kind WHEN 'fact' THEN f.subject WHEN 'page' THEN p.name WHEN 'wiki' THEN k.name END
         END AS title,
-        fact_page.name AS page,f.field
+        fact_page.name AS page,field_def.name AS field
     FROM {subjects} s
     LEFT JOIN knowledge_facts f ON s.kind='fact' AND f.id=s.ref AND f.topic_id=s.topic_id AND f.workspace_id=s.workspace_id
     LEFT JOIN knowledge_pages p ON s.kind='page' AND p.id=s.ref AND p.topic_id=s.topic_id AND p.workspace_id=s.workspace_id
     LEFT JOIN knowledge_wikis k ON s.kind='wiki' AND k.id=s.ref AND k.topic_id=s.topic_id
         AND k.workspace_id=s.workspace_id AND k.state='current'
     LEFT JOIN knowledge_pages fact_page ON fact_page.id=f.about AND fact_page.workspace_id=f.workspace_id
+    LEFT JOIN knowledge_fields field_def ON field_def.topic_id=fact_page.topic_id AND field_def.name_key=f.field
 """
 
 _ONE_SUBJECT = _SUBJECT_ROWS.format(
@@ -55,7 +56,7 @@ _ONE_SUBJECT = _SUBJECT_ROWS.format(
 FEED_SUBJECTS = (
     "CASE WHEN " + ACTIVE + " THEN (SELECT json_group_array(json_object('kind',s.kind,'ref',"
     " CASE s.kind WHEN 'item' THEN CAST(s.ref AS INTEGER) ELSE s.ref END))"
-    " FROM message_subjects s WHERE s.message_id=m.id) END AS pipeline_subjects,"
+    " FROM message_subjects s WHERE s.message_id=m.id AND " + _WORKSPACE_ACCESS + ") END AS pipeline_subjects,"
     "CASE WHEN " + ACTIVE + " THEN (SELECT json_group_array(json_object("
     " 'kind',kind,'ref',ref,'title',title,'page',page,'field',field)) FROM ("
     + _SUBJECT_ROWS.format(subjects="(SELECT data.*,m.topic_id,0 AS public_file "

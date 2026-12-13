@@ -27,6 +27,14 @@ class DataSubjectCase(ReaderCase):
     def about(self, subject, *, actor="owner", topic="t1", **extra):
         return self.store.view(actor, "knowledge_subject_messages", dict(subject, topic_id=topic, **extra))
 
+    def item_subject(self):
+        self.committed(self.command("pipeline.configure", {"enabled": True}, {"workspace_id": "w1"},
+                                    {"pipeline_revision": 0}))
+        number = self.committed(self.command("pipeline.item_add", {
+            "title": "Fixture item", "sources": [{"note": "Fixture source"}],
+        }, {"workspace_id": "w1"}))["number"]
+        return {"kind": "item", "ref": number}
+
     def feed(self, actor="owner"):
         response = self.store.view(actor, "topic_opening", {"topic_id": "t1"})
         self.assertNotIn("error", response, response)
@@ -56,7 +64,7 @@ class DataSubjectCase(ReaderCase):
 
     def test_topic_participant_without_workspace_access_cannot_post_or_see_fact_subject(self):
         subject = {"kind": "fact", "ref": self.add_fact()}
-        root = self.committed(self.post([subject]))["message_id"]
+        root = self.committed(self.post([subject, self.item_subject()]))["message_id"]
         self.participation("other-reader", True)
         self.assertNotIn("subjects", self.feed("other-reader")[root])
         before = self.public_state()
@@ -66,16 +74,14 @@ class DataSubjectCase(ReaderCase):
         self.assertEqual(self.public_state(), before)
 
     def test_mixed_subjects_use_their_own_indexes_and_share_the_cap(self):
-        self.committed(self.command("pipeline.configure", {"enabled": True}, {"workspace_id": "w1"}))
-        number = self.committed(self.command("pipeline.item_add", {
-            "title": "Fixture item", "sources": [{"note": "Fixture source"}],
-        }, {"workspace_id": "w1"}))["number"]
         page = self.committed(self.command("knowledge.page_create", {"name": "Sam Rivera", "kind": "Person"},
                                            {"topic_id": "t1"}))["page_id"]
         wiki = self.committed(self.command("wiki.create", {"name": "Reference", "purpose": "keeps"},
                                           {"topic_id": "t1"}))["wiki_id"]
         fact = self.add_fact()
-        subjects = [{"kind": "item", "ref": number}, {"kind": "page", "ref": page},
+        self.committed(self.command("knowledge.place", {"page_id": page, "field": "Allergy Notes", "section": "Health"},
+                                    {"fact_id": fact}, {"fact_revision": 1}))
+        subjects = [self.item_subject(), {"kind": "page", "ref": page},
                     {"kind": "wiki", "ref": wiki}, {"kind": "fact", "ref": fact}]
         self.rejected(self.post(subjects * 5), "INVALID_ARGUMENT")
         message = self.committed(self.post(subjects))["message_id"]
@@ -84,8 +90,34 @@ class DataSubjectCase(ReaderCase):
                          [("fact",), ("page",), ("wiki",)])
         self.assertCountEqual(self.feed()[message]["subjects"], [
             subjects[0], {**subjects[1], "title": "Sam Rivera"},
-            {**subjects[2], "title": "Reference"}, {**subjects[3], "title": "Allergies"},
+            {**subjects[2], "title": "Reference"},
+            {**subjects[3], "title": "Allergies", "page": "Sam Rivera", "field": "Allergy Notes"},
         ])
+
+    def test_move_keeps_subject_history_and_projects_it_only_in_its_topic(self):
+        other = "t-other"
+        opening = {"opening_id": "opening-other"}
+        self.committed(self.command("opening.save", {"workspace_id": "w1", "topic_id": other, "title": "Other",
+                                                    "participants": [], "body": "", "attachments": []},
+                                    opening, {"opening_revision": 0}))
+        self.committed(self.command("opening.publish", target=opening, expected={"opening_revision": 1}))
+        subject = {"kind": "fact", "ref": self.add_fact()}
+        self.rejected(self.post([subject], topic=other), "FORBIDDEN")
+        message = self.committed(self.post([subject]))["message_id"]
+
+        def move(source, destination, revision):
+            return self.committed(self.command("stack.move", {"topic_id": destination}, {"message_id": message},
+                                               {"source_topic_id": source, "move_revision": revision}))
+
+        move("t1", other, 0)
+        row = self.store.view("owner", "topic_messages", {"topic_id": other, "message_ids": [message]})["items"][0]
+        self.assertNotIn("subjects", row)
+        self.assertEqual(self.about(subject)["thread_count"], 0)
+        self.assertEqual(self.sql("SELECT ref FROM message_data_subjects WHERE message_id=?", (message,)),
+                         [(subject["ref"],)])
+        move(other, "t1", 1)
+        self.assertEqual(self.feed()[message]["subjects"], [{**subject, "title": "Allergies"}])
+        self.assertEqual(self.about(subject)["thread_count"], 1)
 
     def test_file_subject_rechecks_its_carrier_for_each_reader(self):
         data = b"Fixture contents"

@@ -490,3 +490,5 @@ Feed messages with visible subjects carry a `subjects` array. Each entry
 has `kind` and `ref`. Data subjects also have the current `title` for the
 chip. Facts placed on a Wiki page can also give its `page` name and the
 fact's `field`. A reader who cannot open the subject sees no chip for it.
+Moving a dossier preserves the stored reference. The chip and discussion
+lookup include the message only while it is in the subject's topic.
