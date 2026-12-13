@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+import sqlite3
+
+from aim_next.wiki_proposals import PROPOSAL_FROM, SET_ASIDE_FROM
+from reader_fixture import ReaderCase
+
+
+class WikiProposalsCase(ReaderCase):
+    def setUp(self):
+        super().setUp()
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO knowledge_wikis(id,workspace_id,topic_id,name,mode) "
+                           "VALUES (?,'w1','t1',?,'keeps')", [("wiki-main", "Main Wiki"), ("wiki-other", "Other Wiki")])
+
+    def propose(self, *, wiki="wiki-main", actor="agent-a", op=None, **changes):
+        args = {"subject": "Address", "words": "Sam’s address is in Bend.", "why": "Fits Keeps",
+                "source": {"kind": "message", "ref": self.opening["id"]}, **changes}
+        return self.command("knowledge.propose", args, {"wiki_id": wiki, "topic_id": "t1"}, actor=actor, op=op)
+
+    def queue(self, wiki="wiki-main", actor="owner", **args):
+        result = self.store.view(actor, "knowledge_proposed", {"wiki_id": wiki, **args})
+        self.assertNotIn("error", result, result)
+        return result
+
+    def record(self, ids, *, op=None, actor="owner"):
+        return self.command("knowledge.record_proposed", {
+            "facts": [{"fact_id": fact_id, "fact_revision": revision} for fact_id, revision in ids],
+        }, {"wiki_id": "wiki-main"}, actor=actor, op=op)
+
+    def undo(self, forward, *, op=None):
+        return self.command("knowledge.record_undo", {}, {"wiki_id": "wiki-main", "operation_id": forward}, op=op)
+
+    def test_proposals_are_scoped_and_grouped_with_their_source(self):
+        answer = self.propose(op="proposal-replay")
+        fact = self.committed(answer)["fact_id"]
+        self.assertEqual(answer, self.propose(op="proposal-replay"))
+        listed = self.queue()
+        self.assertEqual(listed["count"], 1)
+        self.assertEqual(listed["groups"][0]["dossier_id"], self.opening["id"])
+        self.assertEqual(listed["groups"][0]["facts"][0]["fact_id"], fact)
+        self.assertEqual(listed["groups"][0]["facts"][0]["source"]["ref"], self.opening["id"])
+        self.assertEqual(self.queue("wiki-other")["count"], 0)
+        self.assertEqual(self.sql("SELECT id FROM search_documents WHERE source='knowledge'"), [])
+        self.rejected(self.propose(why="x" * 61), "INVALID_ARGUMENT")
+        self.rejected(self.propose(actor="owner"), "FORBIDDEN")
+        self.rejected(self.store.view("outsider", "knowledge_proposed", {"wiki_id": "wiki-main"}), "FORBIDDEN")
+        self.rejected(self.record([(fact, 1)], actor="agent-a"), "FORBIDDEN")
+
+    def test_exact_notebook_revision_and_tonight_filter(self):
+        self.committed(self.memory(body="First\nSecond\nThird"))
+        source = {"kind": "page", "ref": "memory-one", "revision": 1, "line_start": 2, "line_end": 3}
+        first = self.committed(self.propose(source=source))["fact_id"]
+        self.rejected(self.propose(source={**source, "line_end": 4}), "INVALID_ARGUMENT")
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE knowledge_wikis SET last_run_ms=9223372036854775807 WHERE id='wiki-main'")
+        self.assertEqual(self.queue(tonight=True)["count"], 0)
+        result = self.queue()["groups"][0]["facts"][0]
+        self.assertEqual(result["fact_id"], first)
+        self.assertEqual({k: result["source"][k] for k in source}, source)
+        self.committed(self.record([(first, 1)]))
+        recorded = self.store.view("owner", "knowledge_fact", {"fact_id": first})["fact"]
+        self.assertEqual({k: recorded["sources"][0][k] for k in source}, source)
+
+    def test_two_bounded_batches_record_all_and_undo_only_the_named_batch(self):
+        facts = [self.committed(self.propose(words=f"Address observation {i}."))["fact_id"] for i in range(50)]
+        rows = [(fact, 1) for fact in facts]
+        self.rejected(self.record(rows), "INVALID_ARGUMENT")
+        first = self.record(rows[:25], op="first-record")
+        self.committed(first)
+        self.assertEqual(first, self.record(rows[:25], op="first-record"))
+        self.assertEqual(self.queue()["count"], 25)
+        self.committed(self.record(rows[25:], op="second-record"))
+        self.assertEqual(self.queue()["count"], 0)
+        self.assertEqual(self.sql("SELECT count(*) FROM knowledge_history WHERE act='recorded'"), [(50,)])
+        undo = self.undo("first-record", op="undo-first")
+        self.committed(undo)
+        self.assertEqual(undo, self.undo("first-record", op="undo-first"))
+        self.assertEqual(self.queue()["count"], 25)
+        self.assertEqual(self.sql("SELECT count(*) FROM search_documents WHERE source='knowledge'"), [(25,)])
+
+    def test_dismiss_and_keep_search_set_aside_only_on_request(self):
+        fact = self.committed(self.propose())["fact_id"]
+        target = {"wiki_id": "wiki-main", "fact_id": fact}
+        self.committed(self.command("knowledge.dismiss_proposed", {"reason": "Repeated note"}, target, {"fact_revision": 1}))
+        self.assertEqual(self.queue()["count"], 0)
+        self.assertEqual(self.queue(set_aside=True, query="Bend")["groups"][0]["facts"][0]["aside_reason"], "Repeated note")
+        self.assertEqual(self.queue("wiki-other", set_aside=True, query="Bend")["count"], 0)
+        self.assertEqual(self.queue(set_aside=True, query="Repeated")["count"], 0)
+        answer = self.store.view("owner", "search", {"workspace_id": "w1", "query": "Bend", "kinds": ["knowledge"]})
+        self.assertEqual(answer["groups"][0]["results"], [])
+        self.committed(self.command("knowledge.keep_set_aside", {}, target, {"fact_revision": 2}))
+        self.assertEqual(self.queue()["count"], 1)
+        self.assertEqual(self.queue(set_aside=True, query="Bend")["count"], 0)
+
+    def test_normal_wiki_search_paginates_an_opt_in_set_aside_group(self):
+        facts = [self.committed(self.propose(words=f"Bend observation {index}."))["fact_id"] for index in range(2)]
+        for fact in facts:
+            self.committed(self.command("knowledge.dismiss_proposed", {"reason": "Repeated"},
+                                        {"wiki_id": "wiki-main", "fact_id": fact}, {"fact_revision": 1}))
+        scope = {"wiki_id": "wiki-main", "query": "Bend", "limit": 1}
+        default = self.store.view("owner", "search", scope)
+        self.assertEqual([(group["kind"], group["results"]) for group in default["groups"]], [("knowledge", [])])
+        first = self.store.view("owner", "search", {**scope, "include_set_aside": True})
+        self.assertFalse(first["partial"])
+        group = next(group for group in first["groups"] if group["kind"] == "knowledge_set_aside")
+        self.assertEqual(group["total"], 2)
+        cursor = group["more"]
+        self.assertIsNotNone(cursor)
+        second = self.store.view("owner", "search", {**scope, "include_set_aside": True, "more": cursor})
+        self.assertCountEqual([group["results"][0]["id"], second["groups"][0]["results"][0]["id"]], facts)
+        self.rejected(self.store.view("owner", "search", {**scope, "more": cursor}), "INVALID_ARGUMENT")
+        self.rejected(self.store.view("outsider", "search", {**scope, "include_set_aside": True}), "FORBIDDEN")
+
+    def test_queue_and_set_aside_search_use_their_indexes(self):
+        self.committed(self.propose())
+        params = {"actor": "owner", "wiki": "wiki-main", "workspace": "w1", "state": "proposed"}
+        plan = self.sql("EXPLAIN QUERY PLAN SELECT f.id" + PROPOSAL_FROM +
+                        " AND link.fact_id>'' ORDER BY link.fact_id LIMIT 25", params)
+        self.assertIn("knowledge_link_target", str(plan))
+        self.assertIn("sqlite_autoindex_knowledge_facts", str(plan))
+        self.assertNotIn("TEMP B-TREE", str(plan))
+        search = self.sql("EXPLAIN QUERY PLAN SELECT f.id" + SET_ASIDE_FROM,
+                          {**params, "state": "set_aside", "expression": "Bend"})
+        self.assertIn("search_fts VIRTUAL TABLE INDEX", str(search))
+        self.assertIn("sqlite_autoindex_knowledge_links", str(search))
+
+    def test_a_stale_record_or_undo_leaves_every_other_fact_unchanged(self):
+        first = self.committed(self.propose())["fact_id"]
+        second = self.committed(self.propose(words="The former address was in Auburn."))["fact_id"]
+        self.rejected(self.record([(first, 1), (second, 2)]), "REVISION_CONFLICT")
+        self.assertEqual(self.queue()["count"], 2)
+        self.committed(self.record([(first, 1), (second, 1)], op="record-pair"))
+        self.committed(self.command("knowledge.pin", {"pinned": True}, {"fact_id": second}, {"fact_revision": 2}))
+        self.rejected(self.undo("record-pair"), "REVISION_CONFLICT")
+        self.assertEqual(self.queue()["count"], 0)
+        self.assertEqual(self.sql("SELECT state,revision FROM knowledge_facts WHERE id=?", (first,)), [("current", 2)])
+
+    def test_record_and_undo_restore_a_displaced_wiki_value(self):
+        page = self.committed(self.command("knowledge.page_create", {"name": "Sam", "kind": "Person"},
+                                           {"topic_id": "t1"}))["page_id"]
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES ('wiki-main',?,0)", (page,))
+        fact = self.committed(self.command("knowledge.add", {"subject": "Address", "words": "In Auburn.", "sources": []},
+                                           {"topic_id": "t1"}))["fact_id"]
+        placement = {"page_id": page, "field": "Address", "section": "About"}
+        self.committed(self.command("knowledge.place", {**placement, "cardinality": "one"},
+                                    {"fact_id": fact}, {"fact_revision": 1}))
+        proposed = self.committed(self.propose(placement=placement))["fact_id"]
+        self.committed(self.record([(proposed, 1)], op="replace-address"))
+        current = self.store.view("owner", "knowledge_page", {"page_id": page})
+        self.assertEqual([row["fact_id"] for row in current["items"]], [proposed])
+        self.committed(self.undo("replace-address"))
+        current = self.store.view("owner", "knowledge_page", {"page_id": page})
+        self.assertEqual([row["fact_id"] for row in current["items"]], [fact])
+        self.assertEqual(self.queue()["count"], 1)

@@ -38,6 +38,11 @@ COMMANDS = {
     "knowledge.page_retire": "_command_knowledge_page_retire",
     "knowledge.page_done": "_command_knowledge_page_done",
     "knowledge.place": "_command_knowledge_place",
+    "knowledge.propose": "_command_knowledge_propose",
+    "knowledge.record_proposed": "_command_knowledge_record_proposed",
+    "knowledge.record_undo": "_command_knowledge_record_undo",
+    "knowledge.dismiss_proposed": "_command_knowledge_dismiss_proposed",
+    "knowledge.keep_set_aside": "_command_knowledge_keep_set_aside",
     "knowledge.pin": "_command_knowledge_pin",
     "knowledge.link": "_command_knowledge_link",
     "knowledge.confirm": "_command_knowledge_confirm",
@@ -267,10 +272,12 @@ for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
 EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = EXPECTED["knowledge.research"] = set()
-for kind in ("knowledge.page_create", "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done"):
+for kind in ("knowledge.page_create", "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done",
+             "knowledge.propose", "knowledge.record_proposed", "knowledge.record_undo"):
     EXPECTED[kind] = set()
 for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link",
-             "knowledge.confirm", "knowledge.mark_wrong", "knowledge.place"):
+             "knowledge.confirm", "knowledge.mark_wrong", "knowledge.place",
+             "knowledge.dismiss_proposed", "knowledge.keep_set_aside"):
     EXPECTED[kind] = {"fact_revision"}
     REQUIRED_EXPECTED[kind] = "fact_revision"
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
@@ -295,6 +302,7 @@ VIEWS = {
     "knowledge_page": {"page_id", "history", "cursor", "limit"},
     "knowledge_page_duplicates": {"workspace_id", "name", "limit"},
     "knowledge_page_kinds": {"workspace_id", "cursor", "limit"},
+    "knowledge_proposed": {"wiki_id", "tonight", "set_aside", "query", "cursor", "limit"},
     "knowledge_citation": {"fact_id", "dossier_id"},
     "knowledge_recall": {"operation_id"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
@@ -302,7 +310,8 @@ VIEWS = {
     "agent_roles": {"actor_id", "before_version", "limit"},
     "agent_invitation": {"workspace_id", "actor_id"},
     "role_stations": {"workspace_id"},
-    "search": {"query", "workspace_id", "topic_id", "everywhere", "kinds", "limit", "more"},
+    "search": {"query", "workspace_id", "topic_id", "wiki_id", "everywhere", "kinds", "limit", "more",
+               "include_set_aside"},
     "agent_prompt": {"actor_id", "version"},
     "agent_prompt_history": {"actor_id", "cursor", "limit"},
     "schedule_definition": {"schedule_id", "schedule_revision"},
@@ -603,7 +612,7 @@ def _view_arguments(name, args):
                     or cursor[0] > 0 or cursor[1] not in (0, 1) or cursor[2] >= 0):
                 raise Refusal("INVALID_ARGUMENT", "Invalid For you release cursor")
         elif name in ("people_admin", "people_sessions", "workspaces", "openings", "workspace_members", "actors", "colors", "source_topics", "assessments", "hosted_seats",
-                    "workspace_team_holds"):
+                    "workspace_team_holds", "knowledge_proposed"):
             if cursor != "":
                 _identifier(cursor, "cursor")
             elif not isinstance(cursor, str):

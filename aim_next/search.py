@@ -20,10 +20,12 @@ from .search_query import MAX_EXCERPT_CHARACTERS, SEARCH_TOKENIZER, marked_excer
 from .search_tags import place_candidates, suggestions, tagged_candidates, tagged_resources, word_suggestion
 from .stacks import StackRoots, current_acts, dossier_members
 from .whispers import VISIBLE
+from .wiki_proposals import PROPOSAL_PAGE_ACCESS
 
 
 KINDS = ('knowledge', 'dossier', 'page', 'file', 'link', 'topic', 'outcome', 'person', 'release', 'item', 'trash')
 DEFAULT_KINDS = KINDS[:-2]
+FACT_KINDS = ('knowledge', 'knowledge_set_aside')
 TAG_RESOURCE_KINDS = ('page', 'file', 'link')
 MAX_RESULTS = 30
 MAX_MATCH_ROWS = 1536
@@ -95,8 +97,8 @@ CROSS JOIN knowledge_facts f ON f.id=d.source_id AND f.topic_id=d.scope_id
 CROSS JOIN workspaces w ON w.id=f.workspace_id
 """
 KNOWLEDGE_KEYS = "SELECT d.id,d.source_id " + KNOWLEDGE_FROM + """
-WHERE search_fts MATCH :expression AND d.source='knowledge' AND d.kind='knowledge'
-  AND f.state='current'
+WHERE search_fts MATCH :expression AND d.source=:fact_kind AND d.kind=:fact_kind
+  AND f.state=:fact_state
   AND (:topic IS NULL OR f.topic_id=:topic)
   AND (:workspace IS NULL OR f.workspace_id=:workspace OR EXISTS (
       SELECT 1 FROM knowledge_links link WHERE link.fact_id=f.id AND link.target_kind='workspace'
@@ -104,8 +106,21 @@ WHERE search_fts MATCH :expression AND d.source='knowledge' AND d.kind='knowledg
   AND search_fts.rowid BETWEEN :fact_floor AND :fact_ceiling
   AND (w.owner_id=:actor OR EXISTS (
        SELECT 1 FROM workspace_members s WHERE s.workspace_id=w.id AND s.actor_id=:actor))
-ORDER BY search_fts.rowid DESC
 """
+WIKI_FACT_SCOPE = """
+  AND EXISTS (SELECT 1 FROM knowledge_wiki_pages member
+      JOIN knowledge_pages p ON p.id=member.page_id
+      JOIN workspaces origin ON origin.id=p.workspace_id
+      WHERE member.wiki_id=:wiki AND member.page_id=d.ref
+      AND (origin.owner_id=:actor OR EXISTS (
+           SELECT 1 FROM workspace_members m WHERE m.workspace_id=origin.id AND m.actor_id=:actor)))
+"""
+WIKI_SET_ASIDE_SCOPE = """
+  AND EXISTS (SELECT 1 FROM knowledge_links link
+      WHERE link.fact_id=f.id AND link.rel='proposed_for'
+        AND link.target_kind='wiki' AND link.target_id=:wiki)
+""" + PROPOSAL_PAGE_ACCESS
+KNOWLEDGE_ORDER = " ORDER BY search_fts.rowid DESC"
 KNOWLEDGE_HIT = """
 SELECT d.id AS document,f.id,f.topic_id,f.subject,f.words,f.revision,f.author_id,f.created_ms,
        w.id AS workspace_id,w.title AS workspace_title,
@@ -408,8 +423,10 @@ class SearchResults:
 
 class Search:
     def _search_scope(self, db, actor, args, *, default_hint=None):
-        if len({'topic_id', 'workspace_id', 'everywhere'} & args.keys()) > 1:
+        if len({'topic_id', 'workspace_id', 'wiki_id', 'everywhere'} & args.keys()) > 1:
             raise Refusal('INVALID_ARGUMENT', 'Choose one search scope')
+        if 'wiki_id' in args:
+            return {'wiki': self._proposal_wiki(db, actor, args['wiki_id'])['id']}
         if 'topic_id' in args:
             topic = self._topic(db, actor, args['topic_id'])
             return {'topic': topic['id']}
@@ -492,7 +509,7 @@ class Search:
         return (db.execute(KNOWLEDGE_HIT + " AND search_fts.rowid=:document",
                            dict(params, document=document)).fetchone() for document in documents)
 
-    def _search_fact_hit(self, fact, params):
+    def _search_fact_hit(self, fact, params, kind):
         if fact is None:
             return None
         excerpt = _snippet(fact['marked'], params['open'], params['close'])
@@ -503,7 +520,7 @@ class Search:
             'path': [_label(fact['workspace_title']), _label(fact['topic_title'])],
             'outcome': {'id': fact['workspace_id'], 'title': _label(fact['workspace_title'])},
             'excerpt': excerpt['text'], 'match': {
-                'field': 'knowledge', 'fact_id': fact['id'], 'revision': fact['revision'],
+                'field': kind, 'fact_id': fact['id'], 'revision': fact['revision'],
                 'count': 1, 'start': excerpt['start'], 'end': excerpt['end'],
             },
             'archived': False, 'updated_at': fact['created_ms'], 'author': fact['author_id'],
@@ -524,13 +541,23 @@ class Search:
                 tag, tag_key = (place, place.casefold()) if place else _tag_name(tag)
         expression = match_expression(words) if tag is None or words else None
         scope = self._search_scope(db, actor, args)
-        requested = args.get('kinds', list(DEFAULT_KINDS))
+        wiki = scope.get('wiki')
+        include_set_aside = args.get('include_set_aside', False)
+        if type(include_set_aside) is not bool or ('include_set_aside' in args and wiki is None):
+            raise Refusal('INVALID_ARGUMENT', 'Include set-aside facts only in a Wiki search')
+        if wiki and tag is not None:
+            raise Refusal('INVALID_ARGUMENT', 'Search a Wiki by words')
+        wiki_kinds = FACT_KINDS if include_set_aside else ('knowledge',)
+        supported = wiki_kinds if wiki else (*KINDS, 'archived')
+        requested = args.get('kinds', list(wiki_kinds if wiki else DEFAULT_KINDS))
         limit = args.get('limit', 10)
         if type(limit) is not int or not 1 <= limit <= MAX_RESULTS:
             raise Refusal('INVALID_ARGUMENT', f'Search limit must be between 1 and {MAX_RESULTS}')
         if (not isinstance(requested, list) or not requested or len(requested) > len(KINDS) + 1
-                or any(not isinstance(kind, str) or kind not in (*KINDS, 'archived') for kind in requested)):
+                or any(not isinstance(kind, str) or kind not in supported for kind in requested)):
             raise Refusal('INVALID_ARGUMENT', 'Choose one or more search kinds')
+        if include_set_aside and 'knowledge_set_aside' not in requested:
+            requested = [*requested, 'knowledge_set_aside']
         if bare_tag:
             if scope.get('everywhere') or 'more' in args:
                 raise Refusal('INVALID_ARGUMENT', 'Choose an outcome to list its tags')
@@ -539,7 +566,8 @@ class Search:
             return {'instance_id': self.instance_id, 'query': query, 'scope': scope,
                     'partial': False, 'groups': [], 'tag_suggestions': suggestions(db, actor, workspace, scope.get('topic'))}
         archived_only = place == 'Archived' or 'archived' in requested and 'dossier' not in requested
-        kinds = tuple(kind for kind in KINDS if kind in requested or kind == 'dossier' and archived_only)
+        kinds = tuple(kind for kind in (wiki_kinds if wiki else KINDS)
+                      if kind in requested or kind == 'dossier' and archived_only)
         if place == 'Trash':
             kinds = ('trash',) if set(kinds) & {'dossier', 'trash'} else ()
         elif place is not None:
@@ -547,6 +575,8 @@ class Search:
         elif tag is not None:
             kinds = tuple(kind for kind in kinds if kind in ('dossier', *TAG_RESOURCE_KINDS))
         statement_key = [self.instance_id, actor, expression, scope, kinds, archived_only]
+        if wiki:
+            statement_key.append(include_set_aside)
         if tag_key is not None:
             statement_key.append(tag_key)
         fingerprint = hashlib.sha256(_json(statement_key).encode()).hexdigest()
@@ -567,7 +597,9 @@ class Search:
         actor_kind = self._actor(db, actor)['kind']
         params = {'expression': expression, 'actor': actor, 'agent': actor_kind == 'agent',
                   'open': opening, 'close': closing, 'topic': scope.get('topic'), 'workspace': scope.get('outcome')}
-        indexed_kinds = sorted(sources - {'knowledge'})
+        if wiki:
+            params['wiki'] = wiki
+        indexed_kinds = sorted(sources - set(FACT_KINDS))
         for index, kind in enumerate(indexed_kinds):
             params[f'k{index}'] = kind
         placeholders = ','.join(f':k{index}' for index in range(len(indexed_kinds)))
@@ -589,7 +621,7 @@ class Search:
                     break
                 yield row
 
-        if tag is None and cursor is None and actor_kind == 'human':
+        if tag is None and cursor is None and actor_kind == 'human' and not wiki:
             suggestion_deadline = min(deadline, time.monotonic() + TAG_SUGGESTION_SECONDS)
             db.set_progress_handler(lambda: int(time.monotonic() >= suggestion_deadline), 250)
             try:
@@ -693,21 +725,28 @@ class Search:
         # A completed scan retains its totals and cursors when the other scan
         # hits its row cap or runs out of the shared time budget afterward.
         other_partial = budget_finished or too_many_tags or None in capped_matches
-        if 'knowledge' in groups and not expire():
+        for fact_kind in FACT_KINDS:
+            if fact_kind not in groups or expire():
+                continue
             db.set_progress_handler(expire, 250)
             try:
                 count, first, last = db.execute(
                     "SELECT count(*),min(id),max(id) FROM (SELECT id FROM search_documents "
-                    "INDEXED BY search_document_source WHERE source='knowledge' LIMIT ?)",
-                    (MAX_MATCH_ROWS + 1,),
+                    "INDEXED BY search_document_source WHERE source=? LIMIT ?)",
+                    (fact_kind, MAX_MATCH_ROWS + 1),
                 ).fetchone()
                 if count:
                     # A short indexed probe supplies the FTS interval when it
                     # covers every fact. A full probe leaves the interval open.
                     params['fact_floor'], params['fact_ceiling'] = ((first, last) if count <= MAX_MATCH_ROWS
                                                                     else (1, 2**63 - 1))
-                    for row in bounded_matches(KNOWLEDGE_KEYS, 'knowledge'):
-                        groups['knowledge'][row['source_id']] = {'id': row['source_id'], '_ordinal': row['id']}
+                    params['fact_kind'] = fact_kind
+                    params['fact_state'] = 'current' if fact_kind == 'knowledge' else 'set_aside'
+                    keys = KNOWLEDGE_KEYS
+                    if wiki:
+                        keys += WIKI_FACT_SCOPE if fact_kind == 'knowledge' else WIKI_SET_ASIDE_SCOPE
+                    for row in bounded_matches(keys + KNOWLEDGE_ORDER, fact_kind):
+                        groups[fact_kind][row['source_id']] = {'id': row['source_id'], '_ordinal': row['id']}
             except sqlite3.OperationalError as error:
                 if not budget_finished or str(error) != 'interrupted':
                     raise
@@ -724,12 +763,12 @@ class Search:
             tags = (shown_tags(db, actor, [row['id'] for row in candidates])
                     if kind == 'dossier' and actor_kind == 'human' and candidates else {})
             hits = {}
-            if kind == 'knowledge' and candidates and not expire():
+            if kind in FACT_KINDS and candidates and not expire():
                 db.set_progress_handler(expire, 250)
                 try:
                     fact_hits, topics, origins = {}, {}, {}
                     for fact in self._search_fact_page(db, [row['_ordinal'] for row in candidates], params):
-                        hit = self._search_fact_hit(fact, params)
+                        hit = self._search_fact_hit(fact, params, kind)
                         if hit is not None:
                             origin = fact['workspace_id']
                             if params['workspace'] is not None and origin != params['workspace']:
@@ -749,7 +788,7 @@ class Search:
                     db.set_progress_handler(None, 0)
             page, page_bytes = [], 0
             for row in candidates:
-                if kind == 'knowledge':
+                if kind in FACT_KINDS:
                     hit = hits.get(row['_ordinal'])
                     if hit is None:
                         continue
@@ -765,7 +804,7 @@ class Search:
                     break
                 page.append(row)
                 page_bytes += item_bytes
-            partial = (budget_finished or 'knowledge' in capped_matches) if kind == 'knowledge' else other_partial
+            partial = (budget_finished or kind in capped_matches) if kind in FACT_KINDS else other_partial
             any_partial |= partial
             more = (None if partial or not page or len(remaining) <= len(page) else
                     _page_token(fingerprint, kind, page[-1]['_ordinal'], page[-1]['id']))
