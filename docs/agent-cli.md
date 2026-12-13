@@ -306,7 +306,13 @@ delivery, with its latest words.
 uses the same Core search as the server. The default scope is the hosted
 seat's outcome or the actor's single readable outcome. When scope is
 ambiguous, choose `--outcome` or `--topic`. Use `--everywhere` to search
-across everything the actor can read.
+across everything the actor can read. Knowledge leads the default groups.
+A Knowledge hit carries `outcome: {id, title}`, `match.fact_id`, `match.revision`,
+and up to two `sources: [{kind, ref, label}]`. Its URL opens the fact's topic.
+Knowledge uses the existing outcome membership rule, including in a topic's
+search, and includes only current facts. Source previews check what the reader
+can open. A file is included if it is readable through a message in the
+fact's topic or is the reader's own ready attachment.
 Words are case-insensitive and all are required. Quoted phrases match whole
 words in order. If the query ends in an unquoted word, that word matches as a
 prefix.

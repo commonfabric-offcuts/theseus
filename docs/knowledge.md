@@ -17,8 +17,8 @@ Only current facts have a search document. Its source, kind and field are
 `knowledge`, its scope is the source topic, and its words are the subject
 and fact text. SQLite triggers insert, replace or delete that document in the
 same transaction as the fact. The existing full-text index reads that
-projection. Choosing Knowledge in Search and admitting viewers to its
-results belong to the search slice.
+projection. [Search](agent-cli.md#search) uses outcome membership and the
+existing paging and excerpt limits. Opening a topic adds no Knowledge read.
 
 Knowledge statements name their columns, including those in triggers and
 tests. Adding nullable fact columns leaves existing writes and search

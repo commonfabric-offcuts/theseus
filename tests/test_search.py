@@ -216,6 +216,91 @@ class SearchCase(ReaderCase):
         self.assertEqual(self.query('garden', everywhere=True)['tag_suggestion'],
                          {'name': 'Garden "west"', 'count': 2})
 
+    def add_fact(self, subject, words, *, topic='t1', sources=()):
+        fact = self.command('knowledge.add', {'subject': subject, 'words': words, 'sources': list(sources)},
+                            target={'topic_id': topic})
+        return self.committed(fact)['fact_id']
+
+    def test_knowledge_leads_default_search_and_pages_across_member_outcomes(self):
+        self.committed(self.command('workspace.create', {'id': 'w2', 'title': 'Other garden', 'team': []}))
+        draft = 'other-fact-topic'
+        source = {'kind': 'new_topic', 'id': draft, 'workspace_id': 'w2'}
+        self.committed(self.save_draft(draft, source, 't2', 'Spindle references',
+                                      opening={'workspace_id': 'w2', 'title': 'Other topic', 'participants': []}))
+        self.committed(self.prepare(draft, 't2', submission=draft, send_op=draft))
+        self.committed(self.command('topic.create_and_send', {'submission_id': draft}, target={'topic_id': 't2'}, op=draft))
+
+        first = self.add_fact('Spindle design', 'Copper rotor')
+        second = self.add_fact('Spindle supplier', 'Copper ring', topic='t2')
+        args = {'query': 'copper', 'everywhere': True, 'limit': 1}
+        group = self.store.view('owner', 'search', args)['groups'][0]
+        self.assertEqual((group['kind'], group['total']), ('knowledge', 2))
+        hit = group['results'][0]
+        self.assertEqual((hit['id'], hit['match']['fact_id'], hit['match']['revision']), (second, second, 1))
+        self.assertEqual(hit['outcome'], {'id': 'w2', 'title': 'Other garden'})
+        self.assertEqual(hit['url'], '?topic=t2')
+        self.assertEqual(hit['excerpt'][hit['match']['start']:hit['match']['end']], 'Copper')
+        next_page = self.store.view('owner', 'search', dict(args, more=group['more']))['groups'][0]
+        self.assertEqual([row['id'] for row in next_page['results']], [first])
+        narrow = self.group('copper', kind='knowledge', workspace_id='w1')
+        self.assertEqual([row['id'] for row in narrow['results']], [first])
+        member = self.group('copper', 'agent-a', kind='knowledge', everywhere=True)
+        self.assertEqual([row['id'] for row in member['results']], [first])
+
+        self.participation('other-reader', True)
+        for options in ({'topic_id': 't1'}, {'everywhere': True}):
+            self.assertEqual(self.group('copper', 'other-reader', kind='knowledge', **options)['total'], 0)
+
+    def test_knowledge_matches_do_not_fill_the_other_search_groups_scan(self):
+        dossier = self.post('Spindle bronze')
+        for _ in range(5):
+            self.add_fact('Spindle', 'Bronze rotor')
+        with patch('aim_next.search.MAX_MATCH_ROWS', 4):
+            result = self.query('bronze', kinds=('knowledge', 'dossier'))
+        self.assertTrue(result['partial'])
+        self.assertEqual(result['groups'][0]['kind'], 'knowledge')
+        self.assertEqual(len(result['groups'][0]['results']), 4)
+        self.assertEqual([hit['id'] for hit in result['groups'][1]['results']], [dossier])
+
+    def test_large_escaped_sources_do_not_hide_the_fact_or_its_cursor(self):
+        first = self.add_fact('Spindle', 'Bronze rotor')
+        second = self.add_fact('Spindle', 'Bronze ring', sources=[
+            {'kind': 'path', 'ref': head + '"' * 4093 + ':1'} for head in ('a', 'b')
+        ])
+        args = {'query': 'bronze', 'topic_id': 't1', 'limit': 1}
+        group = self.store.view('owner', 'search', args)['groups'][0]
+        self.assertEqual((group['kind'], group['total']), ('knowledge', 2))
+        self.assertEqual([hit['id'] for hit in group['results']], [second])
+        self.assertEqual(len(group['results'][0]['sources']), 1)
+        next_page = self.store.view('owner', 'search', dict(args, more=group['more']))['groups'][0]
+        self.assertEqual([hit['id'] for hit in next_page['results']], [first])
+
+    def test_knowledge_search_caps_sources_and_uses_current_states(self):
+        public = self.post('Retrofit reference')
+        private = self.post('Private reference', whisper=True, addressees=['agent-a'])
+        sources = [
+            {'kind': 'message', 'ref': private, 'label': 'Private reference'},
+            {'kind': 'message', 'ref': public, 'label': 'Retrofit reference'},
+            {'kind': 'file', 'ref': 'unreadable-attachment'},
+            {'kind': 'path', 'ref': 'src/rotor.py:12', 'label': 'Design notes'},
+            {'kind': 'url', 'ref': 'https://example.test/rotor', 'label': 'Rotor'},
+        ]
+        current = self.add_fact('Spindle', 'Copper rotor', sources=sources)
+        retired = self.add_fact('Spindle', 'Copper retired')
+        wrong = self.add_fact('Spindle', 'Copper wrong')
+        old = self.add_fact('Spindle', 'Copper obsolete')
+        self.committed(self.command('knowledge.retire', target={'fact_id': retired}, expected={'fact_revision': 1}))
+        self.committed(self.command('knowledge.mark_wrong', target={'fact_id': wrong}, expected={'fact_revision': 1}))
+        updated = self.committed(self.command(
+            'knowledge.supersede', {'subject': 'Spindle', 'words': 'Silver rotor', 'sources': []},
+            target={'fact_id': old}, expected={'fact_revision': 1}))['fact_id']
+        result, = self.group('copper', 'agent-b', kind='knowledge', topic_id='t1')['results']
+        self.assertEqual(result['id'], current)
+        self.assertEqual([source['ref'] for source in result['sources']], [public, 'src/rotor.py:12'])
+        allowed = self.group('copper', 'agent-a', kind='knowledge', topic_id='t1')['results'][0]
+        self.assertEqual({source['ref'] for source in allowed['sources']}, {private, public})
+        self.assertEqual([row['id'] for row in self.group('silver', kind='knowledge')['results']], [updated])
+
     def test_search_everywhere_skips_outcomes_with_only_cleared_tags(self):
         root = self.post('Current garden')
         self.tag(root, 'Garden')
