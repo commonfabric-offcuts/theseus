@@ -2,6 +2,11 @@ export const DOSSIER_UNDO_MS = 6500;
 
 const titleCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
+export function shortNoticeTitle(title) {
+  const characters = Array.from(titleCharacters.segment(title), part => part.segment);
+  return characters.length > 40 ? characters.slice(0, 39).join('').trimEnd() + '…' : title;
+}
+
 export function dossierNoticeWords(status, words, dossierTitle) {
   status.textContent = words;
   if (dossierTitle === undefined) return;
@@ -12,10 +17,9 @@ export function dossierNoticeWords(status, words, dossierTitle) {
   const start = dossierTitle ? words.indexOf(quoted) : -1;
   if (start < 0) return;
 
-  const characters = Array.from(titleCharacters.segment(dossierTitle), part => part.segment);
   const title = status.ownerDocument.createElement('span');
   title.className = 'dossier-notice-title';
-  title.textContent = characters.length > 40 ? characters.slice(0, 39).join('').trimEnd() + '…' : dossierTitle;
+  title.textContent = shortNoticeTitle(dossierTitle);
   status.classList.add('dossier-notice-with-title');
   status.replaceChildren(words.slice(0, start + 1), title, words.slice(start + quoted.length - 1));
 }

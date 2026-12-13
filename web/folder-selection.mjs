@@ -1,5 +1,5 @@
 import { attemptOf } from './api.mjs';
-import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { shortNoticeTitle, showDossierUndo } from './dossier-undo-notice.mjs';
 import { hasPlacement } from './topic-navigation.mjs';
 import { onMac } from './writing-input.mjs';
 
@@ -80,13 +80,19 @@ export class FolderSelection {
     if (!this.bar.isConnected) (this.outline.host.closest('.rail') ?? this.outline.host).append(this.bar);
     this.paint();
     this.presentUndo();
-    if (this.completed) {
-      const { action, answer, handles: sentFrom } = this.completed;
-      this.completed = null;
-      void this.finish(action, answer, handles === sentFrom);
-    } else if (this.pending) {
+    this.resumeCompleted();
+    if (this.pending) {
       this.say(this.busy ? 'Checking the folder change…' : 'The folder change is unconfirmed. Check the same change.');
     }
+  }
+
+  resumeCompleted() {
+    const handles = this.outline.handles;
+    if (!this.completed || !this.admits(handles)) return;
+    const { action, answer, handles: sentFrom } = this.completed;
+    this.completed = null;
+    this.paint();
+    void this.finish(action, answer, handles === sentFrom);
   }
 
   button(words, act) {
@@ -350,12 +356,12 @@ export class FolderSelection {
       action.complete(answer);
       return;
     }
-    if (!this.outline.handles) {
-      if (answer) this.completed = { action, answer, handles };
-      return;
-    }
     this.paint();
     if (!answer) { this.say('The folder change is unconfirmed. Check the same change.'); return; }
+    if (!this.admits(this.outline.handles)) {
+      this.completed = { action, answer, handles };
+      return;
+    }
     await this.finish(action, answer, this.outline.handles === handles);
   }
 
@@ -364,21 +370,51 @@ export class FolderSelection {
     return new Promise(complete => { void this.submit({ envelope, complete }); });
   }
 
-  async finish({ outcome, mode, name, parentId }, answer, sameRun) {
+  async finish({ outcome, mode, name, parentId, creationId, settleRename, undoCreation }, answer, sameRun) {
     const handles = this.outline.handles;
     if (!this.admits(handles)) return;
+    this.say('');
+    if (undoCreation) {
+      this.undo(undoCreation);
+      return;
+    }
+    const handledByForm = settleRename?.(answer);
     if (answer.status !== 'committed') {
+      if (handledByForm) return;
       const words = answer.error?.message || 'The folder change was refused.';
       if (this.bar.hidden) showDossierUndo(this.doc, words, null, undefined, 'Undo', { duration: UNDO_MS });
       else this.say(words);
       return;
     }
     const result = answer.result;
+    if (mode === 'rename') {
+      if (!creationId) {
+        const words = `Renamed “${shortNoticeTitle(result.previous_name)}” to “${shortNoticeTitle(result.folder.name)}”`;
+        this.offerUndo(words, () => this.undo({ outcome, operationId: result.undo.operation_id, edit: true }));
+      }
+      await this.outline.reloadTopicPlacements(outcome);
+      return;
+    }
     if (mode === 'delete') {
-      this.outline.tree.say(`Deleted folder “${name}”.`);
+      const { folder_name, topics_moved, children_moved } = result;
+      const lifted = [
+        topics_moved && topicWords(topics_moved),
+        children_moved && `${children_moved} ${children_moved === 1 ? 'folder' : 'folders'}`
+      ].filter(Boolean).join(' and ');
+      const deleted = `Deleted folder “${shortNoticeTitle(folder_name)}”`;
+      const words = lifted ? `${deleted}: ${lifted} moved up` : deleted;
+      this.offerUndo(words, () => this.undo({ outcome, operationId: result.undo.operation_id, edit: true }));
       await this.outline.reloadTopicPlacements(outcome);
       if (sameRun && handles === this.outline.handles && this.doc.activeElement === this.doc.body) {
         (outcome.folders.rows.get(result.parent_id)?.button ?? outcome.name).focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (mode === 'edit-undo') {
+      await this.outline.reloadTopicPlacements(outcome);
+      this.outline.tree.say(`Restored folder “${shortNoticeTitle(result.folder.name)}”.`);
+      if (sameRun && handles === this.outline.handles && this.doc.activeElement === this.doc.body) {
+        (outcome.folders.rows.get(result.folder.id)?.button ?? outcome.name).focus({ preventScroll: true });
       }
       return;
     }
@@ -449,17 +485,22 @@ export class FolderSelection {
   }
 
   undo(change) {
-    const { outcome, operationId } = change;
+    const { outcome, operationId, edit } = change;
     const handles = this.outline.handles;
-    if (!operationId || this.pending || !this.admits(handles)) return false;
+    if (!operationId || !this.admits(handles)) return false;
+    if (this.pending) {
+      if (this.pending.creationId !== operationId) return false;
+      this.pending.undoCreation = change;
+      return;
+    }
     change.undone = true;
     this.cancelRename?.();
-    const envelope = this.envelope(handles, 'folder.place_undo',
+    const envelope = this.envelope(handles, edit ? 'folder.edit_undo' : 'folder.place_undo',
       { workspace_id: outcome.id, operation_id: operationId }, {});
-    void this.submit({ outcome, envelope, mode: 'undo', parentId: change.folder?.parent_id });
+    void this.submit({ outcome, envelope, mode: edit ? 'edit-undo' : 'undo', parentId: change.folder?.parent_id });
   }
 
-  startRename({ handles, outcome, folder }) {
+  startRename({ handles, outcome, folder, operationId: creationId }) {
     const row = outcome.folders.rows.get(folder.id);
     const button = row?.button.getClientRects().length ? row.button : null;
     this.cancelRename?.();
@@ -491,24 +532,37 @@ export class FolderSelection {
       event.stopPropagation();
       close();
     };
-    let envelope;
+    let action;
+    const settleRename = answer => {
+      if (this.cancelRename !== close) return false;
+      if (answer.status === 'committed') close();
+      else {
+        action = null;
+        input.disabled = input.readOnly = false;
+        input.setCustomValidity(answer.error?.message || 'The folder change was refused.');
+        input.reportValidity();
+        input.focus();
+      }
+      return true;
+    };
     form.onsubmit = async event => {
       event.preventDefault();
-      if (this.outline.handles !== handles || !this.admits(handles) || input.disabled) return;
-      if (!envelope && input.value.trim() === folder.name) { close(); return; }
-      const checking = Boolean(envelope);
-      envelope ??= this.envelope(handles, 'folder.rename', { workspace_id: outcome.id, folder_id: folder.id },
-        { name: input.value.trim() }, { folder_revision: folder.revision });
+      if (this.outline.handles !== handles || !this.admits(handles) || this.busy ||
+          this.pending && this.pending !== action) return;
+      if (!action && input.value.trim() === folder.name) { close(); return; }
+      if (!action) {
+        const envelope = this.envelope(handles, 'folder.rename', { workspace_id: outcome.id, folder_id: folder.id },
+          { name: input.value.trim() }, { folder_revision: folder.revision });
+        action = { outcome, envelope, mode: 'rename', creationId, settleRename };
+      }
       input.disabled = true;
-      const answer = await this.receipt(handles, envelope, checking);
-      if (!form.isConnected || this.outline.handles !== handles) return;
-      if (answer?.status === 'committed') { close(); await this.outline.reloadTopicPlacements(outcome); return; }
-      input.disabled = false;
-      if (answer) envelope = null;
-      input.setCustomValidity(answer?.error?.message || '');
-      if (answer?.error) input.reportValidity();
-      else this.outline.tree.say('Rename is unconfirmed. Press Return to check it.');
-      input.focus();
+      await this.submit(action);
+      if (this.cancelRename === close && action && this.pending === action && !this.busy) {
+        input.disabled = false;
+        input.readOnly = true;
+        this.outline.tree.say('Rename is unconfirmed. Press Return to check it.');
+        input.focus();
+      }
     };
     input.oninput = () => input.setCustomValidity('');
     this.outline.tree.soon();
