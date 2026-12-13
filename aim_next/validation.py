@@ -23,6 +23,8 @@ COMMANDS = {
     "folder.create": "_command_folder_create",
     "folder.rename": "_command_folder_rename",
     "folder.delete": "_command_folder_delete",
+    "folder.move": "_command_folder_move",
+    "folder.move_undo": "_command_folder_move_undo",
     "folder.place": "_command_folder_place",
     "folder.place_undo": "_command_folder_place_undo",
     "knowledge.add": "_command_knowledge_add",
@@ -30,6 +32,8 @@ COMMANDS = {
     "knowledge.retire": "_command_knowledge_retire",
     "knowledge.pin": "_command_knowledge_pin",
     "knowledge.link": "_command_knowledge_link",
+    "knowledge.confirm": "_command_knowledge_confirm",
+    "knowledge.mark_wrong": "_command_knowledge_mark_wrong",
     "schedule.save": "_command_schedule_save",
     "release_card.create": "_command_release_card_create", "release_card.update": "_command_release_card_update",
     "performance.record": "_command_performance_record",
@@ -249,13 +253,14 @@ EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
 EXPECTED.update({kind: set() for kind in PEOPLE_COMMANDS})
-for kind in ("folder.create", "folder.place", "folder.place_undo"):
+for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_undo"):
     EXPECTED[kind] = set()
-for kind in ("folder.rename", "folder.delete"):
+for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
 EXPECTED["knowledge.add"] = set()
-for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link"):
+for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link",
+             "knowledge.confirm", "knowledge.mark_wrong"):
     EXPECTED[kind] = {"fact_revision"}
     REQUIRED_EXPECTED[kind] = "fact_revision"
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
@@ -275,6 +280,7 @@ REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
 REQUIRED_EXPECTED["agent_roles.set"] = "role_revision"
 VIEWS = {
     **PEOPLE_VIEWS,
+    "knowledge_citation": {"fact_id", "dossier_id"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
     "workspace_team_card_day": {"workspace_id", "actor_id", "date", "time_zone"},
     "agent_roles": {"actor_id", "before_version", "limit"},

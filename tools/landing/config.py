@@ -77,6 +77,42 @@ def load():
     return values
 
 
+class BackupMountUnavailable(ValueError):
+    """The configured backup volume is not mounted."""
+
+
+def backup_directory(instance, setting=None, *, create=False):
+    instance = Path(instance).resolve(strict=True)
+    folder = instance / 'backups' if setting is None else Path(setting)
+    if not folder.is_absolute() or folder == Path(folder.anchor) or folder != folder.resolve():
+        raise ValueError('The backup directory must be absolute and must not use a symlink')
+    if folder.exists() and not folder.is_dir():
+        raise ValueError('The backup path must be a directory')
+    volumes = Path('/Volumes')
+    if setting is not None and volumes in folder.parents:
+        mount = volumes / folder.relative_to(volumes).parts[0]
+        if not os.path.ismount(mount):
+            raise BackupMountUnavailable('SSD not attached: %s' % mount)
+    if create:
+        folder.mkdir(mode=0o700, exist_ok=True)
+    return folder
+
+
+def backup_setting(values):
+    coordinator = values.get('coordinator')
+    if coordinator is None:
+        return None
+    try:
+        deploy = json.loads((Path(coordinator) / 'deploy-trains.json').read_text())
+    except FileNotFoundError:
+        return None
+    if Path(deploy['instance']).resolve() != Path(values['instance']).resolve():
+        raise ValueError('The deploy config names a different instance')
+    if 'backup_root' in deploy and (not isinstance(deploy['backup_root'], str) or not deploy['backup_root']):
+        raise ValueError('The deploy config backup_root must be a non-empty path')
+    return deploy.get('backup_root')
+
+
 def get(key):
     if key not in KEYS and key not in OPTIONAL:
         raise SystemExit('REFUSED: %r is not a landing config key; the keys are %s' % (key, ', '.join(list(KEYS) + list(OPTIONAL))))

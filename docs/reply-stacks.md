@@ -942,6 +942,7 @@ On a message (its card focused, never in writing), these keys work:
 | ⌘↑ | move its stack up, for you alone |
 | ⌘↓ | move its stack down, for you alone |
 | ⌘→ | close the selected dossier into the Dock, then archive it from its closed Dock row |
+| ⇧⌘→ | mark the dossier done from a focused message card or cover |
 | ⌘⌫ | move the picked feed dossier to Trash, including from a focused reply. ⌘Z brings it back after the move is saved |
 | → | show every message in the stack, then go to the visible right rail |
 | ← | focus the current topic in the visible left rail and keep the dossier open. With the rail hidden, show latest and unread |

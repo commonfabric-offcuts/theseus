@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,7 @@ from aim_next.cli_outcome import PipelineVerbs
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'landing'))
 import cleanup_released_work as cleanup  # noqa: E402
 import test_landing_kit as kit_fixture  # noqa: E402
+import test_recovery_activation  # noqa: E402
 
 
 class ReleasedWork(unittest.TestCase):
@@ -597,7 +599,8 @@ class PublishedWork(kit_fixture.Seat):
             'print("verified published release fixture")\n')
         binding = {'instance_id': 'landing-fixture', 'actor_id': 'tester'}
         releases = [
-            {'release': number, 'items': [item], 'source': 'deploy', 'commit': head}
+            {'release': number, 'items': [item], 'source': 'deploy', 'commit': head,
+             'evidence': str(Path(self.settings['work']) / f'{item}-land' / 'deploy')}
             for number, item in [*releases_ahead, (9, 1300)]
         ]
         (live / 'bin' / 'aim-next').write_text(
@@ -621,20 +624,26 @@ class PublishedWork(kit_fixture.Seat):
             'print(json.dumps({"recorded": True}))\n')
         return folder, attempt, checkout, evidence, seat_work
 
+    def phases_lines(self, folder):
+        phases, = folder.glob('publish-*/phases.txt')
+        return phases, phases.read_text().splitlines()
+
     def test_publication_runs_cleanup_after_the_dossier_and_card(self):
         folder, attempt, checkout, evidence, seat_work = self.published_fixture()
 
         result = self.run_kit('publish.sh', '1300', attempt)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        phases, = folder.glob('publish-*/phases.txt')
-        self.assertEqual(phases.read_text().splitlines(),
+        phases, lines = self.phases_lines(folder)
+        self.assertEqual(lines,
                          ['evidence exit 0', 'dossier exit 0', 'card exit 0', 'on-live not reached',
                           'verify exit 0', 'cleanup exit 0'])
         self.assertEqual((phases.parent / 'published-release').read_text(), '9\n')
         self.assertTrue((phases.parent / 'RELEASE-VERIFICATION.json').is_file())
         self.assertFalse(checkout.exists())
         self.assertTrue(evidence.exists())
-        receipt = json.loads((seat_work / '.released-work.jsonl').read_text())
+        records = self.released_work_records(seat_work)
+        self.assertEqual(len(records), 1)
+        receipt = records[0]
         self.assertEqual(receipt['release'], 9)
         self.assertGreater(receipt['free_bytes'], 0)
         reading = receipt['disk-freed']
@@ -643,6 +652,119 @@ class PublishedWork(kit_fixture.Seat):
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         latest = json.loads((seat_work / '.released-work.jsonl').read_text().splitlines()[-1])
         self.assertEqual(latest['disk-freed'], reading)
+
+    def released_work_records(self, seat_work):
+        raw = str((seat_work / '.released-work.jsonl').read_text())
+        return [json.loads(line) for line in raw.splitlines()]
+
+    def test_publication_finishes_cleanup_when_the_backup_mount_is_detached(self):
+        folder, attempt, checkout, _, seat_work = self.published_fixture(releases_ahead=((10, 1301),))
+        shutil.copyfile(kit_fixture.ROOT / 'tools' / 'backup_retention.py', self.kit.parent / 'backup_retention.py')
+        instance = Path(self.settings['instance'])
+        instance.mkdir()
+        volumes = self.root / 'volumes'
+        mount = volumes / 'backup-ssd'
+        backups = mount / 'backups'
+        backups.mkdir(mode=0o700, parents=True)
+        legacy = instance / 'backups' / 'pre-deploy-20261208T120000' / 'manifest.json'
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text('legacy rollback fixture')
+        legacy_stat = legacy.stat()
+        mounted = self.root / 'mounted'
+        # Wrap the isolated copy of config.py so mount state toggles cleanly without rewriting source text.
+        (self.kit / 'config.py').rename(self.kit / '_real_config.py')
+        (self.kit / 'config.py').write_text(
+            'import sys\n'
+            'from pathlib import Path\n'
+            'sys.path.insert(0, str(Path(__file__).resolve().parent))\n'
+            'import _real_config\n'
+            'from _real_config import *\n'
+            'def backup_directory(instance, setting=None, *, create=False):\n'
+            f'    volumes = Path({str(volumes)!r})\n'
+            '    if setting is not None:\n'
+            '        target = Path(setting)\n'
+            '        if volumes in target.parents:\n'
+            '            mount = volumes / target.relative_to(volumes).parts[0]\n'
+            f'            if not Path({str(mounted)!r}).exists():\n'
+            "                raise BackupMountUnavailable('SSD not attached: %s' % mount)\n"
+            '    return _real_config.backup_directory(instance, setting, create=create)\n'
+            "if __name__ == '__main__':\n"
+            '    sys.exit(_real_config.main(sys.argv[1:]))\n')
+        deploy = Path(self.settings['coordinator']) / 'deploy-trains.json'
+        deploy.write_text(json.dumps({'instance': str(instance), 'backup_root': str(backups)}))
+        source = test_recovery_activation.RecoveryActivationCase(methodName='runTest')
+        self.addCleanup(source.doCleanups)
+        source.setUp()
+
+        def write_bundles(landing, item, day):
+            premerge = source.backup(name=backups / f'pre-merge-{item}-202612{day:02}T120000')
+            rollback = source.backup(name=backups / f'pre-deploy-202612{day:02}T120000')
+            (landing / 'BACKUP-VERIFIED.json').write_text(json.dumps(dict(premerge, verified=True)))
+            (landing / 'deploy').mkdir()
+            (landing / 'deploy' / '04-backup.json').write_text(json.dumps({
+                'exit': 0, 'path': rollback['bundle_path'], 'stdout': json.dumps(rollback),
+            }))
+            return Path(premerge['bundle_path']), Path(rollback['bundle_path'])
+
+        live_head = cleanup.command(['git', '-C', self.settings['live'], 'rev-parse', 'HEAD']).strip()
+        (self.kit / 'verify_published_release.py').write_text(
+            'import json, sys\nfrom pathlib import Path\n'
+            "proof = {'instance_id': 'landing-fixture', 'items': [int(sys.argv[2])], "
+            f"'release': int(sys.argv[3]), 'commit': {live_head!r}}}\n"
+            'Path(sys.argv[4]).write_text(json.dumps(proof))\n'
+            'print("verified published release fixture")\n')
+        premerge, rollback = write_bundles(folder, 1300, 9)
+
+        result = self.run_kit('publish.sh', '1300', attempt)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        _, lines = self.phases_lines(folder)
+        self.assertEqual(lines[-2:], ['verify exit 0', 'cleanup exit 0'])
+        self.assertFalse(checkout.exists())
+        records = self.released_work_records(seat_work)
+        self.assertEqual(len(records), 1)
+        record = records[0]
+        self.assertEqual(record['disk-freed']['release'], 9)
+        self.assertEqual(record['backups']['retained'], [
+            {'path': str(backups), 'reason': f'SSD not attached: {mount}'},
+        ])
+        self.assertTrue(premerge.is_dir())
+        self.assertTrue(rollback.is_dir())
+        self.assertTrue(legacy.is_file())
+        after_detached = legacy.stat()
+        self.assertEqual((after_detached.st_ino, after_detached.st_size, after_detached.st_mtime_ns),
+                         (legacy_stat.st_ino, legacy_stat.st_size, legacy_stat.st_mtime_ns))
+
+        mounted.touch()
+        following = self.folder('1301')
+        spec_path = following / 'SPEC.json'
+        following_spec = {
+            'items': [1301], 'wt': str(Path(self.settings['worktrees']) / 'tester-land-1301'),
+            'guard': self.settings['guard'], 'kind': 'ordinary', 'execution_changes': [],
+            'cleanup': {'worktrees': [], 'evidence': []}, 'piece': None, 'topic': None,
+            'release': 10, 'title': None, 'review': None, 'review_head': None, 'approved_head': None, 'pr': None,
+        }
+        spec_path.write_text(json.dumps(following_spec))
+        (Path(self.settings['posts']) / 'release-10.post.txt').write_text('Evidence: synthetic\n')
+        following_attempt = following / 'attempts' / '1'
+        following_attempt.mkdir(parents=True)
+        (following_attempt / 'land.exit').write_text('0\n')
+        _, newest_rollback = write_bundles(following, 1301, 10)
+        attached = self.run_kit('publish.sh', '1301', following_attempt)
+
+        self.assertEqual(attached.returncode, 0, attached.stdout + attached.stderr)
+        record = self.released_work_records(seat_work)[-1]
+        self.assertEqual(record['disk-freed']['release'], 10)
+        self.assertEqual(record['backups']['rollback'], str(newest_rollback))
+        self.assertIn(str(premerge), record['backups']['removed'])
+        self.assertFalse(premerge.exists())
+        self.assertTrue((folder / 'PREMERGE-MANIFEST.json').is_file())
+        self.assertTrue(rollback.is_dir())
+        self.assertTrue(newest_rollback.is_dir())
+        self.assertTrue(legacy.is_file())
+        after_attached = legacy.stat()
+        self.assertEqual((after_attached.st_ino, after_attached.st_size, after_attached.st_mtime_ns),
+                         (legacy_stat.st_ino, legacy_stat.st_size, legacy_stat.st_mtime_ns))
 
     def test_a_landing_without_optional_cleanup_roots_still_records_disk_space(self):
         _, attempt, checkout, _, _ = self.published_fixture()
