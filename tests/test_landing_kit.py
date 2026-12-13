@@ -1030,7 +1030,7 @@ class Carry(Seat):
 
 
     def test_group_regenerates_the_only_conflict_and_verifies_publication(self):
-        from tools.landing import release_group
+        from tools.landing import release_group, startup_archive_carry
         from tools.landing.verify_published_release import check_approved_tree
 
         self.archive_conflict()
@@ -1092,15 +1092,14 @@ class Carry(Seat):
                 suite.assert_called_once_with(folder, receipts, repo, live)
                 _, command_args, _ = recorder.return_value.group.call_args.args
             digest = command_args['comparison_sha256']
-            comparison = json.loads((folder / f'GROUP-COMPARISON-{digest}.json').read_text())
-            self.assertEqual(comparison['group_startup_archive'], proof)
             offer = dict(status='ready', plan_revision=2, message_id='m-group', items=items, source_piece_ids=pieces,
                          base=self.live, head=candidate, comparison_sha256=digest)
             options = dict(revision=2, selected_offer=offer,
                            selected=dict(option='group', status='ready', group=dict(sources=sources,
                                                                                  comparison_sha256=digest)))
-            self.assertEqual(release_group.checked_group(folder, spec, options, require_message=True),
-                             (offer, comparison))
+            checked_offer, comparison = release_group.checked_group(folder, spec, options, require_message=True)
+            self.assertEqual(checked_offer, offer)
+            self.assertEqual(comparison['group_startup_archive'], proof)
 
             packet = folder / 'GROUP-PREMERGE.json'
             rows = [{'item': source['number'], 'approved_head': source['frozen_head']} for source in sources]
@@ -1122,7 +1121,7 @@ class Carry(Seat):
                 changed_tree = git(repo, 'write-tree')
                 return git(repo, 'commit-tree', changed_tree, '-p', first, '-p', second, '-m', 'Repacked archive')
 
-            original = archive.read_bytes()
+            original = startup_archive_carry.git(repo, 'cat-file', 'blob', f'{candidate}:{startup_archive_carry.ARCHIVE}')
             different_header = bytearray(original)
             different_header[4] ^= 1
             repacked = repack(different_header)
