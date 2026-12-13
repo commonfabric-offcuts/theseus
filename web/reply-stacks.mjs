@@ -406,7 +406,7 @@ function archiveRows(state) {
 // messages do not name) is drawn as Only new draws it.
 export function drawn(list, id) {
   const state = stackState(list), view = shownView(state);
-  if (state.waitingMembers.has(id) || state.trashed.has(id)) return false;
+  if (state.waiting.has(id) || state.waitingMembers.has(id) || state.trashed.has(id)) return false;
   const found = drawnIndexes.get(state).get(id), stack = found?.stack;
   if (stack && view.hidden(stack)) return false;
   const item = found?.item ?? { id };
@@ -477,7 +477,7 @@ export function lineSeq(list, seq) {
   if (!seq || !state) return seq;
   const at = lineUnder(state.stacks, seq, state.viewer);
   if (at === null) return entries(list).some(entry => Number(entry.dataset.seq) === seq &&
-    (state.waitingMembers.has(entry.dataset.id) || state.trashed.has(entry.dataset.id))) ? null : seq;
+    (state.waiting.has(entry.dataset.id) || state.waitingMembers.has(entry.dataset.id) || state.trashed.has(entry.dataset.id))) ? null : seq;
   const view = shownView(state);
   if (!view.hidden(state.stacks[at])) return state.stacks[at].newest;
   const above = state.stacks.slice(0, at).findLast(stack => !view.below(stack) && !view.hidden(stack));
