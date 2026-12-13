@@ -5,6 +5,7 @@
 // menu. Archiving flies
 // the dossier down into the shelf, the lower right corner where the rail is
 // not drawn.
+import { markDoneMenuItem } from './stack-menu-items.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { archiveOrder, dossierOf, keyOf, positionOf } from './stack-order.mjs';
 import { keyAction } from './pane-keys.mjs';
@@ -59,8 +60,10 @@ export class ArchiveShelf {
   // drawn (the rail moved beside the page or away), outside any redraw of the feed.
   constructor({ doc, restore, undo = () => {}, changed = () => {}, unread = () => false, read = null, readTrash = null, readTrashCounts = null,
     readTags = null, tagArchived = null, tagSwitches = null, tagFailed = () => {}, nameOf = id => id,
-    allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null }) {
+    allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null, markDone = null, replyItem = null }) {
     this.moveToTrash = moveToTrash;
+    this.markDone = markDone;
+    this.replyItem = replyItem;
     this.tagArchived = tagArchived;
     this.nameOf = nameOf;
     this.pickedTag = tagSwitches?.picked() ?? null;
@@ -495,11 +498,20 @@ export class ArchiveShelf {
     for (const [property, value] of colours) if (value && replica.style.getPropertyValue(property) !== value) replica.style.setProperty(property, value);
   }
   menu(replica, at, anchor = replica) {
-    const stack = this.stacks.get(replica.dataset.id); if (!stack) return;
+    const id = replica.dataset.id, stack = this.stacks.get(id); if (!stack) return;
     const win = this.doc.defaultView;
     const title = replica.querySelector('.shelf-title').textContent;
-    const items = [{ label: 'Bring back', glyph: 'back', act: () => this.restore(stack, title) }];
-    const tags = this.tagArchived?.(replica.dataset.id, replica);
+    const reply = this.replyItem?.(stack, anchor);
+    const items = [
+      ...(reply ? [reply] : []),
+      { label: 'Bring back', glyph: 'back', act: () => this.restore(stack, title) },
+    ];
+    if (this.markDone && !positionOf(stack)?.aside_done) {
+      // A refresh can replace a loaded archive page with the first page.
+      const focusRow = () => this.replicas.get(id) ?? this.row.querySelector('.shelf-dossier');
+      items.push(markDoneMenuItem(() => this.markDone(stack, title, focusRow)));
+    }
+    const tags = this.tagArchived?.(id, replica);
     if (tags) items.push(tags);
     if (this.moveToTrash) items.push({ label: 'Move to trash', glyph: 'trash', act: () => this.moveToTrash(stack, title) });
     const menu = openMessageMenu({ anchor, at, items, label: 'Archived dossier', sheet: true, doc: this.doc, win });

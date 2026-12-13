@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from aim_next.contract import LIMITS
 from test_pipeline_steering import PipelineCase
 
 
@@ -88,6 +89,109 @@ class TopicFolderCommandsCase(PipelineCase):
         self.assertEqual(self.sql("SELECT id FROM topics WHERE id='t1'"), [("t1",)])
         self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
 
+    def undo_edit(self, forward_id, *, actor="owner", workspace="w1", op=None):
+        return self.command("folder.edit_undo", {}, target={"workspace_id": workspace, "operation_id": forward_id},
+                            actor=actor, op=op)
+
+    def test_rename_undo_restores_the_full_name_and_checks_the_revision(self):
+        original = self.folder("Original " + "x" * 295)
+        rename = self.change_folder("rename", original, name="Updated", op="rename-first")
+        changed = self.committed(rename)
+        self.assertEqual(changed["previous_name"], original["name"])
+        self.assertEqual(changed["undo"], {"operation_id": "rename-first"})
+        self.rejected(self.undo_edit("rename-first", actor="agent-b"), "FORBIDDEN")
+        undo = self.undo_edit("rename-first", op="undo-rename")
+        self.assertEqual(self.committed(undo)["folder"], dict(original, revision=3))
+        self.assertEqual(self.undo_edit("rename-first", op="undo-rename"), undo)
+        self.rejected(self.undo_edit("rename-first"), "REVISION_CONFLICT")
+        again = self.committed(self.change_folder("rename", original, revision=3, name="Recent", op="rename-later"))
+        self.committed(self.change_folder("rename", again["folder"], name="Concurrent"))
+        self.rejected(self.undo_edit("rename-later"), "REVISION_CONFLICT")
+        self.assertEqual(self.sql("SELECT name FROM topic_folders"), [("Concurrent",)])
+
+    def test_delete_undo_restores_tree_homes_and_aliases(self):
+        for topic in ("t2", "t3", "t4"):
+            self.build_topic(topic)
+        parent = self.folder("Parent")["id"]
+        other = self.folder("Other home", topic_ids=["t4"])["id"]
+        self.folder("Before", parent_id=parent)
+        folder = self.folder("Folder to restore", parent_id=parent, topic_ids=["t3", "t1", "t2"])
+        self.folder("After", parent_id=parent)
+        for name in ("First child", "Second child"):
+            self.folder(name, parent_id=folder["id"])
+        self.committed(self.place(["t4"], folder["id"], "alias"))
+        self.committed(self.place(["t1", "t4"], parent, "alias"))
+        self.committed(self.place(["t1"], other, "alias"))
+        def rows():
+            return self.sql("SELECT id,parent_id,name,position,created_by,created_ms FROM topic_folders ORDER BY id")
+        tree, entries = rows(), self.entries()
+        delete = self.change_folder("delete", folder, op="delete-restore")
+        result = self.committed(delete)
+        self.assertEqual(result["undo"], {"operation_id": "delete-restore"})
+        self.assertEqual(result["topics_moved"], 3)
+        self.assertEqual(result["children_moved"], 2)
+        self.assertEqual(self.change_folder("delete", folder, op="delete-restore"), delete)
+        self.rejected(self.undo_edit("delete-restore", actor="agent-b"), "FORBIDDEN")
+        undo = self.undo_edit("delete-restore", op="restore-contents")
+        restored = self.committed(undo)
+        self.assertEqual(restored["folder"], dict(folder, revision=3))
+        self.assertEqual(self.undo_edit("delete-restore", op="restore-contents"), undo)
+        self.assertEqual(self.entries(), entries)
+        self.assertEqual(rows(), tree)
+        self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
+        self.committed(self.change_folder("delete", restored["folder"], op="deleted-again"))
+        self.rejected(self.undo_edit("delete-restore"), "REVISION_CONFLICT")
+        self.committed(self.undo_edit("deleted-again"))
+        self.assertEqual(self.entries(), entries)
+
+    def test_delete_undo_refuses_if_a_lifted_topic_was_moved_and_returned(self):
+        target = self.folder("Root folder", topic_ids=["t1"])
+        child = self.folder("Lifted child", parent_id=target["id"])
+        other = self.folder("Other folder")
+        self.committed(self.change_folder("delete", target, op="delete-root"))
+        self.committed(self.place(["t1"], other["id"]))
+        self.committed(self.place(["t1"], None))
+        rows, signals = self.folder_locations(None), self.changes()
+        self.rejected(self.undo_edit("delete-root"), "REVISION_CONFLICT")
+        self.assertEqual(self.entries(), set())
+        self.assertEqual(self.folder_locations(None), rows)
+        self.assertIn((child["id"], other["position"] + 1, 2), rows)
+        self.assertEqual(self.changes(), signals)
+
+    def test_delete_undo_checks_the_original_slot_and_preserves_existing_ties(self):
+        first = self.folder("First")
+        last = self.folder("Last")
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE topic_folders SET position=? WHERE id=?", (first["position"], last["id"]))
+        last["position"] = first["position"]
+        rows = self.folder_locations(None)
+        self.committed(self.change_folder("delete", last, op="delete-tied"))
+        restored = self.committed(self.undo_edit("delete-tied"))["folder"]
+        self.assertEqual([(folder_id, position) for folder_id, position, _ in self.folder_locations(None)],
+                         [(folder_id, position) for folder_id, position, _ in rows])
+
+        self.committed(self.change_folder("delete", restored, op="delete-later"))
+        self.committed(self.change_folder("delete", first))
+        self.folder("Occupies the original slot")
+        rows, signals = self.folder_locations(None), self.changes()
+        self.rejected(self.undo_edit("delete-later"), "REVISION_CONFLICT")
+        self.assertEqual(self.folder_locations(None), rows)
+        self.assertEqual(self.changes(), signals)
+
+    def test_delete_undo_refuses_if_lifted_subtree_has_grown_too_deep(self):
+        target = self.folder("Root folder", topic_ids=["t1"])
+        child = self.folder("Lifted child", parent_id=target["id"])
+        self.committed(self.change_folder("delete", target, op="delete-for-depth"))
+        parent = child["id"]
+        for level in range(7):
+            parent = self.folder(f"Level {level}", parent_id=parent)["id"]
+        rows, signals = self.folder_locations(None), self.changes()
+        self.rejected(self.undo_edit("delete-for-depth"), "REVISION_CONFLICT")
+        self.assertEqual(self.entries(), set())
+        self.assertEqual(self.folder_locations(None), rows)
+        self.assertEqual(self.changes(), signals)
+        self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
+
     def test_creation_moves_existing_homes_and_refuses_cross_outcome_references(self):
         other_workspace = {"id": "other", "title": "Another outcome", "purpose": "A different tree"}
         self.committed(self.command("workspace.create", other_workspace))
@@ -129,6 +233,143 @@ class TopicFolderCommandsCase(PipelineCase):
     def undo_place(self, forward_id, *, actor="owner", workspace="w1", op=None):
         return self.command("folder.place_undo", {}, target={"workspace_id": workspace, "operation_id": forward_id},
                             actor=actor, op=op)
+
+    def undo_move(self, forward_id, *, actor="owner", workspace="w1", op=None):
+        return self.command("folder.move_undo", {}, target={"workspace_id": workspace, "operation_id": forward_id},
+                            actor=actor, op=op)
+
+    def folder_locations(self, parent):
+        return self.sql("SELECT id,position,revision FROM topic_folders WHERE workspace_id='w1' "
+                        "AND parent_id IS ? ORDER BY position,id", (parent,))
+
+    def test_folder_move_preserves_contents_and_undo_restores_sibling_positions(self):
+        parent = self.folder("New parent")["id"]
+        first = self.folder("First", parent_id=parent)
+        second = self.folder("Second", parent_id=parent)
+        moved = self.folder("To move", topic_ids=["t1"])
+        child = self.folder("Child", parent_id=moved["id"])
+        self.committed(self.place(["t1"], first["id"], "alias"))
+        before, contents, signals = self.folder_locations(None), self.entries(), self.changes()
+        request = {"parent_id": parent, "before_id": first["id"], "op": "move-tree", "actor": "agent-b"}
+        receipt = self.change_folder("move", moved, **request)
+        result = self.committed(receipt)
+        self.assertEqual(self.change_folder("move", moved, **request), receipt)
+        self.assertEqual(self.folder_locations(parent), [(moved["id"], 1, 2), (first["id"], 2, 2), (second["id"], 3, 2)])
+        self.assertEqual(self.folder_locations(moved["id"]), [(child["id"], 1, 1)])
+        self.assertEqual(self.entries(), contents)
+        self.assertEqual(result["undo"], {"operation_id": "move-tree"})
+        self.assertEqual(self.changes()[len(signals):],
+                         [("workspace", "w1", "folder", row["id"], 2) for row in (moved, first, second)])
+        self.rejected(self.undo_move("move-tree"), "FORBIDDEN")
+
+        undo = self.undo_move("move-tree", actor="agent-b", op="undo-tree")
+        restored = self.committed(undo)["folder"]
+        self.assertEqual(restored["position"], moved["position"])
+        self.assertEqual(self.folder_locations(None),
+                         [(folder_id, position, 3 if folder_id == moved["id"] else revision)
+                          for folder_id, position, revision in before])
+        self.assertEqual(self.folder_locations(parent), [(first["id"], 1, 3), (second["id"], 2, 3)])
+        self.assertEqual(self.entries(), contents)
+        self.assertEqual(self.undo_move("move-tree", actor="agent-b", op="undo-tree"), undo)
+        self.rejected(self.undo_move("move-tree", actor="agent-b"), "REVISION_CONFLICT")
+
+    def test_folder_move_reorders_with_ties_then_appends_at_root(self):
+        parent = self.folder("Parent")["id"]
+        siblings = sorted([self.folder(name, parent_id=parent) for name in ("A", "B", "C")], key=lambda row: row["id"])
+        first, second, last = siblings
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE topic_folders SET position=1 WHERE parent_id=?", (parent,))
+        self.rejected(self.change_folder("move", first, parent_id=parent, before_id=second["id"]), "INVALID_ARGUMENT")
+        earlier = self.committed(self.change_folder("move", last, parent_id=parent, before_id=second["id"]))["folder"]
+        self.assertEqual([row[0] for row in self.folder_locations(parent)], [first["id"], last["id"], second["id"]])
+        root = self.committed(self.change_folder("move", earlier, parent_id=None))["folder"]
+        self.assertEqual(self.folder_locations(None)[-1], (root["id"], root["position"], root["revision"]))
+        self.assertIsNone(root["parent_id"])
+        self.rejected(self.change_folder("move", root, parent_id=None), "INVALID_ARGUMENT")
+
+    def test_folder_move_refusals_leave_placement_and_signals_unchanged(self):
+        moving = self.folder("Moving folder")
+        child = self.folder("Child", parent_id=moving["id"])["id"]
+        self.folder("Grandchild", parent_id=child)
+        parent = None
+        for position in range(6):
+            parent = self.folder("Destination %d" % position, parent_id=parent)["id"]
+        signals = self.changes()
+        for args, code in (
+            ({"parent_id": moving["id"]}, "FOLDER_CYCLE"),
+            ({"parent_id": child}, "FOLDER_CYCLE"),
+            ({"parent_id": parent}, "FOLDER_DEPTH"),
+            ({"parent_id": None, "before_id": child}, "INVALID_ARGUMENT"),
+            ({"parent_id": None, "revision": 0}, "REVISION_CONFLICT"),
+            ({"parent_id": None, "actor": "outsider"}, "FORBIDDEN"),
+        ):
+            with self.subTest(args=args):
+                self.rejected(self.change_folder("move", moving, **args), code)
+        self.assertEqual(self.changes(), signals)
+        self.assertIn((moving["id"], moving["position"], 1), self.folder_locations(None))
+
+    def test_folder_move_undo_refuses_a_later_move_or_an_invalid_old_parent(self):
+        old_parent = self.folder("Old parent")
+        folder = self.folder("Child", parent_id=old_parent["id"])
+        outside = self.folder("Outside")
+        moved = self.committed(self.change_folder("move", folder, parent_id=outside["id"], op="first-move"))["folder"]
+        self.committed(self.change_folder("move", moved, parent_id=None, op="second-move"))
+        self.rejected(self.undo_move("first-move"), "REVISION_CONFLICT")
+        self.committed(self.change_folder("move", outside, parent_id=moved["id"]))
+        signals = self.changes()
+        self.rejected(self.undo_move("second-move"), "REVISION_CONFLICT")
+        self.assertEqual(self.changes(), signals)
+
+        self.committed(self.change_folder("delete", old_parent))
+        folder = self.folder("Other child", parent_id=moved["id"])
+        self.committed(self.change_folder("move", folder, parent_id=None, op="leave-parent"))
+        parent_now = self.committed(self.change_folder("rename", moved, revision=3, name="Parent before deletion"))["folder"]
+        self.committed(self.change_folder("delete", parent_now))
+        signals = self.changes()
+        self.rejected(self.undo_move("leave-parent"), "REVISION_CONFLICT")
+        self.assertEqual(self.changes(), signals)
+
+    def test_folder_move_rejects_a_subtree_beyond_the_folder_row_cap(self):
+        moving = self.folder("Wide folder")
+        destination = self.folder("New parent")
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO topic_folders VALUES (?,'w1',?,'Child',?,1,'owner',0)",
+                           [(f"f-wide-{position}", moving["id"], position)
+                            for position in range(LIMITS["folder_tree_rows"])])
+        signals = self.changes()
+        self.rejected(self.change_folder("move", moving, parent_id=destination["id"]), "INVALID_ARGUMENT")
+        self.assertEqual(self.changes(), signals)
+        self.assertEqual(self.folder_locations(destination["id"]), [])
+
+    def test_folder_move_undo_cannot_overwrite_shifted_siblings_or_a_closed_outcome(self):
+        parent = self.folder("Parent")["id"]
+        sibling = self.folder("Sibling", parent_id=parent)
+        moving = self.folder("Moving")
+        moved = self.committed(self.change_folder("move", moving, parent_id=parent,
+                                                  before_id=sibling["id"], op="shift-sibling"))["folder"]
+        self.committed(self.change_folder("rename", sibling, revision=2, name="Updated sibling"))
+        placements, signals = self.folder_locations(parent), self.changes()
+        self.rejected(self.undo_move("shift-sibling"), "REVISION_CONFLICT")
+        self.assertEqual(self.folder_locations(parent), placements)
+        revision = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("outcome.end_set", {"state": "archived"}, {"workspace_id": "w1"},
+                                    {"workspace_revision": revision}))
+        self.rejected(self.change_folder("move", moved, parent_id=None, actor="agent-b"), "OUTCOME_ARCHIVED")
+        self.rejected(self.undo_move("shift-sibling"), "OUTCOME_ARCHIVED")
+        self.assertEqual(self.changes(), signals)
+
+    def test_folder_move_undo_refuses_when_the_original_parent_is_now_too_deep(self):
+        old_parent = self.folder("Old parent")
+        moving = self.folder("Moving", parent_id=old_parent["id"])
+        self.committed(self.change_folder("move", moving, parent_id=None, op="leave-old-branch"))
+        deepest = None
+        for level in range(7):
+            deepest = self.folder("Level %d" % level, parent_id=deepest)["id"]
+        self.committed(self.change_folder("move", old_parent, parent_id=deepest))
+        rows, signals = self.folder_locations(None), self.changes()
+        self.rejected(self.undo_move("leave-old-branch"), "REVISION_CONFLICT")
+        self.assertEqual(self.folder_locations(None), rows)
+        self.assertEqual(self.changes(), signals)
 
     def entries(self):
         return set(self.sql("SELECT folder_id,topic_id,alias FROM folder_entries"))
@@ -256,6 +497,33 @@ class TopicFolderCommandsCase(PipelineCase):
         self.rejected(self.undo_place("selection-create"), "REVISION_CONFLICT")
         self.assertEqual(self.entries(), before)
         self.assertEqual(self.changes(), signals)
+
+    def test_undo_empty_folder_creation_is_actor_scoped_and_replays_once(self):
+        parent = self.folder("Parent")
+        result = self.committed(self.create("New folder", parent_id=parent["id"], op="create-empty"))
+        folder = result["folder"]
+        self.assertEqual(result["undo"], {"operation_id": "create-empty"})
+        self.assertEqual(result["changes"], [])
+        self.committed(self.change_folder("rename", folder, name="Renamed"))
+        self.rejected(self.undo_place("create-empty", actor="agent-b"), "FORBIDDEN")
+        undone = self.undo_place("create-empty", op="undo-empty")
+        self.assertEqual(self.committed(undone)["changes"], [])
+        self.assertEqual(self.undo_place("create-empty", op="undo-empty"), undone)
+        self.assertEqual(self.sql("SELECT id FROM topic_folders WHERE parent_id=?", (parent["id"],)), [])
+        self.assertEqual(self.changes()[-1], ("workspace", "w1", "folder", folder["id"], 3))
+
+    def test_undo_empty_folder_creation_preserves_later_topics_and_children(self):
+        parent = self.folder("Parent")
+        used = self.folder("Used", parent_id=parent["id"], op="create-for-topic")
+        nested = self.folder("Holds a folder", parent_id=parent["id"], op="create-for-child")
+        self.committed(self.place(["t1"], used["id"], actor="agent-b"))
+        child = self.folder("Child", parent_id=nested["id"], actor="agent-b")
+        before, signals = self.entries(), self.changes()
+        self.rejected(self.undo_place("create-for-topic"), "REVISION_CONFLICT")
+        self.rejected(self.undo_place("create-for-child"), "REVISION_CONFLICT")
+        self.assertEqual(self.entries(), before)
+        self.assertEqual(self.changes(), signals)
+        self.assertEqual(self.sql("SELECT parent_id FROM topic_folders WHERE id=?", (child["id"],)), [(nested["id"],)])
 
     def test_place_undo_checks_folder_delete_and_create_with_topics(self):
         self.build_topic("t2")

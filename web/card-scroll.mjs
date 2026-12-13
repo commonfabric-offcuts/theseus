@@ -121,6 +121,9 @@ export class CardScroll {
       pointerCover = null;
       cancelRest();
       const at = event.composedPath().find(node => node.nodeType === 1 && node.isConnected);
+      // The selected cover owns its title controls through the tap's click.
+      const tools = at?.closest?.('.stack-tools');
+      if (box && tools && tools.parentElement === box.parentElement) return;
       activate(coverOf(at));
     }, { passive: true });
     win.addEventListener('pagehide', () => {

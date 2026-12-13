@@ -1,0 +1,217 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from io import BytesIO, StringIO
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+from aim_next import cli
+from aim_next.profile import write_profile
+import test_piece_clock_1199 as clock_fixture
+from test_pipeline_steering import PipelineCase
+
+
+DAY = "2026-03-08"
+MIDNIGHT = int(datetime(2026, 3, 8, 8, tzinfo=timezone.utc).timestamp() * 1000)
+MINUTE = 60_000
+
+
+class PipelineReportCase(PipelineCase):
+    event = clock_fixture.ClockCase.event
+    bind = clock_fixture.ClockCase.bind
+    clock = clock_fixture.ClockCase.clock
+    forecast = clock_fixture.ClockCase.forecast
+    push = clock_fixture.ClockCase.push
+    live = clock_fixture.ClockCase.live
+
+    def setUp(self):
+        super().setUp()
+        self.at(-60)
+        for module in ("delivery", "pipeline", "conversation", "store", "piece_clock"):
+            change = patch("aim_next.%s._now_ms" % module, side_effect=lambda: self.now)
+            change.start()
+            self.addCleanup(change.stop)
+        self.committed(self.on(ships_in_releases=True))
+        self.stages({"stage_id": "build", "name": "Build", "rounds": "split"},
+                    {"stage_id": "wait", "name": "Wait to combine"},
+                    {"stage_id": "review", "name": "Review"})
+        self.assignment = {"kind": "message", "id": self.post("Assign daily report fixture"), "revision": 1}
+        self.lane_source = {"kind": "message", "id": self.post("Forecast for the fixture", actor="agent-b"), "revision": 1}
+        self.profile = Path(self.temp.name).resolve() / "report-agent.json"
+        write_profile(self.profile, str(self.path.resolve()), "test-instance", "agent-b", binding=self.binding)
+
+    def at(self, minutes):
+        self.now = MIDNIGHT + minutes * MINUTE
+
+    def start(self, title, *, needs=(), stage="build"):
+        item = self.add(title, size="small", section="now", needs=list(needs))
+        topic = f"report-work-{item}"
+        self.build_topic(topic)
+        piece = self.committed(self.command("pipeline.piece_start", {
+            "numbers": [item], "topic_id": topic, "stage_id": stage,
+        }, {"workspace_id": "w1"}))["piece_id"]
+        return item, piece
+
+    def wait(self, piece):
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "wait", "left_outcome": "passed"},
+                                    {"piece_id": piece}))
+
+    def report(self, day=DAY, actor="agent-b", workspace="w1"):
+        return self.store.view(actor, "pipeline_report", {"day": day, "workspace_id": workspace})
+
+    def invoke(self, *flags):
+        output, error = StringIO(), StringIO()
+        code = cli.main(["--profile", str(self.profile), *flags, "pipeline-report", "w1", "--day", DAY],
+                        stdin=BytesIO(), stdout=output, stderr=error)
+        self.assertEqual(code, 0, (output.getvalue(), error.getvalue()))
+        return output.getvalue()
+
+    def test_populated_report_matches_transition_times_and_forecast_receipts(self):
+        self.at(-30)
+        prerequisite, first = self.start("Prerequisite")
+        self.at(-5)
+        self.live(numbers=(), number=1)
+        self.at(5)
+        item, self.piece = self.start("Started on approved source", needs=[prerequisite])
+        self.bind()
+        self.forecast("push", "push", deadline=MIDNIGHT + 8 * MINUTE)
+        self.forecast("live", "live", deadline=MIDNIGHT + 34 * MINUTE)
+        self.at(7)
+        self.committed(self.event("revise", id="push", deadline_ms=MIDNIGHT + 11 * MINUTE,
+                                  reason="Updated before push"))
+        self.at(10)
+        self.push()
+        self.wait(first)
+        self.at(12)
+        self.committed(self.event("revise", id="push", deadline_ms=MIDNIGHT + 20 * MINUTE,
+                                  reason="Entered after the actual push"))
+        self.at(15)
+        self.live(numbers=(prerequisite,), number=2)
+        self.wait(self.piece)
+        self.at(20)
+        follower, follower_piece = self.start("Started after the release", needs=[prerequisite])
+        self.start("Started directly in Review", stage="review")
+        self.at(25)
+        self.committed(self.edit(follower, needs=[item]))
+        self.at(40)
+        self.live(numbers=(item,), number=3)
+        self.at(23 * 60)
+        tomorrow, _ = self.start("Next day's work")
+        self.live(numbers=(tomorrow,), number=4)
+
+        before = {name: self.sql("SELECT * FROM " + name) for name in
+                  ("pipeline_facts", "pipeline_stage_entries", "releases", "operations")}
+        result = self.report()
+        self.assertNotIn("error", result, result)
+        self.assertEqual((result["start_ms"], result["end_ms"]), (MIDNIGHT, MIDNIGHT + 23 * 60 * MINUTE))
+        self.assertEqual(result["counts"], {
+            "shipped_items": 2, "wait_arrivals": 2, "build_starts": 2, "forecasts_scored": 2,
+            "original_forecast_misses": 2, "latest_forecast_misses": 1,
+        })
+        self.assertEqual([(row["release"], row["items"]) for row in result["shipments"]],
+                         [(2, [prerequisite]), (3, [item])])
+        self.assertEqual([(row["piece_id"], row["items"]) for row in result["wait_arrivals"]],
+                         [(first, [prerequisite]), (self.piece, [item])])
+        starts = result["build_starts"]
+        self.assertEqual([(row["piece_id"], row["live_release"]) for row in starts],
+                         [(self.piece, 1), (follower_piece, 2)])
+        self.assertEqual([(row["items"][0]["number"], row["items"][0]["start_minus_ready_ms"]) for row in starts],
+                         [(item, -10 * MINUTE), (follower, 5 * MINUTE)])
+        self.assertEqual([row["items"][0]["requires"] for row in starts],
+                         [[{"number": prerequisite, "release": 2, "deployed_ms": MIDNIGHT + 15 * MINUTE}]] * 2)
+        stages = {row["stage_id"]: (row["count"], row["median_ms"], row["worst_ms"]) for row in result["stages"]}
+        self.assertEqual(stages, {"build": (2, 25 * MINUTE, 40 * MINUTE), "wait": (2, 15 * MINUTE, 25 * MINUTE),
+                                  "review": (0, 0, 0)})
+        self.assertEqual([(row["milestone"], row["original_error_ms"], row["latest_error_ms"])
+                          for row in result["forecasts"]], [("push", 2 * MINUTE, -MINUTE), ("live", 6 * MINUTE, 6 * MINUTE)])
+        self.assertEqual(self.report(), result)
+        self.assertEqual(json.loads(self.invoke("--json")), result)
+        plain = self.invoke()
+        self.assertIn("Shipped 2 items", plain)
+        self.assertIn("median 25.00 min", plain)
+        self.assertIn("original 2026-03-08 00:08:00 PST", plain)
+        self.assertIn("2 original misses · 1 latest misses", plain)
+        self.assertEqual(before, {name: self.sql("SELECT * FROM " + name) for name in before})
+
+    def test_empty_day_access_and_date_validation(self):
+        result = self.report()
+        self.assertNotIn("error", result, result)
+        self.assertTrue(all(count == 0 for count in result["counts"].values()))
+        self.assertEqual([result[key] for key in ("shipments", "wait_arrivals", "build_starts", "forecasts")], [[]] * 4)
+        self.assertTrue(all((row["count"], row["median_ms"], row["worst_ms"]) == (0, 0, 0) for row in result["stages"]))
+        self.assertEqual(self.report(), result)
+        self.rejected(self.report(actor="outsider"), "FORBIDDEN")
+        self.rejected(self.report(day="2026-3-8"), "INVALID_ARGUMENT")
+
+    def test_other_pipelines_do_not_inherit_shared_release_item_numbers(self):
+        self.at(5)
+        item, _ = self.start("Release pipeline item")
+        self.live(numbers=(item,), number=1)
+        self.committed(self.command("workspace.create", {"id": "separate", "title": "Separate pipeline"}))
+        self.committed(self.command("pipeline.configure", {"enabled": True}, {"workspace_id": "separate"},
+                                    {"pipeline_revision": 0}))
+        result = self.report(workspace="separate", actor="owner")
+        self.assertNotIn("error", result, result)
+        self.assertEqual(result["shipments"], [])
+        self.assertEqual(result["counts"]["shipped_items"], 0)
+
+    def test_plain_output_retains_a_valid_deadline_outside_the_calendar(self):
+        self.at(5)
+        _, self.piece = self.start("Distant forecast")
+        self.bind()
+        deadline = 1_000_000_000_000_000
+        self.forecast("distant", "push", deadline=deadline)
+        self.at(10)
+        self.push()
+        self.at(11)
+        self.forecast("entered-late", "push", deadline=MIDNIGHT + 12 * MINUTE)
+        answer = json.loads(self.invoke("--json"))
+        self.assertEqual([row["id"] for row in answer["forecasts"]], ["distant"])
+        self.assertIn(f"original {deadline} ms since epoch", self.invoke())
+
+    def test_build_prerequisites_are_unknown_when_an_edit_shares_the_timestamp(self):
+        first = self.add("First prerequisite", size="small", section="now")
+        replacement = self.add("Replacement prerequisite", size="small", section="now")
+        self.at(5)
+        item, _ = self.start("Started just before its edit", needs=[first])
+        self.committed(self.edit(item, needs=[replacement]))
+
+        answer = json.loads(self.invoke("--json"))
+        self.assertEqual(answer["build_starts"][0]["items"], [
+            {"number": item, "requires": None, "start_minus_ready_ms": None},
+        ])
+        self.assertIn(f"{item} · prerequisites uncertain", self.invoke())
+
+    def test_forecast_revisions_sharing_the_push_timestamp_follow_clock_order(self):
+        self.at(5)
+        _, self.piece = self.start("Same-millisecond forecast revisions")
+        self.bind()
+        self.forecast("push", "push", deadline=MIDNIGHT + 5 * MINUTE)
+
+        def revise(actor, minute, reason):
+            self.committed(self.command(
+                "pipeline.clock_record",
+                {"kind": "revise", "id": "push", "source": self.lane_source,
+                 "deadline_ms": MIDNIGHT + minute * MINUTE, "reason": reason},
+                {"piece_id": self.piece}, {"clock_revision": self.clock()["record"]["revision"]},
+                actor=actor, op="report-shared-op",
+            ))
+
+        self.at(10)
+        revise("agent-b", 8, "Updated just before push")
+        self.push()
+        revise("owner", 11, "Updated just after push")
+
+        answer = self.report()
+        self.assertEqual(answer["forecasts"][0]["latest_error_ms"], 2 * MINUTE)
+        self.assertEqual(answer["counts"]["latest_forecast_misses"], 1)
+
+    def test_a_review_start_and_same_timestamp_build_entry_are_distinct(self):
+        self.at(5)
+        _, piece = self.start("Started in Review", stage="review")
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "build", "left_outcome": "passed"},
+                                    {"piece_id": piece}))
+        answer = self.report()
+        self.assertEqual(answer["counts"]["build_starts"], 0)
+        self.assertEqual(answer["build_starts"], [])

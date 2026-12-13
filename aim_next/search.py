@@ -343,7 +343,7 @@ class SearchResults:
 
 
 class Search:
-    def _search_scope(self, db, actor, args):
+    def _search_scope(self, db, actor, args, *, default_hint=None):
         if len({'topic_id', 'workspace_id', 'everywhere'} & args.keys()) > 1:
             raise Refusal('INVALID_ARGUMENT', 'Choose one search scope')
         if 'topic_id' in args:
@@ -367,7 +367,8 @@ class Search:
             'SELECT id FROM workspaces WHERE owner_id=? UNION SELECT workspace_id FROM workspace_members WHERE actor_id=? LIMIT 2',
             (actor, actor)).fetchall()
         if len(workspaces) != 1:
-            raise Refusal('INVALID_ARGUMENT', 'Choose --outcome, --topic, or --everywhere when there is no single outcome')
+            raise Refusal('INVALID_ARGUMENT', default_hint or
+                          'Choose --outcome, --topic, or --everywhere when there is no single outcome')
         return {'outcome': workspaces[0][0]}
 
     def _view_search(self, db, actor, args):

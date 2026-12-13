@@ -23,13 +23,19 @@ COMMANDS = {
     "folder.create": "_command_folder_create",
     "folder.rename": "_command_folder_rename",
     "folder.delete": "_command_folder_delete",
+    "folder.edit_undo": "_command_folder_edit_undo",
+    "folder.move": "_command_folder_move",
+    "folder.move_undo": "_command_folder_move_undo",
     "folder.place": "_command_folder_place",
     "folder.place_undo": "_command_folder_place_undo",
     "knowledge.add": "_command_knowledge_add",
     "knowledge.supersede": "_command_knowledge_supersede",
     "knowledge.retire": "_command_knowledge_retire",
+    "knowledge.recall": "_command_knowledge_recall",
     "knowledge.pin": "_command_knowledge_pin",
     "knowledge.link": "_command_knowledge_link",
+    "knowledge.confirm": "_command_knowledge_confirm",
+    "knowledge.mark_wrong": "_command_knowledge_mark_wrong",
     "schedule.save": "_command_schedule_save",
     "release_card.create": "_command_release_card_create", "release_card.update": "_command_release_card_update",
     "performance.record": "_command_performance_record",
@@ -249,13 +255,14 @@ EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
 EXPECTED.update({kind: set() for kind in PEOPLE_COMMANDS})
-for kind in ("folder.create", "folder.place", "folder.place_undo"):
+for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_undo", "folder.edit_undo"):
     EXPECTED[kind] = set()
-for kind in ("folder.rename", "folder.delete"):
+for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
-EXPECTED["knowledge.add"] = set()
-for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link"):
+EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = set()
+for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link",
+             "knowledge.confirm", "knowledge.mark_wrong"):
     EXPECTED[kind] = {"fact_revision"}
     REQUIRED_EXPECTED[kind] = "fact_revision"
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
@@ -275,6 +282,10 @@ REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
 REQUIRED_EXPECTED["agent_roles.set"] = "role_revision"
 VIEWS = {
     **PEOPLE_VIEWS,
+    "knowledge": {"topic_id", "cursor", "limit"},
+    "knowledge_fact": {"fact_id", "source_offset"},
+    "knowledge_citation": {"fact_id", "dossier_id"},
+    "knowledge_recall": {"operation_id"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
     "workspace_team_card_day": {"workspace_id", "actor_id", "date", "time_zone"},
     "agent_roles": {"actor_id", "before_version", "limit"},
@@ -291,6 +302,7 @@ VIEWS = {
     "pipeline_day_cover": {"workspace_id"},
     "pipeline_audit_window": {"workspace_id"},
     "pipeline_predictions": {"workspace_id", "piece_ids", "from_ms", "until_ms", "work_class"},
+    "pipeline_report": {"workspace_id", "day"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
     "internal_link": {"kind", "id", "revision"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
@@ -301,7 +313,7 @@ VIEWS = {
     "hosted_seat_templates": {"workspace_id"},
     "onboarding_prompt": {"workspace_id", "variant"},
     "assessment": {"assessment_id"}, "assessments": {"topic_id","cursor","limit"},
-    "changes": {"scope", "cursor", "limit", "windows", "project"},
+    "changes": {"scope", "cursor", "limit", "windows", "project", "topic_knowledge"},
     "capabilities": set(), "operation": {"operation_id", "expected_fingerprint", "for_actor", "for_workspace"}, "workspace": {"workspace_id"},
     "operator_delegation": {"workspace_id"}, "my_operator_grants": {"cursor", "limit"},
     "workspaces": {"cursor", "limit", "reached", "ended"},
@@ -360,7 +372,7 @@ VIEWS = {
     "pipeline_events": {"workspace_id", "window", "cursor", "limit", "include_writing", "include_commands", "include_tool_usage", "include_lanes", "lane_after"},
     "pipeline_item": {"workspace_id", "number"},
     "pipeline_row": {"workspace_id"},
-    "pipeline_freeze": {"piece_id"},
+    "pipeline_freeze": {"piece_id", "include_design"},
     "pipeline_landing_path": {"piece_id"},
     "outcome_checks": {"workspace_id"},
     "check_readings": {"workspace_id", "check_id", "cursor", "limit"},
@@ -584,6 +596,9 @@ def _view_arguments(name, args):
                 _identifier(cursor, "cursor")
             elif not isinstance(cursor, str):
                 raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
+        elif name == "knowledge":
+            if not isinstance(cursor, str) or len(cursor) > 230:
+                raise Refusal("INVALID_ARGUMENT", "Invalid Knowledge cursor")
         elif type(cursor) is not int or not 0 <= cursor <= 9223372036854775807:
             raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
     return args

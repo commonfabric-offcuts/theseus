@@ -82,13 +82,14 @@ def add_image_file_marks(items, marks_by_topic, remaining):
 
 
 def visible_file_carrier(db, actor, topic, media):
+    scope = "AND s.topic_id=:topic " if topic is not None else ""
     return db.execute(
-        "SELECT m.seq FROM message_file_carriers s "
-        "CROSS JOIN messages m ON m.id=s.message_id "
+        "SELECT m.seq,m.id FROM message_file_carriers s "
+        "CROSS JOIN messages m ON m.id=s.message_id AND m.topic_id=s.topic_id "
         "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
         "JOIN media_intents i ON i.id=s.media_id "
-        "WHERE s.media_id=:media AND s.topic_id=:topic AND m.topic_id=:topic AND "
-        + READABLE + " AND " + FILE_CARRIER_VISIBLE + " AND " + FILE_AVAILABLE + " LIMIT 1",
+        "WHERE s.media_id=:media " + scope + "AND " + READABLE + " AND "
+        + FILE_CARRIER_VISIBLE + " AND " + FILE_AVAILABLE + " LIMIT 1",
         dict(media=media, topic=topic, actor=actor),
     ).fetchone()
 

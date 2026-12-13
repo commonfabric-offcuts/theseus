@@ -266,13 +266,14 @@ class CurrentRule:
             raise Refusal("INVALID_ARGUMENT", "Name one bounded workspace, piece or delivered-topic scope")
         if "piece_id" in args:
             piece, workspace = self._piece(db, actor, args["piece_id"])
-            return [(workspace, piece)], False
+            topics = [piece["topic_id"]] if piece["topic_id"] else []
+            return [(workspace, piece, topics)], False
         if "workspace_id" in args:
             workspace = self._workspace(db, actor, args["workspace_id"])
-            return [(workspace, None)], False
+            return [(workspace, None, [])], False
         ids = args.get("topic_ids", [args.get("topic_id")])
         ids = list(dict.fromkeys(_identifier(i, "context topic") for i in _list(ids, "context topics", MAX_CONTEXTS)))
-        scopes = []
+        scopes = {}
         for topic_id in ids:
             topic = self._topic(db, actor, topic_id)
             workspace = self._workspace(db, actor, topic["workspace_id"])
@@ -280,19 +281,18 @@ class CurrentRule:
                 "SELECT p.* FROM pipeline_stage_entries e INDEXED BY open_entries "
                 "JOIN pipeline_pieces p ON p.id=e.piece_id WHERE e.workspace_id=? AND e.left_ms IS NULL "
                 "AND p.topic_id=? ORDER BY e.seq DESC LIMIT 1", (workspace["id"], topic["id"])).fetchone()
-            if not any(w["id"] == workspace["id"] and (p["id"] if p else None) == (piece["id"] if piece else None)
-                       for w, p in scopes):
-                scopes.append((workspace, piece))
-        return scopes, False
+            key = workspace["id"], piece["id"] if piece else None
+            scopes.setdefault(key, (workspace, piece, []))[2].append(topic["id"])
+        return scopes.values(), False
 
     def _view_work_context(self, db, actor, args):
         scopes, truncated = self._rule_work_scope(db, actor, args)
         return {"instance_id": self.instance_id, "capability_version": CAPABILITY,
-                "contexts": [self._rule_work_context(db, actor, w, p) for w, p in scopes],
+                "contexts": [self._rule_work_context(db, actor, w, p, topics) for w, p, topics in scopes],
                 "truncated": truncated,
                 "unavailable_capabilities": ["wake_recovery_1180", "browser_jobs_1200"]}
 
-    def _rule_work_context(self, db, actor, workspace, piece):
+    def _rule_work_context(self, db, actor, workspace, piece, topics):
         record = self._current_rule(db, workspace["id"])
         live = db.execute("SELECT number,commit_sha FROM releases ORDER BY number DESC LIMIT 1").fetchone()
         context = {"workspace_id": workspace["id"], "piece_id": piece["id"] if piece else None,
@@ -307,6 +307,13 @@ class CurrentRule:
                    "blockers": [], "limitations": [], "requirements": [], "checks": [],
                    "source": {"own_head": None, "carry_head": None, "base": None, "conflict": "unknown"},
                    "observed_commit_seq": int(db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0])}
+        if topics:
+            context["knowledge"] = [{"topic_id": topic, "facts": self._knowledge_context(db, topic)}
+                                    for topic in topics]
+        if piece is not None and piece["kind"] == "piece":
+            approved_base = self._build_base_view(db, workspace, piece["id"], self._open_entry(db, piece["id"]), {})
+            if approved_base is not None:
+                context["source"].update(base=approved_base["head_commit"], approved_build_base=approved_base)
         if record is None:
             context["next_action"] = {"kind": "read_current_rule", "owner_role": "coordinator",
                                       "owner_actor_id": workspace["coordinator_id"] or workspace["owner_id"]}
@@ -336,7 +343,7 @@ class CurrentRule:
             own_head = latest["commit_sha"]
         carry = self._release_commit(db, piece) if piece["kind"] == "release" else None
         context["source"].update(own_head=own_head, carry_head=carry,
-                                 base=frozen["base_commit"] if frozen else None)
+                                 base=frozen["base_commit"] if frozen else context["source"]["base"])
         actual_type = ("database" if guarded(files) else
                        "core" if any(p.startswith(("aim_next/", "bin/", "tools/")) for p in files) else
                        "page" if files else None)

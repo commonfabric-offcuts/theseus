@@ -117,6 +117,95 @@ class AskChoiceCase(fixtures.ReaderCase):
         active, link = self.link(ask)
         self.assertEqual((active, link["choice"]), (0, receipt["choice"]))
 
+    def test_direct_mark_done_preserves_the_question_and_other_readers(self):
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
+                                    {"workspace_id": "w1"}, {"workspace_revision": version}))
+        ask = self.ask(people=("owner", "other-reader"))
+        views = {"topic_id": "t1"}
+        target = {"message_id": ask}
+        other_before = self.store.view("other-reader", "topic_dossiers", views)["counts"]
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (ask,))[0][0]
+        receipt = self.command("stack.aside", {"through": through, "done": True, "clear_new": True}, target,
+                               {"aside_revision": 0}, op="mark-done-from-menu")
+        self.assertEqual(self.committed(receipt)["done"], {"manual": True, "operation_id": "mark-done-from-menu"})
+        self.assertEqual(self.command("stack.aside", {"through": through, "done": True, "clear_new": True}, target,
+                                      {"aside_revision": 0}, op="mark-done-from-menu"), receipt)
+        self.assertEqual(self.archive_roots(), [ask])
+        self.assertEqual(self.waiting(ask), {(ask, "owner"), (ask, "other-reader")})
+        self.assertEqual(self.archive_roots("other-reader"), [])
+        self.assertEqual(self.store.view("other-reader", "topic_dossiers", views)["counts"], other_before)
+        self.assertEqual(self.store.view("owner", "for_you", {})["count"], 0)
+        self.assertEqual(self.store.view("other-reader", "for_you", {})["count"], 1)
+        self.committed(self.command("message.thumb", {"thumbed": True}, target, {"thumb_revision": 0}, actor="agent-b"))
+        self.assertEqual(self.archive_roots(), [ask])
+        self.committed(self.command("message.post", {"body": "A real follow-up.", "reply_to": ask, "intent": "tell",
+                                     "addressees": ["owner"], "reply_without_quote": "Follow up on the fixture."},
+                                    {"topic_id": "t1"}, actor="agent-a"))
+        self.assertEqual(self.archive_roots(), [])
+
+    def test_manual_done_uses_the_existing_choice_acknowledgement_rule(self):
+        ask = self.ask()
+        chosen = self.committed(self.choose(ask, 0))
+        self.assertNotIn("archived", chosen)
+        reply = chosen["choice"]["reply_id"]
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (reply,))[0][0]
+        self.committed(self.command("stack.aside", {"through": through, "done": True}, {"message_id": ask},
+                                    {"aside_revision": 0}, op="manual-after-choice"))
+        self.committed(self.command("message.post", {"body": "Thank you for checking.", "reply_to": reply,
+                                     "intent": "tell", "addressees": ["owner"],
+                                     "reply_without_quote": "A short acknowledgement."}, {"topic_id": "t1"}, actor="agent-a"))
+        archived = self.store.view("owner", "dossier_archive", {"topic_id": "t1"})["items"][0]
+        self.assertEqual(archived["message_id"], ask)
+        self.assertEqual(archived["aside_revision"], 2)
+        self.assertEqual(archived["aside_done"], {"manual": True, "operation_id": "manual-after-choice"})
+
+    def test_manual_done_undo_keeps_the_reset_position_and_fences_trash(self):
+        root = self.ask()
+        target = {"message_id": root}
+        args = {"topic_id": "t1", "message_ids": [root]}
+        position = lambda: self.store.view("owner", "stack_positions", args)["items"][0]["stack_position"]
+        original = position()
+        self.committed(self.command("stack.place", {"key": 42}, target, {"place_revision": 0}))
+        before = position()
+        self.assertNotEqual(before["order_key"], before["order_entry_key"])
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (root,))[0][0]
+        self.committed(self.command("stack.aside", {"through": through, "done": True}, target, {"aside_revision": 0},
+                                    op="menu-mark"))
+        undo = {"through": None, "undo_done": "menu-mark"}
+        self.committed(self.command("stack.trash", {"trashed": True}, target, {"trash_revision": 0}))
+        self.rejected(self.command("stack.aside", undo, target, {"aside_revision": 1}), "REVISION_CONFLICT")
+        self.committed(self.command("stack.trash", {"trashed": False}, target, {"trash_revision": 1}))
+        self.rejected(self.command("stack.aside", {**undo, "undo_done": "another-mark"}, target,
+                                   {"aside_revision": 1}), "REVISION_CONFLICT")
+        self.committed(self.command("stack.aside", undo, target, {"aside_revision": 1}))
+        restored = position()
+        for key in ("order_key", "order_entry_key", "order_tie"):
+            self.assertEqual(restored[key], before[key])
+        self.committed(self.command("stack.place", {"key": None}, target, {"place_revision": 1}))
+        self.assertEqual(position()["order_key"], original["order_key"])
+
+    def test_direct_mark_done_keeps_a_starred_dossier_in_the_dock(self):
+        root = self.ask()
+        target = {"message_id": root}
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (root,))[0][0]
+        self.committed(self.command("message.star", {"starred": True}, target, {"star_revision": 0}))
+        self.committed(self.command("stack.aside", {"through": through, "done": True, "clear_new": True}, target,
+                                    {"aside_revision": 0}))
+        self.assertEqual(self.archive_roots(), [])
+        view = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})
+        row = next(row for row in view["items"] if row["root_id"] == root)
+        self.assertTrue(row["kept"])
+        self.assertTrue(row["done"])
+        self.committed(self.command("message.star", {"starred": False}, target, {"star_revision": 1}))
+        page = self.store.view("owner", "dossier_archive", {"topic_id": "t1"})
+        self.assertTrue(page["items"][0]["aside_done"]["manual"])
+        self.committed(self.command("stack.aside", {"through": None}, target, {"aside_revision": 1}))
+        self.assertEqual(self.archive_roots(), [])
+        view = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})
+        row = next(row for row in view["items"] if row["root_id"] == root)
+        self.assertNotIn("done", row)
+
     def test_plain_stale_and_trash_choices_do_not_archive(self):
         options = ("Looks right · Mark done", "Something's off", "Looks right")
         for ordinal in (1, 2):

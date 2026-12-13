@@ -8,7 +8,7 @@ import { configureCoverRefresh, firstCoverMenuItem } from '../web/cover-refresh.
 import { openLinksWith } from '../web/links.mjs';
 import { withdrawalItem } from '../web/question-withdrawal.mjs';
 import { removalItem } from '../web/message-removal.mjs';
-import { stackMenuItems } from '../web/stack-menu-items.mjs';
+import { dossierReplyMenuItem, stackMenuItems } from '../web/stack-menu-items.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const menuCode = app.slice(app.indexOf('function messageMenuItems(item,'), app.indexOf('function moveDossier(id,'));
@@ -38,7 +38,7 @@ function fixture({ phone = false, below = false, starred = false, folded = false
   const reader = { presentation: p, source: p.source, quotable: true, layoutChoice: 'Wide',
     quote: () => calls.push(['quote']), toggleLayout: () => calls.push(['layout']), names: () => ['fixture-agent'], notice: error => calls.push(['notice', error.message]) };
   let menu;
-  const env = { window: { matchMedia: () => ({ matches: phone }) }, document: doc, stackFeed: feed, stackMenuItems, topicUnavailable: false, outcomeReached: false,
+  const env = { window: { matchMedia: () => ({ matches: phone }) }, document: doc, stackFeed: feed, stackMenuItems, dossierReplyMenuItem, topicUnavailable: false, outcomeReached: false,
     topic: { id: 't-fixture' }, topicState:null, retired: false, registry, reader, messageEdit: null, pipelineRow: { on: true }, pipelineAddFor: null,
     bootstrap: { actor: 'fixture-human' }, messageEntries: new Map(), cardScroll: { clipped: () => true, showFull: () => calls.push(['full']) },
     cardIn: () => ({}), cardMenuActs: (_item, items) => items, run: fn => fn(),
@@ -156,14 +156,25 @@ test('Reader Rename retains and closes the Reader before opening the existing do
 
 test('phone title extras retain Reply and use only the shared Archive owner', async () => {
   const f = fixture({ phone: true });
-  const items = f.methods.messageMenuItems(f.item, null, f.anchor, [
-    { label: 'Reply', glyph: 'reply', act: () => f.calls.push(['reply']) },
+  const entry = { isConnected: true };
+  const methods = f.make({ messageEntries: new Map([[f.item.id, entry]]),
+    coverWritingAvailable: () => true, replyInCard: id => f.calls.push(['reply', id]) });
+  const items = methods.messageMenuItems(f.item, null, f.anchor, [
+    { label: 'Reply', glyph: 'reply', act: () => { throw Error('duplicate owner'); } },
     { label: 'Archive', glyph: 'archive', act: () => { throw Error('duplicate owner'); } },
   ]);
   assert.equal(labels(items).filter(label => label === 'Archive').length, 1);
   assert.equal(items[0].label, 'Reply');
-  items[0].act(); items.find(item => item.label === 'Archive').act();
-  assert.deepEqual(f.calls, [['reply'], ['aside', 'm-first', true, true]]);
+  await items[0].act(); items.find(item => item.label === 'Archive').act();
+  assert.deepEqual(f.calls, [['reply', 'm-first'], ['aside', 'm-first', true, true]]);
+});
+
+test('Reply on a nested whisper keeps that message as the reply source', async () => {
+  const f = fixture(), whisper = { ...f.messages.get('m-reply'), whisper: true };
+  const methods = f.make({ messageEntries: new Map([[whisper.id, { isConnected: true }]]),
+    coverWritingAvailable: () => true, replyInCard: id => f.calls.push(['reply', id]) });
+  await methods.messageMenuItems(whisper, f.anchor).find(choice => choice.key === 'reply').act();
+  assert.deepEqual(f.calls, [['reply', whisper.id]]);
 });
 
 test('Rename stays put when keeping the Reader fails or another source wins the close', async () => {
