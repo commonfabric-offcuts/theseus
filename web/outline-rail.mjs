@@ -68,6 +68,7 @@ import { waitingFavicon } from './waiting-favicon.mjs';
 import { OutlineFolders, folderCounts, validFolderTree } from './outline-folders.mjs';
 import { FolderSelection, leavesPlacement } from './folder-selection.mjs';
 import { FolderDrag } from './folder-drag.mjs';
+import { FolderMoves } from './folder-move.mjs';
 
 const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
 // The questions waiting on the reader in one outcome, as its light counts them.
@@ -206,9 +207,15 @@ export class OutlineRail {
     this.build();
     this.folderSelection = new FolderSelection(this);
     this.phoneMedia = doc.defaultView.matchMedia('(max-width: 760px)');
+    this.folderMoves = new FolderMoves(this);
     this.folderDrag = new FolderDrag(this);
     this.listen = listen;
-    this.phoneMedia.addEventListener?.('change', () => this.paint());
+    this.phoneMedia.addEventListener?.('change', () => {
+      for (const outcome of this.outcomes.values()) {
+        for (const row of outcome.folders.rows.values()) row.button.draggable = !this.phone;
+      }
+      this.paint();
+    });
     const scrollport = host.closest('.rail');
     if (scrollport) {
       const ownScroll = () => { this.savedScrollTop = null; };
@@ -775,7 +782,7 @@ export class OutlineRail {
         const run = this.run;
         if (row && this.handles) void outcome.folders.load(row, () => run === this.run);
       },
-      outcomeTitle: () => outcome.item.title });
+      outcomeTitle: () => outcome.item.title, dragEnabled: () => !this.phone });
     outcome.fold = new RailTopicFold({ area: own, host, footer, button: foldButton, workspaceId: id,
       scope: () => this.bootstrap ? JSON.stringify([this.bootstrap.instance_id, this.bootstrap.actor]) : null,
       storage: this.storage, doc, listen: this.listen });
@@ -996,6 +1003,10 @@ export class OutlineRail {
   // holds it in its outcome. The row keeps the focus; a screen reader hears
   // where it went.
   reorder(row, delta) {
+    if (row.folder) {
+      this.folderMoves.move(row.outcome, row.folder, this.folderMoves.targets(row.outcome, row.folder)?.step(delta));
+      return;
+    }
     let scope, shown, visible, title;
     if (row.level === 1) {
       // Only outcomes the reader is on can be placed: one shown only because it is being read stands where it is.

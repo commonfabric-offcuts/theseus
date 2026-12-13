@@ -6,6 +6,7 @@ import copy
 import json
 import re
 from statistics import median
+import uuid
 
 from . import delegation
 from .agent_roles import role_holders
@@ -637,6 +638,11 @@ class PieceClock:
         pipeline = self._pipeline_on(db, workspace["id"])
         releases = self._item_completions(db, pipeline)
         item, skipped, base = self._next_startable(db, pipeline, releases)
+        if "topic_id" not in args and (item is None or item["number"] != numbers[0]):
+            taken = self._open_piece_of(db, workspace["id"], numbers[0])
+            if taken is not None and taken["kind"] == "piece" and self._open_entry(db, taken["id"]):
+                holder = self._clock_state(db, taken["id"])["lane"] or "another lane"
+                raise Refusal("ITEM_TAKEN", f"Item {numbers[0]} was taken by {holder}. Read Next again.")
         if item is None:
             raise Refusal("NO_STARTABLE_ITEM", "No item in Next can start yet")
         number = item["number"]
@@ -650,7 +656,7 @@ class PieceClock:
             "args": {"section": "now"},
             "expected": {},
         }, lane_advance=advance, releases=releases)
-        return advance
+        return advance, item["title"]
 
     def _command_pipeline_piece_start(self, db, actor, envelope):
         args = envelope["args"]
@@ -671,7 +677,19 @@ class PieceClock:
         own_take = not self._steers(workspace, actor)
         if own_take and (not take_next or clock["lane"] != actor or not self._can_take_own_lane(db, actor, workspace["id"])):
             raise Refusal("FORBIDDEN", "Only a builder taking its own lane, the owner, or the coordinator may bind this lane")
-        advance = self._advance_for_lane(db, actor, workspace, args, clock) if take_next else None
+        if take_next and "topic_id" not in args and self._actor_kind(db, actor) != "agent":
+            raise Refusal("PERSON_TOPIC", "Use --topic with an existing agent-opened topic to bind a lane from a person's account")
+        advance = None
+        new_topic = None
+        if take_next:
+            advance, title = self._advance_for_lane(db, actor, workspace, args, clock)
+            if "topic_id" not in args:
+                new_topic = "t-" + uuid.uuid4().hex
+                # Reserve the item first. The topic is the piece's foreign key
+                # and remains invisible until the whole claim commits.
+                self._open_topic(db, actor, new_topic, workspace["id"], f"{args['numbers'][0]} · {title}", [],
+                                 Refusal("EMPTY_TITLE", "A Build topic needs a title"))
+                reduced["args"]["topic_id"] = new_topic
         result, affected = super()._command_pipeline_piece_start(db, actor, reduced)
         piece, _ = self._piece(db, actor, result["piece_id"])
         if advance is not None:
@@ -680,8 +698,17 @@ class PieceClock:
                 self._record_build_base(db, piece["id"], advance["build_base"])
                 result["build_base"] = advance["build_base"]
         state = empty(piece["id"])
+        source = clock["source"]
+        if new_topic is not None:
+            opening, changes = self._publish(db, actor, envelope["operation_id"], new_topic, {
+                "body": f"Started item {args['numbers'][0]} in Build.", "attachments": [], "quotes": [], "addressees": [],
+            })
+            result.update(topic_id=new_topic, opening_message_id=opening["message_id"])
+            affected += changes
+            if source is None:
+                source = {"kind": "message", "id": opening["message_id"], "revision": 1}
         self._clock_event(db, actor, piece, workspace, state,
-                          {"kind": "lane", "lane": clock["lane"], "work_class": clock["work_class"], "source": clock["source"]},
+                          {"kind": "lane", "lane": clock["lane"], "work_class": clock["work_class"], "source": source},
                           envelope["operation_id"], at_build=True, own_take=own_take)
         for forecast in clock["forecasts"]:
             if not isinstance(forecast, dict) or forecast.get("kind") != "forecast":
