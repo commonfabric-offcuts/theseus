@@ -8,6 +8,7 @@ from .contract import Refusal, _bounded_page, _identifier, _json, _page_size, _r
 from .delivery import _now_ms
 from .invite import name_key
 from .knowledge import RECALL_SECONDS, _knowledge_text
+from .research_wikis import QUESTION_SECTION
 from .search_query import match_expression
 from .stacks import StackRoots
 
@@ -106,7 +107,7 @@ class WikiProposals:
     def _command_knowledge_propose(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         required = {"subject", "words", "why", "source"}
-        if set(target) != {"wiki_id", "topic_id"} or required - args.keys() or args.keys() - required - {"placement", "task"}:
+        if set(target) != {"wiki_id", "topic_id"} or required - args.keys() or args.keys() - required - {"placement", "task", "kind"}:
             raise Refusal("INVALID_ARGUMENT", "Give a Wiki, origin topic, fact words, why, and source")
         wiki = self._proposal_wiki(db, actor, target["wiki_id"], writer_kind="agent")
         topic = self._topic(db, actor, target["topic_id"])
@@ -118,7 +119,21 @@ class WikiProposals:
         subject = _knowledge_text(args["subject"], "Subject", required=True)
         words = _knowledge_text(args["words"], "Fact words", required=True)
         kind, ref, dossier, passage = self._proposal_source(db, actor, topic, args["source"])
-        placement = self._proposed_placement(db, actor, wiki, args.get("placement"))
+        fact_kind = args.get("kind", "fact")
+        now = _now_ms()
+        affected = []
+        if fact_kind == "question":
+            if "placement" in args or "task" in args:
+                raise Refusal("INVALID_ARGUMENT", "A Frontier question belongs on the Wiki Home page")
+            wiki = self._research_wiki(db, actor, wiki["id"])
+            if self._research_agent(db, wiki["workspace_id"]) != actor:
+                raise Refusal("FORBIDDEN", "Only the outcome’s research agent can propose Frontier questions")
+            home, affected = self._ensure_research_home(db, wiki, now)
+            placement = (home, None, QUESTION_SECTION, None)
+        elif fact_kind == "fact":
+            placement = self._proposed_placement(db, actor, wiki, args.get("placement"))
+        else:
+            raise Refusal("INVALID_ARGUMENT", "Choose a fact or a Frontier question")
         if "task" in args:
             task = args["task"]
             if placement[0] is None or not isinstance(task, dict) or task.keys() - {"date_ms", "owner_id"}:
@@ -128,7 +143,7 @@ class WikiProposals:
             task_fields = None
         fact_id, change = self._insert_knowledge_fact(
             db, actor, envelope["operation_id"], wiki["workspace_id"], topic["id"],
-            (dossier, "task" if task_fields is not None else "fact", subject, words, ""), {(kind, ref): ""}, 0, _now_ms(),
+            (dossier, "task" if task_fields is not None else fact_kind, subject, words, ""), {(kind, ref): ""}, 0, now,
             placement=placement, state="proposed", why=why,
         )
         if task_fields is not None:
@@ -139,7 +154,7 @@ class WikiProposals:
         db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'proposed_for','wiki',?)",
                    (fact_id, wiki["id"]))
         self._signal_knowledge_topic(db, topic["id"])
-        return {"fact_id": fact_id, "fact_revision": 1, "state": "proposed"}, [change]
+        return {"fact_id": fact_id, "fact_revision": 1, "state": "proposed"}, affected + [change]
 
     def _proposal_fact(self, db, actor, wiki, fact_id):
         fact = self._knowledge_fact(db, actor, fact_id)
@@ -188,7 +203,8 @@ class WikiProposals:
                 page_id = fact["about"]
                 if page_id not in pages:
                     pages[page_id] = self._proposal_page(db, actor, wiki, page_id)
-                page = pages[page_id]
+            if fact["about"] is not None and field is not None:
+                page = pages[fact["about"]]
                 key = page["topic_id"], name_key(field)
                 if key not in fields:
                     fields[key] = self._wiki_field(db, page["topic_id"], field, None)
@@ -356,6 +372,8 @@ class WikiProposals:
         kind, date = item.pop("kind"), item.pop("date_ms")
         if kind == "task":
             item["task"] = {"date_ms": date, "owner_id": task_owners.get(row["fact_id"])}
+        elif kind == "question":
+            item["kind"] = kind
         if item["dossier_id"] is not None:
             try:
                 self._acted_message(db, actor, {"message_id": item["dossier_id"]})

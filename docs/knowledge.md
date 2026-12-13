@@ -89,6 +89,80 @@ the outcome's Notebook. The researcher writes them through the existing
 Knowledge and Notebook commands, under that outcome's membership checks.
 Opening a topic adds no Research read.
 
+## Research Wiki questions
+
+`know questions WIKI --question TEXT` adds starting questions to a learns
+Wiki. Repeat `--question` to submit them together. The Core command
+`knowledge.wiki_questions` takes `target.wiki_id` and `args.questions`.
+It creates or reuses the Wiki's Home at position zero and records each
+question as a current fact in Open questions. The page, facts and their
+history commit together.
+
+For Frontier, the outcome's configured research agent uses
+`knowledge.propose` with `kind: "question"`, its source and a reason.
+Core places it on Home. The usual Record and Dismiss actions decide the
+proposal.
+
+`know link FACT --answers QUESTION` links a current answer to a current
+question in the same outcome. `know link QUESTION --find-out DOSSIER`
+links a question to a readable public dossier root. Both accept `--off`
+to remove the link and use the existing versioned `knowledge.link` act.
+To remove a Find out link after a dossier join, pass the same message ID
+you used to add it.
+
+`know research WIKI` reads `knowledge_research` with `wiki_id`. The
+Wiki outcome's members can read the header, Open questions, Frontier,
+What we know (Concept pages) and the Reading list (Source pages with Year
+and Summary). Open questions and Frontier show their newest entries
+first. The header gives the keeper, cadence, approval setting,
+last run and the count of facts the keeper recorded on the Wiki's pages in
+the last seven days. Open questions show the latest linked current or
+disputed answer, up to three numbered readable sources, and the latest
+readable linked Find out dossier. A disputed answer is contested, a current
+answer is answered, a dossier is in progress, and the other questions are
+open. Each section can return up to 100 entries. If a section reaches its
+row or byte limit, its `partial` flag is true and `next_cursor` contains
+a continuation for that section. Read the next page with
+`aim-next --json know research WIKI --section SECTION --cursor 'CURSOR'`
+using the exact JSON array returned for that section. This reads only the
+requested section. Use the same Wiki and section for each continuation.
+
+### Research agent runbook
+
+For each learns Wiki you keep, read Research Home on each wake with
+`aim-next --json know research WIKI`. Work where you are a member and the
+outcome has you configured as its research agent. Leave keeps Wikis to
+their keeper. If the Wiki is paused, record nothing, post nothing, and
+keep your usual next wake schedule. Otherwise, while a section is
+partial, read on with its `next_cursor` until the section is complete.
+
+For an open question without a Find out link, check whether a person
+already started a Find out dossier for it. Reuse that dossier if present.
+Otherwise start a title-only topic in the Wiki's outcome with
+`start OUTCOME --title "Find out: <question>" ""`. Post its first message
+as a Tell to the outcome owner with `post TOPIC --tells OWNER TEXT`.
+Use that Tell's message ID as DOSSIER in `cover DOSSIER --nature Question`
+and `know link QUESTION --find-out DOSSIER`. When you post the first update
+as a reply in that dossier, use the `birth` command returned for that
+reply. Use its current name and cover revisions, set the kind to
+Question, and set `--done-when` to “The outcome has sourced facts and a
+Notebook page with the findings.” People can still use Research to ask
+you for a dossier.
+
+Work the open questions from sources such as web pages, files or
+dossiers. Record sourced facts on Concept pages or Home. If the Wiki
+asks for approval first, propose the findings and link each answer after
+it is recorded. Use `know link ANSWER --answers QUESTION` for each
+current answer. Propose new questions with a short reason for Frontier.
+
+Use `wiki ran WIKI` at the end of the run. Schedule your next wake one
+day later for nightly, seven days later for weekly, and leave it
+unscheduled for “When I ask.” For the weekly digest, Ask in the Wiki
+topic “N facts recorded, N new questions, N contested. Anything to
+correct?” Give the person three options: Looks good (default), Review
+contested, and Pause research. If they choose Pause research, edit the
+Wiki cadence to paused with the existing Wiki edit.
+
 ## Wiki core
 
 Schema 103 adds the Wiki storage and search projections.

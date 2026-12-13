@@ -46,6 +46,7 @@ COMMANDS = {
     "wiki.update": "_command_wiki_update",
     "wiki.ran": "_command_wiki_ran",
     "wiki.reading_mode_set": "_command_wiki_reading_mode_set",
+    "knowledge.wiki_questions": "_command_knowledge_wiki_questions",
     "knowledge.propose": "_command_knowledge_propose",
     "knowledge.record_proposed": "_command_knowledge_record_proposed",
     "knowledge.record_undo": "_command_knowledge_record_undo",
@@ -286,7 +287,7 @@ for kind in ("wiki.update", "wiki.reading_mode_set"):
 EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = EXPECTED["knowledge.research"] = set()
 for kind in ("knowledge.page_create", "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done",
              "knowledge.propose", "knowledge.record_proposed", "knowledge.record_undo",
-             "knowledge.research_agent", "knowledge.task_add"):
+             "knowledge.research_agent", "knowledge.task_add", "knowledge.wiki_questions"):
     EXPECTED[kind] = set()
 for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link",
              "knowledge.confirm", "knowledge.mark_wrong", "knowledge.place",
@@ -314,6 +315,7 @@ VIEWS = {
     **PEOPLE_VIEWS,
     "knowledge": {"topic_id", "cursor", "limit"},
     "knowledge_fact": {"fact_id", "source_offset"},
+    "knowledge_research": {"wiki_id", "section", "cursor"},
     "knowledge_subject_messages": {"topic_id", "kind", "ref", "cursor", "limit"},
     "knowledge_page": {"page_id", "history", "cursor", "limit"},
     "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit"},
@@ -643,6 +645,9 @@ def _view_arguments(name, args):
         elif name in ("knowledge_page_view", "knowledge_task_history"):
             from .wiki_views import wiki_view_cursor
             wiki_view_cursor(name, cursor)
+        elif name == "knowledge_research":
+            from .research_wikis import _research_after
+            _research_after(args.get("wiki_id"), args.get("section"), cursor)
         elif name == "knowledge_proposed":
             if (not isinstance(cursor, list) or len(cursor) != 2
                     or type(cursor[0]) is not int or not 0 <= cursor[0] < 2**63):
