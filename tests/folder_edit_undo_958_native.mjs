@@ -241,12 +241,15 @@ try {
       }
     }
     if (phone) {
-      await page.clock.install();
-      await rename('Keep me after the toast');
+      await editName('Keep me after the toast');
+      const now = Date.now();
+      await page.clock.install({ time: new Date(now) });
+      await page.clock.pauseAt(new Date(now + 1000));
+      await run('folder.rename', () => name.press('Enter'));
       await undo.waitFor();
-      await page.clock.fastForward(5900);
-      assert(await undo.isVisible(), 'Undo is offered for nearly six seconds');
-      await page.clock.fastForward(100);
+      await page.clock.fastForward(5999);
+      assert(await undo.isVisible(), 'Undo is offered for six seconds');
+      await page.clock.fastForward(1);
       await undo.waitFor({ state: 'hidden' });
       assert.equal((await view({ scope: 'root' })).folders.find(row => row.id === root).name, 'Keep me after the toast');
     }
