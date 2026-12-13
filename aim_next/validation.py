@@ -368,7 +368,7 @@ VIEWS = {
     "pipeline_events": {"workspace_id", "window", "cursor", "limit", "include_writing", "include_commands", "include_tool_usage", "include_lanes", "lane_after"},
     "pipeline_item": {"workspace_id", "number"},
     "pipeline_row": {"workspace_id"},
-    "pipeline_freeze": {"piece_id"},
+    "pipeline_freeze": {"piece_id", "include_design"},
     "pipeline_landing_path": {"piece_id"},
     "outcome_checks": {"workspace_id"},
     "check_readings": {"workspace_id", "check_id", "cursor", "limit"},

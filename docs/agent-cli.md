@@ -800,3 +800,16 @@ owner may record it. Core derives the judged mark; no caller supplies one.
 Before this freeze there is no card mark. Return an approved piece to review
 before recording changed source. This is an attributed source attestation,
 not a remote Git authentication service.
+
+For a page change, add `--check-design` to run the same source check without
+freezing or handing off the piece. It reports an exact approval, an approval
+that can carry (naming both heads), or that Design is needed. The regular
+freeze records qualifying Design evidence with the frozen source. In JSON,
+the check's final object is `design_approval` with a `status` of `approved`,
+`carried`, or `review_needed`.
+
+The binder compares the two Git product diffs. With `include_design: true`,
+the `pipeline_freeze` view returns the current `design_source` (approval or hold) or null.
+When the diffs agree, the freeze command includes a `design_comparison`
+attestation with `source`, `approved_digest` and `candidate_digest`. Core
+checks the source message revision again before recording it.
