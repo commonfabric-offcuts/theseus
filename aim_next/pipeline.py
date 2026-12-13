@@ -38,6 +38,7 @@ from .message_edit import held_refusal, is_held, words as message_words, withhel
 from .removal import value as removal_value
 from .day_cover import DayCover
 from .audit_handoff import AuditHandoffs
+from .pipeline_report import PipelineReport
 from .piece_freeze import PieceFreezes
 from . import prediction_miss
 from .release_chart import MAX_DATE_MS, UP_NEXT_COUNT
@@ -282,7 +283,7 @@ def chart_ask_matches_item(db, workspace_id, message_id, number, release_by_work
         (piece_id, number)).fetchone() is not None
 
 
-class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
+class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, PipelineReport):
     """Store mixin: pipeline commands (4.1), the `pipeline`, `pipeline_item` and `pipeline_row` views (5.1)."""
 
     # ---- reading the records -------------------------------------------------

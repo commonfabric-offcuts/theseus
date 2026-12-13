@@ -850,6 +850,33 @@ Views:
   The pipeline page's rail is a topic page's: the conversation, the Pipeline
   row, the topics and the Notebook pages.
 
+## Daily report
+
+`aim-next pipeline-report OUTCOME --day YYYY-MM-DD` reads the selected
+outcome's board records. Days run between consecutive midnights in
+`America/Los_Angeles`. JSON timestamps are epoch milliseconds and durations
+are elapsed milliseconds.
+
+- Shipments use the deployment date recorded in the release table, including
+  backfilled records. Wait arrivals count entries into the Wait stage.
+- Pieces started in Build use the immutable start facts. Each start lists the release
+  live at that time and the release containing each recorded prerequisite,
+  when known. The first prerequisite edit after the start supplies its prior
+  list. If an edit and a start share a timestamp, the prerequisite list is
+  unknown (`null` in JSON). The report compares the start with the last
+  prerequisite release. A negative interval means Build started early.
+- Stage medians and worst times use entries closed during the day. They
+  measure the full entry elapsed time, including entries opened earlier.
+- Forecasts are scored on the day of their recorded first push or Live
+  receipt. The report compares the original deadline and the last revision
+  recorded before that milestone with the actual time. A forecast with the
+  same timestamp counts if the clock records it before an immediate push.
+  Positive errors are late.
+
+The `pipeline_report` view takes `workspace_id` and `day`. The report uses
+outcome membership and performs no writes. An empty day has zero counts
+and zero median and worst times.
+
 ## The import
 
 `tools/pipeline/export_seed.py` reads the hand-written Release pipeline page
