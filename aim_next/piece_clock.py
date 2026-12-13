@@ -11,7 +11,8 @@ from . import delegation
 from .agent_roles import role_holders
 from .contract import Refusal, StoreError, _identifier, _json
 from .delivery import _now_ms
-from .piece_freeze import HANDOFF
+from .piece_freeze import BLOCKED_HANDOFF_SEQ, HANDOFF, HANDOFF_OFFER, RETURN_OFFER
+from .queue_wake import _record, _save
 
 PREFIX = "piece_clock.v1:"
 DUE = PREFIX + "due"
@@ -294,6 +295,7 @@ class PieceClock:
         if writer is not None:
             delegation.public_message(self, db, writer, workspace["id"], source["id"])
             event["writer_id"] = writer
+        previous_lane = None
         if kind == "lane":
             lane = _identifier(args.get("lane"), "lane")
             self._actor(db, lane)
@@ -306,10 +308,10 @@ class PieceClock:
             # hand-off takes effect at the next recorded entry or decision.
             starts = (entry["seq"] if entry else 0) + int(not at_build)
             event.update(lane=lane, from_entry=starts)
-            previous = state["lane"]
-            state["lanes"].append(dict(event, previous=previous, work_class=args["work_class"]))
+            previous_lane = state["lane"]
+            state["lanes"].append(dict(event, previous=previous_lane, work_class=args["work_class"]))
             state["lane"], state["work_class"] = lane, args["work_class"]
-            if lane != previous and entry and entry["stage_id"] == "build" and entry["left_ms"] is None:
+            if lane != previous_lane and entry and entry["stage_id"] == "build" and entry["left_ms"] is None:
                 from .builder_wake import lane_taken
                 lane_taken(db, workspace["id"], lane)
         elif kind == "segment":
@@ -405,6 +407,14 @@ class PieceClock:
             event["release"] = number
         self._clock_save(db, workspace["id"], state, event)
         self._clock_queue(db, state)
+        if kind == "lane":
+            if previous_lane is not None and previous_lane != state["lane"]:
+                self._clear_return_offer(db, previous_lane, piece["id"])
+                self._clear_blocked_handoff_offer(db, previous_lane, workspace["id"], piece["id"])
+                prior_handoff = _record(db, HANDOFF + piece["id"]) or {}
+                if prior_handoff.get("reason") == "blocked" and prior_handoff.get("lane") == previous_lane:
+                    db.execute("DELETE FROM metadata WHERE key=?", (HANDOFF + piece["id"],))
+            self._sync_build_lane_handoff(db, workspace["id"], piece["id"], now=now)
         # Leave space for automatic notices when explicit history reaches its
         # limit; capacity cannot prevent unrelated Core commands from working.
         if len(_json(state).encode("utf-8")) > STATE_BYTES - 65536:
@@ -422,15 +432,169 @@ class PieceClock:
         event = self._clock_event(db, actor, piece, workspace, state, envelope["args"], envelope["operation_id"])
         return {"piece_id": piece["id"], "clock_revision": state["revision"], "event": event, "record": state}, []
 
+    def _next_blocked_handoff_seq(self, db):
+        current = _record(db, BLOCKED_HANDOFF_SEQ)
+        seq = (current if isinstance(current, int) else 0) + 1
+        _save(db, BLOCKED_HANDOFF_SEQ, seq)
+        return seq
+
+    def _clear_return_offer(self, db, lane, piece_id):
+        if lane is None:
+            return
+        key = RETURN_OFFER + lane
+        pending = _record(db, key)
+        if not pending or piece_id not in pending:
+            return
+        pending.pop(piece_id, None)
+        if pending:
+            _save(db, key, pending)
+        else:
+            db.execute("DELETE FROM metadata WHERE key=?", (key,))
+
+    def _clear_blocked_handoff_offer(self, db, lane, workspace_id, piece_id, entry_seq=None):
+        if lane is None:
+            return
+        key = HANDOFF_OFFER + lane
+        pending = _record(db, key)
+        if not pending:
+            return
+        offer = pending.get(workspace_id)
+        if (not offer or offer.get("piece") != piece_id or offer.get("reason") != "blocked"
+                or (entry_seq is not None and offer.get("entry") != entry_seq)):
+            return
+        pending.pop(workspace_id, None)
+        _save(db, key, pending)
+
+    def _clear_piece_handoff(self, db, workspace_id, piece_id, lane=None):
+        db.execute("DELETE FROM metadata WHERE key=?", (HANDOFF + piece_id,))
+        if lane is None:
+            return
+        self._clear_return_offer(db, lane, piece_id)
+        key = HANDOFF_OFFER + lane
+        pending = _record(db, key)
+        if pending and (pending.get(workspace_id) or {}).get("piece") == piece_id:
+            pending.pop(workspace_id, None)
+            _save(db, key, pending)
+
+    def _piece_unmet_needs(self, db, workspace_id, piece_id):
+        pipeline = self._pipeline_row(db, workspace_id)
+        if pipeline is None or not pipeline["enabled"]:
+            return False
+        members = self._members(db, piece_id)
+        if not members:
+            return False
+        member_set = set(members)
+        releases = self._shipped_numbers(db) if pipeline["ships_in_releases"] else {}
+        checked = {}
+        for number in members:
+            row = db.execute("SELECT needs FROM pipeline_items WHERE workspace_id=? AND number=?",
+                             (workspace_id, number)).fetchone()
+            if row is None:
+                continue
+            for dep in json.loads(row["needs"]):
+                if dep in member_set:
+                    continue
+                if dep not in checked:
+                    target = db.execute("SELECT * FROM pipeline_items WHERE workspace_id=? AND number=?",
+                                        (workspace_id, dep)).fetchone()
+                    checked[dep] = bool(target and self._shipped(db, pipeline, target, releases))
+                if not checked[dep]:
+                    return True
+        return False
+
+    def _piece_is_blocked(self, db, workspace_id, piece_id, lane):
+        held = self._held(db, workspace_id, "piece", piece_id)
+        if any(member != lane for ask in held for member in ask["waiting_on"]):
+            return True
+        return self._piece_unmet_needs(db, workspace_id, piece_id)
+
+    def _sync_build_lane_handoff(self, db, workspace_id, piece_id, now=None):
+        pipeline = self._pipeline_row(db, workspace_id)
+        if pipeline is None or not pipeline["enabled"] or self._closed(db, workspace_id) is not None:
+            return
+        row = db.execute(
+            "SELECT p.id,e.seq FROM pipeline_pieces p "
+            "JOIN pipeline_stage_entries e INDEXED BY open_entries ON e.piece_id=p.id "
+            "JOIN topics t ON t.id=p.topic_id "
+            "WHERE p.id=? AND p.workspace_id=? AND p.kind='piece' AND e.stage_id='build' AND e.left_ms IS NULL "
+            "AND t.archived=0 AND t.state<>'done'",
+            (piece_id, workspace_id)).fetchone()
+        if row is None:
+            return
+        lane = self._clock_state(db, piece_id)["lane"]
+        if lane is None:
+            return
+        handoff_key = HANDOFF + piece_id
+        previous = _record(db, handoff_key) or {}
+        same_entry = (previous.get("entry"), previous.get("lane")) == (row["seq"], lane)
+        # Never overwrite or clear a real freeze handoff for this Build entry.
+        if same_entry and previous.get("reason") != "blocked":
+            return
+        blocked = self._piece_is_blocked(db, workspace_id, piece_id, lane)
+        at_ms = _now_ms() if now is None else now
+        if blocked:
+            if same_entry and previous.get("reason") == "blocked":
+                return
+            seq = self._next_blocked_handoff_seq(db)
+            _save(db, handoff_key, {"entry": row["seq"], "at_ms": at_ms, "lane": lane, "reason": "blocked", "seq": seq})
+            self._clear_return_offer(db, lane, piece_id)
+            if self._build_lane_piece(db, workspace_id, lane) is None:
+                offer_key = HANDOFF_OFFER + lane
+                pending = _record(db, offer_key) or {}
+                pending[workspace_id] = {
+                    "piece": piece_id, "entry": row["seq"], "at_ms": at_ms,
+                    "reason": "blocked", "event": f"blocked-{row['seq']}-{seq}",
+                }
+                _save(db, offer_key, pending)
+        elif same_entry and previous.get("reason") == "blocked":
+            db.execute("DELETE FROM metadata WHERE key=?", (handoff_key,))
+            self._clear_blocked_handoff_offer(db, lane, workspace_id, piece_id, row["seq"])
+            seq = self._next_blocked_handoff_seq(db)
+            ret_key = RETURN_OFFER + lane
+            returns = _record(db, ret_key) or {}
+            returns[piece_id] = {"workspace": workspace_id, "piece": piece_id, "entry": row["seq"], "at_ms": at_ms, "seq": seq}
+            _save(db, ret_key, returns)
+
+    def _sync_blocked_piece_for_message(self, db, message_id, now=None):
+        row = db.execute("SELECT workspace_id,ref FROM message_blocks WHERE message_id=? AND kind='piece'",
+                         (message_id,)).fetchone()
+        if row is not None:
+            self._sync_build_lane_handoff(db, row["workspace_id"], row["ref"], now=now)
+
+    def _sync_blocked_pieces_in_topic(self, db, topic_id, now=None):
+        rows = db.execute(
+            "SELECT workspace_id,ref AS piece_id FROM message_blocks WHERE topic_id=? AND kind='piece' "
+            "UNION "
+            "SELECT workspace_id,id AS piece_id FROM pipeline_pieces WHERE topic_id=? AND kind='piece'",
+            (topic_id, topic_id)).fetchall()
+        for row in rows:
+            self._sync_build_lane_handoff(db, row["workspace_id"], row["piece_id"], now=now)
+
+    def _sync_blocked_pieces_in_workspace(self, db, workspace_id, now=None):
+        rows = db.execute(
+            "SELECT p.id FROM pipeline_stage_entries e INDEXED BY open_entries "
+            "JOIN pipeline_pieces p ON p.id=e.piece_id "
+            "WHERE e.workspace_id=? AND e.stage_id='build' AND e.left_ms IS NULL AND p.kind='piece'",
+            (workspace_id,)).fetchall()
+        for row in rows:
+            self._sync_build_lane_handoff(db, workspace_id, row["id"], now=now)
+
     def _build_lane_piece(self, db, workspace_id, lane):
-        return db.execute(
+        rows = db.execute(
             "SELECT p.id FROM pipeline_stage_entries e INDEXED BY open_entries JOIN pipeline_pieces p ON p.id=e.piece_id "
+            "JOIN topics t ON t.id=p.topic_id "
             "JOIN metadata c ON c.key=?||p.id LEFT JOIN metadata h ON h.key=?||p.id "
             "WHERE e.workspace_id=? AND e.stage_id='build' AND e.left_ms IS NULL "
-            "AND p.kind='piece' AND CASE WHEN json_valid(c.value) THEN json_extract(c.value,'$.lane') END=? "
-            "AND (json_extract(h.value,'$.entry') IS NOT e.seq OR json_extract(h.value,'$.lane') IS NOT ?) "
-            "ORDER BY e.seq DESC LIMIT 1",
-            (PREFIX, HANDOFF, workspace_id, lane, lane)).fetchone()
+            "AND p.kind='piece' AND t.archived=0 AND t.state<>'done' "
+            "AND CASE WHEN json_valid(c.value) THEN json_extract(c.value,'$.lane') END=? "
+            "AND (json_extract(h.value,'$.reason') IS 'blocked' "
+            "OR json_extract(h.value,'$.entry') IS NOT e.seq OR json_extract(h.value,'$.lane') IS NOT ?) "
+            "ORDER BY e.seq DESC",
+            (PREFIX, HANDOFF, workspace_id, lane, lane)).fetchall()
+        for row in rows:
+            if not self._piece_is_blocked(db, workspace_id, row["id"], lane):
+                return row
+        return None
 
     def _can_take_own_lane(self, db, actor, workspace_id):
         seat = self._actor(db, actor)
@@ -511,10 +675,19 @@ class PieceClock:
 
     def _command_pipeline_stage_enter(self, db, actor, envelope):
         result, affected = super()._command_pipeline_stage_enter(db, actor, envelope)
-        if result["stage_id"] == "build":
-            piece, workspace = self._piece(db, actor, result["piece_id"])
-            if piece["kind"] == "piece":
+        piece, workspace = self._piece(db, actor, result["piece_id"])
+        if piece["kind"] == "piece":
+            lane = self._clock_state(db, piece["id"])["lane"]
+            if result["stage_id"] == "build":
+                self._clear_piece_handoff(db, workspace["id"], piece["id"], lane=lane)
+                self._sync_build_lane_handoff(db, workspace["id"], piece["id"])
                 self._remember_chart_first_live(db, workspace["id"], result)
+            else:
+                prior = _record(db, HANDOFF + piece["id"]) or {}
+                if prior.get("reason") == "blocked":
+                    db.execute("DELETE FROM metadata WHERE key=?", (HANDOFF + piece["id"],))
+                if lane is not None:
+                    self._clear_return_offer(db, lane, piece["id"])
         return result, affected
 
     def _clock_summary(self, db, actor, piece, state, now):
