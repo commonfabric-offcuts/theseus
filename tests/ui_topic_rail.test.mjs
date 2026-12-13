@@ -665,6 +665,7 @@ test('1005 leaving a current topic beyond the first page cannot drop its already
 test('918 a retained outline extent rereads every page in the first packet’s confirmed scope', async t => {
   const f = fixture(t);
   f.rail.outline = true;
+  f.rail.rootScope = true;
   f.rail.updateCurrent(null);
   const rows = [...'abcdefghijklmnopqrstuvwxyz'].map((id, index) => ({
     ...f.item(id), home: index % 2 ? 'filed' : null, aliases: [],

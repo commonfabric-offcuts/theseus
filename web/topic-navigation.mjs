@@ -468,8 +468,8 @@ export function revealTopicGroup(group) {
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, aliasOf = null, selectTopic = null, orderHost = host }) {
-    Object.assign(this, { pages, host, more, retry, message, read, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, aliasOf, selectTopic });
+  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, orderHost = host }) {
+    Object.assign(this, { pages, host, more, retry, message, read, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
@@ -588,6 +588,17 @@ export class TopicRail {
   }
   invalidate() { ++this.epoch; }
 
+  // Keep a confirmed departure out of the old list even if a read sent
+  // before the commit is still pending. Each list reopens on its next read.
+  removePlacements(ids) {
+    if (!ids.length) return;
+    this.invalidate();
+    for (const list of this.lists) for (const id of ids) {
+      if (list.pages.current?.id === id || list.pages.loaded.has(id)) (list.moved ??= new Set()).add(id);
+    }
+    this.paint(true);
+  }
+
   row(item) {
     let link = this.links.get(item.id);
     if (!link) {
@@ -625,6 +636,7 @@ export class TopicRail {
       else if (this.aliasOf) link.removeAttribute('data-folder-alias');
       link.title = [alias ?? item.title, seen, aliasesTruncated ? 'and more' : ''].filter(Boolean).join(' · ');
     }
+    if (this.selectTopic) link.draggable = hasPlacement(item);
     const waiting = validWaitCounts(item.wait_counts) ? waitTotal(item.wait_counts) : item.cover_waiting;
     if (Number.isSafeInteger(waiting) && waiting > 0) link.setAttribute('data-cover-waiting', '');
     else link.removeAttribute('data-cover-waiting');
@@ -705,6 +717,7 @@ export class TopicRail {
     // where the list read last puts it.
     const owner = new Map();
     for (const list of this.lists) for (const item of list.pages.items) {
+      if (list.moved?.has(item.id)) continue;
       const held = owner.get(item.id);
       if (!held || list.pages.readAt > held.pages.readAt) owner.set(item.id, list);
     }
@@ -715,7 +728,8 @@ export class TopicRail {
     this.owed = hold;
     if (!hold) {
       // The focused row stays in the list that holds it, where it is, until focus moves on.
-      const kept = this.lists.find(list => [...list.host.children].includes(focused));
+      const kept = this.lists.find(list => !list.moved?.has(focused?.dataset?.topicId) &&
+        [...list.host.children].includes(focused));
       this.lists.forEach((list, index) => {
         let nodes = rows[index];
         if (kept && list !== kept) nodes = nodes.filter(node => node !== focused);
@@ -761,7 +775,7 @@ export class TopicRail {
     this.painted?.();
   }
   matchOutlineScope(read = []) {
-    if (!this.outline || this.pages.folderId) return;
+    if (!this.rootScope || this.pages.folderId) return;
     for (const list of this.lists.slice(1)) {
       if (!read.includes(list) && list.pages.started && list.pages.outlineScope !== this.pages.outlineScope)
         list.pages = list.pages.empty();
@@ -802,10 +816,10 @@ export class TopicRail {
     let mode = this.pages.outlineScope;
     const reading = list => async args => {
       const folder = this.pages.folderId;
-      const scoped = folder ? { folder_id: folder } : this.outline &&
+      const scoped = folder ? { folder_id: folder } : this.rootScope &&
         (mode === 'root' || list === this.lists[0] && !args.cursor) ? { scope: 'root' } : {};
       const answer = await this.read({ workspace_id: this.pages.workspaceId, ...listArgs(list.name, this.pages.apart), ...scoped, ...args }, openingTrigger);
-      if (!this.outline || folder) return answer;
+      if (!this.rootScope || folder) return answer;
       const outlineScope = answer.outline_scope ?? (scoped.scope ? 'root' : 'flat');
       if (list === this.lists[0] && !args.cursor) mode = outlineScope;
       return { ...answer, outline_scope: outlineScope };
@@ -821,16 +835,19 @@ export class TopicRail {
           (last === null || fresh.precedes(last, topicPosition(previous)))) fresh.loaded.set(previous.id, previous);
       fresh.current = this.selected === null ? null : structuredClone(list.pages.current);
       drafts.set(list, fresh);
-      if (target && !first) {
-        fresh.accept(await reading(list)({ limit: PAGE, cursor }), cursor);
-        await currentTail(fresh, reading(list));
-      } else await reread(fresh, reading(list), this.pageMax);
+      const view = reading(list);
+      if (!target || first || list.moved?.size) await reread(fresh, view, this.pageMax);
+      if (target && !first && fresh.next !== null) {
+        const next = fresh.next;
+        fresh.accept(await view({ limit: PAGE, cursor: next }), next);
+        await currentTail(fresh, view);
+      }
     };
     const lists = target ? [target] : this.lists.filter(list => list === this.lists[0] || list.details.open);
     for (const list of lists) list.reading = true;
     // Match closed-topic reads to the scope the first open page confirms.
     const readLists = async () => {
-      if (this.outline && !this.pages.folderId && !target) {
+      if (this.rootScope && !this.pages.folderId && !target) {
         await read(lists[0]);
         return Promise.all(lists.slice(1).map(read));
       }
@@ -842,6 +859,7 @@ export class TopicRail {
         // Publish all requested lists together, only for the run that read them.
         for (const list of lists) {
           const fresh = drafts.get(list); takePages(list.pages, fresh);
+          list.moved = null;
           if (this.selected === null) list.pages.current = null;
           list.pages.readAt = ++this.serial;
         }
