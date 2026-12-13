@@ -1948,7 +1948,7 @@ export class StackFeed {
         return page;
       } : null,
       moveToTrash: (stack, title) => this.trashStack(stack, title),
-      markDone: (stack, title) => this.markDone(stack, { dossierTitle: title }),
+      markDone: (stack, title, focusNode) => this.markDone(stack, { dossierTitle: title, focusNode }),
       trashAction: (row, choice) => this.actOnTrash(row, choice),
       allows: row => {
         const queued = this.pending.get(row.message_id)?.at(-1);
@@ -2064,9 +2064,9 @@ export class StackFeed {
     const returnFocus = () => {
       const target = typeof focusNode === 'function' ? focusNode() : focusNode;
       if (target?.isConnected && target.getClientRects().length) target.focus({ preventScroll: true });
-      else this.focusOn(focusId);
+      else if (!position.below) this.focusOn(focusId);
     };
-    return this.setAside(stack, true, { ...options, done: true, returnFocus });
+    return this.setAside(stack, true, { ...options, done: true, returnFocus: !position.below || focusNode ? returnFocus : null });
   }
 
   setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle } = {}) {
@@ -2141,11 +2141,12 @@ export class StackFeed {
         current: () => !this.gone }) : write(asideRevision);
       restored.then(result => {
         if (done && position.below && !this.gone) this.shelf?.refresh();
-        if (!undoFocus || this.gone || !result || (result.through !== null && (!done || position.below))) return;
+        if (!undoFocus || this.gone || !result) return;
+        if (result.through !== null && !(done && (!position.below || returnFocus))) return;
         const at = this.doc.activeElement;
         if (at === undoFocus || at === this.doc.body && !undoFocus.getClientRects().length) {
           if (returnFocus) {
-            panes.things?.leave();
+            if (!position.below) panes.things?.leave();
             returnFocus();
           } else this.focusOn(stack.id);
         }

@@ -497,12 +497,14 @@ export class ArchiveShelf {
     for (const [property, value] of colours) if (value && replica.style.getPropertyValue(property) !== value) replica.style.setProperty(property, value);
   }
   menu(replica, at, anchor = replica) {
-    const stack = this.stacks.get(replica.dataset.id); if (!stack) return;
+    const id = replica.dataset.id, stack = this.stacks.get(id); if (!stack) return;
     const win = this.doc.defaultView;
     const title = replica.querySelector('.shelf-title').textContent;
     const items = [{ label: 'Bring back', glyph: 'back', act: () => this.restore(stack, title) }];
-    if (this.markDone && !positionOf(stack)?.aside_done) items.push(markDoneMenuItem(() => this.markDone(stack, title)));
-    const tags = this.tagArchived?.(replica.dataset.id, replica);
+    if (this.markDone && !positionOf(stack)?.aside_done) {
+      items.push(markDoneMenuItem(() => this.markDone(stack, title, () => this.replicas.get(id))));
+    }
+    const tags = this.tagArchived?.(id, replica);
     if (tags) items.push(tags);
     if (this.moveToTrash) items.push({ label: 'Move to trash', glyph: 'trash', act: () => this.moveToTrash(stack, title) });
     const menu = openMessageMenu({ anchor, at, items, label: 'Archived dossier', sheet: true, doc: this.doc, win });

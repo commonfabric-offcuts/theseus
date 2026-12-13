@@ -185,9 +185,18 @@ try {
     await shelf(next).locator('.shelf-done').waitFor();
     await notice.waitFor();
     const unmarked = asideReceipt(next, args => Boolean(args.undo_done));
-    await undo();
+    if (phone) await undo();
+    else {
+      const undoButton = notice.getByRole('button', { name: /Undo/ });
+      await undoButton.focus();
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      await undoButton.and(page.locator(':focus')).waitFor();
+      await page.keyboard.press('Enter');
+    }
     await unmarked;
     await shelf(next).locator('.shelf-done').waitFor({ state: 'hidden' });
+    await shelf(next).and(page.locator(':focus')).waitFor();
     const hand = await position(next);
     assert.equal(hand.through, prior.through);
     assert.equal(hand.aside_done, undefined);
