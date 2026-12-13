@@ -104,7 +104,18 @@ export class KeyTree {
     afterPaint(this.doc.defaultView, () => {
       this.queued = false;
       const measured = this.measure();
-      return () => this.refresh(measured);
+      return () => {
+        const place = measured.place?.el;
+        // A Dock cue can hand off focus earlier in the same write batch.
+        // Let that new row keep the Tab stop and measure the changed tree.
+        if (measured.before !== this.current || measured.key !== this.currentKey ||
+            measured.focused !== this.doc.activeElement ||
+            (place && (!place.isConnected || place.hidden !== measured.hidden))) {
+          this.soon();
+          return;
+        }
+        this.refresh(measured);
+      };
     });
   }
   list() {
@@ -141,7 +152,8 @@ export class KeyTree {
     const place = (!this.chosen && reading) || kept || replacement || rows.find(row => row.el === before) || reading || rows.find(row => !row.aside) || rows[0] || null;
     const replaceFocus = place && place.el !== before && this.wanted &&
       (!focused || focused === this.doc.body || focused === before || !focused.isConnected || !shown(focused) || focused.closest('[inert]'));
-    return { allRows, rows, now, unmarked, focused, kept, replacement, place, replaceFocus };
+    return { allRows, rows, now, unmarked, focused, kept, replacement, place, replaceFocus,
+      before, key: this.currentKey, hidden: place?.el.hidden };
   }
 
   refresh({ allRows, rows, now, unmarked, focused, kept, replacement, place, replaceFocus } = this.measure()) {

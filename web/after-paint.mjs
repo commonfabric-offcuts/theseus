@@ -13,7 +13,6 @@ export function afterPaint(win, read) {
     batch = { jobs: new Set() };
     pending.set(win, batch);
     const finish = () => {
-      pending.delete(win);
       const writes = [];
       const run = callback => {
         try { return callback(); }
@@ -26,14 +25,17 @@ export function afterPaint(win, read) {
       for (const { job, write } of writes) if (batch.jobs.has(job)) run(write);
       batch.jobs.clear();
     };
-    batch.frame = win.requestAnimationFrame(() => { batch.task = win.setTimeout(finish, 0); });
+    batch.frame = win.requestAnimationFrame(() => {
+      // Later enqueues can follow writes that still need their own paint.
+      pending.delete(win);
+      batch.task = win.setTimeout(finish, 0);
+    });
   }
   const job = { read };
   batch.jobs.add(job);
   return () => {
-    batch.jobs.delete(job);
-    if (batch.jobs.size || pending.get(win) !== batch) return;
-    pending.delete(win);
+    if (!batch.jobs.delete(job) || batch.jobs.size) return;
+    if (pending.get(win) === batch) pending.delete(win);
     win.cancelAnimationFrame(batch.frame);
     if (batch.task !== undefined) win.clearTimeout(batch.task);
   };

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { afterPaint } from '../web/after-paint.mjs';
+import { KeyTree } from '../web/key-tree.mjs';
 
 function clock() {
   const frames = new Map(), tasks = new Map();
@@ -60,4 +61,46 @@ test('1044 cancelling a frame, a task or a measured write leaves other jobs inta
   time.paint();
   time.runTasks();
   assert.deepEqual(calls, ['read cancelled job', 'write remaining job']);
+});
+
+test('1044 a cue that gives its focus to a dossier keeps the new Tab stop', () => {
+  const time = clock();
+  const cue = { isConnected: true }, dossier = { isConnected: true };
+  const doc = { defaultView: time.win, activeElement: cue };
+  const applied = [];
+  const tree = Object.assign(Object.create(KeyTree.prototype), {
+    doc, current: cue, currentKey: 'cue',
+    measure() {
+      return { before: this.current, key: this.currentKey, focused: doc.activeElement, place: { el: this.current } };
+    },
+    refresh({ place }) { applied.push(place.el); },
+  });
+  afterPaint(time.win, () => () => {
+    doc.activeElement = dossier;
+    tree.current = dossier;
+    tree.currentKey = 'dossier';
+  });
+  tree.soon();
+  time.paint();
+  time.runTasks();
+  assert.deepEqual(applied, []);
+  assert.equal(tree.currentKey, 'dossier');
+
+  time.paint();
+  time.runTasks();
+  assert.deepEqual(applied, [dossier]);
+});
+
+test('1044 work queued after the frame waits for its own paint', () => {
+  const time = clock(), calls = [];
+  const cancel = afterPaint(time.win, () => assert.fail('cancelled sealed batch'));
+  time.paint();
+  afterPaint(time.win, () => { calls.push('read the later frame'); });
+  cancel();
+  assert.equal(time.tasks.size, 0);
+  time.runTasks();
+  assert.deepEqual(calls, []);
+  time.paint();
+  time.runTasks();
+  assert.deepEqual(calls, ['read the later frame']);
 });
