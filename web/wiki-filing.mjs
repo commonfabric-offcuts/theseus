@@ -181,9 +181,17 @@ export function openWikiFiling({ root, title, anchor, doneOnly, binding, current
     retry.hidden = true;
     status.textContent = filing ? 'Recording facts…' : 'Asking archivist…';
     controls();
-    attempt.flight ??= sendExact(request).finally(() => { attempt.flight = null; });
-    const receipt = await attempt.flight;
+    if (!attempt.receipt) {
+      attempt.flight ??= sendExact(request).then(receipt => {
+        if (receipt?.recorded || receipt?.status === 'committed') attempt.receipt = receipt;
+        return receipt;
+      }).finally(() => { attempt.flight = null; });
+    }
+    const receipt = attempt.receipt ?? await attempt.flight;
     busy = false;
+    // A topic that retired during the write cannot present its result.
+    // The next current sheet can claim the saved receipt without resending.
+    if (!current()) return;
     if (attempts.get(key) !== attempt) {
       close();
       return;
@@ -191,12 +199,10 @@ export function openWikiFiling({ root, title, anchor, doneOnly, binding, current
     if (receipt?.status === 'committed') {
       attempts.delete(key);
       close();
-      if (current()) {
-        if (filing) filed(request, receipt);
-        else {
-          changed();
-          showDossierUndo(doc, `Asked archivist to read “${title}” · its facts will wait in Proposed`);
-        }
+      if (filing) filed(request, receipt);
+      else {
+        changed();
+        showDossierUndo(doc, `Asked archivist to read “${title}” · its facts will wait in Proposed`);
       }
       return;
     }
@@ -237,7 +243,7 @@ export function openWikiFiling({ root, title, anchor, doneOnly, binding, current
   dialog.showModal();
   cancel.focus();
   const existing = attempts.get(key);
-  if (existing?.flight) void save();
+  if (existing?.receipt || existing?.flight) void save();
   else if (existing) offerRetry();
   else void load(() => loadWikis())();
   return { close, get open() { return dialog.open; } };

@@ -94,48 +94,74 @@ try {
     }
   }
 
-  const committed = Promise.withResolvers(), drop = Promise.withResolvers();
-  let lostRecord = null;
-  const cutReply = async route => {
-    const request = route.request().postDataJSON();
-    if (request.kind !== 'knowledge.record_proposed' || lostRecord) return route.continue();
-    lostRecord = request;
-    try {
-      const response = await route.fetch();
-      const answer = await response.json();
-      assert.equal(answer.status, 'committed', JSON.stringify(answer));
-      committed.resolve();
-      await drop.promise;
-      await route.abort('failed');
-    } catch (error) {
-      committed.reject(error);
-    }
+  await page.evaluate(() => { window.wikiFilingTestDocument = true; });
+  const switchTopic = async topic => {
+    await page.locator(`#outline a[data-topic-id="${topic.id}"]`).evaluate(link => link.click());
+    await page.waitForURL(url => url.searchParams.get('topic') === topic.id);
+    await page.locator(`#messages > [data-stack="${topic.root}"]`).waitFor();
+    assert.equal(await page.evaluate(() => window.wikiFilingTestDocument), true);
   };
-  await page.route('**/api/command', cutReply);
-  try {
-    await menuChoice(topics[0], 'File to wiki…');
-    await press(sheet.getByRole('checkbox', { name: /The trail was wet/ }));
-    await press(sheet.getByRole('button', { name: 'Record 1', exact: true }));
-    await committed.promise;
-    await press(sheet.getByRole('button', { name: 'Close', exact: true }));
-    const failed = page.waitForEvent('requestfailed', { predicate: request =>
-      request.method() === 'POST' && new URL(request.url()).pathname === '/api/command' &&
-      request.postDataJSON().operation_id === lostRecord.operation_id });
-    drop.resolve();
-    await failed;
-    assert.equal(await count(), before - 1, 'the response was lost after the actual Record');
-    await menuChoice(topics[0], 'File to wiki…');
-    const [recovered] = await Promise.all([
-      receipt('knowledge.record_proposed'), press(sheet.getByRole('button', { name: 'Retry', exact: true })),
-    ]);
-    assert.equal(recovered.operation_id, lostRecord.operation_id);
-    assert.deepEqual(commands.filter(command => command.operation_id === lostRecord.operation_id), [lostRecord, lostRecord]);
-    const restoredUndo = page.locator('.kept-dossier-toast').filter({ hasText: 'Filed 1 fact from' }).getByRole('button', { name: 'Undo', exact: true });
-    await Promise.all([receipt('knowledge.record_undo'), press(restoredUndo)]);
-    assert.equal(await count(), before);
-  } finally {
-    drop.resolve();
-    await page.unroute('**/api/command', cutReply);
+  for (const scenario of ['lost', 'retired', 'joined']) {
+    const committed = Promise.withResolvers(), released = Promise.withResolvers();
+    let recordRequest = null;
+    const delayReply = async route => {
+      const request = route.request().postDataJSON();
+      if (request.kind !== 'knowledge.record_proposed' || recordRequest) return route.continue();
+      recordRequest = request;
+      try {
+        const response = await route.fetch();
+        const answer = await response.json();
+        assert.equal(answer.status, 'committed', JSON.stringify(answer));
+        committed.resolve();
+        await released.promise;
+        if (scenario === 'lost') await route.abort('failed');
+        else await route.fulfill({ response });
+      } catch (error) { committed.reject(error); }
+    };
+    await page.route('**/api/command', delayReply);
+    try {
+      await menuChoice(topics[0], 'File to wiki…');
+      await press(sheet.getByRole('checkbox', { name: /The trail was wet/ }));
+      await press(sheet.getByRole('button', { name: 'Record 1', exact: true }));
+      await committed.promise;
+      await press(sheet.getByRole('button', { name: 'Close', exact: true }));
+      assert.equal(await count(), before - 1, 'the actual Record committed before its reply arrived');
+      if (scenario === 'lost') {
+        const failed = page.waitForEvent('requestfailed', { predicate: request =>
+          request.method() === 'POST' && new URL(request.url()).pathname === '/api/command' &&
+          request.postDataJSON().operation_id === recordRequest.operation_id });
+        released.resolve();
+        await failed;
+        await menuChoice(topics[0], 'File to wiki…');
+        const [recovered] = await Promise.all([
+          receipt('knowledge.record_proposed'), press(sheet.getByRole('button', { name: 'Retry', exact: true })),
+        ]);
+        assert.equal(recovered.operation_id, recordRequest.operation_id);
+      } else {
+        await switchTopic(topics[1]);
+        if (scenario === 'joined') {
+          await switchTopic(topics[0]);
+          await menuChoice(topics[0], 'File to wiki…');
+          await sheet.getByText('Recording facts…', { exact: true }).waitFor();
+        }
+        const delivered = receipt('knowledge.record_proposed');
+        released.resolve();
+        await delivered;
+        if (scenario === 'retired') {
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          await switchTopic(topics[0]);
+          await menuChoice(topics[0], 'File to wiki…');
+        }
+      }
+      const attempts = commands.filter(command => command.operation_id === recordRequest.operation_id);
+      assert.deepEqual(attempts, scenario === 'lost' ? [recordRequest, recordRequest] : [recordRequest]);
+      const restoredUndo = page.locator('.kept-dossier-toast').filter({ hasText: 'Filed 1 fact from' }).getByRole('button', { name: 'Undo', exact: true });
+      await Promise.all([receipt('knowledge.record_undo'), press(restoredUndo)]);
+      assert.equal(await count(), before);
+    } finally {
+      released.resolve();
+      await page.unroute('**/api/command', delayReply);
+    }
   }
 
   const [marked] = await Promise.all([receipt('stack.aside'), menuChoice(topics[0], 'Mark done')]);
@@ -200,7 +226,7 @@ try {
   await menuChoice(noWiki, 'File to wiki…');
   await sheet.getByText('No wiki in this outcome yet.', { exact: true }).waitFor();
   assert.equal(await sheet.getByRole('button', { name: 'Ask archivist to read it', exact: true }).count(), 0);
-  console.log(`${engine}: lazy filing, exact Record replay and Undo, Live and Off, explicit keeper Ask, and long list passed`);
+  console.log(`${engine}: lazy filing, Record recovery after Close and topic switches, Undo, Live and Off, keeper Ask, and long list passed`);
 } finally {
   await browser?.close();
   fixture.stdin.end();
