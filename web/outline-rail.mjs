@@ -610,8 +610,9 @@ export class OutlineRail {
     const view = this.own(handles), read = args => view('workspaces', args), here = handles.workspaceId, max = handles.pageMax ?? PAGE;
     const wants = key => !dirty || dirty.has(key);
     // Keep the flat card list on the outcome home even when the rail is folded.
-    const first = wants('topics') && (!dirty?.topicWorkspaces || dirty.topicWorkspaces.has(here)) &&
-      handles.route?.kind === 'workspace' ? this.outcomes.get(here) : null;
+    const wantsHere = wants('topics') && (!dirty?.topicWorkspaces || dirty.topicWorkspaces.has(here)) &&
+      handles.route?.kind === 'workspace';
+    const first = wantsHere ? this.outcomes.get(here) : null;
     const firstRead = first ? await (handles.outcomeTopics ? this.cardsFor(first).load() : this.loadTopics(first)) : true;
     if (!mine()) return true;
     this.starting = false;
@@ -642,6 +643,9 @@ export class OutlineRail {
     this.restored = false;
     this.paint();
     const reads = [];
+    // A restored snapshot may omit this outcome until the workspace list arrives.
+    const revealed = wantsHere && !first && handles.outcomeTopics ? this.outcomes.get(here) : null;
+    if (revealed) reads.push(this.cardsFor(revealed).load());
     // A directly reached outcome can be readable without being in the
     // person's workspaces list. Its provisional outline row owns its topics too.
     for (const item of this.shownItems()) {

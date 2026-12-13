@@ -128,6 +128,41 @@ test('918 outcome cards stay flat while the retained rail reads folder placement
   assert.equal(outline.cardRail, null);
 });
 
+test('918 direct outcome home reads filed cards when its restored outline snapshot omits it', async t => {
+  const f = railFixture(t), reads = [];
+  const filed = f.item('filed', 2, { home: 'f-home', aliases: [] });
+  const bootstrap = { instance_id: '847-test', actor: 'reader' };
+  const workspace = id => ({ id, owner_id: 'reader', title: 'Outcome', title_truncated: false, version: 1 });
+  const workspacePage = id => ({ instance_id: bootstrap.instance_id, items: [workspace(id)], next_cursor: null });
+  const pages = new WorkspacePages(bootstrap.instance_id);
+  pages.accept(workspacePage('other'));
+  const read = async (name, args) => {
+    reads.push({ name, args });
+    return name === 'workspaces' ? workspacePage('w') : { ...f.page([filed]), conversation_topic: null };
+  };
+  const stars = { states: new Map(), refresh: async () => [] };
+  const outline = Object.assign(Object.create(OutlineRail.prototype), {
+    doc: f.doc, run: 1, outcomes: new Map(), bootstrap, pages, restored: true, listRead: false,
+    dossiers: stars, notebookStars: stars, read,
+    handles: { route: { kind: 'workspace', id: 'w' }, workspaceId: 'w', view: read,
+      readable: () => true, outcomeTopics: values => f.cards.paint(values) },
+    isOpen: () => false,
+    paint() {
+      for (const item of this.shownItems()) {
+        if (!this.outcomes.has(item.id)) this.outcomes.set(item.id, { id: item.id, item, folders: { projected: true } });
+      }
+      this.publishTopics();
+    },
+  });
+  outline.paint();
+  assert.equal(outline.outcomes.has('w'), false);
+  assert.equal(await outline.load(), true);
+  assert.deepEqual(reads.map(({ name }) => name), ['workspaces', 'workspace_topics']);
+  assert.equal(reads[1].args.scope, undefined);
+  assert.ok(reads[1].args.limit > 0);
+  assert.deepEqual(f.ids(), ['filed']);
+});
+
 test('945 absent projection is not an empty-list claim; loaded empty, loading and failure stay distinct', t => {
   const f=railFixture(t);
   f.cards.paint(null);assert.equal(f.cards.empty.hidden,true);
