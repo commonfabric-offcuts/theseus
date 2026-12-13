@@ -93,6 +93,11 @@ try {
       const labels = await entries.evaluateAll(rows => rows.map(row => row.dataset.menuLabel));
       assert.equal(labels[0], 'Reply', labels.join(' | '));
       assert.equal(labels.filter(label => label === 'Reply').length, 1);
+      if (phone) {
+        const ask = menu.getByRole('menuitem', { name: 'Ask about this dossier', exact: true });
+        assert.equal(await ask.locator('svg').getAttribute('data-glyph'), 'waits');
+        assert.equal(await entries.first().locator('svg').getAttribute('data-glyph'), 'reply');
+      }
       assert.ok(keys.indexOf('mark-done') > 0 && keys.indexOf('aside') === keys.indexOf('mark-done') + 1);
       await page.screenshot({ path: output + '/' + width + '-menu.png' });
       await press(entries.first());

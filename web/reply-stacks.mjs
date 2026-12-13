@@ -933,7 +933,8 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
   // desktop tool is hidden. The shared menu supplies Reply, Close and Archive.
   menu.onclick = () => {
     const folded = !reply.getClientRects().length;
-    state.on?.menu?.(stack, menu, folded ? [{ label: replyLabel(), glyph: latestReply.glyph, act: replyAction }] : []);
+    const label = replyLabel();
+    state.on?.menu?.(stack, menu, folded ? [{ label, glyph: canAsk() ? 'waits' : latestReply.glyph, act: replyAction }] : []);
   };
 }
 
