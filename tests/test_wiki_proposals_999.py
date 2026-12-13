@@ -104,6 +104,25 @@ class WikiProposalsCase(ReaderCase):
         self.assertEqual(self.sql("SELECT about,state FROM knowledge_facts WHERE id=?", (fact,)), [(None, "proposed")])
         self.assertEqual(self.queue()["new_page_count"], 0)
 
+    def test_recorded_page_does_not_take_the_research_home_position(self):
+        wiki = self.committed(self.command("wiki.create", {
+            "name": "Research", "purpose": "learns", "keeper_id": "agent-a",
+        }, {"topic_id": "t1"}))["wiki_id"]
+        fact = self.committed(self.propose(wiki=wiki, placement=self.named_page("Field Observations", kind="home")))["fact_id"]
+        page, = self.committed(self.command("knowledge.record_proposed", {
+            "facts": [{"fact_id": fact, "fact_revision": 1}],
+        }, {"wiki_id": wiki}, op="record-before-research"))["created_page_ids"]
+        home = self.committed(self.command("knowledge.wiki_questions", {"questions": ["What changed?"]},
+                                           {"wiki_id": wiki}))["home_page_id"]
+        self.assertNotEqual(home, page)
+        self.assertEqual(self.sql("SELECT page_id,position FROM knowledge_wiki_pages WHERE wiki_id=? ORDER BY position",
+                                  (wiki,)), [(home, 0), (page, 1)])
+        self.committed(self.command("knowledge.record_undo", {}, {
+            "wiki_id": wiki, "operation_id": "record-before-research",
+        }))
+        self.assertEqual(self.sql("SELECT state FROM knowledge_pages WHERE id=?", (home,)), [("current",)])
+        self.assertEqual(self.sql("SELECT about FROM knowledge_facts WHERE kind='question'"), [(home,)])
+
     def test_new_page_requires_a_single_destination_and_a_name_and_kind(self):
         placement = self.named_page("Birds")
         for invalid in ({**placement, "page_id": "some-page"}, {**placement, "new_page": {"name": "Birds"}},

@@ -74,7 +74,7 @@ RETIRE_EMPTY_RECORDED_PAGES = """
 class WikiProposals:
     def _proposal_wiki(self, db, actor, wiki_id, *, writer_kind=None):
         wiki = db.execute(
-            "SELECT id,workspace_id,topic_id,last_run_ms FROM knowledge_wikis WHERE id=? AND state='current'",
+            "SELECT id,workspace_id,topic_id,last_run_ms,mode FROM knowledge_wikis WHERE id=? AND state='current'",
             (_identifier(wiki_id, "wiki_id"),),
         ).fetchone()
         if wiki is None:
@@ -275,6 +275,9 @@ class WikiProposals:
         if new_pages:
             start = db.execute("SELECT coalesce(max(position),-1)+1 FROM knowledge_wiki_pages WHERE wiki_id=?",
                                (wiki["id"],)).fetchone()[0]
+            if wiki["mode"] == "learns":
+                # The research command owns position zero even before it creates Home.
+                start = max(start, 1)
             for position, (key, spec) in enumerate(new_pages.items(), start):
                 page_id = self._insert_wiki_page(db, wiki["workspace_id"], wiki["topic_id"],
                                                 spec["name"], spec["kind"], now)

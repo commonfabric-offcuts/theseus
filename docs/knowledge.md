@@ -344,7 +344,8 @@ check within the batch. A one-value field can take one selection per batch.
 Recording places named proposals on a single page per normalized name and
 kind in the Wiki. It uses a matching current member page, in page ID order
 when several match. Otherwise it creates the page in the Wiki's topic and
-adds it to the Wiki in the same transaction. The Record result includes
+adds it to the Wiki in the same transaction. In a research Wiki, position
+zero is reserved for its Home page. The Record result includes
 `created_page_ids` when it creates pages. Recording replaces a one-value
 field's prior current fact with History. Undo restores the displaced value
 and returns recorded facts and their original placement to Proposed. Undo
