@@ -73,8 +73,8 @@ within the eight-level depth limit. Topics and aliases retain their folder
 IDs. The outline calculates their new ancestor counts from the new tree.
 
 The move opens a position at the destination and shifts the folders at
-and after that position. Sibling order is `(position, id)`; the move makes
-enough room to preserve that order when existing positions tie. Each
+and after that position. Siblings are ordered by `(position, id)`. The move
+makes enough room to preserve that order when existing positions tie. Each
 changed folder gets a new revision and a change row. The receipt has
 `workspace_id`, the moved `folder`, and `changes`, with each folder's
 `folder_id`, resulting `revision` and the `parent_id` and `position` in

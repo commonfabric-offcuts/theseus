@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from aim_next.contract import LIMITS
 from test_pipeline_steering import PipelineCase
 
 
@@ -161,7 +162,9 @@ class TopicFolderCommandsCase(PipelineCase):
         undo = self.undo_move("move-tree", actor="agent-b", op="undo-tree")
         restored = self.committed(undo)["folder"]
         self.assertEqual(restored["position"], moved["position"])
-        self.assertEqual(self.folder_locations(None), [(id, key, 3 if id == moved["id"] else rev) for id, key, rev in before])
+        self.assertEqual(self.folder_locations(None),
+                         [(folder_id, position, 3 if folder_id == moved["id"] else revision)
+                          for folder_id, position, revision in before])
         self.assertEqual(self.folder_locations(parent), [(first["id"], 1, 3), (second["id"], 2, 3)])
         self.assertEqual(self.entries(), contents)
         self.assertEqual(self.undo_move("move-tree", actor="agent-b", op="undo-tree"), undo)
@@ -222,6 +225,18 @@ class TopicFolderCommandsCase(PipelineCase):
         signals = self.changes()
         self.rejected(self.undo_move("leave-parent"), "REVISION_CONFLICT")
         self.assertEqual(self.changes(), signals)
+
+    def test_folder_move_rejects_a_subtree_beyond_the_folder_row_cap(self):
+        moving = self.folder("Wide folder")
+        destination = self.folder("New parent")
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO topic_folders VALUES (?,'w1',?,'Child',?,1,'owner',0)",
+                           [(f"f-wide-{position}", moving["id"], position)
+                            for position in range(LIMITS["folder_tree_rows"])])
+        signals = self.changes()
+        self.rejected(self.change_folder("move", moving, parent_id=destination["id"]), "INVALID_ARGUMENT")
+        self.assertEqual(self.changes(), signals)
+        self.assertEqual(self.folder_locations(destination["id"]), [])
 
     def test_folder_move_undo_cannot_overwrite_shifted_siblings_or_a_closed_outcome(self):
         parent = self.folder("Parent")["id"]
