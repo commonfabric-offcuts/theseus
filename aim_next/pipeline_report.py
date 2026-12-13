@@ -6,12 +6,82 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import datetime, time, timedelta
 import json
+from math import isclose, isfinite, sqrt
 import re
-from statistics import median
+from statistics import mean, median, variance
 
 from .contract import LIMITS, Refusal, _json
 from .piece_clock import PREFIX
 from .team_calendar import HISTORY_ZONE, calendar_date, day_start_ms
+
+
+WINDOW_CARD = "speed-window-card"
+WINDOW_COMPANIONS = ("speed-cold-card", "speed-switch-card", "speed-cold-ready",
+                     "speed-outcome-card", "speed-reader-body", "speed-topic-link")
+WINDOW_RECENT = 4
+WINDOW_BASELINE = 20
+WINDOW_BASELINE_MIN = 8
+WINDOW_WARNING_MS = 10
+
+WINDOW_READINGS = """
+WITH recent_releases AS (
+    SELECT number,commit_sha,deployed_ms FROM releases WHERE deployed_ms<:end
+    ORDER BY deployed_ms DESC,number DESC LIMIT :limit
+)
+SELECT r.number,k.check_id,k.value FROM recent_releases r
+LEFT JOIN check_readings k ON k.run_id=(
+    SELECT u.id FROM check_runs u
+    WHERE u.workspace_id=:workspace AND u.commit_sha=r.commit_sha AND u.source='release-check'
+      AND u.base_for_commit IS NULL AND u.trial_of IS NULL AND u.finished_ms<=r.deployed_ms
+    ORDER BY u.started_ms DESC,u.id DESC LIMIT 1
+) AND k.result='measured' AND k.check_id IN (SELECT value FROM json_each(:checks))
+ORDER BY r.deployed_ms DESC,r.number DESC
+"""
+
+
+def speed_window_card_drift(db, scope):
+    checks = (WINDOW_CARD, *WINDOW_COMPANIONS)
+    releases = {}
+    for row in db.execute(WINDOW_READINGS, {**scope, "limit": WINDOW_BASELINE + WINDOW_RECENT,
+                                           "checks": _json(checks)}):
+        values = releases.setdefault(row["number"], {})
+        value = row["value"]
+        if value is not None and value >= 0 and isfinite(value):
+            values[row["check_id"]] = value
+    landings = list(releases)
+    recent = [number for number in landings[:WINDOW_RECENT] if len(releases[number]) == len(checks)]
+    baseline = [number for number in landings[WINDOW_RECENT:] if len(releases[number]) == len(checks)]
+
+    def cohort(numbers):
+        return {"first_release": numbers[-1] if numbers else None,
+                "last_release": numbers[0] if numbers else None,
+                "count": len(numbers), "mean_residual_ms": None}
+
+    report = {"status": "insufficient_data", "threshold_ms": WINDOW_WARNING_MS,
+              "drift_ms": None, "standard_error_ms": None,
+              "recent": cohort(recent), "baseline": cohort(baseline)}
+    if len(recent) < WINDOW_RECENT or len(baseline) < WINDOW_BASELINE_MIN:
+        return report
+
+    reference = {check: median(releases[number][check] for number in baseline) for check in checks}
+    if any(reference[check] == 0 for check in WINDOW_COMPANIONS):
+        return report
+
+    def residual(number):
+        values = releases[number]
+        load = mean(values[check] / reference[check] for check in WINDOW_COMPANIONS)
+        return values[WINDOW_CARD] - reference[WINDOW_CARD] * load
+
+    recent_residuals = [residual(number) for number in recent]
+    baseline_residuals = [residual(number) for number in baseline]
+    recent_mean, baseline_mean = mean(recent_residuals), mean(baseline_residuals)
+    drift = recent_mean - baseline_mean
+    standard_error = sqrt(variance(recent_residuals) / len(recent) + variance(baseline_residuals) / len(baseline))
+    warning = drift >= WINDOW_WARNING_MS or isclose(drift, WINDOW_WARNING_MS, rel_tol=0, abs_tol=1e-9)
+    report["recent"]["mean_residual_ms"] = recent_mean
+    report["baseline"]["mean_residual_ms"] = baseline_mean
+    report.update(status="warning" if warning else "ok", drift_ms=drift, standard_error_ms=standard_error)
+    return report
 
 
 BUILD_STARTS = """
@@ -347,6 +417,8 @@ class PipelineReport:
                       "forecasts_scored": len(forecasts),
                       "original_forecast_misses": sum(row["original_error_ms"] > 0 for row in forecasts),
                       "latest_forecast_misses": sum(row["latest_error_ms"] > 0 for row in forecasts)}}
+        if pipeline["ships_in_releases"]:
+            report["speed_window_card_drift"] = speed_window_card_drift(db, scope)
         if len(_json(report).encode("utf-8")) > LIMITS["http_envelope_bytes"]:
             raise Refusal("VIEW_TOO_LARGE", "The day's report exceeds the transport limit")
         return report
