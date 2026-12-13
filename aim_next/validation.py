@@ -32,6 +32,7 @@ COMMANDS = {
     "knowledge.supersede": "_command_knowledge_supersede",
     "knowledge.retire": "_command_knowledge_retire",
     "knowledge.recall": "_command_knowledge_recall",
+    "knowledge.research": "_command_knowledge_research",
     "knowledge.pin": "_command_knowledge_pin",
     "knowledge.link": "_command_knowledge_link",
     "knowledge.confirm": "_command_knowledge_confirm",
@@ -260,7 +261,7 @@ for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_
 for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
-EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = set()
+EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = EXPECTED["knowledge.research"] = set()
 for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link",
              "knowledge.confirm", "knowledge.mark_wrong"):
     EXPECTED[kind] = {"fact_revision"}

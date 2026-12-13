@@ -664,6 +664,10 @@ move to another build is a load.
   to refresh the archive. The landing test compares the committed archive's
   digest with the carry's modules. The server reads the archive with Python's
   standard library.
+- Pencil Search assembles its scope controls and results layout the first
+  time Search opens. The Knowledge tab and Pencil Search fact cards load
+  their module on demand. Leaving either surface or choosing another fact
+  cancels a pending mount.
 - Every module is served under its build, `/b/<stamp>/<name>`. `index.html`
   names its entry that way, so each relative import, including each run of
   `app.mjs`, carries the build. An import map before the

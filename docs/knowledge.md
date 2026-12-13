@@ -56,6 +56,30 @@ The migration leaves existing Knowledge tables and search rows in place.
 An empty history can step back to schema 101. A single history row prevents
 that downgrade.
 
+## Research from Pencil Search
+
+The last row for a text search offers **Research “query”**. Research goes to
+the open topic's outcome, or to the current Outcome page. Searching all
+outcomes changes where matches come from and keeps the Research destination
+shown in the row.
+
+`knowledge.research` takes `target.workspace_id` and `args.query` (a nonblank
+Pencil Search query of up to 256 characters). The requester must be an outcome
+member or its owner. The named `researcher` agent must have the same access and
+be addressable, including a ready, unended seat when hosted. A missing or
+ineligible researcher returns `FORBIDDEN` before opening a topic. Research
+does not enroll agents or start seats.
+
+The command opens a Find out topic, publishes a Question addressed to the
+researcher, and queues ordinary directed delivery together. The query leads
+the first message so it labels the dossier preview. The receipt
+names the topic and its first message. The Pencil retains the exact request
+until it confirms the result and reaches that topic. An exact retry returns
+the same receipt. The request asks for sourced facts in that dossier and one page in
+the outcome's Notebook. The researcher writes them through the existing
+Knowledge and Notebook commands, under that outcome's membership checks.
+Opening a topic adds no Research read.
+
 ## Writing facts
 
 Knowledge writes use the normal Core command envelope. The outcome owner
