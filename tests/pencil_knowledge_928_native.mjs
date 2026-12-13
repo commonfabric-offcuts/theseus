@@ -84,11 +84,11 @@ try {
       assert.equal(await remoteHit.getByText('Estuary project', { exact: true }).getAttribute('data-color'), 'violet');
       const card = sheet.getByRole('complementary', { name: 'Fact card' });
       const actionsFit = () => page.waitForFunction(() => {
-        const composer = document.getElementById('inline-composer').getBoundingClientRect();
+        const frame = document.getElementById('new-message-sheet').getBoundingClientRect();
         const actions = document.querySelector('#pencil-fact-card .knowledge-card-actions');
         if (!actions) return false;
         const box = actions.getBoundingClientRect();
-        return box.height > 0 && box.top >= composer.top && box.bottom <= Math.min(composer.bottom, innerHeight) + 1;
+        return box.height > 0 && box.top >= Math.max(0, frame.top) && box.bottom <= Math.min(frame.bottom, innerHeight) + 1;
       });
       await scope.getByRole('button', { name: 'Isolated wiring', exact: true }).click();
       await localHit.waitFor();

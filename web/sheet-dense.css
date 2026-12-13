@@ -71,9 +71,14 @@ dialog.composer-home[open]:not(.notebook-mode){
     border-radius: .4rem;
   }
   @media (min-width: 761px) and (pointer: fine) {
-    &#new-message-sheet[open] > #inline-composer[data-searching]:has(.pencil-search-detail:not([hidden])) {
-      block-size: min(max(var(--pencil-held-height, 0px), var(--pencil-resized-height, 29rem)), var(--pencil-height-limit));
-      grid-template-rows: repeat(5, minmax(min-content, auto)) minmax(0, 1fr);
+    &#new-message-sheet[open]:has(> #inline-composer[data-searching] .pencil-search-detail:not([hidden])) {
+      display: flex;
+      flex-direction: column;
+      > #inline-composer {
+        flex: 1 1 min(max(var(--pencil-held-height, 0px), var(--pencil-resized-height, 29rem)), var(--pencil-height-limit));
+        min-block-size: 0;
+        grid-template-rows: repeat(5, minmax(min-content, auto)) minmax(0, 1fr);
+      }
     }
     .pencil-search:has(.pencil-search-detail:not([hidden])) {
       display: flex;
