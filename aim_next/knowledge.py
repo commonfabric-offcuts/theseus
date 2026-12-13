@@ -201,6 +201,38 @@ RECALL_LIMIT = 30
 RECALL_SECONDS = .075
 RECALL_INDEX_PROBE = 1536
 RECALL_READABLE = _KNOWLEDGE_WORKSPACE_READABLE.replace("?", ":actor")
+
+LINKED_FACTS = """
+    FROM knowledge_links link INDEXED BY knowledge_link_target
+    CROSS JOIN knowledge_facts f ON f.id=link.fact_id
+    CROSS JOIN workspaces w ON w.id=f.workspace_id
+    WHERE link.target_kind='workspace' AND link.target_id=:workspace AND link.rel='linked_into'
+      AND f.state='current' AND f.workspace_id<>:workspace AND
+""" + RECALL_READABLE
+
+LINKED_CHANGE_READABLE = """
+    CASE WHEN c.resource_kind='linked_knowledge' THEN (
+        SELECT count(*) FROM json_each(c.resource_id) endpoint
+        JOIN workspaces w ON w.id=endpoint.value WHERE
+""" + RECALL_READABLE + ")=2 ELSE 1 END"
+
+LINKED_CHANGES = """
+    WITH destinations(id) AS (
+        SELECT target_id FROM knowledge_links
+        WHERE fact_id=:fact AND rel='linked_into' AND target_kind='workspace'
+        UNION SELECT :unlinked WHERE :unlinked IS NOT NULL
+    ),
+    readers(id) AS (
+        SELECT owner_id FROM workspaces WHERE id=:source
+        UNION SELECT actor_id FROM workspace_members WHERE workspace_id=:source
+    )
+    INSERT INTO changes(scope_kind,scope_id,resource_kind,resource_id,version)
+    SELECT 'actor',reader.id,'linked_knowledge',json_array(:source,w.id),1
+    FROM destinations
+    JOIN workspaces w ON w.id=destinations.id
+    CROSS JOIN readers reader
+    WHERE
+""" + RECALL_READABLE.replace(":actor", "reader.id")
 RECALL_MATCHES = """
     SELECT f.id,f.revision,f.topic_id FROM search_fts
     CROSS JOIN search_documents d ON d.id=search_fts.rowid
@@ -264,6 +296,18 @@ def _knowledge_page_roots(db, topic_id, after, limit):
                                              (*params, timestamp, room - len(same_time))))
         roots.extend(sorted(candidates, key=lambda row: (-row["created_ms"], row["id"]))[:room])
     return roots
+
+
+def _linked_knowledge_page(db, scope, after, limit):
+    if after is not None and after[0] != "current":
+        return []
+    tail, params = "", dict(scope, limit=limit)
+    if after is not None:
+        _, timestamp, fact_id = after
+        tail = " AND (f.created_ms<:time OR (f.created_ms=:time AND f.id>:fact))"
+        params.update(time=timestamp, fact=fact_id)
+    return db.execute("SELECT " + _fact_read_columns("f") + LINKED_FACTS + tail
+                      + " ORDER BY f.created_ms DESC,f.id LIMIT :limit", params).fetchall()
 
 
 def _knowledge_position(item):
@@ -506,14 +550,19 @@ class Knowledge:
         replaced = self._record_fact_change(db, actor, operation, workspace, fact["id"], revision,
                                             "superseded", now, {"before": before, "after": after})
         self._signal_knowledge_topic(db, topic_id)
+        self._signal_linked_knowledge(db, fact["id"], workspace)
         return dict(_knowledge_result(new_id, 1), superseded_fact_id=fact["id"],
                     superseded_fact_revision=revision), [replaced, added]
 
-    def _change_knowledge_fact(self, db, actor, envelope, fact, act, detail, *, now=None):
+    def _signal_linked_knowledge(self, db, fact_id, workspace, *, unlinked=None):
+        db.execute(LINKED_CHANGES, {"fact": fact_id, "source": workspace, "unlinked": unlinked})
+
+    def _change_knowledge_fact(self, db, actor, envelope, fact, act, detail, *, now=None, unlinked=None):
         revision = fact["revision"] + 1
         change = self._record_fact_change(db, actor, envelope["operation_id"], fact["workspace_id"],
                                           fact["id"], revision, act, _now_ms() if now is None else now, detail)
         self._signal_knowledge_topic(db, fact["topic_id"])
+        self._signal_linked_knowledge(db, fact["id"], fact["workspace_id"], unlinked=unlinked)
         return _knowledge_result(fact["id"], revision), [change]
 
     def _command_knowledge_retire(self, db, actor, envelope):
@@ -627,7 +676,9 @@ class Knowledge:
             return _knowledge_result(fact["id"], fact["revision"], False), []
         db.execute("UPDATE knowledge_facts SET revision=revision+1 WHERE id=?", (fact["id"],))
         detail = {"rel": rel, "target_kind": target_kind, "target_id": target_id}
-        return self._change_knowledge_fact(db, actor, envelope, fact, "linked" if linked else "unlinked", detail)
+        return self._change_knowledge_fact(
+            db, actor, envelope, fact, "linked" if linked else "unlinked", detail,
+            unlinked=target_id if not linked and rel == "linked_into" else None)
 
     def _command_knowledge_confirm(self, db, actor, envelope):
         if envelope["args"]:
@@ -755,10 +806,10 @@ class Knowledge:
                 "pinned": bool(fact["pinned"]), "in_context": fact["id"] in context,
                 **_validation(fact)}
 
-    def _knowledge_list_fact(self, db, actor, actor_kind, fact, context, source_limit=2):
+    def _knowledge_list_fact(self, db, actor, actor_kind, fact, context, source_limit=2, *, with_history=True):
         item = self._knowledge_summary(fact, context)
         item["sources"] = self._knowledge_read_sources(db, actor, actor_kind, fact, source_limit)
-        previous = self._knowledge_predecessor(db, fact)
+        previous = self._knowledge_predecessor(db, fact) if with_history else None
         item["supersedes"] = self._knowledge_summary(previous, ()) if previous else None
         return item
 
@@ -770,15 +821,34 @@ class Knowledge:
         after = _knowledge_cursor(args.get("cursor"))
         actor_kind = self._actor(db, actor)["kind"]
         context = {fact["id"] for fact in self._knowledge_context(db, topic_id)}
-        rows = _knowledge_page_roots(db, topic_id, after, limit + 1)
+        scope = {"actor": actor, "workspace": workspace["id"]}
+        home = _knowledge_page_roots(db, topic_id, after, limit + 1)
+        linked = _linked_knowledge_page(db, scope, after, limit + 1)
+        rows = sorted(home + linked,
+                      key=lambda row: (row["state"] != "current", -row["created_ms"], row["id"]))[:limit + 1]
         subjects = sorted({row["subject"] for row in rows})
         counts = dict(db.execute(
-            "SELECT CASE WHEN subject IN (SELECT value FROM json_each(?)) THEN subject END AS shown_subject,count(*) "
-            "FROM knowledge_facts WHERE topic_id=? AND state='current' GROUP BY shown_subject", (_json(subjects), topic_id)))
+            "WITH visible(subject) AS (SELECT subject FROM knowledge_facts WHERE topic_id=:topic AND state='current' "
+            "UNION ALL SELECT f.subject " + LINKED_FACTS + ") "
+            "SELECT CASE WHEN subject IN (SELECT value FROM json_each(:subjects)) THEN subject END AS shown_subject,"
+            "count(*) FROM visible GROUP BY shown_subject", dict(scope, topic=topic_id, subjects=_json(subjects))))
         answer = {"instance_id": self.instance_id, "topic_id": topic_id, "outcome": self._knowledge_outcome(db, actor, workspace),
                   "current_count": sum(counts.values()), "in_context_count": len(context)}
-        return _knowledge_groups(answer, rows, counts, limit,
-                                 lambda row: self._knowledge_list_fact(db, actor, actor_kind, row, context))
+
+        outcomes = {}
+
+        def project(row):
+            origin = row["workspace_id"]
+            is_link = origin != workspace["id"]
+            result = self._knowledge_list_fact(db, actor, actor_kind, row, context, with_history=not is_link)
+            if is_link:
+                if origin not in outcomes:
+                    source = db.execute("SELECT id,title FROM workspaces WHERE id=?", (origin,)).fetchone()
+                    outcomes[origin] = self._knowledge_outcome(db, actor, source)
+                result["linked_from"] = outcomes[origin]
+            return result
+
+        return _knowledge_groups(answer, rows, counts, limit, project)
 
     def _knowledge_actor_display(self, db, actor):
         if actor is None:

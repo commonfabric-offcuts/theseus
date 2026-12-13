@@ -18,8 +18,8 @@ class KnowledgeViewsCase(ReaderCase):
 
     def add(self, subject, words, *, actor="owner", topic="t1", when=10, **overrides):
         with patch.object(knowledge, "_now_ms", return_value=when):
-            result = self.command("knowledge.add", dict(subject=subject, words=words, sources=[], **overrides),
-                                  {"topic_id": topic}, actor=actor)
+            args = {"subject": subject, "words": words, "sources": [], **overrides}
+            result = self.command("knowledge.add", args, {"topic_id": topic}, actor=actor)
         return self.committed(result)["fact_id"]
 
     def change(self, verb, fact, revision, *, actor="owner", when=40, **args):
@@ -86,6 +86,85 @@ class KnowledgeViewsCase(ReaderCase):
         last = self.listing(limit=2, cursor=following["next_cursor"])
         self.assertEqual([row["fact_id"] for row in self.rows(following) + self.rows(last)], ids[2:])
         self.assertIsNone(last["next_cursor"])
+
+    def test_linked_facts_are_paged_and_counted_only_for_readers_of_both_outcomes(self):
+        self.committed(self.command("workspace.create", {
+            "id": "w2", "title": "Build", "team": ["other-reader", "agent-a"],
+        }))
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE workspaces SET title='Good life' WHERE id='w1'")
+            db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('t2','w2','Build topic','owner',1)")
+        fact = self.add("Metals", "Linked copper rotor", when=20, sources=[{"kind": "path", "ref": "web/app.mjs:120"}])
+        other = self.add("Metals", "Local copper bearing", topic="t2", when=10)
+        relationship = {"rel": "linked_into", "target_kind": "workspace", "target_id": "w2"}
+        self.change("link", fact, 1, **relationship)
+
+        def target_list(actor="owner", **args):
+            return self.store.view(actor, "knowledge", {"topic_id": "t2", **args})
+
+        def search(actor="owner", **scope):
+            return self.store.view(actor, "search", {"query": "copper", "kinds": ["knowledge"], **scope})["groups"][0]
+
+        first = target_list(limit=1)
+        row = self.rows(first)[0]
+        self.assertEqual(first["current_count"], 2)
+        self.assertEqual(first["in_context_count"], 1)
+        self.assertEqual(first["groups"][0]["current_count"], 2)
+        self.assertEqual((row["fact_id"], row["workspace_id"], row["fact_revision"]), (fact, "w1", 2))
+        self.assertFalse(row["in_context"])
+        self.assertEqual(row["linked_from"]["title"], "Good life")
+        self.assertEqual(row["sources"][0]["ref"], "web/app.mjs:120")
+        self.assertEqual([item["fact_id"] for item in self.rows(target_list(cursor=first["next_cursor"]))], [other])
+        self.assertEqual(self.card(fact)["outcome"]["id"], "w1")
+
+        target_hits = search(workspace_id="w2")
+        self.assertEqual(target_hits["total"], 2)
+        hit = next(hit for hit in target_hits["results"] if hit["id"] == fact)
+        self.assertEqual(hit["linked_from"]["id"], "w1")
+        all_hits = search(everywhere=True)
+        self.assertEqual(all_hits["total"], 2)
+        self.assertTrue(all("linked_from" not in hit for hit in all_hits["results"]))
+        self.assertEqual(target_list("agent-b")["error"]["code"], "FORBIDDEN")
+        self.assertEqual(target_list("other-reader")["current_count"], 1)
+        self.assertEqual(search("other-reader", workspace_id="w2")["total"], 1)
+        self.assertEqual(self.store.view("other-reader", "knowledge_fact", {"fact_id": fact})["error"]["code"], "FORBIDDEN")
+
+        replacement = self.change("supersede", fact, 2, subject="Metals", words="Improved copper rotor", sources=[])["fact_id"]
+        self.assertEqual([row["fact_id"] for row in self.rows(target_list())], [other])
+        self.assertEqual(search(workspace_id="w2")["total"], 1)
+        self.change("link", replacement, 1, **relationship)
+        self.assertEqual(search(workspace_id="w2")["total"], 2)
+        self.change("retire", replacement, 2)
+        self.assertEqual([row["fact_id"] for row in self.rows(target_list())], [other])
+        self.assertEqual(search(workspace_id="w2")["total"], 1)
+
+    def test_unlink_and_source_access_changes_keep_link_signals_private(self):
+        self.committed(self.command("workspace.create", {
+            "id": "w2", "title": "Build", "team": ["other-reader", "agent-a"],
+        }))
+        fact = self.add("Metals", "Linked copper rotor")
+        relationship = {"rel": "linked_into", "target_kind": "workspace", "target_id": "w2"}
+
+        def checkpoint(actor):
+            scope = {"kind": "actor", "id": actor}
+            return self.store.view(actor, "changes", {"scope": scope})["checkpoint"]
+
+        def links(actor, cursor):
+            view = self.store.view(actor, "changes", {"scope": {"kind": "actor", "id": actor}, "cursor": cursor})
+            return [row["resource_id"] for row in view["items"] if row["resource_kind"] == "linked_knowledge"]
+
+        both, target_only = checkpoint("agent-a"), checkpoint("other-reader")
+        self.change("link", fact, 1, **relationship)
+        self.change("link", fact, 2, linked=False, **relationship)
+        self.assertEqual(links("agent-a", both), ["w2", "w2"])
+        self.assertEqual(links("other-reader", target_only), [])
+        self.change("link", fact, 3, **relationship)
+        revision = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "agent-a", "present": False},
+                                    {"workspace_id": "w1"}, {"workspace_revision": revision}))
+        self.assertEqual(links("agent-a", both), [])
+        hits = self.store.view("agent-a", "search", {"query": "copper", "workspace_id": "w2", "kinds": ["knowledge"]})
+        self.assertEqual(hits["groups"][0]["total"], 0)
 
     def test_context_is_shared_and_stays_within_its_byte_limit(self):
         pinned = self.add("Pinned", "Old but pinned", when=0)

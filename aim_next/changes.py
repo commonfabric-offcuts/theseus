@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .contract import LIMITS, Refusal, _identifier, _json, _page_size
-from .knowledge import DISPUTE_KEY, DISPUTE_KEY_ACCESS
+from .knowledge import DISPUTE_KEY, DISPUTE_KEY_ACCESS, LINKED_CHANGE_READABLE
 
 
 _CHANGE_PAGE = (
@@ -10,7 +10,11 @@ _CHANGE_PAGE = (
     "ORDER BY c.seq LIMIT :limit"
 )
 _SCOPE_CHANGE_PAGE = _CHANGE_PAGE.format(key="c.resource_id")
-_ACTOR_CHANGE_PAGE = _CHANGE_PAGE.format(key=f"CASE WHEN ({DISPUTE_KEY_ACCESS}) THEN {DISPUTE_KEY} END")
+_ACTOR_CHANGE_PAGE = _CHANGE_PAGE.format(
+    key=f"CASE WHEN ({DISPUTE_KEY_ACCESS}) AND ({LINKED_CHANGE_READABLE}) THEN "
+        f"CASE WHEN c.resource_kind='linked_knowledge' THEN json_extract(c.resource_id,'$[1]') "
+        f"ELSE {DISPUTE_KEY} END END")
+
 
 
 _CURSOR_FIELDS = {"v", "kind", "instance_id", "authority_id", "authority_epoch",
