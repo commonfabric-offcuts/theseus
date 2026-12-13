@@ -178,7 +178,7 @@ class DayCover:
 
     def _day_cover_forecast(self, db, workspace, selection):
         pipeline, _, releases, _, pieces, _, _ = self._pipeline_context(db, selection["registered_by"], workspace)
-        item, _ = self._next_startable(db, pipeline, releases)
+        item, _, _ = self._next_startable(db, pipeline, releases)
         next_step = _item(item["number"], item["title"]) if item else None
         active = {}
         for piece in pieces:

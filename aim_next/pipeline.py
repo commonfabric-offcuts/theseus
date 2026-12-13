@@ -409,29 +409,69 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         # What shipped is listed under its release, never in its section.
         return (row for row in rows if not self._shipped(db, pipeline, row, releases))
 
-    def _prerequisite_finished(self, db, pipeline, number, completions):
+    def _prerequisite_finished(self, db, pipeline, number, completions, *, dependency=None):
+        if dependency is None:
+            dependency = db.execute("SELECT * FROM pipeline_items WHERE workspace_id=? AND number=?",
+                                    (pipeline["workspace_id"], number)).fetchone()
+        return bool(dependency and (number in completions or self._shipped(db, pipeline, dependency, completions)))
+
+    def _need_for_build(self, db, pipeline, releases, workspace, number, sources, cache):
         dependency = db.execute("SELECT * FROM pipeline_items WHERE workspace_id=? AND number=?",
                                 (pipeline["workspace_id"], number)).fetchone()
-        return bool(dependency and (number in completions or self._shipped(db, pipeline, dependency, completions)))
+        if dependency is None:
+            return None
+        if not pipeline["ships_in_releases"]:
+            return True if self._prerequisite_finished(db, pipeline, number, releases, dependency=dependency) else None
+        # Release records and their explicit slice coverage are both Live
+        # completion. The approval shortcut below is for ordinary work only.
+        if number in releases:
+            return True
+        if "[SCHEMA]" in dependency["title"].upper():
+            return None
+        piece = self._open_piece_of(db, pipeline["workspace_id"], number)
+        if self._prerequisite_finished(db, pipeline, number, releases, dependency=dependency):
+            freeze = self._piece_freeze(db, piece["id"]) if piece and piece["kind"] == "piece" else None
+            return None if freeze and freeze["judged"] else True
+        if not piece or piece["kind"] != "piece":
+            return None
+        if piece["id"] not in sources:
+            source = self._waiting_ordinary_source(db, workspace, piece)
+            ancestor = self._build_base_view(db, workspace, piece["id"], True, cache) if source else None
+            sources[piece["id"]] = None if ancestor and ancestor["needs_recheck"] else source
+        return sources[piece["id"]]
+
+    def _build_needs(self, db, pipeline, releases, workspace, item, needs, sources, cache):
+        unfinished, approved = [], []
+        for number in json.loads(item["needs"]):
+            if number not in needs:
+                needs[number] = self._need_for_build(db, pipeline, releases, workspace, number, sources, cache)
+            need = needs[number]
+            if need is None:
+                unfinished.append(number)
+            elif need is not True:
+                approved.append(dict(need, number=number))
+        heads = {need["head_commit"] for need in approved}
+        if len(heads) > 1:
+            unfinished.extend(need["number"] for need in approved)
+        base = {"head_commit": next(iter(heads)), "needs": approved} if len(heads) == 1 else None
+        return sorted(unfinished), base
 
     def _next_startable(self, db, pipeline, releases):
         """Use item prerequisites in the same transaction that advances the queue."""
-        workspace_id = pipeline["workspace_id"]
-        finished, skipped = {}, []
-        rules = pipeline_slices.read(db, workspace_id)
+        workspace = db.execute("SELECT * FROM workspaces WHERE id=?", (pipeline["workspace_id"],)).fetchone()
+        needs, sources, skipped = {}, {}, []
+        # The queue can use derived completion. Saved Build bases still
+        # need the actual release records to prove their exact source.
+        cache = {}
+        rules = pipeline_slices.read(db, pipeline["workspace_id"])
         for item in self._unshipped_section_items(db, pipeline, "next", releases):
             if rules.get(item["number"], {}).get("mode") == "tracking":
                 continue
-            unfinished = []
-            for number in json.loads(item["needs"]):
-                if number not in finished:
-                    finished[number] = self._prerequisite_finished(db, pipeline, number, releases)
-                if not finished[number]:
-                    unfinished.append(number)
+            unfinished, base = self._build_needs(db, pipeline, releases, workspace, item, needs, sources, cache)
             if not unfinished:
-                return item, skipped
+                return item, skipped, base
             skipped.append({"number": item["number"], "unfinished_needs": unfinished})
-        return None, skipped
+        return None, skipped, None
 
     _next_release = staticmethod(next_release)
     _the_release = staticmethod(open_release)
@@ -1360,6 +1400,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         if isinstance(round_number, bool) or not isinstance(round_number, int) or round_number < 1:
             raise Refusal("INVALID_ARGUMENT", "round is a whole number from 1")
         piece_id = "p-" + uuid.uuid4().hex[:24]
+        if stage["stage_id"] == "wait":
+            self._hold_ordinary_wait(db, workspace["id"], {"id": piece_id})
         ms = _now_ms()
         # A topic's first piece makes it a Build topic (item 297).
         if not db.execute("SELECT 1 FROM pipeline_pieces WHERE topic_id=?", (topic["id"],)).fetchone():
@@ -1442,6 +1484,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         # D18 holds a piece in a gated stage; its next round there (D35: a new candidate after a stop) is not leaving it.
         if stage["stage_id"] != entry["stage_id"] and not self._gate_open(db, piece, leaving):
             raise Refusal("STAGE_GATED", "This stage's checks have not passed")
+        if stage["stage_id"] == "wait" and stage["scope"] == "piece":
+            self._hold_ordinary_wait(db, workspace["id"], piece)
         ms = _now_ms()
         self._leave(db, actor, entry, args["left_outcome"], ms, _text(args.get("left_note", ""), "left_note", required=False, limit=1024))
         note = _text(args.get("note", ""), "note", required=False, limit=2048)
@@ -1451,6 +1495,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
                 note = "Returned to Build. This piece takes priority on its lane."
         self._enter(db, actor, piece, stage, round_number, entry["size"], ms, args.get("ask_message_id"),
                     note)
+        if piece["kind"] == "piece" and "wait" in (entry["stage_id"], stage["stage_id"]):
+            self._sync_blocked_pieces_in_workspace(db, workspace["id"], now=ms, stacked_only=True)
         db.execute("UPDATE pipeline_pieces SET version=version+1 WHERE id=?", (piece["id"],))
         version = self._bump(db, workspace["id"], piece["id"])
         return {"piece_id": piece["id"], "stage_id": stage["stage_id"], "round": round_number, "pipeline_revision": version}, []
@@ -1671,7 +1717,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         piece_ids = args.get("piece_ids")
         if not isinstance(piece_ids, list) or not piece_ids:
             raise Refusal("INVALID_ARGUMENT", "Name the approved pieces to combine")
-        selected = []
+        selected, base_cache = [], {}
         for piece_id in dict.fromkeys(piece_ids):
             piece, _ = self._piece(db, actor, piece_id)
             entry = self._open_entry(db, piece["id"])
@@ -1681,6 +1727,9 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
                 raise Refusal("PIECE_NOT_APPROVED", "Piece %s is in %s; a piece is combined once it waits in %s"
                               % (piece_id, self._stage(db, workspace["id"], entry["stage_id"], current=False)["name"],
                                  waiting[0]["name"] if waiting else "the last stage a piece goes through"))
+            base = self._build_base_view(db, workspace, piece["id"], entry, base_cache)
+            if base and (base["waiting_for_live"] or base["needs_recheck"]):
+                raise Refusal("BUILD_BASE_WAITING", "The Build base for %s still waits for Live or rechecking" % piece["id"])
             selected.append((piece, entry, self._members(db, piece["id"]), self._piece_freeze(db, piece["id"])))
         multiple = sum(len(members) for _, _, members, _ in selected) > 1
         missing = [piece["id"] for piece, _, _, freeze in selected if freeze is None]
@@ -1717,6 +1766,16 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
                 ordered = sorted(train_sources, key=lambda source: (source["approval"]["at_ms"], source["approval"]["seq"]))
                 if train_sources != ordered:
                     raise Refusal("JUDGED_ORDER", "Carry judged pieces in canonical approval order")
+        # A source may return to Review and re-enter Wait on the same freeze.
+        # Keep the exact approved Wait transferred by this Combine.
+        approved_build_sources = {}
+        for piece, _, _, freeze in selected:
+            if freeze and not freeze["judged"]:
+                source = self._waiting_ordinary_source(db, workspace, piece)
+                if source:
+                    approved_build_sources[piece["id"]] = {
+                        key: source[key] for key in ("wait_entry", "freeze_revision")
+                    }
         ms = _now_ms()
         release_id = "p-" + uuid.uuid4().hex[:24]
         # A topic's first piece makes it a Build topic (item 297).
@@ -1730,7 +1789,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             self._leave(db, actor, entry, "combined", ms)
             numbers += members
         self._enter(db, actor, {"id": release_id, "workspace_id": workspace["id"]}, first, 1, None, ms, args.get("ask_message_id"))
-        payload = {"release": release_id, "pieces": list(dict.fromkeys(piece_ids)), "numbers": numbers}
+        payload = {"release": release_id, "pieces": list(dict.fromkeys(piece_ids)), "numbers": numbers,
+                   "approved_build_sources": approved_build_sources}
         if ordinary_group:
             payload["ordinary_group"] = ordinary_group
         if train_sources is not None:
@@ -1899,6 +1959,9 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
                 "you_set_aside": current is not None and self._set_aside_refusal(db, actor, workspace, piece, current) is None}
         view["approval"] = self._piece_approval(db, piece["id"], view["freeze"]) if piece["kind"] == "piece" else None
         if piece["kind"] == "piece":
+            base = self._build_base_view(db, workspace, piece["id"], current, cache)
+            if base is not None:
+                view["build_base"] = base
             reading = view["landing_path"] = self._shown_landing_path(db, piece, view["freeze"], view["approval"], cache)
             offer = offer_state(self, db, workspace, piece, view["freeze"], reading, members, current, cache)
             snapshot = source_snapshot(piece, members, view["freeze"], reading, current, offer)

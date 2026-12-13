@@ -346,6 +346,8 @@ class PipelineVerbs:
         if item.get("description"):
             self.out.plain("     " + item["description"])
         for piece in item.get("pieces") or []:
+            if piece.get("build_base"):
+                self._print_build_base(piece["build_base"])
             for entry in piece.get("stages_so_far") or []:
                 left = entry.get("left_outcome") or ""
                 if left == "set aside":
@@ -489,6 +491,16 @@ class PipelineVerbs:
                 self.refuse("INVALID_ARGUMENT", "The initial clock is one JSON object")
         result = self.command("pipeline.piece_start", {"workspace_id": options.outcome}, args)
         self.out.plain("started piece %s with %s in %s" % (result["piece_id"], ", ".join(map(str, result["numbers"])), result["stage_id"]))
+        if result.get("build_base"):
+            self._print_build_base(result["build_base"])
+
+    def _print_build_base(self, base):
+        numbers = [need["number"] for need in base["needs"]]
+        self.out.plain("     Build base %s from Audit-approved %s." % (base["head_commit"], _and(numbers)))
+        if base.get("needs_recheck"):
+            self.out.plain("     Approved base needs rechecking after changes to %s." % _and(base["needs_recheck"]))
+        if base.get("waiting_for_live"):
+            self.out.plain("     Landing waits for %s to go Live." % _and(base["waiting_for_live"]))
 
     def do_freeze(self):
         options = self.options

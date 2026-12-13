@@ -455,17 +455,39 @@ of the owner's placement in `owner_placement_event`. Other moves of an
 owner-placed item still require the owner's go-ahead, including skipping
 ahead in Next, choosing a relative position, or undoing a move.
 
-To start the first independent item on a free lane, use
+To start the first eligible item on a free lane, use
 `piece OUTCOME ITEM --topic TOPIC --stage build --take-next --clock FILE`.
 A Build role holder may take the next item for its own lane. An agent with
 no role record may also do so after a lane binding in that outcome. The
 owner or coordinator may name another lane. Core checks that the lane has no piece in Build and
-finds the first item in Next with all recorded prerequisites finished. A refusal to take a later item names the one that
-can start. The move into Now and the new Build binding commit together.
-The move event's `lane_advance` records the lane and each earlier item's
-unfinished prerequisites. The earlier items retain their places in Next,
-and landing uses its existing ordering rules. Work in Review or landing
-leaves the lane free to take the next item.
+finds the first item in Next whose prerequisites can be used. In a release
+pipeline, an ordinary prerequisite in Wait can supply its exact frozen head
+when an independent Auditor has approved that head in the current round.
+Schema prerequisites wait for recorded Live completion. A shipped bundle
+can settle a slice through its recorded coverage. Prerequisites that would
+supply different heads wait until one exact base is sufficient.
+
+A refusal to take a later item names the one that can start. The move into
+Now and the new Build binding commit together. The move event's
+`lane_advance` records the lane and each earlier item's unfinished
+prerequisites. A stacked claim also records `build_base` with the exact
+`head_commit` and each approved prerequisite's number, piece, freeze
+revision, Wait entry and Audit receipt. The start result, piece view and
+work context show that base. The view lists `needs_recheck` when a
+prerequisite's recorded approval stops applying and `waiting_for_live` for
+prerequisites that still need a release. The earlier items retain their
+places in Next. A stacked build can complete Review. Its release waits
+until the recorded prerequisites are Live and its base needs no recheck.
+A prerequisite that returns to Review can clear recheck with a new Audit round
+on the same freeze. Its dependent Build lane steps aside while the recorded
+approval needs rechecking and can return when that exact source is approved
+again. Combine records the approved Wait entry it transferred so the dependent
+can recognize that source when it goes Live.
+Work in Review or landing leaves the lane free to take the next item.
+
+During an open judged window, ordinary Audit requests and Review continue.
+An ordinary piece remains in Review until the window closes and its entry
+to Wait is allowed.
 
 For a release pipeline, the owner or coordinator records explicit slice links with
 `item-edit OUTCOME PARENT --bundle-slices N,M` or `--track-slices N,M`. Each

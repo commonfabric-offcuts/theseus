@@ -86,7 +86,7 @@ def _build_actor(db, workspace):
     return None
 
 
-def _audit_verdict(db, piece, members, freeze, carry, authors, approval):
+def _audit_verdict(db, piece, members, freeze, carry, authors, approval, *, visible_at=None):
     if not authors:
         return None
     review = db.execute("SELECT round FROM pipeline_stage_entries WHERE seq=? AND piece_id=?",
@@ -103,6 +103,8 @@ def _audit_verdict(db, piece, members, freeze, carry, authors, approval):
             continue
         status, head, round_number, numbers = decision
         if head not in heads or round_number != review["round"] or not numbers <= wanted:
+            continue
+        if visible_at is not None and (is_held(db, row["id"], visible_at) or removal_value(db, row["id"]) is not None):
             continue
         audit = {"message_id": row["id"], "revision": revision}
         if len(members) == 1:
@@ -153,6 +155,9 @@ def _ordinary_member_state(store, db, workspace, piece, freeze, reading, members
                                               (workspace["id"],)).fetchone() is not None
     if not cache["offers_enabled"]:
         return None
+    base = store._build_base_view(db, workspace, piece["id"], stage, cache)
+    if base and (base["waiting_for_live"] or base["needs_recheck"]):
+        return {"status": "held", "reason": "a stacked prerequisite is waiting for Live or rechecking"}
     if reading["base_commit"] != landing_live_base(db, cache):
         return None
     item = members[0]
@@ -455,6 +460,8 @@ def _review_verdict_advance(store, db, actor, topic, message_id, now_ms):
         return None
     if dest["scope"] != "piece" or dest["gate"].get("owner"):
         return None
+    if target_stage == "wait":
+        store._hold_ordinary_wait(db, workspace_id, piece)
     ms = max(now_ms, freeze["at_ms"], piece["entered_ms"], message["sent_ms"])
     note = ""
     if target_stage == "build" and lane is not None and store._build_lane_piece(db, workspace_id, lane) is not None:
@@ -462,6 +469,8 @@ def _review_verdict_advance(store, db, actor, topic, message_id, now_ms):
     entry = dict(piece, seq=piece["entry_seq"], piece_id=piece["id"])
     store._leave(db, actor, entry, outcome, ms)
     store._enter(db, actor, piece, dest, 1, piece["size"], ms, note=note)
+    if target_stage == "wait":
+        store._sync_blocked_pieces_in_workspace(db, workspace_id, now=ms, stacked_only=True)
     if target_stage == "build":
         store._clear_piece_handoff(db, workspace_id, piece["id"], lane=lane)
         store._sync_build_lane_handoff(db, workspace_id, piece["id"], now=ms)
