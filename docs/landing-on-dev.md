@@ -95,9 +95,22 @@ Create their group
 folder with `tools/landing/new_folder.sh FIRST-SECOND`. In its specification,
 keep the two numbers and source piece IDs in the same order. Set `piece`
 to the first source piece and fill in the landing topic, release number, PR,
-title, file count, live base, candidate and tree. The candidate is the clean
-merge of the two exact carries in that order. Prepare one release dossier
-for the group, one card per item, and a merge body with both Pipeline numbers.
+title, file count, live base, candidate and tree. Merge the two exact carries
+in that order. If the startup archive is the sole conflict, run the following
+command from the in-progress group merge checkout before committing that merge.
+
+```sh
+/usr/bin/python3 -I /path/to/landing-kit/startup_archive_carry.py prepare-group FIRST_CARRY SECOND_CARRY LIVE
+```
+
+The command regenerates and stages the archive with the bundler pinned by
+Live. All other paths must match Git's merge. The sealed group comparison
+records `group_startup_archive` with the archive and module digests, the
+bundler tree, the ordered carries, the live base, and the compared commit and
+tree. Admission and publication both check the packed contents with the
+pinned bundler and bind the digest of the committed archive. A source
+conflict or mismatched packed contents stops the group. Prepare one release dossier for
+the group, one card per item, and a merge body with both Pipeline numbers.
 
 Run the group command directly.
 
