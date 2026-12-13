@@ -62,12 +62,13 @@ WHERE m.workspace_id=:workspace AND m.number=:number
 
 # The operation receipts retain explicit window transitions after the current
 # window record changes. Legacy receipts belong to the pipeline that shipped
-# in releases at the time of the transition.
+# in releases at the time of the transition. A close can identify an ambiguous
+# older opening even after the report ends, so bound the opening time only.
 AUDIT_TRANSITIONS = """
 SELECT json_extract(outcome,'$.result') AS state
 FROM operations
 WHERE kind='pipeline.audit_window_set' AND json_extract(outcome,'$.status')='committed'
-  AND json_extract(outcome,'$.result.at_ms')<:end
+  AND json_extract(outcome,'$.result.opened_ms')<:end
 ORDER BY rowid
 """
 

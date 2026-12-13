@@ -238,7 +238,7 @@ class PipelineReportCase(PipelineCase):
         with self.without_audit_workspace():
             self.assert_audit_close_survives_release_setting(None)
 
-    def test_legacy_audit_open_at_a_release_transfer_can_be_attributed_by_its_close(self):
+    def open_legacy_audit_at_release_transfer(self):
         target = {"workspace_id": "alternate"}
         self.committed(self.command("workspace.create", {"id": "alternate", "title": "Alternate pipeline"}))
         self.at(0)
@@ -253,11 +253,27 @@ class PipelineReportCase(PipelineCase):
                                     target, {"pipeline_revision": alternate["pipeline_revision"]}))
         self.committed(self.on(ships_in_releases=True))
         self.assertEqual(self.audit_window(19, True), opened)
+        return piece
+
+    def test_legacy_audit_open_at_a_release_transfer_can_be_attributed_by_its_close(self):
+        piece = self.open_legacy_audit_at_release_transfer()
         self.assertEqual(self.audit_window(20, False)["workspace_id"], "w1")
         self.at(30)
         self.wait(piece)
         stage = next(row for row in self.report()["stages"] if row["stage_id"] == "build")
         self.assertEqual((stage["inside_audit_ms"], stage["outside_audit_ms"]), (10 * MINUTE, 20 * MINUTE))
+
+    def test_short_window_matches_a_legacy_open_with_a_later_close(self):
+        piece = self.open_legacy_audit_at_release_transfer()
+        self.at(25)
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"},
+                                    {"piece_id": piece}))
+        self.audit_window(30, False)
+
+        for window in (None, "00:00-00:26"):
+            with self.subTest(window=window):
+                stage = next(row for row in self.report(window=window)["stages"] if row["stage_id"] == "build")
+                self.assertEqual((stage["inside_audit_ms"], stage["outside_audit_ms"]), (15 * MINUTE, 10 * MINUTE))
 
     def test_window_is_local_and_accepts_the_next_midnight_only_as_the_end(self):
         self.assertEqual(self.report(window="00:00-24:00")["end_ms"], MIDNIGHT + 23 * 60 * MINUTE)
