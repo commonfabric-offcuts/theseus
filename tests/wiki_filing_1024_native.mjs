@@ -16,11 +16,16 @@ try {
     { id: 'filing-live', title: 'Live field notes', mode: 'live', facts: [['The gauge was steady.', true], ['The trail was wet.', false]] },
     { id: 'filing-off', title: 'Private reading mode', mode: 'off', facts: [['The cairn was rebuilt.', false]] },
     { id: 'filing-empty', title: 'Empty filing queue', mode: 'off', facts: [] },
+    { id: 'filing-many', title: 'Full filing queue', mode: 'off',
+      facts: Array.from({ length: 25 }, (_, n) => [`Rain gauge reading ${n + 1}.`, false]) },
   ];
   const home = 'filing-wiki';
   const opened = await control({ method: 'navigation_topics', topics: [...topics, { id: home, title: 'Field wiki' }] });
   for (const [i, item] of topics.entries()) item.root = opened[i].result.message_id;
   const { wiki_id } = await control({ method: 'wiki_filing_1024', home, topics });
+  const noWiki = { id: 'filing-no-wiki-topic', title: 'Dossier without a wiki', workspace_id: 'filing-no-wiki' };
+  const [noWikiOpening] = await control({ method: 'navigation_topics', topics: [noWiki] });
+  noWiki.root = noWikiOpening.result.message_id;
   const count = async () => (await control({ method: 'agent_view', actor, name: 'knowledge_proposed', args: { wiki_id } })).count;
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const phone = engine === 'webkit', width = phone ? 390 : 1280;
@@ -54,7 +59,7 @@ try {
     return answer;
   });
   const before = await count();
-  assert.equal(before, 3);
+  assert.equal(before, 28);
   await open(topics[0]);
   assert.equal(reads.some(wikiRead), false, 'opening the topic reads no filing data');
   assert.equal(modules.some(path => path.endsWith('/wiki-filing.mjs')), false, 'the filing sheet is lazy');
@@ -89,6 +94,50 @@ try {
     }
   }
 
+  const committed = Promise.withResolvers(), drop = Promise.withResolvers();
+  let lostRecord = null;
+  const cutReply = async route => {
+    const request = route.request().postDataJSON();
+    if (request.kind !== 'knowledge.record_proposed' || lostRecord) return route.continue();
+    lostRecord = request;
+    try {
+      const response = await route.fetch();
+      const answer = await response.json();
+      assert.equal(answer.status, 'committed', JSON.stringify(answer));
+      committed.resolve();
+      await drop.promise;
+      await route.abort('failed');
+    } catch (error) {
+      committed.reject(error);
+    }
+  };
+  await page.route('**/api/command', cutReply);
+  try {
+    await menuChoice(topics[0], 'File to wiki…');
+    await press(sheet.getByRole('checkbox', { name: /The trail was wet/ }));
+    await press(sheet.getByRole('button', { name: 'Record 1', exact: true }));
+    await committed.promise;
+    await press(sheet.getByRole('button', { name: 'Close', exact: true }));
+    const failed = page.waitForEvent('requestfailed', { predicate: request =>
+      request.method() === 'POST' && new URL(request.url()).pathname === '/api/command' &&
+      request.postDataJSON().operation_id === lostRecord.operation_id });
+    drop.resolve();
+    await failed;
+    assert.equal(await count(), before - 1, 'the response was lost after the actual Record');
+    await menuChoice(topics[0], 'File to wiki…');
+    const [recovered] = await Promise.all([
+      receipt('knowledge.record_proposed'), press(sheet.getByRole('button', { name: 'Retry', exact: true })),
+    ]);
+    assert.equal(recovered.operation_id, lostRecord.operation_id);
+    assert.deepEqual(commands.filter(command => command.operation_id === lostRecord.operation_id), [lostRecord, lostRecord]);
+    const restoredUndo = page.locator('.kept-dossier-toast').filter({ hasText: 'Filed 1 fact from' }).getByRole('button', { name: 'Undo', exact: true });
+    await Promise.all([receipt('knowledge.record_undo'), press(restoredUndo)]);
+    assert.equal(await count(), before);
+  } finally {
+    drop.resolve();
+    await page.unroute('**/api/command', cutReply);
+  }
+
   const [marked] = await Promise.all([receipt('stack.aside'), menuChoice(topics[0], 'Mark done')]);
   assert.ok(marked.result.wiki_offer, JSON.stringify(marked.result));
   const offer = page.getByRole('button', { name: 'File to wiki (2)', exact: true });
@@ -118,10 +167,40 @@ try {
 
   await open(topics[2]);
   await menuChoice(topics[2], 'File to wiki…');
-  await sheet.getByText('Nothing new to file', { exact: true }).waitFor();
+  await sheet.getByText('Nothing from Fixture conversation filing-empty is waiting in Field wiki.', { exact: true }).waitFor();
   assert.equal(await sheet.getByRole('checkbox').count(), 0);
+  assert.equal(commands.filter(command => command.kind === 'wiki.file_dossier').length, 0);
+  const [asked] = await Promise.all([
+    receipt('wiki.file_dossier'), press(sheet.getByRole('button', { name: 'Ask archivist to read it', exact: true })),
+  ]);
+  await sheet.waitFor({ state: 'hidden' });
+  await page.getByText(/Asked archivist to read .* its facts will wait in Proposed/).waitFor();
+  const requests = commands.filter(command => command.kind === 'wiki.file_dossier');
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].target, { wiki_id, message_id: topics[2].root });
+  const wikiTopic = await control({ method: 'agent_view', actor, name: 'topic_messages', args: { topic_id: home } });
+  const ask = wikiTopic.items.find(item => item.id === asked.result.message_id);
+  assert.equal(ask.intent, 'ask');
+  assert.equal(ask.about.message_id, topics[2].root);
   assert.equal(await count(), before);
-  console.log(`${engine}: lazy filing, selective Record and Undo twice, Live offer, Off and empty states passed`);
+
+  await open(topics[3]);
+  await menuChoice(topics[3], 'File to wiki…');
+  await sheet.getByText(/25 facts for 0 pages/).waitFor();
+  assert.equal(await sheet.getByRole('checkbox').count(), 25);
+  if (phone) {
+    const record = sheet.getByRole('button', { name: 'Record 0', exact: true });
+    const bounds = await record.boundingBox();
+    assert.equal(await sheet.evaluate(dialog => dialog.scrollTop), 0);
+    assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 850, JSON.stringify(bounds));
+    await page.screenshot({ path: join(out, engine + '-filing-25.png') });
+  }
+  await press(sheet.getByRole('button', { name: 'Close', exact: true }));
+  await open(noWiki);
+  await menuChoice(noWiki, 'File to wiki…');
+  await sheet.getByText('No wiki in this outcome yet.', { exact: true }).waitFor();
+  assert.equal(await sheet.getByRole('button', { name: 'Ask archivist to read it', exact: true }).count(), 0);
+  console.log(`${engine}: lazy filing, exact Record replay and Undo, Live and Off, explicit keeper Ask, and long list passed`);
 } finally {
   await browser?.close();
   fixture.stdin.end();

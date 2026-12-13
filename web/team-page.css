@@ -1749,6 +1749,11 @@ dialog.wiki-filing {
 }
 .wiki-filing-value { display: block; font-family: var(--knowledge-serif); }
 .wiki-filing-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: .5rem; margin-top: .7rem; }
+@media (max-width: 760px) {
+  dialog.wiki-filing[open] { display: flex; flex-direction: column; }
+  .wiki-filing-facts { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; }
+  .wiki-filing-actions { flex: none; background: var(--knowledge-paper); }
+}
 .wiki-filing :is(button, select) {
   min-height: 44px;
   padding: .35rem .7rem;
@@ -1759,7 +1764,7 @@ dialog.wiki-filing {
   font: inherit;
 }
 .wiki-filing :focus-visible { outline: 2px solid var(--knowledge-accent); outline-offset: 2px; }
-.wiki-filing-actions button:last-child:not(:disabled) { color: var(--knowledge-accent); border-color: var(--knowledge-accent); }
+.wiki-filing-actions :is(button:nth-last-child(2), button:last-child):not(:disabled) { color: var(--knowledge-accent); border-color: var(--knowledge-accent); }
 .wiki-filing button:disabled { opacity: .55; }
 .knowledge-small-caps {
   margin: 0;

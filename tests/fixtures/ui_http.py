@@ -1090,6 +1090,9 @@ def main():
                         topics = request["topics"]
                         agent = on_team("wiki-filing")
                         home = {"topic_id": request["home"]}
+                        command("workspace.create", "wiki-filing-no-wiki", {
+                            "id": "filing-no-wiki", "title": "Outcome without a wiki", "team": [],
+                        })
                         wiki = command("wiki.create", "wiki-filing-wiki", {
                             "name": "Field wiki", "purpose": "keeps", "keeper_id": agent,
                         }, home)["result"]["wiki_id"]

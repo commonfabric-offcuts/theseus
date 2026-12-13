@@ -267,7 +267,7 @@ class WikiDossiers:
         db.set_progress_handler(lambda: time.monotonic() >= deadline, 250)
         try:
             rows = db.execute("""
-                SELECT w.id,w.name,t.id AS topic_id
+                SELECT w.id,w.name,w.keeper_id,t.id AS topic_id
                 FROM topics t INDEXED BY workspace_topics CROSS JOIN knowledge_wikis w INDEXED BY knowledge_wiki_topic
                   ON w.topic_id=t.id
                 WHERE t.workspace_id=:workspace AND t.id>=:after_topic
@@ -286,6 +286,14 @@ class WikiDossiers:
 
         def wiki_item(row):
             item = dict(row)
+            keeper = item.pop("keeper_id")
+            item["can_ask"] = False
+            if keeper is not None and keeper != actor:
+                try:
+                    self._wiki_keeper(db, keeper, workspace)
+                    item["can_ask"] = True
+                except Refusal:
+                    pass
             return dict(item, proposal_count=counts.get(row["id"], 0)) if offer is not None else item
 
         return _bounded_page(answer, rows, limit, wiki_item, lambda row: [row["topic_id"], row["id"]])

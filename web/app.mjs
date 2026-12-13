@@ -6439,7 +6439,7 @@ function wikiFilingScope() {
     !authorityReviewPending() && shell.page === page && owner === registry && !owner.disposed &&
     samePin(authority, owner.runtime.current);
   return {
-    current, binding: { instanceId, authority },
+    current, binding: { instanceId, authority, actorId: bootstrap.actor },
     read: async (name, args) => checkedView(await client.view(name, args, { readClass: 'foreground', whileBusy: current }), instanceId),
     send: request => client.command(request, { whileBusy: current }),
   };

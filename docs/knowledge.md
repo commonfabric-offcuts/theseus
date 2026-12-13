@@ -299,8 +299,8 @@ An offer count may be partial if it reaches the read deadline.
 
 `wiki_dossier_wikis` takes a public root `message_id`, an optional
 `done_only` flag, and a page limit and cursor. It lists current Wikis in
-the dossier's outcome. The cursor
-contains the owning topic ID and Wiki ID. With `done_only: true`, it lists
+the dossier's outcome and whether the reader can ask the keeper to read.
+The cursor contains the owning topic ID and Wiki ID. With `done_only: true`, it lists
 only the Wikis with a current Mark done offer and includes their proposed
 fact counts. This view runs on demand.
 
