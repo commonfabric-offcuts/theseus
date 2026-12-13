@@ -113,6 +113,14 @@ Alias in, New folder and Clear. Its Undo appears for six seconds after a
 saved change. New folder files the selection together and opens the folder’s
 name for editing.
 
+On desktop, dragging a selected row carries all selected topics. Dragging
+another row selects just that topic. Drop on a folder to move there or hold
+Option to add aliases. Drop on the outcome row to move to the top level.
+Hover over a folded folder for 600 ms to open it. The count and alias cue
+follow the pointer, and valid destinations highlight. Dropping between topic
+rows in the same list changes only the reader's order. Each saved drop offers
+Undo for six seconds.
+
 Pass the returned `undo.operation_id` as the target of `folder.place_undo`
 using a new request operation ID. Core reads the original placement receipt
 for the same actor and outcome, including a creation with topics. Undo

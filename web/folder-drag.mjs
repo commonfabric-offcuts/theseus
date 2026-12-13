@@ -1,0 +1,181 @@
+import { hasPlacement } from './topic-navigation.mjs';
+
+const TYPE = 'application/x-theseus-folder-topics';
+const TOPIC = 'a.nav-item[data-topic-id]';
+const HOVER_MS = 600;
+const rowEdge = (y, { top, bottom, height }) => {
+  const edge = Math.min(height / 3, 7);
+  return y <= top + edge ? 'before' : y >= bottom - edge ? 'after' : null;
+};
+
+export class FolderDrag {
+  constructor(outline) {
+    this.outline = outline;
+    this.doc = outline.doc;
+    outline.host.addEventListener('dragstart', event => this.start(event));
+    this.doc.addEventListener('dragover', event => this.over(event));
+    this.doc.addEventListener('drop', event => this.drop(event));
+    this.doc.addEventListener('dragend', () => this.clear());
+    outline.phoneMedia.addEventListener?.('change', () => { if (outline.phone) this.clear(); });
+    this.doc.addEventListener('dragleave', event => {
+      if (this.held && !event.relatedTarget && event.target === this.doc.documentElement) {
+        this.target(null);
+        this.tag.hidden = true;
+        this.line.hidden = true;
+      }
+    });
+  }
+
+  start(event) {
+    const { outline } = this, transfer = event.dataTransfer, handles = outline.handles;
+    if (!transfer || event.defaultPrevented || outline.phone || this.doc.getSelection?.()?.isCollapsed === false) return;
+    const row = event.target.closest?.(TOPIC);
+    const outcome = outline.outcomes.get(row?.closest('.ol-outcome')?.dataset.workspaceId);
+    if (!outcome || row.closest('[inert]')) return;
+    const selection = outline.folderSelection.selectForDrag(outcome, outline.loadedTopic(row), row);
+    if (!selection) return;
+    this.clear();
+    this.held = { ...selection, handles };
+    transfer.clearData();
+    transfer.setData(TYPE, 'topics');
+    transfer.effectAllowed = 'copyMove';
+
+    this.tag = this.doc.createElement('div');
+    this.tag.className = 'ol-topic-drag-tag';
+    this.tag.setAttribute('aria-hidden', 'true');
+    this.alias = this.doc.createElement('span');
+    this.alias.textContent = 'alias ↗';
+    this.tag.append(selection.ids.length === 1 ? '1 topic' : `${selection.ids.length} topics`, this.alias);
+    this.ghost = this.doc.createElement('span');
+    this.ghost.className = 'ol-topic-drag-ghost';
+    this.line = this.doc.createElement('span');
+    this.line.className = 'ol-topic-drop-line';
+    this.line.setAttribute('aria-hidden', 'true');
+    this.line.hidden = true;
+    this.doc.body.append(this.tag, this.ghost, this.line);
+    transfer.setDragImage(this.ghost, 0, 0);
+    this.paintTag(event);
+  }
+
+  current(event) {
+    return this.held && !this.outline.phone && this.outline.handles === this.held.handles &&
+      this.outline.folderSelection.admits(this.held.handles) && event.dataTransfer?.types.includes(TYPE);
+  }
+
+  paintTag(event) {
+    this.tag.hidden = false;
+    this.alias.hidden = !event.altKey;
+    this.tag.style.left = `${Math.min(event.clientX + 12, this.doc.defaultView.innerWidth - 128)}px`;
+    this.tag.style.top = `${Math.min(event.clientY + 14, this.doc.defaultView.innerHeight - 32)}px`;
+  }
+
+  destination(event) {
+    const node = event.target, { outcome, ids } = this.held;
+    if (node.closest?.('.ol-outcome') !== outcome.li || node.closest('[inert]')) return null;
+    const name = node.closest('.ol-folder-name');
+    if (name) {
+      const folder = outcome.folders.rows.get(name.closest('.ol-folder')?.dataset.folderId);
+      if (folder?.button === name) return { row: name, folder, style: 'inside', mode: event.altKey ? 'alias' : 'move' };
+    }
+    if (event.altKey) return null;
+    if (node.closest('.ol-row') === outcome.row) return { row: outcome.row, style: 'inside', mode: 'move' };
+    let row = node.closest(TOPIC);
+    const list = row?.parentElement ?? node.closest('.topic-list');
+    if (!list || !row && list !== node) return null;
+    const links = [...list.children].filter(link =>
+      link.matches(TOPIC) && link.getClientRects().length && hasPlacement(this.outline.loadedTopic(link)));
+    let style = row && rowEdge(event.clientY, row.getBoundingClientRect());
+    if (!row) {
+      // Roomy rows have a real margin between them. Either adjacent edge
+      // represents the same insertion point unless the row travels with us.
+      let nearest = 7;
+      for (const link of links) {
+        if (ids.includes(link.dataset.topicId)) continue;
+        const { left, right, top, bottom } = link.getBoundingClientRect();
+        if (event.clientX < left || event.clientX > right) continue;
+        const distance = Math.min(Math.abs(event.clientY - top), Math.abs(event.clientY - bottom));
+        if (distance >= nearest) continue;
+        nearest = distance;
+        row = link;
+        style = event.clientY < top ? 'before' : 'after';
+      }
+    }
+    if (!style || !links.includes(row) || ids.includes(row.dataset.topicId)) return null;
+    const group = links.map(link => link.dataset.topicId);
+    return ids.every(id => group.includes(id)) ? { row, group, style, mode: 'order' } : null;
+  }
+
+  over(event) {
+    if (!this.current(event)) return;
+    this.paintTag(event);
+    const to = this.destination(event);
+    this.target(to);
+    this.positionLine(to);
+    if (!to) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = to.mode === 'alias' ? 'copy' : 'move';
+  }
+
+  positionLine(to) {
+    this.line.hidden = to?.mode !== 'order';
+    if (this.line.hidden) return;
+    const { row, style } = to, before = style === 'before';
+    const step = before ? 'previousElementSibling' : 'nextElementSibling';
+    let boundary = row;
+    if (!before) {
+      for (let child = row.nextElementSibling; child?.dataset.parentTopicId === row.dataset.topicId;
+        child = child.nextElementSibling) {
+        if (child.childElementCount && child.getClientRects().length) boundary = child;
+      }
+    }
+    let neighbor = boundary[step];
+    while (neighbor && !neighbor.getClientRects().length) neighbor = neighbor[step];
+    const edge = boundary.getBoundingClientRect(), adjacent = neighbor?.getBoundingClientRect();
+    const gap = adjacent ? Math.max(0, before ? edge.top - adjacent.bottom : adjacent.top - edge.bottom) : 0;
+    const y = before ? edge.top - gap / 2 : edge.bottom + gap / 2;
+    const rail = row.closest('.rail')?.getBoundingClientRect(), footer = this.outline.folderSelection.bar;
+    const foot = footer.hidden ? rail?.bottom : footer.getBoundingClientRect().top;
+    if (rail && (y - 1 < rail.top || y + 1 > foot)) { this.line.hidden = true; return; }
+    const { left, width } = row.getBoundingClientRect();
+    Object.assign(this.line.style, { left: `${left}px`, top: `${y - 1}px`, width: `${width}px` });
+  }
+
+  target(to) {
+    if (to?.row === this.hover?.row && to?.style === this.hover?.style) return;
+    this.hover?.row.removeAttribute('data-folder-drop');
+    clearTimeout(this.timer);
+    this.hover = to;
+    if (!to) return;
+    to.row.dataset.folderDrop = to.style;
+    if (to.folder?.body.hidden) {
+      const { outcome, handles } = this.held;
+      this.timer = setTimeout(() => {
+        if (!this.outline.phone && this.outline.handles === handles && this.hover?.folder === to.folder &&
+            outcome.folders.rows.get(to.folder.folder.id) === to.folder) outcome.folders.setOpen(to.folder, true);
+      }, HOVER_MS);
+    }
+  }
+
+  drop(event) {
+    if (!this.current(event)) return;
+    const to = this.destination(event), held = this.held;
+    event.preventDefault();
+    this.clear();
+    if (!to || event.dataTransfer.getData(TYPE) !== 'topics') return;
+    if (to.mode === 'order') {
+      void this.outline.reorderDrop(held.outcome, to.group, held.ids, to.row.dataset.topicId, to.style === 'before');
+    } else {
+      this.outline.folderSelection.place(to.mode, to.folder?.folder.id ?? null,
+        to.folder?.folder.name ?? 'top level', held);
+    }
+  }
+
+  clear() {
+    this.target(null);
+    this.held = null;
+    this.tag?.remove();
+    this.ghost?.remove();
+    this.line?.remove();
+    this.tag = this.ghost = this.alias = this.line = null;
+  }
+}
