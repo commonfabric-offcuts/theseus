@@ -22,11 +22,11 @@ holds records.
 
 The outcome's owner and members, including agents, can manage its shared
 folders. The outcome must allow writes. Commands use the normal operation
-receipt and commit any change signal in the same transaction. Tree changes
-emit one workspace-scoped `folder` change naming the folder and its revision.
+receipt and commit any change signals in the same transaction. Tree changes
+emit a workspace-scoped `folder` change naming a folder and its revision.
+A folder move emits one change for each folder it moves or shifts.
 Placement batches emit one such change for the outcome's `placements` record.
-Current topic, sidebar, and outcome projections skip that change until they
-display folders.
+The sidebar and outcome use the change to refresh the topic tree and counts.
 
 Agents can use the [folder CLI verbs](agent-cli.md#everyday-verbs) for outcomes
 they belong to. The verbs take outcome, folder and topic IDs, and support
@@ -38,6 +38,8 @@ and delete take the last known folder revision with `--expected`.
 | `folder.create` | `{workspace_id}` | `{name, parent_id?, topic_ids?}` | No folder revision |
 | `folder.rename` | `{workspace_id, folder_id}` | `{name}` | `folder_revision` |
 | `folder.delete` | `{workspace_id, folder_id}` | `{}` | `folder_revision` |
+| `folder.move` | `{workspace_id, folder_id}` | `{parent_id, before_id?}` | `folder_revision` |
+| `folder.move_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
 | `folder.place` | `{workspace_id}` | `{topic_ids, dest, mode}` | No folder revision |
 | `folder.place_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
 
@@ -61,6 +63,33 @@ Its home topics move up to the parent, replacing an alias there for the same
 topic. At the outermost level their home is implicit. The deleted folder's
 aliases disappear. Topics and aliases in other surviving folders are kept.
 
+### Move a folder
+
+Move an entire folder to `parent_id` (null for the outermost level). Use
+`before_id` to name a child of that parent, or omit it to append. A move
+that would leave the folder in its current place is refused. The parent
+chain cannot pass through the moved folder, and the whole subtree must fit
+within the eight-level depth limit. Topics and aliases retain their folder
+IDs. The outline calculates their new ancestor counts from the new tree.
+
+The move opens a position at the destination and shifts the folders at
+and after that position. Siblings are ordered by `(position, id)`. The move
+makes enough room to preserve that order when existing positions tie. Each
+changed folder gets a new revision and a change row. The receipt has
+`workspace_id`, the moved `folder`, and `changes`, with each folder's
+`folder_id`, resulting `revision` and the `parent_id` and `position` in
+its `before` and `after` snapshots.
+
+`folder.move_undo` uses the forward receipt's `undo.operation_id` as its
+target, with a new request operation ID. It restores the moved folder and
+the shifted siblings to their exact prior positions. The receipt must be
+from the same actor and outcome. Undo refuses the entire reversal with
+`REVISION_CONFLICT` if a changed folder's revision moved, a required folder
+is gone, or the original placement would now form a cycle or exceed depth.
+A successful Undo returns `undo_of` and the resulting `folder` and
+`changes`. Retrying a command with its original request ID replays its
+receipt.
+
 ### Place a selection
 
 Supply 1 to 100 distinct ordinary topic IDs from the outcome. An open Build
@@ -83,6 +112,14 @@ A plain click with a selection clears it. The selection bar offers Move to,
 Alias in, New folder and Clear. Its Undo appears for six seconds after a
 saved change. New folder files the selection together and opens the folder’s
 name for editing.
+
+On desktop, dragging a selected row carries all selected topics. Dragging
+another row selects just that topic. Drop on a folder to move there or hold
+Option to add aliases. Drop on the outcome row to move to the top level.
+Hover over a folded folder for 600 ms to open it. The count and alias cue
+follow the pointer, and valid destinations highlight. Dropping between topic
+rows in the same list changes only the reader's order. Each saved drop offers
+Undo for six seconds.
 
 Pass the returned `undo.operation_id` as the target of `folder.place_undo`
 using a new request operation ID. Core reads the original placement receipt

@@ -642,8 +642,16 @@ def _claim(value):
         fields = {"kind", "item", "topic", "release", "with_deliveries"}
         if type(wake) is dict and wake.get("kind") == "restart":
             fields.add("source")
+        if type(wake) is dict and wake.get("kind") == "idle" and "reason" in wake:
+            if wake["reason"] != "unblocked":
+                raise RouteUnavailable("invalid_claim")
+            fields.add("reason")
         if type(wake) is dict and wake.get("kind") in ("ship", "handoff"):
             fields.add("workspace")
+            if wake.get("kind") == "handoff" and "reason" in wake:
+                if wake["reason"] != "blocked":
+                    raise RouteUnavailable("invalid_claim")
+                fields.add("reason")
             if "next_item" in wake:
                 item = wake["next_item"]
                 if (not isinstance(item, dict) or set(item) != {"number", "title"}

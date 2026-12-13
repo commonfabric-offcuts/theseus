@@ -1,20 +1,21 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [output] = process.argv.slice(2);
 assert.ok(output && process.env.AIM_CHROME && process.env.AIM_PLAYWRIGHT_CORE);
 await mkdir(output, { recursive: true });
-const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), crossings: [], errors: [] };
 let browser;
 
 try {
-  const { origin, agent } = await control({ method: 'ready' });
+  const { origin, actor, agent } = await control({ method: 'ready' });
   const topic = 'cover-scroll-912';
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Station register' }] });
   const committed = async request => {
@@ -36,12 +37,13 @@ try {
     `Entry ${index + 1}. Compare the evening count with the signed register before returning the books to the station.`)].join('\n\n');
   await committed({ method: 'stack_act', kind: 'stack.birth', operation_id: '912-birth',
     sender: agent, message_id: root, args: { reply_id: reply, nature: 'Fix', done_when: 'Check the register.', stands } });
-  await committed({ method: 'stack_act', kind: 'stack.cover', operation_id: '912-cover',
+  const { cover_revision: coverRevision } = await committed({ method: 'stack_act', kind: 'stack.cover', operation_id: '912-cover',
     sender: agent, message_id: root, args: { stands } });
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  const view = async (phone = false) => {
-    const context = await browser.newContext({ viewport: { width: phone ? 390 : 1280, height: phone ? 780 : 860 },
-      hasTouch: phone, isMobile: phone, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+  const view = async (width = 1280, touch = false) => {
+    const height = width === 1024 ? 768 : touch ? 780 : 860;
+    const context = await browser.newContext({ viewport: { width, height },
+      hasTouch: touch, isMobile: touch, deviceScaleFactor: 1, reducedMotion: 'reduce' });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
     page.on('pageerror', error => report.errors.push(error.message));
@@ -49,7 +51,7 @@ try {
     await page.locator('body[data-ready=true]').waitFor();
     const cover = page.locator(`#messages .reply-stack[data-stack="${root}"] > .dossier-cover`);
     await cover.getByText('Register entries', { exact: true }).waitFor();
-    report[phone ? 'phoneCover' : 'desktopCover'] = await cover.evaluate(box => ({
+    report[touch ? 'touchCover' : 'desktopCover'] = await cover.evaluate(box => ({
       height: box.scrollHeight, clip: box.clientHeight,
     }));
     // Leave physical space before and after the measured card even if the
@@ -160,37 +162,71 @@ try {
   assert.equal((await sample()).overflow, 'hidden');
   await context.close();
 
-  const phone = await view(true);
-  await phone.position(130);
-  const touch = await phone.context.newCDPSession(phone.page);
-  const swipe = async () => {
-    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: phone.x, y: 470 }] });
-    for (let step = 1; step <= 8; step++) {
-      await touch.send('Input.dispatchTouchEvent', {
-        type: 'touchMove', touchPoints: [{ x: phone.x, y: 470 - step * 21 }],
-      });
+  const question = ['Which register should the next shift keep?', ...Array.from({ length: 8 }, () =>
+    'Check the signed copy against the station index before putting the register on the handoff shelf.')].join('\n\n');
+  const options = ['Keep the signed copy', 'Replace the register', 'Wait for the next count'];
+  await committed({ method: 'agent_message', source: 'topic', sender: agent, whole_topic: true,
+    operation_id: '983-ask', topic_id: topic, body: question, post_args: {
+      reply_to: root, reply_without_quote: 'The question is about the whole register.',
+      addressees: [actor], intent: 'ask', go_ahead: false, ask_wait: {
+        root_id: root, cover_revision: coverRevision,
+        questions: [{ actor_id: actor, text: question, options, default: options[0], reason: null }],
+      },
+    } });
+  report.touchViews = [];
+  for (const width of [390, 375, 320, 1024]) {
+    const phone = await view(width, true);
+    await phone.position(130);
+    const field = phone.cover.locator('.cover-ask-field:enabled');
+    const touch = await phone.context.newCDPSession(phone.page);
+    const swipe = async (x, dy = 280) => {
+      const y = dy > 0 ? 605 : 270;
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      for (let step = 1; step <= 10; step++) {
+        await touch.send('Input.dispatchTouchEvent', {
+          type: 'touchMove', touchPoints: [{ x, y: Math.round(y - step * dy / 10) }],
+        });
+        await phone.page.waitForTimeout(18);
+      }
+      await phone.page.waitForTimeout(120);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    const start = await phone.sample();
+    assert.equal(await phone.page.evaluate(() => matchMedia('(pointer:coarse)').matches), true);
+    assert.equal(start.overflow, 'visible');
+    assert.ok(start.height > 780);
+    const askInView = async () => field.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      return rect.top > 160 && rect.bottom < innerHeight && node.contains(document.elementFromPoint(
+        rect.left + rect.width / 2, rect.top + rect.height / 2));
+    });
+    assert.equal(await askInView(), false);
+    for (let step = 0; step < 40 && !(await askInView()); step++) {
+      const previous = (await phone.sample()).page;
+      const top = await field.evaluate(node => node.getBoundingClientRect().top);
+      const distance = Math.min(280, Math.max(75, Math.abs(top - 420)));
+      await swipe(phone.x, top < 420 ? -distance : distance);
+      assert.notEqual((await phone.sample()).page, previous, `swipe moves the feed at ${width}px with the field at y=${top}`);
     }
-    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  };
-  const beforeSwipe = await phone.sample();
-  await swipe();
-  await phone.page.waitForFunction(y => window.scrollY > y, beforeSwipe.page);
-  const afterSwipe = await phone.sample();
-  assert.equal(afterSwipe.inner, beforeSwipe.inner);
-  assert.equal(afterSwipe.overflow, 'hidden');
-  report.phoneFeedDelta = afterSwipe.page - beforeSwipe.page;
-  await phone.idle();
-  await phone.position(130);
-  await phone.idle();
-  await phone.page.touchscreen.tap(phone.x, 470);
-  assert.equal((await phone.sample()).overflow, 'auto', 'a tap lights the cover');
-  const beforeReading = await phone.sample();
-  await swipe();
-  assert.ok((await phone.sample()).inner > beforeReading.inner, 'swipe reads inside the lit cover');
-  assert.equal((await phone.sample()).page, beforeReading.page);
-  report.phoneInnerDelta = (await phone.sample()).inner - beforeReading.inner;
+    assert.ok(await askInView(), `the Ask field can be reached at ${width}px by swiping`);
+    const reached = await phone.sample();
+    assert.equal(reached.inner, 0);
+    await phone.page.screenshot({ path: join(output, `ask-reached-${width}.png`), animations: 'disabled' });
+    const fieldBox = await field.boundingBox();
+    await phone.page.touchscreen.tap(fieldBox.x + fieldBox.width / 2, fieldBox.y + fieldBox.height / 2);
+    await phone.page.keyboard.type('Please check the signed copy.');
+    assert.equal(await field.inputValue(), 'Please check the signed copy.');
+    await field.blur();
+    const coverBox = await phone.cover.boundingBox();
+    const beside = Math.min(width - 5, Math.ceil(coverBox.x + coverBox.width + 5));
+    assert.equal(await phone.cover.evaluate((box, x) => box.contains(document.elementFromPoint(x, 605)), beside), false);
+    const previous = (await phone.sample()).page;
+    await swipe(beside);
+    await phone.page.waitForFunction(y => window.scrollY > y, previous);
+    report.touchViews.push({ width, feedDelta: reached.page - start.page, inner: reached.inner });
+    await phone.context.close();
+  }
   assert.deepEqual(report.errors, []);
-  await phone.context.close();
   console.log('PASS cover crossing, pointer rest, both scroll edges, focus, and native touch');
 } finally {
   await browser?.close();

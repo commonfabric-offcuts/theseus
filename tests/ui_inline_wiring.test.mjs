@@ -5119,7 +5119,7 @@ test('a covered dossier keeps its first sheet above every message through an edi
     assert.equal(standingWords.textContent || standingWords.children[0].textContent, stands);
     assert.equal(toggle.className, 'stack-toggle');
     assert.equal(tools.className, 'stack-tools');
-    assert.deepEqual(tools.children.map(button => button.dataset.tool), ['reply', 'menu', 'keep']);
+    assert.deepEqual(tools.children.map(button => button.dataset.tool), ['reply', 'dossier-reply', 'menu', 'keep']);
     assert.equal(replies.className, 'stack-replies');
     assert.equal(stackOf('m1').dataset.covered, 'true');
   };
