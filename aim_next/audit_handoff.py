@@ -297,15 +297,16 @@ class AuditHandoffs:
         previous = self._audit_window(db, workspace_id)
         _revision(envelope["expected"], "audit_window_revision", previous["revision"])
         if not previous["inferred"] and args["open"] == previous["open"]:
-            return dict(previous, workspace_id=workspace_id), []
+            return previous, []
         now = _now_ms()
         opened = now if args["open"] else previous.get("opened_ms")
         paused = [] if args["open"] else self._judged_work(db, workspace_id, _open_pieces(db, workspace_id))
         record = dict(revision=previous["revision"] + 1, open=args["open"], inferred=False,
-                      opened_ms=opened, closed_ms=None if args["open"] else now, by=actor, at_ms=now, paused=paused)
+                      opened_ms=opened, closed_ms=None if args["open"] else now, by=actor, at_ms=now,
+                      paused=paused, workspace_id=workspace_id)
         _save(db, WINDOW + workspace_id, record)
         self._bump(db, workspace_id, "audit-window")
-        return dict(record, workspace_id=workspace_id), []
+        return record, []
 
     def _waiting_ordinary_source(self, db, workspace, piece):
         entry = self._open_entry(db, piece["id"])

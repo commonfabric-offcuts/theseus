@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
 from unittest.mock import patch
 
-from aim_next import cli
+from aim_next import audit_handoff, cli
 from aim_next.profile import write_profile
 import test_piece_clock_1199 as clock_fixture
 from test_pipeline_steering import PipelineCase
@@ -214,15 +215,24 @@ class PipelineReportCase(PipelineCase):
     def test_audit_close_and_release_setting_at_the_same_time_keep_the_closed_interval(self):
         self.assert_audit_close_survives_release_setting("w1")
 
+    @contextmanager
     def without_audit_workspace(self):
         original = type(self.store)._command_pipeline_audit_window_set
+        save = audit_handoff._save
 
         def legacy(store, db, actor, envelope):
             result, affected = original(store, db, actor, envelope)
             result.pop("workspace_id")
             return result, affected
 
-        return patch.object(type(self.store), "_command_pipeline_audit_window_set", legacy)
+        def legacy_save(db, key, record):
+            if key.startswith(audit_handoff.WINDOW):
+                record = {field: value for field, value in record.items() if field != "workspace_id"}
+            save(db, key, record)
+
+        with patch.object(type(self.store), "_command_pipeline_audit_window_set", legacy), \
+                patch.object(audit_handoff, "_save", legacy_save):
+            yield
 
     def test_legacy_audit_close_at_the_release_setting_time_keeps_the_closed_interval(self):
         with self.without_audit_workspace():
@@ -234,15 +244,16 @@ class PipelineReportCase(PipelineCase):
         self.at(0)
         _, piece = self.start("Build crossing legacy Audit window")
         with self.without_audit_workspace():
-            self.audit_window(10, True)
-            self.committed(self.on(ships_in_releases=False))
-            alternate = self.committed(self.command("pipeline.configure", {"enabled": True, "ships_in_releases": True},
-                                                    target, {"pipeline_revision": 0}))
-            self.at(19)
-            self.committed(self.command("pipeline.configure", {"enabled": True, "ships_in_releases": False},
-                                        target, {"pipeline_revision": alternate["pipeline_revision"]}))
-            self.committed(self.on(ships_in_releases=True))
-            self.audit_window(20, False)
+            opened = self.audit_window(10, True)
+        self.committed(self.on(ships_in_releases=False))
+        alternate = self.committed(self.command("pipeline.configure", {"enabled": True, "ships_in_releases": True},
+                                                target, {"pipeline_revision": 0}))
+        self.at(19)
+        self.committed(self.command("pipeline.configure", {"enabled": True, "ships_in_releases": False},
+                                    target, {"pipeline_revision": alternate["pipeline_revision"]}))
+        self.committed(self.on(ships_in_releases=True))
+        self.assertEqual(self.audit_window(19, True), opened)
+        self.assertEqual(self.audit_window(20, False)["workspace_id"], "w1")
         self.at(30)
         self.wait(piece)
         stage = next(row for row in self.report()["stages"] if row["stage_id"] == "build")
