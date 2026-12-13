@@ -39,20 +39,19 @@ on:
 permissions:
   contents: read
 
-# A pull request's newer push supersedes its older head, so its run is cancelled. Every push to a release branch
-# is a merged train's head: its run is that head's judgment and the next train's control, so it runs to the end,
-# grouped by its ref and commit together, since one commit can be pushed to two branches (each needs its own verdict).
+# Keep only the latest PR and serving-branch push. Other branch pushes,
+# including lookahead, keep a group per run so their verdicts retain history.
 concurrency:
-  group: checks-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  group: checks-${{ github.event_name }}-${{ github.ref }}${{ github.event_name == 'push' && github.ref != 'refs/heads/release/first-01' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name != 'push' || github.ref == 'refs/heads/release/first-01' }}
 
 env:
   # The versions the Mac's harnesses run against (the release check's summaries name them).
   CHROME_VERSION: 156.0.8078.47
   PLAYWRIGHT_VERSION: 1.63.0
-  # Item 416: twelve browser shards divide the long Rail and Notebook modes.
-  # Four Python partitions, Node, deploy refusals and replay have independent jobs and limits.
-  BROWSER_SHARDS: 12
+  # Rail, Notebook and Reading each divide their Chromium and WebKit modes.
+  # Seven Python partitions, Node, deploy refusals and replay run separately.
+  BROWSER_SHARDS: 15
 
 jobs:
   plan:
