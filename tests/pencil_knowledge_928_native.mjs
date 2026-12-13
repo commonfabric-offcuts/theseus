@@ -89,12 +89,13 @@ try {
       await card.getByText(remote, { exact: true }).waitFor();
       await card.getByText('Everyone on Estuary project, including its agents', { exact: true }).waitFor();
       await card.getByRole('link', { name: 'Field notes' }).waitFor();
+      assert.equal(await card.getByText('Estuary project', { exact: true }).getAttribute('data-color'), 'violet');
       const [listBox, cardBox] = await Promise.all([knowledge.boundingBox(), card.boundingBox()]);
       assert.ok(width > 760 ? cardBox.x >= listBox.x + listBox.width : cardBox.y >= listBox.y + listBox.height,
         JSON.stringify({ listBox, cardBox }));
       const variant = width + '-' + colorScheme + '.png';
       await page.screenshot({ path: join(output, 'fact-search-' + variant) });
-      await card.locator('.knowledge-card').screenshot({ path: join(output, 'fact-card-' + variant) });
+      await card.screenshot({ path: join(output, 'fact-card-' + variant) });
       await card.getByRole('button', { name: 'Pin', exact: true }).click();
       await card.getByRole('button', { name: 'Unpin', exact: true }).waitFor();
       await card.getByRole('button', { name: 'Link into…' }).click();
