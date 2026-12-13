@@ -21,6 +21,7 @@ export class FolderDrag {
       if (this.held && !event.relatedTarget && event.target === this.doc.documentElement) {
         this.target(null);
         this.tag.hidden = true;
+        this.line.hidden = true;
       }
     });
   }
@@ -47,7 +48,11 @@ export class FolderDrag {
     this.tag.append(selection.ids.length === 1 ? '1 topic' : `${selection.ids.length} topics`, this.alias);
     this.ghost = this.doc.createElement('span');
     this.ghost.className = 'ol-topic-drag-ghost';
-    this.doc.body.append(this.tag, this.ghost);
+    this.line = this.doc.createElement('span');
+    this.line.className = 'ol-topic-drop-line';
+    this.line.setAttribute('aria-hidden', 'true');
+    this.line.hidden = true;
+    this.doc.body.append(this.tag, this.ghost, this.line);
     transfer.setDragImage(this.ghost, 0, 0);
     this.paintTag(event);
   }
@@ -105,9 +110,23 @@ export class FolderDrag {
     this.paintTag(event);
     const to = this.destination(event);
     this.target(to);
+    this.positionLine(to);
     if (!to) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = to.mode === 'alias' ? 'copy' : 'move';
+  }
+
+  positionLine(to) {
+    this.line.hidden = to?.mode !== 'order';
+    if (this.line.hidden) return;
+    const { row, style } = to, before = style === 'before';
+    const step = before ? 'previousElementSibling' : 'nextElementSibling';
+    let neighbor = row[step];
+    while (neighbor && !neighbor.getClientRects().length) neighbor = neighbor[step];
+    const box = row.getBoundingClientRect(), adjacent = neighbor?.getBoundingClientRect();
+    const gap = adjacent ? Math.max(0, before ? box.top - adjacent.bottom : adjacent.top - box.bottom) : 0;
+    const y = before ? box.top - gap / 2 : box.bottom + gap / 2;
+    Object.assign(this.line.style, { left: `${box.left}px`, top: `${y - 1}px`, width: `${box.width}px` });
   }
 
   target(to) {
@@ -145,6 +164,7 @@ export class FolderDrag {
     this.held = null;
     this.tag?.remove();
     this.ghost?.remove();
-    this.tag = this.ghost = this.alias = null;
+    this.line?.remove();
+    this.tag = this.ghost = this.alias = this.line = null;
   }
 }

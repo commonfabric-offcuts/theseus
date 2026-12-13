@@ -66,7 +66,12 @@ try {
   const link = (id, topic) => rows(id).and(page.locator(`a[data-topic-id="${topic}"]`));
   const topLevel = outcome.locator(':scope > .ol-row');
   const tag = page.locator('.ol-topic-drag-tag');
+  const line = page.locator('.ol-topic-drop-line');
   const undo = page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true });
+  const flushFoot = () => page.waitForFunction(() => {
+    const rail = document.getElementById('rail'), bar = rail.querySelector('.ol-selection-bar');
+    return Math.abs(rail.getBoundingClientRect().bottom - bar.getBoundingClientRect().bottom) < 1;
+  });
 
   currentRead = { id: ids[2], reads: [] };
   await page.goto(origin + '/?topic=' + ids[2]);
@@ -103,8 +108,14 @@ try {
       }
       await page.mouse.move(b.x + b.width / 2, yTarget, { steps: 8 });
       await page.mouse.move(b.x + b.width / 2 + 1, yTarget);
-      if (edge) await page.locator('[data-folder-drop="before"],[data-folder-drop="after"]').waitFor();
-      else await to.and(page.locator('[data-folder-drop="inside"]')).waitFor();
+      if (edge) {
+        await line.waitFor();
+        const marker = await line.boundingBox();
+        const next = await edge.boundingBox();
+        assert.equal(marker.height, 2);
+        assert(Math.abs(marker.width - b.width) < 1);
+        assert(marker.y + 1 > b.y + b.height && marker.y + 1 < next.y, 'straight line sits in the gap');
+      } else await to.and(page.locator('[data-folder-drop="inside"]')).waitFor();
     };
     const drop = async (alt = false) => {
       await page.mouse.up();
@@ -121,6 +132,7 @@ try {
 
     await link(home.id, ids[0]).click({ modifiers: ['Meta'] });
     await link(home.id, ids[1]).click({ modifiers: ['Meta'] });
+    await flushFoot();
     await startDrag(link(home.id, ids[0]), head(dest.id));
     assert.match(await tag.textContent(), /2 topics/u);
     await page.waitForFunction(id => document.querySelector(`.ol-folder[data-folder-id="${id}"] > .ol-folder-name`)
@@ -160,6 +172,8 @@ try {
     await page.locator('html[data-rail-roomy]').waitFor();
     await link(home.id, beforeOrder[2]).click({ modifiers: ['Meta'] });
     await link(home.id, beforeOrder[3]).click({ modifiers: ['Meta'] });
+    await flushFoot();
+    await page.screenshot({ path: out + '/roomy-foot.png' });
     await startDrag(link(home.id, beforeOrder.at(-1)), link(home.id, beforeOrder[0]), { edge: link(home.id, beforeOrder[1]) });
     await page.screenshot({ path: out + '/between-topics.png' });
     let confirmOrder, leaveOrder;
