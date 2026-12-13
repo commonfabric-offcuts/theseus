@@ -121,12 +121,23 @@ export class FolderDrag {
     if (this.line.hidden) return;
     const { row, style } = to, before = style === 'before';
     const step = before ? 'previousElementSibling' : 'nextElementSibling';
-    let neighbor = row[step];
+    let boundary = row;
+    if (!before) {
+      for (let child = row.nextElementSibling; child?.dataset.parentTopicId === row.dataset.topicId;
+        child = child.nextElementSibling) {
+        if (child.childElementCount && child.getClientRects().length) boundary = child;
+      }
+    }
+    let neighbor = boundary[step];
     while (neighbor && !neighbor.getClientRects().length) neighbor = neighbor[step];
-    const box = row.getBoundingClientRect(), adjacent = neighbor?.getBoundingClientRect();
-    const gap = adjacent ? Math.max(0, before ? box.top - adjacent.bottom : adjacent.top - box.bottom) : 0;
-    const y = before ? box.top - gap / 2 : box.bottom + gap / 2;
-    Object.assign(this.line.style, { left: `${box.left}px`, top: `${y - 1}px`, width: `${box.width}px` });
+    const edge = boundary.getBoundingClientRect(), adjacent = neighbor?.getBoundingClientRect();
+    const gap = adjacent ? Math.max(0, before ? edge.top - adjacent.bottom : adjacent.top - edge.bottom) : 0;
+    const y = before ? edge.top - gap / 2 : edge.bottom + gap / 2;
+    const rail = row.closest('.rail')?.getBoundingClientRect(), footer = this.outline.folderSelection.bar;
+    const foot = footer.hidden ? rail?.bottom : footer.getBoundingClientRect().top;
+    if (rail && (y - 1 < rail.top || y + 1 > foot)) { this.line.hidden = true; return; }
+    const { left, width } = row.getBoundingClientRect();
+    Object.assign(this.line.style, { left: `${left}px`, top: `${y - 1}px`, width: `${width}px` });
   }
 
   target(to) {

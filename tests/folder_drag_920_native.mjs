@@ -19,7 +19,9 @@ let browser, page, serial = 0;
 try {
   const { actor, agent, origin } = await control({ method: 'ready' });
   const ids = ['drag-first', 'drag-second', 'drag-third', 'drag-fourth'];
-  for (const receipt of await control({ method: 'navigation_topics', topics: ids.map(id => ({ id, title: id })) })) committed(receipt);
+  const openings = (await control({ method: 'navigation_topics', topics: ids.map(id => ({ id, title: id })) })).map(committed);
+  committed(await control({ method: 'stack_act', sender: actor, message_id: openings[2].message_id,
+    kind: 'message.star', args: { starred: true }, operation_id: 'drag920-star' }));
   const folder = (kind, args) => control({ method: 'folder', kind, args,
     target: { workspace_id: 'w1' }, operation_id: 'drag920-' + ++serial }).then(committed);
   const home = (await folder('folder.create', { name: 'Home', topic_ids: ids })).folder;
@@ -91,7 +93,7 @@ try {
   currentRead = null;
 
   if (mode !== 'reads-only') {
-    const startDrag = async (from, to, { alt = false, edge = null } = {}) => {
+    const startDrag = async (from, to, { alt = false, edge = null, afterGroup = null } = {}) => {
       const a = await from.boundingBox();
       const x = a.x + a.width / 2, y = a.y + a.height / 2;
       await page.mouse.move(x, y);
@@ -100,7 +102,7 @@ try {
       await tag.waitFor();
       if (alt) await page.keyboard.down('Alt');
       const b = await to.boundingBox();
-      let yTarget = b.y + b.height / 2;
+      let yTarget = afterGroup ? b.y + b.height - 2 : b.y + b.height / 2;
       if (edge) {
         const next = await edge.boundingBox();
         yTarget = Math.round((b.y + b.height + next.y) / 2);
@@ -108,7 +110,11 @@ try {
       }
       await page.mouse.move(b.x + b.width / 2, yTarget, { steps: 8 });
       await page.mouse.move(b.x + b.width / 2 + 1, yTarget);
-      if (edge) {
+      if (afterGroup) {
+        await line.waitFor();
+        const marker = await line.boundingBox(), group = await afterGroup.boundingBox();
+        assert(marker.y + 1 >= group.y + group.height, 'the insertion line follows the starred children');
+      } else if (edge) {
         await line.waitFor();
         const marker = await line.boundingBox();
         const next = await edge.boundingBox();
@@ -170,6 +176,13 @@ try {
     const beforeOrder = await order();
     await page.getByRole('button', { name: 'Roomy', exact: true }).click();
     await page.locator('html[data-rail-roomy]').waitFor();
+    const stars = box(home.id).locator(`.ol-dossiers[data-parent-topic-id="${ids[2]}"]:not(.ol-pages)`);
+    await stars.waitFor();
+    await startDrag(link(home.id, ids[0]), link(home.id, ids[2]), { afterGroup: stars });
+    await page.mouse.move(500, 300);
+    await page.mouse.up();
+    await tag.waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
     await link(home.id, beforeOrder[2]).click({ modifiers: ['Meta'] });
     await link(home.id, beforeOrder[3]).click({ modifiers: ['Meta'] });
     await flushFoot();
