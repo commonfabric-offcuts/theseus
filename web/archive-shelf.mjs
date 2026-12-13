@@ -502,7 +502,11 @@ export class ArchiveShelf {
     const title = replica.querySelector('.shelf-title').textContent;
     const items = [{ label: 'Bring back', glyph: 'back', act: () => this.restore(stack, title) }];
     if (this.markDone && !positionOf(stack)?.aside_done) {
-      items.push(markDoneMenuItem(() => this.markDone(stack, title, () => this.replicas.get(id))));
+      // A refresh can replace a loaded archive page with the first page.
+      const focusRow = () => this.replicas.get(id) ??
+        this.root.querySelector('.archive-shelf-more:not([hidden]):not(:disabled)') ??
+        this.row.querySelector('.shelf-dossier');
+      items.push(markDoneMenuItem(() => this.markDone(stack, title, focusRow)));
     }
     const tags = this.tagArchived?.(id, replica);
     if (tags) items.push(tags);

@@ -176,16 +176,21 @@ try {
     await shelf(next).waitFor();
     const shelfButton = shelf(next).locator('..').locator('.shelf-menu');
     if (phone) await press(shelfButton);
-    else await shelf(next).click({ button: "right" });
+    else {
+      await shelf(next).scrollIntoViewIfNeeded();
+      await shelf(next).press('Shift+F10');
+    }
     const shelfDone = option(/^Mark done/);
     await shelfDone.waitFor();
     const marked = asideReceipt(next, args => args.done === true);
-    await press(shelfDone);
+    if (phone) await press(shelfDone);
+    else await shelfDone.press('Enter');
     assert.equal((await marked).through, prior.through);
     await shelf(next).locator('.shelf-done').waitFor();
     await notice.waitFor();
     const unmarked = asideReceipt(next, args => Boolean(args.undo_done));
     if (phone) await undo();
+    else if (engine === 'webkit') await notice.getByRole('button', { name: /Undo/ }).press('Space');
     else {
       const undoButton = notice.getByRole('button', { name: /Undo/ });
       await undoButton.focus();
