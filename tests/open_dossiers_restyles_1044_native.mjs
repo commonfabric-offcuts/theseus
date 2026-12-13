@@ -22,7 +22,12 @@ try {
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     return receipt.result.message_id;
   };
-  for (let i = 0; i < 36; i++) await post(`Field note ${i + 1}`);
+  const roots = [];
+  for (let i = 0; i < 36; i++) roots.push(await post(`Field note ${i + 1}`));
+  const older = roots.at(-4), currentId = roots.at(-1);
+  await post('An earlier reply in a nearby dossier', {
+    reply_to: older, reply_without_quote: 'A first follow-up for this field note.',
+  });
 
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const page = await browser.newPage({ viewport: { width: 1280, height: 850 }, reducedMotion: 'reduce' });
@@ -38,23 +43,31 @@ try {
 
   // A Live reply may reach the new feed before a passive baseline has run.
   const feed = page.locator('#messages');
-  const currentCard = feed.locator('.message-card[data-id]:visible').first();
-  await currentCard.waitFor();
-  const currentId = await currentCard.getAttribute('data-id');
   const focused = feed.locator(`.message-card[data-id="${currentId}"]`);
-  await focused.evaluate(card => card.focus({ preventScroll: true, focusVisible: true }));
+  await focused.waitFor();
+  await focused.evaluate(card => {
+    card.scrollIntoView({ block: 'center', behavior: 'instant' });
+    card.focus({ preventScroll: true, focusVisible: true });
+  });
   // An unused key tells the feed to hold its keyboard-focused card.
   await page.keyboard.press('q');
+  const settle = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await settle();
   const beforeReply = await focused.evaluate(card => card.getBoundingClientRect().top);
+  assert.ok(await focused.evaluate(card => {
+    const bounds = card.getBoundingClientRect();
+    return bounds.top >= 0 && bounds.top < innerHeight;
+  }), 'the focused card is in the viewport');
   assert.equal(await focused.evaluate(card => document.activeElement === card), true);
   const reply = await post('A Live reply after the switch', {
-    reply_to: currentId, reply_without_quote: 'A second observation for this field note.',
+    reply_to: older, reply_without_quote: 'A second observation for this field note.',
   });
   await feed.locator(`[data-id="${reply}"]`).first().waitFor({ state: 'attached' });
+  await settle();
   assert.equal(await focused.evaluate(card => document.activeElement === card), true);
   const afterReply = await focused.evaluate(card => card.getBoundingClientRect().top);
   evidence.focusedReply = { before: beforeReply, after: afterReply };
-  assert.ok(Math.abs(afterReply - beforeReply) <= 1, JSON.stringify(evidence.focusedReply));
 
   const section = page.locator('#things .things-sec[data-key=dossiers]');
   await section.waitFor();

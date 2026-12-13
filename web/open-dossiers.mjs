@@ -568,7 +568,7 @@ export class OpenDossiers {
     const needsRead = () => page.dirty || page.moreRequest && !page.error;
     if (!needsRead() || page.queued || page.busy || (!deferVisibility && !this.seen(page))) return;
     page.queued = true;
-    this.win.requestAnimationFrame(() => {
+    afterPaint(this.win, () => {
       page.queued = false;
       if (needsRead() && this.seen(page)) this.load(page);
     });
@@ -1044,14 +1044,16 @@ export class OpenDossiers {
     const rail = list?.closest('#things');
     const popup = holdScroll(this.popup?.open ? this.popList.box : null, ROW);
     const rows = holdScroll(list, ROW, rail);
-    // Keep the list's frame in the outer rail. An inner scroll clamp
-    // changes the row's position inside that frame, not the rail's layout.
-    const right = holdScroll(rail, `.things-head, .things-sec > summary, .open-dossiers-list, .things-list > li,
-      .things-thumbs > a, .archive-shelf-head, .shelf-dossier, .archive-shelf details > summary`);
+    // The outer rail keeps its leading edge at zero. Once scrolled, hold
+    // the list's frame separately from the rows in the inner scrollport.
+    const railTop = rail?.scrollTop ?? 0;
+    const right = railTop ? holdScroll(rail, `.things-head, .things-sec > summary, .open-dossiers-list, .things-list > li,
+      .things-thumbs > a, .archive-shelf-head, .shelf-dossier, .archive-shelf details > summary`) : null;
     const ports = [popup, rows, right].filter(Boolean);
     return {
       restore: () => ports.forEach(port => port.restore()),
-      unchanged: () => ports.every(port => port.unchanged()),
+      unchanged: () => ports.every(port => port.unchanged()) &&
+        Boolean(right || !rail || (rail.isConnected && rail.scrollTop === railTop)),
     };
   }
 
