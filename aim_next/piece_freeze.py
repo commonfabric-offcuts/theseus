@@ -130,10 +130,11 @@ class PieceFreezes:
                           "ORDER BY seq DESC LIMIT 1", (need["piece_id"], parent["id"])).fetchone()
         if not wait or wait["stage_id"] != "wait" or wait["left_outcome"] != "combined":
             return False
-        transfer = json.loads(fact["payload"]).get("approved_build_sources", {}).get(need["piece_id"])
-        if not transfer:
+        payload = json.loads(fact["payload"])
+        if "approved_build_sources" not in payload:
             return wait["seq"] == need["wait_entry"]
-        return (transfer["freeze_revision"] == need["freeze_revision"]
+        transfer = payload["approved_build_sources"].get(need["piece_id"])
+        return (transfer is not None and transfer["freeze_revision"] == need["freeze_revision"]
                 and transfer["wait_entry"] == wait["seq"] >= need["wait_entry"])
 
     def _release_freeze(self, db, workspace_id, release_id):

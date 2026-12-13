@@ -238,7 +238,10 @@ class AuditHandoffCase(PipelineCase):
     def test_ordinary_stack_keeps_recheck_when_a_return_reuses_the_old_round(self):
         self._stacked_ordinary_release(review_again=1)
 
-    def _stacked_ordinary_release(self, round_two=None, review_again=2):
+    def test_ordinary_stack_keeps_recheck_if_original_approval_is_held_before_combine(self):
+        self._stacked_ordinary_release(hold_original=True)
+
+    def _stacked_ordinary_release(self, round_two=None, review_again=2, hold_original=False):
         self.stages(dict(stage_id="build", name="Build"),
                     dict(stage_id="review", name="Review", rounds="together"),
                     dict(stage_id="wait", name="Wait to combine"),
@@ -259,7 +262,11 @@ class AuditHandoffCase(PipelineCase):
         }, WORKSPACE, actor="agent-a"))
         child = result["piece_id"]
         self.assertFalse(self.sql("SELECT value FROM metadata WHERE key=?", (HANDOFF + child,)))
-        recheck = [self.number] if round_two == "hold" or review_again == 1 else []
+        recheck = [self.number] if round_two == "hold" or review_again == 1 or hold_original else []
+        if hold_original:
+            self.post(f"(codex) hold item {self.number}, round 1 at {HEAD}", topic=self.topic, actor="agent-b")
+            self.assertEqual(self.item(self.number)["stage"]["stage_id"], "wait")
+            self.assertEqual(self.item(item)["piece"]["build_base"]["needs_recheck"], recheck)
         if round_two is not None or review_again == 1:
             target = {"piece_id": self.piece}
             self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "round": review_again,

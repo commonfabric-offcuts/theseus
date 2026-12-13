@@ -1788,9 +1788,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             self._leave(db, actor, entry, "combined", ms)
             numbers += members
         self._enter(db, actor, {"id": release_id, "workspace_id": workspace["id"]}, first, 1, None, ms, args.get("ask_message_id"))
-        payload = {"release": release_id, "pieces": list(dict.fromkeys(piece_ids)), "numbers": numbers}
-        if approved_build_sources:
-            payload["approved_build_sources"] = approved_build_sources
+        payload = {"release": release_id, "pieces": list(dict.fromkeys(piece_ids)), "numbers": numbers,
+                   "approved_build_sources": approved_build_sources}
         if ordinary_group:
             payload["ordinary_group"] = ordinary_group
         if train_sources is not None:
