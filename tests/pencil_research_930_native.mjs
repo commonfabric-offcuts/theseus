@@ -93,10 +93,12 @@ try {
       const { items } = await control({ method: 'agent_view', actor: 'researcher', name: 'deliveries', args: {} });
       const deliveries = items.filter(item => item.topic.id === url.searchParams.get('topic'));
       assert.equal(deliveries.length, 1, JSON.stringify(items));
+      assert.equal(deliveries[0].message.body.split('\n')[0], word);
       const { topic } = await control({ method: 'agent_view', actor: 'researcher', name: 'topic',
         args: { topic_id: url.searchParams.get('topic') } });
       assert.equal(topic.title, 'Find out: ' + word);
       assert.equal(topic.workspace_id, 'research-outcome');
+      await page.getByText(word, { exact: true }).first().waitFor();
       await page.screenshot({ path: join(output, `find-out-${width}.png`) });
       await page.goto(origin + '/?workspace=research-outcome');
       await ready();

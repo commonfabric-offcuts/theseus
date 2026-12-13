@@ -28,7 +28,9 @@ class ResearchCase(ReaderCase):
         request = self.source({"kind": "message", "id": dossier}, actor="researcher")
         self.assertEqual(request["intent"], "ask")
         self.assertEqual(request["addressees"], ["researcher"])
-        self.assertIn("    Estuary birds", request["body"])
+        heading, instructions = request["body"].split("\n\n", 1)
+        self.assertEqual(heading, "Estuary birds")
+        self.assertIn("Record sourced facts in this dossier", instructions)
         self.assertEqual(self.sql("SELECT workspace_id,title FROM topics WHERE id=?", (topic,)),
                          [("w2", "Find out: Estuary birds")])
         self.assertEqual(self.sql("SELECT recipient_id,state FROM deliveries WHERE message_id=?", (dossier,)),

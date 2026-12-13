@@ -442,14 +442,13 @@ class Knowledge:
             raise Refusal("FORBIDDEN", "The research agent is unavailable in this outcome")
 
         topic_id = "t-" + uuid.uuid4().hex
-        title = "Find out: " + " ".join(query.split())
+        question = " ".join(query.split())
+        title = "Find out: " + question
         self._open_topic(db, actor, topic_id, workspace, title, [researcher],
                          Refusal("INVALID_ARGUMENT", "Give the Research query a title"))
-        question = "\n".join("    " + line for line in query.strip().splitlines())
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, {
-            "body": "Please investigate this search query. Record sourced facts in this dossier "
-                    "and a findings page in this outcome's Notebook. Reply here with the page and any open questions.\n\n"
-                    + question,
+            "body": question + "\n\nRecord sourced facts in this dossier and a findings page in this outcome's Notebook. "
+                    "Reply here with the page and any open questions.",
             "intent": "ask", "addressees": [researcher], "quotes": [], "attachments": [],
         })
         message = db.execute("SELECT * FROM messages WHERE id=?", (result["message_id"],)).fetchone()
