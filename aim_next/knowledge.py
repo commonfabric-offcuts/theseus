@@ -157,7 +157,7 @@ KNOWLEDGE_HISTORY_DOWN = [
 KNOWLEDGE_HISTORY_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM knowledge_history)"
 
 FACT_HISTORY_ACTS = ("added", "superseded", "retired", "pinned", "unpinned", "linked", "unlinked",
-                     "confirmed", "marked_wrong")
+                     "confirmed", "marked_wrong", "placed")
 
 
 def record_knowledge_change(db, *, workspace_id, target_kind, target_id, actor_id, operation_id,
@@ -947,8 +947,8 @@ class Knowledge:
         replacement = None
         if row["superseded_by"] is not None:
             replacement = db.execute(
-                "SELECT " + _fact_read_columns() + " FROM knowledge_facts WHERE id=? AND workspace_id=? AND topic_id=?",
-                (row["superseded_by"], row["workspace_id"], row["topic_id"])).fetchone()
+                "SELECT " + _fact_read_columns() + " FROM knowledge_facts WHERE id=? AND workspace_id=?",
+                (row["superseded_by"], row["workspace_id"])).fetchone()
         outcome = self._knowledge_outcome(db, actor, workspace)
         card = dict(
             fact, outcome=outcome, who_reads=f"Everyone on {outcome['title']}, including its agents",

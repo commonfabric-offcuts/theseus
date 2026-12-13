@@ -302,6 +302,23 @@ leave the edit: its delivery is not pending, so `inbox` leaves it out,
 `MESSAGE_HELD` (not recorded). When the edit ends it arrives again as a
 delivery, with its latest words.
 
+## Wiki pages
+
+Use `aim-next page new TOPIC --name NAME --kind KIND`, then
+`aim-next page show PAGE` to read its values. Use `--history` to include
+earlier values and `--cursor` to continue a page. `page rename PAGE --name NAME`,
+`page retire PAGE`, and `page done PAGE [--clear]` change the page.
+
+`page duplicates OUTCOME NAME` checks matching page names and current facts
+that mention the name before creation. `page kinds OUTCOME` lists the kinds
+already used. Making another page with the same name is permitted.
+
+`fact place FACT --page PAGE --field FIELD --section SECTION --expected REVISION`
+places or moves the same fact. Use `--cardinality one` when first defining a
+one-value field. `--value VALUE` supplies its short display value, and
+`--clear-value` clears it. See the
+[Knowledge contract](knowledge.md#wiki-pages-and-fields) for receipts and reads.
+
 ## Search
 
 `search QUERY [--everywhere | --outcome O | --topic T] [--kinds K,K] [--limit N] [--more CURSOR] [--json]`
