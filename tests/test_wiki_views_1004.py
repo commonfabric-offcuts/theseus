@@ -13,9 +13,9 @@ class WikiViewsCase(ReaderCase):
                                                 {"topic_id": "t1"}))["wiki_id"]
         self.include(self.page, 1)
 
-    def make_page(self, title, kind="Project"):
+    def make_page(self, title, kind="Project", *, topic="t1", actor="owner"):
         return self.committed(self.command("knowledge.page_create", {"name": title, "kind": kind},
-                                            {"topic_id": "t1"}))["page_id"]
+                                            {"topic_id": topic}, actor=actor))["page_id"]
 
     def include(self, page, position):
         self.sql("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,?)",
@@ -38,12 +38,12 @@ class WikiViewsCase(ReaderCase):
         return self.command("knowledge.task_done_set", {"done": done}, {"fact_id": task},
                             {"fact_revision": revision}, actor=actor, op=op)
 
-    def fact(self, page, subject, section, field, *, date=None, value=None):
+    def fact(self, page, subject, section, field, *, date=None, value=None, topic="t1", actor="owner"):
         fact = self.committed(self.command("knowledge.add", {"subject": subject, "words": subject, "sources": []},
-                                            {"topic_id": "t1"}))["fact_id"]
+                                            {"topic_id": topic}, actor=actor))["fact_id"]
         self.committed(self.command("knowledge.place", {"page_id": page, "field": field, "section": section,
                                                         "date_ms": date, "value": value},
-                                    {"fact_id": fact}, {"fact_revision": 1}))
+                                    {"fact_id": fact}, {"fact_revision": 1}, actor=actor))
         return fact
 
     def test_ticking_and_unticking_record_two_changes_of_the_same_fact(self):
@@ -118,6 +118,43 @@ class WikiViewsCase(ReaderCase):
         self.assertEqual(page["items"][0]["page_id"], expanded)
         next_page = self.read_view("Quotes", wiki_id=self.wiki, cursor=page["next_cursor"])
         self.assertEqual([item["page_id"] for item in next_page["items"]], [self.page, later])
+
+    def test_table_reads_a_shared_page_and_its_origin_fields_until_origin_access_is_revoked(self):
+        origin = {"workspace_id": "w2"}
+        self.committed(self.command("workspace.create", {"id": "w2", "title": "Independent field team",
+                                                        "team": ["agent-a"]}, actor="other-reader"))
+        self.sql("INSERT INTO topics(id,workspace_id,title,creator_id,version) "
+                 "VALUES ('t2','w2','Shared field records','other-reader',1)")
+        shared = self.make_page("Shared observation", topic="t2", actor="other-reader")
+        last = self.make_page("Next local record")
+        self.include(shared, 2)
+        self.include(last, 3)
+        observation = self.fact(shared, "Observation", "About", "Status", value="Recorded at the source",
+                                topic="t2", actor="other-reader")
+        self.committed(self.setting("table", "About", columns=["Status"]))
+        request = {"wiki_id": self.wiki, "limit": 1}
+        front = self.read_view("About", actor="agent-a", **request)
+        self.assertEqual(front["items"][0]["page_id"], self.page)
+        second = self.read_view("About", actor="agent-a", cursor=front["next_cursor"], **request)
+        self.assertEqual(second["items"][0]["page_id"], shared)
+        self.assertEqual(second["items"][0]["cells"][0]["values"],
+                         [{"fact_id": observation, "value": "Recorded at the source"}])
+
+        direct = {"page_id": shared, "section": "About", "wiki_id": self.wiki}
+        self.committed(self.command("knowledge.page_view_set", {"kind": "table", "section": "About"},
+                                    {"page_id": shared}, {"view_revision": 0}, actor="other-reader"))
+        shared_view = self.store.view("agent-a", "knowledge_page_view", direct)
+        self.assertEqual([row["page_id"] for row in shared_view["items"]], [self.page, shared, last])
+        self.rejected(self.store.view("other-reader", "knowledge_page_view", direct), "FORBIDDEN")
+
+        version = self.store.view("other-reader", "workspace", origin)["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "agent-a", "present": False},
+                                    origin, {"workspace_revision": version}, actor="other-reader"))
+        rest = self.read_view("About", actor="agent-a", cursor=front["next_cursor"], **request)
+        self.assertEqual([row["page_id"] for row in rest["items"]], [last])
+        self.assertIsNone(rest["next_cursor"])
+        self.assertNotIn("Recorded at the source", str(rest))
+        self.rejected(self.store.view("agent-a", "knowledge_page_view", direct), "FORBIDDEN")
 
     def test_view_filters_preserve_a_long_label_when_casefold_expands_it(self):
         label = "ﬃ" * 300

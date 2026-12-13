@@ -5,7 +5,7 @@ import json
 from .contract import Refusal, _bounded_page, _identifier, _json, _page_size, _revision
 from .delivery import _now_ms
 from .invite import name_key
-from .knowledge import _knowledge_result, _knowledge_text
+from .knowledge import RECALL_READABLE, _knowledge_result, _knowledge_text
 from .knowledge_pages import _label, _wiki_date
 
 
@@ -275,16 +275,17 @@ class WikiViews:
 
     def _read_page_table(self, db, actor, page, setting, wiki_id, cursor, limit):
         wiki = self._wiki(db, actor, wiki_id)
-        if wiki["workspace_id"] != page["workspace_id"] or not db.execute(
+        if not db.execute(
                 "SELECT 1 FROM knowledge_wiki_pages WHERE wiki_id=? AND page_id=?", (wiki["id"], page["id"])).fetchone():
             raise Refusal("PAGE_STATE", "Choose a current page in this Wiki")
         by_name = setting["order"] == "name"
         sort = "p.name_key" if by_name else "m.position"
-        query = (f"SELECT p.id,p.name,p.kind,p.topic_id,{sort} AS sort_key "
+        query = (f"SELECT p.id,p.name,p.kind,p.topic_id,p.workspace_id,{sort} AS sort_key "
                  "FROM knowledge_wiki_pages m INDEXED BY knowledge_wiki_contents "
                  "CROSS JOIN knowledge_pages p ON p.id=m.page_id "
-                 "WHERE m.wiki_id=:wiki AND p.workspace_id=:workspace AND p.state='current'")
-        params = {"wiki": wiki["id"], "workspace": wiki["workspace_id"]}
+                 "CROSS JOIN workspaces w ON w.id=p.workspace_id "
+                 "WHERE m.wiki_id=:wiki AND p.state='current' AND " + RECALL_READABLE)
+        params = {"wiki": wiki["id"], "actor": actor}
         if "page_kind" in setting["filter"]:
             params["page_kind"] = name_key(setting["filter"]["page_kind"])
             query += " AND actor_name_key(p.kind)=:page_kind"
@@ -297,7 +298,7 @@ class WikiViews:
                     "SELECT id AS fact_id,coalesce(value,words) AS value FROM knowledge_facts "
                     "INDEXED BY knowledge_page_facts WHERE about=? AND state='current' AND workspace_id=? AND field=? "
                     "ORDER BY section,created_ms DESC,id LIMIT ?",
-                    (row["id"], wiki["workspace_id"], name_key(column), CELL_VALUES + 1),
+                    (row["id"], row["workspace_id"], name_key(column), CELL_VALUES + 1),
                 ).fetchall()
                 cells.append({"column": column, "values": [dict(value) for value in values[:CELL_VALUES]],
                               "more": len(values) > CELL_VALUES})

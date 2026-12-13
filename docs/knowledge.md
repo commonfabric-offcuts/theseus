@@ -465,7 +465,9 @@ the actor who set it and advances its revision when its options change.
 that Wiki. Table columns are ordered field names. Their cells use current
 facts for those fields and return a fact ID for reading the source. The
 view returns an explicit `more` flag when a cell has additional values.
-Setting and reading a view authorise the page's outcome. Setting keys and
+Setting and reading a view authorise the page's outcome. A Table also
+authorises its Wiki and checks each member's origin outcome before paging.
+Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
 Date and completion order sort the indexed range of facts in the selected
 section. Table position uses the Wiki's membership order directly, and
