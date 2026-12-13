@@ -1800,6 +1800,12 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   text-decoration: none;
   max-inline-size: min(100%, 28ch);
 }
+.topic-knowledge :is(.knowledge-fact-meta, .knowledge-source-list) .knowledge-source {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-inline-size: min(100%, calc(24ch + 14px));
+}
 .topic-knowledge .knowledge-fact-meta .knowledge-source {
   min-block-size: 0;
   padding: 0 6px;

@@ -845,8 +845,11 @@ def main():
                                     {"kind": "file", "ref": media[1]["id"], "label": "Survey map"}]
                         for n in range(20):
                             subject = "Water" if n % 2 == 0 else "Wildlife"
+                            row_sources = pointers if n else [
+                                pointers[0], dict(pointers[1], label="Estuary survey and tide observations at the site.html"),
+                            ]
                             command("knowledge.add", "knowledge-fixture-%d" % n, {
-                                "subject": subject, "words": "Survey observation %02d." % n, "sources": pointers,
+                                "subject": subject, "words": "Survey observation %02d." % n, "sources": row_sources,
                             }, {"topic_id": "t1"})
                         facts = ["The first survey found no otters.", "The winter survey found two otters.",
                                  "The spring survey found four otters."]

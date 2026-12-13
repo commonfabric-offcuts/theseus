@@ -13,6 +13,18 @@ const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py',
 const { control, exit, errors } = fixtureControl(fixture);
 const results = [];
 
+async function compactSource(chip, label) {
+  assert.equal(await chip.getAttribute('title'), label);
+  assert.equal(await chip.textContent(), label);
+  const layout = await chip.evaluate(node => ({
+    height: node.getBoundingClientRect().height,
+    clipped: node.scrollWidth > node.clientWidth,
+    overflow: getComputedStyle(node).textOverflow,
+    whiteSpace: getComputedStyle(node).whiteSpace,
+  }));
+  assert.deepEqual(layout, { height: 19, clipped: true, overflow: 'ellipsis', whiteSpace: 'nowrap' });
+}
+
 async function fits(page, width) {
   const measured = await page.locator('.topic-knowledge').evaluate(panel => {
     const box = panel.getBoundingClientRect();
@@ -85,6 +97,8 @@ try {
       assert.equal(await page.locator('.knowledge-row').count(), initialCount);
       assert.equal(await page.getByRole('heading', { name: /^Wildlife/ }).count(), 1);
       assert.equal(reads.filter(view => view.name === 'knowledge' && view.args.cursor).length, 1);
+      const longFile = 'Estuary survey and tide observations at the site.html';
+      await compactSource(page.getByRole('button', { name: longFile, exact: true }), longFile);
       await replacement.getByRole('button', { name: seeded.facts[2], exact: true }).click();
       const card = page.getByRole('complementary', { name: 'Fact card' });
       await card.getByText(seeded.facts[2], { exact: true }).waitFor();
@@ -144,6 +158,8 @@ try {
       await page.locator('.knowledge-summary', { hasText: phone ? /23 facts/ : /22 facts/ }).waitFor();
       assert.equal(writes[0].args.sources[0].kind, phone ? 'file' : 'message');
       if (!phone) assert.equal(writes[0].args.sources[1].kind, 'url');
+      const longUrl = 'https://example.com/survey';
+      await compactSource(page.getByRole('link', { name: longUrl, exact: true }), longUrl);
       const stored = await control({ method: 'agent_view', actor, name: 'knowledge', args: { topic_id: 't1' } });
       assert.equal(stored.current_count, phone ? 23 : 22);
       if (!phone) {

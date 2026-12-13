@@ -231,18 +231,19 @@ export class TopicKnowledge {
       if (inline && host.childElementCount) this.addSourceSeparator(host);
       const label = source.label || source.ref;
       const url = source.kind === 'url' && httpUrl(source.ref);
+      let chip;
       if (url) {
-        const link = this.node('a', 'knowledge-source', label);
-        link.href = url;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        host.append(link);
+        chip = this.node('a', 'knowledge-source', label);
+        chip.href = url;
+        chip.target = '_blank';
+        chip.rel = 'noopener noreferrer';
       } else if (['message', 'page', 'file'].includes(source.kind)) {
-        const chip = this.button(label, () => this.openSource(source, chip), 'knowledge-source');
-        host.append(chip);
+        chip = this.button(label, () => this.openSource(source, chip), 'knowledge-source');
       } else {
-        host.append(this.node('span', 'knowledge-source', label));
+        chip = this.node('span', 'knowledge-source', label);
       }
+      chip.title = label;
+      host.append(chip);
     }
   }
 
