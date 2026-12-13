@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { setTimeout as pause } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium, webkit } = await import(process.env.AIM_PLAYWRIGHT_CORE);
@@ -48,12 +49,19 @@ try {
       page.on('console', message => {
         if (message.type() === 'error') record.consoleErrors.push({ step: record.step, text: message.text() });
       });
+      const inFlight = new Set();
+      let lastViewEvent = performance.now();
+      const finished = request => { if (inFlight.delete(request)) lastViewEvent = performance.now(); };
+      page.on('requestfinished', finished);
       page.on('requestfailed', request => {
+        finished(request);
         if (request.url().endsWith('/api/view'))
           record.cancelledReads.push({ step: record.step, error: request.failure()?.errorText });
       });
       page.on('request', request => {
         if (!request.url().endsWith('/api/view')) return;
+        inFlight.add(request);
+        lastViewEvent = performance.now();
         const { name, args } = request.postDataJSON();
         record.reads.push({ step: record.step, name, args });
       });
@@ -81,8 +89,15 @@ try {
       const name = id => box(id).locator(':scope > .ol-folder-name');
       const row = (area, id = 'folder-topic-918') => area.locator(`a[data-topic-id="${id}"]`);
       const group = (id, label) => box(id).locator(':scope > .ol-folder-body > .ol-folder-topics .ol-folder-foot summary').filter({ hasText: label });
+      const settleViewReads = async () => {
+        const until = performance.now() + 8000;
+        while (inFlight.size || performance.now() - lastViewEvent < 200) {
+          assert.ok(performance.now() < until, 'the fixture view requests settle');
+          await pause(25);
+        }
+      };
       const go = async () => {
-        if (page.url() !== 'about:blank') await page.waitForLoadState('networkidle');
+        if (page.url() !== 'about:blank') await settleViewReads();
         await page.goto(facts.origin + '/?topic=folder-start-918');
         await page.locator('body[data-ready=true]').waitFor();
         await waitDrawer();
@@ -177,6 +192,9 @@ try {
       assert.equal(await group(home, 'Archived (0)').isVisible(), false);
       const rootDone = scope.locator('.ol-own > .ol-topic-foot summary').filter({ hasText: 'Done (1)' });
       assert.equal(await rootDone.count(), 0);
+      // A state write can drive several list reads. Complete that wave
+      // before pressing a summary whose text it can still repaint.
+      await settleViewReads();
       await act(group(home, 'Done (1)'));
       await row(box(home)).waitFor();
       assert.ok(record.reads.some(read => read.args?.folder_id === home && read.args.done));
@@ -185,6 +203,7 @@ try {
       if (!phone) await page.mouse.move(900, 250);
       await state({ state: 'active', archived: true });
       await group(home, 'Archived (1)').waitFor();
+      await settleViewReads();
       await act(group(home, 'Archived (1)'));
       await row(box(home)).waitFor();
       assert.ok(record.reads.some(read => read.args?.folder_id === home && read.args.archived));
@@ -247,6 +266,7 @@ try {
       assert.equal(await box(parent).count(), 0);
       assert.ok(record.reads.some(read => read.step === 'truncated' && read.name === 'workspace_topics' &&
         read.args.workspace_id === 'w1' && !read.args.scope && !read.args.folder_id && read.args.build === false));
+      await settleViewReads();
       await act(row(scope));
       await page.waitForURL(url => url.searchParams.get('topic') === 'folder-topic-918');
       assert.deepEqual(record.errors, []);

@@ -611,8 +611,8 @@ export class OutlineRail {
     const wants = key => !dirty || dirty.has(key);
     // Keep the flat card list on the outcome home even when the rail is folded.
     const first = wants('topics') && (!dirty?.topicWorkspaces || dirty.topicWorkspaces.has(here)) &&
-      handles.route?.kind === 'workspace' && handles.outcomeTopics ? this.outcomes.get(here) : null;
-    const firstRead = first ? await this.cardsFor(first).load() : true;
+      handles.route?.kind === 'workspace' ? this.outcomes.get(here) : null;
+    const firstRead = first ? await (handles.outcomeTopics ? this.cardsFor(first).load() : this.loadTopics(first)) : true;
     if (!mine()) return true;
     this.starting = false;
     try {
@@ -646,7 +646,9 @@ export class OutlineRail {
     // person's workspaces list. Its provisional outline row owns its topics too.
     for (const item of this.shownItems()) {
       if (!wants('topics') || dirty?.topicWorkspaces && !dirty.topicWorkspaces.has(item.id) || !this.isOpen(item.id) || !shownUnder(this.filter, item)) continue;
-      reads.push(this.loadTopics(this.outcome(item)));
+      const outcome = this.outcome(item);
+      if (outcome === first && !handles.outcomeTopics) continue;
+      reads.push(this.loadTopics(outcome));
     }
     const settled = await Promise.all(reads.map(read => Promise.resolve(read).catch(() => false)));
     if (!mine()) return true;
