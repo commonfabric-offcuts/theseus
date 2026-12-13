@@ -182,8 +182,9 @@ state changes. A proposed fact enters normal fact search only when recorded.
 
 `why` contains at most 60 characters. A message source names a readable
 public message in the origin topic. A Notebook source names a readable saved
-page in the outcome, its exact `revision`, and a one-based inclusive
-`line_start` and `line_end`. Optional placement names `page_id`, `field`,
+page in the outcome, its exact published `revision`, and a one-based
+inclusive `line_start` and `line_end`. Earlier published revisions remain
+readable after a restore. A deletion revision cannot source a proposal. Optional placement names `page_id`, `field`,
 `section`, and an optional short `value`. The destination page must be in
 the Wiki and the fact's outcome. An unplaced proposal can be recorded
 without a page. A proposal's relation to the Wiki is stored separately
@@ -199,7 +200,10 @@ reason. Keep returns it to Proposed and clears the reason.
 
 The `knowledge_proposed` view accepts `wiki_id`, optional `tonight` and
 `set_aside` booleans, a page cursor, and a limit. It returns the count and
-a page of proposals grouped by source dossier. Tonight starts at the
+a page of proposals grouped by source dossier. The page cursor contains
+creation time and fact ID. The queue seeks by outcome and requested state
+before reading the Wiki relation, so recorded history is outside the open
+queue scan. Tonight starts at the
 Wiki's recorded last run. Pass `set_aside: true` to read the set-aside
 queue. An optional search query on that queue matches only set-aside facts
 for this Wiki. The standard `search` view with `wiki_id` searches current

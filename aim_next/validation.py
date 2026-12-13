@@ -612,7 +612,7 @@ def _view_arguments(name, args):
                     or cursor[0] > 0 or cursor[1] not in (0, 1) or cursor[2] >= 0):
                 raise Refusal("INVALID_ARGUMENT", "Invalid For you release cursor")
         elif name in ("people_admin", "people_sessions", "workspaces", "openings", "workspace_members", "actors", "colors", "source_topics", "assessments", "hosted_seats",
-                    "workspace_team_holds", "knowledge_proposed"):
+                    "workspace_team_holds"):
             if cursor != "":
                 _identifier(cursor, "cursor")
             elif not isinstance(cursor, str):
@@ -620,6 +620,11 @@ def _view_arguments(name, args):
         elif name in ("knowledge_page", "knowledge_page_kinds"):
             from .knowledge_pages import page_cursor
             page_cursor(name, cursor)
+        elif name == "knowledge_proposed":
+            if (not isinstance(cursor, list) or len(cursor) != 2
+                    or type(cursor[0]) is not int or not 0 <= cursor[0] < 2**63):
+                raise Refusal("INVALID_ARGUMENT", "Invalid Wiki proposal cursor")
+            _identifier(cursor[1], "cursor fact ID")
         elif name == "knowledge":
             if not isinstance(cursor, str) or len(cursor) > 230:
                 raise Refusal("INVALID_ARGUMENT", "Invalid Knowledge cursor")

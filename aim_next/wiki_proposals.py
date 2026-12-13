@@ -20,8 +20,12 @@ PROPOSAL_PAGE_ACCESS = """
         AND (origin.owner_id=:actor OR EXISTS (
              SELECT 1 FROM workspace_members member WHERE member.workspace_id=origin.id AND member.actor_id=:actor))))
 """
-PROPOSAL_FROM = (" FROM knowledge_links link CROSS JOIN knowledge_facts f ON f.id=link.fact_id"
-                 " WHERE " + PROPOSAL_LINK + " AND f.workspace_id=:workspace AND f.state=:state" + PROPOSAL_PAGE_ACCESS)
+# Start at the requested state so recorded history cannot lengthen the open queue scan.
+PROPOSAL_FROM = (" FROM knowledge_facts f INDEXED BY knowledge_workspace_recent"
+                 " CROSS JOIN knowledge_links link ON link.fact_id=f.id"
+                 " WHERE f.workspace_id=:workspace AND f.state=:state AND " + PROPOSAL_LINK + PROPOSAL_PAGE_ACCESS)
+PROPOSAL_ORDER = " ORDER BY f.created_ms DESC,f.id LIMIT :limit"
+PROPOSAL_AFTER = " AND f.created_ms<=:created_ms AND (f.created_ms<:created_ms OR f.id>:fact_id)"
 SET_ASIDE_FROM = """
     FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
     CROSS JOIN knowledge_facts f ON f.id=d.source_id AND f.topic_id=d.scope_id
@@ -70,10 +74,10 @@ class WikiProposals:
         if (type(revision) is not int or not 1 <= revision < 2**63 or type(start) is not int
                 or type(end) is not int or not 1 <= start <= end):
             raise Refusal("INVALID_ARGUMENT", "Give a positive revision and an inclusive line range")
-        saved = self._memory_source(db, actor, {"kind": "memory", "id": ref, "revision": revision})
+        saved = self._memory_source(db, actor, {"kind": "memory", "id": ref, "revision": revision}, published=True)
         scope = saved["owner_scope"]
         workspace = scope["id"] if scope["kind"] == "workspace" else self._topic(db, actor, scope["id"])["workspace_id"]
-        if workspace != topic["workspace_id"] or saved["withheld"] or saved["draft"]:
+        if workspace != topic["workspace_id"] or saved["withheld"]:
             raise Refusal("FORBIDDEN", "Choose a saved Notebook passage in the Wiki outcome")
         if end > len(saved["body"].splitlines()):
             raise Refusal("INVALID_ARGUMENT", "The line range is outside the saved Notebook revision")
@@ -250,7 +254,7 @@ class WikiProposals:
             raise Refusal("INVALID_ARGUMENT", "Choose a queue and search only with Set aside included")
         limit = _page_size({"limit": 25, **args})
         params = {"actor": actor, "wiki": wiki["id"], "workspace": wiki["workspace_id"], "limit": limit + 1,
-                  "state": "set_aside" if set_aside else "proposed", "cursor": args.get("cursor") or ""}
+                  "state": "set_aside" if set_aside else "proposed"}
         source = PROPOSAL_FROM
         if "query" in args:
             params["expression"] = match_expression(args["query"])
@@ -258,14 +262,18 @@ class WikiProposals:
         if tonight and wiki["last_run_ms"] is not None:
             params["since"] = wiki["last_run_ms"]
             source += " AND f.created_ms>=:since"
+        page_filter = ""
+        if "cursor" in args:
+            params["created_ms"], params["fact_id"] = args["cursor"]
+            page_filter = PROPOSAL_AFTER
         deadline = time.monotonic() + RECALL_SECONDS
         if "query" in args:
             db.set_progress_handler(lambda: time.monotonic() >= deadline, 250)
         try:
             count = db.execute("SELECT count(*)" + source, params).fetchone()[0]
             rows = db.execute("SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.dossier_id,f.subject,"
-                              "f.words,f.about AS page_id,f.section,f.field,f.value,f.why,f.aside_reason " + source +
-                              " AND link.fact_id>:cursor ORDER BY link.fact_id LIMIT :limit", params).fetchall()
+                              "f.words,f.about AS page_id,f.section,f.field,f.value,f.why,f.aside_reason,f.created_ms" +
+                              source + page_filter + PROPOSAL_ORDER, params).fetchall()
         except sqlite3.OperationalError as error:
             if "query" not in args or str(error) != "interrupted":
                 raise
@@ -277,7 +285,8 @@ class WikiProposals:
         actor_kind = self._actor(db, actor)["kind"]
         return _bounded_page(
             {"instance_id": self.instance_id, "wiki_id": wiki["id"], "count": count, "partial": False},
-            rows, limit, lambda row: self._proposal_item(db, actor, actor_kind, row), "fact_id",
+            rows, limit, lambda row: self._proposal_item(db, actor, actor_kind, row),
+            lambda fact: [fact["created_ms"], fact["fact_id"]],
             pack=self._group_proposals,
         )
 

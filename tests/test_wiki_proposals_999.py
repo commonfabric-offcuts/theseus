@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from aim_next.contract import LIMITS, _json
 
-from aim_next.wiki_proposals import PROPOSAL_FROM, SET_ASIDE_FROM
+from aim_next.wiki_proposals import PROPOSAL_AFTER, PROPOSAL_FROM, PROPOSAL_ORDER, SET_ASIDE_FROM
 from reader_fixture import ReaderCase
 
 
@@ -64,6 +64,45 @@ class WikiProposalsCase(ReaderCase):
         self.committed(self.record([(first, 1)]))
         recorded = self.store.view("owner", "knowledge_fact", {"fact_id": first})["fact"]
         self.assertEqual({k: recorded["sources"][0][k] for k in source}, source)
+
+    def test_a_restored_notebook_cannot_supply_its_deletion_revision(self):
+        self.committed(self.memory(body="First line.\nPublished second line."))
+        target = {"item_id": "memory-one"}
+        self.committed(self.command("memory.delete", {"deleted": True}, target, {"item_revision": 1}))
+        self.committed(self.command("memory.delete", {"deleted": False}, target, {"item_revision": 2}))
+        source = {"kind": "page", "ref": "memory-one", "revision": 2, "line_start": 1, "line_end": 2}
+        self.rejected(self.propose(source=source), "FORBIDDEN")
+        accepted = self.committed(self.propose(source={**source, "revision": 1}))["fact_id"]
+        proposals = self.queue()
+        self.assertEqual(proposals["count"], 1)
+        fact = proposals["groups"][0]["facts"][0]
+        self.assertEqual((fact["fact_id"], fact["source"]["revision"]), (accepted, 1))
+
+    def test_recorded_history_does_not_grow_open_queue_scan_work(self):
+        open_fact = self.committed(self.propose())["fact_id"]
+        with sqlite3.connect(self.path) as db:
+            db.row_factory = sqlite3.Row
+
+            def view_steps():
+                steps = []
+                db.set_progress_handler(lambda: steps.append(1) or 0, 1)
+                try:
+                    queue = self.store._view_knowledge_proposed(db, "owner", {"wiki_id": "wiki-main", "limit": 1})
+                finally:
+                    db.set_progress_handler(None, 0)
+                self.assertEqual(queue["count"], 1)
+                self.assertEqual(queue["groups"][0]["facts"][0]["fact_id"], open_fact)
+                return len(steps)
+
+            before = view_steps()
+            history = [f"history-{index:05d}" for index in range(2000)]
+            db.executemany("INSERT INTO knowledge_facts(id,workspace_id,topic_id,subject,words,state,author_id,created_ms) "
+                           "VALUES (?,'w1','t1','Recorded','Earlier observation','current','agent-a',1)",
+                           [(fact,) for fact in history])
+            db.executemany("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
+                           "VALUES (?,'proposed_for','wiki','wiki-main')", [(fact,) for fact in history])
+            after = view_steps()
+        self.assertLessEqual(after, before + 80, (before, after))
 
     def test_two_bounded_batches_record_all_and_undo_only_the_named_batch(self):
         facts = [self.committed(self.propose(words=f"Address observation {i}."))["fact_id"] for i in range(50)]
@@ -131,10 +170,10 @@ class WikiProposalsCase(ReaderCase):
     def test_queue_and_set_aside_search_use_their_indexes(self):
         self.committed(self.propose())
         params = {"actor": "owner", "wiki": "wiki-main", "workspace": "w1", "state": "proposed"}
-        plan = self.sql("EXPLAIN QUERY PLAN SELECT f.id" + PROPOSAL_FROM +
-                        " AND link.fact_id>'' ORDER BY link.fact_id LIMIT 25", params)
-        self.assertIn("knowledge_link_target", str(plan))
-        self.assertIn("sqlite_autoindex_knowledge_facts", str(plan))
+        plan = self.sql("EXPLAIN QUERY PLAN SELECT f.id" + PROPOSAL_FROM + PROPOSAL_AFTER + PROPOSAL_ORDER,
+                        {**params, "limit": 25, "created_ms": 2**63 - 1, "fact_id": "fixture-cursor"})
+        self.assertIn("knowledge_workspace_recent", str(plan))
+        self.assertIn("sqlite_autoindex_knowledge_links", str(plan))
         self.assertNotIn("TEMP B-TREE", str(plan))
         search = self.sql("EXPLAIN QUERY PLAN SELECT f.id" + SET_ASIDE_FROM,
                           {**params, "state": "set_aside", "expression": "Bend"})
