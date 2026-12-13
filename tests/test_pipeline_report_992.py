@@ -28,7 +28,7 @@ class PipelineReportCase(PipelineCase):
     def setUp(self):
         super().setUp()
         self.at(-60)
-        for module in ("delivery", "pipeline", "conversation", "store", "piece_clock"):
+        for module in ("audit_handoff", "delivery", "pipeline", "conversation", "store", "piece_clock"):
             change = patch("aim_next.%s._now_ms" % module, side_effect=lambda: self.now)
             change.start()
             self.addCleanup(change.stop)
@@ -57,13 +57,15 @@ class PipelineReportCase(PipelineCase):
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "wait", "left_outcome": "passed"},
                                     {"piece_id": piece}))
 
-    def report(self, day=DAY, actor="agent-b", workspace="w1"):
-        return self.store.view(actor, "pipeline_report", {"day": day, "workspace_id": workspace})
+    def report(self, day=DAY, actor="agent-b", workspace="w1", **fields):
+        return self.store.view(actor, "pipeline_report", {"day": day, "workspace_id": workspace, **fields})
 
-    def invoke(self, *flags):
+    def invoke(self, *flags, window=None):
         output, error = StringIO(), StringIO()
-        code = cli.main(["--profile", str(self.profile), *flags, "pipeline-report", "w1", "--day", DAY],
-                        stdin=BytesIO(), stdout=output, stderr=error)
+        args = ["--profile", str(self.profile), *flags, "pipeline-report", "w1", "--day", DAY]
+        if window is not None:
+            args.extend(["--window", window])
+        code = cli.main(args, stdin=BytesIO(), stdout=output, stderr=error)
         self.assertEqual(code, 0, (output.getvalue(), error.getvalue()))
         return output.getvalue()
 
@@ -143,6 +145,64 @@ class PipelineReportCase(PipelineCase):
         self.assertEqual(self.report(), result)
         self.rejected(self.report(actor="outsider"), "FORBIDDEN")
         self.rejected(self.report(day="2026-3-8"), "INVALID_ARGUMENT")
+
+    def test_window_keeps_lifetime_wait_and_cycle_history_and_splits_stage_time(self):
+        target = {"workspace_id": "w1"}
+
+        def audit_window(minute, opened):
+            self.at(minute)
+            current = self.store.view("owner", "pipeline_audit_window", target)
+            self.committed(self.command("pipeline.audit_window_set", {"open": opened}, target,
+                                        {"audit_window_revision": current["revision"]}))
+
+        self.at(-35)
+        old, old_piece = self.start("Started before the window")
+        self.at(-20)
+        self.wait(old_piece)
+        self.at(5)
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"},
+                                    {"piece_id": old_piece}))
+        audit_window(5, True)
+        self.at(10)
+        fresh, fresh_piece = self.start("Started at the inclusive lower bound")
+        audit_window(15, False)
+        self.at(16)
+        self.wait(old_piece)
+        self.at(20)
+        self.wait(fresh_piece)
+        audit_window(20, True)
+        audit_window(25, False)
+        audit_window(29, True)
+        self.at(30)
+        self.live(numbers=(fresh,), number=1)
+        self.at(35)
+        self.live(numbers=(old,), number=2)
+        self.at(40)
+        self.start("Started at the exclusive upper bound")
+
+        result = self.report(window="00:10-00:40")
+        self.assertEqual((result["start_ms"], result["end_ms"]), (MIDNIGHT + 10 * MINUTE, MIDNIGHT + 40 * MINUTE))
+        self.assertEqual([row["items"] for row in result["shipments"]], [[fresh], [old]])
+        self.assertEqual(result["counts"]["build_starts"], 1)
+        self.assertEqual(result["counts"]["wait_arrivals"], 2)
+        self.assertEqual(result["first_wait_arrivals"], [{"number": fresh, "entered_ms": MIDNIGHT + 20 * MINUTE}])
+        splits = {row["stage_id"]: (row["inside_audit_ms"], row["outside_audit_ms"]) for row in result["stages"]}
+        self.assertEqual(splits, {"build": (5 * MINUTE, 5 * MINUTE), "wait": (17 * MINUTE, 12 * MINUTE),
+                                  "review": (10 * MINUTE, MINUTE)})
+        self.assertEqual(result["build_to_live"], {
+            "count": 1, "median_ms": 20 * MINUTE, "total_ms": 20 * MINUTE, "unrecorded_ms": 0,
+            "stages": [{"stage_id": stage, "duration_ms": 10 * MINUTE, "share": 0.5} for stage in ("build", "wait")],
+        })
+        self.assertEqual(json.loads(self.invoke("--json", window="00:10-00:40")), result)
+        plain = self.invoke(window="00:10-00:40")
+        self.assertIn("First Wait arrivals 1", plain)
+        self.assertIn("Build to Live · 1 item · median 20.00 min", plain)
+
+    def test_window_is_local_and_accepts_the_next_midnight_only_as_the_end(self):
+        self.assertEqual(self.report(window="00:00-24:00")["end_ms"], MIDNIGHT + 23 * 60 * MINUTE)
+        for window in ("9:00-18:00", "18:00-09:00", "09:00-09:00", "09:00-24:01", "02:30-03:30", 17):
+            with self.subTest(window=window):
+                self.rejected(self.report(window=window), "INVALID_ARGUMENT")
 
     def test_other_pipelines_do_not_inherit_shared_release_item_numbers(self):
         self.at(5)

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import defaultdict
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 import json
+import re
 from statistics import median
 
 from .contract import LIMITS, Refusal, _json
@@ -34,8 +35,40 @@ ORDER BY e.entered_ms,e.seq
 """
 
 STAGE_DURATIONS = """
-SELECT stage_id,left_ms-entered_ms AS duration FROM pipeline_stage_entries
+SELECT stage_id,entered_ms,left_ms FROM pipeline_stage_entries
 WHERE workspace_id=:workspace AND left_ms>=:start AND left_ms<:end
+"""
+
+FIRST_WAITS = """
+SELECT m.number,min(e.entered_ms) AS entered_ms
+FROM json_each(:items) item
+CROSS JOIN pipeline_piece_members m INDEXED BY item_pieces
+  ON m.workspace_id=:workspace AND m.number=item.value
+JOIN pipeline_stage_entries e INDEXED BY piece_entries ON e.piece_id=m.piece_id
+WHERE e.stage_id='wait' AND (m.left_ms IS NULL OR m.left_ms>=e.entered_ms)
+GROUP BY m.number
+HAVING min(e.entered_ms)>=:start AND min(e.entered_ms)<:end
+ORDER BY entered_ms,m.number
+"""
+
+CYCLE_STAGES = """
+SELECT e.stage_id,e.entered_ms,
+       min(coalesce(e.left_ms,:live),coalesce(m.left_ms,:live),:live) AS end_ms
+FROM pipeline_piece_members m INDEXED BY item_pieces
+JOIN pipeline_stage_entries e INDEXED BY piece_entries ON e.piece_id=m.piece_id
+WHERE m.workspace_id=:workspace AND m.number=:number
+  AND e.seq>=:build_seq AND e.entered_ms>=:build AND e.entered_ms<:live
+"""
+
+# The operation receipts retain explicit window transitions after the current
+# window record changes. Legacy receipts belong to the pipeline that shipped
+# in releases at the time of the transition.
+AUDIT_TRANSITIONS = """
+SELECT json_extract(outcome,'$.result') AS state
+FROM operations
+WHERE kind='pipeline.audit_window_set' AND json_extract(outcome,'$.status')='committed'
+  AND json_extract(outcome,'$.result.at_ms')<:end
+ORDER BY rowid
 """
 
 BUILD_NEEDS = """
@@ -75,6 +108,83 @@ WHERE p.workspace_id=:workspace AND p.kind='piece'
   ))
 ORDER BY p.id
 """
+
+WINDOW = re.compile(r"([0-9]{2}):([0-9]{2})-([0-9]{2}):([0-9]{2})")
+
+
+def report_bounds(day, window):
+    if window is None:
+        return day_start_ms(day, HISTORY_ZONE), day_start_ms(day + timedelta(days=1), HISTORY_ZONE)
+    match = WINDOW.fullmatch(window) if isinstance(window, str) else None
+    if match is None:
+        raise Refusal("INVALID_ARGUMENT", "Use a local time window HH:MM-HH:MM")
+    sh, sm, eh, em = map(int, match.groups())
+    if not (sh < 24 and sm < 60 and (eh < 24 and em < 60 or (eh, em) == (24, 0))
+            and (sh, sm) < (eh, em)):
+        raise Refusal("INVALID_ARGUMENT", "Use increasing times within the selected day")
+
+    def timestamp(hour, minute):
+        if hour == 24:
+            return day_start_ms(day + timedelta(days=1), HISTORY_ZONE)
+        wall = datetime.combine(day, time(hour, minute), HISTORY_ZONE)
+        seconds = wall.timestamp()
+        if datetime.fromtimestamp(seconds, HISTORY_ZONE) != wall:
+            raise Refusal("INVALID_ARGUMENT", "A window bound falls in a local clock gap")
+        return int(seconds * 1000)
+
+    return timestamp(sh, sm), timestamp(eh, em)
+
+
+def audit_intervals(db, scope, ships_in_releases):
+    shipping = [(row["ms"], bool(row["on"])) for row in db.execute(
+        "SELECT ms,json_extract(payload,'$.on') AS 'on' FROM pipeline_facts "
+        "WHERE workspace_id=:workspace AND kind='ships' ORDER BY ms,seq", scope)]
+    times = [ms for ms, _ in shipping]
+    # A first recorded transfer away also proves this pipeline shipped before it.
+    initially_shipping = not shipping[0][1] if shipping else ships_in_releases
+    intervals = {}
+    for row in db.execute(AUDIT_TRANSITIONS, scope):
+        state = json.loads(row["state"])
+        index = bisect_right(times, state["at_ms"]) - 1
+        active = shipping[index][1] if index >= 0 else initially_shipping
+        opened = state["opened_ms"]
+        closed = state["closed_ms"]
+        if active and opened is not None and (closed is None or closed >= opened):
+            intervals[opened] = min(intervals.get(opened, scope["end"]),
+                                    scope["end"] if closed is None else closed)
+    merged = []
+    for opened, closed in sorted(intervals.items()):
+        if merged and opened <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], closed))
+        else:
+            merged.append((opened, closed))
+    return merged
+
+
+def build_to_live(store, db, scope, shipping):
+    cycles, totals = [], defaultdict(int)
+    shipped = set()
+    for release in shipping:
+        live = release["deployed_ms"]
+        for number in release["items"]:
+            if number in shipped:
+                continue
+            shipped.add(number)
+            first = store._item_first_build(db, scope["workspace"], number)
+            if first is None or not scope["start"] <= first["entered_ms"] <= live:
+                continue
+            build = first["entered_ms"]
+            cycles.append(live - build)
+            parameters = {**scope, "number": number, "build_seq": first["seq"], "build": build, "live": live}
+            for row in db.execute(CYCLE_STAGES, parameters):
+                elapsed = row["end_ms"] - row["entered_ms"]
+                if elapsed > 0:
+                    totals[row["stage_id"]] += elapsed
+    total = sum(cycles)
+    shares = [{"stage_id": stage, "duration_ms": elapsed, "share": elapsed / total}
+              for stage, elapsed in sorted(totals.items())]
+    return {"count": len(cycles), "median_ms": median(cycles) if cycles else 0,
+            "total_ms": total, "stages": shares, "unrecorded_ms": max(0, total - sum(totals.values()))}
 
 
 def build_starts(db, scope, shipping, ships_in_releases):
@@ -168,8 +278,8 @@ class PipelineReport:
         if pipeline is None:
             raise Refusal("PIPELINE_OFF", "This outcome has no pipeline")
         day = calendar_date(args.get("day"))
-        start = day_start_ms(day, HISTORY_ZONE)
-        end = day_start_ms(day + timedelta(days=1), HISTORY_ZONE)
+        window = args.get("window")
+        start, end = report_bounds(day, window)
         scope = {"workspace": workspace, "start": start, "end": end}
         # Release records use the item numbers of the designated release pipeline.
         shipping = []
@@ -181,20 +291,31 @@ class PipelineReport:
         shipped = [item for release in shipping for item in release["items"]]
         waits = [{"piece_id": row["piece_id"], "round": row["round"], "entered_ms": row["entered_ms"],
                   "items": json.loads(row["numbers"])} for row in db.execute(WAIT_ARRIVALS, scope)]
+        wait_items = _json(sorted({number for row in waits for number in row["items"]}))
+        first_waits = [dict(row) for row in db.execute(FIRST_WAITS, {**scope, "items": wait_items})]
         starts = build_starts(db, scope, shipping, pipeline["ships_in_releases"])
+        cycle = build_to_live(self, db, scope, shipping)
+        audit = audit_intervals(db, scope, pipeline["ships_in_releases"])
         durations = defaultdict(list)
+        inside = defaultdict(int)
         for row in db.execute(STAGE_DURATIONS, scope):
-            durations[row["stage_id"]].append(row["duration"])
+            stage = row["stage_id"]
+            entered, left = row["entered_ms"], row["left_ms"]
+            durations[stage].append(left - entered)
+            inside[stage] += sum(max(0, min(left, closed) - max(entered, opened)) for opened, closed in audit)
         stages = []
         for stage in self._stages(db, workspace, current=False):
             values = durations[stage["stage_id"]]
             if values or stage["position"] is not None:
                 stages.append({"stage_id": stage["stage_id"], "name": stage["name"], "count": len(values),
-                               "median_ms": median(values) if values else 0, "worst_ms": max(values, default=0)})
+                               "median_ms": median(values) if values else 0, "worst_ms": max(values, default=0),
+                               "inside_audit_ms": inside[stage["stage_id"]],
+                               "outside_audit_ms": sum(values) - inside[stage["stage_id"]]})
         forecasts = daily_forecasts(self, db, scope, shipped)
         report = {"instance_id": self.instance_id, "workspace_id": workspace, "day": day.isoformat(),
-                  "time_zone": HISTORY_ZONE.key, "start_ms": start, "end_ms": end,
+                  "time_zone": HISTORY_ZONE.key, "window": window, "start_ms": start, "end_ms": end,
                   "shipments": shipping, "wait_arrivals": waits, "build_starts": starts,
+                  "first_wait_arrivals": first_waits, "build_to_live": cycle,
                   "stages": stages, "forecasts": forecasts, "counts": {
                       "shipped_items": len(shipped), "wait_arrivals": len(waits), "build_starts": len(starts),
                       "forecasts_scored": len(forecasts),
