@@ -31,8 +31,8 @@ export function folderCounts(answer, workspaceId, instanceId) {
 }
 
 export class OutlineFolders {
-  constructor({ host, opened, makeRail, changed, outcomeTitle }) {
-    Object.assign(this, { host, opened, makeRail, changed, outcomeTitle });
+  constructor({ host, opened, makeRail, changed, outcomeTitle, dragEnabled }) {
+    Object.assign(this, { host, opened, makeRail, changed, outcomeTitle, dragEnabled });
     this.rows = new Map();
     this.counts = null;
   }
@@ -47,7 +47,9 @@ export class OutlineFolders {
     const children = doc.createElement('div'), name = doc.createElement('span'), marks = doc.createElement('span');
     box.className = 'ol-folder'; box.dataset.folderId = folder.id; box.setAttribute('role', 'none');
     button.className = 'ol-folder-name'; button.type = 'button'; button.tabIndex = -1;
+    button.draggable = this.dragEnabled?.() ?? false;
     body.className = 'ol-folder-body'; body.setAttribute('role', 'group');
+    children.className = 'ol-folder-children';
     body.id = `ol-folder-body-${folder.id}`;
     button.setAttribute('aria-controls', body.id);
     name.className = 'ol-folder-title'; marks.className = 'ol-folder-marks';
@@ -116,14 +118,14 @@ export class OutlineFolders {
     this.paint();
     this.changed(open ? row : null);
   }
-  async load(root = null, current = () => true) {
+  async load(root = null, current = () => true, asked = false) {
     let okay = true;
     for (const row of this.rows.values()) {
       if (!current()) break;
       if (root && !root.box.contains(row.box)) continue;
       if (row.box.closest('[hidden]') || row.body.hidden || this.rows.get(row.folder.id) !== row) continue;
       row.rail ??= this.makeRail(row);
-      if (!await row.rail.load(false, false, root ? 'initial' : 'folder-sync')) okay = false;
+      if (!await row.rail.load(false, asked, root ? 'initial' : 'folder-sync')) okay = false;
     }
     return okay;
   }

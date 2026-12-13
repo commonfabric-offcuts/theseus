@@ -14,7 +14,7 @@ function fixture() {
   const card = node('article'); nodes.get('messages').append(card);
   const views = { starredPending: true, starredError: null, resetStars: () => calls.push('retry-stars') };
   const record = { state: 'loading' };
-  const env = { $: id => nodes.get(id), node, views, topicUnavailable: false, authorityReviewPending: () => false,
+  const env = { $: id => nodes.get(id), node, views, arrivalsForFeed: null, coldReplyIds: new Set(), topicUnavailable: false, authorityReviewPending: () => false,
     freshness: { request: args => calls.push(args) }, stackFeed: { state: { stacks: [{ id: 'fixture-reply', dossier: 'fixture-root', head: { stack_position: { name: { text: 'Fixture' } } } }] } },
     dossierHeads: { records: new Map([['fixture-root', record]]) }, messageEntries: new Map([['fixture-reply', card]]), cardIn: entry => entry,
     topic: { id: 'fixture-topic' }, routeHref: route => JSON.stringify(route), run: act => act(), openSource: ref => calls.push(ref),

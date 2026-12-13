@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+from time import time_ns
 import uuid
 from typing import Any
 
@@ -21,7 +22,7 @@ from .conversation import Conversation, CONVERSATION_SCHEMA, MESSAGE_INTENT_SCHE
 from .validation import COMMANDS, PEOPLE_COMMANDS, _command_envelope, _view_arguments
 from .authority import Authority, AuthorityError, prepare_authority, publish_initial
 from .delivery import Delivery, DELIVERY_SCHEMA, DELIVERY_TOPIC_FRESH, DIRECTED_DELIVERY_FRESH, _now_ms
-from . import initialization, runner_faults
+from . import initialization, request_trace, runner_faults
 from .runner import Runner, RUNNER_SCHEMA, HOSTED_SCHEMA, TOOL_USAGE_UP
 from .operation_records import OPERATION_ACTOR_TIME_UP, OPERATION_TIME_UP, record_operation
 from .memory import MEMORY_ACTION_SCHEMA, Memory, MEMORY_DRAFT_SCHEMA, MEMORY_READ_SCHEMA, MEMORY_SCHEMA
@@ -106,7 +107,12 @@ from .emoji_reactions import EMOJI_UP
 from .message_design import DESIGN_UP
 from .topic_folders import FOLDER_SCHEMA, TopicFolders
 from .knowledge import Knowledge, KNOWLEDGE_HISTORY_UP, KNOWLEDGE_UP
-SCHEMA_VERSION = "102"
+from .knowledge_pages import WikiPages
+from .wiki_proposals import WikiProposals
+from .knowledge_wiki import WIKI_UP
+from .wiki_records import WikiRecords
+from .knowledge_wiki_later import WIKI_LATER_UP
+SCHEMA_VERSION = "104"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -152,8 +158,16 @@ def _connect(path, busy_ms=READ_BUSY_MS, *, write=False):
     # Connection owners choose the wait. The live feed has its own read wait.
     if write:
         busy_ms = WRITE_BUSY_MS
-    db = sqlite3.connect(Path(path).absolute().as_uri() + "?mode=rw", uri=True,
-                         isolation_level=None, timeout=busy_ms / 1000.0)
+    uri = Path(path).absolute().as_uri() + "?mode=rw"
+    trace = request_trace.configuration.get()
+    if trace is None:
+        db = sqlite3.connect(uri, uri=True, isolation_level=None, timeout=busy_ms / 1000.0)
+    else:
+        destination, operation = trace
+        opened = time_ns()
+        db = sqlite3.connect(uri, uri=True, isolation_level=None, timeout=busy_ms / 1000.0,
+                             factory=request_trace.Connection)
+        db.start_trace(destination, operation, opened)
     try:
         db.row_factory = sqlite3.Row
         # The words helper's SQL function, on every connection (message_edit.py).
@@ -206,7 +220,8 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
                               PROMPT_SCHEMA + RETIREMENT_UP + ROLE_SCHEMA + DELEGATION_UP + PASSKEY_RECORDS_UP +
                               DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP + OPERATE_UP +
                               WATCHER_UP + list(POST_ANSWER_UP) + IMAGE_EDIT_UP + MESSAGE_LINK_SCHEMA + list(EMOJI_UP) + list(DESIGN_UP) +
-                              DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA + KNOWLEDGE_UP + KNOWLEDGE_HISTORY_UP):
+                              DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA + KNOWLEDGE_UP + KNOWLEDGE_HISTORY_UP +
+                              WIKI_UP + WIKI_LATER_UP):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))
@@ -253,7 +268,7 @@ from .team import Team
 
 
 class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge):
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiProposals):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):
@@ -563,7 +578,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             fingerprint = hashlib.sha256(_json(envelope).encode("utf-8")).hexdigest()
             fence = self._authority.shared()
             fence.__enter__()
-            db, _ = _connect(self.path, write=True)
+            operation = 'command/' + kind if kind in COMMANDS else 'command/unknown'
+            db, _ = request_trace.connect(_connect, operation, self.path, write=True)
             # All command checks, including the deduplication lookup, share the
             # write transaction. Python's implicit DML BEGIN is insufficient.
             if preflight is None:
@@ -691,7 +707,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             args = _view_arguments(view_name, args)
             fence = self._authority.shared()
             fence.__enter__()
-            db, runtime = _connect(self.path)
+            db, runtime = request_trace.connect(_connect, 'view/' + view_name, self.path)
             db.execute("BEGIN")
             fence.verify()
             self._check_instance(db)
@@ -1160,6 +1176,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 self._change(db, "actor", member, "waiting", topic["id"], topic_version)
                 if question is not None:
                     self._question_changed(db, actor, question, topic_version)
+                self._sync_blocked_pieces_in_topic(db, topic["id"])
         version = db.execute("SELECT version FROM workspaces WHERE id=?", (workspace["id"],)).fetchone()[0]
         self._outcome_change(db, workspace["id"], version)
         self._change(db, "actor", member, "workspace", workspace["id"], version)

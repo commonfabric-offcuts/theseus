@@ -55,9 +55,11 @@ class AskCover:
             return None
         root = link["root_id"]
         aside = self._act_value(db, root, "aside", reader)
-        if (not aside or aside["through"] is None
-                or aside.get("done") != {"ask_id": parent["reply_to"], "reply_id": parent["id"]}
-                or (self._act_value(db, root, "trash", reader) or {}).get("trashed")):
+        if not aside or aside["through"] is None or (self._act_value(db, root, "trash", reader) or {}).get("trashed"):
+            return None
+        done = aside.get("done") or {}
+        manual = done.get("manual") and parent["seq"] <= aside["through"]
+        if not manual and done != {"ask_id": parent["reply_to"], "reply_id": parent["id"]}:
             return None
         roots = StackRoots(db, reader)
         try:

@@ -151,6 +151,7 @@ function watchFileDownloads(host, current) {
 // The only URL carrying file bytes has an opaque content type.
 export async function openAttachment(control, { name, size, read, current, notice, downloads }) {
   if (control.getAttribute('aria-busy') === 'true' || !current()) return;
+  downloads ??= watchFileDownloads(control, current);
   control.setAttribute('aria-busy', 'true');
   let tab, releaseDownload;
   try {
@@ -160,12 +161,14 @@ export async function openAttachment(control, { name, size, read, current, notic
     const doc = tab.document;
     doc.title = name;
     doc.body.textContent = 'Opening file…';
-    const bytes = await read();
+    const result = await read();
+    const bytes = result.blob ?? result;
+    const filename = result.blob ? result.name ?? name : name;
     if (tab.closed) return;
     if (!current()) { tab.close(); return; }
     const main = doc.createElement('main'), title = doc.createElement('h1'), details = doc.createElement('p');
     const download = doc.createElement('a');
-    title.textContent = name;
+    doc.title = title.textContent = filename;
     details.textContent = fileSize(size ?? bytes.size);
     const urls = tab.URL;
     const url = urls.createObjectURL(bytes.slice(0, bytes.size, 'application/octet-stream'));
@@ -181,7 +184,7 @@ export async function openAttachment(control, { name, size, read, current, notic
     download.href = url;
     downloads?.add(releaseDownload);
     tab.addEventListener('pagehide', releaseDownload, { once: true });
-    download.download = name;
+    download.download = filename;
     download.textContent = 'Download';
     main.className = 'attachment-file-page';
     main.append(title, details, download);

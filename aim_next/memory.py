@@ -436,11 +436,13 @@ class Memory(MemoryTransfers):
         return dict(result, read_revision=args["revision"], changed=True), [
             {"kind": "memory_read", "id": item["id"], "version": args["revision"]}]
 
-    def _memory_source(self, db, actor, ref, current=False):
+    def _memory_source(self, db, actor, ref, current=False, *, published=False):
         """One revision of a page. While the page is a draft an agent gets it with no words: no body, attachments or
         evidence (withheld), whichever revision it names, so neither a read, a link nor a quote carries them."""
         item = self._memory_identity(db, actor, ref["id"]) if current else self._memory_ref(db, actor, ref)
         row = db.execute("SELECT * FROM memory_revisions WHERE item_id=? AND revision=?", (ref["id"], ref["revision"])).fetchone()
+        if published and (row is None or row["deleted"] or row["draft"]):
+            raise Refusal("FORBIDDEN", "Choose a published Notebook revision")
         # The page is a draft while its latest revision is marked; an agent is then given its title alone.
         draft_now = bool(db.execute("SELECT draft FROM memory_revisions WHERE item_id=? AND revision=?",
                                     (item["id"], item["current_revision"])).fetchone()[0])

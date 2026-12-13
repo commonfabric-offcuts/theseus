@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+import uuid
+
+from .contract import Refusal, _identifier, _revision
+from .knowledge import _knowledge_text
+from .delivery import _now_ms
+
+
+PURPOSES = ('keeps', 'learns')
+CADENCES = ('nightly', 'weekly', 'on_request', 'paused')
+READING_MODES = ('off', 'nightly', 'live')
+SETTINGS = {'name', 'keeps', 'keeper_id', 'cadence', 'approve_first'}
+
+
+class WikiRecords:
+    def _wiki(self, db, actor, wiki_id):
+        wiki = db.execute(
+            "SELECT * FROM knowledge_wikis WHERE id=? AND state='current'",
+            (_identifier(wiki_id, 'wiki_id'),),
+        ).fetchone()
+        if wiki is None:
+            raise Refusal('FORBIDDEN', 'No permission for this wiki')
+        self._workspace(db, actor, wiki['workspace_id'])
+        return wiki
+
+    def _wiki_topic(self, db, actor, topic_id, *, manage=False):
+        topic = self._topic(db, actor, topic_id, manage=manage)
+        self._workspace(db, actor, topic['workspace_id'])
+        return topic
+
+    def _wiki_keeper(self, db, keeper, workspace_id):
+        _identifier(keeper, 'keeper_id')
+        available = db.execute(
+            "SELECT 1 FROM actors a LEFT JOIN hosted_seats s ON s.agent_id=a.id "
+            "WHERE a.id=? AND a.kind='agent' AND a.enabled=1 "
+            "AND (s.id IS NULL OR (s.state='ready' AND s.end_state IS NULL))",
+            (keeper,),
+        ).fetchone()
+        if available is None:
+            raise Refusal('INVALID_RECIPIENT', 'Choose an available keeper agent')
+        self._workspace(db, keeper, workspace_id)
+
+    def _wiki_settings(self, db, topic, args, wiki=None):
+        values = {
+            'name': _knowledge_text(args.get('name', wiki['name'] if wiki else None), 'Wiki name', required=True).strip(),
+            'purpose': _knowledge_text(args.get('keeps', wiki['purpose'] if wiki else ''), 'Keeps'),
+            'keeper_id': args.get('keeper_id', wiki['keeper_id'] if wiki else None),
+            'cadence': args.get('cadence', wiki['cadence'] if wiki else None),
+            'approve_first': args.get('approve_first', bool(wiki['approve_first']) if wiki else False),
+        }
+        if values['cadence'] not in (None, *CADENCES):
+            raise Refusal('INVALID_ARGUMENT', 'Choose a known Wiki cadence')
+        if type(values['approve_first']) is not bool:
+            raise Refusal('INVALID_ARGUMENT', 'Choose whether the keeper asks before recording')
+        if values['keeper_id'] is not None and (wiki is None or 'keeper_id' in args):
+            self._wiki_keeper(db, values['keeper_id'], topic['workspace_id'])
+        return values
+
+    def _wiki_changed(self, db, topic, wiki_id):
+        version = self._touch_topic(db, topic)
+        self._change(db, 'workspace', topic['workspace_id'], 'knowledge_wiki', wiki_id, version)
+        return version, [{'kind': 'topic', 'id': topic['id'], 'version': version}]
+
+    def _command_wiki_create(self, db, actor, envelope):
+        args, target = envelope['args'], envelope['target']
+        if set(target) != {'topic_id'} or set(args) - SETTINGS - {'purpose'} or args.get('purpose') not in PURPOSES:
+            raise Refusal('INVALID_ARGUMENT', 'Give the Wiki topic, name and purpose')
+        topic = self._wiki_topic(db, actor, target['topic_id'], manage=True)
+        values = self._wiki_settings(db, topic, args)
+        wiki_id = 'wiki-' + uuid.uuid4().hex
+        db.execute(
+            "INSERT INTO knowledge_wikis (id,workspace_id,topic_id,name,mode,purpose,keeper_id,cadence,approve_first) "
+            "VALUES (:id,:workspace,:topic,:name,:mode,:purpose,:keeper_id,:cadence,:approve_first)",
+            dict(values, id=wiki_id, workspace=topic['workspace_id'], topic=topic['id'], mode=args['purpose']),
+        )
+        version, affected = self._wiki_changed(db, topic, wiki_id)
+        return {'wiki_id': wiki_id, 'topic_revision': version}, affected
+
+    def _command_wiki_update(self, db, actor, envelope):
+        args, target = envelope['args'], envelope['target']
+        if set(target) != {'wiki_id'} or not args or set(args) - SETTINGS:
+            raise Refusal('INVALID_ARGUMENT', 'Name a Wiki and the settings to edit')
+        wiki = self._wiki(db, actor, target['wiki_id'])
+        topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
+        _revision(envelope['expected'], 'topic_revision', topic['version'])
+        values = self._wiki_settings(db, topic, args, wiki)
+        if all(wiki[key] == value for key, value in values.items()):
+            return {'wiki_id': wiki['id'], 'topic_revision': topic['version']}, []
+        db.execute(
+            "UPDATE knowledge_wikis SET name=:name,purpose=:purpose,keeper_id=:keeper_id,"
+            "cadence=:cadence,approve_first=:approve_first WHERE id=:id",
+            dict(values, id=wiki['id']),
+        )
+        version, affected = self._wiki_changed(db, topic, wiki['id'])
+        return {'wiki_id': wiki['id'], 'topic_revision': version}, affected
+
+    def _command_wiki_ran(self, db, actor, envelope):
+        if set(envelope['target']) != {'wiki_id'} or envelope['args']:
+            raise Refusal('INVALID_ARGUMENT', 'Name the Wiki that ran')
+        wiki = self._wiki(db, actor, envelope['target']['wiki_id'])
+        if wiki['keeper_id'] != actor:
+            raise Refusal('FORBIDDEN', 'Only this Wiki’s keeper can record its run')
+        topic = self._wiki_topic(db, actor, wiki['topic_id'])
+        last_run_ms = max(_now_ms(), wiki['last_run_ms'] or 0)
+        db.execute("UPDATE knowledge_wikis SET last_run_ms=? WHERE id=?", (last_run_ms, wiki['id']))
+        version, affected = self._wiki_changed(db, topic, wiki['id'])
+        return {'wiki_id': wiki['id'], 'last_run_ms': last_run_ms, 'topic_revision': version}, affected
+
+    def _command_wiki_reading_mode_set(self, db, actor, envelope):
+        args, target = envelope['args'], envelope['target']
+        if set(target) != {'topic_id'} or set(args) != {'keeper_id', 'mode'} or args['mode'] not in READING_MODES:
+            raise Refusal('INVALID_ARGUMENT', 'Choose a topic, keeper, and mode of off, nightly, or live')
+        topic = self._wiki_topic(db, actor, target['topic_id'], manage=True)
+        self._conversation_participation_refused(topic)
+        _revision(envelope['expected'], 'topic_revision', topic['version'])
+        keeper = _identifier(args['keeper_id'], 'keeper_id')
+        mode = args['mode']
+        present = mode != 'off'
+        if present:
+            self._wiki_keeper(db, keeper, topic['workspace_id'])
+        else:
+            agent = db.execute("SELECT 1 FROM actors WHERE id=? AND kind='agent'", (keeper,)).fetchone()
+            if agent is None:
+                raise Refusal('INVALID_RECIPIENT', 'Choose a keeper agent')
+        key = topic['id'], keeper
+        old = db.execute(
+            "SELECT mode FROM knowledge_reading_modes WHERE topic_id=? AND keeper_id=?", key,
+        ).fetchone()
+        participant = db.execute(
+            "SELECT active FROM topic_participants WHERE topic_id=? AND actor_id=?", key,
+        ).fetchone()
+        result = {'topic_id': topic['id'], 'keeper_id': keeper, 'mode': mode, 'topic_revision': topic['version']}
+        if old and old['mode'] == mode and bool(participant and participant['active']) == present:
+            return result, []
+        db.execute(
+            "INSERT INTO knowledge_reading_modes (topic_id,keeper_id,mode) VALUES (?,?,?) "
+            "ON CONFLICT(topic_id,keeper_id) DO UPDATE SET mode=excluded.mode",
+            (*key, mode),
+        )
+        if bool(participant and participant['active']) != present:
+            participation, affected = self._command_participation_set(db, actor, {
+                'target': target, 'args': {'actor_id': keeper, 'present': present},
+                'expected': envelope['expected'],
+            })
+            version = participation['version']
+        else:
+            version = self._touch_topic(db, topic)
+            affected = [{'kind': 'topic', 'id': topic['id'], 'version': version}]
+        result['topic_revision'] = version
+        return result, affected
+
+    def _view_knowledge_wiki(self, db, actor, args):
+        wiki = self._wiki(db, actor, args.get('wiki_id'))
+        topic = self._wiki_topic(db, actor, wiki['topic_id'])
+        return {
+            'instance_id': self.instance_id,
+            'wiki': {
+                'id': wiki['id'], 'workspace_id': wiki['workspace_id'], 'topic_id': wiki['topic_id'],
+                'name': wiki['name'], 'purpose': wiki['mode'], 'keeps': wiki['purpose'],
+                'keeper_id': wiki['keeper_id'], 'cadence': wiki['cadence'], 'last_run_ms': wiki['last_run_ms'],
+                'approve_first': bool(wiki['approve_first']),
+            },
+            'topic_revision': topic['version'],
+        }
+
+    def _view_knowledge_reading_mode(self, db, actor, args):
+        topic = self._wiki_topic(db, actor, args.get('topic_id'))
+        keeper = _identifier(args.get('keeper_id'), 'keeper_id')
+        row = db.execute(
+            "SELECT r.mode FROM knowledge_reading_modes r JOIN topic_participants p "
+            "ON p.topic_id=r.topic_id AND p.actor_id=r.keeper_id AND p.active=1 "
+            "JOIN actors a ON a.id=r.keeper_id AND a.enabled=1 "
+            "JOIN workspaces w ON w.id=? AND (w.owner_id=a.id OR EXISTS ("
+            "SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=a.id)) "
+            "WHERE r.topic_id=? AND r.keeper_id=?", (topic['workspace_id'], topic['id'], keeper),
+        ).fetchone()
+        return {'instance_id': self.instance_id, 'topic_id': topic['id'], 'keeper_id': keeper,
+                'mode': row['mode'] if row else 'off', 'topic_revision': topic['version']}

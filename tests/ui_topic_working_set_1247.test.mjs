@@ -229,22 +229,23 @@ test('1247 actual app retirement releases DOM, observers, stack/body owners but 
   assert.equal(drawn(list, 'm1'), true, 'the old drawn index holds the retiring body');
   const rows = new Map([['m1', { observer: { disconnect: () => events.push('reply-observer') }, ui: { dispose: () => events.push('reply-ui'), root: { remove() {} } } }]]);
   const replies = { rows, loads: new Map(), queue: new Map(), closed: new Set(['m1']), retire: CardReplies.prototype.retire };
-  const env = { windowEvictions: new Set(), messageEntries: new Map([['m1', gone], ['m2', kept]]), newAbove: new Set(['m1']), coldArrivals: null,
+  const env = { windowEvictions: new Set(), messageEntries: new Map([['m1', gone], ['m2', kept]]), newAbove: new Set(['m1']), arrivalsForFeed: new Set(['m5']), coldReplyIds: new Set(), coldArrivals: null,
     registry: { cards: new Map([['m1', { source: { body: 'retire me' } }]]), current: null, sessions: new Map([['original', { editor: writing }]]) },
     dropCardDocuments: () => events.push('documents'), dropCardImages: () => events.push('images'), cardScroll: { forget: id => events.push('scroll-' + id) }, cardIn: node => node,
     cardObserver: { unobserve: () => events.push('observer') }, middleObserver: { unobserve: () => events.push('middle') }, halfShown: new Set([1]), atMiddle: new Set([1]), openedIds: new Set(['m1']),
     cardReplies: replies, messageChanges: { hidden: new Map([['m1', 1]]) }, questionStates: { closed: new Map(), removed: new Set() },
-    views: { messages: new Map([['m2', item(2)]]), windowRoots: new Set(), windowHints: new Map() },
+    views: { messages: new Map([['m2', item(2)]]), windowRoots: new Set(), windowHints: new Map([['m5', { seq: 5 }]]) },
     anchorHold: { arrivals: new Map([[gone, item(1)]]), cardSet: new Set([gone]), backward: new Set([gone]), held: [gone] },
     visitNew: new VisitNew('me'), reader: null, messageEdit: null, forgetStackMessages, $: () => list,
     stackFeed: { forgetMessages: ids => events.push(['feed', [...ids]]) } };
   const ports = appFunctions('function queueWindowEvictions', 'async function readWindowGap', env,
     '{ queueWindowEvictions, releaseWindowReferences, state: () => ({ coldArrivals, anchorHold }) }');
-  ports.queueWindowEvictions(['m1']); ports.releaseWindowReferences();
+  ports.queueWindowEvictions(['m1', 'm5']); ports.releaseWindowReferences();
   assert.equal(env.messageEntries.has('m1'), false); assert.equal(env.messageEntries.get('m2'), kept); assert.equal(gone.isConnected, false);
   assert.equal(env.registry.cards.size, 0); assert.equal(rows.size, 0); assert.equal(state.stacks.length, 0); assert.equal(state.kept.size, 0);
   for (const event of ['documents', 'images', 'scroll-m1', 'observer', 'middle', 'reply-observer', 'reply-ui']) assert.ok(events.includes(event), event);
-  assert.equal(ports.state().anchorHold, null); assert.deepEqual(ports.state().coldArrivals, { before: 2, after: 0 });
+  assert.equal(ports.state().anchorHold, null); assert.deepEqual(ports.state().coldArrivals, { before: 6, after: 0 });
+  assert.equal(env.arrivalsForFeed.size, 0, 'a deferred reply without DOM joins the cold arrivals range');
   assert.equal(drawn(list, 'm1'), false, 'disposal immediately replaces the index before any arrange');
   assert.deepEqual(writing, original); assert.equal(env.registry.sessions.get('original').editor, writing);
 });
@@ -286,7 +287,7 @@ test('1247 pending reply placement survives window pressure; actual adoption han
       reader: null, registry: { cards: new Map(), current: null, sessions: new Map([['writing', { editor }]]) }, messageEdit: null, menu: null,
       views: null, listActAnchor: null, anchorHold: null, pendingSendReplyTo, writtenMessageId: () => null,
       pendingSendCard: id => r.list.querySelectorAll('[data-pending-send]').find(card => card.dataset.pendingSend === id) };
-    Object.assign(env, { windowEvictions: new Set(), newAbove: new Set(), coldArrivals: null, halfShown: new Set(), atMiddle: new Set(), openedIds: new Set(),
+    Object.assign(env, { windowEvictions: new Set(), newAbove: new Set(), arrivalsForFeed: null, coldReplyIds: new Set(), coldArrivals: null, halfShown: new Set(), atMiddle: new Set(), openedIds: new Set(),
       dropCardDocuments: entry => assert.notEqual(entry, local), dropCardImages: entry => assert.notEqual(entry, local), cardScroll: null, cardIn: entry => entry,
       cardObserver: null, middleObserver: null, cardReplies: null, messageChanges: null, questionStates: null, visitNew: null, forgetStackMessages, $: () => r.list, stackFeed: null });
     // The options closure reads its actual views owner; it is installed after construction.
@@ -344,6 +345,29 @@ test('1247 explicit gap navigation survives passive turnover; pointer, key, whee
     assert.equal(applied, cancelled ? 0 : 1); assert.equal(focused, cancelled ? null : 'm60'); assert.equal(released, 1);
     assert.equal(views.messages.has('m60'), !cancelled); assert.equal(env.windowTargets.size, 0);
   }
+});
+
+test('986 reading cold arrivals sends a reply through first paint before any landing', async () => {
+  const reply = { ...item(59), reply_to: 'm1', stack_position: { root_id: 'm1', at: { acts: 1, messages: 59 } } };
+  const gap = { before: 60, after: 58 };
+  const paints = [], landings = [];
+  const views = new TopicViews({ instanceId: 'i', topicId: 't', window: () => ({ budget: 30 }),
+    paint: () => paints.push({ cold: [...env.coldReplyIds], live: env.arrivalsForFeed }) });
+  views.messagesPage(page(61, 90, 61), { initial: true, draw: false });
+  const env = { retired: false, topicUnavailable: false, authorityReviewPending: () => false, views, topic: { id: 't' },
+    registry: { generation: 1, disposed: false, cleanup: { foreground: () => ({ read: act => act({}), release() {} }) } },
+    windowReadSerial: 0, listAccessEpoch: 1, windowTargets: new Set(), bootstrap: { instance_id: 'i' }, checkedView: value => value,
+    api: { view: () => ({ ...page(59, 59), items: [reply] }) },
+    coldArrivals: gap, arrivalsForFeed: null, coldReplyIds: new Set(),
+    landOn: id => landings.push({ id, kind: 'card' }),
+    landOnMessage: async (id, options) => landings.push({ id, ...options }), paintWindowGaps() {} };
+  const ports = appFunctions('async function readWindowGap', 'function paintWindowGaps', env,
+    '{ readWindowGap }');
+  assert.equal(await ports.readWindowGap(gap, true), true);
+  assert.equal(views.messages.has(reply.id), true);
+  assert.deepEqual(paints, [{ cold: [reply.id], live: null }]);
+  assert.deepEqual(landings, [{ id: reply.id, exact: true }],
+    'explicit navigation uses the canonical message landing while the first message is pending');
 });
 
 test('1247 gap buttons activate explicit reads and retain their nodes across unchanged paints', () => {

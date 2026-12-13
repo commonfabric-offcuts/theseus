@@ -66,6 +66,7 @@ try {
       const open = async () => {
         await activate(page.locator('#new-message'));
         await activate(sheet.getByRole('tab', { name: 'Search' }));
+        await activate(sheet.getByRole('group', { name: 'Search scope' }).getByRole('button', { name: 'Isolated wiring', exact: true }));
       };
       await open();
       const query = sheet.getByRole('combobox', { name: 'Search this outcome' });
