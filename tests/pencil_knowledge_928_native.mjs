@@ -29,12 +29,19 @@ try {
   };
   const other = 'w-928-cross-outcome', otherTopic = 't-928-cross-outcome';
   await command('workspace.create', {}, { id: other, title: 'Estuary project', team: [] });
+  await command('outcome.color_set', { workspace_id: other }, { color: 'violet' }, { color_revision: 0 });
   await control({ method: 'navigation_topics', topics: [{ id: otherTopic, workspace_id: other, title: 'Habitat' }] });
   const links = [
     { kind: 'url', ref: 'https://example.test/field-notes', label: 'Field notes' },
     { kind: 'url', ref: 'https://example.test/map', label: 'Map' },
   ];
-  for (const [engine, width, word] of [['chromium', 1280, 'Otterwatch'], ['webkit', 390, 'Heronwatch']]) {
+  const cases = [
+    ['chromium', 1280, 'dark', 'Otterwatch'],
+    ['chromium', 1280, 'light', 'Sealwatch'],
+    ['webkit', 390, 'dark', 'Heronwatch'],
+    ['webkit', 390, 'light', 'Ternwatch'],
+  ];
+  for (const [engine, width, colorScheme, word] of cases) {
     const local = word + ' started beside the mudflat.';
     const remote = word + ' crossed the estuary at dusk.';
     await command('knowledge.add', { topic_id: 't1' }, { subject: 'Wildlife', words: local, sources: links });
@@ -43,7 +50,7 @@ try {
       operation_id: 'pencil-knowledge-dossier-' + word, topic_id: 't1', body: word + ' is also in this message.' });
     const browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
     try {
-      const context = await browser.newContext({ viewport: { width, height: 844 }, colorScheme: 'dark',
+      const context = await browser.newContext({ viewport: { width, height: 844 }, colorScheme,
         isMobile: width < 761, hasTouch: width < 761 });
       const page = await context.newPage();
       page.setDefaultTimeout(10000);
@@ -72,6 +79,7 @@ try {
       await remoteHit.waitFor();
       assert.equal(await sheet.locator('[role=listbox] > [role=group]').first().locator('h3').innerText(), 'Knowledge 2');
       assert.equal(await remoteHit.locator('.knowledge-source').count(), 2);
+      assert.equal(await remoteHit.getByText('Estuary project', { exact: true }).getAttribute('data-color'), 'violet');
       await scope.getByRole('button', { name: 'Isolated wiring', exact: true }).click();
       await localHit.waitFor();
       assert.equal(await remoteHit.count(), 0);
@@ -84,7 +92,9 @@ try {
       const [listBox, cardBox] = await Promise.all([knowledge.boundingBox(), card.boundingBox()]);
       assert.ok(width > 760 ? cardBox.x >= listBox.x + listBox.width : cardBox.y >= listBox.y + listBox.height,
         JSON.stringify({ listBox, cardBox }));
-      await page.screenshot({ path: join(output, 'fact-card-' + width + '.png') });
+      const variant = width + '-' + colorScheme + '.png';
+      await page.screenshot({ path: join(output, 'fact-search-' + variant) });
+      await card.locator('.knowledge-card').screenshot({ path: join(output, 'fact-card-' + variant) });
       await card.getByRole('button', { name: 'Pin', exact: true }).click();
       await card.getByRole('button', { name: 'Unpin', exact: true }).waitFor();
       await card.getByRole('button', { name: 'Link into…' }).click();
@@ -110,7 +120,7 @@ try {
       assert.deepEqual(changes.filter(change => change.kind.startsWith('knowledge.')).map(change => change.kind),
         ['knowledge.pin', 'knowledge.link', 'knowledge.supersede', 'knowledge.retire']);
       assert.deepEqual(pageErrors, []);
-      results.push({ engine, width, checks: ['global and local scopes', 'group order', 'two source previews', 'fact layout', 'four actions'] });
+      results.push({ engine, width, colorScheme, checks: ['global and local scopes', 'group order', 'two source previews', 'outcome color', 'fact layout', 'four actions'] });
     } finally {
       await browser.close();
     }
