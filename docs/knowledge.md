@@ -46,7 +46,7 @@ operation records one row per target. Superseding can record the old and new
 fact under the same operation. Command replay belongs to the existing
 operation layer. The helper currently accepts `fact` and the acts
 `added`, `superseded`, `retired`, `pinned`, `unpinned`, `linked`,
-`unlinked`, `confirmed`, and `marked_wrong`. Core owns this vocabulary.
+`unlinked`, `confirmed`, `marked_wrong`, and `placed`. Core owns this vocabulary.
 
 The indexes support a target's history, one actor's changes in an outcome,
 and an outcome's latest changes across all actors. Views can derive
@@ -123,6 +123,47 @@ removes the added columns and tables. It refuses while a new table
 contains a row, any fact is set aside, or any fact or source has a value in
 an added column.
 
+
+## Wiki pages and fields
+
+Outcome owners and members, including agents, can read and change Wiki
+pages. Topic participation alone grants no Wiki access. Pages can receive
+current facts from any topic of their own outcome. A fact keeps its ID,
+sources, author and original topic when placed or moved.
+
+| Command | Target | Arguments |
+| --- | --- | --- |
+| `knowledge.page_create` | `{topic_id}` | `name`, `kind` |
+| `knowledge.page_rename` | `{page_id}` | `name` |
+| `knowledge.page_retire` | `{page_id}` | None |
+| `knowledge.page_done` | `{page_id}` | `done` (boolean) |
+| `knowledge.place` | `{fact_id}` | `page_id`, `field`, `section`, optional `cardinality` and `value` |
+
+Pages accept duplicate names. Retirement keeps the page, its Wiki memberships
+and facts. Contents reads use only current pages. The page remains readable
+by ID. Placing a fact requires a current page and `expected.fact_revision`.
+The field belongs to the page's topic, and field names use case-folded
+keys. The first placement in a field defines it as `one` or `many`
+(default `many`). Later placements use that definition and may omit
+cardinality. Omit `value` to keep the fact's existing short value, or pass
+null to clear it. The original sentence stays in `words`.
+
+A `one` field keeps one current value per page across sections. Placing a
+different fact there supersedes the former value and points it to the placed
+fact. A `many` field keeps each current value. Both changes and their search
+projections and fact history commit together. Placement writes a `placed`
+act with the before and after page, field, section and value. A repeat with
+the same placement and current revision changes nothing.
+
+`knowledge_page` takes `page_id` and returns `page` plus paged `items`
+with the readable fact values and their revisions. Pass `history: true` to
+include replaced, retired and disputed facts. `knowledge_page_duplicates`
+takes `workspace_id` and `name` and returns matching `pages` and current
+`facts` mentioning the name. It records no recall. A `partial` response
+indicates capped results or a search budget reached. `knowledge_page_kinds`
+returns the paged distinct kinds used in one outcome. These reads are
+explicit and add no work to topic open.
+
 ## Writing facts
 
 Knowledge writes use the normal Core command envelope. The outcome owner
@@ -157,8 +198,11 @@ root in the fact's topic.
 Correcting a current or incorrect fact creates a new revision-1 fact and
 sets the original to `superseded`, pointing to the replacement. The
 replacement uses its supplied sources and dossier, defaults to the
-original kind, and carries forward the original's pin. The old fact keeps
-its record, sources, and links. Retiring a current or incorrect fact sets
+original kind, and carries forward the original's pin and Wiki page, field
+and section. The corrected sentence is shown as the new value. The earlier
+short value stays in History. Correcting a disputed fact whose one-value
+field already holds another current fact returns `FIELD_OCCUPIED`. The old
+fact keeps its record, sources, and links. Retiring a current or incorrect fact sets
 it to `retired`. Both actions remove the original from the search
 projection in the same transaction.
 
