@@ -69,7 +69,7 @@ export class OutlineMenus {
             now?.id === item.id && hasPlacement(now) && now.home !== where.folder.id &&
             row.hasAttribute('data-folder-alias')) {
           where.button.focus({ preventScroll: true });
-          selection.place('unalias', where.folder.id, where.folder.name, outcome, new Set([item.id]));
+          selection.place('unalias', where.folder.id, where.folder.name, { outcome, ids: [item.id] });
         }
       } };
   }
