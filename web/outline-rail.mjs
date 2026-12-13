@@ -66,6 +66,7 @@ import { reportScriptFault } from './page-notices.mjs';
 import { clearOutlineSnapshot, outlineSnapshotKey, readOutlineSnapshot, snapshotPage, writeOutlineSnapshot } from './outline-snapshot.mjs';
 import { waitingFavicon } from './waiting-favicon.mjs';
 import { OutlineFolders, folderCounts, validFolderTree } from './outline-folders.mjs';
+import { FolderSelection } from './folder-selection.mjs';
 
 const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
 // The questions waiting on the reader in one outcome, as its light counts them.
@@ -202,6 +203,7 @@ export class OutlineRail {
     this.reload = (dirty = null) => { if (dirty) mergeSidebarDirty(pending, dirty); else full = true; return reload().then(() => result); };
     this.paintWaitingFavicon = waitingFavicon(doc);
     this.build();
+    this.folderSelection = new FolderSelection(this);
     this.phoneMedia = doc.defaultView.matchMedia('(max-width: 760px)');
     this.listen = listen;
     this.phoneMedia.addEventListener?.('change', () => this.paint());
@@ -280,6 +282,7 @@ export class OutlineRail {
   begin(feed) {
     this.savedScrollTop = null;
     this.menus.reset();
+    this.folderSelection.begin();
     this.host.hidden = !feed || !this.started;
     this.dossiers.begin();
     this.notebookStars.begin();
@@ -319,6 +322,7 @@ export class OutlineRail {
     // What a move of the person's order is sent through, kept for the moments between runs.
     this.sender = { api: handles.api, bootstrap };
     this.initialize(bootstrap, handles.pageMax ?? PAGE);
+    this.folderSelection.bind(handles);
     // Desktop navigation reads other tabs' choices without changing one.
     // Phone arrival retains654's open-current behavior.
     if (this.here && this.phone) this.opened.set(this.here, true);
@@ -1107,6 +1111,7 @@ export class OutlineRail {
       pages, ...parts, titleLimit: this.bootstrap.limits?.topic_list_title_chars, storage: this.storage, area, outline: !cards,
       orderHost: cards ? null : parts.host,
       aliasOf: folderId ? item => outcome.folders.aliasOf(item, folderId) : null,
+      selectTopic: cards ? null : (item, link, event) => this.folderSelection.click(outcome, item, link, event),
       denied: error => {
         const denied = readFailure(error).kind === 'forbidden';
         if (denied) clearOutlineSnapshot(this.tabStorage);
@@ -1114,6 +1119,7 @@ export class OutlineRail {
       },
       painted: () => {
         if (cards) { this.publishTopics(); return; }
+        if (this.folderSelection.outcome === outcome) this.folderSelection.paint();
         if (!folderId) {
           outcome.fold.soon();
           const pages = outcome.rail?.pages;
