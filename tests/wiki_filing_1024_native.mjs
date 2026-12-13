@@ -75,7 +75,7 @@ try {
   assert.ok(layout.left >= 0 && layout.right <= width && layout.height < 600, JSON.stringify(layout));
   assert.equal(layout.background, phone ? 'rgb(247, 244, 238)' : 'rgb(23, 29, 32)');
   await press(sheet.getByRole('checkbox', { name: /The trail was wet/ }));
-  await page.screenshot({ path: join(out, engine + '-filing.png') });
+  await page.screenshot({ path: join(out, engine + '-filing.png'), animations: 'disabled' });
   assert.equal(await count(), before, 'selection only prepares the write');
   for (const attempt of [1, 2]) {
     await press(sheet.getByRole('button', { name: 'Record 1', exact: true }));
@@ -147,14 +147,14 @@ try {
     const line = await message.boundingBox(), action = await offer.boundingBox();
     assert.ok(line.y + line.height <= action.y, 'the Mark done text has its own row above the actions');
   }
-  await page.screenshot({ path: join(out, engine + '-mark-done.png') });
+  await page.screenshot({ path: join(out, engine + '-mark-done.png'), animations: 'disabled' });
   await press(offer);
   await sheet.getByText(/2 facts for 1 page · 1 without a page/).waitFor();
   await press(sheet.getByRole('button', { name: 'Close', exact: true }));
 
   await open(topics[1]);
   await menuChoice(topics[1], 'File to wiki…');
-  await sheet.getByText(/1 fact for 0 pages · 1 without a page/).waitFor();
+  await sheet.getByText(/1 fact, none on a page yet\./).waitFor();
   assert.equal(await sheet.getByRole('checkbox').count(), 1);
   await press(sheet.getByRole('button', { name: 'Close', exact: true }));
   const offReadStart = reads.length;
@@ -186,14 +186,14 @@ try {
 
   await open(topics[3]);
   await menuChoice(topics[3], 'File to wiki…');
-  await sheet.getByText(/25 facts for 0 pages/).waitFor();
+  await sheet.getByText(/25 facts, none on a page yet\./).waitFor();
   assert.equal(await sheet.getByRole('checkbox').count(), 25);
   if (phone) {
     const record = sheet.getByRole('button', { name: 'Record 0', exact: true });
     const bounds = await record.boundingBox();
     assert.equal(await sheet.evaluate(dialog => dialog.scrollTop), 0);
     assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 850, JSON.stringify(bounds));
-    await page.screenshot({ path: join(out, engine + '-filing-25.png') });
+    await page.screenshot({ path: join(out, engine + '-filing-25.png'), animations: 'disabled' });
   }
   await press(sheet.getByRole('button', { name: 'Close', exact: true }));
   await open(noWiki);

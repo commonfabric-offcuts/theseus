@@ -83,9 +83,14 @@ export function openWikiFiling({ root, title, anchor, doneOnly, binding, current
     if (!active()) return;
     if (page.wiki_id !== wikiId) throw Error('The proposals belong to another Wiki.');
     const wiki = wikis.get(wikiId);
-    status.textContent = page.count
-      ? `Archivist read ${title}: ${amount(page.count, 'fact')} for ${amount(page.page_count, 'page')}${page.unplaced_count ? ` · ${page.unplaced_count} without a page` : ''}.`
-      : `Nothing from ${title} is waiting in ${wiki.name}.${wiki.can_ask ? '' : ' This wiki has no available archivist.'}`;
+    if (page.count) {
+      const destinations = page.page_count
+        ? ` for ${amount(page.page_count, 'page')}${page.unplaced_count ? ` · ${page.unplaced_count} without a page` : ''}`
+        : ', none on a page yet';
+      status.textContent = `Archivist read ${title}: ${amount(page.count, 'fact')}${destinations}.`;
+    } else {
+      status.textContent = `Nothing from ${title} is waiting in ${wiki.name}.${wiki.can_ask ? '' : ' This wiki has no available archivist.'}`;
+    }
     instruction.hidden = record.hidden = page.count === 0;
     ask.hidden = page.count !== 0;
     for (const group of page.groups) for (const fact of group.facts) addFact(fact);
