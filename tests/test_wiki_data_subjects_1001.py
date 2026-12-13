@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import hashlib
+import io
+from unittest.mock import patch
+
+from aim_next import store as core
+from reader_fixture import ReaderCase
+
+
+class DataSubjectCase(ReaderCase):
+    def add_fact(self):
+        return self.committed(self.command("knowledge.add", {
+            "subject": "Allergies", "words": "The sample is labelled.", "sources": [],
+        }, {"topic_id": "t1"}))["fact_id"]
+
+    def post(self, subjects=None, *, actor="owner", parent=None, topic="t1", **extra):
+        args = dict(body="A note about the sample.", **extra)
+        if subjects is not None:
+            args["subjects"] = subjects
+        if parent is not None:
+            args["reply_to"] = parent
+        if actor == "agent-b" and parent is not None:
+            args["reply_without_quote"] = "This comment is about the linked data."
+        return self.command("message.post", args, {"topic_id": topic}, actor=actor)
+
+    def about(self, subject, *, actor="owner", topic="t1", **extra):
+        return self.store.view(actor, "knowledge_subject_messages", dict(subject, topic_id=topic, **extra))
+
+    def feed(self, actor="owner"):
+        response = self.store.view(actor, "topic_opening", {"topic_id": "t1"})
+        self.assertNotIn("error", response, response)
+        messages = self.store.view(actor, "topic_messages", {"topic_id": "t1"})
+        self.assertNotIn("error", messages, messages)
+        return {message["id"]: message for message in messages["items"]}
+
+    def test_paginated_messages_and_count_follow_visible_dossiers(self):
+        subject = {"kind": "fact", "ref": self.add_fact()}
+        root = self.committed(self.post([subject]))["message_id"]
+        one = self.committed(self.post([subject], parent=root))["message_id"]
+        private = self.committed(self.post([subject], whisper=True, addressees=["agent-b"]))["message_id"]
+        visible = sorted([root, one], reverse=True)
+        page = self.about(subject, actor="agent-a", limit=1)
+        self.assertEqual(page["thread_count"], 1)
+        self.assertEqual([item["message_id"] for item in page["items"]], visible[:1])
+        rest = self.about(subject, actor="agent-a", limit=1, cursor=page["next_cursor"])
+        self.assertEqual([item["message_id"] for item in rest["items"]], visible[1:])
+        self.assertIsNone(rest["next_cursor"])
+        self.assertEqual(self.about(subject)["thread_count"], 2)
+        self.assertEqual(self.feed()[root]["subjects"], [{**subject, "title": "Allergies"}])
+        self.assertNotIn(private, self.feed("agent-a"))
+
+        self.committed(self.command("message.retract", target={"message_id": one}))
+        self.assertEqual([item["message_id"] for item in self.about(subject, actor="agent-a")["items"]], [root])
+        self.assertNotIn("subjects", self.feed()[one])
+
+    def test_topic_participant_without_workspace_access_cannot_post_or_see_fact_subject(self):
+        subject = {"kind": "fact", "ref": self.add_fact()}
+        root = self.committed(self.post([subject]))["message_id"]
+        self.participation("other-reader", True)
+        self.assertNotIn("subjects", self.feed("other-reader")[root])
+        before = self.public_state()
+        for target in (subject, {"kind": "fact", "ref": "unknown"}):
+            self.rejected(self.about(target, actor="other-reader"), "FORBIDDEN")
+            self.rejected(self.post([target], actor="other-reader", parent=root), "FORBIDDEN")
+        self.assertEqual(self.public_state(), before)
+
+    def test_mixed_subjects_use_their_own_indexes_and_share_the_cap(self):
+        self.committed(self.command("pipeline.configure", {"enabled": True}, {"workspace_id": "w1"}))
+        number = self.committed(self.command("pipeline.item_add", {
+            "title": "Fixture item", "sources": [{"note": "Fixture source"}],
+        }, {"workspace_id": "w1"}))["number"]
+        page = self.committed(self.command("knowledge.page_create", {"name": "Sam Rivera", "kind": "Person"},
+                                           {"topic_id": "t1"}))["page_id"]
+        wiki = self.committed(self.command("wiki.create", {"name": "Reference", "purpose": "keeps"},
+                                          {"topic_id": "t1"}))["wiki_id"]
+        fact = self.add_fact()
+        subjects = [{"kind": "item", "ref": number}, {"kind": "page", "ref": page},
+                    {"kind": "wiki", "ref": wiki}, {"kind": "fact", "ref": fact}]
+        self.rejected(self.post(subjects * 5), "INVALID_ARGUMENT")
+        message = self.committed(self.post(subjects))["message_id"]
+        self.assertEqual(self.sql("SELECT kind FROM message_subjects WHERE message_id=?", (message,)), [("item",)])
+        self.assertEqual(self.sql("SELECT kind FROM message_data_subjects WHERE message_id=?", (message,)),
+                         [("fact",), ("page",), ("wiki",)])
+        self.assertCountEqual(self.feed()[message]["subjects"], [
+            subjects[0], {**subjects[1], "title": "Sam Rivera"},
+            {**subjects[2], "title": "Reference"}, {**subjects[3], "title": "Allergies"},
+        ])
+
+    def test_file_subject_rechecks_its_carrier_for_each_reader(self):
+        data = b"Fixture contents"
+        self.committed(self.command("media.begin", {
+            "name": "sample.txt", "content_type": "text/plain", "size_bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(), "publish_operation_id": "publish-fixture",
+        }, {"media_id": "sample-file"}, {"media_revision": 0}))
+        self.committed(self.store.publish_media("owner", self.envelope(
+            "media.publish", {"media_id": "sample-file"}, {}, {"media_revision": 1}, op="publish-fixture"),
+            io.BytesIO(data)))
+        carrier = self.committed(self.post(attachments=[{"id": "sample-file"}], whisper=True,
+                                           addressees=["agent-b"]))["message_id"]
+        subject = {"kind": "file", "ref": "sample-file"}
+        public = self.committed(self.post([subject]))["message_id"]
+        self.assertEqual(self.feed("agent-b")[public]["subjects"], [{**subject, "title": "sample.txt"}])
+        self.assertNotIn("subjects", self.feed("agent-a")[public])
+        self.rejected(self.about(subject, actor="agent-a"), "FORBIDDEN")
+        self.rejected(self.post([subject], actor="agent-a"), "FORBIDDEN")
+        self.committed(self.command("message.retract", target={"message_id": carrier}))
+        self.rejected(self.about(subject), "FORBIDDEN")
+        self.assertNotIn("subjects", self.feed()[public])
+
+    def test_opening_and_reverse_subject_queries_probe_their_indexes(self):
+        subject = {"kind": "fact", "ref": self.add_fact()}
+        self.committed(self.post([subject]))
+        traced = []
+        original = core._connect
+
+        def connect(*args, **kwargs):
+            db, lock = original(*args, **kwargs)
+            db.set_trace_callback(traced.append)
+            return db, lock
+
+        with patch.object(core, "_connect", connect):
+            self.assertNotIn("error", self.store.view("owner", "topic_opening", {"topic_id": "t1"}))
+            self.assertEqual(self.about(subject)["thread_count"], 1)
+            self.assertNotIn("error", self.about(subject, cursor="m-ffffffffffffffffffffffffffffffff"))
+        front = [sql for sql in traced if " AS pipeline_subjects" in sql]
+        reverse = [sql for sql in traced if "INDEXED BY message_data_subject_ref" in sql]
+        self.assertTrue(front and reverse)
+        db, _ = original(self.path)
+        try:
+            for sql in front:
+                steps = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + sql)]
+                self.assertTrue(any("SEARCH data USING" in step and "(message_id=?)" in step for step in steps), steps)
+                self.assertTrue(any("SEARCH s USING" in step and "(message_id=?)" in step for step in steps), steps)
+                self.assertFalse(any("SCAN data" in step or "SCAN s " in step or "AUTOMATIC " in step
+                                     or "MATERIALIZE active_message_subjects" in step for step in steps), steps)
+            for sql in reverse:
+                steps = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + sql)]
+                self.assertTrue(any("SEARCH s USING COVERING INDEX message_data_subject_ref" in step for step in steps),
+                                steps)
+                if "AND s.message_id<" in sql:
+                    self.assertTrue(any("AND message_id<?)" in step for step in steps), steps)
+        finally:
+            db.close()
