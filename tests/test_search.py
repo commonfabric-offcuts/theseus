@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
+from aim_next import store
 from aim_next.dossier_tags import shown_tags
 from aim_next.migrations import STEPS, migrate
 from aim_next.profile import write_profile
@@ -327,6 +328,48 @@ class SearchCase(ReaderCase):
         allowed = self.group('copper', 'agent-a', kind='knowledge', topic_id='t1')['results'][0]
         self.assertEqual({source['ref'] for source in allowed['sources']}, {private, public})
         self.assertEqual([row['id'] for row in self.group('silver', kind='knowledge')['results']], [updated])
+
+    def test_knowledge_search_batches_only_readable_sources_on_each_page(self):
+        self.committed(self.command('workspace.create', {'id': 'w2', 'title': 'Private notes', 'team': []}))
+        draft = 'source-topic'
+        source = {'kind': 'new_topic', 'id': draft, 'workspace_id': 'w2'}
+        self.committed(self.save_draft(draft, source, 't2', 'Private references',
+                                      opening={'workspace_id': 'w2', 'title': 'Private topic', 'participants': []}))
+        self.committed(self.prepare(draft, 't2', submission=draft, send_op=draft))
+        self.committed(self.command('topic.create_and_send', {'submission_id': draft}, target={'topic_id': 't2'}, op=draft))
+        target = {'topic_id': 't2'}
+        self.committed(self.command('participation.set', {'actor_id': 'agent-a', 'present': True}, target=target))
+        addressed = self.committed(self.command(
+            'message.post', {'body': 'Delivered source', 'intent': 'tell', 'addressees': ['agent-a']},
+            target=target))['message_id']
+        hidden = self.committed(self.command('message.post', {'body': 'Hidden source'}, target=target))['message_id']
+        self.committed(self.command('participation.set', {'actor_id': 'agent-a', 'present': False}, target=target))
+        self.committed(self.memory('a-private', actor='owner', scope={'kind': 'workspace', 'id': 'w2'}))
+        self.committed(self.memory('b-draft', actor='owner', draft=True))
+        self.committed(self.memory('c-shared', actor='owner', scope={'kind': 'workspace', 'id': 'w1'}))
+        sources = [{'kind': 'message', 'ref': ref} for ref in (addressed, hidden)]
+        sources += [{'kind': 'page', 'ref': ref} for ref in ('a-private', 'b-draft', 'c-shared')]
+        facts = [self.add_fact('Fittings', 'Brass valves', sources=sources) for _ in range(6)]
+
+        connect = store._connect
+        reads = []
+
+        def trace(*args, **kwargs):
+            db, runtime = connect(*args, **kwargs)
+            db.set_trace_callback(reads.append)
+            return db, runtime
+
+        cursor = {}
+        for expected in (facts[3:][::-1], facts[:3][::-1]):
+            with patch.object(store, '_connect', side_effect=trace):
+                page = self.group('brass', 'agent-a', kind='knowledge', topic_id='t1', limit=3, **cursor)
+            self.assertEqual([hit['id'] for hit in page['results']], expected)
+            for hit in page['results']:
+                self.assertEqual([source['ref'] for source in hit['sources']], [addressed, 'c-shared'])
+            self.assertEqual(sum('from knowledge_sources' in sql.lower() for sql in reads), 1)
+            reads.clear()
+            cursor = {'more': page['more']}
+        self.assertIsNone(cursor['more'])
 
     def test_search_everywhere_skips_outcomes_with_only_cleared_tags(self):
         root = self.post('Current garden')

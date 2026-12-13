@@ -9,10 +9,10 @@ import sqlite3
 import time
 from urllib.parse import urlencode
 
-from .contract import LIMITS, READABLE, Refusal, _json
+from .contract import LIMITS, READABLE, Refusal, _identifier, _json
 from .dossier_tags import PLACE_NAMES, _normalize, _tag_name, shown_tags
 from .file_tags import FILE_AVAILABLE, visible_file_carrier
-from .knowledge import SOURCE_LIMIT
+from .knowledge import RECALL_READABLE, SOURCE_LIMIT
 from .message_edit import mark, plain, withheld
 from .notebook_cards import searchable_cards
 from .search_index import CURRENT_MESSAGE
@@ -103,6 +103,35 @@ SELECT d.id AS document,f.id,f.topic_id,f.subject,f.revision,f.author_id,f.creat
        snippet(search_fts,0,:open,:close,'…',24) AS marked
 """ + KNOWLEDGE_FROM + """
 WHERE search_fts MATCH :expression
+"""
+
+KNOWLEDGE_SOURCES = """
+SELECT s.fact_id,s.kind,s.ref,s.label
+FROM json_each(:facts) f CROSS JOIN knowledge_sources s ON s.rowid IN (
+    SELECT rowid FROM knowledge_sources WHERE fact_id=f.value ORDER BY kind,ref LIMIT :source_limit
+)
+ORDER BY s.fact_id,s.kind,s.ref
+"""
+
+# Match _message_access, including a source delivered directly to a reader
+# who cannot see the rest of the topic.
+KNOWLEDGE_SOURCE_MESSAGES = f"""
+SELECT m.id,m.topic_id FROM json_each(:refs) r CROSS JOIN messages m ON m.id=r.value
+LEFT JOIN topics t ON t.id=m.topic_id LEFT JOIN workspaces w ON w.id=t.workspace_id
+WHERE {VISIBLE} AND ((w.id IS NOT NULL AND {READABLE}) OR EXISTS (
+    SELECT 1 FROM deliveries d INDEXED BY ordinary_message_delivery
+    CROSS JOIN delivery_reasons reason ON reason.delivery_id=d.id
+    WHERE d.message_id=m.id AND d.recipient_id=:actor AND d.answer_id IS NULL AND reason.reason='addressed'
+))
+"""
+
+KNOWLEDGE_SOURCE_PAGES = f"""
+SELECT p.id,p.scope_id FROM json_each(:refs) r CROSS JOIN memory_items p ON p.id=r.value
+CROSS JOIN memory_revisions v ON v.item_id=p.id AND v.revision=p.current_revision
+LEFT JOIN topics t ON p.scope_kind='topic' AND t.id=p.scope_id
+JOIN workspaces w ON w.id=CASE p.scope_kind WHEN 'topic' THEN t.workspace_id WHEN 'workspace' THEN p.scope_id END
+WHERE NOT v.deleted AND NOT (:agent AND v.draft)
+  AND ((p.scope_kind='topic' AND {READABLE}) OR (p.scope_kind='workspace' AND {RECALL_READABLE}))
 """
 
 
@@ -401,38 +430,50 @@ class Search:
                           'Choose --outcome, --topic, or --everywhere when there is no single outcome')
         return {'outcome': workspaces[0][0]}
 
-    def _search_fact_sources(self, db, actor, actor_kind, fact_id, topic):
-        # Fetch source previews only for hits in the returned page. A fact can
-        # refer to material that the fact's reader cannot open.
-        preview = []
-        for source in db.execute(
-            "SELECT kind,ref,label FROM knowledge_sources WHERE fact_id=? ORDER BY kind,ref LIMIT ?",
-            (fact_id, SOURCE_LIMIT),
-        ):
+    def _search_fact_sources(self, db, actor, actor_kind, hits, topics):
+        # Read at most SOURCE_LIMIT candidates per fact in the selected page.
+        sources = db.execute(KNOWLEDGE_SOURCES, {'facts': _json(list(hits)), 'source_limit': SOURCE_LIMIT}).fetchall()
+        refs = {'message': set(), 'page': set()}
+        for source in sources:
             kind, ref = source['kind'], source['ref']
+            if kind not in refs or kind == 'message' and withheld(ref):
+                continue
             try:
-                if kind == 'message':
-                    if withheld(ref):
-                        continue
-                    self._message_access(db, actor, ref)
-                elif kind == 'page':
-                    page = self._memory_identity(db, actor, ref)
-                    revision = db.execute(
-                        "SELECT deleted,draft FROM memory_revisions WHERE item_id=? AND revision=?",
-                        (ref, page['current_revision'])).fetchone()
-                    if revision is None or revision['deleted'] or (actor_kind == 'agent' and revision['draft']):
-                        continue
-                elif kind == 'file':
-                    owned = db.execute("SELECT 1 FROM media_intents i WHERE i.id=? AND i.actor_id=? AND " +
-                                       FILE_AVAILABLE, (ref, actor)).fetchone()
-                    if not owned and not visible_file_carrier(db, actor, topic, ref):
-                        continue
+                refs[kind].add(_identifier(ref))
             except Refusal:
                 continue
+        visible = {'message': set(), 'page': set()}
+        if refs['message']:
+            for row in db.execute(KNOWLEDGE_SOURCE_MESSAGES, {'refs': _json(sorted(refs['message'])), 'actor': actor}):
+                try:
+                    _identifier(row['topic_id'])
+                except Refusal:
+                    # A malformed stored topic cannot grant access. An
+                    # addressed delivery can still grant access to its source.
+                    try:
+                        self._message_access(db, actor, row['id'])
+                    except Refusal:
+                        continue
+                visible['message'].add(row['id'])
+        if refs['page']:
+            params = {'refs': _json(sorted(refs['page'])), 'actor': actor, 'agent': actor_kind == 'agent'}
+            for row in db.execute(KNOWLEDGE_SOURCE_PAGES, params):
+                try:
+                    _identifier(row['scope_id'])
+                except Refusal:
+                    continue
+                visible['page'].add(row['id'])
+        for source in sources:
+            fact_id, kind, ref = source['fact_id'], source['kind'], source['ref']
+            preview = hits[fact_id]['sources']
+            if len(preview) == KNOWLEDGE_SOURCE_PREVIEW or (kind in visible and ref not in visible[kind]):
+                continue
+            if kind == 'file':
+                owned = db.execute("SELECT 1 FROM media_intents i WHERE i.id=? AND i.actor_id=? AND " +
+                                   FILE_AVAILABLE, (ref, actor)).fetchone()
+                if not owned and not visible_file_carrier(db, actor, topics[fact_id], ref):
+                    continue
             preview.append({'kind': kind, 'ref': ref, 'label': _label(source['label'])})
-            if len(preview) == KNOWLEDGE_SOURCE_PREVIEW:
-                break
-        return preview
 
     def _search_fact_page(self, db, documents, params):
         first, last = min(documents), max(documents)
@@ -446,7 +487,7 @@ class Search:
         return (db.execute(KNOWLEDGE_HIT + " AND search_fts.rowid=:document",
                            dict(params, document=document)).fetchone() for document in documents)
 
-    def _search_fact_hit(self, db, actor, actor_kind, fact, params):
+    def _search_fact_hit(self, fact, params):
         if fact is None:
             return None
         excerpt = _snippet(fact['marked'], params['open'], params['close'])
@@ -462,7 +503,7 @@ class Search:
             },
             'archived': False, 'updated_at': fact['created_ms'], 'author': fact['author_id'],
             'url': '?' + urlencode({'topic': fact['topic_id']}),
-            'sources': self._search_fact_sources(db, actor, actor_kind, fact['id'], fact['topic_id']),
+            'sources': [],
         }
 
     def _view_search(self, db, actor, args):
@@ -681,10 +722,15 @@ class Search:
             if kind == 'knowledge' and candidates and not expire():
                 db.set_progress_handler(expire, 250)
                 try:
+                    fact_hits, topics = {}, {}
                     for fact in self._search_fact_page(db, [row['_ordinal'] for row in candidates], params):
-                        hit = self._search_fact_hit(db, actor, actor_kind, fact, params)
+                        hit = self._search_fact_hit(fact, params)
                         if hit is not None:
                             hits[fact['document']] = hit
+                            fact_hits[fact['id']] = hit
+                            topics[fact['id']] = fact['topic_id']
+                    if fact_hits:
+                        self._search_fact_sources(db, actor, actor_kind, fact_hits, topics)
                 except sqlite3.OperationalError as error:
                     if not budget_finished or str(error) != 'interrupted':
                         raise
