@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import sqlite3
+from unittest.mock import patch
+
+from aim_next.contract import LIMITS, _json
 
 from aim_next.wiki_proposals import PROPOSAL_FROM, SET_ASIDE_FROM
 from reader_fixture import ReaderCase
@@ -111,6 +114,19 @@ class WikiProposalsCase(ReaderCase):
         self.assertCountEqual([group["results"][0]["id"], second["groups"][0]["results"][0]["id"]], facts)
         self.rejected(self.store.view("owner", "search", {**scope, "more": cursor}), "INVALID_ARGUMENT")
         self.rejected(self.store.view("outsider", "search", {**scope, "include_set_aside": True}), "FORBIDDEN")
+
+    def test_grouped_proposals_bound_the_final_response_with_a_cursor(self):
+        fact_ids = [self.committed(self.propose(words="🧭" * 100 + str(index)))["fact_id"] for index in range(3)]
+        full = self.queue()
+        maximum = len(_json(full).encode("utf-8")) - 1
+        with patch.dict(LIMITS, {"summary_utf8_bytes": maximum}):
+            first = self.queue()
+            self.assertLessEqual(len(_json(first).encode("utf-8")), maximum)
+            self.assertIsNotNone(first["next_cursor"])
+            second = self.queue(cursor=first["next_cursor"])
+        returned = [fact["fact_id"] for result in (first, second) for group in result["groups"] for fact in group["facts"]]
+        self.assertCountEqual(returned, fact_ids)
+        self.assertIsNone(second["next_cursor"])
 
     def test_queue_and_set_aside_search_use_their_indexes(self):
         self.committed(self.propose())

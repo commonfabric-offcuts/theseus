@@ -275,24 +275,30 @@ class WikiProposals:
             if "query" in args:
                 db.set_progress_handler(None, 0)
         actor_kind = self._actor(db, actor)["kind"]
-        result = _bounded_page(
+        return _bounded_page(
             {"instance_id": self.instance_id, "wiki_id": wiki["id"], "count": count, "partial": False},
             rows, limit, lambda row: self._proposal_item(db, actor, actor_kind, row), "fact_id",
+            pack=self._group_proposals,
         )
+
+    @staticmethod
+    def _group_proposals(page):
         groups = {}
-        for fact in result.pop("items"):
+        for row in page.pop("items"):
+            fact = dict(row)
             dossier = fact.pop("dossier_id")
-            if dossier:
-                try:
-                    self._acted_message(db, actor, {"message_id": dossier})
-                except Refusal:
-                    dossier = None
             groups.setdefault(dossier, []).append(fact)
-        result["groups"] = [{"dossier_id": dossier, "facts": facts} for dossier, facts in groups.items()]
-        return result
+        page["groups"] = [{"dossier_id": dossier, "facts": facts} for dossier, facts in groups.items()]
+        return page
 
     def _proposal_item(self, db, actor, actor_kind, row):
         source = db.execute("SELECT kind,ref,label,revision,line_start,line_end FROM knowledge_sources "
                             "WHERE fact_id=? ORDER BY kind,ref LIMIT 1", (row["fact_id"],)).fetchone()
         visible = self._knowledge_source(db, actor, actor_kind, source) if source else None
-        return dict(row, source=visible)
+        item = dict(row, source=visible)
+        if item["dossier_id"] is not None:
+            try:
+                self._acted_message(db, actor, {"message_id": item["dossier_id"]})
+            except Refusal:
+                item["dossier_id"] = None
+        return item
