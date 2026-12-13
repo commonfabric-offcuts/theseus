@@ -1201,7 +1201,8 @@ export class StackFeed {
       return;
     }
     const mine = this.newestSeen === null ? []
-      : items.filter(item => item.seq > this.newestSeen && item.author_id === this.viewer && (item.reply_to || this.actsOf(item.id).joined));
+      : items.filter(item => (item.seq > this.newestSeen || arrivals?.has(item.id)) &&
+        item.author_id === this.viewer && (item.reply_to || this.actsOf(item.id).joined));
     for (const item of mine) this.state.kept.add(item.id);
     this.arrange(reading);
     this.newestSeen = Math.max(this.newestSeen ?? newest, newest);
