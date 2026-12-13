@@ -25,8 +25,19 @@ folders. The outcome must allow writes. Commands use the normal operation
 receipt and commit any change signal in the same transaction. Tree changes
 emit one workspace-scoped `folder` change naming the folder and its revision.
 Placement batches emit one such change for the outcome's `placements` record.
-Current topic, sidebar, and outcome projections skip that change until they
-display folders.
+The outline and the outcome home use these changes to update the views they
+already hold. Topic opening adds no folder selection reads.
+
+The outcome home keeps its flat list, including filed topics. Command-click
+(Control-click on other platforms) toggles a topic, Shift-click selects a
+range and Escape clears it. On a phone, hold a topic to start selecting and
+tap to add or remove topics. The shared bar moves selected topics, aliases
+them in a folder or makes a folder for them. Undo uses the original placement
+operation. The page reads the bounded folder tree when opening a destination
+picker, and Core resolves the change against the selected topics' current
+placements. The page shows “and more” for truncated aliases. Rows without
+placement fields stay readable in the flat list and are excluded from
+selection.
 
 Agents can use the [folder CLI verbs](agent-cli.md#everyday-verbs) for outcomes
 they belong to. The verbs take outcome, folder and topic IDs, and support

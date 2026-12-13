@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { setTimeout as pause } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+import { fixtureControl } from './fixture_control.mjs';
+
+const { chromium } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
+const output = process.argv[2];
+await mkdir(output, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
+  '--teardown-observations', output + '/teardown.jsonl']);
+const { control, exit, errors } = fixtureControl(fixture);
+const committed = reply => {
+  assert.equal(reply.status, 'committed', JSON.stringify(reply));
+  return reply.result;
+};
+const ids = ['phone-922-c', 'phone-922-b', 'phone-922-a'];
+const report = { desktop: [], phone: [], faults: [] };
+let serial = 0, browser;
+
+try {
+  const { origin, actor } = await control({ method: 'ready' });
+  for (const receipt of await control({ method: 'navigation_topics', topics: [
+    ...[...ids].reverse().map((id, index) => ({ id, title: 'Selected topic ' + (index + 1) })),
+    { id: 'phone-922-unavailable', title: 'Folder placements unavailable' },
+    { id: 'phone-922-truncated', title: 'Several aliases' },
+  ] })) committed(receipt);
+  const makeFolder = (name, topic_ids = []) => control({ method: 'folder', kind: 'folder.create',
+    args: { name, topic_ids }, target: { workspace_id: 'w1' }, operation_id: 'folders-922-seed-' + ++serial }).then(committed);
+  const { folder: home } = await makeFolder('Original home', ids);
+  const { folder: dest } = await makeFolder('Destination');
+  const view = (name, args) => control({ method: 'agent_view', actor, name, args: { workspace_id: 'w1', ...args } });
+  const state = async () => (await view('workspace_topics', { limit: 20 })).items
+    .filter(item => ids.includes(item.id)).map(({ id, home, aliases }) => ({ id, home, aliases }));
+  const original = await state();
+  assert.equal(original.length, 3);
+
+  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  for (const phone of [false, true]) {
+    const steps = phone ? report.phone : report.desktop;
+    const context = await browser.newContext({ viewport: { width: phone ? 390 : 1280, height: 820 },
+      isMobile: phone, hasTouch: phone, colorScheme: 'dark' });
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(8000);
+      page.on('pageerror', error => report.faults.push(error.stack));
+      const folderReads = [], writes = [];
+      page.on('request', request => {
+        if (request.url().endsWith('/api/view')) {
+          const { name, args } = request.postDataJSON();
+          if (name === 'workspace_topics' && args.scope === 'root' && args.limit === 1) folderReads.push(args);
+        } else if (request.url().endsWith('/api/command')) {
+          const { kind, args } = request.postDataJSON();
+          if (kind.startsWith('folder.')) writes.push({ kind, args });
+        }
+      });
+      await page.route('**/api/view', async route => {
+        const request = route.request().postDataJSON();
+        if (request.name !== 'workspace_topics' || request.args.workspace_id !== 'w1' || request.args.scope ||
+            request.args.folder_id || request.args.build || request.args.cursor) return route.fallback();
+        const response = await route.fetch();
+        const body = await response.json();
+        for (const item of body.items ?? []) {
+          if (item.id === 'phone-922-unavailable') {
+            delete item.home;
+            delete item.aliases;
+          }
+          if (item.id === 'phone-922-truncated') {
+            item.aliases = [dest.id];
+            item.aliases_truncated = true;
+          }
+        }
+        await route.fulfill({ response, json: body });
+      });
+
+      const url = origin + '/?workspace=w1';
+      await page.goto(url);
+      await page.locator('body[data-ready=true]').waitFor();
+      const cards = page.locator('.outcome-topic-cards');
+      const card = id => cards.locator('a[data-topic-id="' + id + '"]');
+      const bar = page.locator('#topic-navigation').getByRole('group', { name: 'Topic selection' });
+      const undo = page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true });
+      const count = async total => {
+        await bar.getByRole('status').filter({ hasText: new RegExp('^' + total + ' selected$') }).waitFor();
+        assert.equal(await cards.locator('[data-folder-selected]').count(), total);
+      };
+      const pick = async (mode, label = dest.id) => {
+        const action = mode === 'Move' ? 'Move to' : 'Alias in';
+        await bar.getByRole('button', { name: action + '…' }).click();
+        const dialog = page.getByRole('dialog', { name: action });
+        await dialog.locator('select').selectOption(label);
+        await dialog.getByRole('button', { name: mode, exact: true }).click();
+      };
+      const restore = async () => {
+        const stored = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+          response.request().postDataJSON().kind === 'folder.place_undo');
+        await undo.click();
+        committed(await (await stored).json());
+        await undo.waitFor({ state: 'hidden' });
+        assert.deepEqual(await state(), original);
+      };
+
+      if (phone) {
+        const client = await context.newCDPSession(page);
+        const hold = async (id, cancel = false) => {
+          const row = card(id);
+          await row.scrollIntoViewIfNeeded();
+          const box = await row.boundingBox();
+          const x = box.x + box.width / 2, y = box.y + box.height / 2;
+          await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+          if (cancel) await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - 60 }] });
+          await pause(620);
+          await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        };
+        await hold(ids[0], true);
+        assert.equal(page.url(), url);
+        assert.equal(await bar.isVisible(), false);
+        await hold(ids[0]);
+        await count(1);
+        assert.equal(page.url(), url);
+        await card(ids[1]).tap();
+        await count(2);
+        assert.equal(await card(ids[0]).getAttribute('draggable'), 'false');
+        await page.screenshot({ path: output + '/phone-selection.png' });
+        await pick('Alias');
+        await undo.waitFor();
+        const selected = new Set(ids.slice(0, 2));
+        assert.deepEqual(await state(), original.map(item => ({ ...item, aliases: selected.has(item.id) ? [dest.id] : [] })));
+        await restore();
+        await hold(ids[0]);
+        await bar.getByRole('button', { name: 'New folder' }).tap();
+        const name = bar.getByRole('textbox', { name: 'Folder name' });
+        await name.waitFor();
+        await name.fill('Created on phone');
+        await name.press('Enter');
+        await name.waitFor({ state: 'hidden' });
+        await restore();
+        steps.push('touch scroll cancelled hold', 'hold and tap selected two', 'alias and create with Undo');
+      } else {
+        const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+        await card(ids[0]).click({ modifiers: [modifier] });
+        await count(1);
+        await card(ids[2]).click({ modifiers: ['Shift'] });
+        await count(3);
+        await page.keyboard.press('Escape');
+        await bar.waitFor({ state: 'hidden' });
+        await card('phone-922-unavailable').click({ modifiers: [modifier] });
+        assert.equal(await bar.isVisible(), false);
+        await card('phone-922-truncated').getByText('1 alias and more').waitFor();
+        await card(ids[0]).click({ modifiers: [modifier] });
+        await card(ids[1]).click();
+        await bar.waitFor({ state: 'hidden' });
+        assert.equal(page.url(), url);
+        await card(ids[0]).click({ modifiers: [modifier] });
+        await card(ids[2]).click({ modifiers: ['Shift'] });
+        await count(3);
+        await page.screenshot({ path: output + '/desktop-selection.png' });
+        await pick('Move');
+        await undo.waitFor();
+        assert.deepEqual(await state(), original.map(item => ({ ...item, home: dest.id })));
+        await restore();
+        await card(ids[0]).click();
+        await page.waitForURL(target => target.searchParams.get('topic') === ids[0]);
+        steps.push('toggle, range, Escape, and plain click', 'unavailable and truncated placements', 'move, Undo, and navigation');
+      }
+      assert.equal(folderReads.length, 1, 'the picker reads one bounded folder tree');
+      assert.equal(writes.filter(write => write.kind === 'folder.place').length, 1);
+      assert.equal(writes.filter(write => write.kind === 'folder.place_undo').length, phone ? 2 : 1);
+    } finally {
+      await context.close();
+    }
+  }
+  assert.deepEqual(report.faults, []);
+} finally {
+  if (browser) await browser.close();
+  fixture.stdin.end();
+  assert.equal((await exit).code, 0, errors());
+  await writeFile(output + '/result.json', JSON.stringify({ ...report, fixtureErrors: errors() }, null, 2));
+}

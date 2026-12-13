@@ -1258,6 +1258,16 @@ export class OutlineRail {
     if (this.handles?.route?.kind !== 'workspace') return;
     const readable = this.handles.readable?.() !== false;
     this.handles.outcomeTopics?.(readable ? this.cardRail?.presentation() ?? null : null);
+    if (this.folderSelection?.surface) {
+      if (readable && !this.cardRail?.denied) this.folderSelection.refreshCards();
+      else this.folderSelection.clear();
+    }
+  }
+  selectCardTopic(surface, item, card, event, gesture) {
+    const handles = this.handles;
+    if (handles?.centerPane !== surface || handles.route?.kind !== 'workspace') return false;
+    const outcome = this.outcomes.get(handles.workspaceId);
+    return outcome ? this.folderSelection.click(outcome, item, card, event, { surface, ...gesture }) : false;
   }
   // A topic page already requested this exact rail through OutcomeScope.
   // Other open outcomes (and outcome homes) refresh their own retained owner.

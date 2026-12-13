@@ -1,6 +1,7 @@
 import { attemptOf } from './api.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { hasPlacement } from './topic-navigation.mjs';
+import { validFolderTree } from './outline-folders.mjs';
 import { onMac } from './writing-input.mjs';
 
 const rowSelector = 'a.nav-item[data-topic-id]';
@@ -12,6 +13,7 @@ export class FolderSelection {
     this.outline = outline;
     this.doc = outline.doc;
     this.mac = onMac(this.doc.defaultView.navigator);
+    this.surface = null;
     this.ids = new Set();
     this.marked = new Set();
     this.bar = this.doc.createElement('div');
@@ -64,7 +66,7 @@ export class FolderSelection {
       this.clear();
     }
     if (!identity) return;
-    if (!this.bar.isConnected) (this.outline.host.closest('.rail') ?? this.outline.host).append(this.bar);
+    this.mount();
     this.paint();
     this.presentUndo();
     if (this.completed) {
@@ -91,37 +93,54 @@ export class FolderSelection {
     return dot;
   }
 
-  rows(outcome) {
-    return [...outcome.topics.querySelectorAll(rowSelector)].filter(link =>
-      link.getClientRects().length && hasPlacement(this.outline.loadedTopic(link)));
+  mount(surface = this.surface) {
+    this.surface = surface;
+    const host = surface?.host.parentElement ?? this.outline.host.closest('.rail') ?? this.outline.host;
+    if (this.bar.parentElement !== host) host.append(this.bar);
   }
 
-  click(outcome, item, link, event) {
-    if (event.button !== 0 || event.altKey || !this.outline.handles || !this.identity) return false;
-    const toggle = this.mac ? event.metaKey : event.ctrlKey;
-    const range = event.shiftKey;
+  rows(outcome, surface = this.surface) {
+    return surface?.stops() ?? [...outcome.topics.querySelectorAll(rowSelector)];
+  }
+
+  click(outcome, item, link, event, { surface = null, touch = false, hold = false } = {}) {
+    if (event && (event.button !== 0 || event.altKey)) return false;
+    if (!this.identity || !this.admits(this.outline.handles)) return false;
+    const sameSurface = this.surface === surface && this.outcome === outcome;
+    const toggle = hold || touch && sameSurface && this.ids.size > 0 || (this.mac ? event?.metaKey : event?.ctrlKey);
+    const range = event?.shiftKey;
     if (!toggle && !range && !this.ids.size) {
       this.anchor = { outcome, link };
       return false;
     }
-    event.preventDefault();
-    if (this.busy || this.pending) return toggle || range;
+    if (this.busy || this.pending) {
+      if (toggle || range) event?.preventDefault();
+      return toggle || range;
+    }
+    event?.preventDefault();
     if (!toggle && !range) { this.clear(); return true; }
     if (!hasPlacement(item)) return true;
-    if (this.outcome !== outcome) this.clear();
+    if (!sameSurface) {
+      this.cancelRename?.();
+      this.clear();
+      this.mount(surface);
+    }
     this.outcome = outcome;
     const max = this.outline.bootstrap.limits?.folder_topic_ids;
     if (!Number.isSafeInteger(max)) return true;
     const selected = new Set(this.ids);
     if (range) {
-      const rows = this.rows(outcome), target = rows.indexOf(link);
+      const rows = this.rows(outcome, surface).filter(row => row.getClientRects().length &&
+        hasPlacement(surface ? surface.items.get(row.dataset.topicId) : this.outline.loadedTopic(row)));
+      const target = rows.indexOf(link);
+      if (target < 0) return true;
       const from = this.anchor?.outcome === outcome ? rows.indexOf(this.anchor.link) : -1;
       const first = from < 0 ? target : from;
       if (!toggle) selected.clear();
       for (const row of rows.slice(Math.min(first, target), Math.max(first, target) + 1)) selected.add(row.dataset.topicId);
       if (from < 0) this.anchor = { outcome, link };
     } else {
-      if (selected.has(item.id)) selected.delete(item.id);
+      if (selected.has(item.id) && !hold) selected.delete(item.id);
       else selected.add(item.id);
       this.anchor = { outcome, link };
     }
@@ -139,12 +158,22 @@ export class FolderSelection {
   }
 
   paint() {
-    for (const row of this.marked) row.removeAttribute('aria-selected');
+    for (const row of this.marked) {
+      row.removeAttribute('aria-selected');
+      if (row.hasAttribute('data-folder-selected')) {
+        row.removeAttribute('data-folder-selected');
+        row.removeAttribute('aria-description');
+      }
+    }
     this.marked.clear();
     if (this.ids.size && this.outcome) {
-      for (const row of this.outcome.topics.querySelectorAll(rowSelector)) {
-        if (!this.ids.has(row.dataset.topicId)) continue;
-        row.setAttribute('aria-selected', 'true');
+      const rows = this.surface ? [...this.ids].map(id => this.surface.cards.get(id)) : this.rows(this.outcome);
+      for (const row of rows) {
+        if (!row || !this.ids.has(row.dataset.topicId)) continue;
+        if (this.surface) {
+          row.setAttribute('data-folder-selected', '');
+          row.setAttribute('aria-description', 'Selected');
+        } else row.setAttribute('aria-selected', 'true');
         this.marked.add(row);
       }
     }
@@ -152,14 +181,23 @@ export class FolderSelection {
     this.count.textContent = `${this.ids.size} selected`;
     this.summary.hidden = this.actions.hidden = !this.ids.size;
     const blocked = this.busy || Boolean(this.pending);
-    this.move.disabled = this.alias.disabled = this.create.disabled = this.clearButton.disabled = blocked;
-    this.alias.disabled ||= !this.outcome?.folders.rows.size;
+    this.clearButton.disabled = blocked;
+    this.create.disabled = this.move.disabled = blocked || Boolean(this.picking);
+    this.alias.disabled = this.move.disabled || !this.surface && !this.outcome?.folders.rows.size;
     this.retry.hidden = !this.pending || this.busy;
+  }
+
+  refreshCards() {
+    for (const id of this.ids) {
+      if (!hasPlacement(this.surface.items.get(id))) this.ids.delete(id);
+    }
+    if (!this.ids.size) this.picking = null;
+    this.paint();
   }
 
   clear(focus = false) {
     this.ids.clear();
-    this.outcome = null;
+    this.outcome = this.picking = null;
     this.say('');
     this.paint();
     if (focus) this.anchor?.link?.focus({ preventScroll: true });
@@ -171,10 +209,35 @@ export class FolderSelection {
     this.cancelRename?.();
     this.dismissUndo?.();
     this.clear();
+    if (this.bar.isConnected) this.mount(null);
   }
 
-  pick(mode) {
-    const outcome = this.outcome, dialog = this.doc.createElement('dialog');
+  async pick(mode) {
+    const { outcome, surface } = this, handles = this.outline.handles;
+    if (!outcome || this.dialog?.open || this.picking || !this.admits(handles)) return;
+    let folders;
+    if (surface) {
+      const pick = this.picking = {};
+      this.paint();
+      let answer;
+      try {
+        answer = await handles.view('workspace_topics',
+          { workspace_id: outcome.id, scope: 'root', build: false, limit: 1 }, 'foreground');
+      } catch {
+        // The same selection stays in place for another try.
+      }
+      if (this.picking !== pick) return;
+      this.picking = null;
+      this.paint();
+      if (this.outline.handles !== handles || !this.admits(handles)) return;
+      if (answer?.instance_id !== handles.bootstrap.instance_id || !validFolderTree(answer.folders)) {
+        this.say('Folders could not be read. Try again.'); return;
+      }
+      if (answer.folders_truncated) { this.say('The full folder list is unavailable.'); return; }
+      if (mode === 'alias' && !answer.folders.length) { this.say('There are no folders to add aliases to.'); return; }
+      folders = answer.folders;
+    } else folders = [...outcome.folders.rows.values()].map(({ folder }) => folder);
+    const dialog = this.doc.createElement('dialog');
     dialog.className = 'ol-folder-picker';
     const title = mode === 'move' ? 'Move to' : 'Alias in';
     dialog.setAttribute('aria-label', title);
@@ -183,7 +246,7 @@ export class FolderSelection {
     label.append(title, select);
     const names = new Map();
     if (mode === 'move') select.add(new Option('Top level', ''));
-    for (const { folder } of outcome.folders.rows.values()) {
+    for (const folder of folders) {
       const name = folder.parent_id === null ? folder.name : `${names.get(folder.parent_id)} / ${folder.name}`;
       names.set(folder.id, name);
       select.add(new Option(name, folder.id));
@@ -288,7 +351,8 @@ export class FolderSelection {
     const result = answer.result;
     const focused = this.doc.activeElement;
     this.clear();
-    if (sameRun && (focused === this.doc.body || this.bar.contains(focused))) outcome.name.focus({ preventScroll: true });
+    const returnTo = this.surface ? this.anchor?.link : outcome.name;
+    if (sameRun && (focused === this.doc.body || this.bar.contains(focused))) returnTo?.focus({ preventScroll: true });
     const count = result.changes?.length ?? 0;
     if (!count) { this.outline.tree.say('The topics are already there.'); return; }
     const change = { outcome, operationId: result.undo?.operation_id, folder: result.folder };
@@ -313,7 +377,11 @@ export class FolderSelection {
   }
 
   async refresh(outcome) {
-    await outcome.rail?.load(false, true);
+    const cards = this.outline.cardRail;
+    await Promise.all([
+      outcome.rail?.load(false, true),
+      cards?.pages.workspaceId === outcome.id ? cards.load(false, true) : null,
+    ]);
     this.outline.refreshFolders(outcome);
   }
 
@@ -331,7 +399,7 @@ export class FolderSelection {
 
   startRename({ handles, outcome, folder }) {
     const row = outcome.folders.rows.get(folder.id);
-    const button = row?.button.getClientRects().length ? row.button : null;
+    const button = !this.surface && row?.button.getClientRects().length ? row.button : null;
     this.cancelRename?.();
     const form = this.doc.createElement('form'), input = this.doc.createElement('input');
     form.className = 'ol-folder-rename';
@@ -350,7 +418,7 @@ export class FolderSelection {
       this.cancelRename = null;
       if (button) button.hidden = false;
       else { this.inlineRename = null; this.paint(); }
-      if (form.contains(this.doc.activeElement)) (button ?? outcome.name).focus({ preventScroll: true });
+      if (form.contains(this.doc.activeElement)) (button ?? (this.surface ? this.anchor?.link : outcome.name))?.focus({ preventScroll: true });
       form.remove();
       this.outline.tree.soon();
     };
