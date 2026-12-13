@@ -215,7 +215,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| current-rule OUTCOME [--history JSON] | current-rule-update OUTCOME FILE|- --expected N --notebook-expected N [--operation ID] "
          "| work-context (--outcome OUTCOME | --piece PIECE | --topic TOPIC) "
          "| know add|search|supersede|retire ... "
-         "| pipeline OUTCOME [--section S] | item OUTCOME N | item-edit OUTCOME N [--title T] [--size S] [--group G] [--needs N,M] [--words FILE|-] "
+         "| pipeline OUTCOME [--section S] | item OUTCOME N | item-edit OUTCOME N [--title T] [--size S] [--group G] [--needs N,M] [--bundle-slices N,M | --track-slices N,M] [--words FILE|-] "
          "| clock PIECE | clock-record PIECE --expected N [--operation ID] FILE|- | predictions OUTCOME --pieces P,Q "
          "| clock-run PIECE --attempt ID --source MESSAGE --source-revision N --argv JSON [--phase test|command] [--timeout SECONDS] "
          "| pipeline-on OUTCOME [--title T] [--unit one,many] [--unsized] [--releases] [--off] "

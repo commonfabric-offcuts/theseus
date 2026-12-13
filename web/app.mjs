@@ -2244,17 +2244,19 @@ function feedOwnsField(node) {
   // Floating surfaces can be mounted in main. Their scroll ports own their
   // writing, even though their nodes are descendants of the feed's main pane.
   return $('main').contains(node) &&
-    !node.closest?.('.message-window, .for-you-window, .for-you-sheet, .notebook-window');
+    !node.closest?.('#new-message-sheet[open], .message-window, .for-you-window, .for-you-sheet, .notebook-window');
 }
 
 function feedInteraction(list) {
+  if ($('new-message-sheet').open) return null;
   return interactionTarget(list, { writesHere: feedOwnsField, port: document.scrollingElement,
     lit: menu?.lit && cardIn(menu.lit) });
 }
 
 function captureListAnchor({ closingWriting = false, reading = null, coverChange = false, recordReading = null, interaction = null } = {}) {
   const at = document.activeElement, list = $('messages');
-  const writing = !closingWriting && inline?.root.contains(at) && registry.isCurrent(registry.inline) && inView(inline.field);
+  const writing = !closingWriting && inline?.root.contains(at) && !$('new-message-sheet').open &&
+    registry.isCurrent(registry.inline) && inView(inline.field);
   const field = !closingWriting && !writing && typingField(at) && feedOwnsField(at) && inView(at);
   const acted = !interaction && !writing && !field ? actedListCard(listActAnchor) : null;
   const first = interaction || writing || field || acted ? null : reading ?? firstInView();
@@ -2352,6 +2354,8 @@ function currentArrival(entry, item) {
 function arrivalLayoutChanged(saved) {
   if (saved.topicViews !== views || saved.y !== window.scrollY || topicUnavailable || authorityReviewPending() ||
       saved.interaction && !saved.interaction.current()) return null;
+  const sheet = $('new-message-sheet');
+  if (sheet.open && sheet.contains(saved.anchor)) return null;
   const before = saved.arrivalLayout, after = arrivalLayout(saved), growth = new Map();
   if (!before || before.size !== after.size) return null;
   for (const [entry, item] of saved.arrivalOwners) {
@@ -3044,7 +3048,9 @@ function watchListAnchor() {
   const list = $('messages'), main = $('main'), observed = new Set();
   const interaction = trackInteractionLayout(document.scrollingElement, {
     target: () => feedInteraction(list),
-    enabled: () => !retired && !list.hidden && !topicUnavailable && !authorityReviewPending() && !anchorDepth,
+    // A resting field can become modal before the next gesture rebases it.
+    enabled: () => !retired && !list.hidden && !topicUnavailable && !authorityReviewPending() && !anchorDepth &&
+      !$('new-message-sheet').open,
     restore: place => {
       const delta = holdRoom(list, place.node, place.top, place.position, true, true);
       const y = window.scrollY, wanted = y + delta;

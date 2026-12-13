@@ -484,7 +484,7 @@ class PieceClock:
         if not members:
             return False
         member_set = set(members)
-        releases = self._shipped_numbers(db) if pipeline["ships_in_releases"] else {}
+        completions = None
         checked = {}
         for number in members:
             row = db.execute("SELECT needs FROM pipeline_items WHERE workspace_id=? AND number=?",
@@ -495,9 +495,9 @@ class PieceClock:
                 if dep in member_set:
                     continue
                 if dep not in checked:
-                    target = db.execute("SELECT * FROM pipeline_items WHERE workspace_id=? AND number=?",
-                                        (workspace_id, dep)).fetchone()
-                    checked[dep] = bool(target and self._shipped(db, pipeline, target, releases))
+                    if completions is None:
+                        completions = self._item_completions(db, pipeline)
+                    checked[dep] = self._prerequisite_finished(db, pipeline, dep, completions)
                 if not checked[dep]:
                     return True
         return False
@@ -623,7 +623,7 @@ class PieceClock:
         if occupied is not None:
             raise Refusal("LANE_BUSY", f"{lane} is already bound to Build piece {occupied['id']}")
         pipeline = self._pipeline_on(db, workspace["id"])
-        releases = self._shipped_numbers(db) if pipeline["ships_in_releases"] else {}
+        releases = self._item_completions(db, pipeline)
         item, skipped = self._next_startable(db, pipeline, releases)
         if item is None:
             raise Refusal("NO_STARTABLE_ITEM", "No item in Next can start yet")
