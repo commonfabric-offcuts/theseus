@@ -86,7 +86,10 @@ try {
       await all.click();
       await remoteHit.click();
       const card = sheet.getByRole('complementary', { name: 'Fact card' });
-      await card.getByText(remote, { exact: true }).waitFor();
+      const factWords = card.getByText(remote, { exact: true });
+      await factWords.waitFor();
+      const ink = await factWords.evaluate(node => getComputedStyle(node).color);
+      assert.equal(ink, colorScheme === 'light' ? 'rgb(29, 31, 32)' : 'rgb(235, 230, 222)');
       await card.getByText('Everyone on Estuary project, including its agents', { exact: true }).waitFor();
       await card.getByRole('link', { name: 'Field notes' }).waitFor();
       assert.equal(await card.getByText('Estuary project', { exact: true }).getAttribute('data-color'), 'violet');
