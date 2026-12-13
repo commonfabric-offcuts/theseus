@@ -9,6 +9,7 @@ from .delivery import _now_ms
 from .invite import name_key
 from .knowledge import RECALL_SECONDS, _knowledge_result, _knowledge_text
 from .search_query import _words
+from .wiki_notes import WikiNotes
 
 
 PAGE_COLUMNS = "id,workspace_id,topic_id,name,kind,state,notes_page_id,photo_ref,done_ms,created_ms"
@@ -53,7 +54,7 @@ def page_cursor(view, cursor):
         _identifier(cursor[3], "fact_id")
 
 
-class WikiPages:
+class WikiPages(WikiNotes):
     def _wiki_page(self, db, actor, page_id, *, checked_workspace=None):
         page = db.execute("SELECT " + PAGE_COLUMNS + " FROM knowledge_pages WHERE id=?",
                           (_identifier(page_id, "page_id"),)).fetchone()

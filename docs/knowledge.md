@@ -441,6 +441,37 @@ information. Related cards from another topic reread their authorized fact on
 Live content events. Feed can discard a previously displayed count without
 reading the fact list or card.
 
+## Wiki Notes
+
+`knowledge.page_notes_open` takes `{page_id}` and no arguments. It returns the
+page ID and its Notebook item ID. It creates an empty outcome Notebook page
+on first use and returns the same item for later openers, including for Wiki
+pages that already existed. Read and save through `memory_current` and
+`memory.revise`. The Notebook item stays with its Wiki page.
+
+A Notebook revision indexes exact Wiki-page Markdown links such as
+`[Species](?wiki_page=kp-…)` as it is written. A link names a page ID, so
+renaming the page preserves the link. `knowledge_page_mentions_in` takes
+`page_id` and optional `limit` and `cursor`. It pages through exact source
+revisions on the reverse index and returns readable current matches.
+
+`knowledge.page_notes_pause` takes `{page_id}`, no arguments, and an expected
+`item_revision` from the writer's latest successful save. A Notes editor
+sends it when typing pauses, including when a periodic save already committed
+the final words. Periodic saves only commit the Notebook. An old revision or
+a revision written by someone else cannot send a notice. One addressed Tell
+per pause reaches the page topic's available live keepers. Drafts and agent
+writes generate no notices.
+
+On the same pause, an available Wiki team agent mentioned as `@agent-id`
+gets a Tell in the Wiki page's topic, with the page subject and an exact
+Notebook paragraph quote. Keeping the same paragraph and recipient across
+revisions reuses the original mention. Opening the message keeps the note
+quote subject to Notebook access. `knowledge_page_note_mentions` takes
+`page_id` and optional `limit` and `cursor`. It returns each visible
+mention's source, excerpt preview, recipient, time and message ID, with `earlier`
+set when the latest published note no longer includes the exact words.
+
 ## Later Wiki storage
 
 Schema 104 adds per-actor Wiki read marks in `wiki_reads` and per-section
