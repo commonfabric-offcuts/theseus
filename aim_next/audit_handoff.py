@@ -11,7 +11,9 @@ from .contract import Refusal, _revision
 from .delivery import _now_ms
 from .health import HEALTH_ACTOR
 from .message_edit import current_words, is_held, words_at
-from .ordinary_landing import _build_actor, audit_decision, audit_messages, independent_auditors
+from .ordinary_landing import (
+    _audit_verdict, _build_actor, audit_decision, audit_messages, independent_auditors, piece_build_lanes,
+)
 from .piece_freeze import AUDIT_FREEZE
 from .queue_wake import _record, _save
 from .releases import release_workspace_id
@@ -305,6 +307,55 @@ class AuditHandoffs:
         self._bump(db, workspace_id, "audit-window")
         return record, []
 
+    def _waiting_ordinary_source(self, db, workspace, piece):
+        entry = self._open_entry(db, piece["id"])
+        if not entry or entry["stage_id"] != "wait":
+            return None
+        freeze = self._piece_freeze(db, piece["id"])
+        if not freeze or freeze["judged"] or self._held(db, workspace["id"], "piece", piece["id"]):
+            return None
+        review = db.execute("SELECT seq,stage_id,round,left_outcome,left_ms FROM pipeline_stage_entries "
+                            "WHERE piece_id=? AND seq<? ORDER BY seq DESC LIMIT 1",
+                            (piece["id"], entry["seq"])).fetchone()
+        if (not review or review["stage_id"] != "review" or review["left_outcome"] != "approved"
+                or review["left_ms"] < freeze["at_ms"]):
+            return None
+        # With the same round and freeze a verdict could belong to the prior
+        # review. The next round gives the new approval its own identity.
+        if db.execute("SELECT 1 FROM pipeline_stage_entries WHERE piece_id=? AND seq<? "
+                      "AND stage_id='review' AND round=? AND left_ms>=? LIMIT 1",
+                      (piece["id"], review["seq"], review["round"], freeze["at_ms"])).fetchone():
+            return None
+        members = self._members(db, piece["id"])
+        if not members:
+            return None
+        # A freeze for a group can include a schema slice even if the named
+        # prerequisite itself has an ordinary title.
+        schema = db.execute("SELECT 1 FROM pipeline_piece_members m JOIN pipeline_items i "
+                            "ON i.workspace_id=m.workspace_id AND i.number=m.number "
+                            "WHERE m.piece_id=? AND m.left_ms IS NULL AND instr(upper(i.title),'[SCHEMA]') LIMIT 1",
+                            (piece["id"],)).fetchone()
+        if schema:
+            return None
+        recipient = _build_actor(db, workspace) or workspace["coordinator_id"] or workspace["owner_id"]
+        creator = db.execute("SELECT creator_id FROM topics WHERE id=?", (piece["topic_id"],)).fetchone()[0]
+        lanes = piece_build_lanes(self._clock_state(db, piece["id"]))
+        auditors = [actor for actor in independent_auditors(audit_holders(db, workspace["id"]), freeze["by"], recipient,
+                                                           lane=lanes)
+                    if actor != creator]
+        verdict = _audit_verdict(db, piece, members, freeze, freeze["head_commit"], auditors, review, visible_at=_now_ms())
+        if not verdict or verdict[0] != "ship":
+            return None
+        return {"piece_id": piece["id"], "freeze_revision": freeze["piece_revision"],
+                "head_commit": freeze["head_commit"], "wait_entry": entry["seq"], "audit": verdict[1]}
+
+    def _hold_ordinary_wait(self, db, workspace_id, piece):
+        if not self._pipeline_row(db, workspace_id)["ships_in_releases"]:
+            return
+        freeze = self._piece_freeze(db, piece["id"])
+        if (not freeze or not freeze["judged"]) and self._audit_window(db, workspace_id)["open"]:
+            raise Refusal("JUDGED_WINDOW_OPEN", "Ordinary Review can finish now. Enter Wait after the judged window closes.")
+
     def _hold_audit_freeze(self, db, workspace_id, piece_id, freeze_revision):
         if self._pipeline_row(db, workspace_id)["ships_in_releases"] and self._audit_window(db, workspace_id)["open"]:
             held = _record(db, HELD + workspace_id) or {}
@@ -341,7 +392,7 @@ class AuditHandoffs:
         snapshot = {"body": body, "intent": "ask", "addressees": [recipient], "attachments": [], "quotes": []}
         self._publish(db, HEALTH_ACTOR, operation, topic["id"], snapshot, topic=topic)
         if entering:
-            self._leave(db, HEALTH_ACTOR, dict(piece, seq=piece["entry_seq"]), "passed", now)
+            self._leave(db, HEALTH_ACTOR, dict(piece, seq=piece["entry_seq"], piece_id=piece["id"]), "passed", now)
             self._enter(db, HEALTH_ACTOR, piece, stage, number, piece["size"], now)
             db.execute("UPDATE pipeline_pieces SET version=version+1 WHERE id=?", (piece["id"],))
             self._bump(db, workspace["id"], piece["id"])
@@ -385,9 +436,11 @@ class AuditHandoffs:
                 if window["open"]:
                     held[identity] = revision
                 continue
-            owner = coordinator if freeze["judged"] else self._clock_state(db, identity)["lane"] or freeze["by"]
+            clock_state = self._clock_state(db, identity)
+            owner = coordinator if freeze["judged"] else clock_state["lane"] or freeze["by"]
             author = coordinator if freeze["judged"] else freeze["by"]
-            independent = independent_auditors(holders, freeze["by"], build_recipient)
+            independent = independent_auditors(holders, freeze["by"], build_recipient,
+                                               lane=piece_build_lanes(clock_state))
             # The author of a judged handoff may be the coordinator instead of the freezer.
             recipients = [actor for actor in independent if actor != author]
             recipient = next(iter(recipients), None)
@@ -406,7 +459,7 @@ class AuditHandoffs:
                                        verdict=verdict[2], round=number, freeze_revision=revision)
             if manual == "sent" or verdict:
                 continue
-            if window["open"]:
+            if window["open"] and freeze["judged"]:
                 held[identity] = revision
                 continue
             if manual == "unconfirmed":

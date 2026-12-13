@@ -73,7 +73,8 @@ export function scopedChangesPage(answer, bootstrap, scope, input = null) {
   for (const item of answer.items) {
     if (!integer(item.seq) || item.seq <= previous || item.seq > upper || !integer(item.version) || item.version < 1 ||
         typeof item.resource_id !== 'string' || !item.resource_id || typeof item.resource_kind !== 'string' || !item.resource_kind ||
-        scope.kind === 'topic' && (!['topic', 'memory', 'workspace', 'workspace_link'].includes(item.resource_kind) || item.resource_kind === 'topic' && item.resource_id !== scope.id) ||
+        scope.kind === 'topic' && (!['topic', 'memory', 'workspace', 'workspace_link', 'topic_knowledge', 'topic_knowledge_uses'].includes(item.resource_kind) ||
+          ['topic', 'topic_knowledge', 'topic_knowledge_uses'].includes(item.resource_kind) && item.resource_id !== scope.id) ||
         scope.kind === 'workspace' && item.resource_kind === 'workspace' && item.resource_id !== scope.id) throw diagnostic('The change key is malformed or outside this topic.');
     previous = item.seq;
   }
@@ -131,9 +132,10 @@ export class Freshness {
     status = () => {}, authorityLost = async () => {}, denied = async () => {}, rebuild = async () => {},
     refreshKeys = () => [], timers: clock = timers, random = Math.random, yieldRead = () => new Promise(resolve => setTimeout(resolve, 0)),
     live = null, actorTarget = 0, fileChange = () => {}, fileWorkspaceChange = () => {}, messageChange = () => {}, tagChange = () => {},
-    actorRead = () => {}, actorChanges = () => {}, changeGap = () => {} }) {
+    actorRead = () => {}, actorChanges = () => {}, changeGap = () => {}, topicKnowledge = false }) {
     Object.assign(this, { api, bootstrap: copy(bootstrap), topicId, read, keys, refresh, binding, status, authorityLost, denied, rebuild,
-      refreshKeys, timers: clock, random, yieldRead, live, actorTarget, fileChange, fileWorkspaceChange, messageChange, tagChange, actorRead, actorChanges, changeGap });
+      refreshKeys, timers: clock, random, yieldRead, live, actorTarget, fileChange, fileWorkspaceChange, messageChange, tagChange, actorRead, actorChanges, changeGap,
+      topicKnowledge });
     // settled: the last pass ran to its end and found nothing left to read.
     this.settled = false;
     this.checkpoint = copy(checkpoint); this.continuation = null; this.actorCheckpoint = copy(actorCheckpoint);
@@ -306,7 +308,9 @@ export class Freshness {
             this.classifyingContent = this.announcedContent;
           }
           const input = this.continuation ?? this.checkpoint;
-          const answer = changesPage(await read('changes', { scope: { kind: 'topic', id: this.topicId }, limit: 50, cursor: input }), this.bootstrap, this.topicId, input);
+          const args = { scope: { kind: 'topic', id: this.topicId }, limit: 50, cursor: input };
+          if (this.topicKnowledge) args.topic_knowledge = true;
+          const answer = changesPage(await read('changes', args), this.bootstrap, this.topicId, input);
           for (const item of answer.items) for (const entry of this.keys(item)) this.invalidate(entry.key, entry.version);
           // Recording every invalidation precedes checkpoint progress; resource
           // success is independent and failures remain in the dirty map.

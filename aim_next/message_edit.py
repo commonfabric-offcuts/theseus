@@ -882,6 +882,11 @@ class MessageEdit:
                 # window into a dossier already drawn in this topic.
                 self._change(db, "actor", reader, "edit_placement", message["topic_id"] + "/" + message["id"], number)
         refresh_version = self._complete_refresh(db, actor, message, "message_refresh", number)
+        if message["private_to"] is None and not is_held(db, message["id"], edited_ms):
+            from .ordinary_landing import review_verdict_advance
+            topic = db.execute("SELECT * FROM topics WHERE id=?", (message["topic_id"],)).fetchone()
+            if topic is not None:
+                review_verdict_advance(self, db, actor, topic, message["id"], edited_ms)
         return (dict(result, corrections=len(exposed), unread_again=unread_again),
                 [{"kind": "message", "id": message["id"], "version": number}] +
                 linked_cover +

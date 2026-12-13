@@ -186,7 +186,7 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None)
     return db.execute(
         "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
         " (SELECT json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true',"
-        " json_type(a.value,'$.done')='object') FROM message_acts a"
+        " json_type(a.value,'$.done.ask_id')='text') FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS aside"
         " FROM " + source +
         " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=m.id"
@@ -474,9 +474,10 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
                 "waits": waits, "starred": starred, "kind": kind, "stage": stage}
         if waits:
             item["wait_counts"] = {"questions": int(wait_kind == "questions"), "to_accept": int(wait_kind == "to_accept")}
+        aside_done = current.get("aside_done") or {}
         if include_archive_state:
             below = through is not None and newest_other <= through
-            kept = (below and topic["kind"] == "topic" and not current.get("aside_done")
+            kept = (below and topic["kind"] == "topic" and not aside_done.get("ask_id")
                     and (starred or current.get("aside_keep", False)))
             item["archived"] = below and not kept
             if item["archived"]:
@@ -485,6 +486,8 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
             kept = row["kept"]
         if kept:
             item["kept"] = True
+            if aside_done.get("manual"):
+                item["done"] = True
         if include_placement and not hidden:
             item["placement"] = {"observed_through": observed, "through": through, "order_key": row["rank"],
                                  "aside_revision": current.get("aside_revision", 0),

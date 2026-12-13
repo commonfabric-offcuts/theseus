@@ -118,9 +118,11 @@ class TopicFolders:
                     total["wait_counts"]["to_accept"] += wait["to_accept"]
         return result
 
-    def _folder_depth(self, db, workspace_id, folder_id):
+    def _folder_depth(self, db, workspace_id, folder_id, *, moving=None):
         seen = set()
         while folder_id is not None:
+            if folder_id == moving:
+                raise Refusal("FOLDER_CYCLE", "A folder cannot move into itself or one of its descendants")
             if folder_id in seen:
                 raise Refusal("FOLDER_CYCLE", "This folder's parent chain contains a cycle")
             if len(seen) == LIMITS["folder_depth"]:
@@ -132,6 +134,105 @@ class TopicFolders:
     def _last_folder_position(self, db, workspace_id, parent):
         return db.execute("SELECT coalesce(max(position),0) FROM topic_folders WHERE workspace_id=? AND parent_id IS ?",
                           (workspace_id, parent)).fetchone()[0]
+
+    def _check_folder_move_depth(self, db, workspace, folder_id, parent):
+        depth = self._folder_depth(db, workspace, parent, moving=folder_id)
+        remaining = LIMITS["folder_tree_rows"] - 1
+        level = [folder_id]
+        while level:
+            depth += 1
+            if depth > LIMITS["folder_depth"]:
+                raise Refusal("FOLDER_DEPTH", "The folder and its descendants must fit within eight levels")
+            level = [row["id"] for row in db.execute(
+                "SELECT id FROM topic_folders WHERE workspace_id=? "
+                "AND parent_id IN (SELECT value FROM json_each(?)) LIMIT ?",
+                (workspace, _json(level), remaining + 1))]
+            if len(level) > remaining:
+                raise Refusal("INVALID_ARGUMENT", "The folder has too many descendants to move at once")
+            remaining -= len(level)
+
+    def _write_folder_moves(self, db, workspace, moves):
+        changes, affected = [], []
+        for folder, parent, position in moves:
+            revision = folder["revision"] + 1
+            db.execute("UPDATE topic_folders SET parent_id=?,position=?,revision=? WHERE id=?",
+                       (parent, position, revision, folder["id"]))
+            changes.append({"folder_id": folder["id"], "revision": revision,
+                            "before": {"parent_id": folder["parent_id"], "position": folder["position"]},
+                            "after": {"parent_id": parent, "position": position}})
+            affected.extend(self._folder_change(db, workspace, folder["id"], revision))
+        return changes, affected
+
+    def _command_folder_move(self, db, actor, envelope):
+        args = envelope["args"]
+        if "parent_id" not in args or set(args) - {"parent_id", "before_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Name the destination parent and optionally a sibling to move before")
+        folder = self._folder_write_target(db, actor, envelope)
+        workspace, folder_id, parent = folder["workspace_id"], folder["id"], args["parent_id"]
+        self._refuse_if_closed(db, actor, workspace)
+        self._check_folder_move_depth(db, workspace, folder_id, parent)
+        before = self._folder(db, workspace, args["before_id"]) if "before_id" in args else None
+        if before is not None and before["parent_id"] != parent:
+            raise Refusal("INVALID_ARGUMENT", "The folder to move before must be a child of the destination parent")
+        if parent == folder["parent_id"]:
+            successor = db.execute(
+                "SELECT id FROM topic_folders WHERE workspace_id=? AND parent_id IS ? AND (position,id)>(?,?) "
+                "ORDER BY position,id LIMIT 1", (workspace, parent, folder["position"], folder_id)).fetchone()
+            before_id = before["id"] if before else None
+            if before_id == folder_id or before_id == (successor["id"] if successor else None):
+                raise Refusal("INVALID_ARGUMENT", "The folder is already in that position")
+        shifted = []
+        if before is None:
+            position = self._last_folder_position(db, workspace, parent) + 1
+        else:
+            original = before["position"]
+            tied_predecessor = db.execute(
+                "SELECT 1 FROM topic_folders WHERE workspace_id=? AND parent_id IS ? AND position=? "
+                "AND id<? AND id<>? LIMIT 1", (workspace, parent, original, before["id"], folder_id)).fetchone()
+            # If the insertion splits a tie, leave its preceding siblings at
+            # the old position and open an integer slot immediately after it.
+            padding = int(tied_predecessor is not None)
+            position = original + padding
+            siblings = db.execute(
+                "SELECT id,parent_id,position,revision FROM topic_folders WHERE workspace_id=? "
+                "AND parent_id IS ? AND (position,id)>=(?,?) AND id<>? ORDER BY position,id LIMIT ?",
+                (workspace, parent, original, before["id"], folder_id, LIMITS["folder_tree_rows"])).fetchall()
+            if len(siblings) == LIMITS["folder_tree_rows"]:
+                raise Refusal("INVALID_ARGUMENT", "Too many destination siblings would have to move")
+            shifted = [(sibling, parent, sibling["position"] + 1 + padding) for sibling in siblings]
+        changes, affected = self._write_folder_moves(db, workspace, [(folder, parent, position), *shifted])
+        return {"workspace_id": workspace, "folder": dict(self._folder(db, workspace, folder_id)),
+                "changes": changes, "undo": {"operation_id": envelope["operation_id"]}}, affected
+
+    def _command_folder_move_undo(self, db, actor, envelope):
+        target = envelope["target"]
+        if set(target) != {"workspace_id", "operation_id"} or envelope["args"]:
+            raise Refusal("INVALID_ARGUMENT", "Name one outcome and the folder move to undo")
+        workspace = self._workspace(db, actor, target["workspace_id"])["id"]
+        self._refuse_if_closed(db, actor, workspace)
+        forward_id = _identifier(target["operation_id"], "operation_id")
+        row = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=? AND kind='folder.move'",
+                         (actor, forward_id)).fetchone()
+        receipt = json.loads(row["outcome"]) if row else {}
+        forward = receipt.get("result") or {}
+        if receipt.get("status") != "committed" or forward.get("workspace_id") != workspace:
+            raise Refusal("FORBIDDEN", "No committed folder move of yours in this outcome")
+        moves = []
+        try:
+            for change in forward["changes"]:
+                current = self._folder(db, workspace, change["folder_id"])
+                if current["revision"] != change["revision"]:
+                    raise Refusal("REVISION_CONFLICT", "A folder changed after the move. Nothing was restored.")
+                moves.append((current, change["before"]["parent_id"], change["before"]["position"]))
+            folder, parent, _ = moves[0]
+            self._check_folder_move_depth(db, workspace, folder["id"], parent)
+        except Refusal as error:
+            if error.code in ("FOLDER_NOT_FOUND", "FOLDER_CYCLE", "FOLDER_DEPTH", "INVALID_ARGUMENT"):
+                raise Refusal("REVISION_CONFLICT", "The original folder placement is no longer available. Nothing was restored.") from error
+            raise
+        changes, affected = self._write_folder_moves(db, workspace, moves)
+        return {"workspace_id": workspace, "folder": dict(self._folder(db, workspace, folder["id"])),
+                "changes": changes, "undo_of": forward_id}, affected
 
     def _folder_topic_homes(self, db, workspace_id, raw):
         if not isinstance(raw, list) or len(raw) > LIMITS["folder_topic_ids"]:
@@ -184,14 +285,13 @@ class TopicFolders:
                        [(folder_id, home["topic_id"]) for home in previous_homes])
         topic_ids = [home["topic_id"] for home in previous_homes]
         self._advance_folder_placements(db, topic_ids)
-        result = {"folder": dict(self._folder(db, workspace, folder_id)), "previous_homes": previous_homes}
-        if topic_ids:
-            revisions = self._folder_placement_revisions(db, topic_ids)
-            changes = [{"topic_id": home["topic_id"], "revision": revisions[home["topic_id"]],
-                        "before": {"home": home["folder_id"], "alias": False},
-                        "after": {"home": folder_id, "alias": False}} for home in previous_homes]
-            result.update(workspace_id=workspace, dest=folder_id, changes=changes,
-                          undo={"operation_id": envelope["operation_id"]})
+        revisions = self._folder_placement_revisions(db, topic_ids) if topic_ids else {}
+        changes = [{"topic_id": home["topic_id"], "revision": revisions[home["topic_id"]],
+                    "before": {"home": home["folder_id"], "alias": False},
+                    "after": {"home": folder_id, "alias": False}} for home in previous_homes]
+        result = {"folder": dict(self._folder(db, workspace, folder_id)), "previous_homes": previous_homes,
+                  "workspace_id": workspace, "dest": folder_id, "changes": changes,
+                  "undo": {"operation_id": envelope["operation_id"]}}
         return result, self._folder_change(db, workspace, folder_id, 1)
 
     def _folder_write_target(self, db, actor, envelope):
@@ -337,7 +437,7 @@ class TopicFolders:
         if receipt.get("status") != "committed" or forward.get("workspace_id") != workspace:
             raise Refusal("FORBIDDEN", "No committed folder placement of yours in this outcome")
         old_changes = forward["changes"]
-        if not old_changes:
+        if not old_changes and row["kind"] != "folder.create":
             raise Refusal("INVALID_ARGUMENT", "This placement left every topic where it was")
         topic_ids = [row["topic_id"] for row in old_changes]
         self._folder_topic_homes(db, workspace, topic_ids)

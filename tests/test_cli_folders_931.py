@@ -74,6 +74,25 @@ class FolderCLICase(AgentVerbCase):
         self.assertEqual(self.sql("SELECT name FROM topic_folders"), [("Rails",)])
         self.assertEqual(self.entries("t1"), set())
 
+    def test_agent_can_move_and_undo_a_folder_through_cli(self):
+        parent = self.create_folder("Destination")
+        before = self.create_folder("Sibling", parent_id=parent)
+        moving = self.create_folder("Move me", topic_ids=["t1"])
+        command = ("folder", "move", "w1", "--folder", moving, "--to", parent,
+                   "--before", before, "--expected", "1", "--operation", "cli-move-a-folder")
+        moved = self.receipt("folder.move", *command)
+        self.assertEqual(self.receipt("folder.move", *command), moved)
+        self.assertEqual(self.committed(moved)["folder"]["parent_id"], parent)
+        self.assertEqual(self.entries("t1"), {(moving, 0)})
+        self.rejected(self.receipt("folder.move", "folder", "move", "w1", "--folder", moving,
+                                   "--root", "--expected", "1", exit_code=2), "REVISION_CONFLICT")
+        undone = self.receipt("folder.move_undo", "folder", "undo-move", "w1", "cli-move-a-folder")
+        self.assertIsNone(self.committed(undone)["folder"]["parent_id"])
+        code, output, error = self.run_cli("folder", "move", "w1", "t1", "--folder", moving,
+                                           "--root", "--expected", "3", actor="agent-b")
+        self.assertEqual(code, 2, (output, error))
+        self.assertEqual(self.entries("t1"), {(moving, 0)})
+
     def test_cli_start_copies_the_home_and_keeps_ordinary_and_unfiled_starts_at_root(self):
         rails = self.create_folder("Rails", topic_ids=["t1"])
         side = self.create_folder("Side")

@@ -205,6 +205,8 @@ above; `binding`, `view` and `command` are unchanged.
 | `topics OUTCOME [--archived]` | Lists an outcome's topics, latest activity first, each with where it stands, then the done ones under `done (N):`, and says how many are archived; `--archived` lists only its archived topics ([topic-list.md](topic-list.md)). |
 | `folder new OUTCOME NAME [--parent FOLDER] [--topic TOPIC]…` | Creates a folder and optionally moves the supplied topics into it in the same write. Prints the new folder ID and revision. |
 | `folder move OUTCOME TOPIC… (--to FOLDER \| --root)` | Moves the topics' homes to the folder or the outcome's outermost level. |
+| `folder move OUTCOME --folder F (--to P \| --root) [--before S] --expected REV` | Moves a folder within its outcome. Use the folder's current revision. It can be placed before a destination sibling or appended. Prints the operation ID for Undo. |
+| `folder undo-move OUTCOME OPERATION` | Reverses one of your folder moves if its affected folders still match the receipt. |
 | `folder alias OUTCOME TOPIC… --to FOLDER`, `folder unalias OUTCOME TOPIC… --from FOLDER` | Adds or removes aliases and leaves the topics' homes in place. |
 | `folder rename OUTCOME FOLDER NAME --expected REV`, `folder delete OUTCOME FOLDER --expected REV` | Renames or deletes at the supplied folder revision. Delete moves the folder's children and home topics one level up. |
 | `read TOPIC [--after SEQ \| --dossier ROOT [--before SEQ]] [--limit N]` | Prints messages with sequence (instance-wide, so not contiguous within a topic), ID, author, addressees, full body and one line per attachment (see [Attachments](#attachments)). An authored exchange label appears in the heading. The dossier form shows derived exchange membership, state and readable continuations. An edited message prints its latest words, with "(edited, revision N)" after its heading; the `source` view carries `revision` and `edited_ms` too. A message its author has open in Edit prints "(held: its author is editing it)" in place of its words, and a `[waiting]` line on it prints "(held)"; the views carry `withheld: true` ([message-edit.md](message-edit.md#holding-a-message-while-it-is-edited)). Acknowledges nothing. |
@@ -430,6 +432,17 @@ default reply addressed to the author of an open Ask waiting on the writer
 is a Tell that settles that Ask if a written answer is allowed. Other unclear
 default replies become Asks that a named agent can close for themselves with
 `message.thumb` or `delivery.ack`. The message read still carries `ask` or `tell`.
+
+## Knowledge
+
+- `know add TOPIC --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` adds a fact. Sources default to an empty list and may be given as a JSON array of source pointers.
+- `know supersede FACT --expected REVISION --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` replaces a fact in its topic.
+- `know retire FACT --expected REVISION [--operation ID]` retires a fact.
+- `know search QUERY [--outcome OUTCOME | --all] [--limit N] [--operation ID]` searches current facts and records a use for each result. The default scope is the agent's working outcome. This command returns the recall receipt and reads its results back under current membership.
+
+Use `work-context --topic TOPIC` or `work-context --piece PIECE` for up to
+3 KiB of pinned and recent facts from the topic. See [Knowledge](knowledge.md)
+for fact fields, revision checks, and scope.
 
 ## Attachments
 
@@ -805,3 +818,16 @@ owner may record it. Core derives the judged mark; no caller supplies one.
 Before this freeze there is no card mark. Return an approved piece to review
 before recording changed source. This is an attributed source attestation,
 not a remote Git authentication service.
+
+For a page change, add `--check-design` to run the same source check without
+freezing or handing off the piece. It reports an exact approval, an approval
+that can carry (naming both heads), or that Design is needed. The regular
+freeze records qualifying Design evidence with the frozen source. In JSON,
+the check's final object is `design_approval` with a `status` of `approved`,
+`carried`, or `review_needed`.
+
+The binder compares the two Git product diffs. With `include_design: true`,
+the `pipeline_freeze` view returns the current `design_source` (approval or hold) or null.
+When the diffs agree, the freeze command includes a `design_comparison`
+attestation with `source`, `approved_digest` and `candidate_digest`. Core
+checks the source message revision again before recording it.

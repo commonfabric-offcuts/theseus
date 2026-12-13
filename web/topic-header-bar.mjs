@@ -60,15 +60,15 @@ export function oldestCoverWait(destinations, sourceTime) {
 }
 
 export class TopicHeaderBar {
-  constructor({ header, title, people, team, reader, feed, agents, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker = () => {} }) {
-    Object.assign(this, { header, title, people, team, reader, feed, agents, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker });
+  constructor({ header, title, people, team, reader, feed, agents, knowledge, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker = () => {} }) {
+    Object.assign(this, { header, title, people, team, reader, feed, agents, knowledge, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker });
     this.doc = title.ownerDocument;
     this.win = this.doc.defaultView;
     this.phoneQuery = this.win.matchMedia('(max-width: 760px), (pointer: coarse)');
     this.desktopQuery = this.win.matchMedia('(min-width: 761px) and (pointer: fine)');
     this.active = false;
     this.available = true;
-    this.selected = false;
+    this.selected = 'feed';
     this.order = [];
     this.pending = new Set();
     this.attention = null;
@@ -130,6 +130,15 @@ export class TopicHeaderBar {
     this.feedTab.setAttribute('role', 'tab');
     this.feedTab.setAttribute('aria-controls', 'messages');
     this.tabs.append(this.feedTab);
+    if (this.knowledge) {
+      this.knowledgeTab = this.button('Knowledge', () => this.knowledge(this.knowledgeTab), 'topic-header-tab');
+      this.knowledgeBadge = this.make('span', 'topic-knowledge-count');
+      this.knowledgeBadge.hidden = true;
+      this.knowledgeTab.prepend(glyph('knowledge', this.doc, 16));
+      this.knowledgeTab.append(this.knowledgeBadge);
+      this.knowledgeTab.setAttribute('role', 'tab');
+      this.knowledgeTab.setAttribute('aria-controls', 'topic-knowledge');
+    }
 
     this.actions = this.make('div', 'topic-header-actions');
     this.actions.hidden = true;
@@ -190,8 +199,11 @@ export class TopicHeaderBar {
     this.tabs.addEventListener('keydown', event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
-      const next = event.key === 'Home' ? this.feedTab : event.key === 'End' ? this.team :
-        event.target === this.team ? this.feedTab : this.team;
+      const tabs = [...this.tabs.children];
+      const index = tabs.indexOf(event.target);
+      const offset = event.key === 'ArrowLeft' ? -1 : 1;
+      const next = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1) :
+        tabs[(index + tabs.length + offset) % tabs.length];
       next.focus(); next.click();
     });
     this.resize = new this.win.ResizeObserver(() => {
@@ -311,10 +323,11 @@ export class TopicHeaderBar {
         this.tray.prepend(this.people);
         this.people.append(this.probe);
         this.tabs.append(this.team);
+        if (this.knowledgeTab) this.tabs.append(this.knowledgeTab);
         this.team.classList.add('topic-header-tab');
       }
       this.team.setAttribute('role', 'tab');
-      this.setAgents(this.selected);
+      this.select(this.selected);
     } else {
       this.closeMore(false);
       this.heldWidths = null;
@@ -388,17 +401,24 @@ export class TopicHeaderBar {
     }
   }
 
-  setAgents(selected) {
-    this.selected = selected;
+  setAgents(selected) { this.select(selected ? 'agents' : 'feed'); }
+
+  select(view) {
+    this.selected = view;
     if (!this.active) return;
-    const feedSelected = String(!selected);
-    const teamSelected = String(selected);
-    if (this.feedTab.getAttribute('aria-selected') !== feedSelected) this.feedTab.setAttribute('aria-selected', feedSelected);
-    if (this.team.getAttribute('aria-selected') !== teamSelected) this.team.setAttribute('aria-selected', teamSelected);
-    const feedTabIndex = selected ? -1 : 0;
-    const teamTabIndex = selected ? 0 : -1;
-    if (this.feedTab.tabIndex !== feedTabIndex) this.feedTab.tabIndex = feedTabIndex;
-    if (this.team.tabIndex !== teamTabIndex) this.team.tabIndex = teamTabIndex;
+    for (const [tab, name] of [[this.feedTab, 'feed'], [this.team, 'agents'], [this.knowledgeTab, 'knowledge']]) {
+      if (!tab) continue;
+      const selected = view === name;
+      if (tab.getAttribute('aria-selected') !== String(selected)) tab.setAttribute('aria-selected', selected);
+      const index = selected ? 0 : -1;
+      if (tab.tabIndex !== index) tab.tabIndex = index;
+    }
+  }
+
+  setKnowledgeCount(value) {
+    if (!this.knowledgeBadge) return;
+    this.knowledgeBadge.textContent = value?.toLocaleString() ?? '';
+    this.knowledgeBadge.hidden = value == null;
   }
 
   async openWait() {

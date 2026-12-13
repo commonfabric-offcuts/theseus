@@ -455,17 +455,50 @@ of the owner's placement in `owner_placement_event`. Other moves of an
 owner-placed item still require the owner's go-ahead, including skipping
 ahead in Next, choosing a relative position, or undoing a move.
 
-To start the first independent item on a free lane, use
+To start the first eligible item on a free lane, use
 `piece OUTCOME ITEM --topic TOPIC --stage build --take-next --clock FILE`.
 A Build role holder may take the next item for its own lane. An agent with
 no role record may also do so after a lane binding in that outcome. The
 owner or coordinator may name another lane. Core checks that the lane has no piece in Build and
-finds the first item in Next with all recorded prerequisites finished. A refusal to take a later item names the one that
-can start. The move into Now and the new Build binding commit together.
-The move event's `lane_advance` records the lane and each earlier item's
-unfinished prerequisites. The earlier items retain their places in Next,
-and landing uses its existing ordering rules. Work in Review or landing
-leaves the lane free to take the next item.
+finds the first item in Next whose prerequisites can be used. In a release
+pipeline, an ordinary prerequisite in Wait can supply its exact frozen head
+when an independent Auditor has approved that head in the current round.
+Schema prerequisites wait for recorded Live completion. A shipped bundle
+can settle a slice through its recorded coverage. Prerequisites that would
+supply different heads wait until one exact base is sufficient.
+
+A refusal to take a later item names the one that can start. The move into
+Now and the new Build binding commit together. The move event's
+`lane_advance` records the lane and each earlier item's unfinished
+prerequisites. A stacked claim also records `build_base` with the exact
+`head_commit` and each approved prerequisite's number, piece, freeze
+revision, Wait entry and Audit receipt. The start result, piece view and
+work context show that base. The view lists `needs_recheck` when a
+prerequisite's recorded approval stops applying and `waiting_for_live` for
+prerequisites that still need a release. The earlier items retain their
+places in Next. A stacked build can complete Review. Its release waits
+until the recorded prerequisites are Live and its base needs no recheck.
+A prerequisite that returns to Review can clear recheck with a new Audit round
+on the same freeze. Its dependent Build lane steps aside while the recorded
+approval needs rechecking and can return when that exact source is approved
+again. Combine records the approved Wait entry it transferred so the dependent
+can recognize that source when it goes Live.
+Work in Review or landing leaves the lane free to take the next item.
+
+During an open judged window, ordinary Audit requests and Review continue.
+An ordinary piece remains in Review until the window closes and its entry
+to Wait is allowed.
+
+For a release pipeline, the owner or coordinator records explicit slice links with
+`item-edit OUTCOME PARENT --bundle-slices N,M` or `--track-slices N,M`. Each
+child belongs to the same pipeline, and the links cannot form a cycle. An
+umbrella's release satisfies needs for its bundled slices. Those slices keep
+their own release history. A tracking item is a board entry for its slices
+and cannot start Build. It moves into Completed tracking items once all its
+slices are satisfied, including slices covered by a released bundle. A
+tracking item's completion satisfies needs for it, and the item shows the
+release that completed the last slice. The actual release's item list stays
+the same. Existing releases also count when the links are recorded.
 
 Recording the exact freeze also frees the bound lane while the frozen piece
 waits to enter Review. Once the builder's current turn ends, the runner can
@@ -476,6 +509,28 @@ item becomes first eligible, the runner can offer that item even if the
 lane already received the earlier offer. The wake names the item and its
 title. The take-next command decides which lane takes it.
 A piece sent back to the lane for Build takes priority over the queue.
+
+### Design approval on a new source
+
+A public source verdict from an independent Preview holder gives the piece's
+item numbers, full reviewed head and base. The piece's Build lane history
+determines which builders are excluded. Use
+`Design approved: 123 at HEAD from BASE.` or `Design hold: 123 at HEAD from BASE.`
+in the piece topic. A newer Hold takes precedence. An older `Approved:`
+verdict without a base can use an unambiguous base already frozen for that
+exact head on the piece before that verdict.
+
+The CLI compares the exact Git changes in `web/`, `aim_next/` and
+product documentation under `docs/`. Tests, internal seat instructions and
+`web/startup-modules.json.gz` are outside the comparison. The bytes capture
+paths, modes and full old and new object IDs. A qualifying freeze keeps
+`design_approval` with the original verdict's message and revision, the
+approved base and head, and the candidate base and head. The original
+approval remains the source when it carries again. Freezing the same source
+can attach its first Design receipt without changing the freeze revision.
+When a piece already has a Design approval, a changed product diff needs a
+fresh Design verdict before the source can be frozen. Audit still checks the
+exact frozen head in its own Review round.
 
 ### Audit handoffs
 
@@ -794,6 +849,33 @@ Views:
   `pipeline` view says `you_steer` too, also while there is no pipeline yet.
   The pipeline page's rail is a topic page's: the conversation, the Pipeline
   row, the topics and the Notebook pages.
+
+## Daily report
+
+`aim-next pipeline-report OUTCOME --day YYYY-MM-DD` reads the selected
+outcome's board records. Days run between consecutive midnights in
+`America/Los_Angeles`. JSON timestamps are epoch milliseconds and durations
+are elapsed milliseconds.
+
+- Shipments use the deployment date recorded in the release table, including
+  backfilled records. Wait arrivals count entries into the Wait stage.
+- Pieces started in Build use the immutable start facts. Each start lists the release
+  live at that time and the release containing each recorded prerequisite,
+  when known. The first prerequisite edit after the start supplies its prior
+  list. If an edit and a start share a timestamp, the prerequisite list is
+  unknown (`null` in JSON). The report compares the start with the last
+  prerequisite release. A negative interval means Build started early.
+- Stage medians and worst times use entries closed during the day. They
+  measure the full entry elapsed time, including entries opened earlier.
+- Forecasts are scored on the day of their recorded first push or Live
+  receipt. The report compares the original deadline and the last revision
+  recorded before that milestone with the actual time. A forecast with the
+  same timestamp counts if the clock records it before an immediate push.
+  Positive errors are late.
+
+The `pipeline_report` view takes `workspace_id` and `day`. The report uses
+outcome membership and performs no writes. An empty day has zero counts
+and zero median and worst times.
 
 ## The import
 
