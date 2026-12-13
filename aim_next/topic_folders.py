@@ -285,14 +285,13 @@ class TopicFolders:
                        [(folder_id, home["topic_id"]) for home in previous_homes])
         topic_ids = [home["topic_id"] for home in previous_homes]
         self._advance_folder_placements(db, topic_ids)
-        result = {"folder": dict(self._folder(db, workspace, folder_id)), "previous_homes": previous_homes}
-        if topic_ids:
-            revisions = self._folder_placement_revisions(db, topic_ids)
-            changes = [{"topic_id": home["topic_id"], "revision": revisions[home["topic_id"]],
-                        "before": {"home": home["folder_id"], "alias": False},
-                        "after": {"home": folder_id, "alias": False}} for home in previous_homes]
-            result.update(workspace_id=workspace, dest=folder_id, changes=changes,
-                          undo={"operation_id": envelope["operation_id"]})
+        revisions = self._folder_placement_revisions(db, topic_ids) if topic_ids else {}
+        changes = [{"topic_id": home["topic_id"], "revision": revisions[home["topic_id"]],
+                    "before": {"home": home["folder_id"], "alias": False},
+                    "after": {"home": folder_id, "alias": False}} for home in previous_homes]
+        result = {"folder": dict(self._folder(db, workspace, folder_id)), "previous_homes": previous_homes,
+                  "workspace_id": workspace, "dest": folder_id, "changes": changes,
+                  "undo": {"operation_id": envelope["operation_id"]}}
         return result, self._folder_change(db, workspace, folder_id, 1)
 
     def _folder_write_target(self, db, actor, envelope):
@@ -438,7 +437,7 @@ class TopicFolders:
         if receipt.get("status") != "committed" or forward.get("workspace_id") != workspace:
             raise Refusal("FORBIDDEN", "No committed folder placement of yours in this outcome")
         old_changes = forward["changes"]
-        if not old_changes:
+        if not old_changes and row["kind"] != "folder.create":
             raise Refusal("INVALID_ARGUMENT", "This placement left every topic where it was")
         topic_ids = [row["topic_id"] for row in old_changes]
         self._folder_topic_homes(db, workspace, topic_ids)
