@@ -240,12 +240,35 @@ DISPUTED_DOSSIERS = ("""
         SELECT actor_id FROM workspace_members WHERE workspace_id=:workspace
     )
     INSERT INTO changes(scope_kind,scope_id,resource_kind,resource_id,version)
-    SELECT 'actor',reader.actor_id,'knowledge_dispute',m.id,:version
+    SELECT 'actor',reader.actor_id,'knowledge_dispute',json_array(:fact,m.id),:version
     FROM citations JOIN messages m ON m.id=citations.dossier_id
     JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
     CROSS JOIN readers reader
     WHERE """ + READABLE.replace(":actor", "reader.actor_id") + " AND "
               + VISIBLE.replace(":actor", "reader.actor_id"))
+
+
+# Actor change keys are consumed later. Keep both ends internally and return
+# only the dossier ID after checking current permissions and message visibility.
+DISPUTE_KEY = ("CASE WHEN c.resource_kind='knowledge_dispute' "
+               "THEN json_extract(c.resource_id,'$[1]') ELSE c.resource_id END")
+DISPUTE_KEY_ACCESS = ("""
+    CASE WHEN c.resource_kind='knowledge_dispute' THEN
+        CASE WHEN json_valid(c.resource_id) THEN EXISTS (
+            SELECT 1 FROM knowledge_facts fact
+            JOIN workspaces source ON source.id=fact.workspace_id
+            JOIN messages m ON m.id=json_extract(c.resource_id,'$[1]')
+            JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
+            WHERE fact.id=json_extract(c.resource_id,'$[0]')
+                AND (source.owner_id=:actor OR EXISTS (
+                    SELECT 1 FROM workspace_members member
+                    WHERE member.workspace_id=source.id AND member.actor_id=:actor
+                ))
+                AND EXISTS (SELECT 1 FROM knowledge_uses use WHERE use.fact_id=fact.id AND use.dossier_id=m.id)
+                AND """ + READABLE + " AND " + VISIBLE + """
+        ) ELSE 0 END
+    ELSE 1 END
+""")
 
 
 class Knowledge:

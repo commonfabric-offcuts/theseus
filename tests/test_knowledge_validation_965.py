@@ -99,8 +99,8 @@ class KnowledgeValidationCase(ReaderCase):
         local_keys = {public, another}
         expected = {(actor, root) for actor in ("owner", "agent-a") for root in local_keys | {private, foreign}}
         expected.update(("agent-b", root) for root in local_keys)
-        self.assertCountEqual(self.sql("SELECT scope_id,resource_id FROM changes WHERE scope_kind='actor' "
-                                       "AND resource_kind='knowledge_dispute'"), expected)
+        self.assertCountEqual(self.sql("SELECT scope_id,json_extract(resource_id,'$[1]') FROM changes "
+                                       "WHERE scope_kind='actor' AND resource_kind='knowledge_dispute'"), expected)
         reply = self.store.view("agent-a", "changes", {"scope": scope, "cursor": cursor})
         live_keys = {row["resource_id"] for row in reply["items"] if row["resource_kind"] == "knowledge_dispute"}
         self.assertEqual(live_keys, local_keys | {private, foreign})
@@ -112,6 +112,41 @@ class KnowledgeValidationCase(ReaderCase):
         self.assertEqual(self.citation(fact, unrelated)["error"]["code"], "KNOWLEDGE_USE_NOT_FOUND")
         for actor, root in (("outsider", foreign), ("agent-b", foreign), ("agent-b", private), ("other-reader", public)):
             self.assertEqual(self.citation(fact, root, actor)["error"]["code"], "FORBIDDEN")
+
+    def test_queued_disputes_recheck_both_ends_and_advance_the_change_cursor(self):
+        fact = self.fact()
+        here = self.opening["id"]
+        self.committed(self.command("workspace.create", {
+            "id": "w2", "title": "Another outcome", "team": ["agent-a", "agent-b"],
+        }))
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) "
+                       "VALUES ('t2','w2','A different topic','owner',1)")
+        there = self.post("A cross-outcome citation", topic="t2")
+        self.use(fact, there, here)
+        actors = ("agent-a", "agent-b")
+        scopes = {actor: {"kind": "actor", "id": actor} for actor in actors}
+        before = {actor: self.store.view(actor, "changes", {"scope": scopes[actor]})["checkpoint"] for actor in actors}
+        self.committed(self.change("mark_wrong", fact, 1))
+
+        for actor, workspace in (("agent-a", "w2"), ("agent-b", "w1")):
+            version = self.store.view("owner", "workspace", {"workspace_id": workspace})["workspace"]["version"]
+            self.committed(self.command("workspace.member_set", {"actor_id": actor, "present": False},
+                                        {"workspace_id": workspace}, {"workspace_revision": version}))
+        self.assertEqual(self.source({"kind": "message", "id": there}, "agent-b")["source_ref"]["id"], there)
+        for actor, expected in (("agent-a", [here]), ("agent-b", [])):
+            cursor, received = before[actor], []
+            for _ in range(30):
+                page = self.store.view(actor, "changes", {"scope": scopes[actor], "cursor": cursor, "limit": 1})
+                self.assertNotIn("error", page)
+                received.extend(item["resource_id"] for item in page["items"] if item["resource_kind"] == "knowledge_dispute")
+                if not page["has_more"]:
+                    self.assertGreater(page["checkpoint"]["after_seq"], before[actor]["after_seq"])
+                    break
+                cursor = page["continuation"]
+            else:
+                self.fail("The actor window did not reach its checkpoint")
+            self.assertEqual(received, expected)
 
     def test_history_refusal_rolls_back_dispute_search_and_citation_changes(self):
         fact = self.fact()

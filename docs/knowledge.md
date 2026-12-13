@@ -134,7 +134,7 @@ returns the state, revision and validation provenance.
 
 A dispute publishes one private `knowledge_dispute` change key for each
 distinct citing dossier to each reader authorized to see both the fact and
-the dossier. The key names only the dossier, so a reader can refresh that
-citation view. It neither writes a message nor changes the dossier's unread
-state. The activity follows the recorded use across outcomes and rechecks
-access on reads. Topic opening calls no Knowledge views.
+the dossier. Core rechecks access on the change page and includes only the
+authorized dossier ID in the returned key, so the reader can refresh its
+citation view. A dispute does not write a message or change the dossier's
+unread state. Topic opening calls no Knowledge views.

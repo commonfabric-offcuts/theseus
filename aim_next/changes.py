@@ -1,6 +1,16 @@
 from __future__ import annotations
 
 from .contract import LIMITS, Refusal, _identifier, _json, _page_size
+from .knowledge import DISPUTE_KEY, DISPUTE_KEY_ACCESS
+
+
+_CHANGE_PAGE = (
+    "SELECT c.seq,c.resource_kind,{key} AS resource_id,c.version FROM changes c "
+    "WHERE c.scope_kind=:scope_kind AND c.scope_id=:scope_id AND c.seq>:after AND c.seq<=:upper "
+    "{guard} ORDER BY c.seq LIMIT :limit"
+)
+_SCOPE_CHANGE_PAGE = _CHANGE_PAGE.format(key="c.resource_id", guard="")
+_ACTOR_CHANGE_PAGE = _CHANGE_PAGE.format(key=DISPUTE_KEY, guard="AND " + DISPUTE_KEY_ACCESS)
 
 
 _CURSOR_FIELDS = {"v", "kind", "instance_id", "authority_id", "authority_epoch",
@@ -100,9 +110,12 @@ class Changes:
         # valid; a future pruning feature must persist an explicit history floor.
         # Each source is read in its own index range, so a page still reads at most
         # limit + 1 keys from each; the first limit + 1 of them all are a page's.
+        # A dispute may have been queued before a reader lost access to one
+        # end. Filter actor keys before the limit so they do not occupy a page.
         rows = sorted((row for source in sources for row in db.execute(
-            "SELECT seq,resource_kind,resource_id,version FROM changes WHERE scope_kind=? AND scope_id=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?",
-            (source["kind"], source["id"], cursor["after_seq"], upper, limit + 1)).fetchall()), key=lambda row: row["seq"])[:limit + 1]
+            _ACTOR_CHANGE_PAGE if source["kind"] == "actor" else _SCOPE_CHANGE_PAGE,
+            {"scope_kind": source["kind"], "scope_id": source["id"], "after": cursor["after_seq"],
+             "upper": upper, "limit": limit + 1, "actor": actor}).fetchall()), key=lambda row: row["seq"])[:limit + 1]
         items = []
         for row in rows[:limit]:
             items.append(dict(row))
