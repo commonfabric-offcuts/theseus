@@ -721,6 +721,7 @@ class Conversation:
             counts = private is None or self._actor(db, actor)["kind"] == "human"
         done_aside = (self._done_aside_for_acknowledgement(db, actor, parent, topic)
                       if intent == "tell" and private is None and parent is not None and not record_only else None)
+        reserved_root = message_id is not None and internal_notice and record_only and parent is None and private is None
         message_id = message_id or "m-" + uuid.uuid4().hex
         sent_ms = _now_ms()
         advisory = {}
@@ -757,7 +758,7 @@ class Conversation:
             covered, superseded = self._supersede_questions(db, actor, topic, message_id)
         covered += self._link_ask_cover(db, actor, topic, message_id, linked)
         # Positions are part of publication, not a browser observation (item 731).
-        from .dossier_order import published
+        from .dossier_order import published, published_root
         answers = parent["author_id"] if parent else None
         positioned = {"id": message_id, "topic_id": topic_id, "seq": sequence, "author_id": actor, "private_to": private,
                       "addressees": snapshot["addressees"], "answers": answers}
@@ -772,7 +773,10 @@ class Conversation:
             cover_affected.append({"kind": "acts", "id": topic_id, "version": version})
             readers.discard(answers)
             settled_for = (*settled_for, answers)
-        published(db, readers, positioned)
+        if reserved_root:
+            published_root(db, readers, topic_id, message_id, sequence)
+        else:
+            published(db, readers, positioned)
         db.executemany("INSERT INTO message_addressees VALUES (?,?,?)", [(topic_id, recipient, sequence) for recipient in snapshot["addressees"]])
         # The first post of a release that holds item 475 says where its waiting dots begin (stacks.py).
         record_wait_start(db, sequence)

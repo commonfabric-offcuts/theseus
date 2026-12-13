@@ -2,6 +2,8 @@ from __future__ import annotations
 
 """Personal dossier positions (731). Reads never create records. See docs/dossier-order.md."""
 
+import json
+
 from .contract import Refusal
 from .whispers import VISIBLE
 
@@ -66,6 +68,22 @@ def returning(db, actor, topic, root, key=None):
 
 def raise_to_top(db, actor, topic, root, seq):
     put(db, actor, topic, root, edge(db, actor, topic, True), seq, entry=True)
+
+
+def published_root(db, readers, topic_id, message_id, seq):
+    """Position a freshly inserted root, whose sequence is the newest in its topic."""
+    db.execute(
+        """WITH positions AS MATERIALIZED (
+            SELECT reader.value AS actor_id, 1 + max(:seq, coalesce((
+                SELECT key FROM dossier_order WHERE actor_id=reader.value AND topic_id=:topic
+                ORDER BY key DESC LIMIT 1
+            ), 0)) AS key
+            FROM json_each(:readers) reader
+        )
+        INSERT INTO dossier_order (actor_id,topic_id,root_id,key,entry_key,tie)
+        SELECT actor_id,:topic,:root,key,key,:seq FROM positions""",
+        {"topic": topic_id, "root": message_id, "seq": seq, "readers": json.dumps(sorted(readers))},
+    )
 
 
 def published(db, readers, message):

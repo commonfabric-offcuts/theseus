@@ -142,11 +142,13 @@ class AskCover:
                 through = reply["seq"]
                 revision = self._act_revision(db, root, "aside", actor) + 1
                 self._clear_archive_new(db, actor, message, through)
+                done = {"ask_id": ask_id, "reply_id": reply["message_id"]}
                 version = self._record_act(db, "aside", message, actor, actor, {
-                    "through": through, "done": {"ask_id": ask_id, "reply_id": reply["message_id"]},
+                    "through": through, "done": done,
                 }, revision)
                 result["archived"] = {"root_id": root, "through": through, "aside_revision": revision}
                 affected.append({"kind": "acts", "id": topic_id, "version": version})
+                result.update(self._wiki_dossier_marked_done(db, actor, topic, message, done))
         return result, affected
 
     def _command_message_reopen_stale(self, db, actor, envelope):

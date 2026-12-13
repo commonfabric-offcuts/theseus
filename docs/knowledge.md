@@ -276,6 +276,39 @@ outcomes. Every result checks the source outcome's current access.
 Search requests without a Wiki scope keep their existing default kinds
 and results. Keeps text does not determine membership.
 
+## Dossiers into the Wiki
+
+`wiki.file_dossier` takes `{wiki_id, message_id}`, naming a Wiki and a
+public dossier root in the same outcome, with no arguments. It sends an Ask
+to the Wiki's current keeper in the Wiki's topic. The Ask carries the Wiki
+as its data subject and links to the source dossier through the existing
+message `about` field. Explicit filing works in Off topics.
+
+Mark done records a notice for active keepers in Nightly or Live mode in the
+same transaction as the archive. Core's existing deadline publishes it about
+the public dossier in a separate transaction. Core without a deadline watcher
+tries publication after the archive commits and on a replay of that action.
+The dossier stays archived.
+The `wiki_dossier_offer` view takes `wiki_id` and `message_id` and
+returns the proposed fact count and expiry for the reader's current Mark done
+offer when the notice is published. An offer expires 30 minutes after Mark done.
+If a keeper switches Off, the dossier is undone or the offer expires before
+publication, Core skips that notice. Off, Undo and expiry remove the offer from
+the view. The file action remains available as an explicit request.
+An offer count may be partial if it reaches the read deadline.
+
+The keeper makes a nightly review with an ordinary Ask. Its choices are
+Review (default), Record all and Skip tonight. Choosing Skip tonight
+answers the Ask and leaves the facts Proposed. Existing Record commands
+record the person's selection. The keeper uses `wiki.ran` and sets its next
+wake through the existing scheduling tools.
+
+`knowledge_page_dossiers` takes `page_id` and an optional `cursor` and
+`limit`. Work on this uses its paged list of readable public dossiers that
+sourced the page's current facts. A dossier appears once even when several
+facts cite it. The first page includes the readable dossier count. This
+explicit view adds no reads to topic open.
+
 ## Wiki proposals
 
 A proposal names one Wiki and an origin topic in the same outcome. An
