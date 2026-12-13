@@ -1110,7 +1110,10 @@ def main():
                             for index, (words, placed) in enumerate(item["facts"]):
                                 args = {"subject": "Field notes", "words": words, "why": "Fits Keeps",
                                         "source": {"kind": "message", "ref": item["root"]}}
-                                if placed:
+                                if placed == "named":
+                                    args["placement"] = {"new_page": {"name": "Cliff trail", "kind": "Trail"},
+                                                         "field": "Detail", "section": "Observations"}
+                                elif placed:
                                     args["placement"] = {"page_id": page, "field": "Detail", "section": "Observations"}
                                 command("knowledge.propose", item["id"] + "-proposal-" + str(index), args,
                                         dict(topic, wiki_id=wiki), sender=agent)

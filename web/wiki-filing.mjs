@@ -78,7 +78,7 @@ export function openWikiFiling({ root, title, anchor, doneOnly, binding, current
   async function loadFacts(cursor = null) {
     const wikiId = picker.value;
     if (!wikiId) return;
-    const page = await readPage('knowledge_proposed', { wiki_id: wikiId, dossier_id: root, limit: RECORD_LIMIT,
+    const page = await readPage('knowledge_proposed', { wiki_id: wikiId, dossier_id: root, include_named_pages: false, limit: RECORD_LIMIT,
       ...(cursor && { cursor }) });
     if (!active()) return;
     if (page.wiki_id !== wikiId) throw Error('The proposals belong to another Wiki.');
@@ -88,18 +88,21 @@ export function openWikiFiling({ root, title, anchor, doneOnly, binding, current
         ? ` for ${amount(page.page_count, 'page')}${page.unplaced_count ? ` · ${page.unplaced_count} without a page` : ''}`
         : ', none on a page yet';
       status.textContent = `Archivist read ${title}: ${amount(page.count, 'fact')}${destinations}.`;
+    } else if (page.has_named_pages) {
+      status.textContent = 'Proposals for named pages are waiting in Proposed.';
     } else {
       status.textContent = `Nothing from ${title} is waiting in ${wiki.name}.${wiki.can_ask ? '' : ' This wiki has no available archivist.'}`;
     }
     instruction.hidden = record.hidden = page.count === 0;
-    ask.hidden = page.count !== 0;
+    ask.hidden = page.count !== 0 || page.has_named_pages;
     for (const group of page.groups) for (const fact of group.facts) addFact(fact);
     factsCursor = page.next_cursor;
     more.hidden = factsCursor === null;
   }
 
   async function loadWikis(cursor = null) {
-    const page = await readPage('wiki_dossier_wikis', { message_id: root, done_only: doneOnly, ...(cursor && { cursor }) });
+    const page = await readPage('wiki_dossier_wikis', { message_id: root, done_only: doneOnly, include_named_pages: false,
+      ...(cursor && { cursor }) });
     if (!active()) return;
     for (const wiki of page.items) {
       if (wikis.has(wiki.id)) continue;

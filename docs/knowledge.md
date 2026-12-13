@@ -303,6 +303,9 @@ the dossier's outcome and whether the reader can ask the keeper to read.
 The cursor contains the owning topic ID and Wiki ID. With `done_only: true`, it lists
 only the Wikis with a current Mark done offer and includes their proposed
 fact counts. This view runs on demand.
+Pass `include_named_pages: false` to count only proposals without a named
+page specification. The filing sheet uses this scope until it can show
+which selected facts would create pages.
 
 The keeper makes a nightly review with an ordinary Ask. Its choices are
 Review (default), Record all and Skip tonight. Choosing Skip tonight
@@ -335,25 +338,43 @@ state changes. A proposed fact enters normal fact search only when recorded.
 public message in the origin topic. A Notebook source names a readable saved
 page in the outcome, its exact published `revision`, and a one-based
 inclusive `line_start` and `line_end`. Earlier published revisions remain
-readable after a restore. A deletion revision cannot source a proposal. Optional placement names `page_id`, `field`,
-`section`, and an optional short `value`. The destination page must be in
-the Wiki and the fact's outcome. An unplaced proposal can be recorded
-without a page. A proposal's relation to the Wiki is stored separately
+readable after a restore. A deletion revision cannot source a proposal.
+Optional placement gives `field`, `section`, an optional short `value`,
+and either `page_id` or `new_page: {name, kind}`. Use a reason such as
+“new page: Keep em Out!” when proposing a new page. The destination page
+belongs to the Wiki and the fact's outcome. A named new page is available
+for ordinary fact proposals. Unplaced proposals can still be recorded.
+The proposal's Wiki relation and proposed page are stored separately
 from page membership.
 
 Each Record batch commits in one transaction. Record 50 as two batches of
 25. Record and Undo read their batches together and check the Wiki's outcome
 access once. Record also reuses each page membership and field cardinality
 check within the batch. A one-value field can take one selection per batch.
-Recording replaces its prior current fact with History, and Undo restores the displaced value
-as well as returning the recorded facts to Proposed. Undo checks every
-affected revision before making a change. Dismiss and Keep use
+Recording places named proposals on a single page per normalized name and
+kind in the Wiki. It uses a matching current member page, in page ID order
+when several match. Otherwise it creates the page in the Wiki's topic and
+adds it to the Wiki in the same transaction. In a research Wiki, position
+zero is reserved for its Home page. The Record result includes
+`created_page_ids` when it creates pages. Recording replaces a one-value
+field's prior current fact with History. Undo restores the displaced value
+and returns recorded facts and their original placement to Proposed. Undo
+retires a page created by that Record if it has no other attached facts
+or Notes and still belongs to that Wiki alone. Undo checks recorded
+revisions before committing. Dismiss and Keep use
 `expected.fact_revision`. Dismiss moves the fact to Set aside with its
 reason. Keep returns it to Proposed and clears the reason.
 
 The `knowledge_proposed` view accepts `wiki_id`, optional `tonight` and
-`set_aside` booleans, a page cursor, and a limit. It returns the count and
-a page of proposals grouped by source dossier. The page cursor contains
+`set_aside` booleans, a page cursor, and a limit. It returns the count,
+`new_page_count` for the entire filtered set, and a page of proposals
+grouped by source dossier. Rows with a named placement include
+`new_page: {name, name_key, kind}` and use the matching page ID when one
+exists. For a selection count the distinct `(name_key, kind)` pairs on
+selected rows with `new_page` and no `page_id`. Each returned dossier group
+reports `new_page_count` for its returned rows. `wiki_dossier_offer` reports
+the full dossier's `new_page_count` alongside `proposal_count`. These
+counts describe the read snapshot. The page cursor contains
 creation time and fact ID. The queue seeks by outcome and requested state
 before reading the Wiki relation, so recorded history is outside the open
 queue scan. Tonight shows open proposals from the Wiki's recorded last
@@ -364,6 +385,10 @@ Pass `dossier_id` with the public root ID to restrict the queue to facts
 from that dossier, including joined stacks. This scope includes the number
 of distinct destination pages and unplaced facts, and adds destination
 titles to the returned facts.
+The optional `include_named_pages: false` filters the count and rows before
+pagination and reports `has_named_pages` when it excludes proposals for
+named pages. Those proposals stay in the general queue, including ones
+that currently match an existing page.
 The standard `search` view with `wiki_id` searches member pages and their
 current facts. `include_set_aside: true` adds the
 `knowledge_set_aside` group, which searches proposals set aside for that

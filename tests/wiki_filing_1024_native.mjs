@@ -13,11 +13,13 @@ let browser;
 try {
   const { origin, actor } = await control({ method: 'ready' });
   const topics = [
-    { id: 'filing-live', title: 'Live field notes', mode: 'live', facts: [['The gauge was steady.', true], ['The trail was wet.', false]] },
+    { id: 'filing-live', title: 'Live field notes', mode: 'live',
+      facts: [['The gauge was steady.', true], ['The trail was wet.', false], ['A cliff path needs a new page.', 'named']] },
     { id: 'filing-off', title: 'Private reading mode', mode: 'off', facts: [['The cairn was rebuilt.', false]] },
     { id: 'filing-empty', title: 'Empty filing queue', mode: 'off', facts: [] },
     { id: 'filing-many', title: 'Full filing queue', mode: 'off',
       facts: Array.from({ length: 25 }, (_, n) => [`Rain gauge reading ${n + 1}.`, false]) },
+    { id: 'filing-named', title: 'A named page', mode: 'off', facts: [['This belongs in the proposed trail page.', 'named']] },
   ];
   const home = 'filing-wiki';
   const opened = await control({ method: 'navigation_topics', topics: [...topics, { id: home, title: 'Field wiki' }] });
@@ -59,7 +61,7 @@ try {
     return answer;
   });
   const before = await count();
-  assert.equal(before, 28);
+  assert.equal(before, 30);
   await open(topics[0]);
   assert.equal(reads.some(wikiRead), false, 'opening the topic reads no filing data');
   assert.equal(modules.some(path => path.endsWith('/wiki-filing.mjs')), false, 'the filing sheet is lazy');
@@ -221,6 +223,12 @@ try {
     assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 850, JSON.stringify(bounds));
     await page.screenshot({ path: join(out, engine + '-filing-25.png'), animations: 'disabled' });
   }
+  await press(sheet.getByRole('button', { name: 'Close', exact: true }));
+  await open(topics[4]);
+  await menuChoice(topics[4], 'File to wiki…');
+  await sheet.getByText('Proposals for named pages are waiting in Proposed.', { exact: true }).waitFor();
+  assert.equal(await sheet.getByRole('checkbox').count(), 0);
+  assert.equal(await sheet.getByRole('button', { name: 'Ask archivist to read it', exact: true }).count(), 0);
   await press(sheet.getByRole('button', { name: 'Close', exact: true }));
   await open(noWiki);
   await menuChoice(noWiki, 'File to wiki…');

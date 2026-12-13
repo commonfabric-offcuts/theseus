@@ -51,10 +51,10 @@ class WikiDossiersCase(ReaderCase):
         with patch("aim_next.delivery._now_ms", return_value=now):
             return self.store.settle_health_due(now)["status"]
 
-    def propose(self, source):
+    def propose(self, source, **changes):
         return self.committed(self.command("knowledge.propose", {
             "subject": "One useful fact", "words": "Worth keeping.", "why": "Fits Keeps",
-            "source": {"kind": "message", "ref": source},
+            "source": {"kind": "message", "ref": source}, **changes,
         }, {"wiki_id": self.wiki, "topic_id": "t1"}, actor="agent-a"))["fact_id"]
 
     def test_explicit_filing_sends_an_about_message_to_the_wiki_keeper(self):
@@ -181,6 +181,39 @@ class WikiDossiersCase(ReaderCase):
         }, {"topic_id": "t1"}))["message_id"]
         self.rejected(self.store.view("owner", "wiki_dossier_wikis", {"message_id": whisper}), "FORBIDDEN")
         self.rejected(self.dossier_proposals(dossier_id=whisper), "FORBIDDEN")
+
+    def test_nightly_proposed_and_dossier_offer_count_the_same_new_page(self):
+        self.mode("nightly")
+        for name in ("River trail", "river  trail"):
+            self.propose(self.root, placement={
+                "new_page": {"name": name, "kind": "Trail"}, "field": "Status", "section": "Walking",
+            })
+        unrelated = self.committed(self.command("message.post", {"body": "Another dossier."},
+                                                {"topic_id": "t1"}))["message_id"]
+        self.propose(unrelated, placement={
+            "new_page": {"name": "Other trail", "kind": "Trail"}, "field": "Status", "section": "Walking",
+        })
+        self.committed(self.done())
+        self.assertEqual(self.settle_notice(_now_ms() + 1), "settled")
+        offer = self.offer()
+        tonight = self.store.view("owner", "knowledge_proposed", {"wiki_id": self.wiki, "tonight": True})
+        group = next(group for group in tonight["groups"] if group["dossier_id"] == self.root)
+        self.assertEqual((offer["proposal_count"], offer["new_page_count"]), (2, 1))
+        self.assertEqual((len(group["facts"]), group["new_page_count"]), (2, 1))
+        self.assertEqual(tonight["new_page_count"], 2)
+        dossier = self.dossier_proposals()
+        self.assertEqual((dossier["count"], dossier["new_page_count"], dossier["unplaced_count"]), (2, 1, 0))
+        self.assertEqual(self.filing_wikis(done_only=True)["proposal_count"], 2)
+        current_pages = {"include_named_pages": False}
+        self.assertEqual(self.filing_wikis(done_only=True, **current_pages)["proposal_count"], 0)
+        filing = self.dossier_proposals(**current_pages)
+        self.assertEqual((filing["count"], filing["has_named_pages"], filing["groups"]), (0, True, []))
+        fact = self.propose(self.root)
+        filing = self.dossier_proposals(limit=1, **current_pages)
+        self.assertEqual((filing["count"], filing["page_count"], filing["unplaced_count"]), (1, 0, 1))
+        self.assertIsNone(filing["next_cursor"])
+        self.assertEqual(filing["groups"][0]["facts"][0]["fact_id"], fact)
+        self.assertEqual(self.filing_wikis(done_only=True, **current_pages)["proposal_count"], 1)
 
     def choice_ask(self, options, *, closes=None):
         question = {"actor_id": "owner", "text": "Review these facts?",

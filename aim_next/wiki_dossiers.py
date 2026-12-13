@@ -12,7 +12,10 @@ from .knowledge import RECALL_SECONDS
 from .removal import VISIBLE as NOT_UNSENT
 from .stacks import MEMBERS, StackRoots, _LATEST_STACK_JOIN
 from .whispers import VISIBLE
-from .wiki_proposals import DOSSIER_PROPOSALS, PROPOSAL_FROM, PROPOSAL_PAGE_ACCESS
+from .wiki_proposals import (
+    DOSSIER_PROPOSALS, NO_NAMED_PAGES, PROPOSAL_COUNTS, PROPOSAL_FROM,
+    PROPOSAL_PAGE_ACCESS, PROPOSED_PAGE_JOIN,
+)
 
 
 FILING_OFFER_MS = 30 * 60 * 1000
@@ -22,17 +25,18 @@ NEXT_DONE_NOTICE = (
 )
 DONE_NOTICE_RANGE = (DONE_NOTICES, "wiki_done_notice;")
 DONE_NOTICE_DUE = "wiki_done_notice_due_ms"
-OFFER_PROPOSALS = MEMBERS + " SELECT count(*)" + PROPOSAL_FROM + DOSSIER_PROPOSALS
+OFFER_PROPOSALS = MEMBERS + " " + PROPOSAL_COUNTS + PROPOSAL_FROM + DOSSIER_PROPOSALS
 OFFER_COUNTS = MEMBERS + """
     SELECT link.target_id,count(*)
     FROM knowledge_facts f INDEXED BY knowledge_workspace_recent
     CROSS JOIN knowledge_links link ON link.fact_id=f.id
     CROSS JOIN knowledge_wikis w ON w.id=link.target_id
+""" + PROPOSED_PAGE_JOIN + """
     WHERE f.workspace_id=:workspace AND f.state='proposed'
       AND link.rel='proposed_for' AND link.target_kind='wiki'
       AND w.workspace_id=:workspace AND w.state='current'
       AND w.keeper_id IN (SELECT value FROM json_each(:keepers))
-""" + PROPOSAL_PAGE_ACCESS + DOSSIER_PROPOSALS + " GROUP BY link.target_id"
+""" + PROPOSAL_PAGE_ACCESS + DOSSIER_PROPOSALS
 
 # Seek the page's facts, then each fact's sources. A cited message can be
 # in a different dossier from the recorded origin.
@@ -189,7 +193,7 @@ class WikiDossiers:
         wiki = self._wiki(db, actor, args.get("wiki_id"))
         dossier, topic = self._public_wiki_dossier(db, actor, wiki, args.get("message_id"))
         answer = {"instance_id": self.instance_id, "wiki_id": wiki["id"], "dossier_id": dossier["id"],
-                  "proposal_count": 0, "expires_ms": None, "partial": False}
+                  "proposal_count": 0, "new_page_count": 0, "expires_ms": None, "partial": False}
         keeper = wiki["keeper_id"]
         offer = self._current_wiki_done_offer(db, actor, topic, dossier["id"])
         if offer is None or keeper not in offer["keepers"]:
@@ -197,17 +201,17 @@ class WikiDossiers:
         deadline = time.monotonic() + RECALL_SECONDS
         db.set_progress_handler(lambda: time.monotonic() >= deadline, 250)
         try:
-            count = db.execute(OFFER_PROPOSALS, {
+            count, new_page_count = db.execute(OFFER_PROPOSALS, {
                 "actor": actor, "wiki": wiki["id"], "workspace": wiki["workspace_id"],
                 "state": "proposed", "root": dossier["id"],
-            }).fetchone()[0]
+            }).fetchone()
         except sqlite3.OperationalError as error:
             if str(error) != "interrupted":
                 raise
-            return dict(answer, partial=True, proposal_count=None, expires_ms=offer["expires_ms"])
+            return dict(answer, partial=True, proposal_count=None, new_page_count=None, expires_ms=offer["expires_ms"])
         finally:
             db.set_progress_handler(None, 0)
-        return dict(answer, proposal_count=count, expires_ms=offer["expires_ms"])
+        return dict(answer, proposal_count=count, new_page_count=new_page_count, expires_ms=offer["expires_ms"])
 
     def _current_wiki_done_offer(self, db, actor, topic, root):
         aside = self._act_value(db, root, "aside", actor) or {}
@@ -248,8 +252,9 @@ class WikiDossiers:
         workspace = topic["workspace_id"]
         self._workspace(db, actor, workspace)
         done_only = args.get("done_only", False)
-        if type(done_only) is not bool:
-            raise Refusal("INVALID_ARGUMENT", "Choose whether to show only current Mark done offers")
+        include_named = args.get("include_named_pages", True)
+        if type(done_only) is not bool or type(include_named) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Choose the filing scope and whether to show only current Mark done offers")
         limit = _page_size({"limit": 25, **args})
         answer = {"instance_id": self.instance_id, "dossier_id": dossier["id"], "partial": False, "expires_ms": None}
         offer = self._current_wiki_done_offer(db, actor, topic, dossier["id"]) if done_only else None
@@ -275,7 +280,8 @@ class WikiDossiers:
             """ + keeper_filter + " ORDER BY t.id,w.id LIMIT :limit", params).fetchall()
             counts = {}
             if offer is not None and rows:
-                counts = dict(db.execute(OFFER_COUNTS, params).fetchall())
+                named_filter = "" if include_named else NO_NAMED_PAGES
+                counts = dict(db.execute(OFFER_COUNTS + named_filter + " GROUP BY link.target_id", params).fetchall())
                 answer["proposal_count"] = sum(counts.values())
         except sqlite3.OperationalError as error:
             if str(error) != "interrupted":
