@@ -48,6 +48,12 @@ dialog.composer-home[open]:not(.notebook-mode){
   .pencil-fact-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: .2rem .35rem; }
   .pencil-fact-meta > span { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pencil-fact-meta .knowledge-outcome { padding: 0 .35rem; border-radius: .4rem; }
+  .pencil-fact-meta .knowledge-source {
+    padding-inline: .3rem;
+    border: 1px solid var(--sheet-hair);
+    border-radius: .35rem;
+    font: .72rem/1.4 ui-monospace, monospace;
+  }
   @media (max-width: 760px), (pointer: coarse) {
     .pencil-search-layout:has(.pencil-search-detail:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
     .pencil-search-scopes button, .pencil-search-detail :is(button, a) { min-height: 44px; }
