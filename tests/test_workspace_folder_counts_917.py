@@ -105,6 +105,23 @@ class FolderCountsCase(ReaderCase):
         waits = self.counts()["folder_counts"]["w1"][home]["wait_counts"]
         self.assertEqual(waits, {"questions": 0, "to_accept": 1})
 
+    def test_moving_a_folder_preserves_topic_totals_and_rolls_counts_up_the_new_tree(self):
+        old = self.folder("Old ancestor")["id"]
+        new = self.folder("New ancestor")["id"]
+        home = self.folder("Home", parent_id=old, topic_ids=["t1"])["id"]
+        self.ask()
+        before = self.counts()
+        moved = self.committed(self.command("folder.move", {"parent_id": new},
+                                            {"workspace_id": "w1", "folder_id": home}, {"folder_revision": 1}))
+        after = self.counts()
+        self.assertEqual(after["items"], before["items"])
+        one = {"unread": 1, "addressed": 1, "wait_counts": {"questions": 1, "to_accept": 0}}
+        self.assertEqual(after["folder_counts"]["w1"], dict.fromkeys((new, home), one))
+        self.committed(self.command("folder.move_undo", {}, {
+            "workspace_id": "w1", "operation_id": moved["undo"]["operation_id"],
+        }))
+        self.assertEqual(self.counts()["folder_counts"], before["folder_counts"])
+
     def test_folder_rollups_are_opt_in_bounded_and_outcome_scoped(self):
         target = {"workspace_id": "private"}
         self.committed(self.command("workspace.create", {"id": "private", "title": "Private"}, actor="agent-b"))
