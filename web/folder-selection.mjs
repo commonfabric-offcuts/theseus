@@ -26,12 +26,23 @@ export class FolderSelection {
     this.create = this.button('New folder', () => this.place('create'));
     this.clearButton = this.button('✕', () => this.clear(true));
     this.clearButton.setAttribute('aria-label', 'Clear topic selection');
+    this.summary = this.doc.createElement('div');
+    this.summary.className = 'ol-selection-summary';
+    this.summary.append(this.count, this.clearButton);
+    this.actions = this.doc.createElement('div');
+    this.actions.className = 'ol-selection-actions';
+    this.actions.append(this.move, this.separator(), this.alias, this.separator(), this.create);
     this.retry = this.button('Check change', () => this.submit(this.pending));
     this.retry.hidden = true;
     this.notice = this.doc.createElement('p');
     this.notice.hidden = true;
     this.notice.setAttribute('role', 'status');
-    this.bar.append(this.count, this.move, this.alias, this.create, this.clearButton, this.retry, this.notice);
+    this.bar.append(this.summary, this.actions, this.retry, this.notice);
+    const ResizeObserver = this.doc.defaultView.ResizeObserver;
+    if (ResizeObserver) new ResizeObserver(([entry]) => {
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+      this.bar.closest('.rail')?.style.setProperty('--folder-selection-height', `${height}px`);
+    }).observe(this.bar);
     outline.list.setAttribute('aria-multiselectable', 'true');
     this.doc.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || !this.ids.size || this.busy || this.pending || this.dialog?.open ||
@@ -45,13 +56,14 @@ export class FolderSelection {
 
   bind(handles) {
     const { instance_id, actor, authority } = handles.bootstrap;
-    const identity = JSON.stringify([instance_id, actor, authority.authority_id, authority.authority_epoch]);
+    const identity = authority ? JSON.stringify([instance_id, actor, authority.authority_id, authority.authority_epoch]) : null;
     if (this.identity !== identity) {
       this.identity = identity;
       this.pending = this.completed = this.undoNotice = null;
       this.busy = false;
       this.clear();
     }
+    if (!identity) return;
     if (!this.bar.isConnected) (this.outline.host.closest('.rail') ?? this.outline.host).append(this.bar);
     this.paint();
     this.presentUndo();
@@ -72,13 +84,20 @@ export class FolderSelection {
     return button;
   }
 
+  separator() {
+    const dot = this.doc.createElement('span');
+    dot.textContent = '·';
+    dot.setAttribute('aria-hidden', 'true');
+    return dot;
+  }
+
   rows(outcome) {
     return [...outcome.topics.querySelectorAll(rowSelector)].filter(link =>
       link.getClientRects().length && hasPlacement(this.outline.loadedTopic(link)));
   }
 
   click(outcome, item, link, event) {
-    if (event.button !== 0 || event.altKey || !this.outline.handles) return false;
+    if (event.button !== 0 || event.altKey || !this.outline.handles || !this.identity) return false;
     const toggle = this.mac ? event.metaKey : event.ctrlKey;
     const range = event.shiftKey;
     if (!toggle && !range && !this.ids.size) {
@@ -131,9 +150,7 @@ export class FolderSelection {
     }
     this.bar.hidden = !this.ids.size && !this.pending && !this.inlineRename;
     this.count.textContent = `${this.ids.size} selected`;
-    for (const button of [this.count, this.move, this.alias, this.create, this.clearButton]) {
-      button.hidden = !this.ids.size;
-    }
+    this.summary.hidden = this.actions.hidden = !this.ids.size;
     const blocked = this.busy || Boolean(this.pending);
     this.move.disabled = this.alias.disabled = this.create.disabled = this.clearButton.disabled = blocked;
     this.alias.disabled ||= !this.outcome?.folders.rows.size;
@@ -204,7 +221,8 @@ export class FolderSelection {
   }
 
   admits(handles) {
-    return handles && !this.outline.sessionFenced() && handles.readable?.() !== false && handles.topicReadAllowed?.() !== false;
+    return handles?.bootstrap.authority && !this.outline.sessionFenced() &&
+      handles.readable?.() !== false && handles.topicReadAllowed?.() !== false;
   }
 
   async receipt(handles, envelope, checking) {

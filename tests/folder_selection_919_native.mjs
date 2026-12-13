@@ -86,6 +86,22 @@ try {
   const rail = await page.locator('#rail').boundingBox(), actions = await bar.boundingBox();
   assert(actions.y + actions.height <= rail.y + rail.height && actions.y + actions.height >= rail.y + rail.height - 20,
     JSON.stringify({ rail, actions }));
+  await page.waitForFunction(() => {
+    const rail = document.getElementById('rail'), bar = rail.querySelector('.ol-selection-bar');
+    const foot = rail.querySelector('.rail-foot');
+    return Math.abs(parseFloat(getComputedStyle(foot).paddingBottom) - bar.getBoundingClientRect().height) < 1;
+  });
+  const layout = await bar.evaluate(element => {
+    const summary = element.querySelector('.ol-selection-summary').getBoundingClientRect();
+    const actions = [...element.querySelectorAll('.ol-selection-actions button')].map(button => button.getBoundingClientRect());
+    const rail = element.closest('.rail');
+    rail.scrollTop = rail.scrollHeight;
+    const buttons = [...rail.querySelectorAll('.rail-foot button')].filter(button => button.getClientRects().length);
+    return { summaryBottom: summary.bottom, actionsTop: actions[0].top, oneRow: actions.every(row => row.top === actions[0].top),
+      lastSetting: buttons.at(-1).getBoundingClientRect().bottom, barTop: element.getBoundingClientRect().top };
+  });
+  assert(layout.oneRow && layout.summaryBottom <= layout.actionsTop, JSON.stringify(layout));
+  assert(layout.lastSetting < layout.barTop, JSON.stringify(layout));
   await page.screenshot({ path: out + '/selection-short-rail.png' });
   await page.setViewportSize({ width: 1280, height: 900 });
   await link(dest.id, 'range-middle').click({ modifiers: ['Meta'] });
