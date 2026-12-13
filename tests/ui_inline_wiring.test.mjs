@@ -3168,19 +3168,23 @@ test('on an outcome page a commit refreshes the shared outline and republishes i
   f.api.view = async (name, args, options) => {
     if (name === 'workspace') { f.calls.push({ name, args }); return { instance_id: 'fixture', workspace: { id: 'w1', title: 'Outcome', owner_id: 'fixture-person', version: 1 } }; }
     if (name === 'workspaces') { f.calls.push({ name, args }); return { instance_id: 'fixture', items: [{ id: 'w1', title: 'Outcome', title_truncated: false, owner_id: 'fixture-person', version: 1 }], next_cursor: null }; }
-    if (name === 'workspace_topics') { f.calls.push({ name, args }); return { instance_id: 'fixture', items: [{ ...f.topic, title, list_position: 1, activity_ms: 1 }], next_cursor: null }; }
+    if (name === 'workspace_topics') {
+      f.calls.push({ name, args });
+      return { instance_id: 'fixture', items: [{ ...f.topic, title, list_position: 1, activity_ms: 1, home: null, aliases: [] }],
+        next_cursor: null, conversation_topic: null, folders: [] };
+    }
     return view(name, args, options);
   };
   await f.initialize(); await drain();
   const count = name => f.calls.filter(call => call.name === name).length;
   const before = { workspaces: count('workspaces'), workspace: count('workspace'), topics: count('workspace_topics') };
-  assert.equal(before.topics, 1, 'a folded outline needs only the outcome home’s flat cards read');
+  assert.equal(before.topics, 1, 'a folded outline needs only the outcome home’s top-level cards read');
   assert.deepEqual(outcomeCardTitles(f), ['Before the commit']);
   title = 'After the commit';
   live.emit({ kind: 'commit', seq: 9 }); await drain();
   assert.deepEqual({ workspaces: count('workspaces'), workspace: count('workspace'), topics: count('workspace_topics') },
     { workspaces: before.workspaces + 1, workspace: before.workspace + 1, topics: before.topics + 1 });
-  assert.ok(f.calls.filter(call => call.name === 'workspace_topics').every(call => !call.args.scope && !call.args.folder_id));
+  assert.ok(f.calls.filter(call => call.name === 'workspace_topics').every(call => call.args.scope === 'root' && !call.args.folder_id));
   assert.equal(outline.cardRail.pages.items[0].title, title);
   assert.deepEqual(outcomeCardTitles(f), ['After the commit'], 'the outline republishes its new state to the cards');
   assert.equal(f.get('rail').hidden, false, 'the outcome page keeps the shared rail');
