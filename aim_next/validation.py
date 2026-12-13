@@ -38,6 +38,9 @@ COMMANDS = {
     "knowledge.page_rename": "_command_knowledge_page_rename",
     "knowledge.page_retire": "_command_knowledge_page_retire",
     "knowledge.page_done": "_command_knowledge_page_done",
+    "knowledge.page_view_set": "_command_knowledge_page_view_set",
+    "knowledge.task_add": "_command_knowledge_task_add",
+    "knowledge.task_done_set": "_command_knowledge_task_done_set",
     "knowledge.place": "_command_knowledge_place",
     "wiki.create": "_command_wiki_create",
     "wiki.update": "_command_wiki_update",
@@ -282,13 +285,16 @@ for kind in ("wiki.update", "wiki.reading_mode_set"):
     REQUIRED_EXPECTED[kind] = "topic_revision"
 EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = EXPECTED["knowledge.research"] = set()
 for kind in ("knowledge.page_create", "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done",
-             "knowledge.propose", "knowledge.record_proposed", "knowledge.record_undo", "knowledge.research_agent"):
+             "knowledge.propose", "knowledge.record_proposed", "knowledge.record_undo",
+             "knowledge.research_agent", "knowledge.task_add"):
     EXPECTED[kind] = set()
 for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link",
              "knowledge.confirm", "knowledge.mark_wrong", "knowledge.place",
-             "knowledge.dismiss_proposed", "knowledge.keep_set_aside"):
+             "knowledge.dismiss_proposed", "knowledge.keep_set_aside", "knowledge.task_done_set"):
     EXPECTED[kind] = {"fact_revision"}
     REQUIRED_EXPECTED[kind] = "fact_revision"
+EXPECTED["knowledge.page_view_set"] = {"view_revision"}
+REQUIRED_EXPECTED["knowledge.page_view_set"] = "view_revision"
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
 REQUIRED_EXPECTED["pipeline.day_cover_set"] = "day_cover_revision"
 REQUIRED_EXPECTED["pipeline.day_cover_refresh"] = "day_cover_revision"
@@ -309,6 +315,8 @@ VIEWS = {
     "knowledge": {"topic_id", "cursor", "limit"},
     "knowledge_fact": {"fact_id", "source_offset"},
     "knowledge_page": {"page_id", "history", "cursor", "limit"},
+    "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit"},
+    "knowledge_task_history": {"fact_id", "cursor", "limit"},
     "knowledge_page_duplicates": {"workspace_id", "name", "limit"},
     "knowledge_page_kinds": {"workspace_id", "cursor", "limit"},
     "knowledge_proposed": {"wiki_id", "tonight", "set_aside", "query", "cursor", "limit"},
@@ -631,6 +639,9 @@ def _view_arguments(name, args):
         elif name in ("knowledge_page", "knowledge_page_kinds"):
             from .knowledge_pages import page_cursor
             page_cursor(name, cursor)
+        elif name in ("knowledge_page_view", "knowledge_task_history"):
+            from .wiki_views import wiki_view_cursor
+            wiki_view_cursor(name, cursor)
         elif name == "knowledge_proposed":
             if (not isinstance(cursor, list) or len(cursor) != 2
                     or type(cursor[0]) is not int or not 0 <= cursor[0] < 2**63):

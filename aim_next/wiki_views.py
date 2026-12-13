@@ -1,0 +1,307 @@
+from __future__ import annotations
+
+import json
+
+from .contract import Refusal, _bounded_page, _identifier, _json, _page_size, _revision
+from .delivery import _now_ms
+from .invite import name_key
+from .knowledge import _knowledge_result, _knowledge_text
+from .knowledge_pages import _label, _wiki_date
+
+
+VIEW_ORDERS = {"timeline": ("date", "reverse_date"), "table": ("position", "name"),
+               "checklist": ("due", "recent")}
+VIEW_FILTERS = {"timeline": {"field", "from_ms", "through_ms"}, "table": {"page_kind"},
+                "checklist": {"owner_id", "done"}}
+MAX_COLUMNS = 8
+CELL_VALUES = 3
+UNDATED = 2**63 - 1
+TASK_OWNER_FILTER = """
+    EXISTS (SELECT 1 FROM knowledge_links l
+            WHERE l.fact_id=f.id AND l.rel='task_owner' AND l.target_kind='actor' AND l.target_id=:owner_id)
+"""
+
+
+def _config(kind, args):
+    if not isinstance(kind, str) or kind not in VIEW_ORDERS:
+        raise Refusal("INVALID_ARGUMENT", "Choose a timeline, table or checklist")
+    order = args.get("order", VIEW_ORDERS[kind][0])
+    if order not in VIEW_ORDERS[kind]:
+        raise Refusal("INVALID_ARGUMENT", "Choose an order supported by this Wiki view")
+    filters = args.get("filter", {})
+    if not isinstance(filters, dict) or filters.keys() - VIEW_FILTERS[kind]:
+        raise Refusal("INVALID_ARGUMENT", "Choose filters supported by this Wiki view")
+    filters = dict(filters)
+    for key, value in filters.items():
+        if key in ("field", "page_kind"):
+            filters[key] = _label(value, "Filter")
+        elif key in ("from_ms", "through_ms"):
+            if value is None:
+                raise Refusal("INVALID_ARGUMENT", "Give a date for each date bound")
+            filters[key] = _wiki_date(value)
+        elif key == "done":
+            if type(value) is not bool:
+                raise Refusal("INVALID_ARGUMENT", "The done filter is true or false")
+        else:
+            filters[key] = _identifier(value, key)
+    if filters.get("from_ms", 0) > filters.get("through_ms", UNDATED):
+        raise Refusal("INVALID_ARGUMENT", "The last date must follow the first date")
+
+    names = args.get("columns", [])
+    if not isinstance(names, list) or len(names) > MAX_COLUMNS or (names and kind != "table"):
+        raise Refusal("INVALID_ARGUMENT", "A Table can show up to eight field columns")
+    columns = [_label(name, "Column") for name in names]
+    if len({name_key(name) for name in columns}) != len(columns):
+        raise Refusal("INVALID_ARGUMENT", "Choose distinct Table columns")
+    return {"filter": filters, "order": order, "columns": columns}
+
+
+def wiki_view_cursor(name, cursor):
+    lengths = (3,) if name == "knowledge_task_history" else (3, 4)
+    if (not isinstance(cursor, list) or len(cursor) not in lengths
+            or type(cursor[0]) is not int or cursor[0] < 0
+            or any(not (type(value) is int and -(2**63) <= value < 2**63
+                        or type(value) is str and len(value) <= 4000) for value in cursor)):
+        raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding Wiki view response")
+    _identifier(cursor[-1], "Wiki view cursor ID")
+
+
+def _rows(db, query, params, order, cursor, types, limit, *, descending=False):
+    operator, direction = ("<", " DESC") if descending else (">", " ASC")
+    if cursor is not None:
+        if not isinstance(cursor, list) or len(cursor) != len(types) or any(
+                type(value) is not expected for value, expected in zip(cursor, types)):
+            raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding Wiki view response")
+        names = [f"after_{i}" for i in range(len(cursor))]
+        params.update(zip(names, cursor))
+        query += " AND (" + ",".join(order) + f") {operator} (" + ",".join(":" + k for k in names) + ")"
+    query += " ORDER BY " + ",".join(key + direction for key in order) + " LIMIT :limit"
+    return db.execute(query, dict(params, limit=limit + 1)).fetchall()
+
+
+class WikiViews:
+    def _current_view_page(self, db, actor, page_id):
+        page = self._wiki_page(db, actor, page_id)
+        if page["state"] != "current":
+            raise Refusal("PAGE_STATE", "This action needs a current Wiki page")
+        return page
+
+    def _page_view_setting(self, db, page_id, section):
+        row = db.execute("SELECT kind,config FROM knowledge_page_views WHERE page_id=? AND section=?",
+                         (page_id, section)).fetchone()
+        if row is None:
+            return None
+        data = json.loads(row["config"])
+        return {"kind": row["kind"], **_config(row["kind"], data),
+                "set_by": data.get("set_by"), "view_revision": data.get("view_revision", 1)}
+
+    def _command_knowledge_page_view_set(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        required = {"section", "kind"}
+        if set(target) != {"page_id"} or required - args.keys() or args.keys() - required - {"filter", "order", "columns"}:
+            raise Refusal("INVALID_ARGUMENT", "Give a Wiki page section, view type and options")
+        page = self._current_view_page(db, actor, target["page_id"])
+        section, kind = _label(args["section"], "Section"), args["kind"]
+        settings = _config(kind, args)
+        previous = self._page_view_setting(db, page["id"], section)
+        revision = previous["view_revision"] if previous else 0
+        _revision(envelope["expected"], "view_revision", revision)
+        result = {"page_id": page["id"], "section": section}
+        if previous and previous["kind"] == kind and all(previous[key] == value for key, value in settings.items()):
+            return dict(result, view=previous, changed=False), []
+        settings.update(set_by=actor, view_revision=revision + 1)
+        db.execute(
+            "INSERT INTO knowledge_page_views(page_id,section,kind,config) VALUES (?,?,?,?) "
+            "ON CONFLICT(page_id,section) DO UPDATE SET kind=excluded.kind,config=excluded.config",
+            (page["id"], section, kind, _json(settings)),
+        )
+        _, affected = self._wiki_page_change(db, page["workspace_id"], page["id"])
+        self._signal_knowledge_topic(db, page["topic_id"])
+        return dict(result, view=dict(settings, kind=kind), changed=True), affected
+
+    def _command_knowledge_task_add(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        required = {"section", "subject", "words", "sources"}
+        if set(target) != {"page_id"} or required - args.keys() or args.keys() - required - {"date_ms", "owner_id", "dossier_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Give a Wiki page section and the task's words and sources")
+        page = self._current_view_page(db, actor, target["page_id"])
+        self._topic(db, actor, page["topic_id"])
+        section = _label(args["section"], "Section")
+        date, owner = self._wiki_task_fields(db, page["workspace_id"], args)
+        fields, sources = self._knowledge_fields(db, actor, page["topic_id"], {
+            key: args[key] for key in ("subject", "words", "sources", "dossier_id") if key in args
+        }, default_kind="task")
+        fact_id, change = self._insert_knowledge_fact(
+            db, actor, envelope["operation_id"], page["workspace_id"], page["topic_id"], fields, sources,
+            0, _now_ms(), placement=(page["id"], None, section, None),
+        )
+        self._set_wiki_task_fields(db, fact_id, date, owner)
+        self._signal_knowledge_topic(db, page["topic_id"])
+        return dict(_knowledge_result(fact_id, 1), date_ms=date, owner_id=owner), [change]
+
+    def _wiki_task_fields(self, db, workspace, args):
+        date = _wiki_date(args.get("date_ms"))
+        owner = args.get("owner_id")
+        if owner is not None:
+            owner = _identifier(owner, "owner_id")
+            self._workspace(db, owner, workspace)
+        return date, owner
+
+    def _set_wiki_task_fields(self, db, fact_id, date, owner):
+        if date is not None:
+            db.execute("UPDATE knowledge_facts SET date_ms=? WHERE id=?", (date, fact_id))
+        if owner is not None:
+            db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'task_owner','actor',?)",
+                       (fact_id, owner))
+
+    def _visible_task_owners(self, db, workspace, fact_ids):
+        if not fact_ids:
+            return {}
+        return dict(db.execute(
+            "SELECT l.fact_id,l.target_id FROM json_each(:facts) ids "
+            "CROSS JOIN knowledge_links l ON l.fact_id=ids.value "
+            "JOIN workspaces w ON w.id=:workspace "
+            "WHERE l.rel='task_owner' AND l.target_kind='actor' AND "
+            "(l.target_id=w.owner_id OR EXISTS (SELECT 1 FROM workspace_members m "
+            "WHERE m.workspace_id=w.id AND m.actor_id=l.target_id))",
+            {"facts": _json(fact_ids), "workspace": workspace},
+        ))
+
+    def _command_knowledge_task_done_set(self, db, actor, envelope):
+        args = envelope["args"]
+        if set(args) != {"done"} or type(args["done"]) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Done must be true or false")
+        fact = self._knowledge_write_target(db, actor, envelope, ("current",))
+        if fact["kind"] != "task":
+            raise Refusal("FACT_STATE", "Only a current task can be checked")
+        prior = db.execute("SELECT done_ms,done_by FROM knowledge_facts WHERE id=?", (fact["id"],)).fetchone()
+        done = args["done"]
+        if done == (prior["done_ms"] is not None):
+            return dict(_knowledge_result(fact["id"], fact["revision"], False), **dict(prior)), []
+        now = _now_ms()
+        after = {"done_ms": now if done else None, "done_by": actor if done else None}
+        db.execute("UPDATE knowledge_facts SET done_ms=?,done_by=?,revision=revision+1 WHERE id=?",
+                   (after["done_ms"], after["done_by"], fact["id"]))
+        result, affected = self._change_knowledge_fact(
+            db, actor, envelope, fact, "task_checked" if done else "task_unchecked",
+            {"before": dict(prior), "after": after}, now=now,
+        )
+        return dict(result, **after), affected
+
+    def _view_knowledge_task_history(self, db, actor, args):
+        fact = self._knowledge_fact(db, actor, args.get("fact_id"))
+        if fact["kind"] != "task":
+            raise Refusal("FACT_STATE", "This history is for a task")
+        limit = _page_size(args)
+        rows = _rows(db, "SELECT h.id,h.target_revision,h.act,h.at_ms,h.actor_id,a.name,h.detail "
+                     "FROM knowledge_history h JOIN actors a ON a.id=h.actor_id "
+                     "WHERE h.target_kind='fact' AND h.target_id=:fact AND h.act IN ('task_checked','task_unchecked')",
+                     {"fact": fact["id"]}, ("h.at_ms", "h.target_revision", "h.id"), args.get("cursor"),
+                     (int, int, str), limit, descending=True)
+        created = db.execute("SELECT created_ms FROM knowledge_facts WHERE id=?", (fact["id"],)).fetchone()[0]
+        predecessor = self._knowledge_predecessor(db, dict(fact, created_ms=created))
+        previous_task = predecessor is not None and predecessor["kind"] == "task"
+        answer = {"instance_id": self.instance_id, "fact_id": fact["id"],
+                  "supersedes_fact_id": predecessor["id"] if previous_task else None}
+        return _bounded_page(answer, rows, limit,
+                             lambda row: dict(row, detail=json.loads(row["detail"])),
+                             lambda item: [item["at_ms"], item["target_revision"], item["id"]])
+
+    def _view_knowledge_page_view(self, db, actor, args):
+        page = self._current_view_page(db, actor, args.get("page_id"))
+        section = _label(args.get("section"), "Section")
+        limit = _page_size({"limit": 20, **args})
+        setting = self._page_view_setting(db, page["id"], section)
+        answer = {"instance_id": self.instance_id, "page_id": page["id"], "section": section, "view": setting}
+        cursor = args.get("cursor")
+        if setting is None:
+            return dict(answer, items=[], next_cursor=None)
+        if cursor is not None and cursor[0] != setting["view_revision"]:
+            raise Refusal("REVISION_CONFLICT", "The Wiki view settings changed. Read its first page again.")
+        after = cursor[1:] if cursor is not None else None
+        if setting["kind"] == "table":
+            rows, project, key = self._read_page_table(db, actor, page, setting, args.get("wiki_id"), after, limit)
+        else:
+            rows, project, key = self._read_page_fact_view(db, actor, page, setting, section, after, limit)
+        return _bounded_page(answer, rows, limit, project, lambda item: [setting["view_revision"], *key(item)])
+
+    def _read_page_fact_view(self, db, actor, page, setting, section, cursor, limit):
+        timeline = setting["kind"] == "timeline"
+        params = {"page": page["id"], "section": section, "workspace": page["workspace_id"]}
+        filters = setting["filter"]
+        base = (" FROM knowledge_facts f INDEXED BY knowledge_page_facts "
+                "WHERE f.about=:page AND f.state='current' AND f.section=:section AND f.workspace_id=:workspace")
+        if timeline:
+            sort = "f.date_ms"
+            base += " AND f.date_ms IS NOT NULL"
+            for key, sql in (("field", "f.field=:field"), ("from_ms", "f.date_ms>=:from_ms"),
+                             ("through_ms", "f.date_ms<=:through_ms")):
+                if key in filters:
+                    base += " AND " + sql
+                    params[key] = name_key(filters[key]) if key == "field" else filters[key]
+            order, types = (sort, "f.id"), (int, str)
+        else:
+            sort = f"coalesce(f.date_ms,{UNDATED})" if setting["order"] == "due" else "-f.created_ms"
+            base += " AND f.kind='task'"
+            if "done" in filters:
+                base += " AND (f.done_ms IS NOT NULL)=:done"
+                params["done"] = filters["done"]
+            if "owner_id" in filters:
+                params["owner_id"] = filters["owner_id"]
+                base += (" AND " + TASK_OWNER_FILTER +
+                         " AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id=:workspace AND "
+                         "(w.owner_id=:owner_id OR EXISTS (SELECT 1 FROM workspace_members m "
+                         "WHERE m.workspace_id=w.id AND m.actor_id=:owner_id)))")
+            order, types = ("(f.done_ms IS NOT NULL)", sort, "f.id"), (int, int, str)
+        select = ("SELECT f.id,f.revision AS fact_revision,f.kind,f.subject,f.words,f.field,f.value,"
+                  "f.date_ms,f.done_ms,f.done_by," + sort + " AS sort_key")
+        rows = _rows(db, select + base, params, order, cursor, types, limit,
+                     descending=setting["order"] == "reverse_date")
+        actor_kind = self._actor(db, actor)["kind"]
+        owners = self._visible_task_owners(db, page["workspace_id"],
+                                          [row["id"] for row in rows[:limit] if row["kind"] == "task"])
+
+        def project(row):
+            item = dict(row, owner_id=owners.get(row["id"]),
+                        sources=self._knowledge_read_sources(db, actor, actor_kind, row, 1))
+            item["fact_id"] = item.pop("id")
+            return item
+
+        def key(item):
+            tie = [] if timeline else [int(item["done_ms"] is not None)]
+            return [*tie, item["sort_key"], item["fact_id"]]
+
+        return rows, project, key
+
+    def _read_page_table(self, db, actor, page, setting, wiki_id, cursor, limit):
+        wiki = self._wiki(db, actor, wiki_id)
+        if wiki["workspace_id"] != page["workspace_id"] or not db.execute(
+                "SELECT 1 FROM knowledge_wiki_pages WHERE wiki_id=? AND page_id=?", (wiki["id"], page["id"])).fetchone():
+            raise Refusal("PAGE_STATE", "Choose a current page in this Wiki")
+        by_name = setting["order"] == "name"
+        sort = "p.name_key" if by_name else "m.position"
+        query = (f"SELECT p.id,p.name,p.kind,p.topic_id,{sort} AS sort_key "
+                 "FROM knowledge_wiki_pages m INDEXED BY knowledge_wiki_contents "
+                 "CROSS JOIN knowledge_pages p ON p.id=m.page_id "
+                 "WHERE m.wiki_id=:wiki AND p.workspace_id=:workspace AND p.state='current'")
+        params = {"wiki": wiki["id"], "workspace": wiki["workspace_id"]}
+        if "page_kind" in setting["filter"]:
+            params["page_kind"] = name_key(setting["filter"]["page_kind"])
+            query += " AND actor_name_key(p.kind)=:page_kind"
+        rows = _rows(db, query, params, (sort, "m.page_id"), cursor, (str if by_name else int, str), limit)
+
+        def project(row):
+            cells = []
+            for column in setting["columns"]:
+                values = db.execute(
+                    "SELECT id AS fact_id,coalesce(value,words) AS value FROM knowledge_facts "
+                    "INDEXED BY knowledge_page_facts WHERE about=? AND state='current' AND workspace_id=? AND field=? "
+                    "ORDER BY section,created_ms DESC,id LIMIT ?",
+                    (row["id"], wiki["workspace_id"], name_key(column), CELL_VALUES + 1),
+                ).fetchall()
+                cells.append({"column": column, "values": [dict(value) for value in values[:CELL_VALUES]],
+                              "more": len(values) > CELL_VALUES})
+            return {"page_id": row["id"], "name": row["name"], "kind": row["kind"],
+                    "topic_id": row["topic_id"], "sort_key": row["sort_key"], "cells": cells}
+
+        return rows, project, lambda item: [item["sort_key"], item["page_id"]]

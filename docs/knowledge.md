@@ -446,8 +446,47 @@ reading the fact list or card.
 Schema 104 adds per-actor Wiki read marks in `wiki_reads` and per-section
 view settings in `knowledge_page_views`. A setting is keyed by Wiki page
 and section and stores a view kind and JSON configuration for filters,
-ordering and columns. The Core command that saves view settings will
-validate the supported kinds and options before storing them.
+ordering and columns.
+
+`knowledge.page_view_set` names a current `page_id` and takes `section`,
+`kind`, and optional `filter`, `order`, and `columns`. The outcome's
+people and agents can save a setting with `expected.view_revision`. Use
+revision zero when the section has no saved view. A saved setting identifies
+the actor who set it and advances its revision when its options change.
+
+| Kind | Rows | Filter | Order |
+| --- | --- | --- | --- |
+| `timeline` | Current dated facts in the page section, including dated tasks | `field`, `from_ms`, `through_ms` | `date` or `reverse_date` |
+| `table` | Current pages or records in the named Wiki | `page_kind` | `position` or `name` |
+| `checklist` | Current tasks in the page section | `owner_id`, `done` | Open first, then `due` or `recent` |
+
+`knowledge_page_view` takes `page_id`, `section`, and optional `limit` and
+`cursor`. For a Table give its `wiki_id`; the source page must belong to
+that Wiki. Table columns are ordered field names. Their cells use current
+facts for those fields and return a fact ID for reading the source. The
+view returns an explicit `more` flag when a cell has additional values.
+Setting and reading a view authorise the page's outcome. Setting keys and
+fact placements retain the page ID through renames.
+Date and completion order sort the indexed range of facts in the selected
+section. Table position uses the Wiki's membership order directly, and
+name order sorts that Wiki's readable members.
+
+`knowledge.task_add` takes `target.page_id` and `args.section`,
+`args.subject`, `args.words`, and `args.sources`, with optional
+`date_ms` and `owner_id` pointing to a member of the page's outcome. A
+task is a current fact. `knowledge.place` can set or clear a fact's
+timeline date with `date_ms`; for a task that date is its due date.
+`knowledge.task_done_set` takes `target.fact_id`, boolean `args.done`, and
+`expected.fact_revision`. Each state transition records the actor and time
+in `knowledge_task_history` and leaves the fact ID in place. Setting the
+same state again leaves its revision and history unchanged. The history
+view takes the fact ID and optionally a limit or cursor. It returns the
+preceding fact ID when a correction replaced a task, so its earlier
+completion history remains reachable.
+The keeper can offer an explicitly sourced Notes task with
+`knowledge.propose` and a `task` object containing optional `date_ms` and
+`owner_id`. Record and Undo move it between proposed and current using
+the same fact ID. Notes text alone creates no tasks.
 
 `page_links` ties an exact Notebook revision to a Wiki page. The forward
 key lets the Notebook writer record links in the same transaction as a

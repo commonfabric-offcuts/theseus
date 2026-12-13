@@ -161,7 +161,8 @@ KNOWLEDGE_HISTORY_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM knowledge_history)"
 
 FACT_HISTORY_ACTS = ("added", "superseded", "retired", "pinned", "unpinned", "linked", "unlinked",
                      "confirmed", "marked_wrong", "placed", "proposed",
-                     "recorded", "record_undone", "restored", "set_aside", "kept")
+                     "recorded", "record_undone", "restored", "set_aside", "kept",
+                     "task_checked", "task_unchecked")
 
 
 def record_knowledge_change(db, *, workspace_id, target_kind, target_id, actor_id, operation_id,
@@ -192,7 +193,7 @@ def record_knowledge_change(db, *, workspace_id, target_kind, target_id, actor_i
     return history_id
 
 
-FACT_KINDS = ("fact", "decision", "unknown", "artifact")
+FACT_KINDS = ("fact", "decision", "unknown", "artifact", "task")
 FACT_FIELDS = {"subject", "words", "sources"}
 FACT_OPTIONS = {"kind", "dossier_id", "unchecked"}
 SOURCE_KINDS = ("message", "page", "file", "path", "url")
@@ -551,7 +552,7 @@ class Knowledge:
     def _knowledge_fact(self, db, actor, fact_id):
         row = db.execute(
             "SELECT id,workspace_id,topic_id,kind,state,pinned,revision,confirmed_by,confirmed_ms,wrong_by,wrong_ms,"
-            "about,field,section,value "
+            "about,field,section,value,date_ms "
             "FROM knowledge_facts WHERE id=?",
             (_identifier(fact_id, "fact_id"),)).fetchone()
         if row is None:
@@ -636,6 +637,14 @@ class Knowledge:
         new_id, added = self._insert_knowledge_fact(db, actor, operation, workspace, topic_id,
                                                     fields, sources, fact["pinned"], now,
                                                     placement=(fact["about"], fact["field"], fact["section"], None))
+        if fact["date_ms"] is not None:
+            db.execute("UPDATE knowledge_facts SET date_ms=? WHERE id=?", (fact["date_ms"], new_id))
+        if fact["kind"] == fields[1] == "task":
+            db.execute("UPDATE knowledge_facts SET (done_ms,done_by)=(SELECT done_ms,done_by FROM knowledge_facts "
+                       "WHERE id=?) WHERE id=?", (fact["id"], new_id))
+            db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
+                       "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
+                       "AND rel='task_owner' AND target_kind='actor'", (new_id, fact["id"]))
         revision = fact["revision"] + 1
         db.execute("UPDATE knowledge_facts SET state='superseded',superseded_by=?,revision=? WHERE id=?",
                    (new_id, revision, fact["id"]))
