@@ -56,7 +56,7 @@ export function showDossierUndo(doc, words, undo, title, label = 'Undo ⌘Z', { 
     notice.remove();
     if (stack && container && !container.childElementCount) container.remove();
   };
-  const notice = dossierUndoNotice(doc, words, () => { dismiss(); undo(); }, label, title);
+  const notice = dossierUndoNotice(doc, words, undo && (() => { dismiss(); undo(); }), label, title);
   const timer = setTimeout(() => { dismiss(); expired(); }, duration);
   const container = containerIn(host);
   container.append(notice);

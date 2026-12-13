@@ -30,6 +30,62 @@ class RequestedArchive(StackCase):
         self.assertNotIn("error", answer, answer)
         return {row["root_id"] for row in answer["items"]}
 
+    def mark_done(self):
+        options = ["Looks right · Mark done", "Keep open"]
+        ask = self.post("Is the work ready?", addressees=["owner"], intent="ask", ask_wait={
+            "root_id": None, "cover_revision": 0, "questions": [{
+                "actor_id": "owner", "text": "Is the work ready?", "options": options,
+                "default": options[0], "reason": None, "closes": 0,
+            }],
+        })
+        chosen = self.committed(self.command("message.choose", {"ordinal": 0}, {"message_id": ask},
+                                             {"message_revision": 1}))
+        self.assertIn(ask, self.shelf("owner"))
+        return ask, chosen["choice"]["reply_id"]
+
+    def test_askers_tell_to_mark_done_choice_stays_archived_and_reads_only_its_delivery(self):
+        self.participation("other-reader", True)
+        ask, choice = self.mark_done()
+        old = self.shelf("owner")[ask]
+        outside = self.post("A different dossier stays unread", addressees=["owner"], intent="tell")
+        for words in ("Settled.", "Recorded in our notes."):
+            tell = self.post(words, reply_to=choice, addressees=["owner", "other-reader"], intent="tell")
+            shelf = self.shelf("owner")
+            self.assertIn(ask, shelf, "an acknowledgement of the choice must leave the dossier on the shelf")
+            archived = shelf[ask]
+            self.assertEqual(archived["through"], self.source({"kind": "message", "id": tell})["seq"])
+            self.assertEqual(archived["aside_revision"], old["aside_revision"] + 1)
+            self.assertEqual(archived["order_key"], old["order_key"])
+            self.assertEqual(archived["unread"], 0)
+            self.assertEqual(self.sql("SELECT recipient_id,state FROM deliveries WHERE message_id=? "
+                                      "ORDER BY recipient_id", (tell,)),
+                             [("other-reader", "pending"), ("owner", "acknowledged")])
+            old = archived
+        self.assertNotIn(ask, self.open_ids("owner"))
+        self.assertEqual(self.store.view("owner", "topic_unread", {"topic_id": "t1"})["oldest_unread"]["id"], outside)
+
+    def test_mark_done_returns_for_a_new_ask_and_later_acknowledgement_leaves_it_open(self):
+        ask, choice = self.mark_done()
+        for delivery, in self.sql("SELECT id FROM deliveries WHERE message_id=? AND recipient_id='agent-a' "
+                                  "AND state='pending'", (choice,)):
+            self.committed(self.command("delivery.ack", {}, {"delivery_id": delivery}, actor="agent-a"))
+        again = self.post("Can you check the follow-up?", reply_to=choice, addressees=["owner"], intent="ask")
+        self.assertIn(ask, self.open_ids("owner"))
+        self.assertNotIn(ask, self.shelf("owner"))
+        self.post("The earlier choice is recorded.", reply_to=choice, addressees=["owner"], intent="tell")
+        self.assertIn(ask, self.open_ids("owner"))
+        self.assertEqual(self.store.view("owner", "topic_unread", {"topic_id": "t1"})["oldest_unread"]["id"], again)
+
+    def test_mark_done_returns_for_another_writer_or_a_reply_to_the_ask(self):
+        self.participation("other-reader", True)
+        for writer, replies_to_choice in (("other-reader", True), ("agent-a", False)):
+            with self.subTest(writer=writer):
+                ask, choice = self.mark_done()
+                self.post("New words for you.", actor=writer, reply_to=choice if replies_to_choice else ask,
+                          addressees=["owner"], intent="tell")
+                self.assertIn(ask, self.open_ids("owner"))
+                self.assertNotIn(ask, self.shelf("owner"))
+
     def test_requested_archive_clears_and_reports_only_the_requesters_unread(self):
         self.participation("other-reader", True)
         root = self.post("An addressed dossier", addressees=["owner", "other-reader"], intent="tell")

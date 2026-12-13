@@ -82,6 +82,42 @@ class TopicFolders:
         for item in items:
             item.update(placements[item["id"]])
 
+    def _folder_counts(self, db, workspace_id, unread, waits):
+        # Membership was checked for the whole requested page. Match the
+        # outline's tree row limit before looking up any placements.
+        limit = LIMITS["folder_tree_rows"]
+        parents = dict(db.execute("SELECT id,parent_id FROM topic_folders WHERE workspace_id=? LIMIT ?",
+                                  (workspace_id, limit + 1)))
+        if len(parents) > limit:
+            return None
+        result = {}
+        if not parents or not (unread or waits):
+            return result
+        reached = {}
+        for topic, folder in db.execute(
+                "SELECT t.id,e.folder_id FROM json_each(?) counted "
+                "CROSS JOIN topics t ON t.id=counted.value "
+                "CROSS JOIN folder_entries e ON e.topic_id=t.id "
+                "WHERE t.workspace_id=? AND t.kind='topic' AND t.archived=0 AND t.state<>'done'",
+                (_json(list(unread.keys() | waits.keys())), workspace_id)):
+            folders = reached.setdefault(topic, set())
+            while folder in parents and folder not in folders:
+                folders.add(folder)
+                folder = parents[folder]
+        for topic, folders in reached.items():
+            new, addressed = unread.get(topic, (0, 0))
+            wait = waits.get(topic)
+            for folder in folders:
+                total = result.setdefault(folder, {
+                    "unread": 0, "addressed": 0, "wait_counts": {"questions": 0, "to_accept": 0},
+                })
+                total["unread"] += new
+                total["addressed"] += addressed
+                if wait:
+                    total["wait_counts"]["questions"] += wait["questions"]
+                    total["wait_counts"]["to_accept"] += wait["to_accept"]
+        return result
+
     def _folder_depth(self, db, workspace_id, folder_id):
         seen = set()
         while folder_id is not None:
@@ -146,9 +182,17 @@ class TopicFolders:
         db.executemany("INSERT INTO folder_entries(folder_id,topic_id,alias) VALUES (?,?,0) "
                        "ON CONFLICT(topic_id) WHERE alias=0 DO UPDATE SET folder_id=excluded.folder_id",
                        [(folder_id, home["topic_id"]) for home in previous_homes])
-        self._advance_folder_placements(db, [home["topic_id"] for home in previous_homes])
-        return {"folder": dict(self._folder(db, workspace, folder_id)), "previous_homes": previous_homes}, self._folder_change(
-            db, workspace, folder_id, 1)
+        topic_ids = [home["topic_id"] for home in previous_homes]
+        self._advance_folder_placements(db, topic_ids)
+        result = {"folder": dict(self._folder(db, workspace, folder_id)), "previous_homes": previous_homes}
+        if topic_ids:
+            revisions = self._folder_placement_revisions(db, topic_ids)
+            changes = [{"topic_id": home["topic_id"], "revision": revisions[home["topic_id"]],
+                        "before": {"home": home["folder_id"], "alias": False},
+                        "after": {"home": folder_id, "alias": False}} for home in previous_homes]
+            result.update(workspace_id=workspace, dest=folder_id, changes=changes,
+                          undo={"operation_id": envelope["operation_id"]})
+        return result, self._folder_change(db, workspace, folder_id, 1)
 
     def _folder_write_target(self, db, actor, envelope):
         target = envelope["target"]
@@ -232,6 +276,21 @@ class TopicFolders:
         revision = int(db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()[0])
         return self._folder_change(db, workspace, "placements", revision)
 
+    def _inherit_folder_home(self, db, actor, workspace, topic, source):
+        # The source has already passed message access checks. A new topic
+        # can only take a home in its own outcome.
+        home = db.execute(
+            "SELECT home.folder_id FROM messages m "
+            "JOIN topics parent ON parent.id=m.topic_id AND parent.workspace_id=? "
+            "JOIN folder_entries home ON home.topic_id=parent.id AND home.alias=0 "
+            "WHERE m.id=? AND EXISTS (SELECT 1 FROM actors WHERE id=? AND kind='agent')",
+            (workspace, source, actor)).fetchone()
+        if home is None:
+            return []
+        dest = home["folder_id"]
+        return self._write_folder_placements(db, workspace, dest, [
+            {"topic_id": topic, "before": {"home": None, "alias": False}, "after": {"home": dest, "alias": False}}])
+
     def _command_folder_place(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         if (set(target) != {"workspace_id"} or set(args) != {"topic_ids", "dest", "mode"}
@@ -271,8 +330,8 @@ class TopicFolders:
         workspace = self._workspace(db, actor, target["workspace_id"])["id"]
         self._refuse_if_closed(db, actor, workspace)
         forward_id = _identifier(target["operation_id"], "operation_id")
-        row = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=? AND kind='folder.place'",
-                         (actor, forward_id)).fetchone()
+        row = db.execute("SELECT outcome,kind FROM operations WHERE actor_id=? AND id=? "
+                         "AND kind IN ('folder.place','folder.create')", (actor, forward_id)).fetchone()
         receipt = json.loads(row["outcome"]) if row else {}
         forward = receipt.get("result") or {}
         if receipt.get("status") != "committed" or forward.get("workspace_id") != workspace:
@@ -294,5 +353,17 @@ class TopicFolders:
             raise Refusal("REVISION_CONFLICT", "A folder needed for Undo is gone. Nothing was restored.")
         changes = [dict(row, revision=row["revision"] + 1, before=row["after"], after=row["before"])
                    for row in old_changes]
+        created = self._folder(db, workspace, dest) if row["kind"] == "folder.create" else None
+        if created and (
+                db.execute("SELECT 1 FROM topic_folders WHERE workspace_id=? AND parent_id=? LIMIT 1",
+                           (workspace, dest)).fetchone()
+                or db.execute("SELECT 1 FROM folder_entries WHERE folder_id=? "
+                              "AND (alias=1 OR topic_id NOT IN (SELECT value FROM json_each(?))) LIMIT 1",
+                              (dest, _json(topic_ids))).fetchone()):
+            raise Refusal("REVISION_CONFLICT", "This folder now holds other topics or folders. Nothing was restored.")
         result = {"workspace_id": workspace, "dest": dest, "changes": changes, "undo_of": forward_id}
-        return result, self._write_folder_placements(db, workspace, dest, changes)
+        affected = self._write_folder_placements(db, workspace, dest, changes)
+        if created:
+            db.execute("DELETE FROM topic_folders WHERE id=?", (dest,))
+            affected.extend(self._folder_change(db, workspace, dest, created["revision"] + 1))
+        return result, affected

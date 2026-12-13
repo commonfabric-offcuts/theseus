@@ -105,7 +105,8 @@ from .message_links import MESSAGE_LINK_SCHEMA
 from .emoji_reactions import EMOJI_UP
 from .message_design import DESIGN_UP
 from .topic_folders import FOLDER_SCHEMA, TopicFolders
-SCHEMA_VERSION = "100"
+from .knowledge import Knowledge, KNOWLEDGE_HISTORY_UP, KNOWLEDGE_UP
+SCHEMA_VERSION = "102"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -205,7 +206,7 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
                               PROMPT_SCHEMA + RETIREMENT_UP + ROLE_SCHEMA + DELEGATION_UP + PASSKEY_RECORDS_UP +
                               DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP + OPERATE_UP +
                               WATCHER_UP + list(POST_ANSWER_UP) + IMAGE_EDIT_UP + MESSAGE_LINK_SCHEMA + list(EMOJI_UP) + list(DESIGN_UP) +
-                              DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA):
+                              DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA + KNOWLEDGE_UP + KNOWLEDGE_HISTORY_UP):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))
@@ -252,7 +253,7 @@ from .team import Team
 
 
 class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders):
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):
@@ -925,8 +926,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 "color_palette": list(AGENT_COLORS),
                 "relevant_versions": {"workspace": workspace["version"]}}
 
-    def _workspace_wait_counts(self, db, actor, workspace_id):
-        by_topic = self._reader_wait_counts(db, actor, workspace_id=workspace_id)
+    @staticmethod
+    def _sum_wait_counts(by_topic):
         return {kind: sum(counts[kind] for counts in by_topic.values()) for kind in ("questions", "to_accept")}
 
     def _view_workspaces(self, db, actor, args):
@@ -976,7 +977,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                     "reached_ms": facts["reached"]["ms"] if facts["reached"] else None,
                     "end": end_view(self._end(db, row["id"])),
                     "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"]).values()),
-                    "wait_counts": self._workspace_wait_counts(db, actor, row["id"]),
+                    "wait_counts": self._sum_wait_counts(self._reader_wait_counts(db, actor, workspace_id=row["id"])),
                     "light": self._outcome_stands(db, actor, row)["light"],
                     **self._outcome_color(db, actor, row["id"])}
         # The person's own order of their outcomes, on every page (outline_order.py).
@@ -986,6 +987,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
     def _view_workspace_counts(self, db, actor, args):
         """Count/light refresh for already loaded outline rows; no list traversal."""
         ids = args.get("workspace_ids")
+        include_folders = args.get("folder_counts", False)
+        if not isinstance(include_folders, bool):
+            raise Refusal("INVALID_ARGUMENT", "Folder counts is true or false")
         if not isinstance(ids, list) or not 1 <= len(ids) <= LIMITS["page_max"]:
             raise Refusal("INVALID_ARGUMENT", "Name one bounded page of outcome IDs")
         for ident in ids:
@@ -1006,18 +1010,45 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             total = totals.setdefault(workspace_id, [0, 0])
             total[0] += unread
             total[1] += addressed
+        topic_counts = {}
+        if include_folders:
+            for topic, (unread, addressed, workspace) in counts.items():
+                topic_counts.setdefault(workspace, {})[topic] = (unread, addressed)
+        topic_waits = {}
         items = []
         for row in rows:
-            unread, addressed = totals.get(row["id"], (0, 0))
-            items.append({"id": row["id"], "unread": unread, "addressed": addressed,
-                          "build": self._build_counts(counts, self._open_build_topics(db, row["id"])),
-                          "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"]).values()),
-                          "wait_counts": self._workspace_wait_counts(db, actor, row["id"]),
+            workspace = row["id"]
+            unread, addressed = totals.get(workspace, (0, 0))
+            waits = self._reader_wait_counts(db, actor, workspace_id=workspace)
+            if include_folders:
+                topic_waits[workspace] = waits
+            items.append({"id": workspace, "unread": unread, "addressed": addressed,
+                          "build": self._build_counts(counts, self._open_build_topics(db, workspace)),
+                          "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=workspace).values()),
+                          "wait_counts": self._sum_wait_counts(waits),
                           "light": self._outcome_stands(db, actor, row)["light"],
                     **self._outcome_color(db, actor, row["id"])})
         answer = {"instance_id": self.instance_id, "items": items}
-        if len(_json(answer).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
+        room = LIMITS["summary_utf8_bytes"] - len(_json(answer).encode("utf-8"))
+        if room < 0:
             raise Refusal("VIEW_TOO_LARGE", "The named counts cannot fit in one bounded response")
+        # The added field shares the response's braces and adds one comma.
+        room -= len(',"folder_counts":{}')
+        if include_folders and room >= 0:
+            folder_counts = {}
+            answer["folder_counts"] = folder_counts
+            for workspace in ids:
+                rollup = self._folder_counts(db, workspace, topic_counts.get(workspace, {}), topic_waits[workspace])
+                if rollup is None:
+                    continue
+                # Count this key's UTF-8 bytes and the comma after a previous key.
+                encoded_size = len(_json({workspace: rollup}).encode("utf-8")) - 2 + bool(folder_counts)
+                if encoded_size > room:
+                    # Preserve complete maps for the leading outcomes and all
+                    # ordinary counts. A smaller batch can read the rest.
+                    break
+                folder_counts[workspace] = rollup
+                room -= encoded_size
         return answer
 
     def _view_actors(self, db, actor, args):
@@ -1055,17 +1086,32 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         workspace = self._workspace(db, actor, args.get("workspace_id"))
         limit = _page_size(args)
         rows = db.execute("SELECT m.actor_id,a.kind,a.enabled,substr(CAST(a.name AS BLOB),1,1025) AS name_prefix, "
-                          + ACTOR_SEAT_ENDED + " AS seat_ended FROM workspace_members AS m JOIN actors AS a ON a.id=m.actor_id "
+                          "s.state AS seat_state,s.end_state FROM workspace_members AS m JOIN actors AS a ON a.id=m.actor_id "
+                          "LEFT JOIN hosted_seats AS s ON s.agent_id=a.id "
                           "WHERE m.workspace_id=? AND m.actor_id>? ORDER BY m.actor_id LIMIT ?",
                           (workspace["id"], args.get("cursor", ""), limit + 1)).fetchall()
+
+        owner = workspace["owner_id"]
+        if (organises(workspace, actor) and not self._closed(db, workspace["id"])
+                and not any(row["actor_id"] == owner and row["kind"] == "agent" for row in rows)):
+            outcome_owners = (owner,)
+        else:
+            outcome_owners = self._setup_outcome_owners(db, actor)
 
         def item(row):
             name, truncated = _prefix(row["name_prefix"])
             result = {"actor_id": row["actor_id"], "kind": row["kind"], "name": name, "name_truncated": truncated,
                       "enabled": bool(row["enabled"])}
             if row["kind"] == "agent":
-                result.update(self._team_roles(db, actor, row["actor_id"]))
-            if row["seat_ended"]:
+                agent = row["actor_id"]
+                result.update(self._team_roles(db, actor, agent))
+                active = result["enabled"] and row["end_state"] is None
+                can_edit_setup = active and (result["can_edit_roles"] or any(owner != agent for owner in outcome_owners))
+                if active and not can_edit_setup and row["seat_state"] == "ready":
+                    runtime = self._team_agent_setup_runtime(db, actor, agent, True)
+                    can_edit_setup = bool(runtime and runtime["may_edit"])
+                result["can_edit_setup"] = can_edit_setup
+            if row["end_state"] == "ended":
                 result["seat_ended"] = True
             return result
         return _bounded_page({"instance_id": self.instance_id, "relevant_versions": {"workspace": workspace["version"]}},
@@ -1289,7 +1335,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 "SELECT t.*,s.message_count,m.seq AS latest_seq FROM topics t " + _TOPIC_SUMMARY +
                 "WHERE t.id IN (SELECT value FROM json_each(?)) ORDER BY t.list_position DESC,t.id DESC",
                 (json.dumps(building),)).fetchall(), builds) if building else []
-        self._add_topic_placements(db, workspace_id, items + answer.get("building", []))
+        placed_items = items + answer.get("building", [])
+        self._add_topic_placements(db, workspace_id, placed_items)
+        listed_items = placed_items + ([conversation_item] if conversation_item is not None else [])
+        maximum = LIMITS["topic_list_title_chars"]
+        for item in listed_items:
+            if len(item["title"]) > maximum:
+                item["title"] = item["title"][:maximum - 1] + "…"
+                item["title_truncated"] = True
         if move_context is not None:
             answer.update(move_context)
         first_root = root and after is None

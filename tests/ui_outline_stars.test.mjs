@@ -37,6 +37,34 @@ test('448 an outline star can reuse the drawn dossier only while its navigation 
   subject.epoch++;
   assert.equal(deferred(), false, 'a queued navigation cannot reuse a different outline run');
 });
+test('869 Option-click opens the starred dossier window without following the rail link', () => {
+  const doc = miniDocument(), box = doc.byId('dossiers'), windows = [], navigations = [];
+  const outline = { doc, handles: {
+    floatStarredDossier: (target, opener) => { windows.push({ target, opener }); return true; }
+  }, open: target => navigations.push(target) };
+  const subject = Object.assign(Object.create(OutlineDossiers.prototype), { outline, epoch: 1 });
+  const state = { id: 't', stars: [star(1, 'root')], box, links: new Map(), next: null };
+  subject.paint(state);
+  const link = state.links.get('root');
+  const click = modifiers => {
+    let prevented = false;
+    link.onclick({ button: 0, ...modifiers, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+
+  assert.equal(click({ altKey: true }), true);
+  assert.deepEqual(windows, [{ target: { kind: 'topic', id: 't', message: 'root', land: 'dossier' }, opener: link }]);
+  assert.equal(click({ altKey: true, metaKey: true }), false);
+  assert.equal(click({ altKey: true, defaultPrevented: true }), false);
+  assert.equal(windows.length, 1);
+  assert.deepEqual(navigations, []);
+  assert.equal(click({}), true);
+  assert.equal(navigations[0].message, 'root');
+  assert.equal(windows.length, 1);
+  outline.handles.floatStarredDossier = () => false;
+  assert.equal(click({ altKey: true }), true, 'a refused window follows the rail link instead of downloading it');
+  assert.equal(navigations[1].message, 'root');
+});
 const fixture = () => {
   const queue=[], calls=[];
   const subject=Object.create(OutlineDossiers.prototype);

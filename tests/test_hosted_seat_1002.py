@@ -44,6 +44,23 @@ class HostedSeatCore(unittest.TestCase):
         self.assertEqual(answer.get('status'), 'committed', answer)
         return answer['result']
 
+    def test_member_projection_matches_agent_setup_when_a_seat_is_ending(self):
+        self.added()
+        workspace = {'workspace_id': 'w1'}
+        agent_id = 'release-scribe'
+
+        def permission(viewer):
+            rows = self.store.view(viewer, 'workspace_members', workspace)['items']
+            member = next(row for row in rows if row['actor_id'] == agent_id)
+            setup = self.store.view(viewer, 'workspace_team_agent_setup', dict(workspace, actor_id=agent_id))
+            self.assertEqual(member['can_edit_setup'], setup['can_edit_setup'])
+            return member['can_edit_setup']
+
+        self.assertTrue(permission('owner'))
+        self.assertFalse(permission('agent-b'))
+        self.sql("UPDATE hosted_seats SET end_state='ending' WHERE agent_id=?", (agent_id,))
+        self.assertFalse(permission('owner'))
+
     def test_one_recorded_act_invites_with_exact_role_and_waits_for_host(self):
         role = 'Read Δ evidence.\n\nRetain trailing spaces.  '
         result = self.added(role=role)

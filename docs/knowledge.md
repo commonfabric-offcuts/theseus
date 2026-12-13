@@ -1,0 +1,140 @@
+# Knowledge storage
+
+A fact belongs to one outcome and topic. Its optional dossier identifies the
+root where it was produced. The schema stores the author's words, their
+unchecked note, confirmation and incorrect-mark provenance, whether it is
+pinned, and its revision. A superseded fact can point to its replacement.
+Outcome membership and the relationship between a fact and its topic or
+dossier are checked by the commands and views that expose Knowledge.
+
+Sources retain references and labels. A path reference includes the line as
+`path:line`. Related and linked-into relationships keep the original fact in
+place. A use can name its message and dossier, or record a recall before a
+message exists. The index on fact and dossier supports finding the dossiers
+that cited a fact when someone later marks it wrong.
+
+Only current facts have a search document. Its source, kind and field are
+`knowledge`, its scope is the source topic, and its words are the subject
+and fact text. SQLite triggers insert, replace or delete that document in the
+same transaction as the fact. The existing full-text index reads that
+projection. Choosing Knowledge in Search and admitting viewers to its
+results belong to the search slice.
+
+Knowledge statements name their columns, including those in triggers and
+tests. Adding nullable fact columns leaves existing writes and search
+maintenance valid. Core writers validate vocabularies such as kind, state
+and link relationship. Schema checks cover fixed flags such as pinned.
+Fact identity is its ID.
+
+The explicit migration adds the four tables and their indexes and triggers.
+An empty Knowledge store can step back. The downgrade refuses while any
+Knowledge table contains records, including retired or incorrect facts.
+Opening a topic does not read Knowledge as part of this schema change.
+
+## Fact history
+
+Schema 102 adds the append-only `knowledge_history` table. A row names the
+outcome, target kind and ID, actor, operation, act, resulting target revision,
+and time. Its JSON detail can hold changed fields' before and after values,
+source references, a replacement fact ID, or the link involved. The actor's
+person or agent kind comes from `actors.kind` when read.
+
+Core commands call `record_knowledge_change` inside the same transaction as
+the fact change and pass the actor and operation from that command. One
+operation records one row per target. Superseding can record the old and new
+fact under the same operation. Command replay belongs to the existing
+operation layer. The helper currently accepts `fact` and the acts
+`added`, `superseded`, `retired`, `pinned`, `unpinned`, `linked`,
+`unlinked`, `confirmed`, and `marked_wrong`. Core owns this vocabulary.
+
+The indexes support a target's history, one actor's changes in an outcome,
+and an outcome's latest changes across all actors. Views can derive
+validation and dispute status from these rows. The fact's existing
+confirmation fields still hold the latest confirmation.
+
+The migration leaves existing Knowledge tables and search rows in place.
+An empty history can step back to schema 101. A single history row prevents
+that downgrade.
+
+## Writing facts
+
+Knowledge writes use the normal Core command envelope. The outcome owner
+and its members, including agents, may write. Being a topic participant
+alone does not grant access to the outcome's Knowledge.
+
+| Command | Target | Arguments |
+| --- | --- | --- |
+| `knowledge.add` | `{topic_id}` | `subject`, `words`, `sources`, optional `dossier_id`, `kind`, `unchecked` |
+| `knowledge.supersede` | `{fact_id}` | The same fact fields as add, in the original topic |
+| `knowledge.retire` | `{fact_id}` | None |
+| `knowledge.pin` | `{fact_id}` | `pinned` (boolean) |
+| `knowledge.link` | `{fact_id}` | `rel`, `target_kind`, `target_id`, optional `linked` (boolean, defaults to true) |
+
+Writes to an existing fact require `expected.fact_revision`. Receipts
+return `fact_id`, `fact_revision`, and `changed`. Supersede returns the
+new fact there and also returns `superseded_fact_id` and
+`superseded_fact_revision`. Replaying the exact operation returns its
+original receipt. Setting an existing pin or link to its current value
+has no history entry and keeps its revision.
+
+A subject and fact text are nonblank and at most 500 characters each.
+The optional unchecked note and source labels use the same length limit.
+`kind` is `fact` (the default), `decision`, `unknown`, or `artifact`.
+`sources` is a list of up to 32 distinct pointers, each with a `kind`,
+`ref`, and optional `label`. Use `message`, `page`, or `file` with an
+identifier, `path` with a path and positive line number, or `url` with
+an HTTP(S) address. Core stores these pointers without fetching or
+summarizing their contents. A dossier ID names a current public dossier
+root in the fact's topic.
+
+Correcting a current or incorrect fact creates a new revision-1 fact and
+sets the original to `superseded`, pointing to the replacement. The
+replacement uses its supplied sources and dossier, defaults to the
+original kind, and carries forward the original's pin. The old fact keeps
+its record, sources, and links. Retiring a current or incorrect fact sets
+it to `retired`. Both actions remove the original from the search
+projection in the same transaction.
+
+A current fact can be pinned, unpinned, related to a different current
+fact (`related` with `target_kind: fact`), or linked into another
+outcome (`linked_into` with `target_kind: workspace`). Linking requires
+access to both ends. The destination gains a pointer to the original
+without gaining access to the source outcome. Future views must recheck
+source access before exposing or counting linked facts.
+
+The writer records its operation, each resulting fact revision and its
+history in one commit. Supersede writes a `superseded` row holding the
+replacement ID, plus an `added` row for the replacement. Change keys go
+to the fact's outcome. The commands do not read or refresh topic
+openings. Adding the Knowledge views, search, and CLI commands is part
+of later slices.
+
+## Validation and disputes
+
+`knowledge.confirm` and `knowledge.mark_wrong` take `target.fact_id` and
+`expected.fact_revision`. They take no arguments and use the same outcome
+membership and operation-replay rules as other fact writes. Their receipts
+include `validation_status` and confirmation and dispute provenance.
+
+Any member can confirm a current fact. The first confirmation from each
+actor records one `confirmed` history row and sets the latest confirmer and
+time. A repeat by that actor keeps the revision and latest confirmation, even
+after someone else confirms.
+
+Marking a current fact wrong sets its state to `wrong`, records the actor and
+time in one `marked_wrong` history entry, and removes the fact from the search
+projection in the same commit. It preserves earlier confirmations. Repeating
+the dispute at the current revision changes nothing.
+
+Core derives `unchecked`, `validated`, or `disputed` from that record. A
+dispute takes precedence over an earlier confirmation. The Core
+`knowledge_citation` view accepts an exact `fact_id` and `dossier_id`. It checks
+current access to both and that the dossier actually cited the fact. It
+returns the state, revision and validation provenance.
+
+A dispute publishes one private `knowledge_dispute` change key for each
+distinct citing dossier to each reader authorized to see both the fact and
+the dossier. Core rechecks access on the change page and includes only the
+authorized dossier ID in the returned key, so the reader can refresh its
+citation view. A dispute does not write a message or change the dossier's
+unread state. Topic opening calls no Knowledge views.

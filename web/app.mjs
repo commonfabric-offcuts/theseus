@@ -4718,9 +4718,9 @@ function openTopicPillMenu(name) {
   if (!current()) return;
   const fromMore = bar.popup?.contains(name);
   const opener = fromMore ? bar.more : name;
-  const go = act => () => run(() => {
+  const go = (act, { closeMore = false } = {}) => () => run(() => {
     if (!current()) return;
-    if (fromMore) bar.closeMore(true);
+    if (fromMore || closeMore) bar.closeMore(fromMore);
     return act();
   });
   const address = intent => go(() => {
@@ -4757,6 +4757,25 @@ function openTopicPillMenu(name) {
       items.push({ label: 'Show in Agents', glyph: 'agents',
         act: go(() => showTopicAgents({ gridMember: id, opener })) });
     }
+  }
+  if (person.kind === 'human' && bootstrap.people_admin === true) {
+    items.push({ label: 'People settings', glyph: 'settings',
+      act: go(() => openDestination({ kind: 'people', person: id }, 'People settings', opener), { closeMore: true }) });
+  }
+  const canOpenAgentSettings = () => agent &&
+    outcomeMembers?.some(member => member.actor_id === id && member.can_edit_setup === true);
+  if (canOpenAgentSettings()) {
+    items.push({ label: 'Agent settings', glyph: 'settings',
+      act: go(async () => {
+        if (!canOpenAgentSettings()) return status('Agent settings are no longer available.');
+        const workspace_id = topic.workspace_id;
+        const gesture = readingGesture;
+        const setup = await pipelineView('workspace_team_agent_setup', { workspace_id, actor_id: id, limit: 1 });
+        if (!current() || gesture !== readingGesture) return;
+        if (setup.workspace_id !== workspace_id || setup.actor_id !== id || setup.can_edit_setup !== true)
+          return status('Agent settings are no longer available.');
+        return showTopicAgents({ member: id, opener, setup: true, returnToAgents: Boolean(topicAgents) });
+      }, { closeMore: true }) });
   }
   if (!visiting) items.push({ label: 'Copy @name', glyph: 'copy',
     act: go(() => copyText(`@${actorName(person)}`).then(copied => status(copied ? 'Name copied.' : COPY_REFUSED))) });
@@ -9105,6 +9124,7 @@ async function initialize() {
     }, reading: id => reading('reaction:' + id) });
   const askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority: () => reactionRegistry.runtime.current,
     removed: id => questionStates.removed.has(id),
+    prepareArchive: (row, group, current) => stackFeed?.prepareDoneChoice(row.ask_id, group, current),
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed && !authorityReviewPending(),
     refresh: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); freshness?.invalidate('acts', 0, true); freshness?.request(); attention?.refresh(); if (commitReload) run(commitReload); },
     other: (row, opener) => run(() => replyToChoice(row, opener)) });
@@ -9461,7 +9481,7 @@ async function initialize() {
   // in the right rail (item 297).
   // A followed outline is the shared owner; without one, this page owns its list.
   topicRail = shell.outline?.topicsFor(bootstrap, topicWithWaitCounts(topic), pageMax()) ?? new TopicRail({ reader: bootstrap.actor, nameOf: displayActor, pageMax: pageMax(), pages: new TopicPages(bootstrap.instance_id, topic.workspace_id, topicWithWaitCounts(topic), 'active', true),
-    host: $('topics'), more: $('more-topics'), retry: $('retry-topics'), message: $('topics-status'), key: $('topics-key'), ...topicFolds(),
+    titleLimit: bootstrap.limits?.topic_list_title_chars, host: $('topics'), more: $('more-topics'), retry: $('retry-topics'), message: $('topics-status'), key: $('topics-key'), ...topicFolds(),
     denied: error => readFailure(error).kind === 'forbidden',
     read: async (args, openingTrigger) => {
       if (authorityReviewPending()) throw Error('The runtime changed. Review saved writing before reloading.');
@@ -9840,7 +9860,7 @@ function readyRails(workspaceId, handles = {}, options = {}) {
     open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator, tagRailResource, tagRailDossier,
     dossierMenu: railDossierMenu, dossierMenuChoice: runDossierMenuChoice, topicMenuAction: runTopicMenuAction,
     closeTopic: (current, envelope) => topicClosing.send(current, envelope),
-    floatStarredPage,
+    floatStarredPage, floatStarredDossier,
     notebookMenu: (source, row, choose) => notebookRailMenu().items(source, choose, row.ownerDocument, row),
     notebookMenuAction: (source, key, label, row, commands, notice) => notebookRailMenu().act(source, key, label, row, commands, shell.handles, notice),
     markMenu: markFromRail, captureArchiveReading: (root, through, topicId) => topic?.id === topicId ? captureArchiveReading(root, through) : null,
@@ -10411,7 +10431,7 @@ async function initializeOutcomePage(route) {
   if(route.kind==='pipeline'||route.kind==='item')return initializePipelinePage(route);
   if(route.kind==='health')return initializeHealthPage();
   if(route.kind==='team')return initializeTeamPage(route);
-  if(route.kind==='people')return initializePeopleAdminPage();
+  if(route.kind==='people')return initializePeopleAdminPage(route);
   if(route.kind==='work-through')return initializeWorkThroughPage();
   if(route.kind==='measurements')return initializeMeasurementsPage(route);
   if(route.kind==='tool')return initializeToolPage(route);
@@ -10743,7 +10763,7 @@ async function initializeWorkThroughPage() {
   document.body.dataset.ready='true';
 }
 
-async function initializePeopleAdminPage() {
+async function initializePeopleAdminPage({ person }) {
   if (bootstrap.people_admin !== true) return initializeHealthPage();
   status('');
   drawFeed(false, 'topic-pending', 'inline-composer', 'topic-navigation');
@@ -10768,7 +10788,7 @@ async function initializePeopleAdminPage() {
   host.hidden = false;
   let visible = true;
   const page = peopleAdminPage = new PeopleAdminPage({
-    host, add, instanceId: bootstrap.instance_id, read: pipelineView,
+    host, add, person, instanceId: bootstrap.instance_id, read: pipelineView,
     readReceipt: operation_id => api.view('operation', { operation_id }, { readClass: 'foreground' }),
     send: (kind, target, args, operation) => pipelineSend(kind, target, args, {}, operation),
     current: () => visible && !retired && !api.signedOut,
@@ -12251,6 +12271,28 @@ function floatStarredPage(id, opener) {
   const windows = notebookWindowsOf();
   if (!windows.current() || !windows.desktop.matches) return false;
   void run(() => floatNotebook(id, { opener, bottomRight: true, acrossTopics: true }));
+  return true;
+}
+
+const openingStarredDossiers = new Set();
+function floatStarredDossier({ id: topicId, message: root }, opener) {
+  const windows = messageWindows;
+  if (!windows?.current() || !windows.desktop.matches) return false;
+  if (topicId !== topic?.id) return windows.openRemote(topicId, root, { opener });
+  if (feedMessages().has(root)) {
+    windows.openDossierWindow(root, { opener });
+  } else if (!openingStarredDossiers.has(root) && windows.canOpen()) {
+    const current = () => windows === messageWindows && windows.current() && opener.isConnected;
+    openingStarredDossiers.add(root);
+    void run(async () => {
+      try {
+        const loaded = await loadDossierMembers(root, null, null, current, { background: true, pin: root });
+        if (loaded && current()) windows.openDossierWindow(root, { opener });
+      } finally {
+        openingStarredDossiers.delete(root);
+      }
+    });
+  }
   return true;
 }
 

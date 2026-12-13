@@ -28,6 +28,11 @@ Placement batches emit one such change for the outcome's `placements` record.
 Current topic, sidebar, and outcome projections skip that change until they
 display folders.
 
+Agents can use the [folder CLI verbs](agent-cli.md#everyday-verbs) for outcomes
+they belong to. The verbs take outcome, folder and topic IDs, and support
+`--operation ID` and `--json` for the regular outbox and Core receipt. Rename
+and delete take the last known folder revision with `--expected`.
+
 | Command | Target | Arguments | Expected |
 | --- | --- | --- | --- |
 | `folder.create` | `{workspace_id}` | `{name, parent_id?, topic_ids?}` | No folder revision |
@@ -47,8 +52,9 @@ its item ships.
 Creation and rename return `folder` with the stored ID, outcome, parent,
 name, position, revision, creator and creation time. Creation also returns
 `previous_homes`, a list of `{topic_id, folder_id}` in request order, with a
-null folder for an outermost home. This records the starting places for
-the selection bar's Undo. Delete returns
+null folder for an outermost home. Creation with topics also returns
+`workspace_id`, `dest`, `changes` and `undo` in the placement receipt shape.
+Delete returns
 `{folder_id, parent_id, revision, topics_moved, children_moved}`. The folder's
 child folders are appended one level up in their existing sibling order.
 Its home topics move up to the parent, replacing an alias there for the same
@@ -70,14 +76,31 @@ The result contains `workspace_id`, `dest`, `changes`, `unchanged`, and
 (whether the destination held an alias). The lists retain request order.
 An unchanged batch has no change signal and a null `undo`.
 
+In the rail, Command-click (Control-click on other platforms) toggles a
+topic. Shift-click selects the range of drawn topics from the last anchor.
+Each topic has one selection even when several aliases are visible.
+A plain click with a selection clears it. The selection bar offers Move to,
+Alias in, New folder and Clear. Its Undo appears for six seconds after a
+saved change. New folder files the selection together and opens the folder’s
+name for editing.
+
 Pass the returned `undo.operation_id` as the target of `folder.place_undo`
 using a new request operation ID. Core reads the original placement receipt
-for the same actor and outcome. Undo reinstates the exact home and any
-destination alias, or refuses the whole batch if a changed topic has been
-filed again or a required folder is gone. The placement revisions also cover
-folder creation with topics and folder deletion. Editing a folder name or
-filing a different topic leaves this reversal available. Retrying either
+for the same actor and outcome, including a creation with topics. Undo
+reinstates the exact home and any destination alias. When reversing
+creation, it deletes the created folder even if its name changed. It
+refuses the whole batch if a changed topic has been filed again, a required
+folder is gone, or the created folder now holds unrelated topics or children.
+The placement revisions also cover folder creation with topics and folder
+deletion. Editing a folder name leaves this reversal available. Retrying either
 command with its original request ID replays its existing receipt.
+
+### Start a topic from a message
+
+When an agent publishes an opening from a message in the same outcome, the
+new topic takes the source topic's home at publish time. Only the home is
+copied. If the source has no home in that outcome, the new topic opens at
+the outermost level. The topic, home and placement change commit together.
 
 ## Activity
 
@@ -128,6 +151,11 @@ said, and for a reader outside a person's whisper that reopened the topic
   archived. With `done: true`, the done ones that are not archived. With
   `archived: true`, every archived topic, done or not: the ones not done
   first, then the done ones.
+- Topic list titles take at most 1,000 Unicode characters, including the
+  ellipsis that ends a clipped title. A clipped row carries
+  `title_truncated: true`. The same rule applies to the standing
+  Conversation row and the Build rail's `building` rows. Topic opens
+  use the stored title, and search indexes its full text.
 - An outcome's Build topics (items 297, 837) are the agent-created topics a
   piece of its pipeline is built in, a release's among them, while its pipeline
   is on; while it is off, or there is none, it has none. `build`, an optional boolean, splits the
@@ -214,6 +242,24 @@ said, and for a reader outside a person's whisper that reopened the topic
   through the unique home index. A folder list reads that folder's entries
   and orders them by the same topic key. Placement metadata is looked up in
   one batch for the returned topics. Opening a topic adds no folder reads.
+
+### Folder counts in the rail
+
+`workspace_counts` accepts `folder_counts: true` alongside the existing
+`workspace_ids`. The same response also carries a `folder_counts` map keyed
+by outcome ID. Each value maps folder IDs to
+`{unread, addressed, wait_counts: {questions, to_accept}}`. Absent folder
+IDs within a map have zero counts. Outcomes above the folder tree row limit
+are absent. Complete maps are admitted in request order until the summary byte
+budget is full. Callers can request absent maps again in a smaller batch.
+Every outcome keeps its ordinary counts, including when the response has
+too little space for the added field.
+
+Each folder totals its subtree's open topics, including homes and aliases.
+A topic counts once per folder even when it appears several times in the
+subtree. Done and archived topics keep their placement and contribute to
+their own lists through `workspace_topics`. The rollup uses the existing
+per-topic counts and looks up current placements in the same read.
 
 ## In the web app
 

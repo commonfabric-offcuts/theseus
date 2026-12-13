@@ -230,6 +230,33 @@ class TopicFolderCommandsCase(PipelineCase):
         self.assertEqual(self.entries(), before)
         self.assertEqual(self.changes(), signals)
 
+    def test_create_with_selection_undo_restores_each_home_and_preserves_other_aliases(self):
+        self.build_topic("t2")
+        prior = self.folder("Prior", topic_ids=["t1"])
+        alias = self.folder("Alias")
+        self.committed(self.place(["t1", "t2"], alias["id"], "alias"))
+        before = self.entries()
+        result = self.committed(self.create("New folder", topic_ids=["t1", "t2"], op="selection-create"))
+        folder = result["folder"]
+        self.assertEqual(result["undo"], {"operation_id": "selection-create"})
+        self.assertEqual([row["before"]["home"] for row in result["changes"]], [prior["id"], None])
+        self.committed(self.change_folder("rename", folder, name="Renamed"))
+        self.rejected(self.undo_place("selection-create", actor="agent-b"), "FORBIDDEN")
+        undone = self.undo_place("selection-create", op="undo-creation")
+        self.committed(undone)
+        self.assertEqual(self.undo_place("selection-create", op="undo-creation"), undone)
+        self.assertEqual(self.entries(), before)
+        self.assertEqual(self.sql("SELECT id FROM topic_folders WHERE id=?", (folder["id"],)), [])
+
+    def test_create_with_selection_undo_leaves_a_folder_used_by_someone_else(self):
+        self.build_topic("t2")
+        folder = self.folder("New folder", topic_ids=["t1"], op="selection-create")
+        self.committed(self.place(["t2"], folder["id"], "alias"))
+        before, signals = self.entries(), self.changes()
+        self.rejected(self.undo_place("selection-create"), "REVISION_CONFLICT")
+        self.assertEqual(self.entries(), before)
+        self.assertEqual(self.changes(), signals)
+
     def test_place_undo_checks_folder_delete_and_create_with_topics(self):
         self.build_topic("t2")
         home = self.folder("Home", topic_ids=["t1"])
