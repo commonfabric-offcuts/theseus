@@ -51,9 +51,9 @@ export function insideReplyActions(doc, own, { thumb, reply: openReply }) {
 // lives in the window. No card, editor or message bytes are copied.
 export class MessageWindows {
   constructor({ layer, list, instanceId, viewer, topicId, current, messages, entry, materialize,
-    layout, nameOf, unread, writing = () => false, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, starMessage, messageStarred, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, dossierWindowChanged, windowsChanged = () => {} }) {
+    layout, nameOf, unread, writing = () => false, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, starMessage, messageStarred, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, markDossierDone, undo, paintAgentPill, closeAgentCard, dossierWindowChanged, windowsChanged = () => {} }) {
     Object.assign(this, { layer, list, topicId, viewer, current, messages, entry, materialize, layout, nameOf, unread, writing,
-      more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, starMessage, messageStarred, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, dossierWindowChanged, windowsChanged });
+      more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, starMessage, messageStarred, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, markDossierDone, undo, paintAgentPill, closeAgentCard, dossierWindowChanged, windowsChanged });
     this.storageKey = 'theseus-message-windows:' + JSON.stringify([instanceId, viewer]);
     this.doc = layer.ownerDocument;
     watchReadingIntent(this.doc);
@@ -109,6 +109,18 @@ export class MessageWindows {
       const action = keyAction(event);
       if (action === 'undo' && this.undo) {
         event.preventDefault(); event.stopPropagation(); this.undo();
+        return;
+      }
+      if (action === 'open-all' && this.markDossierDone && !event.repeat && event.keyCode !== 229) {
+        const cover = event.target.closest('[data-cover-window-source]');
+        const entry = event.target.closest('[data-floating-entry]');
+        const index = this.windows.get(panel.dataset.windowKey);
+        const id = cover === event.target ? cover?.dataset.coverWindowSource :
+          entry && event.target === cardIn(entry) && this.moved.get(entry.dataset.id)?.entry === entry ? entry.dataset.id :
+          index?.cover && event.target === index.title ? index.cover.rootId : null;
+        if (id && this.eligible(this.messages().get(id)) && this.markDossierDone(id, event.target)) {
+          event.preventDefault(); event.stopPropagation();
+        }
         return;
       }
       if (action === 'fold-message' && this.foldMessage) {

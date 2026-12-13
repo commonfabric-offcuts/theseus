@@ -194,7 +194,7 @@
    whether a press finds them (clip-path, below), and their room, --stack-tools-room, which the tab's cap and an
    agent-only dossier's quiet row leave them. The tab's cap leaves its curved corner and that room: in a wide window
    the tab's own reach (--stack-tab-max, 70%) leaves more, so nothing moves; on a phone the tab, at 85% of the folder
-   at rest, gives the room back once ⋯ shows (3.9px at 390, 6.1px at 375, 14.4px at 320), so ⋯ stands on the folder,
+   at rest, gives the room back once Reply and ⋯ show, so they stand on the folder,
    inside its right edge, never past it in the page's margin. A dossier being renamed has no glyphs (reply-stacks.mjs
    takes them out), so neither number is 1 there. */
 .reply-stack{--stack-cover-tools:0;--stack-base-tools:3;--stack-tool-gap:.25rem;
@@ -205,6 +205,9 @@
 @media(hover:hover){
   .reply-stack:has(>.stack-tools){--stack-tools-held:1}
   .reply-stack:has(>.stack-tools):hover{--stack-tools-shown:1}
+}
+@media (hover:none){
+  .reply-stack:has(>.stack-tools):has(>.dossier-cover.scroll-in-place){--stack-tools-shown:1}
 }
 /* Hidden, they stay in the keys' reach (Tab finds them, and a glyph holding the focus shows them all). Not held, they
    are clipped to nothing, which by one property both hides them and leaves a press nothing to find there; held, the
@@ -229,14 +232,12 @@
 .stack-cover-request:has(.cover-refresh-glyph[data-pending=true]){opacity:1;clip-path:none}
 /* By touch each glyph is 44px square. */
 @media(pointer:coarse){:root{--stack-tool-size:2.75rem}.reply-stack{--stack-tool-gap:0rem}}
-/* In a narrow column (a phone, or a window 760px or narrower, where the tab may reach 85% of the folder), Reply and
-   Keep fold into ⋯ (reply-stacks.mjs): the paper beside a tab of that reach
-   holds one glyph and its corner's curve, not three (three 44px glyphs and the curve need 146px, a 970px folder;
-   three of a pointer's 28px, 106px, a 704px folder). Wider, the tab reaches 70% of the folder, and the three stand
-   beside it. */
+.reply-stack>.stack-tools>.stack-tool[data-tool=dossier-reply]{display:none}
+/* The narrow title bar keeps two independent hit areas. Close stays in ⋯. */
 @media(max-width:760px){
-  .reply-stack{--stack-base-tools:1}
+  .reply-stack{--stack-base-tools:2}
   .reply-stack>.stack-tools>.stack-tool:is([data-tool=reply],[data-tool=keep]){display:none}
+  .reply-stack>.stack-tools>.stack-tool[data-tool=dossier-reply]:not([hidden]){display:grid}
 }
 
 /* A folder an agent began wears that agent's colour, body and tab alike (item 477): a step deeper than its cards,
@@ -763,6 +764,10 @@
 .dossier-cover{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.38rem .4rem;font-size:.9rem;line-height:1.4;color:var(--ink);text-align:left;white-space:normal;max-height:100vh;max-height:100dvh;overflow-y:auto}
 /* A clipped feed cover keeps its reading position when it releases the wheel. */
 :where(#messages .reply-stack, #team-page .agent-day-cover)>.dossier-cover{overflow:hidden;scrollbar-gutter:stable}
+/* On touch screens, the feed scrolls through the whole cover, including Ask. */
+@media (pointer:coarse) {
+  #messages .reply-stack>.dossier-cover{max-height:none;overflow:visible;scrollbar-gutter:auto}
+}
 .cover-line{display:block;grid-column:1;min-width:0}
 .cover-line>.row-pill,.cover-line>.topic-state{margin:0 .4rem 0 0}
 .cover-stands{font-size:.95rem;font-weight:550;white-space:pre-line}

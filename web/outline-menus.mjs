@@ -3,7 +3,7 @@ import { readFailure } from './freshness.mjs';
 import { openMessageMenu, copyText, copyLinkWithNotice } from './message-menu.mjs';
 import { openNotebookMenu } from './notebook-menu.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
-import { routeHref } from './topic-navigation.mjs';
+import { hasPlacement, routeHref } from './topic-navigation.mjs';
 import { dossierMenuRoute } from './menu-route.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
 import { topicMenuItems } from './topic-menu-items.mjs';
@@ -38,7 +38,7 @@ export class OutlineMenus {
   }
   row(target) {
     if (!this.outline.handles || target.closest?.('[inert], input, textarea, select, [contenteditable]')) return null;
-    const row = target.closest?.('a.ol-name, a.ol-dossier[data-dossier-id], a[data-topic-id], a.ol-page[data-page-id], button.reference[data-page-id]');
+    const row = target.closest?.('a.ol-name, button.ol-folder-name, a.ol-dossier[data-dossier-id], a[data-topic-id], a.ol-page[data-page-id], button.reference[data-page-id]');
     return row && this.outline.list.contains(row) ? row : null;
   }
   reset() {
@@ -51,13 +51,112 @@ export class OutlineMenus {
     return copyLinkWithNotice(link, { copy: text => this.copy(text), line: this.outline.message, notice: words => this.notice(words),
       current: () => this.outline.handles === handles, selectionHint });
   }
-  async open(row, at = null) {
+  folderAt(row, outcome) {
+    return outcome?.folders.rows.get(row.closest('.ol-folder')?.dataset.folderId);
+  }
+  aliasAction(row, outcome, current) {
+    const outline = this.outline, selection = outline.folderSelection;
+    const item = outline.loadedTopic?.(row), where = this.folderAt(row, outcome);
+    if (!selection || !where?.rail || !row.hasAttribute('data-folder-alias') ||
+        item?.id !== row.dataset.topicId || !hasPlacement(item) || item.home === where.folder.id) return null;
+    // The folder-scoped list proves this placement even if the topic's
+    // general projection only includes a prefix of its aliases.
+    return { key: 'unalias', label: 'Remove alias', glyph: 'close',
+      disabled: !selection.ready(outline.handles),
+      act: () => {
+        const now = outline.loadedTopic(row);
+        if (current() && this.folderAt(row, outcome) === where &&
+            now?.id === item.id && hasPlacement(now) && now.home !== where.folder.id &&
+            row.hasAttribute('data-folder-alias')) {
+          where.button.focus({ preventScroll: true });
+          selection.place('unalias', where.folder.id, where.folder.name, { outcome, ids: [item.id] });
+        }
+      } };
+  }
+  showFolderMenu(row, at, items, label, options = {}) {
+    const { doc } = this.outline;
+    this.pending = null;
+    this.menu = this.show({ anchor: row, at, items, label, doc, win: doc.defaultView,
+      sheet: true, fit: true, selectRow: false,
+      markExpanded: !row.matches('.ol-folder-name'), scrollContainer: at ? row.closest('.rail') : null, ...options });
+  }
+  selectionMenu(row, at, outcome, current, focusKey) {
+    const selection = this.outline.folderSelection, ids = [...selection.ids];
+    const sameSelection = () => current() && selection.outcome === outcome && selection.ids.size === ids.length &&
+      ids.every(id => selection.ids.has(id));
+    const disabled = !selection.ready(this.outline.handles);
+    const choices = (mode, label, key) => {
+      if (!sameSelection()) return;
+      const items = selection.destinations(outcome, mode).map(({ id: dest, name, here }) => ({
+        key: dest ?? 'top', label: here ? `${name} · here` : name, disabled: here,
+        glyph: dest ? 'dossier-closed' : 'up', act: () => {
+          if (sameSelection() && (dest === null || outcome.folders.rows.has(dest))) selection.place(mode, dest, name);
+        } }));
+      const onBack = () => sameSelection() && this.open(row, at, { focusKey: key });
+      items.push({ key: 'back', label: 'Back', glyph: 'undo', separator: true, act: onBack });
+      this.showFolderMenu(row, at, items, label, { onBack });
+    };
+    const items = [
+      { key: 'new-folder', label: `New folder with ${ids.length} ${ids.length === 1 ? 'topic' : 'topics'}`, glyph: 'add',
+        keys: selection.mac ? '⇧⌘N' : 'Ctrl+Shift+N', disabled,
+        act: () => sameSelection() && selection.place('create') },
+      { key: 'move', label: 'Move to', glyph: 'moveto', submenu: true, disabled,
+        act: () => choices('move', 'Move to', 'move') },
+      { key: 'alias', label: 'Alias in', glyph: 'link', submenu: true, disabled: disabled || !outcome.folders.rows.size,
+        act: () => choices('alias', 'Alias in', 'alias') },
+    ];
+    const alias = this.aliasAction(row, outcome, sameSelection);
+    if (alias) items.push(alias);
+    items.push({ key: 'topic-actions', label: 'Topic actions', glyph: 'settings', separator: true,
+      act: () => current() && this.open(row, at, { topicOnly: true }) });
+    this.showFolderMenu(row, at, items, 'Selected topics', { focusKey });
+  }
+  async open(row, at = null, { topicOnly = false, focusKey = null } = {}) {
     const outline = this.outline, handles = outline.handles, serial = ++this.serial;
     if (!handles || row.isConnected === false || handles.readable?.() === false) return;
     this.menu?.close(false); this.menu = null; this.pending = row;
     const workspaceId = row.dataset.workspaceId, target = row.pageTarget, topicId = row.dataset.topicId, pageId = row.dataset.pageId;
+    const outcome = outline.outcomes?.get(row.closest?.('.ol-outcome')?.dataset.workspaceId);
+    const folder = this.folderAt(row, outcome);
     const current = () => serial === this.serial && outline.handles === handles && handles.readable?.() !== false && row.isConnected !== false &&
       (workspaceId ? row.dataset.workspaceId === workspaceId : topicId ? row.dataset.topicId === topicId : row.pageTarget === target && row.dataset.pageId === pageId);
+    const selection = outline.folderSelection;
+    if (row.matches?.('button.ol-folder-name') && folder?.button === row) {
+      const disabled = !selection.ready(handles);
+      const revision = folder.folder.revision;
+      const parent = outcome.folders.rows.get(folder.folder.parent_id)?.folder.name ?? 'the top level';
+      const sameFolder = () => current() && folder.folder.revision === revision &&
+        outcome.folders.rows.get(folder.folder.id) === folder;
+      const act = mode => () => sameFolder() &&
+        selection.changeFolder(mode, outcome, folder);
+      const folderMoves = outline.folderMoves;
+      const choices = () => folderMoves.targets(outcome, folder)?.destinations() ?? [];
+      const moveMenu = () => {
+        if (!sameFolder()) return;
+        const items = choices().map(({ id, name, here, description }) => ({
+          key: id ?? 'top', label: here ? `${name} · here` : name, disabled: here,
+          description, tooltip: description ? `${name} (${description})` : name,
+          glyph: id === null ? 'up' : 'dossier-closed',
+          act: () => sameFolder() && folderMoves.move(outcome, folder, folderMoves.targets(outcome, folder)?.place(id)),
+        }));
+        const onBack = () => sameFolder() && this.open(row, at, { focusKey: 'move-folder' });
+        items.push({ key: 'back', label: 'Back', glyph: 'undo', separator: true, act: onBack });
+        this.showFolderMenu(row, at, items, 'Move folder to', { onBack });
+      };
+      this.showFolderMenu(row, at, [
+        { key: 'rename-folder', label: 'Rename folder', glyph: 'pencil', disabled, act: act('rename') },
+        { key: 'new-folder-inside', label: 'New folder inside', glyph: 'add', disabled, act: act('inside') },
+        { key: 'move-folder', label: 'Move to', glyph: 'moveto', submenu: true,
+          disabled: !folderMoves.ready(outcome, handles) || !choices().some(choice => !choice.here), act: moveMenu },
+        { key: 'delete-folder', label: 'Delete folder', glyph: 'trash', separator: true, disabled,
+          description: `Its topics and subfolders move up to ${parent}.`, act: act('delete') },
+      ], 'This folder', { focusKey });
+      return;
+    }
+    if (!topicOnly && topicId && outcome && selection?.outcome === outcome && selection.ids.has(topicId)) {
+      this.selectionMenu(row, at, outcome, current, focusKey);
+      return;
+    }
     const topicItems = (topic, includeUnavailable = false) => topicMenuItems(topic, { actor: handles.bootstrap.actor, includeUnavailable,
       act: key => current() && this.perform(handles, () => this.topicAction(topic, key, handles, row)) });
     const label = workspaceId ? 'This outcome' : topicId ? 'This topic' : pageId ? 'This page' : 'This message';
@@ -72,6 +171,8 @@ export class OutlineMenus {
           items.splice(copy < 0 ? items.length : copy, 0, choice);
         }
       }
+      const alias = topicId ? this.aliasAction(row, outcome, current) : null;
+      if (alias) items.push(alias);
       items.push(...(hotkeys?.menuItems(row, current) ?? []));
       return items;
     };

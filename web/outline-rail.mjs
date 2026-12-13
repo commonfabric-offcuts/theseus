@@ -52,7 +52,7 @@ import { readFailure } from './freshness.mjs';
 import { refreshesContent, refreshesReading, reloader } from './live.mjs';
 import { KeyTree } from './key-tree.mjs';
 import { KEY_WORDS, MESSAGE_KEY_WORDS, DOSSIER_RAIL_KEY_WORDS, keyAction } from './pane-keys.mjs';
-import { book, scopeOf, arrangeItems, moved, movedWords, orderOf } from './outline-order.mjs';
+import { book, scopeOf, arrangeItems, moved, movedWords, orderOf, toSave } from './outline-order.mjs';
 import { panes } from './panes.mjs';
 import { presses, questionTarget } from './waiting-questions.mjs';
 import { OutlineDossiers, OutlineStarPages } from './outline-dossiers.mjs';
@@ -66,7 +66,9 @@ import { reportScriptFault } from './page-notices.mjs';
 import { clearOutlineSnapshot, outlineSnapshotKey, readOutlineSnapshot, snapshotPage, writeOutlineSnapshot } from './outline-snapshot.mjs';
 import { waitingFavicon } from './waiting-favicon.mjs';
 import { OutlineFolders, folderCounts, validFolderTree } from './outline-folders.mjs';
-import { FolderSelection } from './folder-selection.mjs';
+import { FolderSelection, leavesPlacement } from './folder-selection.mjs';
+import { FolderDrag } from './folder-drag.mjs';
+import { FolderMoves } from './folder-move.mjs';
 
 const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
 // The questions waiting on the reader in one outcome, as its light counts them.
@@ -205,8 +207,15 @@ export class OutlineRail {
     this.build();
     this.folderSelection = new FolderSelection(this);
     this.phoneMedia = doc.defaultView.matchMedia('(max-width: 760px)');
+    this.folderMoves = new FolderMoves(this);
+    this.folderDrag = new FolderDrag(this);
     this.listen = listen;
-    this.phoneMedia.addEventListener?.('change', () => this.paint());
+    this.phoneMedia.addEventListener?.('change', () => {
+      for (const outcome of this.outcomes.values()) {
+        for (const row of outcome.folders.rows.values()) row.button.draggable = !this.phone;
+      }
+      this.paint();
+    });
     const scrollport = host.closest('.rail');
     if (scrollport) {
       const ownScroll = () => { this.savedScrollTop = null; };
@@ -282,6 +291,7 @@ export class OutlineRail {
   begin(feed) {
     this.savedScrollTop = null;
     this.menus.reset();
+    this.folderDrag?.clear();
     this.folderSelection?.begin();
     this.host.hidden = !feed || !this.started;
     this.dossiers.begin();
@@ -574,6 +584,7 @@ export class OutlineRail {
     else if (this.handles && this.doc.visibilityState === 'visible') this.reload();
   }
   topicChanged() {
+    this.folderSelection?.resumeCompleted();
     const item = this.currentTopicIn(this.here), outcome = this.outcomes.get(this.here);
     const before = outcome?.rail?.selected;
     this.updateCurrentRows();
@@ -613,7 +624,7 @@ export class OutlineRail {
     const starReads = new Set([...this.dossiers.states.values(), ...this.notebookStars.states.values()].map(state => state.busy).filter(Boolean));
     const view = this.own(handles), read = args => view('workspaces', args), here = handles.workspaceId, max = handles.pageMax ?? PAGE;
     const wants = key => !dirty || dirty.has(key);
-    // Keep the flat card list on the outcome home even when the rail is folded.
+    // Keep the card list on the outcome home even when the rail is folded.
     const wantsHere = wants('topics') && (!dirty?.topicWorkspaces || dirty.topicWorkspaces.has(here)) &&
       handles.route?.kind === 'workspace';
     const first = wantsHere ? this.outcomes.get(here) : null;
@@ -771,7 +782,7 @@ export class OutlineRail {
         const run = this.run;
         if (row && this.handles) void outcome.folders.load(row, () => run === this.run);
       },
-      outcomeTitle: () => outcome.item.title });
+      outcomeTitle: () => outcome.item.title, dragEnabled: () => !this.phone });
     outcome.fold = new RailTopicFold({ area: own, host, footer, button: foldButton, workspaceId: id,
       scope: () => this.bootstrap ? JSON.stringify([this.bootstrap.instance_id, this.bootstrap.actor]) : null,
       storage: this.storage, doc, listen: this.listen });
@@ -992,6 +1003,10 @@ export class OutlineRail {
   // holds it in its outcome. The row keeps the focus; a screen reader hears
   // where it went.
   reorder(row, delta) {
+    if (row.folder) {
+      this.folderMoves.move(row.outcome, row.folder, this.folderMoves.targets(row.outcome, row.folder)?.step(delta));
+      return;
+    }
     let scope, shown, visible, title;
     if (row.level === 1) {
       // Only outcomes the reader is on can be placed: one shown only because it is being read stands where it is.
@@ -1015,6 +1030,10 @@ export class OutlineRail {
     } else return;
     const id = row.level === 1 ? row.outcome.id : row.el.dataset.topicId, next = moved(shown, id, delta, visible);
     if (!next) { this.tree.say(`${title} is already ${delta < 0 ? 'first' : 'last'}`); return; }
+    if (book.lastUndoFor(scope)?.matches && book.entry(scope).sending) {
+      this.tree.say('Wait for the current order to save.');
+      return;
+    }
     this.save(scope, next, shown);
     const order = next.filter(each => visible.has(each));
     this.tree.say(movedWords(title, order.indexOf(id) + 1, order.length));
@@ -1028,26 +1047,127 @@ export class OutlineRail {
     if (!row || !this.handles) { this.tree.say('Open this topic in the outline to move it.'); return false; }
     this.reorder(row, delta); return true;
   }
+  async reorderDrop(outcome, group, ids, anchor, beforeAnchor) {
+    const selection = this.folderSelection, handles = this.handles;
+    if (!selection?.admits(handles)) return;
+    const scope = scopeOf(outcome.id), order = book.entry(scope);
+    if (order.sending) { this.tree.say('Wait for the current order to save.'); return; }
+    const identity = selection.identity;
+    const confirm = envelope => selection.confirmOrder(envelope, identity);
+    const previous = [...order.ids], kept = group.filter(id => ids.includes(id));
+    const rest = group.filter(id => !ids.includes(id));
+    const at = rest.indexOf(anchor);
+    if (kept.length !== ids.length || at < 0) return;
+    rest.splice(at + Number(!beforeAnchor), 0, ...kept);
+    if (rest.every((id, index) => id === group[index])) return;
+    const loaded = [...new Set([...outcome.own.querySelectorAll('a[data-topic-id]')].map(link => link.dataset.topicId))];
+    const groupIds = new Set(group);
+    let next = 0;
+    const shown = arrangeItems(loaded.map(id => ({ id })), previous).map(({ id }) => groupIds.has(id) ? rest[next++] : id);
+    const written = toSave(previous, shown);
+    let consumed = false;
+    const undoDrop = () => {
+      if (consumed) return;
+      if (order.sending || selection.pending || selection.busy) {
+        this.tree.say('Wait for the current order to save.');
+        return false;
+      }
+      const latest = book.lastUndoFor(scope);
+      if (latest && latest !== action) {
+        this.tree.say('Undo the later order change first.');
+        return false;
+      }
+      consumed = true;
+      selection.clearUndo(undoDrop);
+      if (selection.identity !== identity || !selection.admits(this.handles) ||
+          order.revision !== action.revision || !action.matches(order.ids)) {
+        book.forgetThrough(action);
+        this.tree.say('Your order changed after this drop.');
+        return;
+      }
+      book.forgetUndo(action);
+      const older = book.lastUndoFor(scope);
+      void this.saveUndo(action, previous, { exact: true, confirm }).then(result => {
+        if (result?.saved) this.tree.say('Put back as it was');
+        else if (older) book.forgetThrough(older);
+      });
+    };
+    const action = { scope, apply: undoDrop };
+    book.rememberUndo(action, written);
+    const revision = action.revision;
+    const saved = await this.save(scope, shown, null, { confirm });
+    if (!saved?.saved || selection.identity !== identity || order.revision < revision) {
+      book.forgetUndo(action);
+      return;
+    }
+    if (order.revision !== revision || !action.matches(order.ids)) return;
+    if (this.handles === handles) selection.clear();
+    const words = kept.length === 1 ? 'Reordered 1 topic' : `Reordered ${kept.length} topics`;
+    selection.offerUndo(words, undoDrop, { preserveFocus: true });
+  }
   // ⌘Z: the last move put back.
   undo() {
+    const action = book.lastUndo;
+    if (action?.apply) { action.apply(); return; }
+    if (this.folderSelection?.pending?.complete) {
+      this.tree.say('Wait for the current order to save.');
+      return;
+    }
+    if (action?.matches) {
+      const order = book.entry(action.scope);
+      if (order.sending) { this.tree.say('Wait for the current order to save.'); return; }
+      if (order.revision !== action.revision || !action.matches(order.ids)) {
+        book.forgetThrough(action);
+        this.tree.say('Your order changed after this move.');
+        return;
+      }
+    }
     const last = book.undo();
     if (!last) { this.tree.say('Nothing to put back'); return; }
-    this.save(last.scope, last.ids, null);
+    void this.saveUndo(last, last.ids);
     this.tree.say('Put back as it was');
   }
+  async saveUndo(action, ids, options = {}) {
+    const { scope, previous } = action;
+    const order = book.entry(scope), revision = order.revision;
+    let restored;
+    if (!action.matches) return this.save(scope, ids, null);
+    const result = await this.save(scope, ids, null, {
+      ...options,
+      atRevision: action.revision,
+      onCommit: (from, receipt) => {
+        if (from === revision && receipt.order_revision === revision + 1) restored = receipt;
+      },
+    });
+    if (result?.saved && previous && restored?.order_revision === order.revision &&
+        previous === book.lastUndoFor(scope) && previous.matches(restored.ids)) {
+      previous.revision = order.revision;
+    }
+    return result;
+  }
   // Shows the order at once and sends it; says what went wrong, if anything did.
-  save(scope, shown, before) {
+  save(scope, shown, before, options) {
     const sender = this.sender;
     if (!sender) return;
     const within = scope === scopeOf(null) ? null : scope.slice('topics:'.length);
+    let atRevision = options?.atRevision;
     const send = ({ ids, revision, operation }) => {
+      if (atRevision !== undefined && atRevision !== revision) return { error: { code: 'REVISION_CONFLICT' } };
+      atRevision = undefined;
       const { authority_id, authority_epoch } = sender.bootstrap.authority;
-      return sender.api.command({ v: 1, instance_id: sender.bootstrap.instance_id, operation_id: operation, kind: 'outline.order_set',
-        target: within === null ? {} : { workspace_id: within }, expected: { authority: { authority_id, authority_epoch }, order_revision: revision }, args: { ids } });
+      const envelope = { v: 1, instance_id: sender.bootstrap.instance_id, operation_id: operation, kind: 'outline.order_set',
+        target: within === null ? {} : { workspace_id: within }, expected: { authority: { authority_id, authority_epoch }, order_revision: revision }, args: { ids } };
+      const answer = options?.confirm ? options.confirm(envelope) : sender.api.command(envelope);
+      if (!options?.onCommit) return answer;
+      return Promise.resolve(answer).then(receipt => {
+        if (receipt?.status === 'committed') options.onCommit(revision, receipt.result);
+        return receipt;
+      });
     };
-    book.place(scope, shown, send, before).then(result => {
+    return book.place(scope, shown, send, before, options).then(result => {
       if (result.conflict) { this.tree.say('Your order changed on another device; this shows it now.'); this.readOrder(scope, within); }
       else if (result.failed && !reportScriptFault(result.failed)) this.tree.say(`Your order could not be saved, so it is back as it was: ${result.failed.message}`);
+      return result;
     });
   }
   // The order as Core holds it now, read with the first page of its list: the
@@ -1109,6 +1229,7 @@ export class OutlineRail {
     const folderId = pages.folderId, cardRun = cards ? this.run : null;
     return new TopicRail({ reader: this.bootstrap.actor, nameOf: id => this.handles?.displayPerson?.(id) ?? nameForId(id), pageMax: this.pageMax,
       pages, ...parts, titleLimit: this.bootstrap.limits?.topic_list_title_chars, storage: this.storage, area, outline: !cards,
+      rootScope: !folderId,
       orderHost: cards ? null : parts.host,
       aliasOf: folderId ? item => outcome.folders.aliasOf(item, folderId) : null,
       selectTopic: cards ? null : (item, link, event) => this.folderSelection?.click(outcome, item, link, event),
@@ -1183,16 +1304,31 @@ export class OutlineRail {
   }
   // Folder reads follow the primary outline paint on the background lane.
   // A route change retires this work along with all other outline reads.
-  refreshFolders(outcome) {
+  async reloadTopicPlacements(outcome, receipt) {
+    const cards = this.cardRail?.pages.workspaceId === outcome.id ? this.cardRail : null;
+    const rails = [outcome.rail, cards, ...Array.from(outcome.folders.rows.values(), row => row.rail)];
+    if (receipt?.workspace_id === outcome.id) for (const rail of rails) {
+      if (!rail || !rail.pages.folderId && (!rail.rootScope || rail.pages.outlineScope === 'flat')) continue;
+      const scope = rail.pages.folderId;
+      rail.removePlacements(receipt.changes.filter(change => leavesPlacement(change, receipt.dest, scope))
+        .map(change => change.topic_id));
+    }
+    await Promise.all([outcome.rail?.load(false, true), cards?.load(false, true)]);
+    this.refreshFolders(outcome, true);
+  }
+  refreshFolders(outcome, asked = false) {
     if (!this.handles || !this.isOpen(outcome.id) || !outcome.folders.rows.size) return;
-    if (this.folderRefresh) { this.folderRefresh.add(outcome); return; }
-    const pending = this.folderRefresh = new Set([outcome]);
+    if (this.folderRefresh) {
+      this.folderRefresh.set(outcome, asked || this.folderRefresh.get(outcome));
+      return;
+    }
+    const pending = this.folderRefresh = new Map([[outcome, asked]]);
     const handles = this.handles, run = this.run;
     this.doc.defaultView.requestAnimationFrame(() => setTimeout(async () => {
       if (this.folderRefresh !== pending) return;
       this.folderRefresh = null;
       if (run !== this.run) return;
-      const visible = [...pending].filter(each => this.isOpen(each.id) && !each.li.hidden && each.folders.rows.size);
+      const visible = [...pending.keys()].filter(each => this.isOpen(each.id) && !each.li.hidden && each.folders.rows.size);
       const countable = visible.filter(each => this.pages.loaded.has(each.id));
       const reading = this.folderRefreshReading ??= new Set();
       reading.add(pending);
@@ -1223,7 +1359,7 @@ export class OutlineRail {
         for (const each of visible) {
           if (!current()) return;
           if (!owns(each)) continue;
-          const loaded = await each.folders.load(null, () => owns(each));
+          const loaded = await each.folders.load(null, () => owns(each), pending.get(each));
           if (owns(each)) each.folders.projected = loaded && counted.has(each);
         }
       } finally {
@@ -1235,8 +1371,8 @@ export class OutlineRail {
       }
     }, 0));
   }
-  // The cards keep the complete flat list and its own paging and closed
-  // groups. Reuse the same list actions without mounting a second tree.
+  // The cards list the outcome’s top-level topics with their own paging and
+  // closed groups. The rail holds the folder tree.
   cardsFor(outcome) {
     if (this.cardRail?.pages.workspaceId === outcome.id) return this.cardRail;
     this.clearCardRail();
