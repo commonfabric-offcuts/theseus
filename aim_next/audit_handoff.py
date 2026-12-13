@@ -312,11 +312,17 @@ class AuditHandoffs:
         freeze = self._piece_freeze(db, piece["id"])
         if not freeze or freeze["judged"] or self._held(db, workspace["id"], "piece", piece["id"]):
             return None
-        review = db.execute("SELECT seq,stage_id,left_outcome,left_ms FROM pipeline_stage_entries "
+        review = db.execute("SELECT seq,stage_id,round,left_outcome,left_ms FROM pipeline_stage_entries "
                             "WHERE piece_id=? AND seq<? ORDER BY seq DESC LIMIT 1",
                             (piece["id"], entry["seq"])).fetchone()
         if (not review or review["stage_id"] != "review" or review["left_outcome"] != "approved"
                 or review["left_ms"] < freeze["at_ms"]):
+            return None
+        # With the same round and freeze a verdict could belong to the prior
+        # review. The next round gives the new approval its own identity.
+        if db.execute("SELECT 1 FROM pipeline_stage_entries WHERE piece_id=? AND seq<? "
+                      "AND stage_id='review' AND round=? AND left_ms>=? LIMIT 1",
+                      (piece["id"], review["seq"], review["round"], freeze["at_ms"])).fetchone():
             return None
         members = self._members(db, piece["id"])
         if not members:

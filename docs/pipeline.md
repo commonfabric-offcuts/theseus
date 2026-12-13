@@ -477,6 +477,9 @@ prerequisite's recorded approval stops applying and `waiting_for_live` for
 prerequisites that still need a release. The earlier items retain their
 places in Next. A stacked build can complete Review. Its release waits
 until the recorded prerequisites are Live and its base needs no recheck.
+A prerequisite that returns to Review can clear recheck with a new Audit round
+on the same freeze. Combine records the approved Wait entry it transferred so
+the dependent can recognize that source when it goes Live.
 Work in Review or landing leaves the lane free to take the next item.
 
 During an open judged window, ordinary Audit requests and Review continue.

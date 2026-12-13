@@ -1691,6 +1691,16 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
                 ordered = sorted(train_sources, key=lambda source: (source["approval"]["at_ms"], source["approval"]["seq"]))
                 if train_sources != ordered:
                     raise Refusal("JUDGED_ORDER", "Carry judged pieces in canonical approval order")
+        # A source may return to Review and re-enter Wait on the same freeze.
+        # Keep the exact approved Wait transferred by this Combine.
+        approved_build_sources = {}
+        for piece, _, _, freeze in selected:
+            if freeze and not freeze["judged"]:
+                source = self._waiting_ordinary_source(db, workspace, piece)
+                if source:
+                    approved_build_sources[piece["id"]] = {
+                        key: source[key] for key in ("wait_entry", "freeze_revision")
+                    }
         ms = _now_ms()
         release_id = "p-" + uuid.uuid4().hex[:24]
         # A topic's first piece makes it a Build topic (item 297).
@@ -1705,6 +1715,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             numbers += members
         self._enter(db, actor, {"id": release_id, "workspace_id": workspace["id"]}, first, 1, None, ms, args.get("ask_message_id"))
         payload = {"release": release_id, "pieces": list(dict.fromkeys(piece_ids)), "numbers": numbers}
+        if approved_build_sources:
+            payload["approved_build_sources"] = approved_build_sources
         if ordinary_group:
             payload["ordinary_group"] = ordinary_group
         if train_sources is not None:

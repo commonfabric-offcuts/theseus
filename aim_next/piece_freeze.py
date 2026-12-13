@@ -96,23 +96,35 @@ class PieceFreezes:
         freeze = self._piece_freeze(db, need["piece_id"])
         if not freeze or freeze["piece_revision"] != need["freeze_revision"]:
             return False
-        entry = db.execute("SELECT left_outcome FROM pipeline_stage_entries WHERE seq=? AND piece_id=?",
-                           (need["wait_entry"], need["piece_id"])).fetchone()
-        if entry and entry["left_outcome"] == "shipped":
+        original = db.execute("SELECT left_outcome FROM pipeline_stage_entries WHERE seq=? AND piece_id=?",
+                              (need["wait_entry"], need["piece_id"])).fetchone()
+        if original and original["left_outcome"] == "shipped":
             return shipped is not None
-        if not entry or entry["left_outcome"] != "combined" or not parent or parent["kind"] != "release":
+        if not parent or parent["kind"] != "release":
             return False
         if shipped:
             commit = self._release_commit(db, parent)
             if not db.execute("SELECT 1 FROM releases WHERE number=? AND commit_sha=?",
                               (shipped["release"], commit)).fetchone():
                 return False
-        # Match the source of the release transfer. A returned item can be
-        # combined again with a different source while the old entry remains.
-        return db.execute("SELECT 1 FROM pipeline_facts f, json_each(f.payload,'$.pieces') source "
+        # The release must carry this exact source. For older combines the
+        # claimant's original Wait is the only recorded approval we can use.
+        fact = db.execute("SELECT f.payload FROM pipeline_facts f, json_each(f.payload,'$.pieces') source "
                           "WHERE f.workspace_id=? AND f.kind='combine' "
-                          "AND json_extract(f.payload,'$.release')=? AND source.value=?",
-                          (workspace["id"], parent["id"], need["piece_id"])).fetchone() is not None
+                          "AND json_extract(f.payload,'$.release')=? AND source.value=? ORDER BY f.seq DESC LIMIT 1",
+                          (workspace["id"], parent["id"], need["piece_id"])).fetchone()
+        if not fact:
+            return False
+        wait = db.execute("SELECT seq,stage_id,left_outcome FROM pipeline_stage_entries WHERE piece_id=? "
+                          "AND seq<(SELECT min(seq) FROM pipeline_stage_entries WHERE piece_id=?) "
+                          "ORDER BY seq DESC LIMIT 1", (need["piece_id"], parent["id"])).fetchone()
+        if not wait or wait["stage_id"] != "wait" or wait["left_outcome"] != "combined":
+            return False
+        transfer = json.loads(fact["payload"]).get("approved_build_sources", {}).get(need["piece_id"])
+        if not transfer:
+            return wait["seq"] == need["wait_entry"]
+        return (transfer["freeze_revision"] == need["freeze_revision"]
+                and transfer["wait_entry"] == wait["seq"] >= need["wait_entry"])
 
     def _release_freeze(self, db, workspace_id, release_id):
         # The combine fact names the exact source pieces. Timestamp/member

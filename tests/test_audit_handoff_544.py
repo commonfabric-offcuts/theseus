@@ -217,6 +217,18 @@ class AuditHandoffCase(PipelineCase):
         self.rejected(self.command("pipeline.piece_start", next_args, WORKSPACE, actor="agent-a"), "NO_STARTABLE_ITEM")
 
     def test_ordinary_stack_can_land_after_its_exact_source_goes_live(self):
+        self._stacked_ordinary_release()
+
+    def test_ordinary_stack_can_land_after_reapproval_of_the_same_freeze(self):
+        self._stacked_ordinary_release(round_two="ship")
+
+    def test_ordinary_stack_keeps_recheck_after_an_unapproved_return_to_wait(self):
+        self._stacked_ordinary_release(round_two="hold")
+
+    def test_ordinary_stack_keeps_recheck_when_a_return_reuses_the_old_round(self):
+        self._stacked_ordinary_release(review_again=1)
+
+    def _stacked_ordinary_release(self, round_two=None, review_again=2):
         self.stages(dict(stage_id="build", name="Build"),
                     dict(stage_id="review", name="Review", rounds="together"),
                     dict(stage_id="wait", name="Wait to combine"),
@@ -239,18 +251,34 @@ class AuditHandoffCase(PipelineCase):
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"},
                                     {"piece_id": child}, actor="agent-a"))
         self.committed(self.command("pipeline.stage_enter", wait, {"piece_id": child}, actor="agent-a"))
+        recheck = [self.number] if round_two == "hold" or review_again == 1 else []
+        if round_two is not None or review_again == 1:
+            target = {"piece_id": self.piece}
+            self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "round": review_again,
+                                                                 "left_outcome": "sent back"}, target, actor="agent-a"))
+            self.assertEqual(self.item(item)["piece"]["build_base"]["needs_recheck"], [self.number])
+            if round_two is not None:
+                self.post(f"(codex) {round_two} item {self.number}, round 2 at {HEAD}", topic=self.topic, actor="agent-b")
+            self.committed(self.command("pipeline.stage_enter", wait, target, actor="agent-a"))
+            self.assertEqual(self.item(item)["piece"]["build_base"]["needs_recheck"], recheck)
         self.build_topic("t-source-release")
         commit = "5" * 40
         self.committed(self.command("pipeline.combine", {"topic_id": "t-source-release", "piece_ids": [self.piece],
                                                         "commit_sha": commit}, WORKSPACE, actor="agent-a"))
-        self.assertEqual(self.item(item)["piece"]["build_base"]["waiting_for_live"], [self.number])
+        pending = self.item(item)["piece"]["build_base"]
+        self.assertEqual((pending["waiting_for_live"], pending["needs_recheck"]), ([self.number], recheck))
         self.assertTrue(self.store.record_release({"release": 1, "commit": commit, "items": [self.number],
                                                   "source": "deploy", "deployed_at": "2026-11-06T05:28:35-08:00"})["recorded"])
         base = self.item(item)["piece"]["build_base"]
-        self.assertEqual((base["waiting_for_live"], base["needs_recheck"]), ([], []))
+        self.assertEqual(base["waiting_for_live"], [])
         self.build_topic("t-child-release")
-        self.committed(self.command("pipeline.combine", {"topic_id": "t-child-release", "piece_ids": [child]},
-                                    WORKSPACE, actor="agent-a"))
+        combine = self.command("pipeline.combine", {"topic_id": "t-child-release", "piece_ids": [child]},
+                               WORKSPACE, actor="agent-a")
+        self.assertEqual(base["needs_recheck"], recheck)
+        if recheck:
+            self.rejected(combine, "BUILD_BASE_WAITING")
+        else:
+            self.committed(combine)
 
     def test_unlabelled_schema_freeze_still_needs_live_after_manual_finish(self):
         self.freeze(files=("aim_next/migrations.py",))
