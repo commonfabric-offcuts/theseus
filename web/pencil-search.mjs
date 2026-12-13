@@ -24,8 +24,8 @@ const PAUSE = 150;
 const PARTIAL = 'Showing first matches; keep typing to narrow';
 
 export class PencilSearch {
-  constructor({ panel, input, list, status, scope, read, open, current, tab, scopeName, outcomes, factCard, actorName, outcomeColor, watchFacts }) {
-    Object.assign(this, { panel, input, list, status, scope, read, open, current, tab, scopeName, outcomes, factCard, actorName, outcomeColor, watchFacts });
+  constructor({ panel, input, list, status, scope, read, open, current, tab, scopeName, outcomes, factCard, modeTab, actorName, outcomeColor, watchFacts }) {
+    Object.assign(this, { panel, input, list, status, scope, read, open, current, tab, scopeName, outcomes, factCard, modeTab, actorName, outcomeColor, watchFacts });
     this.active = false;
     this.everywhere = true;
     this.groups = [];
@@ -33,6 +33,12 @@ export class PencilSearch {
     this.options = [];
     this.index = -1;
     this.version = 0;
+    this.domReady = false;
+  }
+
+  ensureDom() {
+    if (this.domReady) return;
+    const { input, list, panel, scope } = this;
     const doc = list.ownerDocument;
     this.scopeRow = doc.createElement('div');
     this.scopeRow.className = 'pencil-search-scopes';
@@ -61,26 +67,33 @@ export class PencilSearch {
     this.detail.hidden = true;
     panel.insertBefore(layout, list);
     layout.append(list, this.detail);
+    this.domReady = true;
     this.paintScopes();
-    input.addEventListener('input', event => { if (!event.isComposing) this.changed(); });
+    this.listeners = new AbortController();
+    const options = { signal: this.listeners.signal };
+    input.addEventListener('input', event => { if (!event.isComposing) this.changed(); }, options);
     input.addEventListener('compositionstart', () => {
       this.composing = true;
       this.changed();
-    });
+    }, options);
     input.addEventListener('compositionend', () => {
       this.composing = false;
       this.changed();
-    });
-    input.addEventListener('keydown', event => this.key(event));
-    list.addEventListener('mousedown', event => { if (event.target.closest('[role=option]')) event.preventDefault(); });
+    }, options);
+    input.addEventListener('keydown', event => {
+      this.key(event);
+      this.modeTab(event);
+    }, options);
+    list.addEventListener('mousedown', event => { if (event.target.closest('[role=option]')) event.preventDefault(); }, options);
     list.addEventListener('click', event => {
       const option = event.target.closest('[role=option]');
       if (option && list.contains(option)) this.choose(Number(option.dataset.index));
-    });
+    }, options);
   }
 
   setActive(active) {
     if (this.active === active) return;
+    if (active) this.ensureDom();
     this.active = active;
     const activation = this.activation = Symbol();
     this.panel.hidden = !active;
@@ -104,12 +117,13 @@ export class PencilSearch {
         if (!current() || !answer) return;
         this.outcomeList = answer;
         this.paintScopes();
-        if (this.groups.length && !this.card) this.paint(this.groups, this.lastPaint);
+        if (this.groups.length && !this.cardRequest) this.paint(this.groups, this.lastPaint);
       }).catch(() => {});
     }
   }
 
   changed(delay = PAUSE) {
+    if (!this.domReady) return;
     clearTimeout(this.timer);
     this.timer = null;
     this.version++;
@@ -290,6 +304,8 @@ export class PencilSearch {
       const first = wordTag && this.rows.length > 1 ? 1 : 0;
       const index = retained >= 0 ? retained : Math.min(selectedIndex ?? first, this.rows.length - 1);
       this.select(index, index > 0);
+    } else if (!this.card) {
+      this.cardRequest = null;
     }
   }
 
@@ -469,6 +485,9 @@ export class PencilSearch {
   }
 
   select(index, scroll = false) {
+    const row = this.rows[index];
+    // A live refresh can re-render the selected hit while its module loads.
+    if (!this.card && (row.kind !== 'knowledge' || row.id !== this.cardRequest?.id)) this.cardRequest = null;
     this.options[this.index]?.setAttribute('aria-selected', 'false');
     this.index = index;
     const option = this.options[index];
@@ -498,6 +517,7 @@ export class PencilSearch {
   choose(index, newTab = false) {
     const row = this.rows[index];
     if (!row || !this.active || !this.current()) return;
+    if (!this.card) this.cardRequest = null;
     if (row.more) {
       this.select(index);
       return this.more(row.more, index);
@@ -513,18 +533,30 @@ export class PencilSearch {
     }
     if (row.kind === 'knowledge') {
       this.select(index);
-      this.card?.dispose();
-      const current = () => this.active && this.current() && this.card === card;
-      const card = this.factCard({
-        host: this.detail, current, refresh: () => this.refreshFacts(), focus: () => this.input.focus(),
-        destinations: () => this.outcomeList?.rows ?? [],
-      });
-      this.card = card;
-      this.cardResult = row.id;
-      return card.showCard(row.id, this.input, false, null, { searchHit: row.match });
+      return this.showFact(row);
     }
     if (!newTab) this.setActive(false);
     this.open(row, { newTab });
+  }
+
+  async showFact(row) {
+    this.clearCard();
+    const request = this.cardRequest = { id: row.id };
+    const current = () => this.active && this.cardRequest === request && this.current();
+    try {
+      const createCard = await this.factCard();
+      if (!current()) return;
+      const card = this.card = createCard({
+        host: this.detail, current, refresh: () => this.refreshFacts(), focus: () => this.input.focus(),
+        destinations: () => this.outcomeList?.rows ?? [],
+      });
+      this.cardResult = row.id;
+      await card.showCard(row.id, this.input, false, null, { searchHit: row.match });
+    } catch {
+      if (!current()) return;
+      this.clearCard();
+      this.status.textContent = 'Couldn’t open the fact. Choose it again to retry.';
+    }
   }
 
   chooseTag(name, place = false) {
@@ -542,12 +574,14 @@ export class PencilSearch {
 
   clearCard({ focus = false } = {}) {
     const restoreFocus = focus && this.detail.contains(this.detail.ownerDocument.activeElement);
+    this.cardRequest = null;
     this.card?.dispose();
     this.card = this.cardResult = null;
     if (restoreFocus) this.input.focus({ preventScroll: true });
   }
 
   paintScopes() {
+    if (!this.domReady) return;
     this.allButton.textContent = this.outcomeList ? `All my outcomes (${this.outcomeList.total})` : 'All my outcomes';
     this.hereButton.textContent = this.scopeName() || 'This outcome';
     this.allButton.setAttribute('aria-pressed', String(this.everywhere));
@@ -560,5 +594,14 @@ export class PencilSearch {
   setEverywhere(everywhere) {
     this.everywhere = everywhere;
     this.paintScopes();
+  }
+
+  dispose() {
+    if (!this.domReady) return;
+    this.setActive(false);
+    this.listeners.abort();
+    this.scopeRow.remove();
+    this.detail.parentElement.replaceWith(this.list);
+    this.domReady = false;
   }
 }

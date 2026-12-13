@@ -91,6 +91,9 @@ For explicit choices on `post` or `reply`, `--closes TEXT` designates one
 A repeated operation must designate the same choice. When asking Tony
 for a verdict on finished work, including Ready for review asks on a
 cover, offer “Looks right · Mark done” first and use it as the default.
+The browser displays the choice with a check glyph and reads its full action
+as “Looks right, and mark this dossier done”. The receipt records the exact
+option text.
 
 After dotted a.m. or p.m., the splitter keeps a lowercase continuation in the
 question. A capitalized word there starts a new sentence unless it is UTC, GMT,
