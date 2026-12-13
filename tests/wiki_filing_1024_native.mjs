@@ -24,7 +24,7 @@ try {
   const count = async () => (await control({ method: 'agent_view', actor, name: 'knowledge_proposed', args: { wiki_id } })).count;
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const phone = engine === 'webkit', width = phone ? 390 : 1280;
-  const page = await browser.newPage({ viewport: { width, height: 850 }, hasTouch: phone, isMobile: phone, colorScheme: 'dark' });
+  const page = await browser.newPage({ viewport: { width, height: 850 }, hasTouch: phone, isMobile: phone, colorScheme: phone ? 'light' : 'dark' });
   page.setDefaultTimeout(8000);
   await page.addInitScript(look => localStorage.setItem('theseus-look', look), phone ? 'paper' : 'black');
   const reads = [], commands = [], modules = [];
@@ -93,6 +93,11 @@ try {
   assert.ok(marked.result.wiki_offer, JSON.stringify(marked.result));
   const offer = page.getByRole('button', { name: 'File to wiki (2)', exact: true });
   await offer.waitFor();
+  if (phone) {
+    const message = page.locator('.wiki-filing-done-notice .dossier-notice-line');
+    const line = await message.boundingBox(), action = await offer.boundingBox();
+    assert.ok(line.y + line.height <= action.y, 'the Mark done text has its own row above the actions');
+  }
   await page.screenshot({ path: join(out, engine + '-mark-done.png') });
   await press(offer);
   await sheet.getByText(/2 facts for 1 page · 1 without a page/).waitFor();

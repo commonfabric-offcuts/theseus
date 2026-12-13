@@ -6472,7 +6472,11 @@ async function addDoneFiling({ notice, root, title, wikiOffer, current }) {
     const action = button(`File to wiki (${page.proposal_count})`, () => {
       if (active()) return openWikiFilingFrom({ root, title, anchor: action, doneOnly: true });
     });
-    notice.firstChild.after(' · ', action);
+    const divider = node('span', '·', 'wiki-filing-divider');
+    divider.setAttribute('aria-hidden', 'true');
+    notice.querySelector('button')?.previousSibling?.replaceWith(divider.cloneNode(true));
+    notice.firstChild.after(divider, action);
+    notice.classList.add('wiki-filing-done-notice');
   } catch { /* Mark done and its Undo remain available after a refused offer read. */ }
 }
 // The rail reads one source; it does not open it to construct this list.

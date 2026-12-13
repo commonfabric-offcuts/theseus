@@ -1723,6 +1723,9 @@ dialog.wiki-filing {
     border-radius: .75rem .75rem 0 0;
     padding-bottom: calc(1rem + env(safe-area-inset-bottom));
   }
+  .wiki-filing-done-notice { flex-wrap: wrap; justify-content: end; row-gap: .25rem; }
+  .wiki-filing-done-notice .dossier-notice-line { flex-basis: 100%; }
+  .wiki-filing-done-notice .wiki-filing-divider { display: none; }
 }
 .wiki-filing h2 { margin: 0 0 .75rem; font: 600 1.35rem var(--knowledge-serif); }
 .wiki-filing p { margin-block: .7rem; }
