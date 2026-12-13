@@ -440,7 +440,7 @@ class Search:
             # the keys selected by the authorized scan and cursor.
             return db.execute(
                 KNOWLEDGE_HIT + " AND search_fts.rowid BETWEEN :first AND :last "
-                "AND d.id IN (SELECT value FROM json_each(:documents))",
+                "AND d.id IN (SELECT value FROM json_each(:documents)) ORDER BY search_fts.rowid DESC",
                 dict(params, first=first, last=last, documents=_json(documents)))
         return (db.execute(KNOWLEDGE_HIT + " AND search_fts.rowid=:document",
                            dict(params, document=document)).fetchone() for document in documents)
