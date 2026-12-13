@@ -108,3 +108,33 @@ replacement ID, plus an `added` row for the replacement. Change keys go
 to the fact's outcome. The commands do not read or refresh topic
 openings. Adding the Knowledge views, search, and CLI commands is part
 of later slices.
+
+## Validation and disputes
+
+`knowledge.confirm` and `knowledge.mark_wrong` take `target.fact_id` and
+`expected.fact_revision`. They take no arguments and use the same outcome
+membership and operation-replay rules as other fact writes. Their receipts
+include `validation_status` and confirmation and dispute provenance.
+
+Any member can confirm a current fact. The first confirmation from each
+actor records one `confirmed` history row and sets the latest confirmer and
+time. A repeat by that actor keeps the revision and latest confirmation, even
+after someone else confirms.
+
+Marking a current fact wrong sets its state to `wrong`, records the actor and
+time in one `marked_wrong` history entry, and removes the fact from the search
+projection in the same commit. It preserves earlier confirmations. Repeating
+the dispute at the current revision changes nothing.
+
+Core derives `unchecked`, `validated`, or `disputed` from that record. A
+dispute takes precedence over an earlier confirmation. The Core
+`knowledge_citation` view accepts an exact `fact_id` and `dossier_id`. It checks
+current access to both and that the dossier actually cited the fact. It
+returns the state, revision and validation provenance.
+
+A dispute publishes one private `knowledge_dispute` change key for each
+distinct citing dossier to each reader authorized to see both the fact and
+the dossier. Core rechecks access on the change page and includes only the
+authorized dossier ID in the returned key, so the reader can refresh its
+citation view. A dispute does not write a message or change the dossier's
+unread state. Topic opening calls no Knowledge views.
