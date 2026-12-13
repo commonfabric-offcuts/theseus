@@ -46,10 +46,11 @@ try {
       page = await context.newPage();
       page.setDefaultTimeout(8000);
       page.on('pageerror', error => report.faults.push(error.stack));
-      const folderReads = [], writes = [];
+      const folderReads = [], writes = [], operationReads = [];
       page.on('request', request => {
         if (request.url().endsWith('/api/view')) {
           const { name, args } = request.postDataJSON();
+          if (name === 'operation') operationReads.push(args.operation_id);
           if (name === 'workspace_topics' && args.scope === 'root' && args.limit === 1) folderReads.push(args);
         } else if (request.url().endsWith('/api/command')) {
           const { kind, args } = request.postDataJSON();
@@ -181,13 +182,45 @@ try {
         await undo.waitFor();
         assert.deepEqual(await state(), original.map(item => ({ ...item, home: dest.id })));
         await restore();
-        await card(ids[0]).click();
-        await page.waitForURL(target => target.searchParams.get('topic') === ids[0]);
-        steps.push('toggle, range, Escape, and plain click', 'unavailable and truncated placements', 'move, Undo, and navigation');
+        let releaseAlias, receiveAlias;
+        const held = new Promise(resolve => { releaseAlias = resolve; });
+        const aliasSaved = new Promise(resolve => { receiveAlias = resolve; });
+        const holdAlias = async route => {
+          const { kind, args } = route.request().postDataJSON();
+          if (kind !== 'folder.place' || args.mode !== 'alias') return route.fallback();
+          const answer = await route.fetch();
+          receiveAlias(await answer.json());
+          await held;
+          await route.abort('failed').catch(() => {});
+        };
+        await page.route('**/api/command', holdAlias);
+        try {
+          await card(ids[0]).click({ modifiers: [modifier] });
+          await pick('Alias');
+          const answer = await aliasSaved;
+          committed(answer);
+          await card(ids[1]).click();
+          await page.waitForURL(target => target.searchParams.get('topic') === ids[1]);
+          await page.locator('body[data-ready=true]').waitFor();
+          releaseAlias();
+          await undo.waitFor();
+          assert(operationReads.includes(answer.operation_id), 'the new document reads the original receipt');
+        } finally {
+          releaseAlias();
+          await page.unroute('**/api/command', holdAlias);
+        }
+        await page.reload();
+        await undo.waitFor();
+        await restore();
+        await page.reload();
+        await page.locator('body[data-ready=true]').waitFor();
+        assert.equal(await undo.count(), 0);
+        steps.push('toggle, range, Escape, and plain click', 'unavailable and truncated placements',
+          'move and Undo', 'lost Alias receipt and Undo survived navigation and reload');
       }
-      assert.equal(folderReads.length, 1, 'the picker reads one bounded folder tree');
-      assert.equal(writes.filter(write => write.kind === 'folder.place').length, 1);
-      assert.equal(writes.filter(write => write.kind === 'folder.place_undo').length, phone ? 2 : 1);
+      assert.equal(folderReads.length, phone ? 1 : 2, 'each picker reads one bounded folder tree');
+      assert.equal(writes.filter(write => write.kind === 'folder.place').length, phone ? 1 : 2);
+      assert.equal(writes.filter(write => write.kind === 'folder.place_undo').length, 2);
     } finally {
       await page?.unrouteAll({ behavior: 'wait' });
       await context.close();

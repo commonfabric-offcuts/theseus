@@ -6,6 +6,8 @@ import { onMac } from './writing-input.mjs';
 
 const rowSelector = 'a.nav-item[data-topic-id]';
 const UNDO_MS = 6000;
+const keptKey = 'aim-next.folder-action.v1:';
+const kindOf = mode => ({ create: 'folder.create', move: 'folder.place', alias: 'folder.place', undo: 'folder.place_undo' })[mode];
 const topicWords = count => count === 1 ? '1 topic' : `${count} topics`;
 
 export class FolderSelection {
@@ -54,6 +56,13 @@ export class FolderSelection {
       event.stopPropagation();
       this.clear();
     }, true);
+    this.doc.defaultView.addEventListener?.('pageshow', event => {
+      if (!event.persisted || !this.identity || this.busy) return;
+      this.restore();
+      this.paint();
+      this.presentUndo();
+      this.recover();
+    });
   }
 
   bind(handles) {
@@ -64,6 +73,7 @@ export class FolderSelection {
       this.pending = this.completed = this.undoNotice = null;
       this.busy = false;
       this.clear();
+      if (identity) this.restore();
     }
     if (!identity) return;
     this.mount();
@@ -72,10 +82,60 @@ export class FolderSelection {
     if (this.completed) {
       const { action, answer, handles: sentFrom } = this.completed;
       this.completed = null;
-      void this.finish(action, answer, handles === sentFrom);
+      void this.finish(action, answer, !action.restored && handles === sentFrom);
     } else if (this.pending) {
       this.say(this.busy ? 'Checking the folder change…' : 'The folder change is unconfirmed. Check the same change.');
+      this.recover();
     }
+  }
+
+  restore() {
+    const bootstrap = this.outline.handles?.bootstrap;
+    if (!bootstrap?.authority || this.outline.sessionFenced() || !this.outline.tabStorage) return;
+    let saved;
+    try {
+      saved = JSON.parse(this.outline.tabStorage.getItem(keptKey + this.identity));
+    } catch { return; }
+    this.pending = this.undoNotice = null;
+    this.recovering = false;
+    const pending = saved?.pending, envelope = pending?.envelope;
+    const authority = envelope?.expected?.authority;
+    if (typeof pending?.workspaceId === 'string' && typeof envelope?.operation_id === 'string' &&
+        typeof kindOf(pending.mode) === 'string' && envelope.kind === kindOf(pending.mode) &&
+        envelope.instance_id === bootstrap.instance_id && envelope.target?.workspace_id === pending.workspaceId &&
+        authority?.authority_id === bootstrap.authority.authority_id &&
+        authority?.authority_epoch === bootstrap.authority.authority_epoch) {
+      this.pending = { outcome: { id: pending.workspaceId }, envelope, mode: pending.mode, name: pending.name, restored: true };
+      this.recovering = true;
+    }
+    const undo = saved?.undo;
+    if (typeof undo?.workspaceId === 'string' && typeof undo.operationId === 'string' &&
+        typeof undo.words === 'string' && undo.expires > Date.now()) {
+      const change = { outcome: { id: undo.workspaceId }, operationId: undo.operationId };
+      this.undoNotice = { words: undo.words, expires: undo.expires, change };
+    }
+  }
+
+  keep() {
+    const storage = this.outline.tabStorage;
+    if (!storage || !this.identity || this.outline.sessionFenced()) return false;
+    const key = keptKey + this.identity;
+    const action = this.pending, notice = this.undoNotice;
+    const pending = action && { workspaceId: action.outcome.id, envelope: action.envelope, mode: action.mode, name: action.name };
+    const undo = notice && notice.expires > Date.now() && {
+      workspaceId: notice.change.outcome.id, operationId: notice.change.operationId, words: notice.words, expires: notice.expires,
+    };
+    try {
+      if (pending || undo) storage.setItem(key, JSON.stringify({ pending, undo }));
+      else storage.removeItem(key);
+      return true;
+    } catch { return false; }
+  }
+
+  recover() {
+    if (!this.recovering || !this.pending || !this.admits(this.outline.handles)) return;
+    this.recovering = false;
+    void this.submit(this.pending, { automatic: true });
   }
 
   button(words, act) {
@@ -278,7 +338,7 @@ export class FolderSelection {
     const handles = this.outline.handles, outcome = this.outcome;
     if (!outcome || !this.ids.size || this.busy || this.pending || !this.admits(handles)) return;
     const topic_ids = [...this.ids];
-    const envelope = this.envelope(handles, mode === 'create' ? 'folder.create' : 'folder.place',
+    const envelope = this.envelope(handles, kindOf(mode),
       { workspace_id: outcome.id }, mode === 'create' ? { name: 'New folder', topic_ids } : { mode, dest, topic_ids });
     void this.submit({ outcome, envelope, mode, name });
   }
@@ -288,7 +348,7 @@ export class FolderSelection {
       handles.readable?.() !== false && handles.topicReadAllowed?.() !== false;
   }
 
-  async receipt(handles, envelope, checking) {
+  async receipt(handles, envelope, checking, automatic = false) {
     const exact = result => result?.instance_id === envelope.instance_id && result.operation_id === envelope.operation_id &&
       result.kind === envelope.kind && result.recorded === true && ['committed', 'rejected'].includes(result.status);
     if (!checking) {
@@ -304,7 +364,9 @@ export class FolderSelection {
     try {
       const answer = await handles.view('operation', { operation_id: envelope.operation_id }, 'foreground');
       if (exact(answer)) return answer;
-      if (checking && answer?.instance_id === envelope.instance_id && answer.operation_id === envelope.operation_id &&
+      // Opening a new document checks the original receipt. Only a deliberate
+      // Check change may retry an operation the service says it has never seen.
+      if (checking && !automatic && answer?.instance_id === envelope.instance_id && answer.operation_id === envelope.operation_id &&
           answer.recorded === false && answer.status === 'unknown' && this.outline.handles === handles &&
           this.admits(handles)) return this.receipt(handles, envelope, false);
     } catch {
@@ -313,15 +375,21 @@ export class FolderSelection {
     return null;
   }
 
-  async submit(action) {
+  async submit(action, { automatic = false } = {}) {
     const handles = this.outline.handles;
     if (!action || this.busy || !this.admits(handles)) return;
     const checking = this.pending === action;
     this.pending = action;
+    const kept = this.keep();
+    if (!checking && this.surface && !kept) {
+      this.pending = null;
+      this.say('This tab could not keep the folder change. Try again.');
+      return;
+    }
     this.busy = true;
     this.paint();
     this.say(checking ? 'Checking the folder change…' : 'Saving…');
-    const answer = await this.receipt(handles, action.envelope, checking);
+    const answer = await this.receipt(handles, action.envelope, checking, automatic);
     if (this.pending !== action) return;
     this.busy = false;
     this.pending = answer ? null : action;
@@ -330,20 +398,27 @@ export class FolderSelection {
       return;
     }
     this.paint();
-    if (!answer) { this.say('The folder change is unconfirmed. Check the same change.'); return; }
-    await this.finish(action, answer, this.outline.handles === handles);
+    if (!answer) {
+      if (this.outline.handles !== handles && this.admits(this.outline.handles))
+        return this.submit(action, { automatic: true });
+      this.say('The folder change is unconfirmed. Check the same change.');
+      return;
+    }
+    await this.finish(action, answer, !action.restored && this.outline.handles === handles);
   }
 
   async finish({ outcome, mode, name }, answer, sameRun) {
     const handles = this.outline.handles;
     if (!this.admits(handles)) return;
     if (answer.status !== 'committed') {
+      this.keep();
       const words = answer.error?.message || 'The folder change was refused.';
       if (this.bar.hidden) showDossierUndo(this.doc, words, null, undefined, 'Undo', { duration: UNDO_MS });
       else this.say(words);
       return;
     }
     if (mode === 'undo') {
+      this.keep();
       this.outline.tree.say('Restored the original topic placements.');
       await this.refresh(outcome);
       return;
@@ -354,11 +429,12 @@ export class FolderSelection {
     const returnTo = this.surface ? this.anchor?.link : outcome.name;
     if (sameRun && (focused === this.doc.body || this.bar.contains(focused))) returnTo?.focus({ preventScroll: true });
     const count = result.changes?.length ?? 0;
-    if (!count) { this.outline.tree.say('The topics are already there.'); return; }
+    if (!count) { this.keep(); this.outline.tree.say('The topics are already there.'); return; }
     const change = { outcome, operationId: result.undo?.operation_id, folder: result.folder };
     const words = mode === 'create' ? `Made folder “${result.folder.name}” with ${topicWords(count)}`
       : mode === 'move' ? `Moved ${topicWords(count)} to ${name}` : `Aliased ${topicWords(count)} in ${name}`;
     this.undoNotice = { words, change, expires: Date.now() + UNDO_MS };
+    this.keep();
     this.presentUndo();
     await this.refresh(outcome);
     if (mode === 'create' && sameRun && !change.undone && handles === this.outline.handles) {
@@ -377,12 +453,12 @@ export class FolderSelection {
   }
 
   async refresh(outcome) {
-    const cards = this.outline.cardRail;
+    const cards = this.outline.cardRail, current = this.outline.outcomes.get(outcome.id);
     await Promise.all([
-      outcome.rail?.load(false, true),
+      current?.rail?.load(false, true),
       cards?.pages.workspaceId === outcome.id ? cards.load(false, true) : null,
     ]);
-    this.outline.refreshFolders(outcome);
+    if (current) this.outline.refreshFolders(current);
   }
 
   undo(change) {

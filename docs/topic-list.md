@@ -33,7 +33,11 @@ The outcome home keeps its flat list, including filed topics. Command-click
 range and Escape clears it. On a phone, hold a topic to start selecting and
 tap to add or remove topics. The shared bar moves selected topics, aliases
 them in a folder or makes a folder for them. Undo uses the original placement
-operation. The page reads the bounded folder tree when opening a destination
+operation. The browser keeps an in-flight placement command and any live Undo
+receipt for the current tab and sign-in. After navigation it checks the
+original operation. If Core reports that it never received the command, only
+an explicit Check change retries that same operation. The page reads the
+bounded folder tree when opening a destination
 picker, and Core resolves the change against the selected topics' current
 placements. If aliases were truncated, the card says “Also in more folders
 than shown” in its hover title and accessible name. Rows without placement
