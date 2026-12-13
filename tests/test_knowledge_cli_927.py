@@ -10,6 +10,21 @@ from test_agent_verbs import AgentVerbCase
 
 
 class KnowledgeCLICase(AgentVerbCase):
+    def test_cli_sets_replaces_and_clears_the_outcome_research_agent(self):
+        [first] = self.cli_rows("research-agent", "w1", "agent-b")
+        self.assertEqual(self.committed(first), {
+            "workspace_id": "w1", "previous_agent_id": None, "agent_id": "agent-b",
+        })
+        [replacement] = self.cli_rows("research-agent", "w1", "agent-a")
+        self.assertEqual(self.committed(replacement)["previous_agent_id"], "agent-b")
+        [cleared] = self.cli_rows("research-agent", "w1", "--clear")
+        self.assertEqual(self.committed(cleared), {
+            "workspace_id": "w1", "previous_agent_id": "agent-a", "agent_id": None,
+        })
+        for args in ((), ("agent-b", "--clear")):
+            code, _, _ = self.run_cli("research-agent", "w1", *args)
+            self.assertEqual(code, 2)
+
     def cli_rows(self, *args, **kwargs):
         code, output, error = self.run_cli("--json", *args, **kwargs)
         self.assertEqual(code, 0, (output, error))

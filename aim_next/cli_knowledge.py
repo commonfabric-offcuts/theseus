@@ -6,6 +6,13 @@ from .contract import _json
 
 
 def register(verb):
+    research_agent = verb("research-agent")
+    research_agent.add_argument("workspace_id")
+    choice = research_agent.add_mutually_exclusive_group(required=True)
+    choice.add_argument("agent_id", nargs="?")
+    choice.add_argument("--clear", action="store_true")
+    research_agent.add_argument("--operation")
+
     commands = verb("know").add_subparsers(dest="knowledge_action", required=True)
     for action, key in (("add", "topic_id"), ("supersede", "fact_id")):
         parser = commands.add_parser(action)
@@ -83,6 +90,15 @@ def register(verb):
 
 
 class KnowledgeVerbs:
+    def do_research_agent(self):
+        workspace = self.options.workspace_id
+        result = self.command("knowledge.research_agent", {"workspace_id": workspace},
+                              {"agent_id": self.options.agent_id}, operation=self.operation_of())
+        if result["agent_id"] is None:
+            self.out.plain(f"Cleared the research agent for {workspace}")
+        else:
+            self.out.plain(f"Research agent for {workspace} is {result['agent_id']}")
+
     def do_wiki(self):
         target = {"wiki_id": self.options.wiki_id}
         if self.options.wiki_action == "show":
