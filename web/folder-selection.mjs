@@ -356,12 +356,12 @@ export class FolderSelection {
       action.complete(answer);
       return;
     }
-    if (!this.admits(this.outline.handles)) {
-      if (answer) this.completed = { action, answer, handles };
-      return;
-    }
     this.paint();
     if (!answer) { this.say('The folder change is unconfirmed. Check the same change.'); return; }
+    if (!this.admits(this.outline.handles)) {
+      this.completed = { action, answer, handles };
+      return;
+    }
     await this.finish(action, answer, this.outline.handles === handles);
   }
 
