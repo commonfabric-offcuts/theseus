@@ -97,11 +97,12 @@ WHERE search_fts MATCH :expression AND d.source='knowledge' AND d.kind='knowledg
 ORDER BY search_fts.rowid DESC
 """
 KNOWLEDGE_HIT = """
-SELECT f.id,f.topic_id,f.subject,f.revision,f.author_id,f.created_ms,w.id AS workspace_id,w.title AS workspace_title,
+SELECT d.id AS document,f.id,f.topic_id,f.subject,f.revision,f.author_id,f.created_ms,
+       w.id AS workspace_id,w.title AS workspace_title,
        (SELECT title FROM topics WHERE id=f.topic_id) AS topic_title,
        snippet(search_fts,0,:open,:close,'…',24) AS marked
 """ + KNOWLEDGE_FROM + """
-WHERE search_fts.rowid=:document AND search_fts MATCH :expression
+WHERE search_fts MATCH :expression
 """
 
 
@@ -432,8 +433,19 @@ class Search:
                 break
         return preview
 
-    def _search_fact_hit(self, db, actor, actor_kind, document, params):
-        fact = db.execute(KNOWLEDGE_HIT, dict(params, document=document)).fetchone()
+    def _search_fact_page(self, db, documents, params):
+        first, last = min(documents), max(documents)
+        if last - first <= MAX_MATCH_ROWS:
+            # Use one posting-list seek for nearby hits, while keeping just
+            # the keys selected by the authorized scan and cursor.
+            return db.execute(
+                KNOWLEDGE_HIT + " AND search_fts.rowid BETWEEN :first AND :last "
+                "AND d.id IN (SELECT value FROM json_each(:documents))",
+                dict(params, first=first, last=last, documents=_json(documents)))
+        return (db.execute(KNOWLEDGE_HIT + " AND search_fts.rowid=:document",
+                           dict(params, document=document)).fetchone() for document in documents)
+
+    def _search_fact_hit(self, db, actor, actor_kind, fact, params):
         if fact is None:
             return None
         excerpt = _snippet(fact['marked'], params['open'], params['close'])
@@ -653,20 +665,23 @@ class Search:
             candidates = remaining[:limit]
             tags = (shown_tags(db, actor, [row['id'] for row in candidates])
                     if kind == 'dossier' and actor_kind == 'human' and candidates else {})
+            hits = {}
+            if kind == 'knowledge' and candidates and not expire():
+                db.set_progress_handler(expire, 250)
+                try:
+                    for fact in self._search_fact_page(db, [row['_ordinal'] for row in candidates], params):
+                        hit = self._search_fact_hit(db, actor, actor_kind, fact, params)
+                        if hit is not None:
+                            hits[fact['document']] = hit
+                except sqlite3.OperationalError as error:
+                    if not budget_finished or str(error) != 'interrupted':
+                        raise
+                finally:
+                    db.set_progress_handler(None, 0)
             page, page_bytes = [], 0
             for row in candidates:
                 if kind == 'knowledge':
-                    if expire():
-                        break
-                    db.set_progress_handler(expire, 250)
-                    try:
-                        hit = self._search_fact_hit(db, actor, actor_kind, row['_ordinal'], params)
-                    except sqlite3.OperationalError as error:
-                        if not budget_finished or str(error) != 'interrupted':
-                            raise
-                        break
-                    finally:
-                        db.set_progress_handler(None, 0)
+                    hit = hits.get(row['_ordinal'])
                     if hit is None:
                         continue
                     row.update(hit)
