@@ -302,7 +302,7 @@ VIEWS = {
     "pipeline_day_cover": {"workspace_id"},
     "pipeline_audit_window": {"workspace_id"},
     "pipeline_predictions": {"workspace_id", "piece_ids", "from_ms", "until_ms", "work_class"},
-    "pipeline_report": {"workspace_id", "day"},
+    "pipeline_report": {"workspace_id", "day", "window"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
     "internal_link": {"kind", "id", "revision"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},

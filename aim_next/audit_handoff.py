@@ -302,7 +302,8 @@ class AuditHandoffs:
         opened = now if args["open"] else previous.get("opened_ms")
         paused = [] if args["open"] else self._judged_work(db, workspace_id, _open_pieces(db, workspace_id))
         record = dict(revision=previous["revision"] + 1, open=args["open"], inferred=False,
-                      opened_ms=opened, closed_ms=None if args["open"] else now, by=actor, at_ms=now, paused=paused)
+                      opened_ms=opened, closed_ms=None if args["open"] else now, by=actor, at_ms=now,
+                      paused=paused, workspace_id=workspace_id)
         _save(db, WINDOW + workspace_id, record)
         self._bump(db, workspace_id, "audit-window")
         return record, []
