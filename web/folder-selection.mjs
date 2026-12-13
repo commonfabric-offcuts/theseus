@@ -126,14 +126,18 @@ export class FolderSelection {
     const max = this.outline.bootstrap.limits?.folder_topic_ids;
     if (!Number.isSafeInteger(max)) return true;
     const selected = new Set(this.ids);
+    const current = selected.size ? null : this.outline.currentTopicIn(outcome.id);
     if (range) {
       const rows = this.rows(outcome), target = rows.indexOf(link);
-      const from = this.anchor?.outcome === outcome ? rows.indexOf(this.anchor.link) : -1;
-      const first = from < 0 ? target : from;
+      const opened = rows.filter(row => row.dataset.topicId === current?.id);
+      const anchor = opened.find(row => !row.hasAttribute('data-folder-alias')) ?? opened[0] ??
+        (this.anchor?.outcome === outcome ? this.anchor.link : null);
+      const from = rows.indexOf(anchor), first = from < 0 ? target : from;
       if (!toggle) selected.clear();
       for (const row of rows.slice(Math.min(first, target), Math.max(first, target) + 1)) selected.add(row.dataset.topicId);
-      if (from < 0) this.anchor = { outcome, link };
+      this.anchor = { outcome, link: from < 0 ? link : anchor };
     } else {
+      if (current?.kind === 'topic' && !current.build && current.id !== item.id) selected.add(current.id);
       if (selected.has(item.id)) selected.delete(item.id);
       else selected.add(item.id);
       this.anchor = { outcome, link };
@@ -307,13 +311,25 @@ export class FolderSelection {
       else this.say(words);
       return;
     }
+    const result = answer.result;
+    const focused = this.doc.activeElement;
+    const row = focused?.closest(rowSelector);
+    if (outcome.topics.contains(row)) {
+      const scope = row.closest('.ol-folder')?.dataset.folderId ?? null;
+      const change = result.changes?.find(each => each.topic_id === row.dataset.topicId);
+      if (change && change.after.home !== scope && !(scope === result.dest && change.after.alias)) {
+        // This row is leaving its list. Move keyboard focus before the list
+        // rereads so its focus retention cannot keep the old placement.
+        const home = outcome.folders.rows.get(change.after.home);
+        const next = home?.button.getClientRects().length ? home.button : outcome.name;
+        next.focus({ preventScroll: true });
+      }
+    }
     if (mode === 'undo') {
       this.outline.tree.say('Restored the original topic placements.');
       await this.refresh(outcome);
       return;
     }
-    const result = answer.result;
-    const focused = this.doc.activeElement;
     this.clear();
     if (sameRun && (focused === this.doc.body || this.bar.contains(focused))) outcome.name.focus({ preventScroll: true });
     const count = result.changes?.length ?? 0;
@@ -354,8 +370,7 @@ export class FolderSelection {
   }
 
   async refresh(outcome) {
-    await outcome.rail?.load(false, true);
-    this.outline.refreshFolders(outcome);
+    await this.outline.reloadTopicPlacements(outcome);
   }
 
   undo(change) {

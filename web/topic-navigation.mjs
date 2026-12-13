@@ -468,8 +468,8 @@ export function revealTopicGroup(group) {
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, aliasOf = null, selectTopic = null, orderHost = host }) {
-    Object.assign(this, { pages, host, more, retry, message, read, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, aliasOf, selectTopic });
+  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, orderHost = host }) {
+    Object.assign(this, { pages, host, more, retry, message, read, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
@@ -761,7 +761,7 @@ export class TopicRail {
     this.painted?.();
   }
   matchOutlineScope(read = []) {
-    if (!this.outline || this.pages.folderId) return;
+    if (!this.rootScope || this.pages.folderId) return;
     for (const list of this.lists.slice(1)) {
       if (!read.includes(list) && list.pages.started && list.pages.outlineScope !== this.pages.outlineScope)
         list.pages = list.pages.empty();
@@ -802,10 +802,10 @@ export class TopicRail {
     let mode = this.pages.outlineScope;
     const reading = list => async args => {
       const folder = this.pages.folderId;
-      const scoped = folder ? { folder_id: folder } : this.outline &&
+      const scoped = folder ? { folder_id: folder } : this.rootScope &&
         (mode === 'root' || list === this.lists[0] && !args.cursor) ? { scope: 'root' } : {};
       const answer = await this.read({ workspace_id: this.pages.workspaceId, ...listArgs(list.name, this.pages.apart), ...scoped, ...args }, openingTrigger);
-      if (!this.outline || folder) return answer;
+      if (!this.rootScope || folder) return answer;
       const outlineScope = answer.outline_scope ?? (scoped.scope ? 'root' : 'flat');
       if (list === this.lists[0] && !args.cursor) mode = outlineScope;
       return { ...answer, outline_scope: outlineScope };
@@ -830,7 +830,7 @@ export class TopicRail {
     for (const list of lists) list.reading = true;
     // Match closed-topic reads to the scope the first open page confirms.
     const readLists = async () => {
-      if (this.outline && !this.pages.folderId && !target) {
+      if (this.rootScope && !this.pages.folderId && !target) {
         await read(lists[0]);
         return Promise.all(lists.slice(1).map(read));
       }
