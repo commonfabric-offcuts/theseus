@@ -933,6 +933,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
     def _view_workspaces(self, db, actor, args):
         limit = _page_size(args)
         reached, ended = args.get("reached", False), args.get("ended", False)
+        choices_only = args.get("choices_only", False)
+        if not isinstance(choices_only, bool):
+            raise Refusal("INVALID_ARGUMENT", "choices_only is true or false")
         if not isinstance(reached, bool):
             raise Refusal("INVALID_ARGUMENT", "reached is true or false")
         if not isinstance(ended, bool):
@@ -949,6 +952,15 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                           "FROM workspace_members AS m JOIN workspaces AS w ON w.id=m.workspace_id "
                           "WHERE m.actor_id=? AND m.workspace_id>? AND " + which + " ORDER BY m.workspace_id LIMIT ?",
                           (actor, args.get("cursor", ""), limit + 1)).fetchall()
+
+        def choice(row):
+            title, truncated = _prefix(row["title_prefix"])
+            return {"id": row["id"], "owner_id": row["owner_id"], "coordinator_id": row["coordinator_id"],
+                    "title": title, "title_truncated": truncated, "version": row["version"]}
+
+        if choices_only:
+            return _bounded_page({"instance_id": self.instance_id}, rows, limit, choice, "id")
+
         reached_count = db.execute("SELECT count(*) FROM workspace_members m JOIN outcome_reached r ON r.workspace_id=m.workspace_id "
                                    "WHERE m.actor_id=?", (actor,)).fetchone()[0]
         ended_count = db.execute("SELECT count(*) FROM workspace_members m JOIN workspaces w ON w.id=m.workspace_id "
@@ -962,7 +974,6 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             total[1] += addressed
 
         def item(row):
-            title, truncated = _prefix(row["title_prefix"])
             unread, addressed = totals.get(row["id"], (0, 0))
             # The part of them in its open Build topics (item 297), which the outline shows on the outcome's row, since
             # the right rail, not the outline, lists those topics.
@@ -971,8 +982,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             facts = self._kind_facts(db, row)
             # Its conversation, so a press on it can open that (null for one made before version 28 and not yet started).
             conversation = self._conversation_of(db, row["id"])
-            return {"id": row["id"], "owner_id": row["owner_id"], "coordinator_id": row["coordinator_id"], "title": title, "conversation_id": conversation["id"] if conversation else None,
-                    "title_truncated": truncated, "version": row["version"],
+            return {**choice(row), "conversation_id": conversation["id"] if conversation else None,
                     "unread": unread, "addressed": addressed, "build": build, "kind": facts["kind"],
                     "reached_ms": facts["reached"]["ms"] if facts["reached"] else None,
                     "end": end_view(self._end(db, row["id"])),

@@ -1,6 +1,26 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AgentCreation } from '../web/agent-creation.mjs';
+import { AgentCreation, AgentDraft } from '../web/agent-creation.mjs';
+
+test('the agent outcome picker reads choices through every page', async () => {
+  const calls = [];
+  const outcomes = [{ id: 'primary', title: 'Primary' }, { id: 'secondary', title: 'Secondary' }];
+  const draft = {
+    current: () => true,
+    workspace: 'primary',
+    read: async (name, args) => {
+      calls.push({ name, args });
+      return args.cursor === undefined
+        ? { items: [outcomes[0]], next_cursor: 'primary' }
+        : { items: [outcomes[1]], next_cursor: null };
+    },
+  };
+  assert.deepEqual(await AgentDraft.prototype.readOutcomes.call(draft), outcomes);
+  assert.deepEqual(calls, [
+    { name: 'workspaces', args: { choices_only: true, limit: 100 } },
+    { name: 'workspaces', args: { choices_only: true, limit: 100, cursor: 'primary' } },
+  ]);
+});
 
 test('hosted creation writes the kickoff prompt with the seat and keeps the Core baseline', async () => {
   const requests = [];
