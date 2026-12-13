@@ -38,6 +38,7 @@ and delete take the last known folder revision with `--expected`.
 | `folder.create` | `{workspace_id}` | `{name, parent_id?, topic_ids?}` | No folder revision |
 | `folder.rename` | `{workspace_id, folder_id}` | `{name}` | `folder_revision` |
 | `folder.delete` | `{workspace_id, folder_id}` | `{}` | `folder_revision` |
+| `folder.edit_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
 | `folder.move` | `{workspace_id, folder_id}` | `{parent_id, before_id?}` | `folder_revision` |
 | `folder.move_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
 | `folder.place` | `{workspace_id}` | `{topic_ids, dest, mode}` | No folder revision |
@@ -56,12 +57,24 @@ name, position, revision, creator and creation time. Creation also returns
 `previous_homes`, a list of `{topic_id, folder_id}` in request order, with a
 null folder for an outermost home. Creation also returns
 `workspace_id`, `dest`, `changes` and `undo` in the placement receipt shape.
-Delete returns
-`{folder_id, parent_id, revision, topics_moved, children_moved}`. The folder's
+Rename returns `workspace_id`, `previous_name` and `undo` alongside the
+updated `folder`. Delete returns `workspace_id`, `folder_id`, `folder_name`,
+`parent_id`, `revision`, `topics_moved`, `children_moved` and `undo`. The folder's
 child folders are appended one level up in their existing sibling order.
 Its home topics move up to the parent, replacing an alias there for the same
 topic. At the outermost level their home is implicit. The deleted folder's
 aliases disappear. Topics and aliases in other surviving folders are kept.
+
+Use the rename or delete receipt's `undo.operation_id` with `folder.edit_undo`
+in the same outcome and as the same actor. Rename Undo restores the old name.
+Delete Undo restores the folder's ID, parent and position, lifts its child
+folders back into place, and restores its home topics and aliases, including
+any parent alias that was replaced by a home. Topic order is kept. If an
+affected folder or placement changed, the original slot has other occupants,
+or the tree can no longer fit the restored folder, Core refuses the entire Undo with `REVISION_CONFLICT`.
+Undo returns the resulting `folder`, `workspace_id` and `undo_of`.
+Retrying with the same request ID replays the receipt. The folder menu offers
+Undo for six seconds after renaming or deleting.
 
 ### Move a folder
 
