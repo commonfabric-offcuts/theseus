@@ -2,6 +2,9 @@ from __future__ import annotations
 
 """Storage, history and the transactional search projection for Knowledge."""
 
+import json
+import sqlite3
+import time
 import uuid
 
 from .contract import LIMITS, READABLE, Refusal, _identifier, _json, _page_size, _prefix, _revision
@@ -9,6 +12,7 @@ from .delivery import _now_ms
 from .file_tags import FILE_AVAILABLE, visible_file_carrier
 from .message_edit import withheld
 from .search_index import INSERT as SEARCH_INSERT
+from .search_query import match_expression
 from .stacks import StackRoots
 from .whispers import VISIBLE
 from .workspace_links import canonical_url, unsafe_text
@@ -192,6 +196,28 @@ _FACT_READ_FIELDS = ("id", "workspace_id", "topic_id", "kind", "subject", "words
                      "unchecked", "confirmed_by", "confirmed_ms", "wrong_by", "wrong_ms")
 _KNOWLEDGE_WORKSPACE_READABLE = ("(w.owner_id=? OR EXISTS (SELECT 1 FROM workspace_members member "
                                   "WHERE member.workspace_id=w.id AND member.actor_id=?))")
+
+RECALL_LIMIT = 30
+RECALL_SECONDS = .075
+RECALL_INDEX_PROBE = 1536
+RECALL_READABLE = _KNOWLEDGE_WORKSPACE_READABLE.replace("?", ":actor")
+RECALL_MATCHES = """
+    SELECT f.id,f.revision FROM search_fts
+    CROSS JOIN search_documents d ON d.id=search_fts.rowid
+    CROSS JOIN knowledge_facts f ON f.id=d.source_id AND f.topic_id=d.scope_id
+    CROSS JOIN workspaces w ON w.id=f.workspace_id
+    WHERE search_fts MATCH :expression AND d.source='knowledge' AND d.kind='knowledge'
+      AND f.state='current' AND (:workspace IS NULL OR f.workspace_id=:workspace)
+      AND search_fts.rowid BETWEEN :first AND :last
+      AND """ + RECALL_READABLE + " ORDER BY search_fts.rowid DESC LIMIT :limit"
+
+RECALL_RESULTS = """
+    SELECT f.id,f.revision,f.topic_id,f.workspace_id,f.kind,f.subject,f.words
+    FROM json_each(:matches) match
+    CROSS JOIN knowledge_facts f ON f.id=json_extract(match.value,'$[0]')
+      AND f.revision=json_extract(match.value,'$[1]') AND f.state='current'
+    CROSS JOIN workspaces w ON w.id=f.workspace_id
+    WHERE """ + RECALL_READABLE + " ORDER BY match.key"
 
 
 def _fact_read_columns(alias=None):
@@ -491,6 +517,63 @@ class Knowledge:
         db.execute("UPDATE knowledge_facts SET state='retired',revision=revision+1 WHERE id=?", (fact["id"],))
         return self._change_knowledge_fact(db, actor, envelope, fact, "retired",
                                            {"before": {"state": fact["state"]}, "after": {"state": "retired"}})
+
+    def _command_knowledge_recall(self, db, actor, envelope):
+        args = envelope["args"]
+        if envelope["target"] or set(args) - {"query", "workspace_id", "everywhere", "limit"}:
+            raise Refusal("INVALID_ARGUMENT", "Recall names search words, a scope and an optional limit")
+        expression = match_expression(args.get("query"))
+        scope = self._search_scope(db, actor, args, default_hint="Choose --outcome or --all when there is no single outcome")
+        limit = args.get("limit", 10)
+        if type(limit) is not int or not 1 <= limit <= RECALL_LIMIT:
+            raise Refusal("INVALID_ARGUMENT", f"Recall limit must be between 1 and {RECALL_LIMIT}")
+        matches, timed_out = [], False
+        deadline = time.monotonic() + RECALL_SECONDS
+        params = {"actor": actor, "workspace": scope.get("outcome"), "expression": expression, "limit": limit + 1}
+
+        def expire():
+            nonlocal timed_out
+            timed_out = time.monotonic() >= deadline
+            return timed_out
+
+        db.set_progress_handler(expire, 250)
+        try:
+            count, first, last = db.execute(
+                "SELECT count(*),min(id),max(id) FROM (SELECT id FROM search_documents "
+                "INDEXED BY search_document_source WHERE source='knowledge' LIMIT ?)",
+                (RECALL_INDEX_PROBE + 1,),
+            ).fetchone()
+            if count:
+                # A complete probe lets FTS skip matching non-fact rows
+                # outside the indexed facts' interval.
+                if count > RECALL_INDEX_PROBE:
+                    first, last = 0, 2**63 - 1
+                params.update(first=first, last=last)
+                for row in db.execute(RECALL_MATCHES, params):
+                    matches.append([row["id"], row["revision"]])
+        except sqlite3.OperationalError:
+            if not timed_out:
+                raise
+        finally:
+            db.set_progress_handler(None, 0)
+        partial = timed_out or len(matches) > limit
+        matches = matches[:limit]
+        now = _now_ms()
+        db.executemany("INSERT INTO knowledge_uses(fact_id,user_id,at_ms) VALUES (?,?,?)",
+                       ((fact_id, actor, now) for fact_id, _ in matches))
+        return {"scope": scope, "matches": matches, "partial": partial}, []
+
+    def _view_knowledge_recall(self, db, actor, args):
+        operation = _identifier(args.get("operation_id"), "operation_id")
+        row = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=? AND kind='knowledge.recall'",
+                         (actor, operation)).fetchone()
+        receipt = json.loads(row["outcome"]) if row else {}
+        if receipt.get("status") != "committed":
+            raise Refusal("NOT_FOUND", "No recorded Knowledge recall for this operation")
+        result = receipt["result"]
+        items = [dict(row) for row in db.execute(RECALL_RESULTS, {"actor": actor, "matches": _json(result["matches"])})]
+        return {"instance_id": self.instance_id, "scope": result["scope"], "items": items,
+                "partial": result["partial"] or len(items) < len(result["matches"])}
 
     def _command_knowledge_pin(self, db, actor, envelope):
         args = envelope["args"]
