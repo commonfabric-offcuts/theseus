@@ -223,6 +223,26 @@ class PipelineVerbs:
         for release in answer["shipments"]:
             if release["items"]:
                 self.out.plain(f"  Release {release['release']} at {stamp(release['deployed_ms'])} · {_and(release['items'])}")
+        drift = answer.get("speed_window_card_drift")
+        if drift is not None:
+            def release_range(cohort):
+                first, last = cohort["first_release"], cohort["last_release"]
+                if first is None:
+                    return "no measured releases"
+                span = f"R{first}" if first == last else f"R{first}–R{last}"
+                count = cohort["count"]
+                return f"{span} ({count} measured)"
+
+            recent = release_range(drift["recent"])
+            baseline = release_range(drift["baseline"])
+            label = "Load-adjusted speed-window-card drift"
+            if drift["status"] == "insufficient_data":
+                self.out.plain(f"{label} · insufficient data · recent {recent} · baseline {baseline}")
+            else:
+                warning = "WARNING · " if drift["status"] == "warning" else ""
+                self.out.plain(f"{warning}{label} {drift['drift_ms']:+.2f} ms · "
+                               f"SE {drift['standard_error_ms']:.2f} ms · {recent} vs {baseline} · "
+                               f"warning threshold +{drift['threshold_ms']} ms")
         self.out.plain(f"Wait arrivals {counts['wait_arrivals']}")
         for wait in answer["wait_arrivals"]:
             self.out.plain(f"  {stamp(wait['entered_ms'])} · round {wait['round']} · {_and(wait['items'])}")
