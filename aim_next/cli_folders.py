@@ -30,10 +30,14 @@ def register(verb, parser_class):
     delete.add_argument("--expected", type=int, required=True)
 
     move = action("move")
-    move.add_argument("topic_ids", nargs="+")
+    move.add_argument("topic_ids", nargs="*")
+    move.add_argument("--folder", dest="folder_id")
+    move.add_argument("--before")
+    move.add_argument("--expected", type=int)
     destination = move.add_mutually_exclusive_group(required=True)
     destination.add_argument("--to", dest="destination")
     destination.add_argument("--root", dest="destination", action="store_const", const=None)
+    action("undo-move").add_argument("move_operation_id")
     for name, flag in (("alias", "--to"), ("unalias", "--from")):
         placement = action(name)
         placement.add_argument("topic_ids", nargs="+")
@@ -64,7 +68,24 @@ class FolderVerbs:
             else:
                 self.out.plain("deleted folder %(folder_id)s and moved %(topics_moved)d home topics "
                                "and %(children_moved)d child folders up" % result)
+        elif verb == "undo-move":
+            target["operation_id"] = options.move_operation_id
+            folder = self.command("folder.move_undo", target, {}, operation=operation)["folder"]
+            self.out.plain("restored folder %(id)s at revision %(revision)s" % folder)
+        elif verb == "move" and options.folder_id is not None:
+            if options.topic_ids or options.expected is None:
+                self.refuse("INVALID_ARGUMENT", "Move one folder with --expected and no topic IDs")
+            target["folder_id"] = options.folder_id
+            args = {"parent_id": options.destination}
+            if options.before is not None:
+                args["before_id"] = options.before
+            result = self.command("folder.move", target, args, {"folder_revision": options.expected}, operation=operation)
+            folder = result["folder"]
+            self.out.plain("moved folder %s at revision %d (Undo operation %s)" %
+                           (folder["id"], folder["revision"], result["undo"]["operation_id"]))
         else:
+            if verb == "move" and (not options.topic_ids or options.before is not None or options.expected is not None):
+                self.refuse("INVALID_ARGUMENT", "Move topic IDs, or use --folder with the folder's revision")
             args = {"topic_ids": options.topic_ids, "dest": options.destination, "mode": verb}
             result = self.command("folder.place", target, args, operation=operation)
             self.out.plain("%s: %d topics changed, %d unchanged" % (verb, len(result["changes"]), len(result["unchanged"])))

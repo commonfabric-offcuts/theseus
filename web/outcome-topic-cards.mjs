@@ -1,4 +1,5 @@
-import { arrange, paintMarks } from './topic-navigation.mjs';
+import { arrange, hasPlacement, paintMarks } from './topic-navigation.mjs';
+import { menuDoor } from './menu-door.mjs';
 import { timeNode } from './times.mjs';
 import { revealSelection } from './reveal.mjs';
 import { waitsOn, stateLabel } from './topic-state.mjs';
@@ -7,12 +8,36 @@ import { retiredName } from './retired-actors.mjs';
 import { paintByline } from './message-attribution.mjs';
 
 // No read function or rail DOM: TopicRail.presentation() supplies values and
-// acts from the outcome's flat list owner.
+// acts from the outcome's list owner.
 export class OutcomeTopicCards {
-  constructor({ host, doc = host.ownerDocument, color = defaultColor, named = id => id, painted = () => {} }) {
-    Object.assign(this, { host, doc, color, named, painted });
+  constructor({ host, doc = host.ownerDocument, color = defaultColor, named = id => id, painted = () => {}, selectTopic }) {
+    Object.assign(this, { host, doc, color, named, painted, selectTopic });
     this.sections = new Map(); this.cards = new Map();
     this.items = new Map(); this.filterActor = null;
+    if (selectTopic) this.installTouchSelection();
+  }
+  installTouchSelection() {
+    const locate = target => target.closest?.('a[data-folder-selectable]');
+    const phone = this.doc.defaultView?.matchMedia?.('(max-width: 760px)');
+    const section = this.host.parentElement;
+    let held = false;
+    section.addEventListener('pointerdown', event => {
+      held = false;
+      this.touchCard = phone?.matches && event.isPrimary && event.pointerType === 'touch' ? locate(event.target) : null;
+    }, true);
+    section.addEventListener('click', event => {
+      // The bar can appear under the finger. Its buttons require a new tap.
+      if (!held || event.detail === 0) return;
+      held = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+    this.host.addEventListener('contextmenu', event => {
+      if (this.touchCard && this.touchCard === locate(event.target)) event.preventDefault();
+    });
+    menuDoor(this.host, locate, card => {
+      held = this.selectTopic(this.items.get(card.dataset.topicId), card, null, { hold: true });
+    }, { context: false, keyboard: false, touchHold: () => phone?.matches });
   }
   node(tag, className, text) {
     const node = this.doc.createElement(tag); node.className = className;
@@ -77,8 +102,19 @@ export class OutcomeTopicCards {
         ids.add(item.id);
         this.items.set(item.id, item);
         let card = this.cards.get(item.id);
-        if (!card) { card = this.node('a', 'outcome-topic-card'); card.dataset.topicId = item.id; this.cards.set(item.id, card); }
-        card.href = href; card.onclick = activate;
+        if (!card) {
+          card = this.node('a', 'outcome-topic-card');
+          card.dataset.topicId = item.id;
+          card.draggable = false;
+          this.cards.set(item.id, card);
+        }
+        card.toggleAttribute('data-folder-selectable', Boolean(this.selectTopic) && hasPlacement(item));
+        card.href = href;
+        card.onclick = event => {
+          const touch = event?.detail > 0 && this.touchCard === card;
+          this.touchCard = null;
+          if (!this.selectTopic?.(item, card, event, { touch })) return activate(event);
+        };
         card.onfocus = () => { this.lastTopicId = item.id; };
         const latest = item.latest_message;
         const color = latest ? messageColor(latest, presentation.reader, this.color) : null;
@@ -89,6 +125,11 @@ export class OutcomeTopicCards {
         if (card.drawn !== signature) {
           const title = this.node('span', 'outcome-topic-title', item.title);
           paintMarks(title, item, presentation.reader);
+          if (item.aliases_truncated && hasPlacement(item)) {
+            const more = 'Also in more folders than shown';
+            card.title = more;
+            title.append(this.node('span', 'sr-only', ' · ' + more));
+          } else card.removeAttribute('title');
           const meta = this.node('span', 'outcome-topic-meta');
           const n = Number.isSafeInteger(item.message_count) ? item.message_count : 0;
           card.dataset.sheets = String(n >= 10 ? 2 : n >= 2 ? 1 : 0);

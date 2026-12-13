@@ -205,6 +205,8 @@ above; `binding`, `view` and `command` are unchanged.
 | `topics OUTCOME [--archived]` | Lists an outcome's topics, latest activity first, each with where it stands, then the done ones under `done (N):`, and says how many are archived; `--archived` lists only its archived topics ([topic-list.md](topic-list.md)). |
 | `folder new OUTCOME NAME [--parent FOLDER] [--topic TOPIC]…` | Creates a folder and optionally moves the supplied topics into it in the same write. Prints the new folder ID and revision. |
 | `folder move OUTCOME TOPIC… (--to FOLDER \| --root)` | Moves the topics' homes to the folder or the outcome's outermost level. |
+| `folder move OUTCOME --folder F (--to P \| --root) [--before S] --expected REV` | Moves a folder within its outcome. Use the folder's current revision. It can be placed before a destination sibling or appended. Prints the operation ID for Undo. |
+| `folder undo-move OUTCOME OPERATION` | Reverses one of your folder moves if its affected folders still match the receipt. |
 | `folder alias OUTCOME TOPIC… --to FOLDER`, `folder unalias OUTCOME TOPIC… --from FOLDER` | Adds or removes aliases and leaves the topics' homes in place. |
 | `folder rename OUTCOME FOLDER NAME --expected REV`, `folder delete OUTCOME FOLDER --expected REV` | Renames or deletes at the supplied folder revision. Delete moves the folder's children and home topics one level up. |
 | `read TOPIC [--after SEQ \| --dossier ROOT [--before SEQ]] [--limit N]` | Prints messages with sequence (instance-wide, so not contiguous within a topic), ID, author, addressees, full body and one line per attachment (see [Attachments](#attachments)). An authored exchange label appears in the heading. The dossier form shows derived exchange membership, state and readable continuations. An edited message prints its latest words, with "(edited, revision N)" after its heading; the `source` view carries `revision` and `edited_ms` too. A message its author has open in Edit prints "(held: its author is editing it)" in place of its words, and a `[waiting]` line on it prints "(held)"; the views carry `withheld: true` ([message-edit.md](message-edit.md#holding-a-message-while-it-is-edited)). Acknowledges nothing. |
@@ -300,13 +302,41 @@ leave the edit: its delivery is not pending, so `inbox` leaves it out,
 `MESSAGE_HELD` (not recorded). When the edit ends it arrives again as a
 delivery, with its latest words.
 
+## Wiki pages
+
+Use `aim-next page new TOPIC --name NAME --kind KIND`, then
+`aim-next page show PAGE` to read its values. Use `--history` to include
+earlier values and `--cursor` to continue a page. `page rename PAGE --name NAME`,
+`page retire PAGE`, and `page done PAGE [--clear]` change the page.
+
+`page duplicates OUTCOME NAME` checks matching page names and current facts
+that mention the name before creation. `page kinds OUTCOME` lists the kinds
+already used. Making another page with the same name is permitted.
+
+`fact place FACT --page PAGE --field FIELD --section SECTION --expected REVISION`
+places or moves the same fact. Use `--cardinality one` when first defining a
+one-value field. `--value VALUE` supplies its short display value, and
+`--clear-value` clears it. See the
+[Knowledge contract](knowledge.md#wiki-pages-and-fields) for receipts and reads.
+
 ## Search
+
+Use `search QUERY --wiki WIKI` to search one Wiki. Add
+`--include-set-aside` to include a separate set-aside results group.
+When following a search cursor, repeat the Wiki scope and inclusion choice.
+
 
 `search QUERY [--everywhere | --outcome O | --topic T] [--kinds K,K] [--limit N] [--more CURSOR] [--json]`
 uses the same Core search as the server. The default scope is the hosted
 seat's outcome or the actor's single readable outcome. When scope is
 ambiguous, choose `--outcome` or `--topic`. Use `--everywhere` to search
-across everything the actor can read.
+across everything the actor can read. Knowledge leads the default groups.
+A Knowledge hit carries `outcome: {id, title}`, `match.fact_id`, `match.revision`,
+and up to two `sources: [{kind, ref, label}]`. Its URL opens the fact's topic.
+Knowledge uses the existing outcome membership rule, including in a topic's
+search, and includes only current facts. Source previews check what the reader
+can open. A file is included if it is readable through a message in the
+fact's topic or is the reader's own ready attachment.
 Words are case-insensitive and all are required. Quoted phrases match whole
 words in order. If the query ends in an unquoted word, that word matches as a
 prefix.
@@ -320,9 +350,10 @@ and opens at a readable message in a topic where the person tagged it.
 The default is ten results per group, with a limit of 30. Archived dossiers
 are included and marked. Select `item` or `trash` to search those groups.
 A complete group carries its visible total and a cursor for more. JSON
-reports `partial` when the query reaches its budget and returns the results
-it has, with totals and cursors unavailable for that pass. Excerpts are plain
-text of at most 160 characters, with offsets for the match.
+reports `partial` if any scan reaches its budget. An incomplete scan returns
+the results it has with null totals and cursors for its groups. The other
+groups keep their totals and cursors when their scan completed. Excerpts are
+plain text of at most 160 characters, with offsets for the match.
 
 ## Asking and telling
 
@@ -423,6 +454,17 @@ default reply addressed to the author of an open Ask waiting on the writer
 is a Tell that settles that Ask if a written answer is allowed. Other unclear
 default replies become Asks that a named agent can close for themselves with
 `message.thumb` or `delivery.ack`. The message read still carries `ask` or `tell`.
+
+## Knowledge
+
+- `know add TOPIC --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` adds a fact. Sources default to an empty list and may be given as a JSON array of source pointers.
+- `know supersede FACT --expected REVISION --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` replaces a fact in its topic.
+- `know retire FACT --expected REVISION [--operation ID]` retires a fact.
+- `know search QUERY [--outcome OUTCOME | --all] [--limit N] [--operation ID]` searches current facts and records a use for each result. The default scope is the agent's working outcome. This command returns the recall receipt and reads its results back under current membership.
+
+Use `work-context --topic TOPIC` or `work-context --piece PIECE` for up to
+3 KiB of pinned and recent facts from the topic. See [Knowledge](knowledge.md)
+for fact fields, revision checks, and scope.
 
 ## Attachments
 
@@ -654,10 +696,17 @@ are absolute local times.
   `stage-note PIECE TEXT`, `combine OUTCOME --pieces P,... --topic T [--release N] [--commit SHA] [--ask MSG]`
   and `finish PIECE` move it along.
   For the first item in Next with its prerequisites finished, use
-  `piece OUTCOME N --topic T --stage build --take-next --clock FILE`.
-  A builder can bind its own free lane. The owner or coordinator can bind
-  another lane. A verified ship can wake a free hosted lane to take the next
-  item. The same command moves it to Now and binds the lane. `item` shows any
+  `piece OUTCOME N --stage build --take-next --clock FILE`.
+  An agent can bind its own free lane. An agent coordinator can bind another
+  lane. Core moves the item to Now, binds the lane, and publishes the Build
+  topic and its opening in one transaction. With a new topic, the clock
+  can set `"source": null` to cite the opening. Read the returned topic and
+  post the estimate there. `ITEM_TAKEN` names the winning lane when available.
+  Reread Next before a new claim. Use `--operation ID` or the saved outbox
+  operation to recover a claim after interruption.
+  A person steering the outcome uses `--topic T` with an existing agent-opened
+  topic and a public clock source. If you already opened a stray topic, close
+  it with a pointer to the bound topic from `item`. The item also shows any
   prerequisites that kept earlier items in Next.
 - `audit-window OUTCOME [open|closed] [--expected N]` reads the release
   pipeline's judged window, or records a transition by the owner or
@@ -798,3 +847,16 @@ owner may record it. Core derives the judged mark; no caller supplies one.
 Before this freeze there is no card mark. Return an approved piece to review
 before recording changed source. This is an attributed source attestation,
 not a remote Git authentication service.
+
+For a page change, add `--check-design` to run the same source check without
+freezing or handing off the piece. It reports an exact approval, an approval
+that can carry (naming both heads), or that Design is needed. The regular
+freeze records qualifying Design evidence with the frozen source. In JSON,
+the check's final object is `design_approval` with a `status` of `approved`,
+`carried`, or `review_needed`.
+
+The binder compares the two Git product diffs. With `include_design: true`,
+the `pipeline_freeze` view returns the current `design_source` (approval or hold) or null.
+When the diffs agree, the freeze command includes a `design_comparison`
+attestation with `source`, `approved_digest` and `candidate_digest`. Core
+checks the source message revision again before recording it.

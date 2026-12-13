@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+"""Bounded local timing of Core SQLite requests on one explicitly selected database."""
+
+from contextvars import ContextVar
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import stat
+import time
+
+from .runner_faults import busy
+
+SETTING = 'AIM_DEV_SQLITE_TRACE'
+WINDOW_SECONDS = 600
+MAX_BYTES = 1024 * 1024
+MAX_TRANSACTIONS = 8
+_OPERATION = re.compile(r'[A-Za-z0-9_./-]{1,96}')
+
+
+configuration = ContextVar('sqlite_request_trace_configuration', default=None)
+
+
+def connect(connector, operation, path, *args, **kwargs):
+    setting = os.environ.get(SETTING)
+    if not setting:
+        return connector(path, *args, **kwargs)
+    destination = output_path(Path(path).absolute(), operation, setting)
+    if destination is None:
+        return connector(path, *args, **kwargs)
+    token = configuration.set((destination, operation))
+    try:
+        return connector(path, *args, **kwargs)
+    finally:
+        configuration.reset(token)
+
+
+def output_path(path, operation, setting):
+    start, _, selected = setting.partition(':')
+    if selected != str(path) or not re.fullmatch(r'[0-9]{10}', start):
+        return None
+    if not _OPERATION.fullmatch(operation) or not _window_open(int(start)):
+        return None
+    return path.with_name(f'{path.name}.request-trace-{start}.jsonl'), int(start)
+
+
+def _window_open(start):
+    return start <= time.time() < start + WINDOW_SECONDS
+
+
+def _append(destination, record):
+    path, start = destination
+    if not _window_open(start):
+        return
+    data = (json.dumps(record, separators=(',', ':')) + '\n').encode('ascii')
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        descriptor = os.open(path, flags, 0o600)
+        try:
+            metadata = os.fstat(descriptor)
+            if (not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1
+                    or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077):
+                return
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            size = os.fstat(descriptor).st_size
+            if size + len(data) <= MAX_BYTES and _window_open(start):
+                if os.write(descriptor, data) != len(data):
+                    os.ftruncate(descriptor, size)
+        finally:
+            os.close(descriptor)
+    except OSError:
+        # A full or unavailable trace can never reject a Core operation.
+        pass
+
+
+def _failure(error):
+    return 'busy' if busy(error) else 'error'
+
+
+class Connection(sqlite3.Connection):
+    def start_trace(self, destination, operation, clock_ns):
+        self._destination = destination
+        self._trace = {'operation': operation, 'pid': os.getpid(),
+                       'connect_at_ns': clock_ns, 'transactions': []}
+        self._span = None
+
+    def execute(self, sql, parameters=()):
+        if sql in ('BEGIN', 'BEGIN IMMEDIATE'):
+            return self._begin(sql, parameters)
+        if (self._span is not None and self._span['mode'] == 'deferred'
+                and 'first_statement' not in self._span):
+            started = time.time_ns()
+            clock = time.monotonic_ns()
+            outcome = 'ok'
+            try:
+                return super().execute(sql, parameters)
+            except sqlite3.Error as error:
+                outcome = _failure(error)
+                raise
+            finally:
+                self._span['first_statement'] = dict(at_ns=started, duration_ns=time.monotonic_ns() - clock,
+                                                     result=outcome)
+        return super().execute(sql, parameters)
+
+    def _begin(self, sql, parameters):
+        if len(self._trace['transactions']) >= MAX_TRANSACTIONS or self._span is not None:
+            return super().execute(sql, parameters)
+        mode = 'immediate' if sql == 'BEGIN IMMEDIATE' else 'deferred'
+        span = {'mode': mode, 'begin_at_ns': time.time_ns()}
+        clock = time.monotonic_ns()
+        self._trace['transactions'].append(span)
+        try:
+            result = super().execute(sql, parameters)
+        except sqlite3.Error as error:
+            span.update(result='begin_' + _failure(error), end_at_ns=time.time_ns())
+            raise
+        else:
+            self._span = span
+            return result
+        finally:
+            self._began = time.monotonic_ns()
+            span['begin_wait_ns'] = self._began - clock
+
+    def commit(self):
+        if self._span is None:
+            return super().commit()
+        self._span['commit_at_ns'] = time.time_ns()
+        clock = time.monotonic_ns()
+        span = self._span
+        span['before_commit_ns'] = clock - self._began
+        try:
+            result = super().commit()
+        except sqlite3.Error as error:
+            span['commit_result'] = _failure(error)
+            raise
+        else:
+            span['commit_result'] = 'ok'
+            self._end('committed')
+            return result
+        finally:
+            span['commit_duration_ns'] = time.monotonic_ns() - clock
+
+    def rollback(self):
+        result = super().rollback()
+        self._end('rolled_back')
+        return result
+
+    def _end(self, result):
+        if self._span is not None:
+            self._span.update(end_at_ns=time.time_ns(), duration_ns=time.monotonic_ns() - self._began,
+                              result=result)
+            self._span = None
+
+    def close(self):
+        # Flush only after SQLite has released the transaction, including read
+        # transactions whose Core caller releases its snapshot by closing.
+        result = super().close()
+        if self._trace is not None:
+            self._end('closed')
+            self._trace['closed_ns'] = time.time_ns()
+            _append(self._destination, self._trace)
+            self._trace = None
+        return result

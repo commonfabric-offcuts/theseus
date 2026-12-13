@@ -69,8 +69,8 @@ The left rail requests the root tree and unfiled topics in the same
 truncated. Opening a folder reads its `folder_id` directly. Unavailable
 placement metadata cannot place a row at the root. Folder changes refresh
 the outcome's list, and the folder totals are read after the primary outline
-paint. The outcome home's card grid keeps its flat topic read, with one card
-per topic even when it has aliases. See [the list and count contracts](topic-list.md#workspace_topics).
+paint. The outcome home's card grid also reads unfiled topics, with the same
+flat fallback when Core truncates the tree. See [the list and count contracts](topic-list.md#workspace_topics).
 
 Seven topic rows stay visible by default, chosen in list order so nothing
 needing the reader folds: every topic that waits on the reader (the yellow `?`
@@ -664,6 +664,10 @@ move to another build is a load.
   to refresh the archive. The landing test compares the committed archive's
   digest with the carry's modules. The server reads the archive with Python's
   standard library.
+- Pencil Search assembles its scope controls and results layout the first
+  time Search opens. The Knowledge tab and Pencil Search fact cards load
+  their module on demand. Leaving either surface or choosing another fact
+  cancels a pending mount.
 - Every module is served under its build, `/b/<stamp>/<name>`. `index.html`
   names its entry that way, so each relative import, including each run of
   `app.mjs`, carries the build. An import map before the

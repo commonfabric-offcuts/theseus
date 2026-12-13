@@ -44,7 +44,7 @@ function fixture(count = 3) {
     IntersectionObserver: class { constructor(callback, options) { this.callback = callback; this.options = options; this.targets = new Set(); observers.push(this); }
       observe(entry) { this.targets.add(entry); } unobserve(entry) { this.targets.delete(entry); } disconnect() { this.targets.clear(); } },
     window: { addEventListener: (name, fn) => { events[name] = fn; } }, anchorWatch: null, live: null, unheard() {}, stackFeed: null, stopDays() {},
-    windowEvictions: new Set(), coldArrivals: null, openedIds: new Set(), dropCardDocuments() {}, dropCardImages() {}, cardScroll: null,
+    windowEvictions: new Set(), arrivalsForFeed: null, coldReplyIds: new Set(), coldArrivals: null, openedIds: new Set(), dropCardDocuments() {}, dropCardImages() {}, cardScroll: null,
     cardIn: x => x, drawnRevision: face => face.revision, cardReplies: null, messageChanges: null, questionStates: null, visitNew: null,
     reader: null, messageEdit: null, forgetStackMessages() {}, anchorHold: null,
   };

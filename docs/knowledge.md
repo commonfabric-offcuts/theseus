@@ -13,12 +13,13 @@ place. A use can name its message and dossier, or record a recall before a
 message exists. The index on fact and dossier supports finding the dossiers
 that cited a fact when someone later marks it wrong.
 
-Only current facts have a search document. Its source, kind and field are
+The original fact projection in schemas 101 and 102 indexes current facts.
+Its source, kind and field are
 `knowledge`, its scope is the source topic, and its words are the subject
 and fact text. SQLite triggers insert, replace or delete that document in the
 same transaction as the fact. The existing full-text index reads that
-projection. Choosing Knowledge in Search and admitting viewers to its
-results belong to the search slice.
+projection. [Search](agent-cli.md#search) uses outcome membership and the
+existing paging and excerpt limits. Opening a topic adds no Knowledge read.
 
 Knowledge statements name their columns, including those in triggers and
 tests. Adding nullable fact columns leaves existing writes and search
@@ -45,7 +46,7 @@ operation records one row per target. Superseding can record the old and new
 fact under the same operation. Command replay belongs to the existing
 operation layer. The helper currently accepts `fact` and the acts
 `added`, `superseded`, `retired`, `pinned`, `unpinned`, `linked`,
-`unlinked`, `confirmed`, and `marked_wrong`. Core owns this vocabulary.
+`unlinked`, `confirmed`, `marked_wrong`, and `placed`. Core owns this vocabulary.
 
 The indexes support a target's history, one actor's changes in an outcome,
 and an outcome's latest changes across all actors. Views can derive
@@ -55,6 +56,192 @@ confirmation fields still hold the latest confirmation.
 The migration leaves existing Knowledge tables and search rows in place.
 An empty history can step back to schema 101. A single history row prevents
 that downgrade.
+
+## Research from Pencil Search
+
+The last row for a text search offers **Research “query”**. Research goes to
+the open topic's outcome, or to the current Outcome page. Searching all
+outcomes changes where matches come from and keeps the Research destination
+shown in the row.
+
+`knowledge.research` takes `target.workspace_id` and `args.query` (a nonblank
+Pencil Search query of up to 256 characters). The requester must be an outcome
+member or its owner. The named `researcher` agent must have the same access and
+be addressable, including a ready, unended seat when hosted. A missing or
+ineligible researcher returns `FORBIDDEN` before opening a topic. Research
+does not enroll agents or start seats.
+
+The command opens a Find out topic, publishes a Question addressed to the
+researcher, and queues ordinary directed delivery together. The query leads
+the first message so it labels the dossier preview. The receipt
+names the topic and its first message. The Pencil retains the exact request
+until it confirms the result and reaches that topic. An exact retry returns
+the same receipt. The request asks for sourced facts in that dossier and one page in
+the outcome's Notebook. The researcher writes them through the existing
+Knowledge and Notebook commands, under that outcome's membership checks.
+Opening a topic adds no Research read.
+
+## Wiki core
+
+Schema 103 adds the Wiki storage and search projections.
+
+| Table | Records |
+| --- | --- |
+| `knowledge_pages` | Page ID, outcome and topic, display name and case-folded name key, free-text kind, state, optional Notebook page and photo reference, creation time, and optional done time. |
+| `knowledge_wikis` | Wiki ID, outcome and topic, name, mode, purpose, keeper, cadence, optional last run time, state, approval flag, and section order. Each wiki belongs to one topic. |
+| `knowledge_wiki_pages` | Contents entries keyed by wiki and page, with a position. A page can appear in multiple wikis. |
+| `knowledge_fields` | Field display name, case-folded key, and cardinality, keyed by topic and name key. |
+| `knowledge_reading_modes` | Reading mode per topic and keeper. |
+
+Facts gain nullable `about` (page ID), `field`, `section`, `value`,
+`date_ms`, `done_by`, `done_ms`, `why`, and `aside_reason`. The original
+sentence remains in `words`. Sources gain nullable `revision`,
+`line_start`, and `line_end` for an exact page passage. Later writers
+supply the case-folded names and validate vocabularies. The non-unique page
+name index supports a lookup across the whole outcome.
+
+Current facts keep their `knowledge` search document and include the
+short value when present. Set-aside facts project separately under
+`knowledge_set_aside`. Proposed, superseded, retired and wrong facts
+have no document. Current Wiki pages project their name under
+`knowledge_page`. The trigger writes each projection in the source
+transaction. The old document text stays the same for facts without a value.
+The search reference names the fact's page when placed, or the page itself
+for Wiki page results. A wiki-scoped search can test Contents membership by
+that reference. Fact placement refreshes the projection. Done, pin,
+confirmation, date, and reason changes leave it alone.
+
+Page facts and dated facts have separate indexes. The existing
+`knowledge_topic_recent` covers proposed counts by topic and state.
+Contents can page by position and page ID. Sources can be found by kind and
+reference. Wikis can be listed by topic and page kinds by outcome. Topic
+open adds no reads.
+
+The up migration builds indexes and replaces triggers without backfilling
+records. The down migration restores the previous fact triggers and
+removes the added columns and tables. It refuses while a new table
+contains a row, any fact is set aside, or any fact or source has a value in
+an added column.
+
+
+## Wiki pages and fields
+
+Outcome owners and members, including agents, can read and change Wiki
+pages. Topic participation alone grants no Wiki access. Pages can receive
+current facts from any topic of their own outcome. A fact keeps its ID,
+sources, author and original topic when placed or moved.
+
+| Command | Target | Arguments |
+| --- | --- | --- |
+| `knowledge.page_create` | `{topic_id}` | `name`, `kind` |
+| `knowledge.page_rename` | `{page_id}` | `name` |
+| `knowledge.page_retire` | `{page_id}` | None |
+| `knowledge.page_done` | `{page_id}` | `done` (boolean) |
+| `knowledge.place` | `{fact_id}` | `page_id`, `field`, `section`, optional `cardinality` and `value` |
+
+Pages accept duplicate names. Retirement keeps the page, its Wiki memberships
+and facts. Contents reads use only current pages. The page remains readable
+by ID. Placing a fact requires a current page and `expected.fact_revision`.
+The field belongs to the page's topic, and field names use case-folded
+keys. The first placement in a field defines it as `one` or `many`
+(default `many`). Later placements use that definition and may omit
+cardinality. Omit `value` to keep the fact's existing short value, or pass
+null to clear it. The original sentence stays in `words`.
+
+A `one` field keeps one current value per page across sections. Placing a
+different fact there supersedes the former value and points it to the placed
+fact. A `many` field keeps each current value. Both changes and their search
+projections and fact history commit together. Placement writes a `placed`
+act with the before and after page, field, section and value. A repeat with
+the same placement and current revision changes nothing.
+
+`knowledge_page` takes `page_id` and returns `page` plus paged `items`
+with the readable fact values and their revisions. Pass `history: true` to
+include replaced, retired and disputed facts. `knowledge_page_duplicates`
+takes `workspace_id` and `name` and returns matching `pages` and current
+`facts` mentioning the name. It records no recall. A `partial` response
+indicates capped results or a search budget reached. `knowledge_page_kinds`
+returns the paged distinct kinds used in one outcome. These reads are
+explicit and add no work to topic open.
+
+## Wiki records and reading modes
+
+`wiki.create` takes a `topic_id`, a name and a purpose of `keeps` or
+`learns`. `wiki.update` takes a `wiki_id` and the owning topic revision.
+It can edit the name, Keeps text, keeper, cadence or approval setting.
+Create accepts the same optional settings. `keeper_id` and cadence can be
+null. Cadence is `nightly`, `weekly`, `on_request` or `paused`.
+The topic's manager sets the Wiki record, and the keeper must be an available
+agent on that outcome. `knowledge_wiki` reads a Wiki by ID for its outcome's
+readers and returns the owning topic revision. `aim-next wiki show WIKI`
+uses this view. `aim-next wiki ran WIKI` records the current server time
+through `wiki.ran` only when written by that Wiki's keeper.
+
+`wiki.reading_mode_set` takes a `topic_id` and its expected revision, plus
+a `keeper_id` and mode. The topic manager chooses `off`, `nightly` or
+`live`. Nightly and live enroll the keeper as an ordinary topic participant.
+Off removes them through ordinary participation removal so delivery fencing
+and waits follow the same rules. Participation and the mode change commit
+together. Reading a mode through `knowledge_reading_mode` checks the outcome
+and topic, and reports off while the keeper has no active participation.
+Ordinary removal clears a running mode. Rejoining as a participant requires
+a fresh mode choice. These settings record intent for the keeper to use.
+
+`search` accepts `wiki_id` as a scope for Wiki pages and their current facts.
+It matches the indexed Wiki membership for each page across topics and
+outcomes. Every result checks the source outcome's current access.
+`knowledge_page` is a Wiki page search kind, separate from Notebook pages.
+Search requests without a Wiki scope keep their existing default kinds
+and results. Keeps text does not determine membership.
+
+## Wiki proposals
+
+A proposal names one Wiki and an origin topic in the same outcome. An
+outcome's agents can propose. A person in the outcome can record, dismiss,
+keep, or undo a recording. The fact keeps its ID and its origin when its
+state changes. A proposed fact enters normal fact search only when recorded.
+
+| Command | Target | Arguments |
+| --- | --- | --- |
+| `knowledge.propose` | `{wiki_id, topic_id}` | `subject`, `words`, `why`, `source`, optional `placement` |
+| `knowledge.record_proposed` | `{wiki_id}` | `facts`, a list of `{fact_id, fact_revision}` for up to 25 selections |
+| `knowledge.record_undo` | `{wiki_id, operation_id}` | None. The operation must be the reader's committed Record batch. |
+| `knowledge.dismiss_proposed` | `{wiki_id, fact_id}` | A nonblank `reason` |
+| `knowledge.keep_set_aside` | `{wiki_id, fact_id}` | None |
+
+`why` contains at most 60 characters. A message source names a readable
+public message in the origin topic. A Notebook source names a readable saved
+page in the outcome, its exact published `revision`, and a one-based
+inclusive `line_start` and `line_end`. Earlier published revisions remain
+readable after a restore. A deletion revision cannot source a proposal. Optional placement names `page_id`, `field`,
+`section`, and an optional short `value`. The destination page must be in
+the Wiki and the fact's outcome. An unplaced proposal can be recorded
+without a page. A proposal's relation to the Wiki is stored separately
+from page membership.
+
+Each Record batch commits in one transaction. Record 50 as two batches of
+25. A one-value field can take one selection per batch. Recording replaces
+its prior current fact with History, and Undo restores the displaced value
+as well as returning the recorded facts to Proposed. Undo checks every
+affected revision before making a change. Dismiss and Keep use
+`expected.fact_revision`. Dismiss moves the fact to Set aside with its
+reason. Keep returns it to Proposed and clears the reason.
+
+The `knowledge_proposed` view accepts `wiki_id`, optional `tonight` and
+`set_aside` booleans, a page cursor, and a limit. It returns the count and
+a page of proposals grouped by source dossier. The page cursor contains
+creation time and fact ID. The queue seeks by outcome and requested state
+before reading the Wiki relation, so recorded history is outside the open
+queue scan. Tonight shows open proposals from the Wiki's recorded last
+run onward. Before the keeper records a first run, Tonight shows the open
+queue. Pass `set_aside: true` to read the set-aside queue. An optional
+search query on that queue matches only set-aside facts for this Wiki.
+The standard `search` view with `wiki_id` searches member pages and their
+current facts. `include_set_aside: true` adds the
+`knowledge_set_aside` group, which searches proposals set aside for that
+Wiki. The scope checks access to both fact and page origins. Search cursors
+keep the chosen mode. These reads are explicit and add no work to opening
+a topic.
 
 ## Writing facts
 
@@ -90,8 +277,11 @@ root in the fact's topic.
 Correcting a current or incorrect fact creates a new revision-1 fact and
 sets the original to `superseded`, pointing to the replacement. The
 replacement uses its supplied sources and dossier, defaults to the
-original kind, and carries forward the original's pin. The old fact keeps
-its record, sources, and links. Retiring a current or incorrect fact sets
+original kind, and carries forward the original's pin and Wiki page, field
+and section. The corrected sentence is shown as the new value. The earlier
+short value stays in History. Correcting a disputed fact whose one-value
+field already holds another current fact returns `FIELD_OCCUPIED`. The old
+fact keeps its record, sources, and links. Retiring a current or incorrect fact sets
 it to `retired`. Both actions remove the original from the search
 projection in the same transaction.
 
@@ -106,8 +296,32 @@ The writer records its operation, each resulting fact revision and its
 history in one commit. Supersede writes a `superseded` row holding the
 replacement ID, plus an `added` row for the replacement. Change keys go
 to the fact's outcome. The commands do not read or refresh topic
-openings. Adding the Knowledge views, search, and CLI commands is part
-of later slices.
+openings. Search and the CLI use separate entry points.
+
+## Agent search and work context
+
+`know search QUERY` recalls current facts in the agent's working outcome.
+Use `--outcome OUTCOME` to choose a different outcome you belong to, or
+`--all` to search all of your outcomes. Recall uses the ordinary word and
+phrase search grammar. The default is 10 results and `--limit` accepts 1
+through 30.
+
+The CLI sends `knowledge.recall` with an empty target, `query`, and optional
+`workspace_id`, `everywhere` or `limit` arguments. Outcome selection accepts
+at most one of `workspace_id` and `everywhere`. Core records one
+`knowledge_uses` row per recalled fact for the reader and returns the
+matching fact IDs and revisions. Replaying the operation reuses its
+original receipt. The `knowledge_recall` view takes `operation_id` and
+returns the recorded matches that are still current at the captured
+revision and readable by that same actor. This keeps fact words out of
+replayed command receipts. A recall use has no message or dossier ID.
+
+Work context includes a `knowledge` list of `topic_id` and `facts` records
+for the topics explicitly requested or for the topic of a requested piece.
+Each topic uses the same pinned-first, newest-current selector as the fact
+card and its count, bounded to 3 KiB of facts. The outcome-only scope has no
+implicit topic. Work context reads do not record a recall use or add work to
+opening a topic.
 
 ## Validation and disputes
 
@@ -138,3 +352,81 @@ the dossier. Core rechecks access on the change page and includes only the
 authorized dossier ID in the returned key, so the reader can refresh its
 citation view. A dispute does not write a message or change the dossier's
 unread state. Topic opening calls no Knowledge views.
+
+
+## Reading topic facts and cards
+
+`knowledge` takes `topic_id` and optional `limit` and `cursor`. Its result
+has the topic ID, outcome, `current_count`, `in_context_count`, `groups`,
+and `next_cursor`. The default page has up to 20 facts. A group has a
+`subject`, the topic's current count for that subject, and its page of
+`facts`. Page roots are ordered with current facts first, then disputed
+facts, newest first in each state. Follow `next_cursor` and merge groups
+by subject. Retired facts are available by ID. Each root can include the
+fact it immediately supersedes, under `supersedes`. Open that earlier
+fact's card to continue through an older correction.
+
+`knowledge_fact` takes `fact_id` and optional `source_offset` and returns a `fact` card, including
+`outcome`, `sources`, `added_by`, `unchecked`, validation status and
+provenance, `used_by`, `replaced_by`, `related`, and `who_reads`.
+The outcome carries its name and the same color and revision as
+`workspace_counts`. Topic rows and cards carry the same fact ID,
+revision, words, subject, kind, state, pin and context flags. Topic rows
+include up to two readable source pointers. Cards include readable
+sources, a preview of recent readers who used the fact, and a preview of
+related facts. If the response byte budget splits the sources, pass the
+card's `next_source_offset` to the same view to continue with complete
+references. The offset applies to the reader's currently visible sources.
+A file shared in a message includes the readable carrier's `source_ref`
+for opening that file. Core rechecks linked outcomes and any cited
+messages or dossiers before exposing them.
+
+Both views require membership in the fact's outcome, including ownership.
+Topic participation alone does not grant access. The context flag and count
+use a shared selector over the first 100 current candidates, pinned first
+and then newest. It skips entries that cannot fit within 3 KiB of JSON.
+The explicit Knowledge reads compute counts
+from the topic's facts and current facts linked into the topic's outcome.
+Linked rows have `linked_from` with the original outcome's ID, title and
+color. They use the original fact ID and revision. The link does not add
+the fact to the topic's agent context. Counts and list pages include a
+linked fact only while its source outcome is readable to the caller.
+Retirement or supersession removes it from the linked list. The
+replacement must be linked separately.
+
+Search scoped to the destination outcome includes the same readable
+current links with `linked_from`. All-outcomes Search returns each readable
+fact once, with its original outcome. Search and the Knowledge tab open
+the original card for reading and revision-checked actions. Opening a
+topic makes no Knowledge reads.
+
+## All facts in the topic
+
+The Knowledge tab reads the first `knowledge` page when selected. Until that
+read succeeds the tab has no count. **More facts** advances the existing cursor
+and merges groups by subject. The rows show the immediate predecessor. Opening
+a fact card or asking for an earlier version uses `knowledge_fact` by ID.
+No fact list or card is requested by opening or switching topics in Feed.
+
+**Add a fact** supplies a subject, one sentence and a source. The picker uses
+outcome-scoped Search for messages and files and accepts a file path
+with a positive line number or an HTTP(S) URL.
+The page uses the existing `knowledge.add` command and refreshes the explicit
+Knowledge view after a confirmed write. Correction, pinning and retirement use
+the revision from the fact card. The list and card apply Core's source access
+checks through their normal views.
+
+Fact writes and recall publish an opaque Knowledge key for the affected topic
+inside the write transaction. Incremental topic change pages with
+`topic_knowledge: true` merge that indexed range for outcome members and owners.
+Linked facts notify readers in both outcomes through their existing
+actor changes range. Its key names only the destination outcome, and
+Core rechecks membership in both outcomes when delivering it. Keep the option consistent
+across continuations. The default changes stream retains its existing
+shape.
+
+An open All facts view rereads its first page and selected fact after a fact
+change. A recall only rereads an open card because it changes the Used by
+information. Related cards from another topic reread their authorized fact on
+Live content events. Feed can discard a previously displayed count without
+reading the fact list or card.
