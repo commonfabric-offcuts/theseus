@@ -328,7 +328,7 @@ export class FolderSelection {
     await this.finish(action, answer, this.outline.handles === handles);
   }
 
-  async finish({ outcome, mode, name }, answer, sameRun) {
+  async finish({ outcome, mode, name, parentId }, answer, sameRun) {
     const handles = this.outline.handles;
     if (!this.admits(handles)) return;
     if (answer.status !== 'committed') {
@@ -338,39 +338,44 @@ export class FolderSelection {
       return;
     }
     if (mode === 'undo') {
-      this.outline.tree.say('Restored the original topic placements.');
+      const restoredTopics = answer.result.changes.length > 0;
+      this.outline.tree.say(restoredTopics ? 'Restored the original topic placements.' : 'Removed the new folder.');
       await this.refresh(outcome);
+      if (!restoredTopics && sameRun && handles === this.outline.handles && this.doc.activeElement === this.doc.body) {
+        (outcome.folders.rows.get(parentId)?.button ?? outcome.name).focus({ preventScroll: true });
+      }
       return;
     }
     const result = answer.result;
-    if (mode === 'inside' || mode === 'delete') {
-      this.outline.tree.say(mode === 'inside' ? `Made a folder inside “${name}”.` : `Deleted folder “${name}”.`);
+    if (mode === 'delete') {
+      this.outline.tree.say(`Deleted folder “${name}”.`);
       await this.refresh(outcome);
-      if (!sameRun || handles !== this.outline.handles) return;
-      if (mode === 'inside') {
-        outcome.folders.setOpen(outcome.folders.rows.get(result.folder.parent_id), true);
-        this.startRename({ handles, outcome, folder: result.folder });
-      } else if (this.doc.activeElement === this.doc.body) {
+      if (sameRun && handles === this.outline.handles && this.doc.activeElement === this.doc.body) {
         (outcome.folders.rows.get(result.parent_id)?.button ?? outcome.name).focus({ preventScroll: true });
       }
       return;
     }
-    const focused = this.doc.activeElement;
-    const movingFocus = (mode === 'move' || mode === 'create') && this.marked.has(focused);
-    this.clear();
-    if (sameRun && (movingFocus || focused === this.doc.body || this.bar.contains(focused))) {
-      outcome.name.focus({ preventScroll: true });
+    const inside = mode === 'inside';
+    if (!inside) {
+      const focused = this.doc.activeElement;
+      const movingFocus = (mode === 'move' || mode === 'create') && this.marked.has(focused);
+      this.clear();
+      if (sameRun && (movingFocus || focused === this.doc.body || this.bar.contains(focused))) {
+        outcome.name.focus({ preventScroll: true });
+      }
     }
     const count = result.changes?.length ?? 0;
-    if (!count) { this.outline.tree.say('The topics are already there.'); return; }
+    if (!count && !inside) { this.outline.tree.say('The topics are already there.'); return; }
     const change = { outcome, operationId: result.undo?.operation_id, folder: result.folder };
     const words = mode === 'create' ? `Made folder “${result.folder.name}” with ${topicWords(count)}`
+      : inside ? `Made a folder inside “${name}”`
       : mode === 'move' ? `Moved ${topicWords(count)} to ${name}`
       : mode === 'unalias' ? `Removed alias from ${name}` : `Aliased ${topicWords(count)} in ${name}`;
     this.undoNotice = { words, change, expires: Date.now() + UNDO_MS };
     this.presentUndo();
     await this.refresh(outcome);
-    if (mode === 'create' && sameRun && !change.undone && handles === this.outline.handles) {
+    if ((mode === 'create' || inside) && sameRun && !change.undone && handles === this.outline.handles) {
+      if (inside) outcome.folders.setOpen(outcome.folders.rows.get(result.folder.parent_id), true);
       this.startRename({ handles, ...change });
     }
   }
@@ -399,7 +404,7 @@ export class FolderSelection {
     this.cancelRename?.();
     const envelope = this.envelope(handles, 'folder.place_undo',
       { workspace_id: outcome.id, operation_id: operationId }, {});
-    void this.submit({ outcome, envelope, mode: 'undo' });
+    void this.submit({ outcome, envelope, mode: 'undo', parentId: change.folder?.parent_id });
   }
 
   startRename({ handles, outcome, folder }) {

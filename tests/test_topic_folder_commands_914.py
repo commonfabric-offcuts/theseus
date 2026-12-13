@@ -257,6 +257,33 @@ class TopicFolderCommandsCase(PipelineCase):
         self.assertEqual(self.entries(), before)
         self.assertEqual(self.changes(), signals)
 
+    def test_undo_empty_folder_creation_is_actor_scoped_and_replays_once(self):
+        parent = self.folder("Parent")
+        result = self.committed(self.create("New folder", parent_id=parent["id"], op="create-empty"))
+        folder = result["folder"]
+        self.assertEqual(result["undo"], {"operation_id": "create-empty"})
+        self.assertEqual(result["changes"], [])
+        self.committed(self.change_folder("rename", folder, name="Renamed"))
+        self.rejected(self.undo_place("create-empty", actor="agent-b"), "FORBIDDEN")
+        undone = self.undo_place("create-empty", op="undo-empty")
+        self.assertEqual(self.committed(undone)["changes"], [])
+        self.assertEqual(self.undo_place("create-empty", op="undo-empty"), undone)
+        self.assertEqual(self.sql("SELECT id FROM topic_folders WHERE parent_id=?", (parent["id"],)), [])
+        self.assertEqual(self.changes()[-1], ("workspace", "w1", "folder", folder["id"], 3))
+
+    def test_undo_empty_folder_creation_preserves_later_topics_and_children(self):
+        parent = self.folder("Parent")
+        used = self.folder("Used", parent_id=parent["id"], op="create-for-topic")
+        nested = self.folder("Holds a folder", parent_id=parent["id"], op="create-for-child")
+        self.committed(self.place(["t1"], used["id"], actor="agent-b"))
+        child = self.folder("Child", parent_id=nested["id"], actor="agent-b")
+        before, signals = self.entries(), self.changes()
+        self.rejected(self.undo_place("create-for-topic"), "REVISION_CONFLICT")
+        self.rejected(self.undo_place("create-for-child"), "REVISION_CONFLICT")
+        self.assertEqual(self.entries(), before)
+        self.assertEqual(self.changes(), signals)
+        self.assertEqual(self.sql("SELECT parent_id FROM topic_folders WHERE id=?", (child["id"],)), [(nested["id"],)])
+
     def test_place_undo_checks_folder_delete_and_create_with_topics(self):
         self.build_topic("t2")
         home = self.folder("Home", topic_ids=["t1"])

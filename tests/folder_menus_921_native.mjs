@@ -176,6 +176,13 @@ try {
   await command('folder.rename', () => nameEntry.press('Enter'));
   await folderHeading(home).filter({ hasText: 'In flight' }).waitFor();
   await right(folderHeading(home));
+  const temporary = (await command('folder.create', () => choice('This folder', 'New folder inside').click())).folder.id;
+  await folderBox(temporary).getByRole('textbox', { name: 'Folder name' }).waitFor();
+  await page.screenshot({ path: out + '/nested-with-undo.png' });
+  await command('folder.place_undo', () => undo.click());
+  await folderBox(temporary).waitFor({ state: 'detached' });
+  await nameEntry.waitFor({ state: 'hidden' });
+  await right(folderHeading(home));
   const nested = (await command('folder.create', () => choice('This folder', 'New folder inside').click())).folder.id;
   await folderBox(nested).getByRole('textbox', { name: 'Folder name' }).fill('Triage');
   await command('folder.rename', () => nameEntry.press('Enter'));

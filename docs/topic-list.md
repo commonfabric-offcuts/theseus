@@ -52,7 +52,7 @@ its item ships.
 Creation and rename return `folder` with the stored ID, outcome, parent,
 name, position, revision, creator and creation time. Creation also returns
 `previous_homes`, a list of `{topic_id, folder_id}` in request order, with a
-null folder for an outermost home. Creation with topics also returns
+null folder for an outermost home. Creation also returns
 `workspace_id`, `dest`, `changes` and `undo` in the placement receipt shape.
 Delete returns
 `{folder_id, parent_id, revision, topics_moved, children_moved}`. The folder's
@@ -89,13 +89,13 @@ selection, or alias it elsewhere. Command-Shift-N creates the folder directly
 from the selection. Topic actions opens the regular topic menu. Remove alias
 removes the clicked folder’s alias and leaves the home and other aliases in
 place. The tooltip and accessible name identify topics with additional aliases.
-Right-click a folder
-to edit its name in place, create a folder inside it, or delete it. Deletion
-moves the folder’s home topics and direct subfolders up to its parent.
+Right-click a folder to edit its name in place, create a folder inside it, or
+delete it. Undo removes the new subfolder if it is still empty. Deletion moves
+the folder’s home topics and direct subfolders up to its parent.
 
 Pass the returned `undo.operation_id` as the target of `folder.place_undo`
 using a new request operation ID. Core reads the original placement receipt
-for the same actor and outcome, including a creation with topics. Undo
+for the same actor and outcome, including an empty folder creation. Undo
 reinstates the exact home and any destination alias. When reversing
 creation, it deletes the created folder even if its name changed. It
 refuses the whole batch if a changed topic has been filed again, a required
