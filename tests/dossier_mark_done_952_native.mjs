@@ -40,6 +40,8 @@ try {
       operation_id: topic + '-' + key, body, whole_topic: true, join: true, post_args: {
         divergence_reason: 'Separate fixture dossier for ' + key, ...post_args,
       } }).then(committed).then(result => result.message_id);
+    const detachedReader = await say('detached-reader', 'A dossier older than this page of the feed.');
+    for (let index = 0; index < 32; index++) await say('history-' + index, 'Message above the old Reader dossier.');
     const ask = await say('ask', title, { intent: 'ask', addressees: [facts.actor],
       ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: facts.actor, text: 'Review the schedule?',
         options: ['Ready', 'Wait'], default: 'Ready', reason: null }] } });
@@ -63,19 +65,27 @@ try {
     const before = await position(ask);
     const ctx = await browser.newContext({ viewport: { width, height: phone ? 844 : 930 },
       deviceScaleFactor: 1, hasTouch: phone, reducedMotion: 'reduce' });
-    const page = await ctx.newPage();
-    page.setDefaultTimeout(8000);
-    page.on('pageerror', error => cell.errors.push(error.stack));
-    page.on('request', request => {
-      if (!request.url().endsWith('/api/command')) return;
-      const command = request.postDataJSON();
-      if (command.kind === 'stack.aside' || command.kind === 'message.choose') cell.requests.push(command);
-    });
-    const asideReceipt = (id, accepts) => page.waitForResponse(response => {
-      if (!response.url().endsWith('/api/command')) return false;
-      const request = response.request().postDataJSON();
-      return request.kind === 'stack.aside' && request.target.message_id === id && accepts(request.args);
-    }).then(response => response.json()).then(committed);
+    const newPage = async () => {
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(8000);
+      page.on('pageerror', error => cell.errors.push(error.stack));
+      page.on('request', request => {
+        if (!request.url().endsWith('/api/command')) return;
+        const command = request.postDataJSON();
+        if (command.kind === 'stack.aside' || command.kind === 'message.choose') cell.requests.push(command);
+      });
+      return page;
+    };
+    let page = await newPage();
+    const asideReceipt = (id, accepts) => {
+      const received = page.waitForResponse(response => {
+        if (!response.url().endsWith('/api/command')) return false;
+        const request = response.request().postDataJSON();
+        return request.kind === 'stack.aside' && request.target.message_id === id && accepts(request.args);
+      }).then(response => response.json()).then(committed);
+      received.catch(() => {}); // The action and receipt have independent waits.
+      return received;
+    };
     const press = locator => phone ? locator.tap() : locator.click();
     const stack = id => page.locator(`#messages .reply-stack[data-dossier="${id}"]`);
     const card = id => stack(id).locator('.message-card').first();
@@ -83,7 +93,8 @@ try {
     const more = id => stack(id).locator('.stack-tools button[aria-haspopup="menu"], button.stack-more').first();
     const menu = () => page.locator('.message-menu-list:visible');
     const option = name => menu().getByRole('menuitem', { name, exact: typeof name === 'string' });
-    const notice = page.locator('.kept-dossier-toast:visible').filter({ hasText: /Marked done/ });
+    const markedNotice = () => page.locator('.kept-dossier-toast:visible').filter({ hasText: /Marked done/ });
+    const notice = markedNotice();
     const undo = () => press(notice.getByRole('button', { name: /Undo/ }));
     const shot = name => page.screenshot({ path: output + '/' + width + '-' + name + '.png' });
     const seeShelf = async () => {
@@ -95,14 +106,27 @@ try {
       const header = stack(id).locator('.stack-head:visible').first();
       if (!phone) return header.click({ button: 'right' });
       const trigger = more(id);
+      await trigger.scrollIntoViewIfNeeded();
       await trigger.focus();
-      await press(trigger);
+      // Scrolling the anchor closes any open menu. Let that scroll settle
+      // before the touch opens its sheet.
+      await trigger.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      // The title tool is visible while focused. Keyboard activation keeps that
+      // focus in WebKit's desktop touch emulation while opening the phone sheet.
+      if (engine === 'webkit') await trigger.press('Enter');
+      else await press(trigger);
     };
     await page.goto(facts.origin + '/?topic=' + topic);
     await page.locator('body[data-ready=true]').waitFor();
     cell.phase = 'main menu';
+    if (phone) {
+      await stack(ask).locator('[data-tool="reply"][aria-label="Ask about this dossier"]').waitFor({ state: 'attached' });
+    }
     await cardMenu(ask);
-    await option(/^Mark done/).waitFor();
+    await option(/^Mark done/).waitFor().catch(async error => {
+      await shot('menu-not-open');
+      throw error;
+    });
     const labels = await menu().getByRole('menuitem').evaluateAll(rows => rows.map(row => row.dataset.menuKey ?? row.textContent.trim()));
     const doneAt = labels.findIndex(label => label === 'mark-done' || label.includes('Mark done'));
     const archiveAt = labels.findIndex(label => label === 'aside' || label === 'Archive');
@@ -148,6 +172,7 @@ try {
     const archived = asideReceipt(next, args => args.through !== null && !args.done);
     await press(option('Archive'));
     const prior = await archived;
+    await page.locator('.kept-dossier-toast:visible').filter({ hasText: /Archived .*Another dossier/ }).waitFor();
     await seeShelf();
     await shelf(next).waitFor();
     const shelfButton = shelf(next).locator('..').locator('.shelf-menu');
@@ -243,22 +268,27 @@ try {
       await target.waitFor();
       await target.and(page.locator(':focus')).waitFor();
     }
-    cell.phase = 'Reader';
-    await page.goto(facts.origin + routeHref({ kind: 'topic', id: topic, message: reader }));
-    const readerMore = page.locator('#reader[open] #reader-menu');
-    await readerMore.waitFor();
-    await press(readerMore);
-    await option(/^Mark done/).waitFor();
-    const readerMarked = asideReceipt(reader, args => args.done === true);
-    await chooseDone();
-    await readerMarked;
-    const readerNotice = notice.filter({ hasText: 'Mark done while reading' });
-    await readerNotice.waitFor();
-    const readerRestored = asideReceipt(reader, args => Boolean(args.undo_done));
-    await press(readerNotice.getByRole('button', { name: /Undo/ }));
-    await readerRestored;
-    await readerMore.and(page.locator(':focus')).waitFor();
-    assert.equal((await position(reader)).through, null);
+    for (const id of [reader, detachedReader]) {
+      cell.phase = id === reader ? 'Reader' : 'Reader outside the feed';
+      page = await newPage();
+      await page.goto(facts.origin + routeHref({ kind: 'topic', id: topic, message: id }));
+      const readerMore = page.locator('#reader[open] #reader-menu');
+      await readerMore.waitFor();
+      if (id === detachedReader) assert.equal(await stack(id).count(), 0);
+      await press(readerMore);
+      await option(/^Mark done/).waitFor();
+      const readerMarked = asideReceipt(id, args => args.done === true);
+      await chooseDone();
+      assert.ok((await readerMarked).through > 0);
+      const readerNotice = markedNotice();
+      await readerNotice.waitFor();
+      const readerRestored = asideReceipt(id, args => Boolean(args.undo_done));
+      await press(readerNotice.getByRole('button', { name: /Undo/ }));
+      await readerRestored;
+      await readerMore.and(page.locator(':focus')).waitFor();
+      assert.equal((await position(id)).through, null);
+    }
+    assert.deepEqual(cell.errors, []);
     cell.phase = 'passed';
     await ctx.close();
   }

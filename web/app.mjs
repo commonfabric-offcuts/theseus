@@ -6431,7 +6431,7 @@ function readerMessageMenuItems(p) {
       }
       const head = { id: position.root_id, topic_id: topic.id, body: p.source.body, stack_position: position };
       stackFeed?.markDone({ id: head.id, head, replies: [], archivedProjection: position.below }, {
-        dossierTitle: readerDossierName(p.source), focus: false,
+        dossierTitle: readerDossierName(p.source), focus: false, observedSeq: p.source.seq,
         focusNode: () => reader.dialog.open && registry.isSourceCurrent(p) ? button : null,
       });
     })));
