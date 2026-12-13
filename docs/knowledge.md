@@ -55,3 +55,56 @@ confirmation fields still hold the latest confirmation.
 The migration leaves existing Knowledge tables and search rows in place.
 An empty history can step back to schema 101. A single history row prevents
 that downgrade.
+
+## Writing facts
+
+Knowledge writes use the normal Core command envelope. The outcome owner
+and its members, including agents, may write. Being a topic participant
+alone does not grant access to the outcome's Knowledge.
+
+| Command | Target | Arguments |
+| --- | --- | --- |
+| `knowledge.add` | `{topic_id}` | `subject`, `words`, `sources`, optional `dossier_id`, `kind`, `unchecked` |
+| `knowledge.supersede` | `{fact_id}` | The same fact fields as add, in the original topic |
+| `knowledge.retire` | `{fact_id}` | None |
+| `knowledge.pin` | `{fact_id}` | `pinned` (boolean) |
+| `knowledge.link` | `{fact_id}` | `rel`, `target_kind`, `target_id`, optional `linked` (boolean, defaults to true) |
+
+Writes to an existing fact require `expected.fact_revision`. Receipts
+return `fact_id`, `fact_revision`, and `changed`. Supersede returns the
+new fact there and also returns `superseded_fact_id` and
+`superseded_fact_revision`. Replaying the exact operation returns its
+original receipt. Setting an existing pin or link to its current value
+has no history entry and keeps its revision.
+
+A subject and fact text are nonblank and at most 500 characters each.
+The optional unchecked note and source labels use the same length limit.
+`kind` is `fact` (the default), `decision`, `unknown`, or `artifact`.
+`sources` is a list of up to 32 distinct pointers, each with a `kind`,
+`ref`, and optional `label`. Use `message`, `page`, or `file` with an
+identifier, `path` with a path and positive line number, or `url` with
+an HTTP(S) address. Core stores these pointers without fetching or
+summarizing their contents. A dossier ID names a current public dossier
+root in the fact's topic.
+
+Correcting a current or incorrect fact creates a new revision-1 fact and
+sets the original to `superseded`, pointing to the replacement. The
+replacement uses its supplied sources and dossier, defaults to the
+original kind, and carries forward the original's pin. The old fact keeps
+its record, sources, and links. Retiring a current or incorrect fact sets
+it to `retired`. Both actions remove the original from the search
+projection in the same transaction.
+
+A current fact can be pinned, unpinned, related to a different current
+fact (`related` with `target_kind: fact`), or linked into another
+outcome (`linked_into` with `target_kind: workspace`). Linking requires
+access to both ends. The destination gains a pointer to the original
+without gaining access to the source outcome. Future views must recheck
+source access before exposing or counting linked facts.
+
+The writer records its operation, each resulting fact revision and its
+history in one commit. Supersede writes a `superseded` row holding the
+replacement ID, plus an `added` row for the replacement. Change keys go
+to the fact's outcome. The commands do not read or refresh topic
+openings. Adding the Knowledge views, search, and CLI commands is part
+of later slices.
