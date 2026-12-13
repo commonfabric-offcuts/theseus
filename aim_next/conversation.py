@@ -740,6 +740,9 @@ class Conversation:
         if done_aside is not None:
             root, aside = done_aside
             revision = self._act_revision(db, root["id"], "aside", answers) + 1
+            # An agent's delegated archive ends at the boundary they observed.
+            # Done Undo still has that proof if it restores the old boundary.
+            aside.pop("request", None)
             version = self._record_act(db, "aside", root, answers, answers, dict(aside, through=sequence), revision)
             cover_affected.append({"kind": "acts", "id": topic_id, "version": version})
             readers.discard(answers)

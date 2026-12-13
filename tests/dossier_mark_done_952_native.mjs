@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
 import { Api } from '../web/api.mjs';
+import { routeHref } from '../web/topic-navigation.mjs';
 
 const [output, engine = 'chromium'] = process.argv.slice(2);
 const { [engine]: driver } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
@@ -47,6 +48,7 @@ try {
     const key = await say('key', 'A focused card can be marked done.');
     const next = await say('next', 'Another dossier remains in the feed.');
     const kept = await say('kept', 'A closed dossier in the Dock.');
+    const reader = await say('reader', 'Mark done while reading a dossier.');
     const view = (name, args = {}, actor = facts.actor) => control({ method: 'agent_view', name, args, actor });
     await api.command({ v: 1, instance_id: facts.instance_id, operation_id: topic + '-star',
       kind: 'message.star', target: { message_id: starred }, args: { starred: true },
@@ -69,6 +71,11 @@ try {
       const command = request.postDataJSON();
       if (command.kind === 'stack.aside' || command.kind === 'message.choose') cell.requests.push(command);
     });
+    const asideReceipt = (id, accepts) => page.waitForResponse(response => {
+      if (!response.url().endsWith('/api/command')) return false;
+      const request = response.request().postDataJSON();
+      return request.kind === 'stack.aside' && request.target.message_id === id && accepts(request.args);
+    }).then(response => response.json()).then(committed);
     const press = locator => phone ? locator.tap() : locator.click();
     const stack = id => page.locator(`#messages .reply-stack[data-dossier="${id}"]`);
     const card = id => stack(id).locator('.message-card').first();
@@ -101,7 +108,9 @@ try {
     const archiveAt = labels.findIndex(label => label === 'aside' || label === 'Archive');
     assert.ok(doneAt >= 0 && archiveAt === doneAt + 1, labels.join(' | '));
     await shot('menu');
+    const askMarked = asideReceipt(ask, args => args.done === true);
     await chooseDone();
+    await askMarked;
     await notice.waitFor();
     assert.match(await notice.locator('.dossier-notice-title').textContent(), /…$/);
     assert.equal((await position(ask)).aside_done.manual, true);
@@ -111,7 +120,9 @@ try {
     await seeShelf();
     await shelf(ask).locator('.shelf-done').waitFor();
     await shot('shelf');
+    const askRestored = asideReceipt(ask, args => Boolean(args.undo_done));
     await undo();
+    await askRestored;
     await stack(ask).waitFor();
     const restored = await position(ask);
     assert.equal(restored.through, null);
@@ -122,7 +133,9 @@ try {
       cell.phase = 'cover shortcut';
       const cover = stack(ask).locator('.dossier-cover:visible').first();
       await cover.focus();
+      const coverMarked = asideReceipt(ask, args => args.done === true);
       await page.keyboard.press('Shift+Meta+ArrowRight');
+      await coverMarked;
       await notice.waitFor();
       assert.equal((await position(ask)).aside_done.manual, true);
       await undo();
@@ -132,21 +145,25 @@ try {
 
     cell.phase = 'hand-archived';
     await cardMenu(next);
+    const archived = asideReceipt(next, args => args.through !== null && !args.done);
     await press(option('Archive'));
+    const prior = await archived;
     await seeShelf();
     await shelf(next).waitFor();
-    const prior = await position(next);
     const shelfButton = shelf(next).locator('..').locator('.shelf-menu');
     if (phone) await press(shelfButton);
     else await shelf(next).click({ button: "right" });
     const shelfDone = option(/^Mark done/);
     await shelfDone.waitFor();
-    if (phone) await shelfDone.press('Enter');
-    else await chooseDone();
+    const marked = asideReceipt(next, args => args.done === true);
+    await press(shelfDone);
+    assert.equal((await marked).through, prior.through);
     await shelf(next).locator('.shelf-done').waitFor();
-    assert.equal((await position(next)).through, prior.through);
+    await notice.waitFor();
+    const unmarked = asideReceipt(next, args => Boolean(args.undo_done));
     await undo();
-    await shelf(next).locator(".shelf-done").waitFor({ state: "hidden" });
+    await unmarked;
+    await shelf(next).locator('.shelf-done').waitFor({ state: 'hidden' });
     const hand = await position(next);
     assert.equal(hand.through, prior.through);
     assert.equal(hand.aside_done, undefined);
@@ -157,7 +174,9 @@ try {
 
     cell.phase = 'starred';
     await cardMenu(starred);
+    const starMarked = asideReceipt(starred, args => args.done === true);
     await chooseDone();
+    await starMarked;
     await notice.waitFor();
     assert.equal((await position(starred)).aside_done.manual, true);
     assert.equal((await view('dossier_archive', { topic_id: topic })).items.some(x => x.message_id === starred), false);
@@ -167,7 +186,9 @@ try {
     await shot('dock');
     await dock.locator(`[data-open-dossier="${rail}"]`).click({ button: 'right' });
     await option(/^Mark done/).waitFor();
+    const railMarked = asideReceipt(rail, args => args.done === true);
     await chooseDone();
+    await railMarked;
     await stack(rail).waitFor({ state: "hidden" });
     assert.equal((await position(rail)).aside_done.manual, true);
     await page.keyboard.press('Escape');
@@ -176,16 +197,22 @@ try {
     if (!phone) {
       cell.phase = 'closed Dock menu';
       await cardMenu(kept);
+      const closed = asideReceipt(kept, args => args.keep === true);
       await press(option('Close'));
+      await closed;
       await press(page.locator('#open-dossiers-count'));
       const keptRow = dock.locator(`[data-open-dossier="${kept}"][data-kept]`);
       await keptRow.focus();
       await page.keyboard.press('Shift+F10');
+      const keptMarked = asideReceipt(kept, args => args.done === true);
       await chooseDone();
+      await keptMarked;
       const keptNotice = notice.filter({ hasText: 'A closed dossier' });
       await keptNotice.waitFor();
       assert.equal((await position(kept)).aside_done.manual, true);
+      const keptRestored = asideReceipt(kept, args => Boolean(args.undo_done));
       await press(keptNotice.getByRole('button', { name: /Undo/ }));
+      await keptRestored;
       await keptRow.waitFor();
       assert.equal((await position(kept)).aside_keep, true);
       await page.keyboard.press('Escape');
@@ -203,11 +230,12 @@ try {
       await field.fill('');
       await page.keyboard.press('Escape');
 
-
       cell.phase = 'keyboard';
       const target = card(key);
       await target.focus();
+      const keyMarked = asideReceipt(key, args => args.done === true);
       await page.keyboard.press('Shift+Meta+ArrowRight');
+      await keyMarked;
       const keyboardNotice = notice.filter({ hasText: 'A focused card' });
       await keyboardNotice.waitFor();
       assert.equal((await position(key)).aside_done.manual, true);
@@ -215,6 +243,22 @@ try {
       await target.waitFor();
       await target.and(page.locator(':focus')).waitFor();
     }
+    cell.phase = 'Reader';
+    await page.goto(facts.origin + routeHref({ kind: 'topic', id: topic, message: reader }));
+    const readerMore = page.locator('#reader[open] #reader-menu');
+    await readerMore.waitFor();
+    await press(readerMore);
+    await option(/^Mark done/).waitFor();
+    const readerMarked = asideReceipt(reader, args => args.done === true);
+    await chooseDone();
+    await readerMarked;
+    const readerNotice = notice.filter({ hasText: 'Mark done while reading' });
+    await readerNotice.waitFor();
+    const readerRestored = asideReceipt(reader, args => Boolean(args.undo_done));
+    await press(readerNotice.getByRole('button', { name: /Undo/ }));
+    await readerRestored;
+    await readerMore.and(page.locator(':focus')).waitFor();
+    assert.equal((await position(reader)).through, null);
     cell.phase = 'passed';
     await ctx.close();
   }

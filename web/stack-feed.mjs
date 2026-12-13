@@ -2062,7 +2062,8 @@ export class StackFeed {
     if (this.gone || !position || position.trashed || (position.below && position.aside_done) ||
         this.pending.get(position.root_id)?.some(mark => 'aside' in mark)) return false;
     const returnFocus = () => {
-      if (focusNode?.isConnected && focusNode.getClientRects().length) focusNode.focus({ preventScroll: true });
+      const target = typeof focusNode === 'function' ? focusNode() : focusNode;
+      if (target?.isConnected && target.getClientRects().length) target.focus({ preventScroll: true });
       else this.focusOn(focusId);
     };
     return this.setAside(stack, true, { ...options, done: true, returnFocus });
@@ -2459,7 +2460,8 @@ export class StackFeed {
       if (key === 'rename') return rename(() => this.startRename(stack));
       if (key === 'keep-dossier') return this.keepDossier(stack);
       if (key === 'mark-done') return this.markDone(stack, { at: line(), focus: !reader, focusId: item.id,
-        focusNode: sourceAnchor?.closest?.('.dossier-cover') });
+        focusNode: reader ? () => readerView?.dialog.open && readerView.source?.source_ref?.id === item.id
+          ? sourceAnchor : null : sourceAnchor?.closest?.('.dossier-cover') });
       if (key === 'aside') return found.head && !reader && !at && this.state.on?.aside
         ? toggleDossierArchive(this.state, stack) : this.setAside(stack, value, { at: line(), focus: !reader });
       if (key === 'trash') return this.trashStack(stack);

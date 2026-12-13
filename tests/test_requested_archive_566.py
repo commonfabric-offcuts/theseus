@@ -102,6 +102,24 @@ class RequestedArchive(StackCase):
         self.assertEqual(restored["archived_by"], "agent-a")
         self.assertNotIn("aside_done", restored)
 
+    def test_manual_mark_done_after_a_return_keeps_the_new_archive_personal(self):
+        root = self.post("Dossier with a delegated archive.")
+        request = self.request("Archive %s" % root)
+        before = self.committed(self.archive(root, request))
+        follow_up = self.post("New work to read.", reply_to=root, addressees=["owner"], intent="tell")
+        self.assertNotIn(root, self.shelf("owner"))
+        through = self.source({"kind": "message", "id": follow_up})["seq"]
+        target = {"message_id": root}
+        done = self.committed(self.command("stack.aside", {"through": through, "done": True}, target,
+                                           {"aside_revision": before["aside_revision"]}, op="mark-returned-done"))
+        self.assertNotIn("archived_by", self.shelf("owner")[root])
+        self.committed(self.command("stack.aside", {"through": before["through"], "undo_done": "mark-returned-done"},
+                                    target, {"aside_revision": done["aside_revision"]}))
+        self.assertIn(root, self.open_ids("owner"))
+        restored = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})["items"][0]["stack_position"]
+        self.assertEqual(restored["through"], before["through"])
+        self.assertEqual(restored["archived_by"], "agent-a")
+
     def test_requested_archive_clears_and_reports_only_the_requesters_unread(self):
         self.participation("other-reader", True)
         root = self.post("An addressed dossier", addressees=["owner", "other-reader"], intent="tell")

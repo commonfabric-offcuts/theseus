@@ -1232,22 +1232,32 @@ class Stacks:
                 code, words = NOT_THE_NAMER[why]
                 raise Refusal(code, words % namer if "%s" in words else words)
         prior = self._act_value(db, message["id"], kind, owner) or NONE[kind]
+        done_undo_request = None
         if kind == "aside":
             prior = dict(prior)
+            undo_request = prior.pop("done_undo_request", None)
             if value.get("done"):
                 # An acknowledgement can advance the revision of this same
                 # action. Undo must distinguish it from a later Mark done.
                 existing_done = prior.get("done") or {}
-                value["done"] = existing_done if existing_done.get("manual") and prior["through"] == through else {
-                    "manual": True, "operation_id": envelope["operation_id"],
-                }
+                if existing_done.get("manual") and prior["through"] == through:
+                    value["done"] = existing_done
+                    done_undo_request = undo_request
+                else:
+                    value["done"] = {"manual": True, "operation_id": envelope["operation_id"]}
+                    if "request" in prior:
+                        done_undo_request = {"through": prior["through"], "request": prior["request"]}
+                # A delegated archive names its original observed boundary.
+                # Keep that attribution visible only at the same boundary.
+                if prior["through"] == through and "request" in prior:
+                    value["request"] = prior["request"]
             order_after = prior.pop("order_after", None)
             hide_undo = prior.pop("hide_undo", None)
             undo_done = args.get("undo_done")
             if undo_done and (prior.get("done") or {}).get("operation_id") != undo_done:
                 raise Refusal("REVISION_CONFLICT", "The dossier is no longer marked done by this action")
-            if (value.get("done") or undo_done) and through is not None and "request" in prior:
-                value["request"] = prior["request"]
+            if undo_done and undo_request and through == undo_request["through"]:
+                value["request"] = undo_request["request"]
             if "key" in value or undo_done:
                 current_order = dossier_order.rank(db, actor, message["topic_id"], message["id"])
                 moved = order_after is not None and current_order != order_after
@@ -1278,7 +1288,7 @@ class Stacks:
         # The newest act in the topic its reader had heard of before this one: a page that read the topic's places at
         # that act or later knows that only its own act came since (docs/reply-stacks.md, item 426).
         before = _seen_acts(db, actor, message["topic_id"])
-        recorded = value
+        recorded = dict(value, done_undo_request=done_undo_request) if done_undo_request else value
         update_order = not (kind == "aside" and "undo_done" in args)
         if kind == "aside" and update_order:
             mid, topic_id = message["id"], message["topic_id"]
