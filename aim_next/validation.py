@@ -30,6 +30,7 @@ COMMANDS = {
     "knowledge.add": "_command_knowledge_add",
     "knowledge.supersede": "_command_knowledge_supersede",
     "knowledge.retire": "_command_knowledge_retire",
+    "knowledge.recall": "_command_knowledge_recall",
     "knowledge.pin": "_command_knowledge_pin",
     "knowledge.link": "_command_knowledge_link",
     "knowledge.confirm": "_command_knowledge_confirm",
@@ -258,7 +259,7 @@ for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_
 for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
-EXPECTED["knowledge.add"] = set()
+EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = set()
 for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link",
              "knowledge.confirm", "knowledge.mark_wrong"):
     EXPECTED[kind] = {"fact_revision"}
@@ -283,6 +284,7 @@ VIEWS = {
     "knowledge": {"topic_id", "cursor", "limit"},
     "knowledge_fact": {"fact_id", "source_offset"},
     "knowledge_citation": {"fact_id", "dossier_id"},
+    "knowledge_recall": {"operation_id"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
     "workspace_team_card_day": {"workspace_id", "actor_id", "date", "time_zone"},
     "agent_roles": {"actor_id", "before_version", "limit"},

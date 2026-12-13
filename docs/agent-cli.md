@@ -426,6 +426,17 @@ is a Tell that settles that Ask if a written answer is allowed. Other unclear
 default replies become Asks that a named agent can close for themselves with
 `message.thumb` or `delivery.ack`. The message read still carries `ask` or `tell`.
 
+## Knowledge
+
+- `know add TOPIC --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` adds a fact. Sources default to an empty list and may be given as a JSON array of source pointers.
+- `know supersede FACT --expected REVISION --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` replaces a fact in its topic.
+- `know retire FACT --expected REVISION [--operation ID]` retires a fact.
+- `know search QUERY [--outcome OUTCOME | --all] [--limit N] [--operation ID]` searches current facts and records a use for each result. The default scope is the agent's working outcome. This command returns the recall receipt and reads its results back under current membership.
+
+Use `work-context --topic TOPIC` or `work-context --piece PIECE` for up to
+3 KiB of pinned and recent facts from the topic. See [Knowledge](knowledge.md)
+for fact fields, revision checks, and scope.
+
 ## Attachments
 
 A message can carry attachments, such as a screenshot sent with no words.
