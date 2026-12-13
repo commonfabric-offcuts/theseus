@@ -75,6 +75,10 @@ Posts are not rules; only that page is.
 - Once the head is ready, including Designer approval for a page change,
   record the exact handoff with
   `aim-next freeze PIECE --repo ABSOLUTE_REPO --base FULL_SHA --head FULL_SHA`.
+  For a page change, give Designer the full preview head and its base. Add
+  `--check-design` to check an earlier approval before handing off. An
+  identical product diff carries approval to the exact new head, and the
+  freeze records both heads. Send a changed product diff to Designer.
   For an ordinary piece, ask Auditor for Review on that frozen head and open
   the Review round when the judged window is closed. In the item's topic,
   give the PR, exact head and tree, live base, caller checks and results,

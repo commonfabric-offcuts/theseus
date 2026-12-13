@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import time
 from . import audit_copies, work_copies
+from .design_approval import compare_design, design_receipt
 from .judgment import source_diff, source_test_bodies
 from .team_calendar import HISTORY_ZONE
 
@@ -64,6 +65,9 @@ def register(verb):
     edit.add_argument("--size", choices=("small", "medium", "large", "none"))
     edit.add_argument("--group")
     edit.add_argument("--needs", type=_numbers)
+    slices = edit.add_mutually_exclusive_group()
+    slices.add_argument("--bundle-slices", type=_numbers)
+    slices.add_argument("--track-slices", type=_numbers)
     edit.add_argument("--work-kind", choices=("code", "hands-on"))
     edit.add_argument("--words", dest="file")
     on = verb("pipeline-on")
@@ -125,6 +129,7 @@ def register(verb):
     freeze.add_argument("--repo", required=True)
     freeze.add_argument("--base", required=True)
     freeze.add_argument("--head", required=True)
+    freeze.add_argument("--check-design", action="store_true")
     freeze.add_argument("--work-copy", action="append", default=[])
     freeze.add_argument("--keep-evidence", action="append", default=[])
     move_piece = verb("move-piece")
@@ -316,12 +321,16 @@ class PipelineVerbs:
             args["candidate_group"] = options.group
         if options.needs is not None:
             args["needs"] = options.needs
+        if options.bundle_slices is not None:
+            args["slices"] = {"mode": "bundle", "children": options.bundle_slices}
+        if options.track_slices is not None:
+            args["slices"] = {"mode": "tracking", "children": options.track_slices}
         if options.file is not None:
             args["description"] = self.page_words()
         if options.work_kind is not None:
             args["hands_on"] = options.work_kind == "hands-on"
         if not args:
-            self.refuse("INVALID_ARGUMENT", "Give --title, --size, --group, --needs, --work-kind or --words to edit this item")
+            self.refuse("INVALID_ARGUMENT", "Give --title, --size, --group, --needs, --bundle-slices, --track-slices, --work-kind or --words to edit this item")
         target = {"workspace_id": options.outcome, "number": options.number}
         item = self.view("pipeline_item", target)["item"]
         self.command("pipeline.item_edit", target, args, {"item_revision": item["version"]})
@@ -483,9 +492,19 @@ class PipelineVerbs:
 
     def do_freeze(self):
         options = self.options
-        observed = self.view('pipeline_freeze', {'piece_id': options.piece})
+        observed = self.view('pipeline_freeze', {'piece_id': options.piece, 'include_design': True})
         try:
             files = source_diff(options.repo, options.base, options.head)
+        except ValueError as error:
+            self.refuse('INVALID_ARGUMENT', str(error))
+        comparison = compare_design(options.repo, options.base, options.head, observed['design_source'])
+        if options.check_design:
+            approval = (design_receipt(comparison, options.base, options.head) if comparison is not None
+                        else {'status': 'review_needed'})
+            self.out.raw({'design_approval': approval})
+            self._show_design_approval(approval)
+            return
+        try:
             test_sources = source_test_bodies(options.repo, options.head, files)
         except ValueError as error:
             self.refuse('INVALID_ARGUMENT', str(error))
@@ -500,15 +519,30 @@ class PipelineVerbs:
             if options.work_copy or options.keep_evidence:
                 self.refuse('INVALID_ARGUMENT', str(error))
             self.out.plain(f'Could not record this hosted work copy: {error}')
-        result = self.command('pipeline.freeze', {'piece_id': options.piece},
-            {'base_commit': options.base, 'head_commit': options.head, 'files': files, 'test_sources': test_sources},
-            {'piece_revision': observed['piece_revision']})
+        args = {'base_commit': options.base, 'head_commit': options.head, 'files': files, 'test_sources': test_sources}
+        if comparison is not None:
+            args['design_comparison'] = comparison
+        result = self.command('pipeline.freeze', {'piece_id': options.piece}, args,
+                              {'piece_revision': observed['piece_revision']})
         try:
             work_copies.save_source(prepared, result['freeze']['piece_revision'])
         except (OSError, ValueError, KeyError) as error:
             self.out.plain(f'The source is frozen. Could not record its hosted work copies: {error}')
         self.out.plain('froze %s at %s · %s' % (options.piece, options.head,
             'judged' if result['freeze']['judged'] else 'ordinary'))
+        if comparison is not None:
+            self._show_design_approval(design_receipt(comparison, options.base, options.head))
+        elif result['freeze'].get('design_approval') or observed['design_source'] is not None:
+            self._show_design_approval({'status': 'review_needed'})
+
+    def _show_design_approval(self, approval):
+        if approval['status'] == 'carried':
+            self.out.plain('Design approval carries from %s to %s' %
+                           (approval['source']['head_commit'], approval['head_commit']))
+        elif approval['status'] == 'approved':
+            self.out.plain('Design approved %s' % approval['head_commit'])
+        else:
+            self.out.plain('Design review needed')
 
     def do_enter_stage(self):
         options = self.options

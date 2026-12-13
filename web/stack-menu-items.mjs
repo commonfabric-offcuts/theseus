@@ -8,6 +8,9 @@ export function dossierArchiveLabel(below, keepOnArchive) {
 export function markDoneMenuItem(act) {
   return { key: 'mark-done', label: 'Mark done', glyph: 'seat-done', keys: '⇧⌘→', showLabel: true, act };
 }
+export function dossierReplyMenuItem(act) {
+  return { key: 'reply', label: 'Reply', glyph: 'reply', act };
+}
 export function stackMenuItems(s, act) {
   const choice = (key, label, glyph, args = [], extra = {}) => ({ key, label, glyph, ...extra, act: () => act(key, ...args) });
   const items = [choice('star', s.starred ? 'Unstar' : 'Star for me', s.starred ? 'starred' : 'star', [!s.starred])];

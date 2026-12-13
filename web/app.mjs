@@ -30,7 +30,7 @@ import { MentionNotices } from './mention-notices.mjs';
 import { notebookDeleteUI } from './notebook-delete-ui.mjs';
 import { finishPageNotice } from './page-notices.mjs';
 import { panes } from './panes.mjs';
-import { markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
+import { dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { consumeMenuRoute } from './menu-route.mjs';
 import { writeTopicOnArrival } from './topic-writing.mjs';
@@ -2244,17 +2244,19 @@ function feedOwnsField(node) {
   // Floating surfaces can be mounted in main. Their scroll ports own their
   // writing, even though their nodes are descendants of the feed's main pane.
   return $('main').contains(node) &&
-    !node.closest?.('.message-window, .for-you-window, .for-you-sheet, .notebook-window');
+    !node.closest?.('#new-message-sheet[open], .message-window, .for-you-window, .for-you-sheet, .notebook-window');
 }
 
 function feedInteraction(list) {
+  if ($('new-message-sheet').open) return null;
   return interactionTarget(list, { writesHere: feedOwnsField, port: document.scrollingElement,
     lit: menu?.lit && cardIn(menu.lit) });
 }
 
 function captureListAnchor({ closingWriting = false, reading = null, coverChange = false, recordReading = null, interaction = null } = {}) {
   const at = document.activeElement, list = $('messages');
-  const writing = !closingWriting && inline?.root.contains(at) && registry.isCurrent(registry.inline) && inView(inline.field);
+  const writing = !closingWriting && inline?.root.contains(at) && !$('new-message-sheet').open &&
+    registry.isCurrent(registry.inline) && inView(inline.field);
   const field = !closingWriting && !writing && typingField(at) && feedOwnsField(at) && inView(at);
   const acted = !interaction && !writing && !field ? actedListCard(listActAnchor) : null;
   const first = interaction || writing || field || acted ? null : reading ?? firstInView();
@@ -2352,6 +2354,8 @@ function currentArrival(entry, item) {
 function arrivalLayoutChanged(saved) {
   if (saved.topicViews !== views || saved.y !== window.scrollY || topicUnavailable || authorityReviewPending() ||
       saved.interaction && !saved.interaction.current()) return null;
+  const sheet = $('new-message-sheet');
+  if (sheet.open && sheet.contains(saved.anchor)) return null;
   const before = saved.arrivalLayout, after = arrivalLayout(saved), growth = new Map();
   if (!before || before.size !== after.size) return null;
   for (const [entry, item] of saved.arrivalOwners) {
@@ -3044,7 +3048,9 @@ function watchListAnchor() {
   const list = $('messages'), main = $('main'), observed = new Set();
   const interaction = trackInteractionLayout(document.scrollingElement, {
     target: () => feedInteraction(list),
-    enabled: () => !retired && !list.hidden && !topicUnavailable && !authorityReviewPending() && !anchorDepth,
+    // A resting field can become modal before the next gesture rebases it.
+    enabled: () => !retired && !list.hidden && !topicUnavailable && !authorityReviewPending() && !anchorDepth &&
+      !$('new-message-sheet').open,
     restore: place => {
       const delta = holdRoom(list, place.node, place.top, place.position, true, true);
       const y = window.scrollY, wanted = y + delta;
@@ -4098,8 +4104,9 @@ function feedOf() {
     hold: (paint, act, options) => keepListAnchor(paint, act, options), navigate: () => releaseTopArrivals(), press: pressHold, status, line: () => $('app-status'), reread: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); }, reply: (id, card) => run(() => replyInCard(id, card)),
     thumb: (item, on) => menu?.thumb(item, on), thumbPending: id => reactions?.pending.get(id) ?? null,
     redrawn: () => { paintReaderStar(); paintReaderAside(); paintReaderTitle(); paintMessageUpdates(); }, home: $('new-message-sheet'),
-    // A title bar's ⋯ opens the menu a right-click on its first message opens (item 473).
-    // On a phone the title bar's Reply folds into this menu (first).
+    replyToDossier: (item, anchor) => run(() => openDossierReply(item, anchor)),
+    canReplyToDossier: () => !topic?.archived && !topicUnavailable && !outcomeReached,
+    // The dossier tools and right-click use the same menu as the first message.
     menu: openFeedDossierMenu,
     // A dossier's folder wears its first poster's colour, as their cards do: an agent's, in the reader's colours (item 477).
     colorOf: item => messageColor(item, bootstrap.actor, colorShown) });
@@ -5917,6 +5924,19 @@ function messageMenuItems(item, say, anchor = say, first = []) {
   const items = sharedMessageMenuItems(item, { say, anchor }), shared = new Set(items.map(item => item.label));
   return cardMenuActs(item, [...first.filter(item => !shared.has(item.label)), ...items], anchor);
 }
+async function openDossierReply(item, anchor, presentation = null) {
+  if (presentation) {
+    if (!registry.isSourceCurrent(presentation)) return;
+    return reader.reply({ kind: 'message', id: item.id });
+  }
+  if (!coverWritingAvailable(item.topic_id)) return;
+  const id = item.id;
+  // A dossier on a shelf can be read and answered there without changing
+  // its saved placement just to open its composer.
+  if (item.stack_position?.below) return replyMessage(id, anchor, null, item.topic_id);
+  if (!messageEntries.get(id)?.isConnected && !await landOnMessage(id, { dossier: true, exact: true })) return;
+  if (coverWritingAvailable(item.topic_id)) return replyInCard(id, cardIn(messageEntries.get(id)));
+}
 // Every message menu consumes this list. Only arrangement and clipped-card
 // expansion belong to the feed; the Reader adds its selection and layout.
 function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, remote = null } = {}) {
@@ -5928,7 +5948,11 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
     more: moves => anchor && openMessageMenu({ anchor, items: cardMenuActs(item, moves, anchor), label: 'Move or join', sheet: true }) }) : { first: [], last: [] };
   const move = item.stack_position?.can_move || item.dossier?.can_move
     ? [{ label: 'Move to topic…', glyph: 'movetopic', act: () => moveDossier(item.id, anchor) }] : [];
-  const items = [...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id, say)) }];
+  const items = [];
+  if (available && !ended && !item.removal && !item.withdrawal && !item.withheld && (remote || !topic?.archived)) {
+    items.push(dossierReplyMenuItem(() => run(() => openDossierReply(item, anchor, presentation))));
+  }
+  items.push(...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id, say)) });
   const replyTopic = presentation?.editors?.reply?.context?.topicId ?? item.topic_id;
   if (!remote && available && bootstrap.actor_kind === 'human' && !item.removal && !item.withheld &&
       (item.yours?.discarded_reply_topics?.includes(replyTopic) || presentation?.replyDraftHistory)) {
@@ -5949,10 +5973,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   if (!inReader && !remote && anchor && canManageCardDesign(item, rights)) items.push(...cardDesignChoices(item, anchor));
   if (!inReader && !remote && item.author_id === bootstrap.actor && mayEdit(item, rights)) {
     const card = () => cardIn(messageEntries.get(item.id)) ?? anchor;
-    items.push(
-      { label: 'Reply', glyph: 'reply', act: () => run(() => replyInCard(item.id, card())) },
-      { label: 'Open in Reader', glyph: 'full', act: () => run(() => openMessageReader(item.id, card())) },
-    );
+    items.push({ label: 'Open in Reader', glyph: 'full', act: () => run(() => openMessageReader(item.id, card())) });
   }
   const update = available && !ended && updateMenuItem(document, item, updateContext(item.topic_id));
   if (update) items.push(update);
@@ -7521,6 +7542,8 @@ function openKeptDossierMenu(item, projection, row, at) {
     if (openDossiers === roster) showOpenDossierUndo(words, undo, title);
   };
   const items = [
+    ...(!item.removal && !item.withdrawal && coverWritingAvailable(topic_id)
+      ? [dossierReplyMenuItem(() => run(() => openDossierReply(item, row)))] : []),
     { label: 'Back to the feed', glyph: 'back', act: () => run(() => landKeptDossier(projection, row)) },
     ...(projection.starred ? [{ label: 'Unstar', glyph: 'star', act: async () => {
       const undo = await unstarOpenDossier(id, row);

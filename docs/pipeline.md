@@ -467,6 +467,17 @@ unfinished prerequisites. The earlier items retain their places in Next,
 and landing uses its existing ordering rules. Work in Review or landing
 leaves the lane free to take the next item.
 
+For a release pipeline, the owner or coordinator records explicit slice links with
+`item-edit OUTCOME PARENT --bundle-slices N,M` or `--track-slices N,M`. Each
+child belongs to the same pipeline, and the links cannot form a cycle. An
+umbrella's release satisfies needs for its bundled slices. Those slices keep
+their own release history. A tracking item is a board entry for its slices
+and cannot start Build. It moves into Completed tracking items once all its
+slices are satisfied, including slices covered by a released bundle. A
+tracking item's completion satisfies needs for it, and the item shows the
+release that completed the last slice. The actual release's item list stays
+the same. Existing releases also count when the links are recorded.
+
 Recording the exact freeze also frees the bound lane while the frozen piece
 waits to enter Review. Once the builder's current turn ends, the runner can
 offer that hosted seat a turn if the lane is still free and Next has an
@@ -476,6 +487,28 @@ item becomes first eligible, the runner can offer that item even if the
 lane already received the earlier offer. The wake names the item and its
 title. The take-next command decides which lane takes it.
 A piece sent back to the lane for Build takes priority over the queue.
+
+### Design approval on a new source
+
+A public source verdict from an independent Preview holder gives the piece's
+item numbers, full reviewed head and base. The piece's Build lane history
+determines which builders are excluded. Use
+`Design approved: 123 at HEAD from BASE.` or `Design hold: 123 at HEAD from BASE.`
+in the piece topic. A newer Hold takes precedence. An older `Approved:`
+verdict without a base can use an unambiguous base already frozen for that
+exact head on the piece before that verdict.
+
+The CLI compares the exact Git changes in `web/`, `aim_next/` and
+product documentation under `docs/`. Tests, internal seat instructions and
+`web/startup-modules.json.gz` are outside the comparison. The bytes capture
+paths, modes and full old and new object IDs. A qualifying freeze keeps
+`design_approval` with the original verdict's message and revision, the
+approved base and head, and the candidate base and head. The original
+approval remains the source when it carries again. Freezing the same source
+can attach its first Design receipt without changing the freeze revision.
+When a piece already has a Design approval, a changed product diff needs a
+fresh Design verdict before the source can be frozen. Audit still checks the
+exact frozen head in its own Review round.
 
 ### Audit handoffs
 

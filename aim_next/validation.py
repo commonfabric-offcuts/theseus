@@ -30,6 +30,7 @@ COMMANDS = {
     "knowledge.add": "_command_knowledge_add",
     "knowledge.supersede": "_command_knowledge_supersede",
     "knowledge.retire": "_command_knowledge_retire",
+    "knowledge.recall": "_command_knowledge_recall",
     "knowledge.pin": "_command_knowledge_pin",
     "knowledge.link": "_command_knowledge_link",
     "knowledge.confirm": "_command_knowledge_confirm",
@@ -258,7 +259,7 @@ for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_
 for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
-EXPECTED["knowledge.add"] = set()
+EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = set()
 for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link",
              "knowledge.confirm", "knowledge.mark_wrong"):
     EXPECTED[kind] = {"fact_revision"}
@@ -280,7 +281,10 @@ REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
 REQUIRED_EXPECTED["agent_roles.set"] = "role_revision"
 VIEWS = {
     **PEOPLE_VIEWS,
+    "knowledge": {"topic_id", "cursor", "limit"},
+    "knowledge_fact": {"fact_id", "source_offset"},
     "knowledge_citation": {"fact_id", "dossier_id"},
+    "knowledge_recall": {"operation_id"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
     "workspace_team_card_day": {"workspace_id", "actor_id", "date", "time_zone"},
     "agent_roles": {"actor_id", "before_version", "limit"},
@@ -367,7 +371,7 @@ VIEWS = {
     "pipeline_events": {"workspace_id", "window", "cursor", "limit", "include_writing", "include_commands", "include_tool_usage", "include_lanes", "lane_after"},
     "pipeline_item": {"workspace_id", "number"},
     "pipeline_row": {"workspace_id"},
-    "pipeline_freeze": {"piece_id"},
+    "pipeline_freeze": {"piece_id", "include_design"},
     "pipeline_landing_path": {"piece_id"},
     "outcome_checks": {"workspace_id"},
     "check_readings": {"workspace_id", "check_id", "cursor", "limit"},
@@ -591,6 +595,9 @@ def _view_arguments(name, args):
                 _identifier(cursor, "cursor")
             elif not isinstance(cursor, str):
                 raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
+        elif name == "knowledge":
+            if not isinstance(cursor, str) or len(cursor) > 230:
+                raise Refusal("INVALID_ARGUMENT", "Invalid Knowledge cursor")
         elif type(cursor) is not int or not 0 <= cursor <= 9223372036854775807:
             raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
     return args
