@@ -52,13 +52,13 @@ export class PencilSearch {
     this.allButton = scopeButton(true);
     this.hereButton = scopeButton(false);
     this.scopeRow.append(label, this.allButton, this.hereButton);
-    scope.before(this.scopeRow);
+    panel.insertBefore(this.scopeRow, scope);
     const layout = doc.createElement('div');
     layout.className = 'pencil-search-layout';
     this.detail = doc.createElement('div');
     this.detail.className = 'pencil-search-detail';
     this.detail.hidden = true;
-    list.before(layout);
+    panel.insertBefore(layout, list);
     layout.append(list, this.detail);
     this.paintScopes();
     input.addEventListener('input', event => { if (!event.isComposing) this.changed(); });
