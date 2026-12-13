@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+from .contract import _json
+
 
 def register(verb):
     commands = verb("know").add_subparsers(dest="knowledge_action", required=True)
@@ -34,6 +36,50 @@ def register(verb):
     ran = wiki.add_parser("ran")
     ran.add_argument("wiki_id")
     ran.add_argument("--operation")
+
+
+    pages = verb("page").add_subparsers(dest="wiki_page_action", required=True)
+    new = pages.add_parser("new")
+    new.add_argument("topic_id")
+    new.add_argument("--name", required=True)
+    new.add_argument("--kind", required=True)
+    new.add_argument("--operation")
+    rename = pages.add_parser("rename")
+    rename.add_argument("page_id")
+    rename.add_argument("--name", required=True)
+    rename.add_argument("--operation")
+    for action in ("retire", "done"):
+        parser = pages.add_parser(action)
+        parser.add_argument("page_id")
+        parser.add_argument("--operation")
+        if action == "done":
+            parser.add_argument("--clear", action="store_true")
+    show = pages.add_parser("show")
+    show.add_argument("page_id")
+    show.add_argument("--history", action="store_true")
+    show.add_argument("--cursor", type=json.loads)
+    show.add_argument("--limit", type=int)
+    duplicates = pages.add_parser("duplicates")
+    duplicates.add_argument("workspace_id")
+    duplicates.add_argument("name")
+    duplicates.add_argument("--limit", type=int)
+    kinds = pages.add_parser("kinds")
+    kinds.add_argument("workspace_id")
+    kinds.add_argument("--cursor")
+    kinds.add_argument("--limit", type=int)
+
+    facts = verb("fact").add_subparsers(dest="wiki_fact_action", required=True)
+    place = facts.add_parser("place")
+    place.add_argument("fact_id")
+    place.add_argument("--page", dest="page_id", required=True)
+    place.add_argument("--field", required=True)
+    place.add_argument("--section", required=True)
+    value = place.add_mutually_exclusive_group()
+    value.add_argument("--value")
+    value.add_argument("--clear-value", action="store_true")
+    place.add_argument("--cardinality", choices=("one", "many"))
+    place.add_argument("--expected", type=int, required=True)
+    place.add_argument("--operation")
 
 
 class KnowledgeVerbs:
@@ -90,3 +136,69 @@ class KnowledgeVerbs:
             self.out.plain("No matching current facts.")
         if result["partial"]:
             self.out.plain("Partial results. Narrow the query or scope for a smaller recall.")
+
+    def do_page(self):
+        options = self.options
+        action = options.wiki_page_action
+        if action == "show":
+            args = {"page_id": options.page_id, "history": options.history}
+            for key in ("cursor", "limit"):
+                if getattr(options, key) is not None:
+                    args[key] = getattr(options, key)
+            answer = self.view("knowledge_page", args)
+            page = answer["page"]
+            self.out.plain("%s · %s (%s, %s)" % (page["id"], page["name"], page["kind"], page["state"]))
+            for fact in answer["items"]:
+                self.out.plain("%s · %s · %s" % (fact["fact_id"], fact["field"],
+                                                fact["words"] if fact["value"] is None else fact["value"]))
+            if answer["next_cursor"] is not None:
+                self.out.plain("More values with --cursor " + _json(answer["next_cursor"]))
+            return
+        if action == "duplicates":
+            args = {"workspace_id": options.workspace_id, "name": options.name}
+            if options.limit is not None:
+                args["limit"] = options.limit
+            answer = self.view("knowledge_page_duplicates", args)
+            for page in answer["pages"]:
+                self.out.plain("%s · %s (%s)" % (page["id"], page["name"], page["state"]))
+            for fact in answer["facts"]:
+                self.out.plain("%s · %s" % (fact["fact_id"], fact["words"]))
+            if answer["partial"]:
+                self.out.plain("Partial results.")
+            return
+        if action == "kinds":
+            args = {"workspace_id": options.workspace_id}
+            for key in ("cursor", "limit"):
+                if getattr(options, key) is not None:
+                    args[key] = getattr(options, key)
+            answer = self.view("knowledge_page_kinds", args)
+            for kind in answer["items"]:
+                self.out.plain(kind)
+            if answer["next_cursor"] is not None:
+                self.out.plain("More kinds with --cursor " + _json(answer["next_cursor"]))
+            return
+        if action == "new":
+            target = {"topic_id": options.topic_id}
+            args = {"name": options.name, "kind": options.kind}
+        else:
+            target = {"page_id": options.page_id}
+            args = {}
+            if action == "rename":
+                args["name"] = options.name
+            elif action == "done":
+                args["done"] = not options.clear
+        kind = "knowledge.page_" + ("create" if action == "new" else action)
+        result = self.command(kind, target, args, operation=self.operation_of())
+        self.out.plain("%s %s" % ("Saved" if result["changed"] else "Already current", result["page_id"]))
+
+    def do_fact(self):
+        options = self.options
+        args = {"page_id": options.page_id, "field": options.field, "section": options.section}
+        if options.cardinality is not None:
+            args["cardinality"] = options.cardinality
+        if options.value is not None or options.clear_value:
+            args["value"] = options.value
+        result = self.command("knowledge.place", {"fact_id": options.fact_id}, args,
+                              {"fact_revision": options.expected}, operation=self.operation_of())
+        self.out.plain("%s %s revision %d" % ("Placed" if result["changed"] else "Already placed",
+                                              result["fact_id"], result["fact_revision"]))

@@ -33,6 +33,11 @@ COMMANDS = {
     "knowledge.retire": "_command_knowledge_retire",
     "knowledge.recall": "_command_knowledge_recall",
     "knowledge.research": "_command_knowledge_research",
+    "knowledge.page_create": "_command_knowledge_page_create",
+    "knowledge.page_rename": "_command_knowledge_page_rename",
+    "knowledge.page_retire": "_command_knowledge_page_retire",
+    "knowledge.page_done": "_command_knowledge_page_done",
+    "knowledge.place": "_command_knowledge_place",
     "wiki.create": "_command_wiki_create",
     "wiki.update": "_command_wiki_update",
     "wiki.ran": "_command_wiki_ran",
@@ -270,8 +275,10 @@ for kind in ("wiki.update", "wiki.reading_mode_set"):
     EXPECTED[kind] = {"topic_revision"}
     REQUIRED_EXPECTED[kind] = "topic_revision"
 EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = EXPECTED["knowledge.research"] = set()
+for kind in ("knowledge.page_create", "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done"):
+    EXPECTED[kind] = set()
 for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link",
-             "knowledge.confirm", "knowledge.mark_wrong"):
+             "knowledge.confirm", "knowledge.mark_wrong", "knowledge.place"):
     EXPECTED[kind] = {"fact_revision"}
     REQUIRED_EXPECTED[kind] = "fact_revision"
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
@@ -293,6 +300,9 @@ VIEWS = {
     **PEOPLE_VIEWS,
     "knowledge": {"topic_id", "cursor", "limit"},
     "knowledge_fact": {"fact_id", "source_offset"},
+    "knowledge_page": {"page_id", "history", "cursor", "limit"},
+    "knowledge_page_duplicates": {"workspace_id", "name", "limit"},
+    "knowledge_page_kinds": {"workspace_id", "cursor", "limit"},
     "knowledge_citation": {"fact_id", "dossier_id"},
     "knowledge_recall": {"operation_id"},
     "knowledge_wiki": {"wiki_id"},
@@ -608,6 +618,9 @@ def _view_arguments(name, args):
                 _identifier(cursor, "cursor")
             elif not isinstance(cursor, str):
                 raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
+        elif name in ("knowledge_page", "knowledge_page_kinds"):
+            from .knowledge_pages import page_cursor
+            page_cursor(name, cursor)
         elif name == "knowledge":
             if not isinstance(cursor, str) or len(cursor) > 230:
                 raise Refusal("INVALID_ARGUMENT", "Invalid Knowledge cursor")
