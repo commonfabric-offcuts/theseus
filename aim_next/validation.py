@@ -33,6 +33,7 @@ COMMANDS = {
     "knowledge.retire": "_command_knowledge_retire",
     "knowledge.recall": "_command_knowledge_recall",
     "knowledge.research": "_command_knowledge_research",
+    "knowledge.research_agent": "_command_knowledge_research_agent",
     "knowledge.page_create": "_command_knowledge_page_create",
     "knowledge.page_rename": "_command_knowledge_page_rename",
     "knowledge.page_retire": "_command_knowledge_page_retire",
@@ -281,7 +282,7 @@ for kind in ("wiki.update", "wiki.reading_mode_set"):
     REQUIRED_EXPECTED[kind] = "topic_revision"
 EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = EXPECTED["knowledge.research"] = set()
 for kind in ("knowledge.page_create", "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done",
-             "knowledge.propose", "knowledge.record_proposed", "knowledge.record_undo"):
+             "knowledge.propose", "knowledge.record_proposed", "knowledge.record_undo", "knowledge.research_agent"):
     EXPECTED[kind] = set()
 for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link",
              "knowledge.confirm", "knowledge.mark_wrong", "knowledge.place",

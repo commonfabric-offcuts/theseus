@@ -866,9 +866,21 @@ def main():
                         answer = {"latest": latest["fact_id"], "facts": facts}
                     elif "--research-fixture" in sys.argv and request["method"] == "research_setup":
                         store().register_actor("researcher", "agent", "Fixture researcher")
-                        answer = command("workspace.create", "fixture-research-outcome", {
+                        command("workspace.create", "fixture-research-outcome", {
                             "id": "research-outcome", "title": "Estuary project", "team": ["researcher"],
                         })
+                        # The wiring outcome tests a configured agent who has since left its team.
+                        workspace = {"workspace_id": "w1"}
+                        version = store().view(actor, "workspace", workspace)["workspace"]["version"]
+                        added = command("workspace.member_set", "fixture-research-add", {
+                            "actor_id": "researcher", "present": True,
+                        }, workspace, {"workspace_revision": version})
+                        command("knowledge.research_agent", "fixture-research-stale", {"agent_id": "researcher"}, workspace)
+                        command("workspace.member_set", "fixture-research-remove", {
+                            "actor_id": "researcher", "present": False,
+                        }, workspace, {"workspace_revision": added["result"]["version"]})
+                        answer = command("knowledge.research_agent", "fixture-research-agent",
+                                         {"agent_id": "researcher"}, {"workspace_id": "research-outcome"})
                     elif "--knowledge-fixture" in sys.argv and request["method"] == "knowledge_cli":
                         from aim_next import cli
                         from aim_next.profile import write_profile
