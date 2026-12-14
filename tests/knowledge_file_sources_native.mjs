@@ -28,21 +28,23 @@ try {
       await page.goto(origin + '/?topic=t1');
       await page.locator('body[data-ready=true]').waitFor();
       await page.getByRole('tab', { name: /^Knowledge/ }).click();
-      const press = async (index, name) => {
-        await page.getByRole('button', { name: new RegExp('^Harbor paper ' + index) }).first().click();
-        const card = page.getByRole('complementary', { name: 'Fact card' });
+      const card = page.getByRole('complementary', { name: 'Fact card' });
+      const closeCard = () => card.getByRole('button', { name: 'Close', exact: true }).click();
+      const showFact = index => page.getByRole('button', { name: new RegExp('^Harbor paper ' + index) }).first().click();
+      const openFile = async name => {
         const source = card.getByRole('button', { name, exact: true });
         await source.waitFor();
         const [tab] = await Promise.all([context.waitForEvent('page'), phone ? source.tap() : source.click()]);
         return tab;
       };
+      await showFact(0);
       for (const attempt of [1, 2]) {
         const [response, plan] = await Promise.all([
           context.waitForEvent('response', {
             predicate: response => new URL(response.url()).pathname === '/api/media/pdf-preview',
             timeout: 12000,
           }),
-          press(0, 'Harbor plan.pdf'),
+          openFile('Harbor plan.pdf'),
         ]);
         assert.equal(response.status(), 200, 'PDF preview ' + attempt);
         assert.equal((await response.allHeaders())['content-type'], 'application/pdf');
@@ -50,7 +52,10 @@ try {
         await plan.close();
       }
 
-      const diagram = await press(1, 'Harbor diagram.png');
+      await closeCard();
+      await showFact(1);
+      const diagram = await openFile('Harbor diagram.png');
+      await diagram.waitForFunction(() => Boolean(document.querySelector('link[rel=stylesheet]')?.sheet), null, { timeout: 12000 });
       const picture = diagram.locator('img');
       await picture.waitFor();
       assert.equal(await picture.evaluate(async image => { await image.decode(); return image.naturalWidth; }), 900);
@@ -61,19 +66,24 @@ try {
       assert.equal(await diagram.getByRole('heading').textContent(), 'Harbor diagram.png');
       await diagram.screenshot({ path: join(output, (phone ? 'phone' : 'desktop') + '-picture.png') });
 
-      const notes = await press(2, 'Harbor notes.txt');
+      await closeCard();
+      await diagram.getByText('File no longer available', { exact: true }).waitFor();
+      assert.equal(await picture.count(), 0);
+      assert.equal(await diagram.locator('a[href]').count(), 0);
+      await diagram.close();
+
+      await showFact(2);
+      const notes = await openFile('Harbor notes.txt');
       await notes.getByRole('link', { name: 'Download', exact: true }).waitFor();
       assert.equal(await notes.locator('img').count(), 0);
       await notes.close();
-      const filed = await press(3, notebookFile.name);
+      await closeCard();
+      await showFact(3);
+      const filed = await openFile(notebookFile.name);
       await filed.getByRole('link', { name: 'Download', exact: true }).waitFor();
       assert.equal(await filed.getByRole('heading').textContent(), notebookFile.name);
       await filed.close();
 
-      await page.goto(origin + '/');
-      await diagram.getByText('File no longer available', { exact: true }).waitFor();
-      assert.equal(await picture.count(), 0);
-      assert.equal(await diagram.locator('a[href]').count(), 0);
       await context.close();
       console.log(engine, phone ? '390×844' : '1280×900', 'passes');
     } finally {
