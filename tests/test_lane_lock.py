@@ -44,14 +44,16 @@ class LaneLockTest(unittest.TestCase):
         # A held child outlives a wrapper killed with SIGKILL; end it by the pid it wrote.
         for marker in self.dir.glob('*.started'):
             try:
-                os.kill(int(marker.read_text() or 0), signal.SIGKILL)
+                os.kill(int(marker.read_text()), signal.SIGKILL)
             except (ValueError, ProcessLookupError):
                 pass
         self.tmp.cleanup()
 
-    def start(self, action, label, name, code=0, cwd=None):
+    def start(self, action, label, name, code=0, cwd=None, *, priority=False):
         marker, release = self.dir / (name + '.started'), self.dir / (name + '.release')
-        proc = subprocess.Popen([sys.executable, str(TOOL), action, '--label', label, '--'] + held_command(marker, release, code),
+        options = ['--priority'] if priority else []
+        argv = [sys.executable, str(TOOL), action, *options, '--label', label, '--', *held_command(marker, release, code)]
+        proc = subprocess.Popen(argv,
                                 env=self.env, cwd=cwd, stderr=subprocess.PIPE, text=True)
         self.procs.append(proc)
         return proc, marker, release
@@ -83,6 +85,95 @@ class LaneLockTest(unittest.TestCase):
 
     def status(self):
         return subprocess.run([sys.executable, str(TOOL), 'status'], env=self.env, capture_output=True, text=True, check=True).stdout
+
+    def fill_slots(self):
+        runs = [self.start('run', 'normal {}'.format(index), 'slot{}'.format(index)) for index in range(3)]
+        for _, started, _ in runs:
+            self.until(started.exists, 'all three slots are occupied')
+        return runs
+
+    def wait_for_slot(self, proc):
+        self.until(lambda: 'all 3 run slots are in use' in self.stderr_so_far(proc), 'a run is waiting for capacity')
+
+    def test_priority_comparison_takes_the_next_slot_ahead_of_an_earlier_normal_waiter(self):
+        runs = self.fill_slots()
+        normal, normal_started, normal_release = self.start('run', 'earlier normal', 'ordinary')
+        self.wait_for_slot(normal)
+        priority, priority_started, priority_release = self.start('run', 'release comparison', 'comparison', priority=True)
+        self.wait_for_slot(priority)
+        # The stopped waiter still owns the shared priority gate, but cannot take the slot.
+        priority.send_signal(signal.SIGSTOP)
+        try:
+            runs[0][2].touch()
+            self.assertEqual(runs[0][0].wait(WAIT), 0)
+            self.stays(lambda: not normal_started.exists(), 'normal is held back even when a slot is free', seconds=1.1)
+        finally:
+            priority.send_signal(signal.SIGCONT)
+        self.until(priority_started.exists, 'the priority comparison takes the freed slot')
+        self.assertFalse(normal_started.exists())
+        self.assertTrue(all(proc.poll() is None for proc, _, _ in runs[1:]))
+        runs[1][2].touch()
+        self.until(normal_started.exists, 'an admitted priority comparison no longer holds a free slot for itself')
+        normal_release.touch()
+        priority_release.touch()
+        runs[2][2].touch()
+        self.assertEqual(normal.wait(WAIT), 0)
+        self.assertEqual(priority.wait(WAIT), 0)
+
+    def test_two_priority_waiters_can_take_successive_free_slots(self):
+        runs = self.fill_slots()
+        comparisons = [self.start('run', 'comparison {}'.format(index), 'compare{}'.format(index), priority=True)
+                       for index in range(2)]
+        for proc, _, _ in comparisons:
+            self.wait_for_slot(proc)
+        normal, normal_started, normal_release = self.start('run', 'later normal', 'ordinary')
+        self.until(lambda: 'release comparison is waiting' in self.stderr_so_far(normal), 'normal waits for comparisons')
+        runs[0][2].touch()
+        self.until(lambda: sum(started.exists() for _, started, _ in comparisons) == 1, 'one comparison takes the first slot')
+        self.assertFalse(normal_started.exists())
+        runs[1][2].touch()
+        self.until(lambda: all(started.exists() for _, started, _ in comparisons), 'the second comparison takes the second slot')
+        self.assertFalse(normal_started.exists())
+        runs[2][2].touch()
+        self.until(normal_started.exists, 'a normal run takes the remaining slot')
+        for proc, _, release in comparisons + [(normal, normal_started, normal_release)]:
+            release.touch()
+            self.assertEqual(proc.wait(WAIT), 0)
+
+    def test_killing_a_waiting_priority_run_releases_the_gate(self):
+        runs = self.fill_slots()
+        priority, priority_started, _ = self.start('run', 'release comparison', 'killed', priority=True)
+        self.wait_for_slot(priority)
+        normal, normal_started, normal_release = self.start('run', 'normal after comparison', 'ordinary')
+        self.until(lambda: 'release comparison is waiting' in self.stderr_so_far(normal), 'normal waits behind priority')
+        priority.kill()
+        self.assertEqual(priority.wait(WAIT), -signal.SIGKILL)
+        runs[0][2].touch()
+        self.until(normal_started.exists, 'normal takes the slot after the waiting process dies')
+        self.assertFalse(priority_started.exists())
+        normal_release.touch()
+        for _, _, release in runs[1:]:
+            release.touch()
+        self.assertEqual(normal.wait(WAIT), 0)
+
+    def test_landing_precedes_both_priority_and_normal_waiters(self):
+        runs = self.fill_slots()
+        priority = self.start('run', 'release comparison', 'priority', priority=True)
+        self.wait_for_slot(priority[0])
+        normal = self.start('run', 'later normal', 'ordinary')
+        self.until(lambda: 'release comparison is waiting' in self.stderr_so_far(normal[0]), 'normal is also waiting')
+        landing, landing_started, landing_release = self.start('landing', 'landing first', 'landing')
+        self.until(lambda: 'landing-pending: landing first' in self.status(), 'landing registers before capacity is free')
+        for _, _, release in runs:
+            release.touch()
+        self.until(landing_started.exists, 'the landing takes precedence once the old runs drain')
+        self.stays(lambda: not priority[1].exists() and not normal[1].exists(), 'both kinds of run wait during landing', seconds=1.1)
+        landing_release.touch()
+        self.assertEqual(landing.wait(WAIT), 0)
+        for proc, started, release in (priority, normal):
+            self.until(started.exists, 'a waiting run starts after landing')
+            release.touch()
+            self.assertEqual(proc.wait(WAIT), 0)
 
     def test_a_run_returns_its_command_exit_code_and_shows_in_status_while_it_runs(self):
         proc, marker, release = self.start('run', '1174 green', 'one', code=3)
