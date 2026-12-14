@@ -124,6 +124,7 @@ try {
 
   await page.waitForLoadState('networkidle');
   await wiki.getByRole('button', { name: '‹ Wikis' }).click();
+  await page.waitForLoadState('networkidle');
   await page.getByRole('button', { name: 'Coastal research Learns' }).click();
   await trigger('Researched by Robin').waitFor();
   await wiki.getByRole('button', { name: /^Home(?: New)?$/ }).click();
@@ -131,6 +132,36 @@ try {
   await trigger('Researched by Robin').waitFor();
   await page.screenshot({ path: join(output, 'learns.png') });
   assert.equal(await readKeeper(fixtures.learns), 'fixture-keeper-b');
+  if (!phone) {
+    await page.waitForLoadState('networkidle');
+    const button = trigger('Researched by Robin');
+    const name = await button.locator('strong').elementHandle();
+    const box = await button.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    try {
+      // The unchanged Contents count is painted on each refresh, independently of the keeper line.
+      await wiki.locator('.wiki-contents-count').evaluate(count => {
+        const observer = new MutationObserver(() => {
+          count.dataset.refreshedDuringPress = 'true';
+          observer.disconnect();
+        });
+        observer.observe(count, { childList: true });
+      });
+      await control({ method: 'wiki_keeper_change', wiki_id: fixtures.keeps, keeper_id: 'fixture-keeper-b',
+        operation_id: 'wiki-keeper-held-press' });
+      await wiki.locator('[data-refreshed-during-press=true]').waitFor({ state: 'attached' });
+      report.heldPress = { contentsRefreshed: true, keeperNamePreserved: await name.evaluate(node => node.isConnected) };
+    } finally {
+      await page.mouse.up();
+      await name.dispose();
+    }
+    await picker.waitFor();
+    report.heldPress.menuOpened = true;
+    assert.equal(report.heldPress.keeperNamePreserved, true);
+    await page.keyboard.press('Escape');
+    await picker.waitFor({ state: 'detached' });
+  }
   await choose('Researched by Robin', 'Avery');
   await notice.getByRole('status').filter({ hasText: 'Avery researches this wiki now' }).waitFor();
   await choose('Researched by Avery', 'No one');

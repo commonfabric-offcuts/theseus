@@ -913,7 +913,8 @@ def main():
                     elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_change':
                         wiki_id = request['wiki_id']
                         revision = store().view(actor, 'knowledge_wiki', {'wiki_id': wiki_id})['topic_revision']
-                        answer = command('wiki.update', 'wiki-keeper-other-editor', {'keeper_id': request['keeper_id']},
+                        operation = request.get('operation_id', 'wiki-keeper-other-editor')
+                        answer = command('wiki.update', operation, {'keeper_id': request['keeper_id']},
                                          {'wiki_id': wiki_id}, {'topic_revision': revision})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}

@@ -46,6 +46,11 @@ export class WikiKeeper {
     const manage = this.canManage && this.writing;
     const line = manage ? this.control : this.plain;
     const verb = purpose === 'learns' ? 'researches' : 'keeps';
+    this.root.hidden = !Number.isInteger(this.revision);
+    // WebKit drops a press when its button is redrawn under it, so redraw only on a change.
+    const shown = JSON.stringify([keeper, name, purpose, Boolean(manage)]);
+    if (shown === this.shown) return;
+    this.shown = shown;
     if (this.line.firstChild !== line) this.line.replaceChildren(line);
     if (keeper) {
       const who = this.doc.createElement('strong');
@@ -60,7 +65,6 @@ export class WikiKeeper {
     } else {
       line.textContent = `No one ${verb} this wiki yet` + (manage ? ' · Choose' : '');
     }
-    this.root.hidden = !Number.isInteger(this.revision);
   }
 
   async open() {
