@@ -53,7 +53,7 @@ export class ResearchHomeSections {
     const read = refresh ?? ((view, args) => this.frame.view(view, args, this.home.abort.signal, current));
     const args = { wiki_id: this.home.wikiId, page_id: id };
     const shown = this.requested;
-    const previous = expanding ? new Set(this.panels.values()) : null;
+    const previous = expanding ? new Set([...this.panels.values()].filter(panel => panel.snapshot !== undefined)) : null;
     try {
       const first = await read('knowledge_wiki_sections', { ...args, overview: true, limit: firstSections });
       if (!current()) return;
@@ -72,18 +72,15 @@ export class ResearchHomeSections {
       this.total = first.total_sections;
       this.notes.hidden = !first.has_notes;
       this.status.textContent = '';
+      const active = this.frame.discussions?.active;
+      const held = cursor && active && [...this.panels.values()].find(panel =>
+        !items.has(panel.name) && panel.root.contains(active.host));
+      if (held) items.set(held.name, held);
       if (!this.syncPanels(items)) {
         this.more.disabled = false;
         return;
       }
-      const remaining = Math.min(this.total - items.size, nextSections);
-      this.more.hidden = remaining <= 0;
-      if (remaining > 0) {
-        const label = `Show ${remaining} more ${remaining === 1 ? 'section' : 'sections'}`;
-        if (this.more.textContent !== label) this.more.textContent = label;
-      }
-      this.more.disabled = false;
-      this.host.hidden = !items.size && this.more.hidden;
+      this.paintMore();
       const prior = this.expansionFocus;
       this.expansionFocus = null;
       const focused = this.home.doc.activeElement;
@@ -94,7 +91,15 @@ export class ResearchHomeSections {
       for (let index = 0; current() && index < added.length; index += firstSections) {
         await Promise.all(added.slice(index, index + firstSections).map(panel => this.loadPanel(panel, read)));
       }
-      if (current()) await this.loadDiscussionCounts(read);
+      if (!current()) return;
+      if (held && !held.items.length && !held.status.textContent &&
+          !held.root.contains(this.frame.discussions?.active?.host ?? null)) {
+        this.panels.delete(held.name);
+        held.root.remove();
+        this.paintMore();
+      }
+      if (this.frame.discussions && !expanding) this.pendingDiscussionCounts ??= Symbol();
+      await this.loadDiscussionCounts(read);
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
@@ -105,6 +110,17 @@ export class ResearchHomeSections {
       this.more.disabled = false;
       this.status.replaceChildren(this.home.button('Retry Home sections', () => this.load(id), 'home-sections:retry'));
     }
+  }
+
+  paintMore() {
+    const remaining = Math.min(this.total - this.panels.size, nextSections);
+    this.more.hidden = remaining <= 0;
+    if (remaining > 0) {
+      const label = `Show ${remaining} more ${remaining === 1 ? 'section' : 'sections'}`;
+      if (this.more.textContent !== label) this.more.textContent = label;
+    }
+    this.more.disabled = false;
+    this.host.hidden = !this.panels.size && this.more.hidden;
   }
 
   expand() {

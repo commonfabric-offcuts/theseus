@@ -104,7 +104,25 @@ try {
     const box = await inline.boundingBox();
     assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
   }
-  await press(inline);
+  if (width === 1280 && look === 'black') {
+    await inline.scrollIntoViewIfNeeded();
+    const button = await inline.elementHandle();
+    const box = await inline.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    const revised = page.waitForResponse(response => {
+      if (!response.url().endsWith('/api/view')) return false;
+      const { name, args } = response.request().postDataJSON();
+      return name === 'knowledge_page' && args.page_id === seeded.home && args.section === 'Findings';
+    });
+    await page.mouse.down();
+    try {
+      await addFinding('held-press', 'High tide covers the east shoal.');
+      await (await revised).finished();
+      assert.equal(await inline.evaluate((node, before) => node === before && node.isConnected, button), true);
+    } finally {
+      await page.mouse.up();
+    }
+  } else await press(inline);
   const thread = findings.getByRole('region', { name: /^Discussion about / });
   const draft = 'Compare the west shore with the earlier count.';
   const writer = thread.getByRole('textbox', { name: /^Reply about / });
@@ -151,6 +169,16 @@ try {
     await press(more);
     await inline.waitFor();
     assert.equal(await inline.getAttribute('aria-expanded'), 'true');
+    assert.equal(await writer.evaluate((node, before) => node === before, original), true);
+    assert.equal(await writer.inputValue(), draft);
+
+    // An earlier saved section can push this one beyond the first overview page.
+    for (let index = 1; index <= 4; index += 1) {
+      const added = await control({ method: 'wiki_research_sections_add', key: 'early-section-' + index,
+        page: seeded.home, section: 'Earlier survey ' + index, words: 'Earlier fieldwork.', at: index, keeper: seeded.keeper });
+      assert.equal(added.changed, true);
+    }
+    await frame.getByRole('heading', { name: 'Earlier survey 4', exact: true }).waitFor();
     assert.equal(await writer.evaluate((node, before) => node === before, original), true);
     assert.equal(await writer.inputValue(), draft);
   }
