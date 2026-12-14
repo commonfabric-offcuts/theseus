@@ -1065,6 +1065,23 @@ def main():
                             if result["status"] != "committed":
                                 raise ValueError(result)
                         answer = {"count": 13}
+                    elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_setup":
+                        from fixtures.wiki_timeline_1012 import setup
+                        answer = setup(command, path, request["day"], on_team("wiki-timeline"), actor)
+                    elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_add":
+                        from fixtures.wiki_timeline_1012 import add_fact
+                        answer = add_fact(command, request["page"], "permit", "Permit signed", request["day"])
+                    elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_rename":
+                        answer = command("knowledge.page_rename", "timeline-rename-" + request["step"],
+                                         {"name": request["name"]}, {"page_id": request["page"]})
+                    elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_keeper_name":
+                        with sqlite3.connect(str(path)) as fixture_db:
+                            fixture_db.execute("UPDATE actors SET name=? WHERE id=?", (request["name"], request["keeper"]))
+                        answer = {"name": request["name"]}
+                    elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_remove_keeper":
+                        topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
+                        answer = command("wiki.update", "timeline-clear-keeper", {"keeper_id": None},
+                                         {"wiki_id": request["wiki"]}, {"topic_revision": topic["version"]})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-frame-create", {

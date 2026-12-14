@@ -1002,10 +1002,20 @@ Setting and reading a view authorise the page's outcome. A Table also
 authorises its Wiki and checks each member's origin outcome before paging.
 Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
+The Wiki frame reads the saved view for the selected section only after a
+Wiki page is open. A Timeline loads its renderer on demand, keeps the
+server’s date order when paging, and rereads the first page when the
+Wiki changes. Past milestones are marked done. The nearest upcoming
+milestone is marked next, and open dated tasks keep their own marker.
+View settings are saved against the displayed view revision. The
+Archivist action uses the page’s Tell archivist composer with a suggested
+opening line.
+
 Table responses include `research_agent: {id, name}` when the configured
 researcher can be addressed and the Table's page is in the Wiki outcome.
 Tables on shared-origin pages remain readable with their existing access
 checks and return a null `research_agent`.
+
 Date and completion order sort the indexed range of facts in the selected
 section. Table position uses the Wiki's membership order directly, and
 name order sorts that Wiki's readable members.
