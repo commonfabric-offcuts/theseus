@@ -13,6 +13,29 @@ const output = process.argv[2];
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-frame-fixture']);
 const { control, exit, errors } = fixtureControl(fixture);
+
+function paperContrast(node) {
+  const style = getComputedStyle(node);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const pixel = canvas.getContext('2d');
+  const light = () => {
+    const [red, green, blue] = Array.from(pixel.getImageData(0, 0, 1, 1).data).slice(0, 3).map(value => {
+      const channel = value / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return red * 0.2126 + green * 0.7152 + blue * 0.0722;
+  };
+  pixel.fillStyle = style.getPropertyValue('--knowledge-paper').trim();
+  pixel.fillRect(0, 0, 1, 1);
+  const paper = light();
+  pixel.fillStyle = style.color;
+  pixel.globalAlpha = Number(style.opacity);
+  pixel.fillRect(0, 0, 1, 1);
+  const ink = light();
+  return (Math.max(paper, ink) + 0.05) / (Math.min(paper, ink) + 0.05);
+}
+
 let browser;
 try {
   const { origin, actor } = await control({ method: 'ready' });
@@ -69,6 +92,7 @@ try {
     await openedCount;
     assert.deepEqual(cardCounts, [factId], 'opening the fact card reads one scoped count');
     assert.equal(await card.locator('.knowledge-card-actions > button').first().getAttribute('aria-label'), 'Discuss ' + field);
+    assert.ok(await discuss.evaluate(paperContrast) >= 4.5, 'Discuss has readable contrast on the card');
     await page.screenshot({ path: join(output, `card-${width}-${look}.png`) });
     await press(discuss);
     const first = card.getByRole('textbox', { name: 'Reply about ' + field + '…' });
@@ -88,6 +112,7 @@ try {
 
     // Open it from the text, under its paragraph.
     await inline.waitFor();
+    assert.ok(await inline.evaluate(paperContrast) >= 4.5, 'the inline count has readable contrast');
     if (touch) {
       const box = await inline.boundingBox();
       assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));

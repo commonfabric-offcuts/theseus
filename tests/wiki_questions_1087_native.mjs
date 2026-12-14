@@ -60,6 +60,7 @@ try {
   if (phone) {
     const box = await discuss.boundingBox();
     assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
+    assert.equal(await discuss.evaluate(node => getComputedStyle(node).opacity), '1');
   }
   await press(discuss);
   const discussion = page.locator('.wiki-section-prose .wiki-discussion');
