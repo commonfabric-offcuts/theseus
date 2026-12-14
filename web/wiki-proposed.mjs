@@ -237,7 +237,7 @@ export class WikiProposed {
       button.setAttribute('aria-pressed', String((index === 0) === this.tonight));
       button.disabled = locked;
     });
-    this.record.disabled = this.dismiss.disabled = locked || this.proposed.loading || !selected;
+    this.record.disabled = this.dismiss.disabled = locked || !selected;
     this.more.hidden = !this.proposed.cursor;
     this.more.disabled = this.proposed.loading;
     this.moreAside.hidden = !this.aside.cursor;
@@ -280,7 +280,6 @@ export class WikiProposed {
 
   start(kind, facts = [...this.selected.values()]) {
     if (!this.current() || !facts.length || this.pendingActions.has(this.pendingKey)) return;
-    if (kind !== 'keep' && this.proposed.loading) return;
     const requests = kind === 'record' ? [this.command('record_proposed', { facts })] :
       facts.map(fact => kind === 'dismiss' ? this.command('dismiss_proposed', { reason: 'dismissed' }, fact)
         : this.command('keep_set_aside', {}, fact));
