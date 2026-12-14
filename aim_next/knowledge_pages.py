@@ -50,8 +50,8 @@ DUPLICATE_FACTS = """
     ORDER BY search_fts.rowid DESC LIMIT ?
 """
 ANSWER_VALUES = """
-    FROM knowledge_facts INDEXED BY knowledge_page_facts
-    WHERE about=:page AND state='current' AND workspace_id=:workspace AND kind<>'question'
+    FROM knowledge_facts f INDEXED BY knowledge_page_facts
+    WHERE f.about=? AND f.state='current' AND f.workspace_id=? AND f.kind<>'question'
 """
 ANSWERED_QUESTIONS = """
     SELECT DISTINCT wanted.value
@@ -384,6 +384,34 @@ class WikiPages(WikiNotes, WikiFactLinks):
         _, affected = self._change_knowledge_fact(db, actor, envelope, old, "superseded", detail, now=now)
         return affected
 
+    def _questions_with_existing_answers(self, db, page, questions):
+        fields = {row["field_key"] for row in questions if row["field_key"]}
+        if not fields:
+            return set()
+        sections = wiki_record_sections(db, page["id"])
+        scope = (page["id"], page["workspace_id"])
+        if not sections:
+            occupied = {row[0] for row in db.execute(
+                "SELECT DISTINCT f.field " + ANSWER_VALUES + " AND f.field IN (SELECT value FROM json_each(?))",
+                (*scope, json.dumps(sorted(fields))),
+            )}
+            return {row["fact_id"] for row in questions if row["field_key"] in occupied}
+
+        # Use the same slots as value writes. The visible fact page bounds the
+        # number of distinct probes, which share one SQLite statement.
+        question_slots = {
+            row["fact_id"]: (row["field_key"], wiki_value_slot(sections, page["name"], row["section"], row["subject"]))
+            for row in questions if row["field_key"]
+        }
+        slots = {slot: number for number, slot in enumerate(dict.fromkeys(question_slots.values()))}
+        probes, params = [], []
+        for (field, slot), number in slots.items():
+            condition, bindings = wiki_value_condition(sections, page["name"], slot)
+            probes.append("SELECT ? WHERE EXISTS (SELECT 1 " + ANSWER_VALUES + " AND f.field=?" + condition + ")")
+            params.extend((number, *scope, field, *bindings))
+        occupied = {row[0] for row in db.execute(" UNION ALL ".join(probes), params)}
+        return {fact_id for fact_id, slot in question_slots.items() if slots[slot] in occupied}
+
     def _view_knowledge_page(self, db, actor, args):
         if "wiki_id" in args:
             page = self._wiki_frame_page(db, actor, args["wiki_id"], args.get("page_id"))
@@ -421,24 +449,19 @@ class WikiPages(WikiNotes, WikiFactLinks):
         names = resolve_fact_names(db, page["workspace_id"], rows[:limit])
         wiki_page = "wiki_id" in args
         questions = [row for row in rows[:limit] if row["kind"] == "question" and row["state"] == "current"] if wiki_page else []
-        fields = {row["field_key"] for row in questions if row["field_key"]}
         fieldless = [row["fact_id"] for row in questions if not row["field_key"]]
         answered = {row[0] for row in db.execute(ANSWERED_QUESTIONS, dict(params, questions=json.dumps(fieldless)))} if fieldless else set()
-        occupied = set()
-        if fields:
-            occupied = {row[0] for row in db.execute(
-                "SELECT DISTINCT field " + ANSWER_VALUES + " AND field IN (SELECT value FROM json_each(:fields))",
-                dict(params, fields=json.dumps(sorted(fields))))}
+        with_existing_answers = self._questions_with_existing_answers(db, page, questions)
         actor_kind = self._actor_kind(db, actor) if sources else None
 
         def project(row):
             item = dict(row, names=names.get(row["fact_id"], []))
             del item["marked_names"]
-            field = item.pop("field_key")
+            del item["field_key"]
             cardinality = item.pop("field_cardinality")
             if (wiki_page and item["kind"] == "question" and item["state"] == "current"
                     and item["fact_id"] not in answered):
-                existing = field in occupied
+                existing = item["fact_id"] in with_existing_answers
                 item["answer_options"] = {"inline": cardinality != "one" or not existing, "existing": existing}
             if sources:
                 readable = self._knowledge_read_sources(db, actor, actor_kind, item["fact_id"], 1)
@@ -501,13 +524,17 @@ class WikiPages(WikiNotes, WikiFactLinks):
         if question["kind"] != "question" or question["state"] != "current":
             raise Refusal("FACT_STATE", "Choose an open Wiki question")
         limit = _page_size({"limit": 20, **args})
-        params = {"page": page["id"], "workspace": page["workspace_id"], "field": question["field"], "limit": limit + 1}
-        query = "SELECT id AS fact_id,revision AS fact_revision,created_ms,words,value " + ANSWER_VALUES + " AND field=:field"
+        sections = wiki_record_sections(db, page["id"])
+        slot = wiki_value_slot(sections, page["name"], question["section"], question["subject"])
+        condition, bindings = wiki_value_condition(sections, page["name"], slot)
+        params = (page["id"], page["workspace_id"], question["field"], *bindings)
+        query = ("SELECT f.id AS fact_id,f.revision AS fact_revision,f.created_ms,f.words,f.value "
+                 + ANSWER_VALUES + " AND f.field=?" + condition)
         cursor = args.get("cursor")
         if cursor is not None:
-            query += " AND (created_ms<:created OR (created_ms=:created AND id>:id))"
-            params.update(created=cursor[0], id=cursor[1])
-        rows = db.execute(query + " ORDER BY created_ms DESC,id LIMIT :limit", params).fetchall()
+            query += " AND (f.created_ms<? OR (f.created_ms=? AND f.id>?))"
+            params += (cursor[0], cursor[0], cursor[1])
+        rows = db.execute(query + " ORDER BY f.created_ms DESC,f.id LIMIT ?", (*params, limit + 1)).fetchall()
         return _bounded_page({"instance_id": self.instance_id, "fact_id": question["id"]}, rows, limit, dict,
                              lambda row: [row["created_ms"], row["fact_id"]])
 
