@@ -17,7 +17,8 @@ try {
   const view = () => control({ method: 'agent_view', actor, name: 'knowledge_research', args: { wiki_id: seeded.wiki } });
   browser = process.env.AIM_ENGINE === 'webkit' ? await webkit.launch() :
     await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
   const pageErrors = [], views = [], modules = [], commands = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   page.on('request', request => {
@@ -72,8 +73,27 @@ try {
     new RegExp(recorded.find_out.id));
 
   const dropped = seeded.frontier['Was the old marker moved?'];
-  await frontier(dropped).getByRole('button', { name: 'Drop' }).click();
-  await frontier(dropped).waitFor({ state: 'detached' });
+  const otherTab = await context.newPage();
+  await otherTab.goto(origin + '/?topic=t1');
+  await otherTab.locator('body[data-ready=true]').waitFor();
+  await otherTab.getByRole('tab', { name: /^Knowledge/ }).click();
+  await otherTab.getByRole('button', { name: 'Tidal ecology Learns' }).click();
+  const concept = home.getByRole('button', { name: 'Tidal flow', exact: true });
+  await concept.scrollIntoViewIfNeeded();
+  const pressed = await concept.elementHandle();
+  const bounds = await pressed.boundingBox();
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await page.mouse.down();
+  try {
+    await otherTab.locator(`li[data-question-id="${dropped}"]`).getByRole('button', { name: 'Drop' }).click();
+    await frontier(dropped).waitFor({ state: 'detached' });
+    assert.equal(await pressed.evaluate(button => button.isConnected), true);
+  } finally {
+    await page.mouse.up();
+    await otherTab.close();
+  }
+  await panel.getByRole('heading', { name: 'Tidal flow', exact: true }).waitFor();
+  await panel.locator('.wiki-contents-name').getByText('Tidal ecology', { exact: true }).click();
   const afterDrop = await view();
   assert.ok(!afterDrop.frontier.some(row => row.id === dropped));
   assert.ok(!afterDrop.open_questions.some(row => row.id === dropped));
@@ -135,7 +155,6 @@ try {
   let refuseHomeRead = true;
   await page.route('**/api/view', async route => {
     if (refuseHomeRead && route.request().postDataJSON().name === 'knowledge_research') {
-      refuseHomeRead = false;
       return route.fulfill({ status: 400, json: { error: { code: 'FIXTURE', message: 'Read interrupted.' } } });
     }
     return route.continue();
@@ -143,6 +162,7 @@ try {
   await panel.locator('.wiki-contents-name').getByText('Tidal ecology', { exact: true }).click();
   await home.getByRole('button', { name: 'Retry Research Home', exact: true }).waitFor();
   await home.getByText('Question kept. Retry starting its dossier.', { exact: true }).waitFor();
+  refuseHomeRead = false;
   await home.getByRole('button', { name: 'Retry', exact: true }).click();
   await frontier(paused).getByRole('link', { name: 'Find out dossier ↗' }).waitFor();
   const kept = commands.filter(value => value.kind === 'knowledge.record_proposed' &&

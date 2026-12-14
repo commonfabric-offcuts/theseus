@@ -132,9 +132,11 @@ export class ResearchHome {
       if (!this.active() || request !== this.request) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
         this.header.replaceChildren();
+        this.headerDrawn = null;
         this.snapshot = null;
         for (const group of this.groups.values()) {
           group.items.clear();
+          group.drawn = null;
           group.rows.replaceChildren();
           group.panel.hidden = true;
         }
@@ -149,6 +151,9 @@ export class ResearchHome {
   }
 
   paintHeader(header) {
+    const drawn = JSON.stringify(header);
+    if (this.headerDrawn === drawn) return;
+    this.headerDrawn = drawn;
     const name = header?.research_agent_name;
     const cadence = cadences[header?.cadence];
     const words = name ? [`Researched${cadence ? ' ' + cadence : ''} by ${name}`] : ['Research agent unavailable'];
@@ -182,11 +187,23 @@ export class ResearchHome {
 
   paintGroup(key, group) {
     group.panel.hidden = false;
-    group.rows.replaceChildren(...[...group.items.values()].map(item => this.item(key, item)));
-    if (!group.items.size && !group.cursor) group.rows.append(this.node('li', 'research-home-empty', group.empty));
+    // An unchanged row stays in the page: rebuilding it under a press would lose the press.
+    const drawn = group.drawn;
+    group.drawn = new Map([...group.items.values()].map(item => {
+      const words = JSON.stringify([item, this.hasResearcher]), kept = drawn?.get(item.id);
+      return [item.id, kept?.words === words ? kept : { words, row: this.item(key, item) }];
+    }));
+    const rows = [...group.drawn.values()].map(entry => entry.row);
+    if (!rows.length && !group.cursor) rows.push(this.node('li', 'research-home-empty', group.empty));
+    const remaining = new Set(rows);
+    for (const row of [...group.rows.children]) if (!remaining.has(row)) row.remove();
+    rows.forEach((row, index) => {
+      if (group.rows.children[index] !== row) group.rows.insertBefore(row, group.rows.children[index] ?? null);
+    });
     group.more.hidden = !group.cursor;
     group.more.disabled = false;
-    group.more.textContent = 'More ' + sections.find(section => section[0] === key)[1].toLowerCase();
+    const more = 'More ' + sections.find(section => section[0] === key)[1].toLowerCase();
+    if (group.more.textContent !== more) group.more.textContent = more;
   }
 
   item(key, item) {
