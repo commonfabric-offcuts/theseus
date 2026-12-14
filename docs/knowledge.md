@@ -464,7 +464,9 @@ The Read mode of each Wiki tab starts with its pinned values, followed by
 the section's fact sentences. Fields is the complete field/value list for
 that section, including unpinned facts. The panel reads `knowledge_page`
 with `pinned: true`, using an independent cursor so a pin remains visible
-even when its fact sentence is on a later page. The Wiki projection marks
+even when its fact sentence is on a later page. This read searches one
+bounded window of the section's indexed facts per request, and a sparse
+window can continue even without a pin. The Wiki projection marks
 current questions with `open_question`, including fieldless Home questions
 that stay current after an answer is linked. The page footer counts readable
 dossiers when the page opens. Linked from and Mentioned in read on expansion, and all

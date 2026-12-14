@@ -2,7 +2,7 @@ import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { WikiKeeper } from './wiki-keeper.mjs';
 import { WikiPageFooter } from './wiki-page-footer.mjs';
 import { wikiInitials } from './wiki-page-name.mjs';
-import { appendWikiPinnedFacts, appendWikiSectionFacts } from './wiki-section-facts.mjs';
+import { appendWikiSectionFacts, loadWikiPinnedFacts } from './wiki-section-facts.mjs';
 
 const firstKinds = ['people', 'pets', 'places', 'things', 'projects', 'organizations', 'money'];
 const kinds = {
@@ -625,17 +625,16 @@ export class WikiPageFrame {
     if (!refresh) list.append(status);
     try {
       const args = { wiki_id: this.wiki.id, page_id: page.id, section, ...(cursor ? { cursor } : {}) };
-      const readFacts = input => read ? read('knowledge_page', input)
-        : this.view('knowledge_page', input, controller.signal, current);
-      const pinArgs = { ...args, pinned: true };
-      const [answer, pins] = await Promise.all([readFacts(args), cursor ? null : readFacts(pinArgs)]);
+      const answer = await (read ? read('knowledge_page', args)
+        : this.view('knowledge_page', args, controller.signal, current));
       if (!current()) return;
-      if (answer.page.id !== page.id || (pins && pins.page.id !== page.id)) throw Error('The facts belong to a different page.');
+      if (answer.page.id !== page.id) throw Error('The facts belong to a different page.');
       if (placed && !cursor) placed.hidden = !answer.items.length;
       if (!cursor) {
-        const snapshot = JSON.stringify([answer.items, answer.next_cursor, pins.items, pins.next_cursor,
+        const snapshot = JSON.stringify([answer.items, answer.next_cursor,
           this.wiki.keeper_id, this.tellButton?.disabled]);
         if (refresh && !cancelledMore && !this.sectionHasLaterPage && snapshot === this.sectionSnapshot) {
+          if (answer.items.length) await loadWikiPinnedFacts(this, list, args, read);
           if (this.card.cardSnapshot) await this.card.rereadCard(read);
           return;
         }
@@ -645,13 +644,13 @@ export class WikiPageFrame {
       } else this.sectionHasLaterPage = true;
       status.remove();
       if (answer.items.length) appendWikiSectionFacts(this, list, section, answer.items);
-      if (pins?.items.length) appendWikiPinnedFacts(this, list, pinArgs, pins);
       if (answer.next_cursor) {
         const more = this.button('More facts', () => { more.remove(); this.loadSection(answer.next_cursor); });
         list.append(more);
       } else if (!placed && !cursor && !answer.items.length && !list.childElementCount) {
         list.append(this.node('p', 'knowledge-status', 'No facts in this section.'));
       }
+      if (!cursor && answer.items.length) await loadWikiPinnedFacts(this, list, args, read);
       if (refresh && this.card.cardSnapshot) await this.card.rereadCard(read);
     } catch (error) {
       if (!current()) return;

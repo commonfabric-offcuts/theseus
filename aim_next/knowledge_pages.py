@@ -6,7 +6,7 @@ import time
 import uuid
 from itertools import groupby
 
-from .contract import Refusal, _bounded_page, _identifier, _json, _page_size
+from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size
 from .delivery import _now_ms
 from .invite import name_key
 from .knowledge import RECALL_SECONDS, SOURCE_KINDS, SOURCE_REF_BYTES, _knowledge_result, _knowledge_text
@@ -332,13 +332,11 @@ class WikiPages(WikiNotes, WikiFactLinks):
         if "pinned" in args and type(pinned) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Pinned must be true or false")
         limit = _page_size({"limit": 20, **args})
+        window = LIMITS["page_max"] if pinned is not None else limit
         params = {"page": page["id"], "topic": page["topic_id"],
-                  "workspace": page["workspace_id"], "limit": limit + 1}
+                  "workspace": page["workspace_id"], "limit": window + 1}
         state_filter = " AND f.state IN ('current','superseded','retired','wrong','set_aside')" if history else " AND f.state='current'"
         query = PAGE_VALUES + state_filter + " AND f.workspace_id=:workspace"
-        if pinned is not None:
-            params["pinned"] = pinned
-            query += " AND f.pinned=:pinned"
         if "section" in args:
             section = _knowledge_text(args["section"], "Wiki section", required=True)
             params["section_name"] = section
@@ -348,7 +346,8 @@ class WikiPages(WikiNotes, WikiFactLinks):
         if cursor is not None:
             params.update(state=cursor[0], section=cursor[1], created=cursor[2], id=cursor[3])
             query += AFTER_VALUE
-        rows = db.execute(query + " ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit", params).fetchall()
+        scanned = db.execute(query + " ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit", params).fetchall()
+        rows = scanned if pinned is None else [row for row in scanned[:window] if bool(row["pinned"]) == pinned]
         names = resolve_fact_names(db, page["workspace_id"], rows[:limit])
         actor_kind = self._actor_kind(db, actor) if sources else None
         wiki_page = "wiki_id" in args
@@ -369,8 +368,13 @@ class WikiPages(WikiNotes, WikiFactLinks):
                 item["source"] = readable[0] if readable else None
             return item
 
-        return _bounded_page({"instance_id": self.instance_id, "page": dict(page)}, rows, limit, project,
-                             lambda row: [row["state"], row["section"], row["created_ms"], row["fact_id"]])
+        def key(row):
+            return [row["state"], row["section"], row["created_ms"], row["fact_id"]]
+
+        result = _bounded_page({"instance_id": self.instance_id, "page": dict(page)}, rows, limit, project, key)
+        if pinned is not None and result["next_cursor"] is None and len(scanned) > window:
+            result["next_cursor"] = key(scanned[window - 1])
+        return result
 
     def _view_knowledge_page_sources(self, db, actor, args):
         page = self._wiki_page(db, actor, args.get("page_id"))

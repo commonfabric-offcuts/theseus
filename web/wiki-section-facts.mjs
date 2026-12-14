@@ -1,3 +1,5 @@
+const pinReads = new WeakMap();
+
 function addFact(frame, fact, prose, fields) {
   const sentence = frame.node('div', 'wiki-section-fact wiki-prose-fact');
   sentence.append(frame.card.factButton(fact));
@@ -47,42 +49,45 @@ export function appendWikiSectionFacts(frame, list, section, facts) {
   for (const fact of facts) addFact(frame, fact, prose, fields);
 }
 
-export function appendWikiPinnedFacts(frame, list, args, answer) {
+export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor = null) {
   const panel = sectionReading(frame, list, args.section).querySelector('.wiki-pinned-facts');
+  const request = {};
+  pinReads.set(panel, request);
   const values = panel.querySelector('.wiki-pinned-values');
-  for (const fact of answer.items) {
-    const row = frame.node('div', 'wiki-pinned-row');
-    const mark = frame.node('span', 'wiki-pin-mark');
-    mark.setAttribute('aria-hidden', 'true');
-    const key = frame.node('dt', 'knowledge-small-caps', fact.field ?? fact.subject);
-    key.prepend(mark);
-    const entry = frame.node('dd');
-    entry.append(frame.card.factButton({ ...fact, words: fact.value ?? fact.words }));
-    row.append(key, entry);
-    values.append(row);
-  }
-  panel.hidden = !values.childElementCount;
-  if (answer.next_cursor === null) return;
+  const previous = panel.querySelector(':scope > button');
+  if (previous) previous.disabled = true;
   const signal = frame.pageAbort.signal;
-  const current = () => frame.active() && !signal.aborted && panel.isConnected && frame.section === args.section;
-  const more = frame.button('More pinned facts', async () => {
-    more.disabled = true;
-    try {
-      const cursor = answer.next_cursor;
-      const next = await frame.view('knowledge_page', { ...args, cursor }, signal, current);
-      if (!current()) return;
-      if (next.page.id !== args.page_id || JSON.stringify(next.next_cursor) === JSON.stringify(cursor)) {
-        throw Error('Couldn’t read the next pinned facts.');
-      }
-      more.remove();
-      frame.sectionHasLaterPage = true;
-      appendWikiPinnedFacts(frame, list, args, next);
-    } catch {
-      if (current()) {
-        more.textContent = 'Retry pinned facts';
-        more.disabled = false;
-      }
+  const current = () => frame.active() && !signal.aborted && panel.isConnected
+    && frame.section === args.section && pinReads.get(panel) === request;
+  const input = { ...args, pinned: true, ...(cursor !== null && { cursor }) };
+  try {
+    const answer = await (read ? read('knowledge_page', input) : frame.view('knowledge_page', input, signal, current));
+    if (!current()) return;
+    if (answer.page.id !== args.page_id || (cursor !== null && JSON.stringify(answer.next_cursor) === JSON.stringify(cursor))) {
+      throw Error('Couldn’t read the requested pinned facts.');
     }
-  }, 'knowledge-link');
-  panel.append(more);
+    if (cursor === null) values.replaceChildren();
+    else frame.sectionHasLaterPage = true;
+    for (const fact of answer.items) {
+      const row = frame.node('div', 'wiki-pinned-row');
+      const mark = frame.node('span', 'wiki-pin-mark');
+      mark.setAttribute('aria-hidden', 'true');
+      const key = frame.node('dt', 'knowledge-small-caps', fact.field ?? fact.subject);
+      key.prepend(mark);
+      const entry = frame.node('dd');
+      entry.append(frame.card.factButton({ ...fact, words: fact.value ?? fact.words }));
+      row.append(key, entry);
+      values.append(row);
+    }
+    previous?.remove();
+    panel.hidden = !values.childElementCount && answer.next_cursor === null;
+    if (answer.next_cursor !== null) panel.append(frame.button('More pinned facts',
+      () => loadWikiPinnedFacts(frame, list, args, null, answer.next_cursor), 'knowledge-link'));
+  } catch {
+    if (!current()) return;
+    if (cursor === null) values.replaceChildren();
+    previous?.remove();
+    panel.hidden = false;
+    panel.append(frame.button('Retry pinned facts', () => loadWikiPinnedFacts(frame, list, args, null, cursor), 'knowledge-link'));
+  }
 }
