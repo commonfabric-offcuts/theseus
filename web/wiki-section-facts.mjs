@@ -1,5 +1,3 @@
-import { replaceChanged } from './replace-changed.mjs';
-
 const pinReads = new WeakMap();
 const factKey = ({ thread_count, ...fact }) => JSON.stringify(fact);
 const hasOpenEnd = words => !/[.!?…:;]["”’)]*$/.test(words.trim());
@@ -202,18 +200,18 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       const name = frame.nameOpener?.trigger;
       const nameInPins = name && values.contains(name);
       const nameFocus = nameInPins && name.parentElement.contains(frame.doc.activeElement);
-      const retained = (active && rows.find(row => row.contains(active.host))) ??
-        (nameInPins ? rows.find(row => row.contains(name)) : null);
-      if (active && values.contains(active.host) && !retained) frame.discussions.close();
       const opener = frame.card.cardOpener;
-      if (!retained) replaceChanged(values, rows);
-      else if (rows.length !== values.childElementCount || rows.some((row, index) => values.children[index] !== row)) {
-        for (const child of [...values.children]) {
-          if (child !== retained) child.remove();
-        }
-        const index = rows.indexOf(retained);
-        retained.before(...rows.slice(0, index));
-        retained.after(...rows.slice(index + 1));
+      if (active && values.contains(active.host) && !rows.some(row => row.contains(active.host))) {
+        frame.discussions.close();
+      }
+      const kept = new Set(rows);
+      for (const child of [...values.children]) {
+        if (!kept.has(child)) child.remove();
+      }
+      let next = values.firstElementChild;
+      for (const row of rows) {
+        if (row === next) next = next.nextElementSibling;
+        else values.insertBefore(row, next);
       }
       frame.restoreFactOpener(values, opener);
       if (nameInPins) frame.restoreNameOpener(values, nameFocus);
