@@ -343,7 +343,9 @@
   inset-inline-start: 0;
   inset-block-start: 100%;
   width: max-content;
-  max-inline-size: min(22rem, 80vw);
+  max-inline-size: min(22rem, 80vw, var(--wiki-name-offer-width, 100vw));
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
   padding: .5rem .65rem;
   border: 1px solid var(--knowledge-line);
   border-radius: 8px;

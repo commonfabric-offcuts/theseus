@@ -199,7 +199,11 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     if (cursor !== null) values.append(...rows);
     else {
       const active = frame.discussions?.active;
-      const retained = active && rows.find(row => row.contains(active.host));
+      const name = frame.nameOpener?.trigger;
+      const nameInPins = name && values.contains(name);
+      const nameFocus = nameInPins && name.parentElement.contains(frame.doc.activeElement);
+      const retained = (active && rows.find(row => row.contains(active.host))) ??
+        (nameInPins ? rows.find(row => row.contains(name)) : null);
       if (active && values.contains(active.host) && !retained) frame.discussions.close();
       const opener = frame.card.cardOpener;
       if (!retained) replaceChanged(values, rows);
@@ -212,6 +216,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
         retained.after(...rows.slice(index + 1));
       }
       frame.restoreFactOpener(values, opener);
+      if (nameInPins) frame.restoreNameOpener(values, nameFocus);
     }
     for (const [index, fact] of items.entries()) {
       mountQuestion(frame, fact, rows[index].lastElementChild, 'read');
@@ -233,7 +238,10 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       frame.pageUnavailable();
       return;
     }
-    if (cursor === null && frame.discussions?.closeIn(values) !== false) values.replaceChildren();
+    if (cursor === null && frame.discussions?.closeIn(values) !== false) {
+      if (values.contains(frame.nameOpener?.trigger)) frame.closeName?.();
+      values.replaceChildren();
+    }
     previous?.remove();
     panel.hidden = false;
     panel.append(frame.button('Retry pinned facts', () => loadWikiPinnedFacts(frame, list, args, null, cursor), 'knowledge-link'));

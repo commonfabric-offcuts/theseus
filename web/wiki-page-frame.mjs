@@ -905,9 +905,12 @@ export class WikiPageFrame {
     const current = () => this.active() && !read.signal.aborted && trigger.isConnected;
     // A name near the right edge opens its offer leftwards.
     const fit = () => {
+      const column = this.pageBody.getBoundingClientRect();
+      popup.style.setProperty('--wiki-name-offer-width', Math.max(0, column.width - 16) + 'px');
       popup.style.insetInlineStart = '';
-      const past = popup.getBoundingClientRect().right - this.pageBody.getBoundingClientRect().right + 8;
-      if (past > 0) popup.style.insetInlineStart = -past + 'px';
+      const box = popup.getBoundingClientRect();
+      const offset = Math.max(column.left + 8 - box.left, Math.min(0, column.right - 8 - box.right));
+      if (offset) popup.style.insetInlineStart = offset + 'px';
     };
     fit();
     try {
