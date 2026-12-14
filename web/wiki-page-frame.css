@@ -18,6 +18,9 @@
   --accent: var(--knowledge-accent);
   --soft: color-mix(in srgb, var(--knowledge-ink) 7%, var(--knowledge-paper));
   --focus: var(--knowledge-accent);
+  --row-hover: color-mix(in srgb, var(--knowledge-accent) 7%, var(--knowledge-paper));
+  --select-fill: color-mix(in srgb, var(--knowledge-accent) 15%, var(--knowledge-paper));
+  --select-edge: var(--knowledge-muted);
   color: var(--knowledge-ink);
 }
 
@@ -270,6 +273,14 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+/* The note card's eight lines are for its own words. An agent's answer has its own limit, and its thread has the rest. */
+.wiki-notes-editor .deck-card.deck-card > .deck-words:has(.wiki-notes-mention) { -webkit-line-clamp: unset; overflow: visible; }
+.wiki-notes-mention-answer {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 10;
+}
 .wiki-notes-mention-answer > :first-child { margin-block-start: .35rem; }
 .wiki-notes-mention-answer > :last-child { margin-block-end: .35rem; }
 .wiki-notes-mention-by, .wiki-notes-mention-summary { font-weight: 600; }
@@ -279,7 +290,7 @@ summary.wiki-notes-mention-by, .wiki-notes-mention-summary { cursor: pointer; }
   font-size: .8rem;
   font-weight: 400;
 }
-.wiki-notes-mention-link { color: var(--knowledge-accent); }
+.wiki-notes-mention-link { display: inline-block; color: var(--knowledge-accent); }
 .wiki-notes-agent-pill {
   padding: .06em .35em;
   border-radius: 1em;

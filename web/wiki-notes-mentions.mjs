@@ -3,6 +3,7 @@ import { MentionPick } from './mention-pick.mjs';
 import { formatWords, labelFormattedText, markSourceDecoration, sliceFormattedText, sourcePosition } from './message-format.mjs';
 import { NotebookPage } from './notebook-page.mjs';
 import { readMembers } from './people.mjs';
+import { timeNode } from './times.mjs';
 import { routeHref } from './topic-navigation.mjs';
 
 // Notes uses the Notebook's normal editing and undo path for a picked name.
@@ -275,12 +276,11 @@ export class WikiNoteMentions {
     const name = actorName(this.people.get(row.recipient) ?? { id: row.recipient });
     const card = this.node(row.answer ? 'details' : 'article', 'wiki-notes-mention');
     card.dataset.deckReadControl = '';
-    const sent = Number.isFinite(row.sent_ms) && new Date(row.sent_ms);
     const heading = this.node(row.answer ? 'summary' : 'div', 'wiki-notes-mention-by',
       row.answer ? `↳ ${name} answered` : name);
-    if (sent) {
-      const time = this.node('time', 'wiki-notes-mention-time', sent.toLocaleString());
-      time.dateTime = sent.toISOString();
+    if (Number.isFinite(row.sent_ms)) {
+      const time = timeNode(row.sent_ms, this.doc);
+      time.className = 'wiki-notes-mention-time';
       heading.append(' ', time);
     }
     card.append(heading);

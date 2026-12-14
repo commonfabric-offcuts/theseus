@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
+import { shownTime } from '../web/times.mjs';
 
 const engine = process.env.AIM_ENGINE ?? 'chromium';
 const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
@@ -115,12 +116,18 @@ try {
     assert.equal(initial.length, 3);
     const agent = initial.find(item => item.recipient === seed.mention_agent);
     assert.ok(agent);
+    const timestamp = row.locator('time.wiki-notes-mention-time');
+    assert.equal(await timestamp.getAttribute('datetime'), new Date(agent.sent_ms).toISOString());
+    assert.equal(await timestamp.textContent(), shownTime(agent.sent_ms));
     const url = new URL(await row.getByRole('link', { name: 'Open thread ›' }).getAttribute('href'), origin);
     assert.equal(url.searchParams.get('message'), agent.message_id);
     if (watcher) await watcher.locator('.wiki-notes-mention').getByText('working…', { exact: true }).waitFor({ timeout: 12000 });
 
     await control({ method: 'agent_message', operation_id: 'wiki-notes-mentions-answer',
-      reply_to: agent.message_id, body: 'The pier opens at dawn.', reply_without_quote: 'Answer from the harbor guide.' });
+      reply_to: agent.message_id,
+      body: ['The pier opens at dawn.', ...Array.from({ length: 12 }, (_, index) =>
+        `The harbor log records observation ${index + 1}.`)].join('\n\n'),
+      reply_without_quote: 'Answer from the harbor guide.' });
     const folded = row.locator('summary');
     await folded.waitFor();
     assert.match(await folded.textContent(), /answered/);
@@ -150,6 +157,23 @@ try {
     await movedCard.locator('summary').click();
     await movedAnswer.waitFor();
     assert.equal(await editor.locator('.deck-writing').count(), 0);
+    const layout = await movedCard.evaluate(card => {
+      const words = card.querySelector('.deck-words');
+      const answer = card.querySelector('.wiki-notes-mention-answer');
+      const link = card.querySelector('.wiki-notes-mention-link');
+      const answerBox = answer.getBoundingClientRect();
+      const linkBox = link.getBoundingClientRect();
+      return {
+        noteClips: getComputedStyle(words).overflowY === 'hidden',
+        answerLines: getComputedStyle(answer).webkitLineClamp,
+        answerClips: answer.scrollHeight > answer.clientHeight,
+        linkBelow: linkBox.top >= answerBox.bottom - 1,
+        linkInsideNote: linkBox.bottom <= words.getBoundingClientRect().bottom + 1,
+      };
+    });
+    assert.deepEqual(layout, {
+      noteClips: false, answerLines: '10', answerClips: true, linkBelow: true, linkInsideNote: true,
+    });
     assert.deepEqual(new Set((await mentions()).items.map(item => item.message_id)),
       new Set(initial.map(item => item.message_id)));
     await page.screenshot({ path: join(output, `mentions-${width}.png`) });
