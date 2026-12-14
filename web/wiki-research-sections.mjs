@@ -78,7 +78,7 @@ export class ResearchHomeSections {
       this.host.hidden = !items.size && this.more.hidden;
       const added = [...this.panels.values()].filter(panel => !previous?.has(panel));
       for (let index = 0; current() && index < added.length; index += firstSections) {
-        await Promise.all(added.slice(index, index + firstSections).map(panel => this.loadPanel(panel, request, read)));
+        await Promise.all(added.slice(index, index + firstSections).map(panel => this.loadPanel(panel, read)));
       }
     } catch (error) {
       if (!current()) return;
@@ -142,14 +142,14 @@ export class ResearchHomeSections {
   }
 
   checklistControls(panel, renderer) {
-    if (panel.controls || !renderer.createControls || !this.frame.writing) return panel.controls;
+    if (panel.controls || !renderer?.createControls || !this.frame.writing) return panel.controls;
     const host = this.home.node('div');
     panel.root.append(host);
     panel.controls = renderer.createControls({
       host, page: this.page, section: panel.name, writing: this.frame.writing,
       envelope: this.home.envelope, send: this.home.send, pendingActions: this.home.pendingActions,
       current: () => this.home.active() && this.panels.get(panel.name) === panel,
-      refresh: () => this.loadPanel(panel, this.request),
+      refresh: () => this.loadPanel(panel),
       actorName: id => this.frame.card.actorName(id),
     });
     return panel.controls;
@@ -158,12 +158,14 @@ export class ResearchHomeSections {
   async moreFacts(panel) {
     if (panel.more.disabled || !panel.cursor) return;
     panel.more.disabled = true;
-    await this.loadPanel(panel, this.request, null, panel.cursor);
+    await this.loadPanel(panel, null, panel.cursor);
   }
 
-  async loadPanel(panel, request, read, cursor = null) {
+  async loadPanel(panel, read = null, cursor = null) {
+    const mounted = () => this.home.active() && this.panels.get(panel.name) === panel;
+    if (!mounted()) return;
     const reading = panel.reading = {};
-    const current = () => this.current(request) && panel.reading === reading && this.panels.get(panel.name) === panel;
+    const current = () => mounted() && panel.reading === reading;
     const run = read ?? ((view, args) => this.frame.view(view, args, this.home.abort.signal, current));
     // A view this release can't draw yet shows as sentences, as the page itself does.
     const sentences = panel.kind === 'sentences' || !this.renderers[panel.kind];
@@ -196,7 +198,7 @@ export class ResearchHomeSections {
       }
       const renderer = sentences ? null : await this.renderers[panel.kind]();
       if (!current() || !await this.frame.canPaintWikiList(this.home.host, current)) return;
-      const controls = panel.kind === 'checklist' ? this.checklistControls(panel, renderer) : null;
+      const controls = renderer && panel.kind === 'checklist' ? this.checklistControls(panel, renderer) : null;
       if (controls?.holding()) {
         panel.more.disabled = false;
         return;
@@ -247,7 +249,7 @@ export class ResearchHomeSections {
       }
       panel.more.disabled = false;
       panel.status.replaceChildren(this.home.button('Retry section', () => settingChanged
-        ? this.load(this.page.id) : this.loadPanel(panel, this.request, null, cursor)));
+        ? this.load(this.page.id) : this.loadPanel(panel, null, cursor)));
     }
   }
 }
