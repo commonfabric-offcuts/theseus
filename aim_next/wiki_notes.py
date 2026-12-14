@@ -98,25 +98,14 @@ class WikiNoteExcerpts:
                     self._line_now(words, start - 1, end, prefix, suffix))
 
     def _line_now(self, lines, start, end, prefix, suffix):
-        current = self.current_lines
-        shift = len(current) - len(lines)
-        common = min(len(lines), len(current))
+        shift = len(self.current_lines) - len(lines)
         old_suffix = len(lines) - suffix
         new_suffix = old_suffix + shift
 
-        # Overlapping ends can assign one current copy to two saved lines.
-        # At an edit boundary, require the entire shorter note to match, or
-        # keep the citation inside an unchanged block with context on each side.
+        # A citation keeps its line only in the unchanged beginning of the
+        # note. Overlapping ends can assign one current copy to two saved lines.
         if end <= prefix and (not shift or end <= min(old_suffix, new_suffix)):
-            if (not shift or prefix == common or
-                    (any(line.strip() for line in lines[:start]) and
-                     any(line.strip() for line in lines[end:prefix]))):
-                return start + 1
-        if start >= old_suffix and (not shift or min(start, start + shift) >= prefix):
-            if (not shift or suffix == common or
-                    (any(line.strip() for line in lines[old_suffix:start]) and
-                     any(line.strip() for line in lines[end:]))):
-                return start + shift + 1
+            return start + 1
         return None
 
     def read(self, row):
