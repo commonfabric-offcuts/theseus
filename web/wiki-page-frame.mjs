@@ -330,8 +330,9 @@ export class WikiPageFrame {
     this.hasSetAside = hasSetAside;
     const pending = this.proposals?.pendingActions.has(this.proposalKey);
     this.proposed.hidden = !count && !hasSetAside && !pending && !this.proposalOpening;
-    this.proposed.textContent = count ? '✦ Proposed · ' + count.toLocaleString()
+    const label = count ? '✦ Proposed · ' + count.toLocaleString()
       : hasSetAside ? 'Set-aside facts' : '✦ Proposed';
+    if (this.proposed.textContent !== label) this.proposed.textContent = label;
   }
 
   closeProposed() {
