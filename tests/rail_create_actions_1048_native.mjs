@@ -127,8 +127,8 @@ try {
         if (evidence) await shot(evidence);
         const result = await command('opening.publish', () => editor.press('Enter'));
         assert.equal(run.commands.findLast(cmd => cmd.kind === 'opening.save').args.folder_id, parent);
-        await page.waitForFunction(id => new URLSearchParams(location.search).get('topic') === id &&
-          !location.hash && document.body.dataset.ready === 'true', result.topic.id);
+        await page.waitForURL(url => url.searchParams.get('topic') === result.topic.id && !url.hash);
+        await page.locator('body[data-ready=true]').waitFor();
         const read = await control({ method: 'agent_view', actor, name: 'workspace_topics',
           args: { workspace_id: 'w1', folder_id: parent, limit: 30 } });
         assert.equal(read.items.find(topic => topic.id === result.topic.id)?.home, parent);
