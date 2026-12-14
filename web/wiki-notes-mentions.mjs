@@ -1,6 +1,6 @@
 import { actorChoice, actorId, actorName } from './actor-names.mjs';
 import { MentionPick } from './mention-pick.mjs';
-import { formatWords, labelFormattedText, markSourceDecoration, sliceFormattedText } from './message-format.mjs';
+import { formatWords, labelFormattedText, markSourceDecoration, sliceFormattedText, sourcePosition } from './message-format.mjs';
 import { NotebookPage } from './notebook-page.mjs';
 import { readMembers } from './people.mjs';
 import { routeHref } from './topic-navigation.mjs';
@@ -77,27 +77,63 @@ function paragraphOffsets(body, rows) {
   return offsets;
 }
 
-function markMention(range, name) {
-  const node = range.startContainer;
-  if (node !== range.endContainer || node.nodeType !== 3 ||
-      node.parentElement.closest('.wiki-notes-agent-pill, .wiki-notes-person-name, pre, code')) return null;
-  const { startOffset, endOffset } = range;
-  const original = sliceFormattedText(node.ownerDocument, node, startOffset, endOffset);
-  if (!original) return null;
-  const pill = node.ownerDocument.createElement('span');
-  pill.className = name ? 'wiki-notes-person-name' : 'wiki-notes-agent-pill';
-  pill.append(name ? labelFormattedText(node.ownerDocument, original, name) : original);
-  node.replaceWith(...[
-    sliceFormattedText(node.ownerDocument, node, 0, startOffset),
-    pill,
-    sliceFormattedText(node.ownerDocument, node, endOffset, node.length),
-  ].filter(piece => piece?.nodeType === 1 || piece?.length));
-  return { pill, original };
+function textOffset(node, offset) {
+  let start = 0, end = node.length;
+  while (start < end) {
+    const at = (start + end) >> 1;
+    if (sourcePosition(node, at, false, false) < offset) start = at + 1;
+    else end = at;
+  }
+  return start;
+}
+
+// Walk the paragraph's formatted text once. Repeated mentions in one text
+// node are decorated together without re-reading the paragraph for each one.
+function decorateMentions(location, tokens, name) {
+  const { range, container } = location;
+  const last = range.endContainer;
+  const doc = container.ownerDocument;
+  const walker = doc.createTreeWalker(container, 4);
+  walker.currentNode = range.startContainer;
+  const pills = [];
+  let token = 0;
+  for (let node = walker.currentNode; node && token < tokens.length;) {
+    const next = node === last ? null : walker.nextNode();
+    const start = sourcePosition(node, 0, false, false);
+    const end = sourcePosition(node, node.length, true, false);
+    if (start !== null && end > start && !node.parentElement.closest(
+      '.wiki-notes-agent-pill, .wiki-notes-person-name, pre, code'
+    )) {
+      while (tokens[token]?.start < start) token++;
+      const pieces = [];
+      let written = 0;
+      while (token < tokens.length && tokens[token].end <= end) {
+        const { start, end, text } = tokens[token++];
+        const from = textOffset(node, start), to = textOffset(node, end);
+        if (node.data.slice(from, to) !== text) continue;
+        const original = sliceFormattedText(doc, node, from, to);
+        if (!original) continue;
+        if (from > written) pieces.push(sliceFormattedText(doc, node, written, from));
+        const pill = doc.createElement('span');
+        pill.className = name ? 'wiki-notes-person-name' : 'wiki-notes-agent-pill';
+        pill.append(name ? labelFormattedText(doc, original, name) : original);
+        pieces.push(pill);
+        pills.push({ pill, original });
+        written = to;
+      }
+      if (pieces.length) {
+        if (written < node.length) pieces.push(sliceFormattedText(doc, node, written, node.length));
+        node.replaceWith(...pieces);
+      }
+    }
+    node = next;
+  }
+  return pills;
 }
 
 export class WikiNoteMentions {
-  constructor({ host, page, read, active, source, locate, anchored, updateChoices, repaint, reader, instance }) {
-    Object.assign(this, { page, read, active, source, locate, anchored, updateChoices, repaint, reader, instance });
+  constructor({ host, page, read, active, source, locate, anchored, updateChoices, repaint, editorFocused, reader, instance }) {
+    Object.assign(this, { page, read, active, source, locate, anchored, updateChoices, repaint, editorFocused, reader, instance });
     this.doc = host.ownerDocument;
     this.rows = [];
     this.pageCount = 1;
@@ -210,9 +246,11 @@ export class WikiNoteMentions {
   }
 
   queueMessageChange() {
-    if (this.messageTimer || this.doc.visibilityState === 'hidden' || !this.observesMessages()) return;
+    if (this.messageTimer || this.doc.visibilityState === 'hidden' ||
+        !this.observesMessages() && !this.editorFocused()) return;
     this.messageTimer = this.doc.defaultView.setTimeout(() => {
       this.messageTimer = null;
+      if (this.editorFocused()) void this.loadTeam(true);
       void this.messageChanged(this.read);
     }, 250);
   }
@@ -265,19 +303,18 @@ export class WikiNoteMentions {
     group.cards.append(card);
   }
 
-  pillsFor(row, body, start, end) {
+  pillsFor(row, body, start, end, location) {
     const person = this.people.get(row.recipient);
     const names = [row.recipient, person?.name].filter(Boolean).map(name => name.toLowerCase());
     const plain = row.recipient_kind === 'human' ? actorName(person ?? { id: row.recipient }) : null;
+    const tokens = [];
     for (const match of body.slice(start, end).matchAll(/(?:^|[\s([{,:;!?])(@[A-Za-z0-9_.-]+)(?=$|[\s,;:!?)}\]])/g)) {
       const token = match[1].replace(/\.+$/, '');
       if (!names.includes(token.slice(1).toLowerCase())) continue;
-      const at = start + match.index + match[0].length - match[1].length;
-      const range = this.locate(at, at + token.length)?.range;
-      const pill = range && markMention(range, plain);
-      if (pill) this.pills.push(pill);
-      return;
+      const at = location.offset + match.index + match[0].length - match[1].length;
+      tokens.push({ start: at, end: at + token.length, text: token });
     }
+    this.pills.push(...decorateMentions(location, tokens, plain));
   }
 
   clearAnchors() {
@@ -312,20 +349,16 @@ export class WikiNoteMentions {
     const offsets = anchored && rows ? paragraphOffsets(source.body, rows) : new Map();
     for (const row of rows ?? []) {
       const start = offsets.get(row.paragraph?.start), end = offsets.get(row.paragraph?.end);
-      if (row.recipient_kind !== 'agent') {
-        if (start < end) this.pillsFor(row, source.body, start, end);
-        continue;
-      }
+      const location = start < end ? this.locate(start, end) : null;
+      if (location) this.pillsFor(row, source.body, start, end, location);
+      if (row.recipient_kind !== 'agent') continue;
       const card = this.card(row);
       if (row.earlier) {
         this.history.append(card);
         continue;
       }
-      const block = start < end && this.locate(start, end)?.block;
-      if (block) {
-        this.place(block, card);
-        this.pillsFor(row, source.body, start, end);
-      } else this.loose.append(card);
+      if (location?.block) this.place(location.block, card);
+      else this.loose.append(card);
     }
     const earlier = this.history.childElementCount;
     this.earlier.hidden = !earlier;

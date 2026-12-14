@@ -65,6 +65,8 @@ export class WikiNotesTab {
       anchored: () => this.note?.mode === 'cards' && !this.note.editing && !this.note.asking,
       updateChoices: () => this.note?.refreshMentionChoices(),
       repaint: () => this.paintNote(),
+      editorFocused: () => this.doc.activeElement === this.note?.text ||
+        this.doc.activeElement === this.note?.editing?.field,
       reader: writing?.bootstrap.actor, instance: writing?.bootstrap.instance_id,
     });
     this.stopMentionChanges = writing?.watchNoteTopic?.(page.topic_id, () => this.mentions.queueMessageChange());
@@ -365,7 +367,7 @@ export class WikiNotesTab {
             const last = endContainer.nodeType === 3 ? endContainer.parentElement : endContainer;
             const line = last.closest('.md-block');
             const block = line && node.contains(line) ? line : null;
-            return { node: block ?? node, range, block };
+            return { node: block ?? node, range, block, container: node, offset: at };
           }
         }
       }

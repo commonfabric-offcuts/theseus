@@ -10,7 +10,7 @@ const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_COR
 const output = process.argv[2];
 await mkdir(output, { recursive: true });
 const report = { engine, checks: [], pageErrors: [] };
-let browser, page, stopFixture;
+let browser, page, stopFixture, releasePause;
 try {
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of [1280, 390]) {
@@ -50,15 +50,6 @@ try {
     const writing = editor.getByLabel('Notebook writing', { exact: true });
     await editor.locator('.deck-opening').getByText('The survey ends here.').waitFor();
     const watcher = width === 1280 ? await browser.newPage() : null;
-    if (watcher) {
-      await watcher.goto(origin + '/?topic=t1');
-      await watcher.locator('body[data-ready=true]').waitFor();
-      await watcher.getByRole('tab', { name: /^Knowledge/ }).click();
-      await watcher.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
-      await watcher.getByRole('button', { name: seed.project_name + ' New ✓ done' }).click();
-      await watcher.locator('.wiki-notes-editor .deck-opening').getByText('The survey ends here.').waitFor();
-      assert.equal(await watcher.locator('.wiki-notes-mention').count(), 0);
-    }
     const before = (await note()).body;
     const pause = () => page.waitForResponse(response => response.url().endsWith('/api/command') &&
       response.request().postDataJSON().kind === 'knowledge.page_notes_pause').then(response => response.json());
@@ -75,9 +66,33 @@ try {
     await personOption.waitFor();
     if (width === 390) await personOption.tap(); else await writing.press('Tab');
     assert.ok((await writing.inputValue()).endsWith(`@${seed.mention_person} `));
-    const personParagraph = `Also ask @${seed.mention_person} about the tide.`;
+    const personParagraph = `Also ask @${seed.mention_person} about the tide and thank @${seed.mention_person}.`;
+    if (watcher) {
+      const allowPause = new Promise(resolve => { releasePause = resolve; });
+      await page.route('**/api/command', async route => {
+        if (route.request().postDataJSON().kind === 'knowledge.page_notes_pause') await allowPause;
+        await route.continue();
+      });
+    }
     const savedPause = pause();
+    const edited = watcher && page.waitForResponse(response => {
+      if (!response.url().endsWith('/api/command')) return false;
+      const command = response.request().postDataJSON();
+      return command.kind === 'memory.revise' && command.args?.body?.includes(personParagraph);
+    }).then(response => response.json());
     await writing.fill(before + '\n\n' + agentParagraph + '\n\n' + personParagraph);
+    if (watcher) {
+      assert.equal((await edited).status, 'committed');
+      await watcher.goto(origin + '/?topic=t1');
+      await watcher.locator('body[data-ready=true]').waitFor();
+      await watcher.getByRole('tab', { name: /^Knowledge/ }).click();
+      await watcher.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
+      await watcher.getByRole('button', { name: seed.project_name + ' New ✓ done' }).click();
+      await watcher.locator('.wiki-notes-editor .deck-opening').getByText(agentParagraph, { exact: true }).waitFor();
+      assert.equal(await watcher.locator('.wiki-notes-mention').count(), 0);
+      releasePause();
+      releasePause = null;
+    }
     assert.equal((await savedPause).status, 'committed');
     await cards();
     const row = editor.locator('.wiki-notes-mention-row');
@@ -85,7 +100,7 @@ try {
     assert.equal(await row.count(), 1);
     assert.equal(await editor.locator('.wiki-notes-agent-pill').textContent(), '@' + seed.mention_agent);
     const plain = editor.locator('.wiki-notes-person-name');
-    assert.equal(await plain.textContent(), 'Notes reader');
+    assert.deepEqual(await plain.allTextContents(), ['Notes reader', 'Notes reader']);
     assert.equal(await plain.locator('.wiki-notes-agent-pill').count(), 0);
     assert.equal(await frame.getByRole('link', { name: 'Open thread ›' }).count(), 1);
     const [paragraphBox, cardBox] = await Promise.all([
@@ -157,6 +172,7 @@ try {
   }
   throw error;
 } finally {
+  releasePause?.();
   await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
   await browser?.close();
   await stopFixture?.();
