@@ -333,6 +333,7 @@ try {
   await assertSticky(844);
   await page.screenshot({ path: join(output, 'proposed-phone.png') });
 
+  await rail.getByRole('button', { name: /^Contents/ }).click();
   await selectEarlier.scrollIntoViewIfNeeded();
   const heldOnPhone = await selectEarlier.boundingBox();
   const refreshedContents = page.waitForResponse(async response => {
