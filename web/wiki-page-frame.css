@@ -212,3 +212,71 @@
   }
   .wiki-page-frame button, .topic-knowledge .wiki-page-actions button { min-height: 44px; }
 }
+
+.wiki-proposal-queue {
+  color: var(--knowledge-ink);
+  min-width: 0;
+}
+.wiki-proposal-intro {
+  max-width: 48ch;
+  color: var(--knowledge-muted);
+  line-height: 1.5;
+}
+.wiki-proposal-filters, .wiki-proposal-actions, .wiki-proposal-evidence, .wiki-proposal-dismiss {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem .65rem;
+}
+.wiki-proposal-filters { margin-block: .85rem; }
+.wiki-proposal-filters [aria-pressed=true], .wiki-proposed[aria-current=page] {
+  color: var(--knowledge-accent);
+  border-color: var(--knowledge-accent);
+}
+.wiki-proposal-list { display: grid; gap: .8rem; }
+.wiki-proposal-group {
+  overflow: hidden;
+  border: 1px solid var(--knowledge-line);
+  border-radius: 12px;
+}
+.wiki-proposal-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem .75rem;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: .65rem .8rem;
+  background: color-mix(in srgb, var(--knowledge-accent) 5%, var(--knowledge-paper));
+}
+.wiki-proposal-group-head h3 { overflow-wrap: anywhere; }
+.wiki-proposal-row {
+  display: flex;
+  align-items: flex-start;
+  gap: .65rem;
+  padding: .65rem .8rem;
+  border-top: 1px solid var(--knowledge-line);
+}
+.wiki-proposal-row > input {
+  flex: none;
+  margin: .15rem 0 0;
+  accent-color: var(--knowledge-accent);
+}
+.wiki-proposal-copy { min-width: 0; }
+.wiki-proposal-words {
+  margin: .25rem 0 .4rem;
+  font: 1rem/1.45 var(--knowledge-serif);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wiki-proposal-evidence { color: var(--knowledge-muted); font-size: .8rem; }
+.wiki-proposal-why {
+  padding: .12rem .38rem;
+  border-radius: .35rem;
+  background: color-mix(in srgb, var(--knowledge-muted) 10%, var(--knowledge-paper));
+  overflow-wrap: anywhere;
+}
+.wiki-proposal-actions, .wiki-proposal-aside, .wiki-proposal-dismiss { margin-block: .75rem; }
+.wiki-proposal-dismiss[hidden] { display: none; }
+.wiki-proposal-dismiss label { display: grid; flex: 1 1 14em; gap: .25rem; }
+.wiki-proposal-dismiss input { width: 100%; box-sizing: border-box; }
+.wiki-proposal-aside .wiki-proposal-words { color: var(--knowledge-muted); }
