@@ -246,16 +246,21 @@ class WikiRecords:
             "VALUES (:id,:workspace,:topic,:name,:mode,:purpose,:keeper_id,:cadence,:approve_first)",
             dict(values, id=wiki_id, workspace=topic['workspace_id'], topic=topic['id'], mode=args['purpose']),
         )
-        if defer:
+        request_setup = request_id is not None and args['purpose'] == 'learns'
+        if defer or request_setup:
+            setup = {'waiting_for_questions': True}
+            if request_setup:
+                setup['setup_by'] = actor
             db.execute("INSERT INTO metadata(key,value) VALUES (?,?)",
-                       (KEEPER_TELL_KEY + wiki_id, _json({'waiting_for_questions': True})))
+                       (KEEPER_TELL_KEY + wiki_id, _json(setup)))
         if request_id:
             db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (request_key, wiki_id))
             self._record_subjects(db, actor, topic, request_id, [{'kind': 'wiki', 'ref': wiki_id}])
             keeper = values['keeper_id']
             if keeper != actor:
                 result, affected = self._tell_wiki_keeper(db, actor, envelope['operation_id'], topic,
-                                                          self._wiki(db, actor, wiki_id), keeper)
+                                                          self._wiki(db, actor, wiki_id), keeper,
+                                                          setup=request_setup)
                 return dict(result, asked_in=request_id), affected
         version, affected = self._wiki_changed(db, topic, wiki_id)
         result = {'wiki_id': wiki_id, 'topic_revision': version}
@@ -339,7 +344,9 @@ class WikiRecords:
 
     def _wiki_keeper_tell(self, db, wiki_id, keeper_id):
         receipt = self._wiki_tell_record(db, wiki_id) if keeper_id else {}
-        return receipt if receipt and receipt.get('keeper_id') == keeper_id else None
+        if receipt.get('waiting_for_questions') or not keeper_id:
+            return None
+        return receipt if receipt.get('keeper_id') == keeper_id else None
 
     def _wiki_keeper_tell_projection(self, db, wiki):
         receipt = self._wiki_keeper_tell(db, wiki['id'], self._wiki_keeper_id(db, wiki))
@@ -349,13 +356,15 @@ class WikiRecords:
                             (receipt['keeper_id'], receipt['message_id'])).fetchone()
         return dict(receipt, read=handed is not None)
 
-    def _tell_wiki_keeper(self, db, actor, operation, topic, wiki, keeper_id):
+    def _tell_wiki_keeper(self, db, actor, operation, topic, wiki, keeper_id, *, setup=False):
         wiki_id = wiki['id']
         receipt = self._wiki_keeper_tell(db, wiki_id, keeper_id)
         if receipt is not None:
             return dict(wiki_id=wiki_id, topic_revision=topic['version'], keeper_tell=receipt, changed=False), []
         name = re.sub(r'([\\`*_[\]<>~:/?#-])', r'\\\1', ' '.join(wiki['name'].split()))
-        if wiki['mode'] == 'learns':
+        if setup:
+            body = f"The wiki **{name}** is being set up. Its starting questions are still being prepared."
+        elif wiki['mode'] == 'learns':
             body = f"Please start on the wiki **{name}**. Its questions are on its Home page."
         else:
             body = f"Please look after the wiki **{name}**."
@@ -366,8 +375,9 @@ class WikiRecords:
         self._record_subjects(db, actor, topic, message_id, [{'kind': 'wiki', 'ref': wiki_id}])
         told = db.execute("SELECT sent_ms FROM messages WHERE id=?", (message_id,)).fetchone()[0]
         receipt = {'keeper_id': keeper_id, 'told_ms': told, 'message_id': message_id}
-        db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                   (KEEPER_TELL_KEY + wiki_id, _json(receipt)))
+        if not setup:
+            db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                       (KEEPER_TELL_KEY + wiki_id, _json(receipt)))
         version = message['topic']['version']
         self._signal_wiki_record(db, topic, wiki_id, version)
         return dict(wiki_id=wiki_id, topic_revision=version, keeper_tell=receipt, changed=True), affected
@@ -379,8 +389,9 @@ class WikiRecords:
             raise Refusal('INVALID_ARGUMENT', 'Name the Wiki whose keeper should receive the Tell')
         wiki = self._wiki(db, actor, target['wiki_id'])
         topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
-        pending = self._wiki_tell_record(db, wiki['id']).get('waiting_for_questions', False)
-        if pending and not finish_setup:
+        setup = self._wiki_tell_record(db, wiki['id'])
+        pending = setup.get('waiting_for_questions', False)
+        if pending and (not finish_setup or setup.get('setup_by')):
             raise Refusal('REVISION_CONFLICT', 'Finish the starting questions before telling the Wiki keeper')
         keeper = self._wiki_message_keeper(db, wiki)
         keeper_id = keeper['id'] if keeper else None
@@ -393,6 +404,30 @@ class WikiRecords:
             version, affected = self._wiki_changed(db, topic, wiki['id'])
             return dict(wiki_id=wiki['id'], topic_revision=version, keeper_tell=None, changed=False), affected
         return self._tell_wiki_keeper(db, actor, envelope['operation_id'], topic, wiki, keeper_id)
+
+    def _tell_keeper_when_questions_are_saved(self, db, actor, operation, topic, wiki):
+        setup = self._wiki_tell_record(db, wiki['id'])
+        setup_by = setup.get('setup_by')
+        if not setup_by:
+            return None, []
+        if actor != setup_by:
+            try:
+                self._wiki_topic(db, actor, topic['id'], manage=True)
+            except Refusal as error:
+                if error.code != 'FORBIDDEN':
+                    raise
+                return None, []
+        key = KEEPER_TELL_KEY + wiki['id']
+        keeper = self._wiki_message_keeper(db, wiki)
+        if keeper is None:
+            if setup.pop('waiting_for_questions', False):
+                db.execute("UPDATE metadata SET value=? WHERE key=?", (_json(setup), key))
+            return None, []
+        if keeper['id'] == actor:
+            db.execute("DELETE FROM metadata WHERE key=?", (key,))
+            return None, []
+        result, changes = self._tell_wiki_keeper(db, actor, operation, topic, wiki, keeper['id'])
+        return result['keeper_tell'], changes
 
     def _command_wiki_ran(self, db, actor, envelope):
         if set(envelope['target']) != {'wiki_id'} or envelope['args']:

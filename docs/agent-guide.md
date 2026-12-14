@@ -27,6 +27,9 @@ person’s own words. Use the commands in this order.
    `--approve-first` when requested. If the only response is a reaction, ask
    for a short written reply. Verify creation before saving facts. If Core
    refuses, ask the topic manager for a request there.
+   For a Learns Wiki, save the starting questions with
+   `aim-next know questions WIKI --question QUESTION`. Core tells another
+   named keeper to start once those questions are on Home.
 2. Give each thing its own page with
    `aim-next page new --wiki WIKI --name NAME --kind KIND`. Verify each page
    with `aim-next wiki contents WIKI`. For a collection, use the categories

@@ -452,7 +452,13 @@ no authority. A single request can create one Wiki per normalized name.
 A second operation for that name returns `WIKI_MADE` with the original Wiki
 ID, including after a rename or Archive. An ordinary retry returns its original receipt. Creation links the
 request to the Wiki in its data subjects. The requested agent keeps the
-Wiki by default. Core tells another keeper if the agent names one.
+Wiki by default. Core tells another keeper if the agent names one. For a
+Learns Wiki, that first Tell says setup is in progress. After
+`knowledge.wiki_questions` saves the starting questions, Core sends the
+current keeper one start Tell that points to Home. The creating agent or a
+topic manager completes this setup. If the keeper is unavailable after
+the questions are saved, a manager can retry `wiki tell` once the keeper
+returns. Only the start Tell counts toward the Research Home keeper status.
 
 `keeper_id` and cadence can be
 null. Cadence is `nightly`, `weekly`, `on_request` or `paused`.

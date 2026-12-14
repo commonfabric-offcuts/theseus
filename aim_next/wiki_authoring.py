@@ -18,6 +18,9 @@ GUIDE = """Make a Wiki from the person's request
    --approve-first at creation when requested. A manager creating a Wiki
    directly can omit --asked-in. Verify creation before recording any
    facts. If Core refuses, ask the topic manager for a request there.
+   For a Learns Wiki, save the starting questions with:
+   know questions WIKI --question QUESTION
+   Core tells another named keeper to start once those questions are on Home.
 2. Give each thing its own page and check that it appears in Contents.
    page new --wiki WIKI --name NAME --kind KIND
    wiki contents WIKI

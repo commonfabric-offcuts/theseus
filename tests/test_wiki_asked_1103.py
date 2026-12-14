@@ -91,12 +91,72 @@ class WikiCreateRequestCase(ReaderCase):
                                     {"topic_id": "t-other"}, op="open-other-topic"))
         self.rejected(self.create(request, topic="t-other"), "WIKI_NOT_ASKED")
 
-    def test_creation_tells_another_keeper_once(self):
+    def test_keeps_creation_tells_another_keeper_once(self):
         request = self.say()
-        result = self.committed(self.create(request, purpose="learns", keeper_id="agent-a", op="new-research-wiki"))
-        self.assertEqual(self.committed(self.create(request, purpose="learns", keeper_id="agent-a",
-                                                    op="new-research-wiki")), result)
+        result = self.committed(self.create(request, keeper_id="agent-a", op="new-keeps-wiki"))
+        self.assertEqual(self.committed(self.create(request, keeper_id="agent-a", op="new-keeps-wiki")), result)
         tell = result["keeper_tell"]
         self.assertEqual(tell["keeper_id"], "agent-a")
         self.assertEqual(self.sql("SELECT intent,addressees FROM messages WHERE id=?", (tell["message_id"],)),
                          [("tell", '["agent-a"]')])
+
+    def test_learns_keeper_gets_setup_then_starts_after_questions_are_saved(self):
+        request = self.say()
+        result = self.committed(self.create(request, purpose="learns", keeper_id="agent-a", op="new-research-wiki"))
+        self.assertEqual(self.committed(self.create(request, purpose="learns", keeper_id="agent-a",
+                                                    op="new-research-wiki")), result)
+        target = {"wiki_id": result["wiki_id"]}
+        setup = result["keeper_tell"]["message_id"]
+        self.assertEqual(self.sql("SELECT body FROM messages WHERE id=?", (setup,)),
+                         [("The wiki **Bicycles** is being set up. Its starting questions are still being prepared.",)])
+        before = self.store.view("agent-a", "knowledge_research", target)
+        self.assertIsNone(before["home_page_id"])
+        self.assertIsNone(before["header"]["keeper_tell"])
+        self.rejected(self.command("wiki.tell_keeper", {"finish_setup": True}, target), "REVISION_CONFLICT")
+
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
+                                    {"workspace_id": "w1"}, {"workspace_revision": version}))
+        bystander = self.committed(self.command("knowledge.wiki_questions", {"questions": ["What is a touring bike?"]},
+                                                target, actor="other-reader", op="bystander-question"))
+        self.assertNotIn("keeper_tell", bystander)
+        self.assertIsNone(self.store.view("agent-a", "knowledge_wiki", target)["wiki"]["keeper_tell"])
+
+        args = {"questions": ["Which model was sold in 1994?"]}
+        command = self.command("knowledge.wiki_questions", args, target, actor="agent-b", op="starting-questions")
+        saved = self.committed(command)
+        self.assertEqual(command, self.command("knowledge.wiki_questions", args, target, actor="agent-b",
+                                               op="starting-questions"))
+        later = self.committed(self.command("knowledge.wiki_questions", {"questions": ["Where was it sold?"]},
+                                            target, actor="agent-b", op="more-questions"))
+        self.assertNotIn("keeper_tell", later)
+        start = saved["keeper_tell"]
+        home = self.store.view("agent-a", "knowledge_research", target)
+        self.assertEqual(home["home_page_id"], saved["home_page_id"])
+        self.assertIn(args["questions"][0], [question["words"] for question in home["open_questions"]])
+        self.assertEqual(home["header"]["keeper_tell"], dict(start, read=False))
+        self.assertEqual(self.sql(
+            "SELECT m.body,d.recipient_id FROM messages m JOIN deliveries d ON d.message_id=m.id "
+            "WHERE m.id IN (?,?) ORDER BY m.seq", (setup, start["message_id"]),
+        ), [
+            ("The wiki **Bicycles** is being set up. Its starting questions are still being prepared.", "agent-a"),
+            ("Please start on the wiki **Bicycles**. Its questions are on its Home page.", "agent-a"),
+        ])
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE intent='tell'"), [(2,)])
+
+    def test_reassigned_keeper_can_be_told_when_available_after_setup(self):
+        created = self.committed(self.create(self.say(), purpose="learns"))
+        target = {"wiki_id": created["wiki_id"]}
+        self.committed(self.command("wiki.update", {"keeper_id": "agent-a"}, target,
+                                    {"topic_revision": created["topic_revision"]}))
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE intent='tell'"), [(0,)])
+        self.sql("UPDATE actors SET enabled=0 WHERE id='agent-a'")
+        saved = self.committed(self.command("knowledge.wiki_questions", {"questions": ["Which bike is this?"]},
+                                            target, actor="agent-b"))
+        self.assertNotIn("keeper_tell", saved)
+        self.sql("UPDATE actors SET enabled=1 WHERE id='agent-a'")
+        told = self.committed(self.command("wiki.tell_keeper", {}, target))
+        self.assertTrue(told["changed"])
+        self.assertEqual(told["keeper_tell"]["keeper_id"], "agent-a")
+        self.assertFalse(self.committed(self.command("wiki.tell_keeper", {}, target))["changed"])
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE intent='tell'"), [(1,)])
