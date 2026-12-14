@@ -42,7 +42,7 @@ export function loadWikiNewPageStyle(doc) {
 }
 
 export class WikiNewPage {
-  constructor({ host, opener, wiki, workspaceId, read, envelope, api, bootstrap, made, openExisting, closed }) {
+  constructor({ host, opener, wiki, keeperName, workspaceId, read, envelope, api, bootstrap, made, openExisting, closed }) {
     Object.assign(this, { host, opener, wiki, workspaceId, read, envelope, api, bootstrap, made, openExisting, closed });
     this.doc = host.ownerDocument;
     this.abort = new AbortController();
@@ -89,10 +89,10 @@ export class WikiNewPage {
 
     const composer = this.node('div', 'composer wiki-new-composer');
     this.instructions = this.field('textarea', 'wiki-new-instructions', 'Start with', composer);
-    this.instructions.placeholder = 'Tell archivist how to build it (optional): paste notes, drop a screenshot, or describe what you want on this page';
     this.instructions.addEventListener('input', () => this.scheduleSave());
     this.form.addEventListener('change', () => this.scheduleSave());
     this.previews = this.node('div', 'wiki-new-previews');
+    this.setKeeperName(keeperName);
     const pickImages = this.imagePicker(false);
     this.addPictures = this.button('＋', () => pickImages.click());
     this.addPictures.setAttribute('aria-label', 'Add pictures to instructions');
@@ -439,12 +439,24 @@ export class WikiNewPage {
     this.scheduleSave();
   }
 
+  get screenshotCaption() { return `Screenshot · ${this.keeperName} will read its text`; }
+
+  setKeeperName(name) {
+    const keeper = name || 'the agent';
+    if (this.keeperName === keeper) return;
+    this.keeperName = keeper;
+    this.instructions.placeholder = `Tell ${keeper} how to build it (optional): paste notes, drop a screenshot, or describe what you want on this page`;
+    for (const caption of this.previews.querySelectorAll('.wiki-new-screenshot-caption')) {
+      caption.textContent = this.screenshotCaption;
+    }
+  }
+
   paintImages() {
     const picture = image => Object.assign(this.node('img'), { src: image.url, alt: '' });
     this.photo.replaceChildren(this.photoEntry ? picture(this.photoEntry) : initials(this.name.value));
     this.previews.replaceChildren(...this.images.filter(image => image !== this.photoEntry).map(image => {
       const tile = this.node('div', 'wiki-new-image');
-      tile.append(picture(image), this.node('span', '', 'Screenshot · archivist will read its text'),
+      tile.append(picture(image), this.node('span', 'wiki-new-screenshot-caption', this.screenshotCaption),
         this.button('Remove ' + image.file.name, () => {
           if (!this.busy && !this.pending && !this.parked) this.removeImage(image);
         }));

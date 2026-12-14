@@ -8,7 +8,8 @@ import { fixtureControl } from './fixture_control.mjs';
 const output = process.argv[2], engine = process.env.AIM_ENGINE ?? 'chromium';
 const { chromium, webkit } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
 await mkdir(output, { recursive: true });
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-frame-fixture']);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
+  '--wiki-frame-fixture', '--wiki-keeper-fixture', '--other-person']);
 const { control, exit, errors } = fixtureControl(fixture);
 const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), engine, verified: [], pageErrors: [] };
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQLi74DwADyQIG7GFyVwAAAABJRU5ErkJggg==';
@@ -25,6 +26,12 @@ const finishReads = async page => {
 try {
   const { origin } = await control({ method: 'ready' });
   const { wiki, owner } = await control({ method: 'wiki_frame_setup' });
+  await control({ method: 'wiki_keeper_setup' });
+  const changeKeeper = async (keeper, operation) => {
+    const receipt = await control({ method: 'wiki_keeper_change', wiki_id: wiki, keeper_id: keeper, operation_id: operation });
+    assert.equal(receipt.status, 'committed');
+  };
+  await changeKeeper('fixture-keeper-a', '1125-page-keeper');
   const view = (name, args) => control({ method: 'agent_view', actor: owner, name, args });
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const wikiUI = async (width, height) => {
@@ -99,6 +106,7 @@ try {
   } finally {
     releaseContents();
   }
+  await sheet.getByPlaceholder(/^Tell Avery how to build it/).waitFor();
   assert.equal(modules.length, 1);
   assert.equal(await name.evaluate(input => input === input.ownerDocument.activeElement), true);
   const activeKind = sheet.locator('button[data-kind][aria-pressed=true]');
@@ -150,7 +158,7 @@ try {
     transfer.items.add(new File([Uint8Array.from(atob(bytes), char => char.charCodeAt(0))], 'field-note.png', { type: 'image/png' }));
     input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
   }, png);
-  await sheet.getByText('Screenshot · archivist will read its text', { exact: true }).waitFor();
+  await sheet.getByText('Screenshot · Avery will read its text', { exact: true }).waitFor();
   await sheet.locator('.wiki-new-photo input[type=file]').setInputFiles({
     name: 'portrait.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
   });
@@ -191,8 +199,8 @@ try {
   await sheet.waitFor();
   assert.equal(await name.inputValue(), 'Sam');
   await sheet.locator('.wiki-new-photo-circle img').waitFor();
-  await sheet.getByText('Screenshot · archivist will read its text', { exact: true }).waitFor();
-  await page.waitForFunction(() => !document.querySelector('.wiki-new-create')?.disabled);
+  await sheet.getByText('Screenshot · Avery will read its text', { exact: true }).waitFor();
+  await sheet.locator('.wiki-new-create:not(:disabled)').waitFor();
 
   const next = receipt('knowledge.wiki_page_create');
   await name.press(shortcut);
@@ -233,6 +241,7 @@ try {
   await finishReads(page);
   await page.close();
 
+  await changeKeeper(null, '1125-page-no-keeper');
   const phone = await wikiUI(390, 750);
   report.phase = 'phone';
   const phoneFrame = await site(phone);
@@ -245,6 +254,12 @@ try {
   const bounds = await phoneSheet.boundingBox();
   const footer = phoneSheet.locator('.wiki-new-actions');
   const phoneNote = phoneSheet.getByLabel('Start with', { exact: true });
+  await phoneSheet.getByPlaceholder(/^Tell the agent how to build it/).waitFor();
+  const phonePicker = phone.waitForEvent('filechooser');
+  await phoneSheet.getByRole('button', { name: 'Add pictures to instructions' }).click();
+  await (await phonePicker).setFiles({ name: 'phone-note.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+  await phoneSheet.getByText('Screenshot · the agent will read its text', { exact: true }).waitFor();
+  await phoneSheet.getByRole('button', { name: 'Remove phone-note.png', exact: true }).click();
   assert.ok(Math.abs(bounds.width - 390) < 1 && Math.abs(bounds.height - 750) < 1, JSON.stringify(bounds));
   const noteBounds = await phoneNote.boundingBox();
   assert.ok(noteBounds.width > bounds.width - 100 && noteBounds.height >= 112, JSON.stringify(noteBounds));
