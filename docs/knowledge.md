@@ -383,7 +383,7 @@ state changes. A proposed fact enters normal fact search only when recorded.
 
 | Command | Target | Arguments |
 | --- | --- | --- |
-| `knowledge.propose` | `{wiki_id, topic_id}` | `subject`, `words`, `why`, `source`, optional `placement` |
+| `knowledge.propose` | `{wiki_id, topic_id}` | `subject`, `words`, `why`, `source`, optional `placement` and `aside` reason |
 | `knowledge.record_proposed` | `{wiki_id}` | `facts`, a list of `{fact_id, fact_revision}` for up to 25 selections |
 | `knowledge.record_undo` | `{wiki_id, operation_id}` | None. The operation must be the reader's committed Record batch. |
 | `knowledge.dismiss_proposed` | `{wiki_id, fact_id}` | A nonblank `reason` |
@@ -419,6 +419,10 @@ or Notes and still belongs to that Wiki alone. Undo checks recorded
 revisions before committing. Dismiss and Keep use
 `expected.fact_revision`. Dismiss moves the fact to Set aside with its
 reason. Keep returns it to Proposed and clears the reason.
+An agent can supply a nonblank `aside` reason with `knowledge.propose`.
+The fact starts in Set aside with its source and placement, outside the
+Proposed count and Record batches. If a person keeps it and later
+dismisses it, the dismissal counts as the person's decision.
 
 The `knowledge_proposed` view accepts `wiki_id`, optional `tonight` and
 `set_aside` booleans, a page cursor, and a limit. It returns the count,
@@ -436,6 +440,9 @@ queue scan. Tonight shows open proposals from the Wiki's recorded last
 run onward. Before the keeper records a first run, Tonight shows the open
 queue. Pass `set_aside: true` to read the set-aside queue. An optional
 search query on that queue matches only set-aside facts for this Wiki.
+That read returns `set_aside_counts: {agent, person}` for the whole
+requested scope, before paging or an optional `set_by: "agent" | "person"`
+filter. Page the two lists separately using the cursor from each list.
 Pass `dossier_id` with the public root ID to restrict the queue to facts
 from that dossier, including joined stacks. This scope includes the number
 of distinct destination pages and unplaced facts, and adds destination
