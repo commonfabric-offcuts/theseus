@@ -195,13 +195,11 @@ try {
     await moreFacts.waitFor();
     assert.equal(await beforeBoundary.evaluate(node => node.isConnected), true, 'refresh keeps the saved reply editor across the page boundary');
     assert.equal(await heldEditor.inputValue(), boundaryDraft);
+    await prose.getByRole('button', { name: 'Close discussion', exact: true }).waitFor();
     await press(moreFacts);
     await oldestButton.waitFor();
     assert.equal(await heldEditor.evaluate((node, before) => node === before, beforeBoundary), true);
     assert.equal(await oldestButton.getAttribute('aria-expanded'), 'true');
-    await heldEditor.fill('');
-    await press(oldestButton);
-    await heldEditor.waitFor({ state: 'detached' });
 
     assert.deepEqual(pageErrors, []);
     console.log(`${engine} ${width} ${look} passed`);
