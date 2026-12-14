@@ -21,10 +21,12 @@ person’s own words. Use the commands in this order.
 
 1. Read the original request and run `aim-next wiki guide`. Identify the
    topic and reuse its intended Wiki if one already exists. For a new Wiki,
-   use `aim-next wiki create TOPIC --name NAME --purpose keeps` for records
-   or `--purpose learns` for ongoing research. Add `--keeper AGENT` and
-   `--approve-first` when requested. Use a topic you manage. If Core refuses
-   creation, ask the topic manager to do it.
+   use `aim-next wiki create TOPIC --name NAME --purpose keeps --asked-in MESSAGE`
+   for records or `--purpose learns` for ongoing research. Name the person's
+   message asking you to create it there. Set `--keeper AGENT` and
+   `--approve-first` when requested. If the only response is a reaction, ask
+   for a short written reply. Verify creation before saving facts. If Core
+   refuses, ask the topic manager for a request there.
 2. Give each thing its own page with
    `aim-next page new --wiki WIKI --name NAME --kind KIND`. Verify each page
    with `aim-next wiki contents WIKI`. For a collection, use the categories
@@ -33,7 +35,8 @@ person’s own words. Use the commands in this order.
 3. Write one sourced claim at a time with `aim-next know add TOPIC`, then
    file it with `aim-next fact place FACT --page PAGE --field FIELD --section SECTION --expected REVISION`.
    Use the Wiki's owning topic and the message that supplied the claim as
-   its source. Keep guesses in the person's words and use `--unchecked`
+   its source. Cite the Wiki request in the first facts it supplied. Keep guesses
+   in the person's words and use `--unchecked`
    to explain the uncertainty. Use `--date` only for a known calendar date.
    For a Wiki that asks before recording, use `know propose WIKI TOPIC`
    with the source and page placement and leave recording to the person.

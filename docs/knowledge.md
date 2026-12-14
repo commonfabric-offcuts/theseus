@@ -443,7 +443,18 @@ it can open in. The selected Wiki wins when it already holds the page.
 `wiki.create` takes a `topic_id`, a name and a purpose of `keeps` or
 `learns`. `wiki.update` takes a `wiki_id` and the owning topic revision.
 It can edit the name, Keeps text, keeper, cadence or approval setting.
-Create accepts the same optional settings. `keeper_id` and cadence can be
+Create accepts the same optional settings. An agent creating on request
+passes `asked_in`, the ID of a delivered public message in the same topic.
+The message must come from a person who can manage the topic, identify the
+agent as an addressee or name no one, and be available to the agent outside
+a pre-delivery edit hold. A delegated, withdrawn, or removed message gives
+no authority. A single request can create one Wiki per normalized name.
+A second operation for that name returns `WIKI_MADE` with the original Wiki
+ID. An ordinary retry returns its original receipt. Creation links the
+request to the Wiki in its data subjects. The requested agent keeps the
+Wiki by default. Core tells another keeper if the agent names one.
+
+`keeper_id` and cadence can be
 null. Cadence is `nightly`, `weekly`, `on_request` or `paused`.
 The topic's manager sets the Wiki record, and the keeper must be an available
 agent on that outcome. `knowledge_wiki` reads a Wiki by ID for its outcome's

@@ -6,6 +6,7 @@ import uuid
 
 from .changes import latest_workspace_resource_change
 from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size, _revision, organises
+from .invite import name_key
 from .knowledge import RESEARCH_AGENT_KEY, _knowledge_text
 from .delivery import _now_ms
 from .operation_records import committed_result
@@ -185,15 +186,57 @@ class WikiRecords:
         self._signal_wiki_record(db, topic, wiki_id, version)
         return version, [{'kind': 'topic', 'id': topic['id'], 'version': version}]
 
+    def _wiki_requested_by(self, db, actor, topic, message_id, name):
+        request_id = _identifier(message_id, 'asked_in')
+        refused = Refusal('WIKI_NOT_ASKED', 'Name a message in this topic sent to you by a person who can make a Wiki here')
+        if self._actor_kind(db, actor) != 'agent':
+            raise refused
+        request = db.execute(
+            "SELECT m.author_id FROM messages m JOIN actors a ON a.id=m.author_id "
+            "WHERE m.id=? AND m.topic_id=? AND a.kind='human' AND a.enabled=1 AND m.private_to IS NULL AND m.writer_id IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM message_removals x WHERE x.message_id=m.id) "
+            "AND NOT EXISTS (SELECT 1 FROM message_withdrawals x WHERE x.message_id=m.id) "
+            "AND EXISTS (SELECT 1 FROM deliveries d INDEXED BY ordinary_message_delivery "
+            "WHERE d.message_id=m.id AND d.recipient_id=? AND d.revision=1 AND d.answer_id IS NULL AND d.state<>'held' "
+            "AND (m.addressees='[]' OR EXISTS (SELECT 1 FROM delivery_reasons r "
+            "WHERE r.delivery_id=d.id AND r.reason='addressed')))",
+            (request_id, topic['id'], actor),
+        ).fetchone()
+        if request is None:
+            raise refused
+        try:
+            self._topic(db, request['author_id'], topic['id'], manage=True)
+        except Refusal:
+            raise refused
+        self._refuse_if_closed(db, actor, topic['workspace_id'])
+        wikis = db.execute(
+            "SELECT k.id,k.name FROM message_data_subjects s JOIN knowledge_wikis k ON k.id=s.ref "
+            "WHERE s.message_id=? AND s.kind='wiki' AND k.topic_id=?",
+            (request_id, topic['id']),
+        )
+        key = name_key(name) if isinstance(name, str) else None
+        for wiki in wikis:
+            if name_key(wiki['name']) == key:
+                raise Refusal('WIKI_MADE', f"That request already has this Wiki: {wiki['id']}")
+        return request_id
+
     def _command_wiki_create(self, db, actor, envelope):
         args, target = envelope['args'], envelope['target']
-        if (set(target) != {'topic_id'} or set(args) - SETTINGS - {'purpose', 'from_suggestion', 'defer_keeper_tell'}
+        if (set(target) != {'topic_id'} or set(args) - SETTINGS - {'purpose', 'from_suggestion', 'defer_keeper_tell', 'asked_in'}
                 or args.get('purpose') not in PURPOSES):
             raise Refusal('INVALID_ARGUMENT', 'Give the Wiki topic, name and purpose')
         defer = args.get('defer_keeper_tell', False)
         if type(defer) is not bool or (defer and args['purpose'] != 'learns'):
             raise Refusal('INVALID_ARGUMENT', 'Only a Learns Wiki can wait to tell its keeper during setup')
-        topic = self._wiki_topic(db, actor, target['topic_id'], manage=True)
+        on_request = 'asked_in' in args
+        topic = self._wiki_topic(db, actor, target['topic_id'], manage=not on_request)
+        request_id = (self._wiki_requested_by(db, actor, topic, args['asked_in'], args.get('name'))
+                      if on_request else None)
+        if on_request:
+            if defer or 'from_suggestion' in args:
+                raise Refusal('INVALID_ARGUMENT', 'A Wiki made on request gives its name, purpose and settings')
+            if args.get('keeper_id') is None:
+                args = dict(args, keeper_id=actor)
         values = self._wiki_settings(db, topic, args)
         suggestion = None
         if 'from_suggestion' in args:
@@ -207,8 +250,17 @@ class WikiRecords:
         if defer:
             db.execute("INSERT INTO metadata(key,value) VALUES (?,?)",
                        (KEEPER_TELL_KEY + wiki_id, _json({'waiting_for_questions': True})))
+        if request_id:
+            self._record_subjects(db, actor, topic, request_id, [{'kind': 'wiki', 'ref': wiki_id}])
+            keeper = values['keeper_id']
+            if keeper != actor:
+                result, affected = self._tell_wiki_keeper(db, actor, envelope['operation_id'], topic,
+                                                          self._wiki(db, actor, wiki_id), keeper)
+                return dict(result, asked_in=request_id), affected
         version, affected = self._wiki_changed(db, topic, wiki_id)
         result = {'wiki_id': wiki_id, 'topic_revision': version}
+        if request_id:
+            result['asked_in'] = request_id
         if suggestion is not None:
             source_wiki, rows = suggestion
             result['moved_facts'], changes = self._move_wiki_suggestion(

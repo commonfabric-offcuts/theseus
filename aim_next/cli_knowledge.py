@@ -91,6 +91,7 @@ def register(verb):
     create.add_argument("--purpose", choices=("keeps", "learns"), required=True)
     create.add_argument("--keeps")
     create.add_argument("--keeper", dest="keeper_id")
+    create.add_argument("--asked-in", metavar="MESSAGE")
     create.add_argument("--approve-first", action="store_true")
     create.add_argument("--operation")
     for action in ("ran", "tell"):
@@ -198,7 +199,7 @@ class KnowledgeVerbs:
             return
         if options.wiki_action == "create":
             args = {"name": options.name, "purpose": options.purpose, "approve_first": options.approve_first}
-            for key in ("keeper_id", "keeps"):
+            for key in ("keeper_id", "keeps", "asked_in"):
                 value = getattr(options, key)
                 if value is not None:
                     args[key] = value

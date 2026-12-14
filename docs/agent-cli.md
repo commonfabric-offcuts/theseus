@@ -305,10 +305,13 @@ delivery, with its latest words.
 ## Wiki pages
 
 Use `aim-next wiki guide` for the ordered authoring steps. Create a Wiki on a
-topic you manage with `aim-next wiki create TOPIC --name NAME --purpose keeps|learns
-[--keeps TEXT] [--keeper AGENT] [--approve-first] [--operation ID]`. The optional
-`--keeps` describes its scope. `--approve-first` saves Ask before recording.
-Follow the offer workflow when that setting is on.
+topic with `aim-next wiki create TOPIC --name NAME --purpose keeps|learns
+[--asked-in MESSAGE] [--keeps TEXT] [--keeper AGENT] [--approve-first] [--operation ID]`.
+If a person who manages the topic asked you to create it there, use
+`--asked-in MESSAGE` with their actual request. A topic manager creating
+directly can omit it. The optional `--keeps` describes the Wiki's scope.
+Set Ask before recording at creation with `--approve-first` and use offers
+for facts that need the person's approval.
 
 `aim-next page new --wiki WIKI --name NAME --kind KIND [--operation ID]` creates
 a page that immediately appears in `aim-next wiki contents WIKI`. The original

@@ -11,9 +11,13 @@ DAY_MS = 86_400_000
 GUIDE = """Make a Wiki from the person's request
 
 1. Use the request's topic. Reuse the intended Wiki if one exists.
-   wiki create TOPIC --name NAME --purpose keeps
-   Use learns for ongoing research. Use --keeper AGENT and --approve-first
-   when requested. Use a topic you manage. If Core refuses, ask the manager.
+   When a person who manages the topic asks you to make a Wiki, use:
+   wiki create TOPIC --name NAME --purpose keeps --asked-in MESSAGE
+   Name their actual request. If they only reacted, ask for a short written
+   reply. Use learns for ongoing research. Set --keeper AGENT and
+   --approve-first at creation when requested. A manager creating a Wiki
+   directly can omit --asked-in. Verify creation before recording any
+   facts. If Core refuses, ask the topic manager for a request there.
 2. Give each thing its own page and check that it appears in Contents.
    page new --wiki WIKI --name NAME --kind KIND
    wiki contents WIKI
@@ -21,8 +25,8 @@ GUIDE = """Make a Wiki from the person's request
    Opens. Use the person's categories, such as have, sold, and want.
    know add TOPIC --subject SUBJECT --sources '[{"kind":"message","ref":"MESSAGE"}]' WORDS
    fact place FACT --page PAGE --section SECTION --field FIELD --expected REVISION
-   Keep guesses attributed and give --unchecked when adding a guess. Use
-   --date YYYY-MM-DD for a known calendar date. If the Wiki asks before
+   Cite the request in the first facts it supplied. Keep guesses attributed
+   and give --unchecked when adding a guess. Use --date YYYY-MM-DD for a known date. If the Wiki asks before
    recording, use know propose with a source and placement instead.
 4. Put work on its own page in a section such as Someday.
    task add PAGE --section Someday --subject SUBJECT --sources JSON WORDS
