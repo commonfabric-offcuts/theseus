@@ -10,7 +10,7 @@ from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_
 from .delivery import _now_ms
 from .data_subjects import fact_thread_counts
 from .invite import name_key
-from .knowledge import RECALL_SECONDS, SOURCE_KINDS, SOURCE_REF_BYTES, _knowledge_result, _knowledge_text
+from .knowledge import RECALL_SECONDS, SOURCE_KINDS, SOURCE_REF_BYTES, _knowledge_result, _knowledge_text, _validation_status
 from .search_query import _words
 from .wiki_fact_links import PAGE_HAS_FACT_LINK, WikiFactLinks, resolve_fact_names
 from .wiki_notes import NOTES_PREFIX, WikiNotes
@@ -20,6 +20,7 @@ PAGE_COLUMNS = "id,workspace_id,topic_id,name,kind,state,notes_page_id,photo_ref
 PAGE_VALUES = """
     SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.state,f.subject,f.words,
            f.kind,f.pinned,f.created_ms,f.section,f.value,f.superseded_by,coalesce(k.name,f.field) AS field,
+           f.date_ms,f.confirmed_by,f.wrong_by,
            (SELECT target_id FROM knowledge_links WHERE fact_id=f.id AND rel='marked_names'
             AND target_kind='names' LIMIT 1) AS marked_names
     FROM knowledge_facts f
@@ -324,8 +325,15 @@ class WikiPages(WikiNotes, WikiFactLinks):
         limit = _page_size({"limit": 20, **args})
         params = {"page": page["id"], "topic": page["topic_id"],
                   "workspace": page["workspace_id"], "limit": limit + 1}
-        state_filter = " AND f.state IN ('current','superseded','retired','wrong','set_aside')" if history else " AND f.state='current'"
-        query = PAGE_VALUES + state_filter + " AND f.workspace_id=:workspace"
+        cursor = args.get("cursor")
+        if cursor is not None and cursor[0] == "wrong":
+            # The index orders states first. Skip earlier ranges on a disputed continuation.
+            states = "'wrong'"
+        elif history:
+            states = "'current','superseded','retired','wrong','set_aside'"
+        else:
+            states = "'current','wrong'"
+        query = PAGE_VALUES + f" AND f.state IN ({states}) AND f.workspace_id=:workspace"
         if "fact_id" in args:
             params["fact"] = _identifier(args["fact_id"], "fact_id")
             query += " AND f.id=:fact"
@@ -334,7 +342,6 @@ class WikiPages(WikiNotes, WikiFactLinks):
             params["section_name"] = section
             query += (" AND (f.section=:section_name OR f.section IS NULL)" if section == "About"
                       else " AND f.section=:section_name")
-        cursor = args.get("cursor")
         if cursor is not None:
             params.update(state=cursor[0], section=cursor[1], created=cursor[2], id=cursor[3])
             query += AFTER_VALUE
@@ -348,8 +355,8 @@ class WikiPages(WikiNotes, WikiFactLinks):
         actor_kind = self._actor_kind(db, actor) if sources else None
 
         def project(row):
-            item = dict(row, names=names.get(row["fact_id"], []))
-            del item["marked_names"]
+            item = dict(row, names=names.get(row["fact_id"], []), validation_status=_validation_status(row))
+            del item["marked_names"], item["confirmed_by"], item["wrong_by"]
             if sources:
                 readable = self._knowledge_read_sources(db, actor, actor_kind, row["fact_id"], 1)
                 item["source"] = readable[0] if readable else None
