@@ -167,7 +167,7 @@ try {
     await page.screenshot({ path: join(output, look + '-footer.png'), animations: 'disabled' });
 
     await press(linkedFact);
-    const card = frame.getByRole('complementary', { name: 'Fact card' });
+    const card = frame.getByRole('dialog', { name: 'Fact card' });
     await card.getByText('The pier lantern flashes twice.', { exact: true }).waitFor();
     await press(card.getByRole('button', { name: 'Close', exact: true }));
     await press(frame.getByRole('button', { name: /^Outer Pier/ }));
@@ -181,7 +181,7 @@ try {
     await sentences.first().focus();
     await page.keyboard.press('Tab'); // Return belongs to a control reached by keyboard.
     await page.keyboard.press('Enter');
-    await frame.getByRole('complementary', { name: 'Fact card' }).getByRole('button', { name: 'Close', exact: true }).click();
+    await frame.getByRole('dialog', { name: 'Fact card' }).getByRole('button', { name: 'Close', exact: true }).click();
     await press(frame.getByRole('button', { name: 'More facts', exact: true }));
     await olderField.waitFor({ state: 'attached' });
     assert.equal(await frame.locator('.wiki-section-prose').getByText('The pier lantern flashes twice.').count(), 0);

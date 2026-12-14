@@ -12,8 +12,9 @@ function addSentence(frame, fact, prose) {
     paragraph.toggleAttribute('data-own-lines', ownLines);
     prose.append(paragraph);
   }
-  const marked = frame.factWords(fact, 'wiki-prose-sentence');
-  if (marked.matches('.wiki-fact-words')) {
+  const marked = frame.writing && fact.names?.some(name => !name.page_id)
+    ? frame.factWords(fact, 'wiki-prose-sentence') : null;
+  if (marked?.matches('.wiki-fact-words')) {
     marked.toggleAttribute('data-open-end', hasOpenEnd(fact.words));
     paragraph.append(marked, ' ');
     return;

@@ -981,6 +981,7 @@ export class WikiPageFrame {
           if (focus?.closest('.wiki-question-controls') && list.contains(focus)) questionFocus = focus;
           const fields = list.querySelector('.wiki-section-fields');
           if (fields) this.discussions?.closeIn(fields);
+          this.closeName?.();
           resetWikiSectionFacts(list, section);
         }
       } else this.sectionHasLaterPage = true;
