@@ -744,7 +744,8 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
 }
 .ol-folder-picker label { flex-basis:100% }
 .ol-folder-picker select { display:block;inline-size:100%;margin-block:.4rem }
-.ol-folder-rename input { inline-size:100%;min-inline-size:0;padding:.2rem .4rem;font:inherit }
+#rail .ol-folder-rename.rail-line { margin:.1rem .3rem .3rem .25rem }
+#rail .ol-selection-bar .ol-folder-rename.rail-line { margin:0 }
 
 #rail #outline [data-folder-drop=inside] {
   background:#164b48;
