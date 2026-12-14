@@ -116,4 +116,14 @@ export class RailDimming {
     }
     this.paintRows();
   }
+  // The title menu can use the outcome's kept choice with the rail drawer closed.
+  dimmedOutcome(workspace) {
+    return valid(workspace) && this.enabled() && this.choices.key ? this.choices.dimmed(workspace, null) : null;
+  }
+  toggleOutcome(workspace) {
+    if (!valid(workspace) || !this.enabled() || !this.choices.key) return false;
+    const changed = this.choices.toggle(workspace, null);
+    this.paint();
+    return changed;
+  }
 }

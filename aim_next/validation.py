@@ -331,15 +331,18 @@ VIEWS = {
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
     "knowledge_page_mentions_in": {"page_id", "cursor", "limit"},
     "knowledge_page_note_mentions": {"page_id", "cursor", "limit"},
+    "knowledge_page_note_facts": {"page_id", "cursor", "limit"},
     "knowledge_page_dossiers": {"page_id", "cursor", "limit"},
     "knowledge_page_duplicates": {"workspace_id", "name", "limit", "prefix", "wiki_id"},
     "knowledge_page_kinds": {"workspace_id", "cursor", "limit"},
-    "knowledge_proposed": {"wiki_id", "tonight", "set_aside", "query", "dossier_id", "include_named_pages", "cursor", "limit"},
+    "knowledge_proposed": {"wiki_id", "tonight", "set_aside", "query", "dossier_id", "include_named_pages",
+                           "notes_page_id", "task", "cursor", "limit"},
     "wiki_dossier_offer": {"wiki_id", "message_id"},
     "wiki_dossier_wikis": {"message_id", "done_only", "include_named_pages", "cursor", "limit"},
     "knowledge_citation": {"fact_id", "dossier_id"},
     "knowledge_recall": {"operation_id"},
     "knowledge_wiki": {"wiki_id"},
+    "knowledge_wiki_setup": {"topic_id"},
     "knowledge_wikis": {"topic_id", "cursor", "limit"},
     "knowledge_wiki_contents": {"wiki_id", "cursor", "limit"},
     "knowledge_wiki_sections": {"wiki_id", "page_id", "cursor", "limit"},
@@ -683,6 +686,8 @@ def _view_arguments(name, args):
                 raise Refusal("INVALID_ARGUMENT", "Invalid Knowledge cursor")
         elif name in ("knowledge_subject_messages", "knowledge_page_note_mentions", "knowledge_page_mentions_in"):
             _identifier(cursor, "message or Notebook cursor")
+        elif name == "knowledge_page_note_facts":
+            _identifier(cursor, "note fact cursor")
         elif type(cursor) is not int or not 0 <= cursor <= 9223372036854775807:
             raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
     return args

@@ -98,10 +98,17 @@ It creates or reuses the Wiki's Home at position zero and records each
 question as a current fact in Open questions. The page, facts and their
 history commit together.
 
-For Frontier, the outcome's configured research agent uses
+The Wiki creation and starting questions are separate commands. Keep the
+`wiki.create` receipt's `wiki_id` and submit the questions to that Wiki with
+their own operation ID. If either response is lost, replay the exact
+command with its original operation ID for the same receipt. If Core rejects
+the questions, correct them and submit them to the saved Wiki.
+
+For Frontier, the Learns Wiki's available keeper uses
 `knowledge.propose` with `kind: "question"`, its source and a reason.
-Core places it on Home. The usual Record and Dismiss actions decide the
-proposal.
+Core places it on Home. A Learns Wiki with no keeper uses the outcome's
+configured research agent when available. The usual Record and Dismiss
+actions decide the proposal.
 
 `know link FACT --answers QUESTION` links a current answer to a current
 question in the same outcome. `know link QUESTION --find-out DOSSIER`
@@ -114,9 +121,11 @@ you used to add it.
 Wiki outcome's members can read the header, Open questions, Frontier,
 What we know (Concept pages) and the Reading list (Source pages with Year
 and Summary). Open questions and Frontier show their newest entries
-first. The header gives the keeper, cadence, approval setting,
-last run and the count of facts the keeper recorded on the Wiki's pages in
-the last seven days. Open questions show the latest linked current or
+first. The header gives the set keeper, cadence, approval setting, last
+run and the effective research agent's ID and name when available. The
+weekly count includes facts the set keeper recorded on the Wiki's pages,
+or the configured researcher for a keeperless Wiki.
+Open questions show the latest linked current or
 disputed answer, up to three numbered readable sources, and the latest
 readable linked Find out dossier. A disputed answer is contested, a current
 answer is answered, a dossier is in progress, and the other questions are
@@ -129,12 +138,12 @@ requested section. Use the same Wiki and section for each continuation.
 
 ### Research agent runbook
 
-For each learns Wiki you keep, read Research Home on each wake with
-`aim-next --json know research WIKI`. Work where you are a member and the
-outcome has you configured as its research agent. Leave keeps Wikis to
-their keeper. If the Wiki is paused, record nothing, post nothing, and
-keep your usual next wake schedule. Otherwise, while a section is
-partial, read on with its `next_cursor` until the section is complete.
+Work each Learns Wiki whose Research Home names you as its research agent.
+On each wake, read its Home with `aim-next --json know research WIKI`.
+Check that you are a member and the header's `research_agent_id` is your
+actor ID. If the Wiki is paused, record nothing, post nothing, and keep
+your usual next wake schedule. Otherwise, while a section is partial,
+read on with its `next_cursor` until the section is complete.
 
 For an open question without a Find out link, check whether a person
 already started a Find out dossier for it. Reuse that dossier if present.
@@ -272,7 +281,20 @@ The topic's manager sets the Wiki record, and the keeper must be an available
 agent on that outcome. `knowledge_wiki` reads a Wiki by ID for its outcome's
 readers and returns the owning topic revision. `aim-next wiki show WIKI`
 uses this view. `aim-next wiki ran WIKI` records the current server time
-through `wiki.ran` only when written by that Wiki's keeper.
+through `wiki.ran` only when written by that Wiki's keeper or the effective
+research agent of a Learns Wiki.
+
+`knowledge_wiki_setup` takes a readable `topic_id` in an outcome the reader
+can access. It returns `instance_id`, `topic_id`, `can_create`,
+`research_agent` and `keepers`. `can_create` follows the topic manage check
+used by `wiki.create`. `research_agent` is the available configured outcome
+research agent as `{id, name}`, or null. `keepers` is up to ten distinct
+`{id, name}` records from current Keeps Wikis. It lists the current topic's
+keepers first, then other keepers in the outcome, in actor ID order within
+each group. Both choices require an enabled agent with outcome access and a
+ready seat when hosted. With an empty list or a null researcher, a manager
+can create a Wiki with no keeper. Read the setup when opening the New Wiki
+sheet or the reading-mode control.
 
 `wiki.reading_mode_set` takes a `topic_id` and its expected revision, plus
 a `keeper_id` and mode. The topic manager chooses `off`, `nightly` or
@@ -418,6 +440,17 @@ Pass `dossier_id` with the public root ID to restrict the queue to facts
 from that dossier, including joined stacks. This scope includes the number
 of distinct destination pages and unplaced facts, and adds destination
 titles to the returned facts.
+Pass `notes_page_id` with the Wiki page ID to scope proposals to that
+member page's associated Notebook. Core resolves the Notebook and checks
+access to both the Wiki and the page. The source Notebook determines the
+scope, so a proposal can name any permitted destination in the Wiki.
+Use a Notes scope on its own, without a dossier or Table scope. Within it,
+`task: true` returns tasks and `task: false` returns the other proposals.
+The counts `count` and `task_count` apply to the same Notes scope before
+the task filter, limit, and cursor. The rows keep the regular placement,
+source and Record/Undo contracts. A Notes row also has the saved passage's
+`excerpt` and `earlier` flag.
+
 The optional `include_named_pages: false` filters the count and rows before
 pagination and reports `has_named_pages` when it excludes proposals for
 named pages. Those proposals stay in the general queue, including ones
@@ -649,6 +682,18 @@ quote subject to Notebook access. `knowledge_page_note_mentions` takes
 `page_id` and optional `limit` and `cursor`. It returns each visible
 mention's source, excerpt preview, recipient, time and message ID, with `earlier`
 set when the latest published note no longer includes the exact words.
+
+`knowledge_page_note_facts` takes `page_id` and an optional `limit` and
+`cursor`. It returns current facts in that page's outcome that cite a
+saved passage from the associated Notebook. Each row contains `fact_id`,
+`subject`, `excerpt`, and `earlier`. The order and cursor use the fact ID.
+
+Both Notes reads seek the Notebook's sources first. They show up to
+1,024 characters from the cited revision and line range. `earlier` is
+true when the full saved passage is absent from the current readable
+Notebook, so moving the passage leaves the flag clear. Saved draft or
+deleted revisions supply no excerpt, and the Notes reads give agents
+no rows or counts from a Notebook whose current revision is a draft.
 
 ## Later Wiki storage
 
