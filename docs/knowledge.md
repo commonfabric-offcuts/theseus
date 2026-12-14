@@ -403,6 +403,17 @@ Pass `dossier_id` with the public root ID to restrict the queue to facts
 from that dossier, including joined stacks. This scope includes the number
 of distinct destination pages and unplaced facts, and adds destination
 titles to the returned facts.
+Pass `notes_page_id` with the Wiki page ID to scope proposals to that
+member page's associated Notebook. Core resolves the Notebook and checks
+access to both the Wiki and the page. The source Notebook determines the
+scope, so a proposal can name any permitted destination in the Wiki.
+Use a Notes scope on its own, without a dossier or Table scope. Within it,
+`task: true` returns tasks and `task: false` returns the other proposals.
+The counts `count` and `task_count` apply to the same Notes scope before
+the task filter, limit, and cursor. The rows keep the regular placement,
+source and Record/Undo contracts. A Notes row also has the saved passage's
+`excerpt` and `earlier` flag.
+
 The optional `include_named_pages: false` filters the count and rows before
 pagination and reports `has_named_pages` when it excludes proposals for
 named pages. Those proposals stay in the general queue, including ones
@@ -634,6 +645,18 @@ quote subject to Notebook access. `knowledge_page_note_mentions` takes
 `page_id` and optional `limit` and `cursor`. It returns each visible
 mention's source, excerpt preview, recipient, time and message ID, with `earlier`
 set when the latest published note no longer includes the exact words.
+
+`knowledge_page_note_facts` takes `page_id` and an optional `limit` and
+`cursor`. It returns current facts in that page's outcome that cite a
+saved passage from the associated Notebook. Each row contains `fact_id`,
+`subject`, `excerpt`, and `earlier`. The order and cursor use the fact ID.
+
+Both Notes reads seek the Notebook's sources first. They show up to
+1,024 characters from the cited revision and line range. `earlier` is
+true when the full saved passage is absent from the current readable
+Notebook, so moving the passage leaves the flag clear. Saved draft or
+deleted revisions supply no excerpt, and the Notes reads give agents
+no rows or counts from a Notebook whose current revision is a draft.
 
 ## Later Wiki storage
 

@@ -12,6 +12,7 @@ from .knowledge_pages import _label
 from .research_wikis import QUESTION_SECTION
 from .search_query import match_expression
 from .stacks import MEMBERS, StackRoots
+from .wiki_notes import NOTE_PASSAGE_FIELDS, NOTE_SCOPE, NOTE_SOURCES, WikiNoteExcerpts
 
 
 RECORD_LIMIT = 25
@@ -36,11 +37,18 @@ PROPOSAL_PAGE_ACCESS = """
         AND (origin.owner_id=:actor OR EXISTS (
              SELECT 1 FROM workspace_members member WHERE member.workspace_id=origin.id AND member.actor_id=:actor))))
 """
+PROPOSAL_JOINS = " CROSS JOIN knowledge_links link ON link.fact_id=f.id" + PROPOSED_PAGE_JOIN
+PROPOSAL_FILTER = " AND f.state=:state AND " + PROPOSAL_LINK + PROPOSAL_PAGE_ACCESS
 # Start at the requested state so recorded history cannot lengthen the open queue scan.
 PROPOSAL_FROM = (" FROM knowledge_facts f INDEXED BY knowledge_workspace_recent"
-                 " CROSS JOIN knowledge_links link ON link.fact_id=f.id"
-                 + PROPOSED_PAGE_JOIN +
-                 " WHERE f.workspace_id=:workspace AND f.state=:state AND " + PROPOSAL_LINK + PROPOSAL_PAGE_ACCESS)
+                 + PROPOSAL_JOINS + " WHERE f.workspace_id=:workspace" + PROPOSAL_FILTER)
+NOTES_PROPOSAL_FROM = NOTE_SOURCES + PROPOSAL_JOINS + " WHERE " + NOTE_SCOPE + PROPOSAL_FILTER
+NOTES_SET_ASIDE_SEARCH = """
+    AND EXISTS (SELECT 1 FROM search_documents d INDEXED BY search_document_source
+        CROSS JOIN search_fts
+        WHERE d.source='knowledge_set_aside' AND d.source_id=f.id AND d.scope_id=f.topic_id
+        AND search_fts.rowid=d.id AND search_fts MATCH :expression)
+"""
 PROPOSAL_ORDER = " ORDER BY f.created_ms DESC,f.id LIMIT :limit"
 PROPOSAL_AFTER = " AND f.created_ms<=:created_ms AND (f.created_ms<:created_ms OR f.id>:fact_id)"
 DOSSIER_PROPOSALS = " AND f.dossier_id IN (SELECT id FROM members)"
@@ -414,14 +422,18 @@ class WikiProposals:
         limit = _page_size({"limit": 25, **args})
         params = {"actor": actor, "wiki": wiki["id"], "workspace": wiki["workspace_id"], "limit": limit + 1,
                   "state": "set_aside" if set_aside else "proposed"}
-        source = PROPOSAL_FROM
+        notes_scope, dossier_scope = "notes_page_id" in args, "dossier_id" in args
+        if notes_scope and (dossier_scope or "table" in args):
+            raise Refusal("INVALID_ARGUMENT", "Choose a Notes, dossier or Table proposal scope")
+        if "task" in args and (not notes_scope or type(args["task"]) is not bool):
+            raise Refusal("INVALID_ARGUMENT", "Use a boolean task filter with a Notes proposal scope")
+        source = NOTES_PROPOSAL_FROM if notes_scope else PROPOSAL_FROM
         if "query" in args:
             params["expression"] = match_expression(args["query"])
-            source = SET_ASIDE_FROM
+            source = source + NOTES_SET_ASIDE_SEARCH if notes_scope else SET_ASIDE_FROM
         if tonight and wiki["last_run_ms"] is not None:
             params["since"] = wiki["last_run_ms"]
             source += " AND f.created_ms>=:since"
-        dossier_scope = "dossier_id" in args
         include_named = args.get("include_named_pages", True)
         if type(include_named) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Choose whether to include named page proposals")
@@ -435,10 +447,25 @@ class WikiProposals:
             source += DOSSIER_PROPOSALS
             fields = f",(SELECT name FROM knowledge_pages WHERE id={page_id}) AS page_title"
         page_filter = "" if include_named else NO_NAMED_PAGES
+        note = actor_kind = None
+        if notes_scope:
+            page = self._wiki_frame_page(db, actor, wiki["id"], args["notes_page_id"])
+            answer["notes_page_id"] = page["id"]
+            actor_kind = self._actor_kind(db, actor)
+            note = self._readable_wiki_note(db, page, actor_kind)
+            if note is None:
+                if not include_named:
+                    answer["has_named_pages"] = False
+                return dict(answer, count=0, task_count=0, new_page_count=0, groups=[], next_cursor=None)
+            params["note"] = note["id"]
+            fields = "," + NOTE_PASSAGE_FIELDS + ",note.label AS note_label"
+            if "task" in args:
+                page_filter += " AND (f.kind='task')=:task"
+                params["task"] = args["task"]
         if "cursor" in args:
             params["created_ms"], params["fact_id"] = args["cursor"]
             page_filter += PROPOSAL_AFTER
-        timed = dossier_scope or "query" in args
+        timed = notes_scope or dossier_scope or "query" in args
         if timed:
             deadline = time.monotonic() + RECALL_SECONDS
             db.set_progress_handler(lambda: time.monotonic() >= deadline, 250)
@@ -448,7 +475,11 @@ class WikiProposals:
                 counts += f",count(DISTINCT {page_id}),count(CASE WHEN f.about IS NULL AND spec.target_id IS NULL THEN 1 END)"
             if not include_named:
                 counts += ",count(spec.target_id)>0"
+            if notes_scope:
+                counts += ",count(CASE WHEN f.kind='task' THEN 1 END)"
             totals = db.execute(cte + " " + counts + source, params).fetchone()
+            if notes_scope:
+                answer["task_count"], totals = totals[-1], totals[:-1]
             answer["count"], answer["new_page_count"] = totals[:2]
             if dossier_scope:
                 answer["page_count"], answer["unplaced_count"] = totals[2:4]
@@ -462,16 +493,20 @@ class WikiProposals:
         except sqlite3.OperationalError as error:
             if not timed or str(error) != "interrupted":
                 raise
+            if notes_scope:
+                answer["task_count"] = None
             return dict(answer, count=None, new_page_count=None, groups=[], next_cursor=None, partial=True)
         finally:
             if timed:
                 db.set_progress_handler(None, 0)
-        actor_kind = self._actor(db, actor)["kind"]
+        if actor_kind is None:
+            actor_kind = self._actor(db, actor)["kind"]
+        excerpts = WikiNoteExcerpts(db, note, rows[:limit]) if note is not None else None
         task_owners = self._visible_task_owners(db, wiki["workspace_id"],
                                                [row["fact_id"] for row in rows[:limit] if row["kind"] == "task"])
         return _bounded_page(
             answer,
-            rows, limit, lambda row: self._proposal_item(db, actor, actor_kind, row, task_owners),
+            rows, limit, lambda row: self._proposal_item(db, actor, actor_kind, row, task_owners, excerpts),
             lambda fact: [fact["created_ms"], fact["fact_id"]],
             pack=self._group_proposals,
         )
@@ -492,11 +527,21 @@ class WikiProposals:
         ]
         return page
 
-    def _proposal_item(self, db, actor, actor_kind, row, task_owners):
-        source = db.execute("SELECT kind,ref,label,revision,line_start,line_end FROM knowledge_sources "
-                            "WHERE fact_id=? ORDER BY kind,ref LIMIT 1", (row["fact_id"],)).fetchone()
-        visible = self._knowledge_source(db, actor, actor_kind, source) if source else None
-        item = dict(row, source=visible)
+    def _proposal_item(self, db, actor, actor_kind, row, task_owners, excerpts=None):
+        item = dict(row)
+        if excerpts is None:
+            source = db.execute("SELECT kind,ref,label,revision,line_start,line_end FROM knowledge_sources "
+                                "WHERE fact_id=? ORDER BY kind,ref LIMIT 1", (row["fact_id"],)).fetchone()
+            item["source"] = self._knowledge_source(db, actor, actor_kind, source) if source else None
+        else:
+            excerpt, earlier = excerpts.read(row)
+            revision = item.pop("note_revision")
+            label = item.pop("note_label")
+            start, end = item.pop("line_start"), item.pop("line_end")
+            item.update(excerpt=excerpt or "", earlier=earlier, source=None)
+            if excerpt is not None:
+                item["source"] = dict(kind="page", ref=excerpts.note_id, label=label,
+                                      revision=revision, line_start=start, line_end=end)
         kind, date = item.pop("kind"), item.pop("date_ms")
         page_spec = item.pop("page_spec")
         if page_spec is not None:
