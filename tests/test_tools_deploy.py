@@ -3158,7 +3158,7 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
                     with self.assertRaisesRegex(deploy.Refused, r"landing config .*landing\.json: .*nothing was stopped"):
                         deploy.outcome_summary(self.config, SHA, HEAD, self.evidence, None, view)
                     measure.assert_not_called()
-                receipt = json.loads((self.evidence / "02-speed.json").read_text())
+                receipt = DeployRefusesKnownReds.evidence_of(self, "02-speed")
                 self.assertIn(str(self.landing_settings), receipt["refused"])
 
     def test_release_speed_prefers_flag_then_environment_to_landing_config(self):
