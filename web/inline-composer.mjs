@@ -764,7 +764,7 @@ export class InlineComposer {
   }
   popWikiMessage(wiki, page, { prefill = '', opener } = {}) {
     const editor = this.editor;
-    if (!wiki.keeper || !this.admits() || this.state().readOnly || editor.conflict ||
+    if (!wiki.keeper || page.topic_id !== wiki.topic_id || !this.admits() || this.state().readOnly || editor.conflict ||
         editor.unavailable || editor.authorityRecovery || editor.dossierSendPending) return;
     if (this.sheet?.open ? (this.mode ?? this.kind) !== 'message'
       : !this.pop('message', { returnFocus: opener, wikiMessage: true })) return;

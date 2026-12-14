@@ -180,7 +180,7 @@ try {
   await press(frame.getByRole('button', { name: /^Shared quay(?: New)?$/ }));
   await timeline.getByRole('button', { name: 'Survey the quay', exact: true }).waitFor();
   await press(gear);
-  await frame.locator('.wiki-view-popover').getByText('This page belongs to another topic.', { exact: true }).waitFor();
+  await frame.locator('.wiki-view-popover').getByText('Tell is unavailable for pages from another topic.', { exact: true }).waitFor();
   assert.equal(await ask.isDisabled(), true);
   assert.equal(await frame.getByRole('button', { name: /about Shared quay…$/ }).isDisabled(), true);
   report.checkedComposer.sharedPageDisabled = true;
