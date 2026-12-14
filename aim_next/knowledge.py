@@ -883,11 +883,11 @@ class Knowledge:
         return {"id": workspace["id"], "title": title, "title_truncated": truncated,
                 **self._outcome_color(db, actor, workspace["id"])}
 
-    def _knowledge_read_sources(self, db, actor, actor_kind, fact, limit):
+    def _knowledge_read_sources(self, db, actor, actor_kind, fact_id, limit):
         visible = []
         for source in db.execute(
             "SELECT kind,ref,label,revision,line_start,line_end FROM knowledge_sources WHERE fact_id=? ORDER BY kind,ref LIMIT ?",
-            (fact["id"], SOURCE_LIMIT),
+            (fact_id, SOURCE_LIMIT),
         ):
             projection = self._knowledge_source(db, actor, actor_kind, source)
             if projection is not None:
@@ -950,7 +950,7 @@ class Knowledge:
 
     def _knowledge_list_fact(self, db, actor, actor_kind, fact, context, source_limit=2, *, with_history=True):
         item = self._knowledge_summary(fact, context)
-        item["sources"] = self._knowledge_read_sources(db, actor, actor_kind, fact, source_limit)
+        item["sources"] = self._knowledge_read_sources(db, actor, actor_kind, fact["id"], source_limit)
         previous = self._knowledge_predecessor(db, fact) if with_history else None
         item["supersedes"] = self._knowledge_summary(previous, ()) if previous else None
         return item

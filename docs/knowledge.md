@@ -260,7 +260,15 @@ and its Notes when a fact cites those Notes.
 
 `knowledge_page` takes `page_id` and returns `page` plus paged `items`
 with the readable fact values and their revisions. Pass `history: true` to
-include replaced, retired and disputed facts. `knowledge_page_duplicates`
+include replaced, retired and disputed facts. With `sources: true`, each item
+also includes its first readable Knowledge `source` in kind and reference
+order, or `null` if it has none. `knowledge_page_sources` takes `page_id` and
+optional `cursor` and `limit`. It returns each readable source once, ordered
+by kind and reference. The `count` is the number of current facts on the page
+that cite a readable revision of that source. A Notebook source with multiple
+readable revisions names the newest cited one.
+
+`knowledge_page_duplicates`
 takes `workspace_id` and `name` and returns matching `pages` and current
 `facts` mentioning the name. It records no recall. A `partial` response
 indicates capped results or a search budget reached. `knowledge_page_kinds`
@@ -689,14 +697,17 @@ writes generate no notices. When mention lookup or delivery reaches its
 limit, the pause still commits the keeper Tell and returns
 `mentions_limited: true`. The mention batch sends no messages in that case.
 
-On the same pause, an available Wiki team agent mentioned as `@agent-id`
-gets a Tell in the Wiki page's topic, with the page subject and an exact
-Notebook paragraph quote. Keeping the same paragraph and recipient across
+On the same pause, each available agent or person on the outcome's team
+explicitly mentioned by actor ID gets a Tell in the Wiki page's topic. It
+includes the page subject and an exact Notebook paragraph quote. Keeping the same paragraph and recipient across
 revisions reuses the original mention. Opening the message keeps the note
 quote subject to Notebook access. `knowledge_page_note_mentions` takes
 `page_id` and optional `limit` and `cursor`. It returns each visible
 mention's source, excerpt preview, recipient, time and message ID, with `earlier`
 set when the latest published note no longer includes the exact words.
+The `answer` is the mentioned agent's newest readable direct reply, or
+`null`. It includes the message ID, author, sent time, current revision and
+up to 1,024 characters of the reply.
 
 `knowledge_page_note_facts` takes `page_id` and an optional `limit` and
 `cursor`. It returns current facts in that page's outcome that cite a
