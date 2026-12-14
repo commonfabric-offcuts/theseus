@@ -3,10 +3,12 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
 
 const output = process.argv[2], controlOnly = process.argv.includes('--control');
+const pendingOnly = process.argv.includes('--pending-only');
 const engine = process.env.AIM_ENGINE ?? 'chromium';
 const { chromium, webkit } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
 await mkdir(output, { recursive: true });
@@ -66,7 +68,48 @@ try {
       await context.close();
     }
   }
-  if (!controlOnly) {
+  if (pendingOnly) {
+    await run({}, {}, async page => {
+      await current(page, 'Regular');
+      const rail = page.locator(outcome);
+      const disclosure = rail.locator('.ol-disclosure');
+      if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
+      const target = rail.locator('a[data-topic-id="rail-spring"]');
+      await target.waitFor();
+      await page.route('**/api/command', async route => {
+        if (route.request().postDataJSON().kind === 'opening.publish') await pause(2000);
+        await route.fallback();
+      });
+      await rail.locator('#ol-pencil-w1').click();
+      const title = 'A new row before Spring plans';
+      await rail.locator('#ol-new-topic-w1').fill(title);
+      await target.scrollIntoViewIfNeeded();
+      await target.evaluate(row => {
+        const top = row.getBoundingClientRect().top;
+        const trace = { displacement: 0 };
+        const measure = () => {
+          trace.displacement = Math.max(trace.displacement, Math.abs(row.getBoundingClientRect().top - top));
+          trace.frame = requestAnimationFrame(measure);
+        };
+        window.regularPendingTrace = trace;
+        trace.frame = requestAnimationFrame(measure);
+      });
+      await target.click();
+      await page.waitForURL('**/?topic=rail-spring');
+      const pending = rail.locator('.rail-topic-pending');
+      assert.equal(await pending.textContent(), title);
+      await page.screenshot({ path: join(output, 'regular-pending.png'), animations: 'disabled' });
+      await rail.getByRole('link', { name: title, exact: true }).waitFor();
+      await pending.waitFor({ state: 'detached' });
+      report.pending = await page.evaluate(async () => {
+        await new Promise(requestAnimationFrame);
+        const trace = window.regularPendingTrace;
+        cancelAnimationFrame(trace.frame);
+        return { displacement: trace.displacement };
+      });
+      assert.ok(report.pending.displacement <= 8, JSON.stringify(report.pending));
+    });
+  } else if (!controlOnly) {
     for (const [seed, expected] of [
       [{}, 'Regular'], [{ [legacyKey]: '0' }, 'Regular'], [{ [legacyKey]: '1' }, 'Roomy'],
       [{ [legacyKey]: '1', [spacingKey]: 'compact' }, 'Compact'],
@@ -114,7 +157,7 @@ try {
     });
   }
 
-  for (const width of [390, 1280]) {
+  for (const width of (pendingOnly ? [] : [390, 1280])) {
     await run({}, { viewport: { width, height: 900 }, hasTouch: true, isMobile: true }, async page => {
       assert.equal(await page.evaluate(() => matchMedia('(pointer:coarse)').matches), true);
       if (width === 390) await page.locator('#rail-open').tap();
@@ -122,6 +165,11 @@ try {
       await rail.waitFor();
       assert.equal(await page.getByRole('group', { name: 'Rail spacing' }).isVisible(), false);
       assert.equal(await page.getByRole('separator', { name: 'Rail width' }).isVisible(), false);
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+      });
       const railFrame = await rail.screenshot({ path: join(output, `touch-rail-${width}.png`), animations: 'disabled' });
       const pageFrame = await page.screenshot({ path: join(output, `touch-page-${width}.png`), animations: 'disabled' });
       report.touch[width] = {

@@ -265,6 +265,8 @@
   .ol-topics .topic-group>summary{height:1.75rem;font-size:.78rem;padding-left:1.15rem}
   .ol-keys{font-size:.8rem}
   .rail-line input{height:2rem;font-size:.9rem}
+  .ol-outcome>.rail-line[data-pending-topic]{min-block-size:2.1rem}
+  .rail-topic-pending{block-size:2rem;line-height:2rem;font-size:.9rem}
 }
 :root[data-rail-regular]:not([data-rail-roomy]){--rail-mark:1.05rem;--rail-mark-glyph:.66rem;--rail-mark-gap:2.05rem}
 :root[data-rail-regular]:not([data-rail-roomy]) .ol-topics a.nav-item .unread-count{height:1.1rem;font-size:.72rem;min-width:1.3rem}
