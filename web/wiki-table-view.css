@@ -102,9 +102,9 @@
     grid-auto-flow: column;
   }
   .wiki-records-table :is(th, td) { grid-row: 1; padding: .65rem .5rem; }
-  .wiki-records-table .wiki-table-values { row-gap: 1.3rem; }
-  .wiki-records-with-detail :is(th, td):nth-child(2),
-  .wiki-records-with-status :is(th, td):nth-child(n + 3):not(.wiki-record-status-column) { display: none; }
+  .wiki-records-table .wiki-table-values { row-gap: 1.4rem; }
+  .wiki-records-table:not(.wiki-records-with-status) :is(th, td):nth-child(2),
+  .wiki-records-with-status :is(th, td):nth-child(n + 2):not(.wiki-record-status-column) { display: none; }
   .wiki-records-with-status .wiki-record-status-column { border-inline-start: 1px solid var(--knowledge-line); }
   .topic-knowledge .wiki-records-table .wiki-table-link {
     width: 100%;
@@ -112,7 +112,10 @@
     text-decoration: none;
   }
   .topic-knowledge .wiki-records-table .wiki-table-link::after { inset: -.4rem -.25rem; }
-  .topic-knowledge .wiki-records-table .wiki-table-status::after { inset: -.8rem -.4rem; }
+  .topic-knowledge .wiki-records-table .wiki-table-status {
+    min-block-size: 1.5rem;
+    min-inline-size: 2rem;
+  }
 }
 
 .topic-knowledge .wiki-records-table .wiki-table-status[data-status=record-status] {

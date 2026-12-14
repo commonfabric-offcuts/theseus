@@ -1198,6 +1198,14 @@ def main():
                             "subject": "Final inspection letter", "words": "That the permit is signed",
                             "sources": [{"kind": "message", "ref": request["source"]}],
                         }, {"fact_id": request["fact_id"]}, {"fact_revision": 2})
+                    elif "--wiki-table-fixture" in sys.argv and request["method"] == "wiki_record_touch_setup":
+                        from fixtures.wiki_table_1013 import record_touch_setup
+                        # Exercise a Wiki whose Status field accepts more than one current value.
+                        with sqlite3.connect(str(path)) as fixture_db:
+                            fixture_db.execute(
+                                "UPDATE knowledge_fields SET cardinality='many' WHERE topic_id='t1' AND name_key='status'"
+                            )
+                        answer = record_touch_setup(command, request["page"], request["section"], request["source"])
                     elif "--wiki-table-fixture" in sys.argv and request["method"] == "wiki_table_offer":
                         from fixtures.wiki_table_1013 import offer
                         answer = offer(command, request["wiki"], request["table"], request["agent"],

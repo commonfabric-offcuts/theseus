@@ -41,7 +41,9 @@ try {
   await frame.getByRole('tab', { name: setup.section }).click();
 
   const table = frame.getByRole('table');
-  const row = name => table.getByRole('row').filter({ has: page.getByRole('rowheader', { name, exact: true }) });
+  const row = name => table.getByRole('row').filter({
+    has: page.getByText(name, { exact: true }).and(page.locator('.wiki-record-name')),
+  });
   const inspection = row(/^Final inspection letter$/i);
   const warranty = row('Panel warranty');
   await inspection.getByText('Not here yet', { exact: true }).waitFor();
@@ -144,6 +146,36 @@ try {
   await card.getByRole('button', { name: 'It settles: That the permit is signed' }).waitFor();
   await close.tap();
   await sentence.waitFor();
+
+  await control({
+    method: 'wiki_record_touch_setup', page: setup.page, section: setup.section, source: setup.source,
+  });
+  await phoneInspection.getByRole('button', { name: /Final inspection letter From City/i }).waitFor();
+  const sitePlan = row('Site plan');
+  await sitePlan.getByRole('rowheader', { name: 'Site plan' }).waitFor();
+  assert.equal(await sitePlan.locator('.wiki-record-mobile-detail').count(), 0);
+  assert.deepEqual(await table.getByRole('columnheader').allTextContents(), ['Record', 'Status']);
+  const chips = await sitePlan.getByRole('cell').getByRole('button').all();
+  assert.equal(chips.length, 2);
+  await sitePlan.evaluate(row => row.scrollIntoView({ block: 'center' }));
+  const touchChips = await Promise.all(chips.map(chip => chip.evaluate(node => {
+    const box = node.getBoundingClientRect(), area = getComputedStyle(node, '::after');
+    return { x: box.x + box.width / 2, top: box.top + parseFloat(area.top),
+      bottom: box.bottom - parseFloat(area.bottom),
+      width: box.width - parseFloat(area.left) - parseFloat(area.right) };
+  })));
+  for (const chip of touchChips) {
+    assert.ok(chip.bottom - chip.top >= 44 && chip.width >= 44, JSON.stringify(chip));
+  }
+  assert.ok(touchChips[0].bottom <= touchChips[1].top, JSON.stringify(touchChips));
+  const firstChip = await chips[0].textContent();
+  const { x, bottom } = touchChips[0];
+  const y = bottom - 2;
+  const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.textContent, { x, y });
+  assert.equal(hit, firstChip, 'the extended part of the chip receives the press');
+  await page.touchscreen.tap(x, y);
+  await card.getByText(firstChip, { exact: true }).waitFor();
+  await close.tap();
   assert.deepEqual(report.pageErrors, []);
   report.passed = true;
 } catch (error) {

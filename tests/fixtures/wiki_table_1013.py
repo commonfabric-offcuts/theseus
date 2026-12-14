@@ -123,3 +123,22 @@ def record_setup(command, agent):
         if offered["status"] != "committed":
             raise ValueError(offered)
     return {"page": page, "wiki": wiki, "section": section, "settles": settles, "source": source}
+
+
+def record_touch_setup(command, page, section, source):
+    reordered = command("knowledge.page_view_set", "record-table-status-first", {
+        "section": section, "kind": "table", "rows": "records", "order": "name",
+        "columns": ["Status", "From", "It settles"],
+    }, {"page_id": page}, {"view_revision": 1})
+    if reordered["status"] != "committed":
+        raise ValueError(reordered)
+    for key, words in (("no", "No"), ("yes", "Yes")):
+        added = command("knowledge.add", "record-touch-" + key, {
+            "subject": "Site plan", "words": words, "sources": [{"kind": "message", "ref": source}],
+        }, {"topic_id": "t1"})["result"]
+        placed = command("knowledge.place", "record-touch-place-" + key, {
+            "page_id": page, "section": section, "field": "Status", "cardinality": "many", "value": words,
+        }, {"fact_id": added["fact_id"]}, {"fact_revision": added["fact_revision"]})
+        if placed["status"] != "committed":
+            raise ValueError(placed)
+    return {"ready": True}
