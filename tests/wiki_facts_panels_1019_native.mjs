@@ -100,12 +100,13 @@ try {
     };
     let releaseMore;
     const delayMore = new Promise(resolve => { releaseMore = resolve; });
-    let intercepted = false;
+    let heldMore;
     const holdMore = async route => {
-      if (intercepted || !linksContinuation(route.request())) return route.continue();
-      intercepted = true;
-      await delayMore;
-      return route.continue();
+      if (heldMore || !linksContinuation(route.request())) return route.continue();
+      heldMore = delayMore.then(() => route.continue()).catch(error => {
+        if (!/Route is already handled/.test(error.message)) throw error;
+      });
+      return heldMore;
     };
     await page.route('**/api/view', holdMore);
     try {
@@ -120,6 +121,7 @@ try {
       await footer.getByRole('listitem').nth(12).waitFor();
     } finally {
       releaseMore();
+      await heldMore;
       await page.unroute('**/api/view', holdMore);
     }
     await footer.getByRole('listitem').nth(12).waitFor();
