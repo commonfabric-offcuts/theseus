@@ -1720,6 +1720,162 @@ def answers(*pairs):
     return run, calls
 
 
+class RunnerNormalization(Seat):
+    def setUp(self):
+        super().setUp()
+        guard_dir = self.root / 'guard'
+        tools = guard_dir / 'tools'
+        tools.mkdir(parents=True)
+        (tools / '__init__.py').write_text(
+            f"import sys\nsys.path.append({str(ROOT)!r})\n__path__.append({str(ROOT / 'tools')!r})\n")
+        shutil.copyfile(ROOT / 'tools' / 'deploy.py', tools / 'production_deploy.py')
+        deploy = tools / 'deploy.py'
+        deploy_source = (
+            "import json, os, sys, time\n"
+            "from pathlib import Path\n"
+            "from types import SimpleNamespace\n"
+            "from tools.production_deploy import Refused, find, load_config, run_dirs\n"
+            "from tools.production_deploy import supervisor_argv as configured_supervisor_argv\n"
+            "def supervisor_argv(config):\n"
+            "    argv = configured_supervisor_argv(config, source=None)\n"
+            "    if (root / 'bad-plan').exists(): argv[0] = None\n"
+            "    return argv\n"
+            "def processes():\n"
+            "    if (root / 'next-argv.json').exists():\n"
+            "        argv = json.loads((root / 'next-argv.json').read_text())\n"
+            "        return [(4343, 1, ' '.join(argv))]\n"
+            "    if (root / 'sent-term').exists(): return []\n"
+            "    return [(4242, 1, (root / 'resumed-command').read_text())]\n"
+            "def kill(pid, signal):\n"
+            "    assert (pid, signal) == (4242, 15)\n"
+            "    assert (root / '.runner-hold').exists()\n"
+            "    (root / 'sent-term').touch()\n"
+            "    config = load_config(os.environ['FIXTURE_NORMALIZE_CONFIG'])\n"
+            "    (run_dirs(config, 'runner')[-1] / 'stdout.log').write_text('{\"status\":\"stopped\"}\\n')\n"
+            "def wait_exit(pid): return identity(pid) is None\n"
+            "def identity(pid):\n"
+            "    return 'fixture supervisor' if any(row[0] == pid for row in processes()) else None\n"
+            "def start(config, revision, argv, run_dir, previous, source=None):\n"
+            "    assert revision == 'approved-source' and previous['pid'] == 4242\n"
+            "    assert source == {'root': 'fixture-export'}\n"
+            "    (root / 'next-argv.json').write_text(json.dumps(argv))\n"
+            "    (root / 'next-extra.json').write_text(json.dumps(previous['extra']))\n"
+            "    run_dir.mkdir()\n"
+            "    (run_dir / 'stdout.log').write_text('{\"status\":\"ready\"}\\n')\n"
+            "    return SimpleNamespace(poll=lambda: None)\n"
+            "def wait_line(path, process): return path.read_text().strip()\n"
+            "root = Path(os.environ['FIXTURE_NORMALIZE_WORK'])\n"
+            "if Path(sys.argv[0]).name == 'normalize_runner.py': os.kill = kill\n"
+            "if Path(sys.argv[0]).name == 'start_runner_with.py': time.sleep = lambda seconds: None\n"
+        ).encode()
+        deploy.write_bytes(deploy_source)
+        self.coordinator = Path(self.settings['coordinator'])
+        (self.coordinator / self.settings['guard']).write_text(json.dumps({
+            'checkout': str(guard_dir), 'tool': str(deploy),
+            'tool_sha256': hashlib.sha256(deploy_source).hexdigest(), 'verified_file_sha256': {},
+        }))
+        self.work = Path(self.settings['work'])
+        self.config_path = self.coordinator / 'deploy-trains.json'
+        self.env.update(FIXTURE_NORMALIZE_WORK=str(self.work), FIXTURE_NORMALIZE_CONFIG=str(self.config_path))
+        self.previous = Path(self.settings['instance']) / 'run-runner-01'
+        self.previous.mkdir(parents=True)
+        self.canonical = [
+            '/usr/bin/python3', '-I', str(Path(self.settings['live']) / 'bin' / 'aim-next-runner'), 'supervise',
+            '--profile', str(self.previous.parent / 'runner.profile.json'),
+            '--runner-id', '123', '--routes', str(self.previous.parent / 'routes.json'),
+        ]
+        self.hold = self.work / '.runner-hold'
+
+    def reset_runner(self, template, *, omit_template=False, invalid=None):
+        extra = ['--seat-template', template] if isinstance(template, str) and template else []
+        resumed = ' '.join(self.canonical + extra + ['--resume-version', '7'])
+        (self.work / 'resumed-command').write_text(resumed)
+        recorded = self.canonical + ['--seat-template', 'old-seat', '--resume-version', '7',
+                                     '--resume-reason', 'cleanup_confirmed']
+        if invalid == 'recorded':
+            recorded[0] = 1
+        if invalid == 'missing value':
+            recorded.append('--seat-template')
+        if invalid == 'different plan':
+            recorded[recorded.index('--runner-id') + 1] = '999'
+        if invalid == 'different interpreter':
+            recorded[0] = '/missing/python'
+        config_data = {
+            'live': self.settings['live'], 'instance': self.settings['instance'], 'port': 5192,
+            'server_profile': 'server.profile.json', 'runner_profile': 'runner.profile.json',
+            'runner_id': '123', 'routes': 'routes.json',
+        }
+        if not omit_template:
+            config_data['seat_template'] = template
+        self.config_path.write_text(json.dumps(config_data))
+        (self.previous / 'launch.json').write_text(json.dumps({'revision': 'approved-source', 'argv': recorded}))
+        source = 'invalid-json' if invalid == 'source' else '{"root": "fixture-export"}'
+        (self.previous / 'source.json').write_text(source)
+        (self.previous / 'pid.json').write_text('{"pid": 4242}')
+        (self.previous / 'stdout.log').write_text('{"status":"ready"}\n')
+        for name in ('sent-term', 'next-argv.json', 'next-extra.json', 'bad-plan'):
+            (self.work / name).unlink(missing_ok=True)
+        if invalid == 'planned':
+            (self.work / 'bad-plan').touch()
+        new_run = self.previous.with_name('run-runner-02')
+        if new_run.exists():
+            shutil.rmtree(new_run)
+        return extra
+
+    def test_check_and_swap_with_optional_template(self):
+        for template, omitted in ((None, True), (None, False), ('', False), ('new-seat', False)):
+            with self.subTest(template=template, omitted=omitted):
+                extra = self.reset_runner(template, omit_template=omitted)
+                check = self.run_kit('normalize_runner.py', '--check')
+                self.assertEqual(check.returncode, 3, check.stdout + check.stderr)
+                self.assertEqual(json.loads(check.stdout)['state'], 'RESUMED')
+                self.assertFalse(self.hold.exists())
+                self.assertFalse((self.work / 'sent-term').exists())
+
+                swap = self.run_kit('normalize_runner.py')
+                self.assertEqual(swap.returncode, 0, swap.stdout + swap.stderr)
+                self.assertEqual(json.loads(swap.stdout)['state'], 'SWAPPED')
+                self.assertTrue((self.work / 'sent-term').exists())
+                self.assertFalse(self.hold.exists())
+                self.assertEqual(json.loads((self.work / 'next-argv.json').read_text()), self.canonical + extra)
+                self.assertEqual(json.loads((self.work / 'next-extra.json').read_text()), extra)
+
+                check = self.run_kit('normalize_runner.py', '--check')
+                self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+                self.assertEqual(json.loads(check.stdout), {'state': 'VISIBLE', 'supervisor': 4343})
+
+    def test_bad_restart_data_refuses_before_hold_or_term(self):
+        for template, invalid in ((False, None), (3, None), ('a\0b', None), ('--invalid', None),
+                                  (None, 'planned'),
+                                  (None, 'recorded'), (None, 'missing value'), (None, 'different plan'),
+                                  (None, 'different interpreter'), (None, 'source'),
+                                  (None, 'no run'), (None, 'malformed run')):
+            with self.subTest(template=template, invalid=invalid):
+                self.reset_runner(template, invalid=invalid)
+                moved_run = {
+                    'no run': 'archived-run-runner-01',
+                    'malformed run': 'run-runner-invalid',
+                }.get(invalid)
+                if moved_run:
+                    self.previous.rename(self.previous.with_name(moved_run))
+                self.hold.write_text('held by the landing')
+                os.utime(self.hold, ns=(10_000_000_000, 10_000_000_000))
+                before = self.hold.stat().st_mtime_ns
+                try:
+                    swap = self.run_kit('normalize_runner.py')
+                    self.assertEqual(swap.returncode, 2, swap.stdout + swap.stderr)
+                    self.assertEqual(json.loads(swap.stdout)['state'], 'REFUSED')
+                    self.assertIn('invalid restart command', swap.stdout)
+                    self.assertEqual(self.hold.stat().st_mtime_ns, before)
+                    self.assertEqual(self.hold.read_text(), 'held by the landing')
+                    self.assertFalse((self.work / 'sent-term').exists())
+                    self.assertFalse((self.work / 'next-argv.json').exists())
+                finally:
+                    self.hold.unlink()
+                    if moved_run:
+                        self.previous.with_name(moved_run).rename(self.previous)
+
+
 class RunnerVisible(unittest.TestCase):
     def test_visible_passes_after_the_kits_own_check(self):
         run, calls = answers((0, 'VISIBLE'), (0, 'VISIBLE'))

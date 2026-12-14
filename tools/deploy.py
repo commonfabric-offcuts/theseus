@@ -113,6 +113,8 @@ def load_config(path):
     except (OSError, ValueError) as error:
         raise Refused("no readable deploy config at %s: %s" % (path, error))
     require(isinstance(raw, dict), "the deploy config is not a JSON object")
+    if raw.get("seat_template") in (None, ""):
+        raw.pop("seat_template", None)
     unknown = sorted(set(raw) - set(REQUIRED_KEYS) - set(OPTIONAL_KEYS))
     missing = [key for key in REQUIRED_KEYS if key not in raw]
     require(not unknown and not missing, "deploy config: unknown keys %s, missing keys %s" % (unknown, missing))
