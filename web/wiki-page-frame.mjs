@@ -1223,18 +1223,22 @@ export class WikiPageFrame {
         for (const item of next.items) if (!sections.includes(item.name)) sections.push(item.name);
         cursor = next.next_cursor;
       }
-      const changed = JSON.stringify(first.page) !== JSON.stringify(this.page);
-      const tabsChanged = JSON.stringify(sections) !== JSON.stringify(this.sections)
+      const visibleSections = name => cursor && name !== 'Notes' && !sections.includes(name)
+        ? [...sections, name] : sections;
+      const differentTabs = names => JSON.stringify(names) !== JSON.stringify(this.sections)
         || Boolean(cursor) !== Boolean(this.sectionCursor);
-      if ((changed || tabsChanged) && !await this.canPaintWikiList(this.pageBody, current)) return;
+      const changed = JSON.stringify(first.page) !== JSON.stringify(this.page);
+      if ((changed || differentTabs(visibleSections(this.section))) &&
+          !await this.canPaintWikiList(this.pageBody, current)) return;
       if (this.discussions?.unprotected) return;
       const selected = this.section;
-      if (cursor && selected !== 'Notes' && !sections.includes(selected)) sections.push(selected);
+      const shown = visibleSections(selected);
+      const tabsChanged = differentTabs(shown);
       this.page = first.page;
-      this.sections = sections;
+      this.sections = shown;
       this.sectionCursor = cursor;
-      if (!sections.includes(this.section) && this.section !== 'Notes') {
-        this.section = sections.find(name => name !== 'Notes') ?? 'Notes';
+      if (!shown.includes(this.section) && this.section !== 'Notes') {
+        this.section = shown.find(name => name !== 'Notes') ?? 'Notes';
       }
       if (changed) {
         const oldList = this.sectionList;
