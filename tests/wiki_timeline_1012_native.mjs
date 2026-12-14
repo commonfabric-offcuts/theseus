@@ -17,7 +17,7 @@ try {
   const { origin, actor } = await control({ method: 'ready' });
   const day = Date.parse(new Date().toISOString().slice(0, 10));
   const { page: wikiPage, wiki, keeper } = await control({ method: 'wiki_timeline_setup', day });
-  const wikiInfo = await control({ method: 'agent_view', actor, name: 'knowledge_wiki', args: { wiki_id: wiki } });
+  const wikiInfo = await control({ method: 'agent_view', actor, name: 'knowledge_wiki_contents', args: { wiki_id: wiki } });
   const keeperName = wikiInfo.wiki.keeper.name;
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, hasTouch: engine === 'webkit', colorScheme: 'dark', timezoneId: 'UTC' });
