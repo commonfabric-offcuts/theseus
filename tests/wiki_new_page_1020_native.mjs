@@ -15,8 +15,13 @@ const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQLi74DwA
 let browser, activePage;
 const pageReads = new WeakMap();
 const finishReads = async page => {
-  // Let same-origin reads settle before tearing down the document. WebKit can
-  // report a cancelled startup read as an access-control error during reload.
+  // The driver leaves the document below. Use the app's departure handling so
+  // that its background reads cannot start during WebKit's navigation.
+  await page.evaluate(async () => {
+    const app = document.querySelector('script[type=module][src$="/app.mjs"]');
+    const { depart } = await import(new URL('./api.mjs', app.src).href);
+    depart();
+  });
   const reads = pageReads.get(page);
   const expires = Date.now() + 4000;
   while (reads.size && Date.now() < expires) await new Promise(resolve => setTimeout(resolve, 40));
@@ -37,7 +42,9 @@ try {
     const pending = new Set();
     pageReads.set(page, pending);
     page.on('request', request => {
-      if (new URL(request.url()).pathname === '/api/view') pending.add(request);
+      if (new URL(request.url()).pathname === '/api/view' && request.postDataJSON().name.startsWith('knowledge_')) {
+        pending.add(request);
+      }
     });
     page.on('requestfinished', request => pending.delete(request));
     page.on('requestfailed', request => pending.delete(request));
