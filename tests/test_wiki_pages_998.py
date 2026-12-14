@@ -195,6 +195,13 @@ class WikiPageCase(ReaderCase):
         self.assertIn("knowledge_page_facts", str(plan))
         self.assertIn("sqlite_autoindex_knowledge_fields", str(plan))
         self.assertNotIn("TEMP B-TREE", str(plan))
+        pinned = self.sql("EXPLAIN QUERY PLAN " + PAGE_VALUES +
+                          " AND f.state='current' AND f.workspace_id=:workspace AND f.section=:section AND f.pinned=:pinned"
+                          " ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit",
+                          {"topic": "t1", "page": page, "workspace": "w1", "section": "Health",
+                           "pinned": True, "limit": 21})
+        self.assertIn("knowledge_page_facts", str(pinned))
+        self.assertNotIn("TEMP B-TREE", str(pinned))
         matches = self.sql("EXPLAIN QUERY PLAN " + DUPLICATE_FACTS, ('"Sam Rivera"', "w1", 11))
         self.assertIn("search_fts VIRTUAL TABLE INDEX", str(matches))
         self.assertIn("sqlite_autoindex_knowledge_facts", str(matches))

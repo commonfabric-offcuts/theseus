@@ -3,7 +3,8 @@ function addFact(frame, fact, prose, fields) {
   sentence.append(frame.card.factButton(fact));
   if (fact.open_question) {
     const actions = frame.node('div', 'wiki-question-controls');
-    const ask = frame.button('Ask archivist', frame.tellArchivist && (() =>
+    const canAsk = frame.tellArchivist && !frame.tellButton?.disabled;
+    const ask = frame.button('Ask archivist', canAsk && (() =>
       frame.tellArchivist(frame.page, { prefill: fact.words, opener: ask })));
     actions.append(frame.node('span', '', 'Not known yet'), ' · ', ask);
     sentence.append(actions);

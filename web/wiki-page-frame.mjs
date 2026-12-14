@@ -633,7 +633,8 @@ export class WikiPageFrame {
       if (answer.page.id !== page.id || (pins && pins.page.id !== page.id)) throw Error('The facts belong to a different page.');
       if (placed && !cursor) placed.hidden = !answer.items.length;
       if (!cursor) {
-        const snapshot = JSON.stringify([answer.items, answer.next_cursor, pins.items, pins.next_cursor]);
+        const snapshot = JSON.stringify([answer.items, answer.next_cursor, pins.items, pins.next_cursor,
+          this.wiki.keeper_id, this.tellButton?.disabled]);
         if (refresh && !cancelledMore && !this.sectionHasLaterPage && snapshot === this.sectionSnapshot) {
           if (this.card.cardSnapshot) await this.card.rereadCard(read);
           return;
