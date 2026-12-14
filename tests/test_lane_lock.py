@@ -49,10 +49,10 @@ class LaneLockTest(unittest.TestCase):
                 pass
         self.tmp.cleanup()
 
-    def start(self, action, label, name, code=0, cwd=None, *, priority=False):
+    def start(self, action, label, name, code=0, cwd=None, *, priority=False, launcher=None):
         marker, release = self.dir / (name + '.started'), self.dir / (name + '.release')
         options = ['--priority'] if priority else []
-        argv = [sys.executable, str(TOOL), action, *options, '--label', label, '--', *held_command(marker, release, code)]
+        argv = [*(launcher or [sys.executable, str(TOOL)]), action, *options, '--label', label, '--', *held_command(marker, release, code)]
         proc = subprocess.Popen(argv,
                                 env=self.env, cwd=cwd, stderr=subprocess.PIPE, text=True)
         self.procs.append(proc)
@@ -178,9 +178,28 @@ class LaneLockTest(unittest.TestCase):
     def test_priority_comparison_keeps_first_slot_when_landing_ends(self):
         landing, landing_started, landing_release = self.start('landing', 'landing first', 'landing')
         self.until(landing_started.exists, 'the landing starts')
-        priority, priority_started, priority_release = self.start('run', 'release comparison', 'priority', priority=True)
+        at_retry = self.dir / 'comparison-retrying'
+        retry = self.dir / 'release-comparison-retry'
+        # Delay the comparison after it passes the landing gate so it holds no
+        # landing file descriptor while the ordinary waiters retry.
+        launcher = [sys.executable, '-c', """
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv.pop(1))
+from tools import lane_lock
+at_retry, retry = Path(sys.argv.pop(1)), Path(sys.argv.pop(1))
+wait_for_landing = lane_lock.wait_for_landing
+def delayed_retry(directory):
+    wait_for_landing(directory)
+    at_retry.touch()
+    while not retry.exists():
+        time.sleep(0.02)
+lane_lock.wait_for_landing = delayed_retry
+sys.exit(lane_lock.main())
+""", str(ROOT), str(at_retry), str(retry)]
+        priority, priority_started, priority_release = self.start(
+            'run', 'release comparison', 'priority', priority=True, launcher=launcher)
         self.until(lambda: 'a landing is pending' in self.stderr_so_far(priority), 'the comparison waits behind landing')
-        priority.send_signal(signal.SIGSTOP)
         try:
             normal_runs = [self.start('run', 'ordinary {}'.format(index), 'normal{}'.format(index))
                            for index in range(3)]
@@ -191,13 +210,14 @@ class LaneLockTest(unittest.TestCase):
             landing_released_ms = time.time_ns() // 1000000
             landing_release.touch()
             self.assertEqual(landing.wait(WAIT), 0)
+            self.until(at_retry.exists, 'the comparison passed the landing gate and is about to retry')
             self.stays(lambda: all(not started.exists() for _, started, _ in normal_runs),
                        'ordinary runs wait for the comparison after landing ends', seconds=1.1)
             for proc, _, _ in normal_runs:
                 self.until(lambda: 'release comparison is waiting' in self.stderr_so_far(proc),
                            'ordinary slot wait begins after landing')
         finally:
-            priority.send_signal(signal.SIGCONT)
+            retry.touch()
         self.until(priority_started.exists, 'the waiting comparison starts after the landing')
         self.assertIn('run-slot-0: release comparison (', self.status())
         priority_release.touch()
