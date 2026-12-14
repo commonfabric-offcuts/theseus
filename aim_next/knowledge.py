@@ -426,13 +426,17 @@ def _knowledge_result(fact_id, revision, changed=True):
     return {"fact_id": fact_id, "fact_revision": revision, "changed": changed}
 
 
-def _validation(fact):
-    status = "unchecked"
+def _validation_status(fact):
     if fact["state"] == "wrong" or fact["wrong_by"] is not None:
-        status = "disputed"
-    elif fact["confirmed_by"] is not None:
-        status = "validated"
-    return dict(validation_status=status, confirmed_by=fact["confirmed_by"], confirmed_ms=fact["confirmed_ms"],
+        return "disputed"
+    if fact["confirmed_by"] is not None:
+        return "validated"
+    return "unchecked"
+
+
+def _validation(fact):
+    return dict(validation_status=_validation_status(fact), confirmed_by=fact["confirmed_by"],
+                confirmed_ms=fact["confirmed_ms"],
                 wrong_by=fact["wrong_by"], wrong_ms=fact["wrong_ms"])
 
 
@@ -671,12 +675,13 @@ class Knowledge:
         return {"kind": "knowledge", "id": fact_id, "version": revision}
 
     def _insert_knowledge_fact(self, db, actor, operation, workspace, topic_id, fields, sources, pinned, now,
-                               *, placement=(None, None, None, None), state="current", why=None, aside_reason=None, names=()):
+                               *, placement=(None, None, None, None), state="current", why=None,
+                               aside_reason=None, names=(), date_ms=None):
         fact_id = "k-" + uuid.uuid4().hex
         db.execute("INSERT INTO knowledge_facts(id,workspace_id,topic_id,dossier_id,kind,subject,words,unchecked,"
-                   "pinned,author_id,created_ms,about,field,section,value,state,why,aside_reason) "
-                   "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                   (fact_id, workspace, topic_id, *fields, pinned, actor, now, *placement, state, why, aside_reason))
+                   "pinned,author_id,created_ms,about,field,section,value,state,why,aside_reason,date_ms) "
+                   "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (fact_id, workspace, topic_id, *fields, pinned, actor, now, *placement, state, why, aside_reason, date_ms))
         db.executemany("INSERT INTO knowledge_sources(fact_id,kind,ref,label) VALUES (?,?,?,?)",
                        [(fact_id, kind, ref, label) for (kind, ref), label in sources.items()])
         if names:
