@@ -4,7 +4,7 @@ import sqlite3
 from unittest.mock import patch
 
 from aim_next.store import _connect
-from aim_next.wiki_frame import MEMBERSHIP, PROPOSED, SECTIONS
+from aim_next.wiki_frame import DISPUTED_SECTIONS, MEMBERSHIP, PROPOSED, SECTIONS
 from reader_fixture import ReaderCase
 
 
@@ -188,6 +188,18 @@ class WikiPageFrameCase(ReaderCase):
         self.assertEqual([fact['fact_id'] for fact in view('agent-a', 'knowledge_page', dict(args, section='Health'))['items']],
                          [newer_health])
 
+        self.committed(self.command('knowledge.mark_wrong', target={'fact_id': about}, expected={'fact_revision': 2}))
+        default = view('agent-a', 'knowledge_wiki_sections', args)
+        self.assertEqual([section['name'] for section in default['items']], ['Notes', 'Health'])
+        opted_in = view('agent-a', 'knowledge_wiki_sections', dict(args, disputed=True, limit=2))
+        continuation = view('agent-a', 'knowledge_wiki_sections',
+                            dict(args, disputed=True, cursor=opted_in['next_cursor']))
+        self.assertEqual([section['name'] for section in opted_in['items'] + continuation['items']],
+                         ['Notes', 'Health', 'About'])
+        facts = view('agent-a', 'knowledge_page', dict(args, section='About', disputed=True))['items']
+        self.assertEqual([(fact['fact_id'], fact['validation_status']) for fact in facts], [(about, 'disputed')])
+        self.rejected(view('agent-a', 'knowledge_wiki_sections', dict(args, disputed=1)), 'INVALID_ARGUMENT')
+
     def test_a_founder_moving_sections_or_pages_keeps_the_first_use_of_visible_sections(self):
         wiki = self.make_wiki('Harbor Field Guide')
         page = self.make_page('t1', 'Harbor')
@@ -343,11 +355,13 @@ class WikiPageFrameCase(ReaderCase):
             contents = db.execute('EXPLAIN QUERY PLAN SELECT p.id ' + MEMBERSHIP + ' ORDER BY c.position,c.page_id',
                                   params).fetchall()
             proposed = db.execute('EXPLAIN QUERY PLAN ' + PROPOSED, params).fetchall()
-            sections = db.execute('EXPLAIN QUERY PLAN ' + SECTIONS, params).fetchall()
+            section_plans = [db.execute('EXPLAIN QUERY PLAN ' + query, params).fetchall()
+                             for query in (SECTIONS, DISPUTED_SECTIONS)]
         self.assertIn('knowledge_wiki_contents', str(contents))
         self.assertIn('workspace_members', str(contents))
         self.assertIn('knowledge_workspace_recent', proposed[0][3])
-        self.assertIn('knowledge_page_facts', str(sections))
-        self.assertIn('knowledge_history_target', str(sections))
-        seek = 'knowledge_history_placement_page (workspace_id=? AND <expr>=? AND at_ms<?)'
-        self.assertTrue(any(seek in row[3] for row in sections), sections)
+        for plan in section_plans:
+            self.assertIn('knowledge_page_facts', str(plan))
+            self.assertIn('knowledge_history_target', str(plan))
+            seek = 'knowledge_history_placement_page (workspace_id=? AND <expr>=? AND at_ms<?)'
+            self.assertTrue(any(seek in row[3] for row in plan), plan)

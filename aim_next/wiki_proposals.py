@@ -208,9 +208,12 @@ class WikiProposals:
         target, args = envelope["target"], envelope["args"]
         fact_kind = args.get("kind", "fact")
         required = {"why", "source"} | ({"move"} if fact_kind == "move" else {"subject", "words"})
-        optional = {"placement", "task", "kind", "aside", "answers", "offered_for", "names", "new_wiki"}
+        optional = {"placement", "date_ms", "task", "kind", "aside", "answers", "offered_for", "names", "new_wiki"}
         if set(target) != {"wiki_id", "topic_id"} or required - args.keys() or args.keys() - required - optional:
             raise Refusal("INVALID_ARGUMENT", "Give a Wiki, origin topic, fact words, why, and source")
+        if "date_ms" in args and (fact_kind != "fact" or "task" in args):
+            raise Refusal("INVALID_ARGUMENT", "Give date_ms for an ordinary fact or inside a task")
+        date_ms = knowledge_pages._wiki_date(args.get("date_ms"))
         wiki = self._proposal_wiki(db, actor, target["wiki_id"], writer_kind="agent")
         topic = self._topic(db, actor, target["topic_id"])
         if topic["workspace_id"] != wiki["workspace_id"]:
@@ -296,7 +299,7 @@ class WikiProposals:
         fact_id, change = self._insert_knowledge_fact(
             db, actor, envelope["operation_id"], wiki["workspace_id"], topic["id"],
             (dossier, "task" if task_fields is not None else fact_kind, subject, words, ""), {(kind, ref): ""}, 0, now,
-            placement=placement, state=state, why=why, aside_reason=aside_reason, names=names,
+            placement=placement, state=state, why=why, aside_reason=aside_reason, names=names, date_ms=date_ms,
         )
         if task_fields is not None:
             self._set_wiki_task_fields(db, fact_id, *task_fields)
@@ -998,6 +1001,8 @@ class WikiProposals:
             item["task"] = {"date_ms": date, "owner_id": task_owners.get(row["fact_id"])}
         elif kind in ("question", "move"):
             item["kind"] = kind
+        elif date is not None:
+            item["date_ms"] = date
         dossier = item["dossier_id"]
         if notebook_titles is not None and dossier is None and visible and visible["kind"] == "page" and "revision" in visible:
             key = (visible["ref"], visible["revision"])
