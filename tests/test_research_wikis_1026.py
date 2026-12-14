@@ -119,6 +119,25 @@ class ResearchWikiCase(ReaderCase):
         self.assertEqual(self.sql("SELECT intent,addressees FROM messages WHERE id=?", (dossier["message_id"],)),
                          [('ask', '["agent-b"]')])
 
+    def test_unsent_find_out_can_be_replaced_or_fall_back_to_an_older_link(self):
+        first, second = [q["fact_id"] for q in self.committed(self.questions("Why?", "Where?"))["facts"]]
+        older = self.committed(self.find_out(second))
+        unsent = self.committed(self.find_out(first))
+        self.committed(self.link(second, unsent["message_id"], "find_out", revision=2))
+        self.committed(self.command("message.unsend", {}, {"message_id": unsent["message_id"]}))
+
+        questions = {question["id"]: question for question in self.home()["open_questions"]}
+        self.assertIsNone(questions[first]["find_out"])
+        self.assertEqual(questions[first]["status"], "open")
+        self.assertEqual(questions[second]["find_out"]["id"], older["message_id"])
+        self.assertEqual(self.committed(self.find_out(second)), older)
+
+        replacement = self.committed(self.find_out(first))
+        self.assertNotEqual(replacement["message_id"], unsent["message_id"])
+        self.assertEqual(self.committed(self.find_out(first)), replacement)
+        questions = {question["id"]: question for question in self.home()["open_questions"]}
+        self.assertEqual(questions[first]["find_out"]["id"], replacement["message_id"])
+
     def test_research_question_checks_reach_state_and_existing_link_before_creating(self):
         question = self.committed(self.questions("Where?"))["facts"][0]["fact_id"]
         proposed = self.committed(self.propose())["fact_id"]

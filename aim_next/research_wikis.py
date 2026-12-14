@@ -9,7 +9,7 @@ from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .invite import name_key
 from .knowledge import RECALL_READABLE, RESEARCH_UNAVAILABLE, _knowledge_text
 from .message_edit import reading
-from .removal import ACTIVE
+from .removal import ACTIVE, VISIBLE as MESSAGE_NOT_UNSENT
 from .whispers import VISIBLE
 
 
@@ -122,8 +122,7 @@ QUESTION_DETAILS = """
             CROSS JOIN messages m ON m.id=link.target_id JOIN topics t ON t.id=m.topic_id
             JOIN workspaces w ON w.id=t.workspace_id
             WHERE link.fact_id=q.id AND link.rel='find_out' AND link.target_kind='dossier'
-              AND m.private_to IS NULL AND """ + SOURCE_MESSAGE_READABLE + """
-              AND NOT EXISTS (SELECT 1 FROM message_removals removal WHERE removal.message_id=m.id AND removal.kind='unsent')
+              AND m.private_to IS NULL AND """ + SOURCE_MESSAGE_READABLE + " AND " + MESSAGE_NOT_UNSENT + """
             ORDER BY m.seq DESC LIMIT 1) AS find_out
     FROM questions q
     LEFT JOIN knowledge_facts a ON a.id=(
@@ -284,12 +283,13 @@ class ResearchWikis:
         wiki = wikis[0]
 
         # Establish whether a link exists before checking the keeper’s availability.
-        # A member without access to the linked dossier cannot create a duplicate.
+        # An unsent opening no longer represents a readable Find out dossier.
+        # A live link still prevents duplicates when the requester cannot read it.
         existing = db.execute(
             "SELECT m.id,m.topic_id FROM knowledge_links link "
             "CROSS JOIN messages m ON m.id=link.target_id "
             "WHERE link.fact_id=? AND link.rel='find_out' AND link.target_kind='dossier' "
-            "AND m.private_to IS NULL ORDER BY m.seq DESC LIMIT 1",
+            "AND m.private_to IS NULL AND " + MESSAGE_NOT_UNSENT + " ORDER BY m.seq DESC LIMIT 1",
             (question["id"],),
         ).fetchone()
         if existing is not None:

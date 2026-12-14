@@ -122,7 +122,9 @@ To start Research for a recorded Home question, use `knowledge.research`
 with `target.workspace_id` and `args.question_id`. The action opens and
 links a Find out dossier in one transaction. It returns `message_id` and
 `topic.id` for that dossier, including when the question already has one.
-If opening or linking fails, the previously recorded question stays open.
+If its opening was unsent, a new request can reuse an earlier readable
+link or open a replacement when no dossier remains. If opening or
+linking fails, the previously recorded question stays open.
 The request asks the Learns Wiki’s keeper, falling back to the outcome’s
 research agent if the Wiki has no keeper. Learns Tables use the same
 agent for their Research action and `research_agent` read. Keeps Tables
