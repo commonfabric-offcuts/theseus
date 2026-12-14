@@ -972,3 +972,19 @@ chip. Facts placed on a Wiki page can also give its `page` name and the
 fact's `field`. A reader who cannot open the subject sees no chip for it.
 Moving a dossier preserves the stored reference. The chip and discussion
 lookup include the message only while it is in the subject's topic.
+
+The Wiki discussion composer keeps a private draft with source reference
+`{kind: "fact" | "file", id}` and the subject's topic as its destination.
+Core checks readability when opening or preparing the draft. The existing
+prepared-send transaction publishes the message and its subject together
+and rechecks access. The source key keeps ordinary topic drafts and each
+data draft independent.
+
+The Wiki can request `discussions: true` on `knowledge_page` for visible
+dossier counts on the returned page of facts. A named `fact_id` can land
+an exact row beyond the first section page. Discussion messages are read
+on demand, one bounded page at a time. A Feed chip resolves its current
+Wiki destination only on activation through `knowledge_subject_destination`
+with `topic_id`, `kind` and `ref`. Core resolves the current fact placement
+or the indexed facts sourced to a file, and returns only a readable Wiki,
+page, and section. An unavailable placement has no Wiki destination.

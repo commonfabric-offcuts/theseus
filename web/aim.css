@@ -2302,3 +2302,20 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .message-reactions>.reaction-count[data-thumb-few]{max-width:100%}
 .message-reactions>.reaction-count[data-thumb-few]>.reaction-who{display:block;overflow:hidden;text-overflow:ellipsis}
 .message-reactions>.reaction-count[data-thumb-few]>.reaction-number{display:none}
+
+.message-data-subjects { display: flex; flex-wrap: wrap; gap: .25rem; margin-block: .2rem .4rem; }
+.message-data-subject {
+  min-block-size: 24px;
+  padding: .12rem .4rem;
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: .78rem;
+}
+@media (max-width: 760px), (any-pointer: coarse) {
+  .message-data-subject { min-block-size: 44px; }
+}

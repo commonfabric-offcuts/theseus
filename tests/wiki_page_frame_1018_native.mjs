@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const engine = process.env.AIM_ENGINE ?? 'chromium';
+const { [engine]: browserType } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const output = process.argv[2];
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-frame-fixture']);
@@ -13,15 +14,22 @@ const { control, exit, errors } = fixtureControl(fixture);
 let browser;
 try {
   const { origin } = await control({ method: 'ready' });
-  const { name, project_name: projectName, owner, health, page: pageId } = await control({ method: 'wiki_frame_setup' });
-  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  const { name, project_name: projectName, owner, health, page: pageId, file_refs: fileRefs } = await control({
+    method: 'wiki_frame_setup', discussions: true,
+  });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
   page.setDefaultTimeout(10000);
   const reads = [], resources = [], pageErrors = [];
+  const fileCountReads = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
-    if (path === '/api/view') reads.push(request.postDataJSON().name);
+    if (path === '/api/view') {
+      const read = request.postDataJSON();
+      reads.push(read.name);
+      if (read.name === 'knowledge_subject_counts') fileCountReads.push(read.args);
+    }
     if (/wiki-page-frame|topic-knowledge\.mjs/.test(path)) resources.push(path);
   });
   let release;
@@ -64,6 +72,16 @@ try {
   assert.equal(await frame.count(), 0);
   assert.equal(reads.filter(read => read === 'knowledge_wiki_contents').length, 0);
   await things.waitFor();
+  const insideColumn = async (view, value, card) => {
+    const anchorBox = await value.boundingBox();
+    const columnBox = await view.locator('.wiki-page-body').boundingBox();
+    const cardBox = await card.boundingBox();
+    assert.ok(cardBox.x >= columnBox.x + 7 && cardBox.x + cardBox.width <= columnBox.x + columnBox.width - 7,
+      'fact card stays inside the reading column');
+    assert.ok(Math.abs(cardBox.y - (anchorBox.y + anchorBox.height + 6)) <= 1 ||
+      Math.abs(cardBox.y + cardBox.height - (anchorBox.y - 6)) <= 1,
+      JSON.stringify({ anchorBox, columnBox, cardBox }));
+  };
   await knowledge.click();
   await wiki.click();
   await rail.getByRole('button', { name: projectName + ' New ✓ done' }).waitFor();
@@ -116,6 +134,175 @@ try {
   const tabs = frame.getByRole('tablist', { name: 'Page sections' });
   assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['Health', 'About', 'Notes']);
   await frame.getByRole('button', { name: 'Harbor health facts' }).waitFor();
+  const factValue = frame.getByRole('button', { name: 'Harbor health facts' });
+  await factValue.click();
+  const factCard = frame.locator('.wiki-fact-card-host[open]');
+  await factCard.getByText('Who reads', { exact: true }).waitFor();
+  const populatedFile = factCard.getByRole('button', { name: 'Discuss Survey.txt', exact: true });
+  await populatedFile.waitFor();
+  assert.equal(await populatedFile.textContent(), '💬 1');
+  const quietFile = factCard.getByRole('button', { name: 'Discuss Quiet.txt', exact: true });
+  await quietFile.waitFor();
+  assert.equal(await quietFile.textContent(), '💬');
+  assert.equal(await factCard.getByRole('button', { name: 'Discuss Unfiled.txt', exact: true }).count(), 0);
+  assert.equal(fileCountReads.length, 1);
+  assert.equal(fileCountReads[0].topic_id, 'wiki-origin-topic');
+  assert.equal(fileCountReads[0].kind, 'file');
+  assert.deepEqual(fileCountReads[0].refs.slice().sort(), fileRefs.slice().sort());
+  await insideColumn(frame, factValue, factCard);
+  await page.keyboard.press('Escape');
+  assert.equal(await factCard.count(), 0);
+  assert.equal(await factValue.evaluate(node => node === document.activeElement), true);
+  const discussion = frame.getByRole('button', { name: 'Discuss Vet' });
+  const opacity = control => control.evaluate(button => Number(getComputedStyle(button).opacity));
+  const healthTab = tabs.getByRole('tab', { name: 'Health', exact: true });
+  await healthTab.focus();
+  await page.mouse.move(0, 0);
+  assert.equal(await opacity(discussion), 0, 'empty discussion stays quiet on an idle desktop row');
+  await factValue.hover();
+  assert.equal(await opacity(discussion), 1, 'hovering the fact reveals its discussion');
+  await page.mouse.move(0, 0);
+  await healthTab.press('Tab');
+  assert.equal(await opacity(discussion), 1, 'keyboard focus in the row reveals its discussion');
+  await discussion.click();
+  const replyBox = frame.getByRole('textbox', { name: 'Reply about Vet…' });
+  await replyBox.fill('This is a reply about the harbor fact.').catch(async error => {
+    console.error({ discussion: await frame.locator('.wiki-discussion').innerText(),
+      fields: await frame.locator('.wiki-discussion textarea').evaluateAll(fields =>
+        fields.map(field => [field.getAttribute('aria-label'), field.placeholder, field.disabled])),
+      pageErrors, fixtureErrors: errors(), reads: reads.slice(-20) });
+    throw error;
+  });
+  await replyBox.press('Meta+Enter');
+  await frame.getByText('This is a reply about the harbor fact.', { exact: true }).waitFor();
+  // Lose the response of a real committed scoped send. Review checks the
+  // original operation and displays its words without submitting it again.
+  let sendId, hideConfirmation = true;
+  const loseSend = async route => {
+    const command = route.request().postDataJSON();
+    if (!hideConfirmation || command.kind !== 'message.send') return route.continue();
+    if (!sendId) {
+      sendId = command.operation_id;
+      assert.equal((await (await route.fetch()).json()).status, 'committed');
+    } else assert.equal(command.operation_id, sendId);
+    await route.abort();
+  };
+  const loseLookup = route => {
+    const read = route.request().postDataJSON();
+    return hideConfirmation && read.name === 'operation' && read.args.operation_id === sendId ? route.abort() : route.continue();
+  };
+  await page.route('**/api/command', loseSend);
+  await page.route('**/api/view', loseLookup);
+  await replyBox.fill('A second Wiki reply with a lost confirmation.');
+  await replyBox.press('Meta+Enter');
+  await frame.getByRole('button', { name: '1 reply may not have sent. Review', exact: true }).click();
+  const review = page.locator('#version-review[open]');
+  await review.getByText('A second Wiki reply with a lost confirmation.', { exact: true }).waitFor();
+  hideConfirmation = false;
+  const checkConfirmation = review.getByRole('button', { name: 'Check confirmation', exact: true });
+  const confirmed = review.getByText('Sent to Theseus', { exact: true });
+  if (await Promise.race([checkConfirmation.waitFor().then(() => true), confirmed.waitFor().then(() => false)])) {
+    await checkConfirmation.click({ timeout: 1000 }).catch(async error => {
+      if (!await confirmed.isVisible()) throw error;
+    });
+  }
+  await confirmed.waitFor();
+  await review.getByRole('button', { name: 'Close comparison', exact: true }).click();
+  const recovered = frame.getByText('A second Wiki reply with a lost confirmation.', { exact: true });
+  await recovered.waitFor();
+  assert.equal(await recovered.count(), 1);
+  await page.unroute('**/api/command', loseSend);
+  await page.unroute('**/api/view', loseLookup);
+  await replyBox.press('Escape');
+  await replyBox.waitFor({ state: 'detached' });
+  await healthTab.focus();
+  await page.mouse.move(0, 0);
+  assert.equal(await opacity(discussion), 1, 'a discussion with replies stays visible');
+
+  await factValue.click();
+  await factCard.getByRole('button', { name: 'Discuss Survey.txt', exact: true }).click();
+  const fileReply = factCard.getByRole('textbox', { name: 'Reply about Survey.txt…' });
+  await fileReply.fill('Follow-up about the survey file.');
+  await fileReply.press('Meta+Enter');
+  await factCard.getByText('Follow-up about the survey file.', { exact: true }).waitFor();
+  await fileReply.press('Escape');
+  await factCard.getByRole('button', { name: 'Close', exact: true }).click();
+
+  const originFeed = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await originFeed.goto(origin + '/?topic=wiki-origin-topic');
+  await originFeed.locator('body[data-ready=true]').waitFor();
+  const about = originFeed.locator('.message-card').filter({ hasText: 'This is a reply about the harbor fact.' })
+    .getByRole('button', { name: 'About · ' + name + ' · Vet ↗', exact: true });
+  await about.click();
+  const returned = originFeed.locator('.wiki-discussion');
+  await returned.getByText('This is a reply about the harbor fact.', { exact: true }).waitFor();
+  await originFeed.getByRole('tab', { name: /^Feed/ }).click();
+  const aboutFile = originFeed.locator('.message-card').filter({ hasText: 'Follow-up about the survey file.' })
+    .getByRole('button', { name: 'About · Survey.txt ↗', exact: true });
+  await aboutFile.waitFor();
+  const desktopChip = await aboutFile.boundingBox();
+  assert.ok(desktopChip.height >= 24 && desktopChip.height <= 26, JSON.stringify(desktopChip));
+  await aboutFile.click();
+  await originFeed.locator('.wiki-fact-card-host[open] .wiki-discussion')
+    .getByText('Follow-up about the survey file.', { exact: true }).waitFor();
+  await originFeed.close();
+
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await phone.goto(origin + '/?topic=t1');
+  await phone.locator('body[data-ready=true]').waitFor();
+  await phone.getByRole('tab', { name: /^Knowledge/ }).tap();
+  await phone.getByRole('button', { name: 'Harbor Field Guide Learns' }).tap();
+  await phone.getByRole('button', { name: name + ' New', exact: true }).tap();
+  await phone.getByRole('button', { name: 'Harbor health facts' }).tap();
+  const sheet = phone.locator('.wiki-fact-card-host[open]');
+  await sheet.getByText('Who reads', { exact: true }).waitFor();
+  const bounds = await sheet.boundingBox();
+  assert.ok(bounds.x >= 7 && bounds.x + bounds.width <= 383 &&
+    bounds.y + bounds.height <= 837 && bounds.height <= 844 * .70 + 1, JSON.stringify(bounds));
+  await phone.screenshot({ path: join(output, 'wiki-phone-fact-sheet.png') });
+  await sheet.getByRole('button', { name: 'Close', exact: true }).tap();
+  await sheet.waitFor({ state: 'detached' });
+  await phone.getByRole('tab', { name: 'About', exact: true }).tap();
+  const touchDiscussion = phone.getByRole('button', { name: 'Discuss Work', exact: true });
+  await touchDiscussion.waitFor();
+  const touchTarget = await touchDiscussion.boundingBox();
+  assert.ok(touchTarget.width >= 44 && touchTarget.height >= 44, JSON.stringify(touchTarget));
+  assert.equal(await opacity(touchDiscussion), .4, 'an empty touch discussion stays faint and tappable');
+  await touchDiscussion.tap();
+  await phone.getByRole('textbox', { name: 'Reply about Work…' }).waitFor();
+  await touchDiscussion.tap();
+  await phone.getByRole('textbox', { name: 'Reply about Work…' }).waitFor({ state: 'detached' });
+  assert.equal(await opacity(touchDiscussion), .4, 'the empty bubble is faint after a touch fold');
+  const pageNames = [
+    ['Milo New', 'Pet'], ['West Pier New', 'Place'], ['Restore the pier New ✓ done', 'Project'],
+  ];
+  for (const [label, kind] of pageNames) {
+    await page.getByRole('button', { name: label, exact: true }).click();
+    await phone.getByRole('button', { name: label, exact: true }).tap();
+    for (const index of [1, 2]) {
+      const value = `${kind} observation ${index}`;
+      const desktopValue = frame.getByRole('button', { name: value, exact: true });
+      const phoneValue = phone.getByRole('button', { name: value, exact: true });
+      await desktopValue.click();
+      await factCard.getByText('Who reads', { exact: true }).waitFor();
+      await insideColumn(frame, desktopValue, factCard);
+      await page.keyboard.press('Escape');
+      await phoneValue.tap();
+      await sheet.getByText('Who reads', { exact: true }).waitFor();
+      const geometry = await sheet.boundingBox();
+      assert.ok(geometry.x >= 7 && geometry.x + geometry.width <= 383 &&
+        geometry.y + geometry.height <= 837 && geometry.height <= 844 * .70 + 1, JSON.stringify(geometry));
+      await sheet.getByRole('button', { name: 'Close', exact: true }).tap();
+    }
+  }
+  await phone.goto(origin + '/?topic=wiki-origin-topic');
+  await phone.locator('body[data-ready=true]').waitFor();
+  const touchChip = phone.getByRole('button', { name: 'About · Survey.txt ↗', exact: true });
+  await touchChip.waitFor();
+  assert.ok((await touchChip.boundingBox()).height >= 44);
+  await phone.close();
+  await rail.getByRole('button', { name: name + ' New', exact: true }).click();
+  await factValue.waitFor();
   await frame.getByRole('button', { name: 'Fields', exact: true }).click();
   await frame.getByRole('button', { name: 'Dr. Marlowe' }).waitFor();
   const modes = await frame.getByRole('group', { name: 'Page view' }).evaluate(group => {
@@ -280,8 +467,49 @@ try {
   assert.equal(await paper.getByText('Tidal survey lead', { exact: true }).count(), 0);
   assert.equal(await paper.getByText('Harbor health checked again', { exact: true }).count(), 0);
 
+  // Losing access closes the composer even while its selected file is still
+  // only in memory. A failed move must leave the recovery controls available.
+  assert.equal((await sourceAccess(true)).status, 'committed');
+  await sourceRow.click();
+  await paper.getByRole('button', { name: 'Discuss Vet', exact: true }).click();
+  const privateReply = paper.getByRole('textbox', { name: 'Reply about Vet…' });
+  await privateReply.fill('Keep these words when the Wiki page closes.');
+  await reader.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, ...args) {
+      if (value?.kind === 'upload-bytes-v1') throw new Error('Fixture could not save image bytes');
+      return put.call(this, value, ...args);
+    };
+  });
+  await paper.getByRole('button', { name: 'Add to this message', exact: true }).click();
+  const fileChooser = reader.waitForEvent('filechooser');
+  await paper.getByRole('button', { name: 'Add file', exact: true }).click();
+  await (await fileChooser).setFiles({
+    name: 'unsaved.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/mS0AAAAASUVORK5CYII=', 'base64'),
+  });
+  await paper.getByText('unsaved.png · Bytes not saved on this device', { exact: true }).waitFor();
+  assert.equal((await sourceAccess(false)).status, 'committed');
+  await paper.getByText('This page is no longer available.', { exact: true }).waitFor();
+  const removeUnsaved = reader.getByRole('button', { name: 'Remove unsaved unsaved.png', exact: true });
+  const retryDeviceSave = reader.getByRole('button', { name: 'Save Wiki reply again', exact: true });
+  await retryDeviceSave.waitFor();
+  await reader.locator('#outline a[data-workspace-id="w1"]').click();
+  await reader.waitForFunction(() => {
+    const notice = document.getElementById('topic-navigation-status');
+    return !notice.hidden && notice.textContent.startsWith('Keep this page open until your Wiki reply can be saved.');
+  });
+  assert.equal(await retryDeviceSave.isVisible(), true);
+  await removeUnsaved.click();
+  await retryDeviceSave.waitFor({ state: 'detached' });
+  assert.equal((await sourceAccess(true)).status, 'committed');
+  await sourceRow.click();
+  await paper.getByRole('button', { name: 'Discuss Vet', exact: true }).click();
+  assert.equal(await privateReply.inputValue(), 'Keep these words when the Wiki page closes.');
+
   await writeFile(join(output, 'browser.json'), JSON.stringify({
-    reads, resources, overview, layout, narrowDocked, wideDocked, undocked,
+    head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+    engine, reads, resources, fileCountReads, overview, layout, narrowDocked, wideDocked, undocked,
   }, null, 2));
   console.log('Wiki frame: lazy navigation, 1280 header, grouped Contents, long title, fact sections and fields, scoped search, restored rails, live rename and fact edit, and access revocation passed.');
 } finally {

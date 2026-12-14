@@ -92,6 +92,27 @@ class DataSubjectCase(ReaderCase):
             self.rejected(self.post([target], actor="other-reader", parent=root), "FORBIDDEN")
         self.assertEqual(self.public_state(), before)
 
+    def test_prepared_fact_reply_keeps_its_own_draft_and_subject(self):
+        fact = self.add_fact()
+        source = {"kind": "fact", "id": fact}
+        self.committed(self.command("draft.save", {
+            "source_ref": source, "topic_id": "t1", "generation": "data-generation", "body": "About the sample",
+        }, {"draft_id": "data-draft"}, {"draft_revision": 0}))
+        view = self.store.view("owner", "editor_state", {"source_ref": source, "topic_id": "t1"})
+        self.assertEqual(view["draft"]["body"], "About the sample")
+        ordinary = self.store.view("owner", "editor_state", {"source_ref": {"kind": "topic", "id": "t1"}, "topic_id": "t1"})
+        self.assertIsNone(ordinary["draft"])
+        self.committed(self.command("submission.prepare", {
+            "draft_id": "data-draft", "submission_id": "data-frozen", "send_operation_id": "data-send",
+        }, {"topic_id": "t1"}, {"draft_revision": 1}))
+        envelope = self.envelope("message.send", {"topic_id": "t1"}, {"submission_id": "data-frozen"}, op="data-send")
+        result = self.committed(self.store.command("owner", envelope))
+        self.assertEqual(self.committed(self.store.command("owner", envelope)), result)
+        message = self.feed()[result["message_id"]]
+        subject = {"kind": "fact", "ref": fact}
+        self.assertEqual(message["subjects"], [{**subject, "title": "Allergies"}])
+        self.assertEqual(self.about(subject)["thread_count"], 1)
+
     def test_mixed_subjects_use_their_own_indexes_and_share_the_cap(self):
         page = self.committed(self.command("knowledge.page_create", {"name": "Sam Rivera", "kind": "Person"},
                                            {"topic_id": "t1"}))["page_id"]

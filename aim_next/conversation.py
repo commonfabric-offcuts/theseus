@@ -381,11 +381,20 @@ class Conversation:
         if not opening and source["kind"] == "message" and metadata.get("reply_archive_confirmed") is False:
             if self._topic(db, actor, topic_id)["archived"]:
                 raise Refusal("REPLY_TOPIC_ARCHIVED", "The reply’s topic was archived. Review the destination before sending again.")
+        data_topic = None
+        if source["kind"] in data_subjects.DATA_DRAFT_KINDS:
+            data_topic = self._topic(db, actor, topic_id)
+            if data_topic["archived"]:
+                raise Refusal("REPLY_TOPIC_ARCHIVED", "The discussion’s topic was archived. Your writing is kept.")
         self._resolve_reply(db, snapshot, topic_id)
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot)
         if placement is not None:
             result["placement"], folder_affected = placement
             affected.extend(folder_affected)
+        if data_topic is not None:
+            self._record_subjects(db, actor, data_topic, result["message_id"], [
+                {"kind": source["kind"], "ref": source["id"]},
+            ])
         if not result.get("whisper"):
             from .ordinary_landing import review_verdict_advance
             topic = db.execute("SELECT * FROM topics WHERE id=?", (topic_id,)).fetchone()

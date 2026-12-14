@@ -210,7 +210,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(); wikiFiling?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.things?.links?.hasUnprotectedWriting);
@@ -732,19 +732,21 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
   }); list.append(history);
 }
 
-async function showCorrection(editor, item, opener, presentation = presentationFor(editor)) {
-  if (!registry.isCurrent(presentation, editor)) {
+async function showCorrection(editor, item, opener, presentation = presentationFor(editor), owner = null) {
+  const writing = owner?.registry ?? registry;
+  if (!writing.isCurrent(presentation, editor)) {
+    if (owner) throw Error('Open this Wiki discussion before preparing again.');
     if (editor.context.sourceRef.kind === 'topic') throw Error('Return to the new message composer before preparing again.');
     if (review.open) closeReview();
     await openSource(editor.context.sourceRef, opener); presentation = registry.current;
-    if (!registry.isCurrent(presentation, editor)) throw Error('This writing changed. Review it again.');
+    if (!writing.isCurrent(presentation, editor)) throw Error('This writing changed. Review it again.');
   }
   const serial = beginReview('Review this reply before preparing again', opener), localVersion = editor.localVersion;
-  const current = () => serial === reviewSerial && review.open && registry.isCurrent(presentation, editor);
+  const current = () => serial === reviewSerial && review.open && writing.isCurrent(presentation, editor);
   $('review-content').append(version('Earlier reply', item.snapshot.body, `To ${item.topicId} · Addressed to ${(item.snapshot.addressees ?? []).join(', ') || 'the topic'} · ${imageSummary(editor, item.snapshot.attachments)}`), version('Your current writing', editor.draft.body, imageSummary(editor)));
   const state = validate(await api.view('editor_state', { source_ref: item.sourceRef, topic_id: item.topicId }));
   if (!current()) return;
-  registry.validateState(state, item.sourceRef, item.topicId);
+  writing.validateState(state, item.sourceRef, item.topicId);
   $('review-content').append(version('Saved private version', state.draft?.body ?? null));
   const label = node('label'), acknowledgement = node('input'); acknowledgement.type = 'checkbox';
   label.append(acknowledgement, document.createTextNode(' ' + PRIOR_PUBLICATION_NOTICE)); $('review-content').append(label);
@@ -756,9 +758,9 @@ async function showCorrection(editor, item, opener, presentation = presentationF
     preparing = true;
     updatePrepare();
     try {
-      const archive = await checkReplyTarget(editor, presentation, null, item, stillReviewing);
+      const archive = owner ? undefined : await checkReplyTarget(editor, presentation, null, item, stillReviewing);
       if (archive === null || !stillReviewing()) return;
-      await registry.sessionFor(editor).correctPreparation(item, state.draft, localVersion,
+      await writing.sessionFor(editor).correctPreparation(item, state.draft, localVersion,
         { stay: true, presentation, acknowledgePossiblePriorPublication: true,
           replyArchiveConfirmed: archive, stillReviewing });
       if (current()) closeReview();
@@ -1069,7 +1071,7 @@ function paintSubmittedWriting() {
     errorOf: (editor, item) => item.status === 'refused' || item.blocked?.code === 'REVISION_CONFLICT'
       ? registry.pendingError(editor, item) : null,
     failureReason: refusalWords,
-    review: (editor, control) => run(() => showPending(editor.key, control)),
+    review: (editor, control) => run(() => showPending(editor.key, control, registry)),
     retargetReview: (old, replacement) => { if (review.open && reviewOpener === old) reviewOpener = replacement; },
     checking: (editor, item) => registry.placingSubmissions?.has(item) || registry.checkingConfirmation?.(editor, item),
     target: pendingSendTarget,
@@ -1204,13 +1206,13 @@ function paintReview() {
   const reading = registry?.current?.editors.reply?.key;
   reviewControl($('pending-submissions'), drawn.find(entry => entry.editor.key === reading));
 }
-function reviewControl(host, entry) {
+function reviewControl(host, entry, owner = null) {
   if (!entry) { host.replaceChildren(); return; }
   let control = host.firstElementChild;
   if (!control) { control = node('button'); control.type = 'button'; host.append(control); }
   // A small chip on the reply's line; what it is about is in its name.
   if (control.textContent !== entry.label) control.textContent = entry.label;
-  control.onclick = () => run(() => showPending(entry.editor.key, control));
+  control.onclick = () => run(() => showPending(entry.editor.key, control, owner?.registry ?? registry, owner));
   const replies = `${entry.count} ${entry.count === 1 ? 'reply' : 'replies'}`;
   control.setAttribute('aria-label', entry.kept ? `${replies} set aside, words kept. Open` : `${replies} may not have sent. Review`);
   control.classList.toggle('kept', Boolean(entry.kept));
@@ -1218,7 +1220,7 @@ function reviewControl(host, entry) {
 }
 // The replies in doubt of the writing registered under this key, read again
 // from the registry at each draw and each act.
-async function showPending(key, opener) {
+async function showPending(key, opener, registry, owner = null) {
   const serial = beginReview('Review replies', opener), current = () => serial === reviewSerial && review.open;
   const writing = () => registry.sessions.get(key)?.editor;
   const host = $('review-content');
@@ -1230,6 +1232,7 @@ async function showPending(key, opener) {
   const shown = new Set();
   // The writing as it is now, wherever it shows, after its words came back or went.
   const redrawWriting = editor => {
+    if (owner?.surface.editor === editor) { owner.surface.drawEditor(); owner.surface.paintStatus(); }
     if (inline?.editor === editor) { inline.drawEditor(); inline.paintStatus(); inline.paintImages(); }
     if (reader?.editor === editor) { reader.drawEditor(); reader.paintStatus(); reader.paintImages(); }
   };
@@ -1278,7 +1281,7 @@ async function showPending(key, opener) {
       card.append(button('Prepare this reply again', () => {
         const now = writing(), kept = now?.submissions.find(entry => entry.id === item.id);
         if (!kept) throw Error('This writing changed. Review it again.');
-        return showCorrection(now, kept, opener);
+        return showCorrection(now, kept, opener, owner?.surface.presentation ?? presentationFor(now), owner);
       }));
     }
     // Item 548: a reply that may never go is set aside, so it is in doubt no more; its words are kept.
@@ -3507,12 +3510,152 @@ async function readReaderDesign(host, source, presentation) {
   }
 }
 
+const dataSubjectStrips = new WeakMap();
+function paintDataSubjectLinks(card, item) {
+  const subjects = Array.isArray(item.subjects) && !item.withheld && !item.removal && !item.withdrawal
+    ? item.subjects.filter(subject => subject.kind === 'fact' || subject.kind === 'file') : [];
+  let strip = dataSubjectStrips.get(card);
+  if (!subjects.length) {
+    if (strip) { strip.remove(); dataSubjectStrips.delete(card); }
+    return;
+  }
+  const key = JSON.stringify(subjects);
+  if (strip?.dataset.subjects === key) return;
+  if (!strip) {
+    strip = node('div', undefined, 'message-data-subjects');
+    card.querySelector(':scope > .message-preview')?.before(strip);
+    dataSubjectStrips.set(card, strip);
+  }
+  strip.dataset.subjects = key;
+  strip.replaceChildren(...subjects.map(subject => {
+    const label = subject.field ?? subject.title;
+    const button = node('button', ['About', subject.page, label].filter(Boolean).join(' · ') + ' ↗', 'message-data-subject');
+    button.type = 'button';
+    button.onclick = event => {
+      event.stopPropagation();
+      run(() => openWikiDiscussion({ ...subject, label, topicId: topic.id }, button));
+    };
+    return button;
+  }));
+}
+
+let wikiDiscussionOpening;
+async function openWikiDiscussion(subject, opener) {
+  const request = wikiDiscussionOpening = Symbol();
+  const here = () => wikiDiscussionOpening === request && !retired && topic?.id === subject.topicId && opener.isConnected;
+  const { destination } = checkedView(await api.view('knowledge_subject_destination', {
+    topic_id: subject.topicId, kind: subject.kind, ref: subject.ref,
+  }, { readClass: 'foreground', whileBusy: here }), bootstrap.instance_id);
+  if (!here()) return;
+  if (!destination) { stayedWhy('This discussion has no accessible Wiki page.'); return; }
+  const current = () => wikiDiscussionOpening === request && !retired && topic?.id === subject.topicId;
+  if (!current()) return;
+  await showTopicKnowledge();
+  if (!current()) return;
+  const frame = await topicKnowledge?.openWiki(destination.wiki);
+  if (current() && !await frame?.visitDiscussion(destination, subject)) stayedWhy('This Wiki discussion is no longer available.');
+}
+
+const retiringWikiWriters = new Map();
+function keepRetiringWikiWriter(writer) {
+  const retiredWriting = retiringWikiWriters.get(writer);
+  if (!retiredWriting) return Promise.resolve(true);
+  if (retiredWriting.attempt) return retiredWriting.attempt;
+  const { uploads } = retiredWriting;
+  const unsaved = () => uploads?.current().filter(image => image.bytes_state === 'memory-only') ?? [];
+  const showRecovery = error => {
+    const group = retiredWriting.notice ??= node('div', undefined, 'notice');
+    const line = group.firstElementChild ?? node('div');
+    line.setAttribute('role', 'status');
+    if (!line.parentElement) group.append(line);
+    if (!group.isConnected) $('page-notices').append(group);
+    const retry = () => keepRetiringWikiWriter(writer);
+    const remove = unsaved().map(image => button('Remove unsaved ' + image.file.name, async () => {
+      if (retiredWriting.attempt || !retiringWikiWriters.has(writer)) return;
+      try { await uploads.remove(image.selection_id); }
+      catch (error) { showRecovery(error); return; }
+      await retry();
+    }));
+    showLine(line, [error, button('Save Wiki reply again', retry), ...remove]);
+  };
+  retiredWriting.attempt = (async () => {
+    if (uploads) await Promise.allSettled([...uploads.adding.values(), ...uploads.running.values()]);
+    for (const image of unsaved()) {
+      if (!await uploads.capture(image)) throw Error('An image in the Wiki reply could not be saved on this device.');
+    }
+    await writer.keepLocal(writer.inline);
+    retiringWikiWriters.delete(writer);
+    writer.dispose();
+    retiredWriting.notice?.remove();
+    return true;
+  })().catch(error => {
+    retiredWriting.attempt = null;
+    showRecovery(error);
+    return false;
+  });
+  return retiredWriting.attempt;
+}
+
+function wikiDiscussionControls(current) {
+  return {
+    message: item => {
+      const card = node('article', undefined, cardClass(item, bootstrap.actor, colorShown));
+      const author = node('span', undefined, 'message-author');
+      card.append(author);
+      paintCardAuthor(author, item);
+      paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), displayRules: displayRules() }));
+      const cue = card.querySelector('.message-preview-cue');
+      if (cue) {
+        const link = node('a', cue.textContent, cue.className);
+        link.href = messageLink(item.topic_id, item.id);
+        cue.replaceWith(link);
+      }
+      return card;
+    },
+    changed: () => freshness?.request(),
+    retire: writer => {
+      const editor = writer.inline?.editors.reply;
+      const uploads = editor && writer.sessionFor(editor).uploads;
+      if (uploads) uploads.retired = true;
+      retiringWikiWriters.set(writer, { uploads, attempt: null, notice: null });
+      void keepRetiringWikiWriter(writer);
+    },
+    writingChanged: editor => { redrawPendingReview?.(editor.key); invalidateComparison(editor); },
+    pending: (host, editor, owner) => {
+      const entry = owner.registry.doubt(editor);
+      reviewControl(host, entry.label ? { ...entry, editor } :
+        owner.registry.keptAside.find(item => item.editor === editor), owner);
+    },
+    writing: async (opened = null, still = current) => {
+      if (!current() || !registry?.journal || !cardReplies || api.signedOut || authorityReviewPending()) return null;
+      if (opened) {
+        const parked = [...retiringWikiWriters.keys()].filter(writer => writer.inline?.topic.id === opened.topic.id);
+        if ((await Promise.all(parked.map(keepRetiringWikiWriter))).some(saved => !saved))
+          throw Error('Keep this page open until the earlier Wiki reply can be saved.');
+      }
+      const reads = (name, args) => api.view(name, args, { readClass: 'foreground', whileBusy: still });
+      const roster = opened && opened.topic.id !== topic.id ? await scopedReplyRecipients(opened, reads) : null;
+      if (!still()) return null;
+      return { api, bootstrap, journal: registry.journal, template: cardReplies.template,
+        review: (...args) => run(() => showVersions(...args)), callbacks: {
+        actorLabel, reach: recipientReach, addressable: addressPeople, seatEnded: actorSeatEnded, people: whisperPeople,
+        ...roster, reviewState,
+        images: async editor => checkedView(await api.view('topic_images', {
+          topic_id: editor.context.topicId,
+        }, { readClass: 'foreground' }), bootstrap.instance_id),
+        imageBytes: async item => (await api.media(bootstrap.instance_id, item.attachment, item.source_ref)).blob,
+      } };
+    },
+  };
+}
+
 function paintMessageEntry(entry, item, messages) {
   const card = cardIn(entry);
   paintCardDocuments(card, item);
   paintReplyContext(card, item, messages);
   paintCardChoiceRows(card, item);
   paintAnswerLinks(card, item);
+  paintDataSubjectLinks(card, item);
   if (item.design || card.dataset.designed) paintFeedDesign(card, item);
 }
 
@@ -8036,7 +8179,7 @@ async function checkAvailability(read, current, topicDenied = true) {
   if (topicDenied) {
     closeWindowAgentCard();
     closeTopicAgents(false, true);
-    closeTopicKnowledge();
+    closeTopicKnowledge(true);
     wikiFiling?.close();
     desktopTopicBar?.setAvailable(false);
     topicUnavailable = true; ++listAccessEpoch;
@@ -8453,7 +8596,12 @@ function settleOwed() {
 const unheard = heard(settleOwed);
 // The page reaches Theseus with the session it holds: a renewal, the session
 // it has confirmed, or the live feed up again. Replies it did not take go on.
-function reached() { if (!api?.peopleChecking) registry?.resumeHeld(); }
+function reached() {
+  if (api?.peopleChecking) return;
+  registry?.resumeHeld();
+  topicKnowledge?.wikiFrame?.discussions?.resume();
+  for (const writer of retiringWikiWriters.keys()) void keepRetiringWikiWriter(writer);
+}
 // A restarted server (every deploy) refuses this page's session. The page
 // reads the server's new one (session-renewal.mjs) when anything it asks is
 // refused for its session (api.mjs refused), its live feed or its updates
@@ -9080,7 +9228,7 @@ async function initialize() {
     reader: bootstrap.actor,
     pillMenu: openTopicPillMenu,
     feed: () => {
-      closeTopicKnowledge();
+      if (closeTopicKnowledge() === false) return;
       const opener = topicAgents?.opener;
       if (opener?.isConnected && opener !== teamLink) closeTopicAgents();
       else if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' });
@@ -9102,7 +9250,7 @@ async function initialize() {
       }) === true;
     } : null,
     jump: id => run(() => {
-      closeTopicKnowledge();
+      if (closeTopicKnowledge() === false) return false;
       return closeTopicAgents(false) && landOnTopicWait(id, ++landingSerial, { fromHeader: true });
     }),
     done: () => topicState?.markDone(),
@@ -9145,8 +9293,7 @@ async function initialize() {
   const headerNote = topic.kind === 'conversation' ? null : $('phone-note');
   for (const button of [$('new-message'), headerNote]) {
     button?.addEventListener('click', event => {
-      closeTopicKnowledge();
-      if (closeTopicAgents(false)) return;
+      if (closeTopicKnowledge() !== false && closeTopicAgents(false)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     }, { capture: true });
@@ -9780,7 +9927,15 @@ async function initialize() {
   document.addEventListener('visibilitychange', notePageRead);
   window.addEventListener('focus', notePageRead);
   topicNavigation = new TopicNavigation({ registry, current: route,
-    beforeLeave: keepNotebookRenames,
+    beforeLeave: async (...args) => {
+      if (topicKnowledge?.wikiFrame?.discussions?.canLeave() === false)
+        throw Error('Keep your Wiki reply open until your writing and images are saved.');
+      if (retiringWikiWriters.size &&
+          (await Promise.all([...retiringWikiWriters.keys()].map(keepRetiringWikiWriter))).some(saved => !saved))
+        throw Error('Keep this page open until your Wiki reply can be saved.');
+      return keepNotebookRenames(...args);
+    },
+    sending: () => retiringWikiWriters.size > 0 || topicKnowledge?.wikiFrame?.discussions?.unprotected,
     navigateTarget: (target, still, title, started, opening) =>
       navigateDestination(target, still, title, started, opening, () => marks.leave()) });
   const place = dossierPaging ? dossierPlace() : null;
@@ -9868,7 +10023,8 @@ async function initialize() {
     !document.querySelector('dialog[open]:not(.notebook-docked)') && !document.querySelector('[role=menu]'),
     load: dossierPaging ? loadEarlierDossiers : loadOlderMessages, failed });
   window.addEventListener('beforeunload', () => marks.leave());
-  shell.guard(() => registry.hasUnprotectedWriting || coverAsks.unprotected);
+  shell.guard(() => registry.hasUnprotectedWriting || coverAsks.unprotected ||
+    topicKnowledge?.wikiFrame?.discussions?.unprotected || retiringWikiWriters.size > 0);
   shell.guard(() => topicAgents?.day?.inlineSetup?.holdsRetirement() || topicAgents?.cards?.holdsRetirement());
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
   window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal?.close(); revokeMedia(); messageEdit?.writing?.close(); });
@@ -10283,7 +10439,7 @@ function refreshMembers(memberApi = api, current = null) {
     .then(members => {
       if (retired || current && !current()) return false;
       if (denied) {
-        closeTopicKnowledge();
+        closeTopicKnowledge(true);
         desktopTopicBar?.setKnowledgeCount(null);
       }
       outcomeMembers = members;
@@ -10633,13 +10789,13 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   }
   if (target.kind === 'topic' && target.id === topic?.id && views &&
       (target.at === 'waiting' || target.land === 'waiting')) {
-    closeTopicKnowledge();
+    if (closeTopicKnowledge() === false) return false;
     return run(() => landOnTopicWait(target.message, landing));
   }
   // A link to a message in the open topic opens it in the Reader, here.
   if (target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {
     if (target.land) return run(async () => {
-      closeTopicKnowledge();
+      if (closeTopicKnowledge() === false) return false;
       if (typeof closeTopicAgents === 'function' && !closeTopicAgents(false)) return false;
       if (target.land === 'question' && reader?.dialog.open) await reader.close('parent');
       if (!await landOnMessage(target.message, { serial: landing, dossier: target.land === 'dossier',
@@ -11226,10 +11382,11 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
   document.body.dataset.ready = 'true';
 }
 
-function closeTopicKnowledge() {
+function closeTopicKnowledge(force = false) {
+  if (!force && topicKnowledge?.wikiFrame?.discussions?.canLeave() === false) return false;
   topicKnowledgeOpening = null;
   const host = topicKnowledgeHost;
-  if (!host) return;
+  if (!host) return true;
   topicKnowledgeHost = null;
   if (topicKnowledge) {
     if (topicKnowledge.invalidated) desktopTopicBar?.setKnowledgeCount(null);
@@ -11241,6 +11398,7 @@ function closeTopicKnowledge() {
   topicKnowledge = null;
   delete document.body.dataset.topicKnowledge;
   desktopTopicBar?.select('feed');
+  return true;
 }
 
 function knowledgeControls(current) {
@@ -11315,7 +11473,7 @@ function showTopicKnowledge() {
     if (!stillOpening()) return;
     const current = () => topicKnowledge === shown && placeCurrent();
     const shown = new TopicKnowledge({
-      host, topic, ...knowledgeControls(current),
+      host, topic, ...knowledgeControls(current), discussion: wikiDiscussionControls(current),
       destinations: async () => (await readPencilOutcomes(current))?.rows ?? [],
       updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
     });
@@ -11553,7 +11711,7 @@ function emptyTopicForFirstMessage() {
 async function showTopicAgents({ member = null, gridMember = null, opener = null, setup = false, sourceName = null, outside = false,
   creation = false, returnToAgents = false, returnToTeam = false, waiting = null, focusComposer = false } = {}) {
   if (!topic || retired || topicUnavailable || authorityReviewPending()) return;
-  closeTopicKnowledge();
+  if (closeTopicKnowledge() === false) return false;
   if (topicAgents) {
     if (!gridMember) {
       if (member) {
@@ -11949,6 +12107,29 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   }
   if (creation && current()) await page.openCreation();
 }
+async function scopedReplyRecipients(opened, read) {
+  const destination = opened.topic;
+  const members = destination.workspace_id === topic.workspace_id && outcomeMembers ? outcomeMembers :
+    await readMembers({ view: read }, bootstrap.instance_id,
+      destination.workspace_id).catch(error => {
+      if (readFailure(error).kind === 'forbidden') return [];
+      throw error;
+    });
+  const participants = opened.participants.filter(person => person.actor_id !== bootstrap.actor && person.enabled);
+  const roster = new Map([...members, ...participants].filter(person => person.actor_id !== bootstrap.actor)
+    .map(person => [person.actor_id, person]));
+  const offered = [...roster.values()].filter(person => person.enabled && !person.seat_ended)
+    .map(person => ({ id: person.actor_id, name: person.name, seat_ended: person.seat_ended }));
+  return {
+    addressable: () => participants.map(person => person.actor_id),
+    actorLabel: id => roster.get(id)?.name || actorLabel(id),
+    seatEnded: id => roster.get(id)?.seat_ended === true,
+    people: () => ({ everyone: participants.map(person => person.actor_id), members: () => offered,
+      kindOf: id => id === bootstrap.actor ? undefined : roster.get(id)?.kind }),
+    reach: id => roster.has(id) ? { reachable: roster.get(id).enabled === true } : null,
+  };
+}
+
 async function openScopedCardReply(id, topicId, workspaceId, host, opener, current) {
   const owns = () => current() && host.isConnected;
   const read = async (name, args) => checkedView(await api.view(name, args, {
@@ -11960,29 +12141,8 @@ async function openScopedCardReply(id, topicId, workspaceId, host, opener, curre
   if (!owns()) return;
   if (destination?.id !== topicId || destination.workspace_id !== workspaceId ||
       destination.archived || destination.replaced_by) throw Error('The reply topic is no longer available.');
-  let recipientScope = null;
-  if (elsewhere) {
-    const members = destination.workspace_id === topic.workspace_id && outcomeMembers ? outcomeMembers :
-      await readMembers({ view: read }, bootstrap.instance_id,
-        destination.workspace_id).catch(error => {
-        if (readFailure(error).kind === 'forbidden') return [];
-        throw error;
-      });
-    if (!owns()) return;
-    const participants = opened.participants.filter(person => person.actor_id !== bootstrap.actor && person.enabled);
-    const roster = new Map([...members, ...participants].filter(person => person.actor_id !== bootstrap.actor)
-      .map(person => [person.actor_id, person]));
-    const offered = [...roster.values()].filter(person => person.enabled && !person.seat_ended)
-      .map(person => ({ id: person.actor_id, name: person.name, seat_ended: person.seat_ended }));
-    recipientScope = {
-      addressable: () => participants.map(person => person.actor_id),
-      actorLabel: id => roster.get(id)?.name || actorLabel(id),
-      seatEnded: id => roster.get(id)?.seat_ended === true,
-      people: () => ({ everyone: participants.map(person => person.actor_id), members: () => offered,
-        kindOf: id => id === bootstrap.actor ? undefined : roster.get(id)?.kind }),
-      reach: id => roster.has(id) ? { reachable: roster.get(id).enabled === true } : null,
-    };
-  }
+  const recipientScope = elsewhere ? await scopedReplyRecipients(opened, read) : null;
+  if (!owns()) return;
   await cardReplies.open(id, host, { inlineHost: true, destination, recipientScope, opener });
 }
 

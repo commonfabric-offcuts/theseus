@@ -90,6 +90,53 @@ class WikiPageFrameCase(ReaderCase):
         for name in ('knowledge_wiki_sections', 'knowledge_page'):
             self.rejected(view('agent-a', name, dict(args, page_id=shared)), 'FORBIDDEN')
 
+    def test_batch_discussion_counts_match_visible_joined_threads_and_resolve_location(self):
+        wiki = self.make_wiki('Harbor Field Guide')
+        page = self.make_page('t1', 'Harbor')
+        self.put_pages(wiki, [page])
+        discussed = self.add_fact('t1', page, 'Health', 2)
+        quiet = self.add_fact('t1', page, 'Health', 3)
+        subject = {'kind': 'fact', 'ref': discussed}
+
+        def post(body, **args):
+            return self.committed(self.command('message.post', {
+                'body': body, 'subjects': [subject], **args,
+            }, {'topic_id': 't1'}))['message_id']
+
+        root = post('Opening a discussion')
+        post('A reply in the discussion', reply_to=root)
+        joined = post('Another thread')
+        post('Private discussion', addressees=['agent-b'], whisper=True)
+        self.committed(self.command('stack.join', {'into': root}, {'message_id': joined}, {'join_revision': 0}))
+        view = self.store.view
+        args = {'wiki_id': wiki, 'page_id': page, 'section': 'Health', 'discussions': True}
+        statements = []
+
+        def trace(*connection_args, **kwargs):
+            conn, runtime = _connect(*connection_args, **kwargs)
+            conn.set_trace_callback(statements.append)
+            return conn, runtime
+
+        with patch('aim_next.store._connect', side_effect=trace):
+            answer = view('agent-a', 'knowledge_page', args)
+        self.assertNotIn('error', answer, answer)
+        self.assertEqual({row['fact_id']: row['thread_count'] for row in answer['items']}, {discussed: 1, quiet: 0})
+        for fact, count in ((discussed, 1), (quiet, 0)):
+            thread = view('agent-a', 'knowledge_subject_messages', {'topic_id': 't1', 'kind': 'fact', 'ref': fact})
+            self.assertEqual(thread['thread_count'], count)
+        counted = [sql for sql in statements if 'WITH RECURSIVE ancestors(ref,id,parent)' in sql]
+        self.assertEqual(len(counted), 1)
+        db, _ = _connect(self.path)
+        try:
+            plan = [row[3] for row in db.execute('EXPLAIN QUERY PLAN ' + counted[0])]
+            self.assertTrue(any('SEARCH s USING COVERING INDEX message_data_subject_ref' in step for step in plan), plan)
+        finally:
+            db.close()
+        direct = view('agent-a', 'knowledge_page', dict(args, fact_id=discussed))
+        self.assertEqual([row['fact_id'] for row in direct['items']], [discussed])
+        destination = view('agent-a', 'knowledge_subject_destination', {'topic_id': 't1', **subject})['destination']
+        self.assertEqual((destination['wiki']['id'], destination['page_id'], destination['section']), (wiki, page, 'Health'))
+
     def test_sections_page_in_first_use_order_and_filter_current_facts(self):
         wiki = self.make_wiki('Harbor Field Guide')
         page = self.make_page('t1', 'Harbor')

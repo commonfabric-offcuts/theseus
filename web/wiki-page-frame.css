@@ -455,3 +455,76 @@ body:has(.wiki-proposal-queue) .wiki-proposal-notice { bottom: calc(4.5rem + env
 }
 
 .wiki-keeper-status { font-size: .875rem; }
+
+.wiki-fact-card-host {
+  position: fixed;
+  inset: auto;
+  z-index: 12;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  inline-size: min(26rem, calc(100vw - 16px));
+  block-size: auto;
+  border: 1px solid var(--knowledge-line);
+  border-radius: 12px;
+  background: var(--knowledge-paper);
+  color: var(--knowledge-ink);
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 8px 24px #0003;
+}
+dialog.wiki-fact-card-host[open] { animation: none; }
+.wiki-fact-card-host:not([open]) { display: none; }
+.wiki-fact-card-host .knowledge-card {
+  position: static;
+  border: 0;
+  margin: 0;
+}
+@media (max-width: 760px) {
+  .wiki-fact-card-host {
+    inset: auto 8px 8px;
+    inline-size: auto;
+    max-inline-size: none;
+    max-height: 70vh;
+    max-height: 70dvh;
+  }
+  .wiki-fact-card-host::backdrop { background: #0007; }
+}
+
+.wiki-discussion-button {
+  margin-inline-start: auto;
+  min-inline-size: 2rem;
+  padding-inline: .35rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--knowledge-muted);
+  white-space: nowrap;
+}
+.wiki-discussion-button[data-quiet] { opacity: .4; }
+@media (hover: hover) and (not (any-pointer: coarse)) {
+  .wiki-discussion-button[data-quiet] { opacity: 0; }
+  :is(.wiki-section-fact, .wiki-source-file):hover > .wiki-discussion-button { opacity: 1; }
+}
+:is(.wiki-section-fact, .wiki-source-file):has(:focus-visible) > .wiki-discussion-button,
+.wiki-discussion-button[aria-expanded=true] { opacity: 1; }
+@media (max-width: 760px), (any-pointer: coarse) {
+  .wiki-discussion-button { min-inline-size: 44px; min-block-size: 44px; }
+}
+.wiki-discussion-button[aria-expanded=true] { color: var(--knowledge-accent); }
+.wiki-source-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .3rem;
+  inline-size: 100%;
+}
+.wiki-discussion {
+  flex-basis: 100%;
+  min-inline-size: 0;
+  border-inline-start: 1px solid var(--knowledge-line);
+  padding-inline-start: .65rem;
+}
+.wiki-discussion > .knowledge-status:empty { display: none; }
+.wiki-discussion-messages { display: grid; gap: .4rem; margin-block: .35rem; }
+.wiki-discussion .wiki-data-reply { margin-block: .35rem; max-inline-size: 100%; }
+.wiki-discussion .wiki-data-reply:not([hidden]) { display: grid; }
