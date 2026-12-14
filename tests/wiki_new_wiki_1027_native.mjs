@@ -82,21 +82,40 @@ try {
   assert.equal(await dialog.getByLabel('Who researches').inputValue(), setup.research_agent.id);
   assert.equal(await dialog.getByLabel('Who researches').locator('option:checked').textContent(), setup.research_agent.name);
   await dialog.getByLabel('Name').fill('Tidal habitats');
-  await dialog.getByLabel('Question 1').fill('Which grasses survive the spring tide?');
+  await dialog.getByLabel('Question 1', { exact: true }).fill('Which grasses survive the spring tide?');
   await dialog.getByRole('button', { name: '＋ Add', exact: true }).click();
-  await dialog.getByLabel('Question 2').fill('When does the water reach the boardwalk?');
+  await dialog.getByLabel('Question 2', { exact: true }).fill('When does the water reach the boardwalk?');
   await dialog.getByLabel('How often').selectOption('nightly');
   await dialog.getByLabel('Recording').selectOption('ask');
   await dialog.getByLabel(/^Tell .* what to look into/).fill('Start with last year’s survey.');
   await page.screenshot({ path: join(output, 'learns-1280.png') });
 
   const creations = [], questionOps = [];
-  let rejectFirst = true;
+  let rejectFirst = true, loseCreate = false, loseQuestions = false;
+  const lostReceipt = async (route, command) => {
+    const forwarded = await route.fetch();
+    const answer = await forwarded.json();
+    assert.equal(answer.status, 'committed', JSON.stringify(answer));
+    await route.fulfill({ response: forwarded, json: {
+      instance_id: command.instance_id, operation_id: command.operation_id, kind: command.kind,
+      status: 'unknown', recorded: false, error: { message: 'The confirmation was interrupted.' },
+    } });
+  };
   await page.route('**/api/command', async route => {
     const outgoing = route.request().postDataJSON();
-    if (outgoing.kind === 'wiki.create') creations.push(outgoing.operation_id);
+    if (outgoing.kind === 'wiki.create') {
+      creations.push(outgoing.operation_id);
+      if (loseCreate) {
+        loseCreate = false;
+        return lostReceipt(route, outgoing);
+      }
+    }
     if (outgoing.kind !== 'knowledge.wiki_questions') return route.continue();
     questionOps.push(outgoing.operation_id);
+    if (loseQuestions) {
+      loseQuestions = false;
+      return lostReceipt(route, outgoing);
+    }
     if (!rejectFirst) return route.continue();
     rejectFirst = false;
     await route.fulfill({ json: { instance_id: outgoing.instance_id, operation_id: outgoing.operation_id,
@@ -105,12 +124,14 @@ try {
   await create.click();
   const retry = frame.getByRole('region', { name: 'Unsaved starting questions' });
   await retry.getByText('The wiki is made. 2 questions didn’t save', { exact: true }).waitFor();
-  assert.equal(await retry.getByLabel('Question 2').inputValue(), 'When does the water reach the boardwalk?');
+  assert.equal(await retry.getByLabel('Question 2', { exact: true }).inputValue(), 'When does the water reach the boardwalk?');
+  await retry.getByLabel('Question 2', { exact: true }).fill('At which tide is the boardwalk covered?');
+  await page.getByRole('tab', { name: /^Feed/ }).click();
   assert.equal(creations.length, 1);
   await drain();
   await site();
   await open.click();
-  await retry.getByLabel('Question 2').fill('At which tide is the boardwalk covered?');
+  assert.equal(await retry.getByLabel('Question 2', { exact: true }).inputValue(), 'At which tide is the boardwalk covered?');
   await retry.getByRole('button', { name: 'Try again' }).click();
   await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
   assert.equal(creations.length, 1);
@@ -127,6 +148,33 @@ try {
   assert.deepEqual(answers.open_questions.map(question => question.words).sort(),
     ['At which tide is the boardwalk covered?', 'Which grasses survive the spring tide?']);
   report.checks.push('Learns uses the recorded defaults and retries rejected questions after reload without creating another Wiki');
+
+  await openList();
+  await open.click();
+  await dialog.getByRole('radio', { name: /Learns a subject/ }).check();
+  await dialog.getByLabel('Name').fill('Estuary seasons');
+  await dialog.getByLabel('Question 1', { exact: true }).fill('When do the plovers return?');
+  loseCreate = true;
+  loseQuestions = true;
+  await create.click();
+  await dialog.getByText('The confirmation was interrupted.', { exact: true }).waitFor();
+  await drain();
+  await site();
+  await open.click();
+  await dialog.getByRole('button', { name: 'Try Create again' }).click();
+  await retry.getByText('The wiki is made. Check whether the questions saved.').waitFor();
+  assert.equal(await retry.getByLabel('Question 1', { exact: true }).isDisabled(), true);
+  await retry.getByRole('button', { name: 'Try again' }).click();
+  await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  assert.equal(creations.length, 3);
+  assert.equal(creations[1], creations[2]);
+  assert.equal(questionOps.length, 4);
+  assert.equal(questionOps[2], questionOps[3]);
+  const season = (await list()).filter(wiki => wiki.name === 'Estuary seasons');
+  assert.equal(season.length, 1);
+  const seasonQuestions = await view('knowledge_research', { wiki_id: season[0].id, section: 'open_questions' });
+  assert.deepEqual(seasonQuestions.open_questions.map(question => question.words), ['When do the plovers return?']);
+  report.checks.push('Lost Create and question receipts replay the exact original IDs and write each record once');
 
   await drain();
   await page.close();

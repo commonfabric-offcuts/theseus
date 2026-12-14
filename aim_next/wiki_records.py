@@ -45,9 +45,8 @@ SETUP_RESEARCHERS = """
 
 
 class WikiRecords:
-    @staticmethod
-    def _wiki_may_create(topic, actor):
-        return topic['creator_id'] == actor or organises(topic, actor)
+    def _wiki_may_create(self, db, topic, actor):
+        return (topic['creator_id'] == actor or organises(topic, actor)) and not self._closed(db, topic['workspace_id'])
 
     def _wiki(self, db, actor, wiki_id):
         wiki = db.execute(
@@ -224,7 +223,7 @@ class WikiRecords:
     def _view_knowledge_wiki_setup(self, db, actor, args):
         topic = self._wiki_topic(db, actor, args.get('topic_id'))
         workspace = topic['workspace_id']
-        can_create = self._wiki_may_create(topic, actor)
+        can_create = self._wiki_may_create(db, topic, actor)
         researcher = self._available_wiki_keeper(db, self._research_agent(db, workspace), workspace)
         keepers = db.execute(SETUP_KEEPERS, {
             'workspace': workspace, 'owner': topic['owner_id'],
