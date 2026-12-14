@@ -510,7 +510,9 @@ in the same outcome. A question with a field leaves the page and points
 to the answer. A fieldless question stays visible with its answer.
 Changing a question to a fact with `knowledge.supersede` creates the same
 link. Retiring the answer or removing the link reopens the question if
-no other current answer remains. Rewording a question is a separate
+no other current or disputed answer remains. Linking an existing answer
+again closes a question that has since been placed in a field.
+Rewording a question is a separate
 correction. Marking a fact wrong or replacing its value leaves the question
 closed, and recording an unrelated value in the field leaves an open
 question open.

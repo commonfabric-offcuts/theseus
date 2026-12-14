@@ -449,9 +449,10 @@ class WikiProposals:
         if not offers:
             return {}, {}, []
         questions = {row["id"]: row for row in db.execute(
-            "SELECT id,workspace_id,topic_id,kind,state,revision,about,field,superseded_by FROM knowledge_facts "
-            "WHERE id IN (SELECT value FROM json_each(?)) AND workspace_id=? AND kind='question' AND state='current'",
-            (_json([question_id for _, question_id in offers]), wiki["workspace_id"]),
+            "SELECT q.id,q.workspace_id,q.topic_id,q.kind,q.state,q.revision,q.about,q.field,q.superseded_by "
+            "FROM json_each(?) selected CROSS JOIN knowledge_facts q ON q.id=selected.value "
+            "WHERE q.workspace_id=? AND q.kind='question' AND q.state='current'",
+            (_json(sorted({question_id for _, question_id in offers})), wiki["workspace_id"]),
         )}
         moved_ids = {row["id"] for row in move_sources.values()}
         closers, added = {}, []

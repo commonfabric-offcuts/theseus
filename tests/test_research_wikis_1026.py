@@ -152,6 +152,21 @@ class ResearchWikiCase(ReaderCase):
         with patch("aim_next.delivery._now_ms", return_value=renewed + LIMITS["edit_hold_ms"] + 1):
             self.assertEqual(self.home("agent-a")["open_questions"][0]["answer"]["sources"][0]["ref"], message)
 
+    def test_linking_an_existing_answer_closes_a_newly_placed_question(self):
+        query = self.committed(self.questions("What happened?"))
+        question = query["facts"][0]["fact_id"]
+        answer = self.add_answer()
+        self.committed(self.link(answer, question))
+        self.assertEqual(self.home()["open_questions"][0]["answer"]["id"], answer)
+        page = self.committed(self.command("knowledge.page_create", {"name": "Findings", "kind": "Record"},
+                                           {"topic_id": "t1"}))["page_id"]
+        self.committed(self.command("knowledge.place", {"page_id": page, "field": "Findings", "section": "Notes"},
+                                    {"fact_id": question}, {"fact_revision": 1}))
+        self.assertTrue(self.committed(self.link(answer, question, revision=2))["changed"])
+        self.assertEqual(self.sql("SELECT state,superseded_by FROM knowledge_facts WHERE id=?", (question,)),
+                         [("superseded", answer)])
+        self.assertFalse(self.committed(self.link(answer, question, revision=2))["changed"])
+
     def test_superseding_a_question_or_disputed_answer_keeps_its_links(self):
         question = self.committed(self.questions("Why?"))["facts"][0]["fact_id"]
         dossier = self.research()

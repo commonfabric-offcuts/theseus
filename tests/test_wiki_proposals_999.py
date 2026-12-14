@@ -489,6 +489,19 @@ class WikiProposalsCase(ReaderCase):
         self.committed(self.answer_link(answers[1], question, revision=3, linked=False))
         self.assertEqual(self.question_state(question), ("current", None))
 
+    def test_disputed_answer_keeps_its_question_closed_when_another_answer_is_retired(self):
+        page = self.wiki_page("Travel", 0)
+        placement = {"page_id": page, "field": "Loyalty program", "section": "Accounts"}
+        question = self.open_question(placement)
+        first, disputed = [self.current_fact(placement) for _ in range(2)]
+        for answer in (first, disputed):
+            self.committed(self.answer_link(answer, question, revision=2))
+        self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": disputed}, {"fact_revision": 3}))
+        self.committed(self.command("knowledge.retire", {}, {"fact_id": first}, {"fact_revision": 3}))
+        self.assertEqual(self.question_state(question), ("superseded", disputed))
+        self.committed(self.command("knowledge.retire", {}, {"fact_id": disputed}, {"fact_revision": 4}))
+        self.assertEqual(self.question_state(question), ("current", None))
+
     def test_inline_answer_reopens_on_retire_but_a_reworded_question_stays_closed(self):
         page = self.wiki_page("Travel", 0)
         placement = {"page_id": page, "field": "Loyalty program", "section": "Accounts"}

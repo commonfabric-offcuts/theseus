@@ -730,7 +730,7 @@ class Knowledge:
                 "SELECT f.id FROM knowledge_links link INDEXED BY knowledge_link_target "
                 "CROSS JOIN knowledge_facts f ON f.id=link.fact_id "
                 "WHERE link.target_kind='fact' AND link.target_id=? AND link.rel='answers' "
-                "AND f.workspace_id=? AND f.state='current' ORDER BY f.id LIMIT 1",
+                "AND f.workspace_id=? AND f.state IN ('current','wrong') ORDER BY f.state,f.id LIMIT 1",
                 (question["id"], question["workspace_id"]),
             ).fetchone()
             if other is None or question["superseded_by"] != other["id"]:
@@ -868,8 +868,10 @@ class Knowledge:
         else:
             cursor = db.execute("DELETE FROM knowledge_links WHERE fact_id=? AND rel=? AND target_kind=? AND target_id=?",
                                 params)
+        closes_question = answers and linked and not was_closed and target["field"] is not None
         if not cursor.rowcount:
-            return _knowledge_result(fact["id"], fact["revision"], False), []
+            changes = self._set_question_answer(db, actor, envelope, target, fact["id"]) if closes_question else []
+            return _knowledge_result(fact["id"], fact["revision"], bool(changes)), changes
         db.execute("UPDATE knowledge_facts SET revision=revision+1 WHERE id=?", (fact["id"],))
         detail = {"rel": rel, "target_kind": target_kind, "target_id": target_id}
         result, changes = self._change_knowledge_fact(
@@ -878,7 +880,7 @@ class Knowledge:
         if answers:
             if not linked:
                 changes.extend(self._answer_removed(db, actor, envelope, target, was_closed))
-            elif not was_closed and target["field"] is not None:
+            elif closes_question:
                 changes.extend(self._set_question_answer(db, actor, envelope, target, fact["id"]))
             elif was_closed:
                 # Mark the new relationship so an earlier Record cannot undo it.
