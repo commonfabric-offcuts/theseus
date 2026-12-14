@@ -230,21 +230,17 @@ export class FolderSelection {
     const max = this.outline.bootstrap.limits?.folder_topic_ids;
     if (!Number.isSafeInteger(max)) return true;
     const selected = new Set(this.ids);
-    const current = selected.size || surface ? null : this.outline.currentTopicIn(outcome.id);
     if (range) {
       const rows = this.rows(outcome, surface).filter(row => row.getClientRects().length &&
         hasPlacement(surface ? surface.items.get(row.dataset.topicId) : this.outline.loadedTopic(row)));
       const target = rows.indexOf(link);
       if (target < 0) return true;
-      const opened = rows.filter(row => row.dataset.topicId === current?.id);
-      const anchor = opened.find(row => !row.hasAttribute('data-folder-alias')) ?? opened[0] ??
-        (this.anchor?.outcome === outcome ? this.anchor.link : null);
+      const anchor = this.anchor?.outcome === outcome ? this.anchor.link : null;
       const from = rows.indexOf(anchor), first = from < 0 ? target : from;
       if (!toggle) selected.clear();
       for (const row of rows.slice(Math.min(first, target), Math.max(first, target) + 1)) selected.add(row.dataset.topicId);
       this.anchor = { outcome, link: from < 0 ? link : anchor };
     } else {
-      if (current?.kind === 'topic' && !current.build && current.id !== item.id) selected.add(current.id);
       if (selected.has(item.id) && !hold) selected.delete(item.id);
       else selected.add(item.id);
       this.anchor = { outcome, link };

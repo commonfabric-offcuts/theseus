@@ -77,10 +77,19 @@ try {
   const undo = page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true });
   const command = kind => page.waitForResponse(response => response.url().endsWith('/api/command') &&
     response.request().postDataJSON().kind === kind);
+  const assertPicked = async ids => {
+    const picked = await outcome.locator('a.nav-item[aria-selected=true]:not(.ol-folder a)')
+      .evaluateAll(rows => rows.map(row => row.dataset.topicId).sort());
+    assert.deepEqual(picked, ids);
+    if (ids.length) await count(ids.length);
+    else await bar.waitFor({ state: 'hidden' });
+  };
   const assertSelection = async () => {
     await top(b).click({ modifiers: [mod] });
-    await count(2);
-    for (const id of [a, b]) {
+    await assertPicked([b]);
+    await top(c).click({ modifiers: [mod] });
+    await assertPicked([b, c]);
+    for (const id of [b, c]) {
       const style = await selected(top(id)).evaluate(node => {
         const css = getComputedStyle(node);
         return { background: css.backgroundColor, hairline: css.boxShadow };
@@ -89,18 +98,26 @@ try {
       assert.match(style.hairline, /inset/);
     }
     assert.equal(await top(a).getAttribute('aria-current'), 'page');
+    assert.notEqual(await top(a).getAttribute('aria-selected'), 'true');
+    await page.screenshot({ path: out + '/clicked-topics-dark.png' });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.screenshot({ path: out + '/clicked-topics-light.png' });
+    await page.emulateMedia({ colorScheme: 'dark' });
+
+    await top(c).click({ modifiers: [mod] });
+    await assertPicked([b]);
     await top(b).click({ modifiers: [mod] });
-    await count(1);
-    await selected(top(a)).waitFor();
-    await top(a).click({ modifiers: [mod] });
-    await bar.waitFor({ state: 'hidden' });
-    await top(a).click({ modifiers: [mod] });
-    await count(1);
+    await assertPicked([]);
+    await top(b).click({ modifiers: [mod] });
     await page.keyboard.press('Escape');
     await top(c).click({ modifiers: ['Shift'] });
-    await count(3);
+    await assertPicked([b, c]);
     await page.keyboard.press('Escape');
-    await bar.waitFor({ state: 'hidden' });
+
+    await top(a).click({ modifiers: [mod] });
+    await assertPicked([a]);
+    await page.keyboard.press('Escape');
+    await assertPicked([]);
     assert.equal(new URL(page.url()).searchParams.get('topic'), a);
   };
   const drag = async (from, to, kind = 'move') => {
@@ -145,10 +162,16 @@ try {
   if (scenario !== 'move') await assertSelection();
   if (scenario !== 'selection') {
     const moved = scenario === 'move' ? [a] : [a, b];
-    if (moved.length === 2) await top(b).click({ modifiers: [mod] });
+    if (moved.length === 2) {
+      await top(b).click({ modifiers: [mod] });
+      await top(a).click({ modifiers: [mod] });
+    }
     if (moved.length === 2) await page.screenshot({ path: out + '/selected.png' });
+    await top(a).focus();
     assert.deepEqual((await drag(top(a), head(dest))).changes.map(change => change.topic_id).sort(), moved);
     await confirmMoved(moved);
+    assert.equal(await head(dest).evaluate(node => node === document.activeElement), true,
+      'focus follows the moved row to the destination folder');
     await page.screenshot({ path: out + '/moved.png' });
     await undoMove();
     for (const id of moved) {
