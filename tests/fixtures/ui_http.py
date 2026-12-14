@@ -901,6 +901,15 @@ def main():
                         answer = command('participation.set', 'wiki-keeper-unrelated-participation',
                                          {'actor_id': 'fixture-keeper-a', 'present': True},
                                          {'topic_id': 't1'}, {'topic_revision': revision})
+                    elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_long_name':
+                        wiki_id = request['wiki_id']
+                        keeper_id, name = 'fixture-keeper-a', 'Archivist' + 'Reference' * 11
+                        revision = store().view(actor, 'knowledge_wiki', {'wiki_id': wiki_id})['topic_revision']
+                        command('wiki.update', 'wiki-keeper-long-name', {'keeper_id': keeper_id},
+                                {'wiki_id': wiki_id}, {'topic_revision': revision})
+                        with sqlite3.connect(str(path)) as fixture_db:
+                            fixture_db.execute('UPDATE actors SET name=? WHERE id=?', (name, keeper_id))
+                        answer = {'name': name}
                     elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_change':
                         wiki_id = request['wiki_id']
                         revision = store().view(actor, 'knowledge_wiki', {'wiki_id': wiki_id})['topic_revision']

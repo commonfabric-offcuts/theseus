@@ -20,15 +20,19 @@ try {
   const fixtures = await control({ method: 'wiki_keeper_setup' });
   const phone = width === '390';
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  const page = await browser.newPage({ viewport: { width: Number(width), height: 900 }, colorScheme: 'dark', reducedMotion: 'reduce',
-    ...(phone ? { isMobile: true, hasTouch: true } : {}) });
-  await page.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
-  page.setDefaultTimeout(12000);
   const reads = [];
-  page.on('pageerror', error => report.pageErrors.push(error.message));
-  page.on('request', request => {
-    if (new URL(request.url()).pathname === '/api/view') reads.push(request.postDataJSON().name);
-  });
+  const newPage = async () => {
+    const page = await browser.newPage({ viewport: { width: Number(width), height: 900 }, colorScheme: 'dark',
+      reducedMotion: 'reduce', ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+    await page.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
+    page.setDefaultTimeout(12000);
+    page.on('pageerror', error => report.pageErrors.push(error.message));
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/view') reads.push(request.postDataJSON().name);
+    });
+    return page;
+  };
+  const page = await newPage();
   let loseReceipt = false;
   await page.route('**/api/command', async route => {
     const write = route.request().postDataJSON();
@@ -55,10 +59,10 @@ try {
   const keeps = name => 'Kept by ' + name;
   const readKeeper = async wikiId => (await control({ method: 'agent_view', actor, name: 'knowledge_wiki',
     args: { wiki_id: wikiId } })).wiki.keeper_id;
-  const atTopic = async topic => {
-    await page.goto(origin + '/?topic=' + topic);
-    await page.locator('body[data-ready=true]').waitFor();
-    await page.getByRole('tab', { name: /^Knowledge/ }).click();
+  const atTopic = async (topic, target = page) => {
+    await target.goto(origin + '/?topic=' + topic);
+    await target.locator('body[data-ready=true]').waitFor();
+    await target.getByRole('tab', { name: /^Knowledge/ }).click();
   };
   const openWiki = name => page.getByRole('button', { name, exact: true }).click();
   const choose = async (label, option) => {
@@ -118,6 +122,7 @@ try {
   assert.equal(await readKeeper(fixtures.keeps), null);
   await trigger(blank).waitFor();
 
+  await page.waitForLoadState('networkidle');
   await wiki.getByRole('button', { name: '‹ Wikis' }).click();
   await page.getByRole('button', { name: 'Coastal research Learns' }).click();
   await trigger('Researched by Robin').waitFor();
@@ -136,13 +141,28 @@ try {
   await trigger('Researched by Avery').waitFor();
   assert.equal(await readKeeper(fixtures.learns), 'fixture-keeper-a');
   const setupReads = reads.filter(name => name === 'knowledge_wiki_setup').length;
-  await page.waitForLoadState('networkidle');
-  await atTopic(fixtures.reader_topic);
-  await openWiki('Shared records');
-  await line.getByText('Avery').waitFor();
-  assert.match(await line.innerText(), /Kept by Avery/);
-  assert.equal(await line.getByRole('button').count(), 0);
+  const reader = await newPage();
+  await atTopic(fixtures.reader_topic, reader);
+  await reader.getByRole('button', { name: 'Shared records', exact: true }).click();
+  const readOnly = reader.locator('.wiki-keeper');
+  await readOnly.getByText('Avery').waitFor();
+  assert.match(await readOnly.innerText(), /Kept by Avery/);
+  assert.equal(await readOnly.getByRole('button').count(), 0);
   assert.equal(reads.filter(name => name === 'knowledge_wiki_setup').length, setupReads);
+
+  if (phone) {
+    const { name } = await control({ method: 'wiki_keeper_long_name', wiki_id: fixtures.keeps });
+    const named = await newPage();
+    await atTopic('t1', named);
+    await named.getByRole('button', { name: 'Family records', exact: true }).click();
+    const button = named.locator('.wiki-keeper').getByRole('button', { name: keeps(name), exact: true });
+    await button.waitFor();
+    const fits = element => element.scrollWidth <= element.clientWidth + 1;
+    assert.equal(await button.evaluate(fits), true, 'the long keeper name fits the Home button');
+    await button.click();
+    const currentChoice = named.getByRole('menuitemcheckbox', { name, exact: true });
+    assert.equal(await currentChoice.evaluate(fits), true, 'the long name fits the picker');
+  }
   assert.ok(report.writes.every(write => [fixtures.keeps, fixtures.learns].includes(write.target.wiki_id) &&
     Object.keys(write.args).join(',') === 'keeper_id'));
   assert.deepEqual(report.pageErrors, []);
