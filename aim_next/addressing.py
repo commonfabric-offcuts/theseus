@@ -58,12 +58,13 @@ def leading_names(body, members):
         at = word.end()
 
 
-def topic_members(db, topic_id, writer):
+def topic_members(db, topic_id, writer, *, with_kind=False):
     """Who writing in the topic can be sent to by name: its active participants and the
     outcome's team, switched on, without the writer; (actor_id, name) pairs."""
     # Both sets are bounded (LIMITS topic_participants and workspace_members) and read by their keys.
-    return [(row[0], row[1]) for row in db.execute(
-        "SELECT a.id,a.name FROM (SELECT actor_id FROM topic_participants WHERE topic_id=?1 AND active=1 UNION "
+    fields = "a.id,a.name,a.kind" if with_kind else "a.id,a.name"
+    return [tuple(row) for row in db.execute(
+        "SELECT " + fields + " FROM (SELECT actor_id FROM topic_participants WHERE topic_id=?1 AND active=1 UNION "
         "SELECT actor_id FROM workspace_members WHERE workspace_id=(SELECT workspace_id FROM topics WHERE id=?1)) p "
         "JOIN actors a ON a.id=p.actor_id WHERE a.enabled=1 AND a.id<>?2 ORDER BY a.id", (topic_id, writer))]
 

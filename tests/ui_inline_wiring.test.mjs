@@ -6593,7 +6593,7 @@ for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('890 Build2
       field.value = 'Exact revised words'; field.handlers.input();
       if (ending === 'Use saved') {
         x.conflict(); await host.querySelector('[data-act="save"]').onclick(); await settle();
-        assert.equal(session.writing.state, 'conflict'); assert.equal(host.children[1].hidden, false);
+        assert.equal(session.writing.state, 'conflict'); assert.equal(host.querySelector('.message-edit-conflict').hidden, false);
         await host.querySelector('[data-act="saved"]').onclick();
       } else if (ending === 'Save') await host.querySelector('[data-act="save"]').onclick();
       else if (ending === 'Cancel') await host.querySelector('[data-act="cancel"]').onclick();
@@ -8859,7 +8859,7 @@ for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('909 ' + en
       field.value = 'Exact revised words'; field.handlers.input();
       if (ending === 'Use saved') {
         x.conflict(); await host.querySelector('[data-act="save"]').onclick(); await settle();
-        assert.equal(session.writing.state, 'conflict'); assert.equal(host.children[1].hidden, false);
+        assert.equal(session.writing.state, 'conflict'); assert.equal(host.querySelector('.message-edit-conflict').hidden, false);
         await host.querySelector('[data-act="saved"]').onclick();
       } else if (ending === 'Save') await host.querySelector('[data-act="save"]').onclick();
       else if (ending === 'Cancel') await host.querySelector('[data-act="cancel"]').onclick();

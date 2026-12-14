@@ -796,6 +796,10 @@ class Conversation:
         # Positions are part of publication, not a browser observation (item 731).
         from .dossier_order import published, published_root
         answers = parent["author_id"] if parent else None
+        if parent is not None and private is None:
+            from .health_watchers import edit_answered
+            if edit_answered(db, parent["id"], actor):
+                self._change(db, "actor", parent["author_id"], "answered_in", parent["id"], 1)
         positioned = {"id": message_id, "topic_id": topic_id, "seq": sequence, "author_id": actor, "private_to": private,
                       "addressees": snapshot["addressees"], "answers": answers}
         readers = set(self._message_readers(db, positioned, actor)) | set(audience)
@@ -1011,6 +1015,8 @@ class Conversation:
         if echo is not None:
             result["edit_echo"] = echo
         self._removal_fields(db, actor, [result])
+        from .message_edit import edit_ask_fields
+        edit_ask_fields(db, [result], actor)
         self._answered_in_fields(db, actor, [result])
         if row["author_id"] == mail_delivery.WATCHER:
             mail_delivery.add_to_read(db, actor, message_id, result)
@@ -1447,6 +1453,8 @@ class Conversation:
         self._answered_in_fields(db, actor, items)
         self._mark_message_files(db, actor, topic["id"], items, human=human)
         self._question_fields(db, actor, items)
+        from .message_edit import edit_ask_fields
+        edit_ask_fields(db, items, actor)
         from .ask_choice_views import reply_choice
         for item in items:
             if item["author_id"] == mail_delivery.WATCHER:
