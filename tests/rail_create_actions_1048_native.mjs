@@ -137,6 +137,64 @@ try {
         await outcomeName.focus();
         await page.locator('#topic-title').click();
       };
+      const checkSelectedFolder = async () => {
+        const folder = box(spacingFolder);
+        const name = folder.locator(':scope > .ol-folder-name');
+        const badge = name.locator('.unread-count');
+        const modifier = await page.evaluate(() => /Mac/.test(navigator.platform) ? 'Meta' : 'Control');
+        await name.click({ modifiers: [modifier] });
+        assert.equal(await name.getAttribute('aria-selected'), 'true');
+        assert.equal(await page.locator('html').getAttribute('data-look'), 'paper');
+        await name.hover();
+        const badgeStyle = await badge.evaluate(node => {
+          const style = getComputedStyle(node);
+          const painter = document.createElement('canvas').getContext('2d');
+          painter.fillStyle = style.color;
+          const color = painter.fillStyle;
+          painter.fillStyle = style.getPropertyValue('--count-ink').trim();
+          return { color, token: painter.fillStyle };
+        });
+        const verifyOutline = async state => {
+          const row = await name.boundingBox();
+          const icons = await folder.locator('.ol-folder-create-buttons').boundingBox();
+          const png = await page.screenshot({ path: out + '/1280-selected-folder-' + state + '.png', scale: 'css' });
+          return page.evaluate(async ({ url, row, icons }) => {
+            const img = new Image();
+            img.src = url;
+            await img.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = img.naturalWidth;
+            canvas.height = img.naturalHeight;
+            const pixels = canvas.getContext('2d');
+            pixels.drawImage(img, 0, 0);
+            const matches = (x, y) => {
+              const [red, green, blue] = pixels.getImageData(x, y, 1, 1).data;
+              return red === 72 && green === 140 && blue === 131;
+            };
+            const edges = [row.y, row.y + row.height - 1];
+            return edges.map(edge => {
+              const line = [Math.floor(edge), Math.ceil(edge)].find(y => matches(Math.round(row.x + 10), y));
+              const left = Math.ceil(icons.x);
+              const right = Math.floor(icons.x + icons.width);
+              if (line === undefined || right <= left) return false;
+              for (let x = left; x < right; x++) {
+                if (!matches(x, line)) return false;
+              }
+              return true;
+            });
+          }, { url: 'data:image/png;base64,' + png.toString('base64'), row, icons });
+        };
+        const hover = await verifyOutline('hover');
+        await button(`New topic in ${spacingName}`).click();
+        await page.mouse.move(650, 180);
+        const open = await verifyOutline('editor');
+        await folder.locator(':scope > .rail-line input').press('Escape');
+        await page.getByRole('button', { name: 'Clear selection' }).click();
+        run.selectedFolder = { badge: badgeStyle.color, hover, open };
+        assert.deepEqual(run.selectedFolder, {
+          badge: badgeStyle.token, hover: [true, true], open: [true, true],
+        });
+      };
       const command = async (kind, act) => {
         const result = page.waitForResponse(response => response.url().endsWith('/api/command') &&
           response.request().postDataJSON().kind === kind).then(async response => committed(await response.json()));
@@ -280,6 +338,7 @@ try {
         assert.deepEqual(items, expected);
       };
 
+      await page.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
       await page.goto(origin + '/?topic=t1');
       await page.locator('body[data-ready=true]').waitFor();
       await openRail();
@@ -294,6 +353,7 @@ try {
       } else {
         await page.mouse.move(650, 180);
         await checkRestingFolder();
+        await checkSelectedFolder();
         await checkControls(controls.outcome, '0');
         await checkControls(controls.folder, '0');
         await outcomeName.hover();

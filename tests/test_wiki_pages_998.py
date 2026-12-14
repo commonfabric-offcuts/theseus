@@ -13,8 +13,8 @@ class WikiPageCase(ReaderCase):
         return self.command("knowledge.page_create", {"name": name, "kind": kind},
                             {"topic_id": topic}, actor=actor, op=op)
 
-    def fact(self, words, topic="t1"):
-        receipt = self.command("knowledge.add", {"subject": "Observation", "words": words, "sources": []},
+    def fact(self, words, topic="t1", sources=()):
+        receipt = self.command("knowledge.add", {"subject": "Observation", "words": words, "sources": list(sources)},
                                {"topic_id": topic})
         return self.committed(receipt)["fact_id"]
 
@@ -57,6 +57,69 @@ class WikiPageCase(ReaderCase):
                          [(second,)])
         detail = self.sql("SELECT detail FROM knowledge_history WHERE operation_id='move-tree'")[0][0]
         self.assertEqual(json.loads(detail)["before"]["page_id"], first)
+
+    def test_sources_are_opt_in_and_only_readable_current_uses_are_counted(self):
+        page = self.committed(self.page())["page_id"]
+        whisper = self.committed(self.command("message.post", {
+            "body": "Private material.", "addressees": ["agent-a"], "whisper": True,
+        }, {"topic_id": "t1"}))["message_id"]
+        private = {"kind": "message", "ref": whisper, "label": "Private label"}
+        public = {"kind": "url", "ref": "https://example.test/public"}
+        other = {"kind": "url", "ref": "https://example.test/zoology"}
+        first = self.fact("First observation", sources=[private, public])
+        self.committed(self.place(first, page))
+        named_public = dict(public, label="Field guide")
+        self.committed(self.place(self.fact("Second observation", sources=[named_public, other]), page))
+        hidden = self.fact("Only private evidence", sources=[private])
+        self.committed(self.place(hidden, page))
+        retired = self.fact("Former observation", sources=[public])
+        self.committed(self.place(retired, page))
+        self.committed(self.command("knowledge.retire", target={"fact_id": retired},
+                                    expected={"fact_revision": 2}))
+        self.assertTrue(all("source" not in row for row in self.show(page)["items"]))
+        evidence = self.store.view("agent-b", "knowledge_page", {"page_id": page, "sources": True})
+        by_fact = {row["fact_id"]: row["source"] for row in evidence["items"]}
+        self.assertEqual(by_fact[first]["ref"], public["ref"])
+        self.assertIsNone(by_fact[hidden])
+        owner_sources = {row["fact_id"]: row["source"] for row in self.show(page, sources=True)["items"]}
+        self.assertEqual(owner_sources[first]["ref"], whisper)
+
+        def sources(actor, **args):
+            answer = self.store.view(actor, "knowledge_page_sources", {"page_id": page, **args})
+            self.assertNotIn("error", answer, answer)
+            return answer
+
+        first_page = sources("agent-b", limit=1)
+        cited, = first_page["items"]
+        self.assertEqual((cited["ref"], cited["label"], cited["count"]), (public["ref"], "Field guide", 2))
+        second_page = sources("agent-b", limit=1, cursor=first_page["next_cursor"])
+        self.assertEqual([(row["ref"], row["count"]) for row in second_page["items"]], [(other["ref"], 1)])
+        self.assertIsNone(second_page["next_cursor"])
+        self.assertEqual([(row["ref"], row["count"]) for row in sources("owner")["items"]],
+                         [(whisper, 2), (public["ref"], 2), (other["ref"], 1)])
+        self.rejected(self.store.view("outsider", "knowledge_page_sources", {"page_id": page}), "FORBIDDEN")
+        self.rejected(self.show(page, sources=1), "INVALID_ARGUMENT")
+
+    def test_a_draft_source_revision_does_not_increase_the_readable_usage(self):
+        page = self.committed(self.page())["page_id"]
+        note = "evidence-notebook"
+        self.committed(self.memory(note, actor="owner", draft=True))
+        self.committed(self.memory(note, actor="owner", revision=1, draft=False))
+        self.committed(self.memory(note, actor="owner", revision=2, draft=False))
+        for revision, label in [(1, "Draft label"), (2, "Field notebook"), (3, "")]:
+            source = {"kind": "page", "ref": note, "label": label}
+            fact = self.fact("From Notebook revision %d" % revision, sources=[source])
+            self.committed(self.place(fact, page))
+            # Existing Notes citations can pin an exact revision of a Notebook.
+            with sqlite3.connect(self.path) as db:
+                db.execute("UPDATE knowledge_sources SET revision=? WHERE fact_id=?", (revision, fact))
+        result = self.store.view("agent-b", "knowledge_page_sources", {"page_id": page})
+        item, = result["items"]
+        self.assertEqual((item["ref"], item["revision"], item["count"], item["label"]),
+                         (note, 3, 2, "Field notebook"))
+        result = self.store.view("owner", "knowledge_page_sources", {"page_id": page})
+        item, = result["items"]
+        self.assertEqual((item["ref"], item["count"], item["label"]), (note, 3, "Field notebook"))
 
     def test_one_value_replacement_survives_page_retirement(self):
         page = self.committed(self.page())["page_id"]
