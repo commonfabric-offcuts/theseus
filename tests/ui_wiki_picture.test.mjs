@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { nearestWikiPicturePin } from '../web/wiki-picture.mjs';
+import { nearestWikiPicturePin, wikiPictureRowKey } from '../web/wiki-picture.mjs';
 
 const pins = [
   { number: 1, x: 48, y: 40 },
@@ -26,4 +26,9 @@ test('overlapping edge targets select the nearer visible number', () => {
   const box = { left: 0, top: 0, width: 320, height: 180 };
   assert.equal(nearestWikiPicturePin(edge, box, 16, 90)?.number, 1);
   assert.equal(nearestWikiPicturePin(edge, box, 11.5, 90)?.number, 2);
+});
+
+test('row names match folded sharp S and preserve dotless I', () => {
+  assert.equal(wikiPictureRowKey('  STRAẞE '), wikiPictureRowKey('straSSe'));
+  assert.notEqual(wikiPictureRowKey('ı'), wikiPictureRowKey('I'));
 });

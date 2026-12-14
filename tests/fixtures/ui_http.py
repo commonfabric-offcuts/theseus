@@ -1369,7 +1369,8 @@ def main():
                         args = {"wiki_id": wiki, "page_id": page}
                         revision = store().view(actor, "knowledge_wiki_sections", args).get("picture_revision", 0)
                         op = "1150-offer-" + variant
-                        attached = published(op, [{"name": "Tidal chart.png", "png": [484, 280]}], keeper)
+                        size = [484, 16] if variant == "shallow" else [484, 280]
+                        attached = published(op, [{"name": "Tidal chart.png", "png": size}], keeper)
                         message = command("message.post", op + "-source", {
                             "body": "A synthetic chart of the unnamed test estuary.",
                             "divergence_reason": "Separate fixture source for the offered chart",
@@ -1378,7 +1379,8 @@ def main():
                         picture = {
                             "message_id": message, "media_id": attached[0]["id"], "noun": "plan" if variant == "newer" else "map",
                             "alt": request["alt"],
-                            "legend": [{"colour": "#447768", "words": "Open"}, {"colour": "#663344", "words": "Closed"}],
+                            "legend": [{"colour": "#447768", "words": "W" * 128 if variant == "shallow" else "Open"},
+                                       {"colour": "#663344", "words": "Closed"}],
                             "source": {"name": "Estuary survey", "date_ms": 1704067200000,
                                        "url": "https://example.org/estuary"},
                             "pins": [

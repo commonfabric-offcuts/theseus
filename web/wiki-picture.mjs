@@ -10,7 +10,7 @@ const decisionWords = { keep: 'kept', drop: 'dropped', remove: 'removed' };
 const highlightTimers = new WeakMap();
 
 export function wikiPictureRowKey(words) {
-  return [...words.trim().replace(/\s+/gu, ' ')].map(letter =>
+  return [...words.trim().replace(/\s+/gu, ' ').toLowerCase()].map(letter =>
     letter === 'ı' ? letter : letter.toUpperCase().toLowerCase()).join('').normalize('NFC');
 }
 
@@ -215,7 +215,7 @@ export class WikiPicture {
       const pins = item.pins ?? [];
       for (const pin of pins) {
         const button = this.frame.button('', event => {
-          const hit = event.detail ? nearestWikiPicturePin(pins, img.getBoundingClientRect(), event.clientX, event.clientY) : pin;
+          const hit = event.detail ? nearestWikiPicturePin(pins, stage.getBoundingClientRect(), event.clientX, event.clientY) : pin;
           if (!hit) return;
           if (modal) this.closePreview();
           void this.navigate(hit.target);
@@ -459,7 +459,7 @@ export class WikiPicture {
       this.status.textContent = words;
       try { await this.refresh(); }
       catch {
-        if (current()) this.status.textContent = words + ' The page couldn’t refresh.';
+        if (current()) this.status.textContent = words + ' The picture couldn’t be read again.';
       }
       if (current() && (this.doc.activeElement === before || this.doc.activeElement === this.doc.body)) {
         this.focusDestination();

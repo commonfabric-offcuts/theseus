@@ -913,6 +913,7 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   isolation: isolate;
   display: flow-root;
 }
+.wiki-picture-stage:has(.wiki-picture-pin) { min-inline-size: 44px; min-block-size: 44px; }
 .wiki-picture-stage > img {
   display: block;
   inline-size: 100%;
@@ -923,6 +924,7 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 }
 .wiki-picture-stage > img:not([src]) {
   inline-size: auto;
+  max-inline-size: 100%;
   block-size: auto;
   min-block-size: 44px;
 }
@@ -1003,8 +1005,14 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 .wiki-picture-source-link,
 .wiki-picture .wiki-picture-source-link:hover { color: var(--knowledge-accent); }
 .wiki-picture-source-link { display: inline-flex; align-items: center; min-block-size: 44px; }
-.wiki-picture-legend { display: inline-flex; align-items: center; gap: .3rem; }
-.wiki-picture-swatch { inline-size: .65rem; block-size: .65rem; border-radius: 50%; }
+.wiki-picture-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.wiki-picture-swatch { flex: none; inline-size: .65rem; block-size: .65rem; border-radius: 50%; }
 
 .wiki-picture-offer {
   margin-block-start: .5rem;

@@ -255,6 +255,25 @@ try {
   await ordinary.getByRole('button', { name: 'Remove', exact: true }).tap();
   await ordinary.getByText('Map removed.', { exact: true }).waitFor();
   await ordinary.getByRole('img', { name: pageAlt }).waitFor({ state: 'detached' });
+
+  const shallowAlt = 'A very shallow chart of the test inlet';
+  await offer('shallow', shallowAlt);
+  await page.locator('.wiki-contents-name').getByText('Tidal ecology', { exact: true }).click();
+  await loaded(waiting.getByRole('img', { name: shallowAlt }));
+  await waiting.getByRole('button', { name: 'Keep', exact: true }).tap();
+  await waiting.waitFor({ state: 'hidden' });
+  const shallow = picture.getByRole('img', { name: shallowAlt });
+  await loaded(shallow);
+  assert.ok((await shallow.boundingBox()).height < 44);
+  const bounds = await shallow.locator('..').evaluate(stage => {
+    const frame = stage.getBoundingClientRect();
+    const pin = stage.querySelector('.wiki-picture-pin').getBoundingClientRect();
+    return { stageBottom: frame.bottom, pinBottom: pin.bottom, pinHeight: pin.height };
+  });
+  assert.ok(bounds.pinBottom <= bounds.stageBottom + 0.5 && bounds.pinHeight === 44, JSON.stringify(bounds));
+  const legend = picture.getByText('W'.repeat(128), { exact: true });
+  assert.ok((await legend.boundingBox()).height > 25);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   assert.deepEqual(pageErrors, []);
   console.log('Verified first and newer offers, notice and focus, both layouts, source link, page navigation, and removal.');
 } finally {
