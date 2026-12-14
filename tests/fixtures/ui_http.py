@@ -870,6 +870,7 @@ def main():
                             "name": "Harbor Field Guide", "purpose": "learns", "keeps": "Life by the harbor",
                         }, topic)["result"]["wiki_id"]
                         name = "Harbor " + "F" * 293
+                        project_name = "Restore the pier and document the harbor survey"
                         command("workspace.create", "wiki-frame-source", {
                             "id": "wiki-frame-origin", "title": "Harbor survey", "team": [],
                         })
@@ -883,7 +884,7 @@ def main():
                         page_topics = {"Person": source, "Place": {"topic_id": "wiki-long-subtitle"}}
                         pages = {}
                         for index, (kind, label) in enumerate([
-                            ("Project", "Restore the pier"), ("Plant", "Harbor grass"), ("Person", name),
+                            ("Project", project_name), ("Plant", "Harbor grass"), ("Person", name),
                             ("Pet", "Milo"), ("Place", "West Pier"), ("constructor", "Harbor form"),
                         ]):
                             pages[kind] = command("knowledge.page_create", "wiki-frame-page-%d" % index, {
@@ -910,7 +911,7 @@ def main():
                                 "INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,?)",
                                 [(wiki, page, index) for index, page in enumerate(pages.values())])
                             fixture_db.execute("UPDATE knowledge_pages SET done_ms=1 WHERE id=?", (pages["Project"],))
-                        answer = {"wiki": wiki, "page": pages["Person"], "name": name,
+                        answer = {"wiki": wiki, "page": pages["Person"], "name": name, "project_name": project_name,
                                   "owner": actor, "health": facts["Health"]}
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_correct":
                         answer = command("knowledge.supersede", "wiki-frame-correct", {
