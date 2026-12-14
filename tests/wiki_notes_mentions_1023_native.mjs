@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const engine = process.env.AIM_ENGINE ?? 'chromium';
+const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const output = process.argv[2];
+await mkdir(output, { recursive: true });
+const report = { engine, checks: [], pageErrors: [] };
+let browser, page, stopFixture;
+try {
+  browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const width of [1280, 390]) {
+    const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py',
+      '--freshness', '--live', '--wiki-frame-fixture']);
+    const { control, exit, errors } = fixtureControl(fixture);
+    stopFixture = async () => {
+      fixture.stdin.end();
+      assert.equal((await exit).code, 0, errors());
+    };
+    const { origin } = await control({ method: 'ready' });
+    const seed = await control({ method: 'wiki_frame_setup', notes: true, mentions: true });
+    const mentions = () => control({ method: 'agent_view', actor: seed.owner, name: 'knowledge_page_note_mentions',
+      args: { page_id: seed.notes_page } });
+    const note = () => control({ method: 'agent_view', actor: seed.owner, name: 'memory_current',
+      args: { item_id: seed.note } });
+    page = await browser.newPage({
+      viewport: { width, height: 900 }, hasTouch: width === 390, reducedMotion: width === 390 ? 'reduce' : 'no-preference',
+    });
+    page.setDefaultTimeout(12000);
+    page.on('pageerror', error => report.pageErrors.push(error.message));
+    const reads = [];
+    page.on('request', request => {
+      if (request.url().endsWith('/api/view')) reads.push(request.postDataJSON().name);
+    });
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    assert.ok(!reads.includes('knowledge_page_note_mentions'));
+    await page.getByRole('tab', { name: /^Knowledge/ }).click();
+    await page.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
+    const frame = page.locator('.wiki-page-frame');
+    assert.ok(!reads.includes('knowledge_page_note_mentions'));
+    await frame.getByRole('button', { name: seed.project_name + ' New ✓ done' }).click();
+    const editor = frame.locator('.wiki-notes-editor');
+    const cards = () => editor.getByRole('button', { name: 'Cards', exact: true }).click();
+    const text = () => editor.getByRole('button', { name: 'Text', exact: true }).click();
+    const writing = editor.getByLabel('Notebook writing', { exact: true });
+    await editor.locator('.deck-opening').getByText('The survey ends here.').waitFor();
+    const before = (await note()).body;
+    const pause = () => page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      response.request().postDataJSON().kind === 'knowledge.page_notes_pause').then(response => response.json());
+    await text();
+    await writing.fill(before + '\n\n🌿 Please ask ');
+    await writing.pressSequentially('@fixture-notebook');
+    const agentOption = editor.getByRole('option').filter({ hasText: seed.mention_agent });
+    await agentOption.waitFor();
+    await writing.press('Enter');
+    const agentParagraph = `🌿 Please ask @${seed.mention_agent} about the pier.`;
+    await writing.fill(before + '\n\n' + agentParagraph + '\n\nAlso ask ');
+    await writing.pressSequentially('@fixture-notes');
+    const personOption = editor.getByRole('option').filter({ hasText: seed.mention_person });
+    await personOption.waitFor();
+    if (width === 390) await personOption.tap(); else await writing.press('Tab');
+    assert.ok((await writing.inputValue()).endsWith(`@${seed.mention_person} `));
+    const personParagraph = `Also ask @${seed.mention_person} about the tide.`;
+    const savedPause = pause();
+    await writing.fill(before + '\n\n' + agentParagraph + '\n\n' + personParagraph);
+    assert.equal((await savedPause).status, 'committed');
+    await cards();
+    const row = editor.locator('.wiki-notes-mention-row');
+    await row.getByText('working…', { exact: true }).waitFor();
+    assert.equal(await row.count(), 1);
+    assert.equal(await editor.locator('.wiki-notes-agent-pill').textContent(), '@' + seed.mention_agent);
+    const plain = editor.getByText(personParagraph, { exact: true });
+    assert.equal(await plain.locator('.wiki-notes-agent-pill').count(), 0);
+    assert.equal(await frame.getByRole('link', { name: 'Open thread ›' }).count(), 1);
+    const [paragraphBox, cardBox] = await Promise.all([
+      row.locator('.md-p').first().boundingBox(), row.locator('.wiki-notes-mention').boundingBox(),
+    ]);
+    assert.ok(width === 390 ? cardBox.y >= paragraphBox.y + paragraphBox.height - 1 : cardBox.x > paragraphBox.x);
+    if (width === 390) {
+      assert.equal(await row.locator('.wiki-notes-mention-working').evaluate(node =>
+        getComputedStyle(node, '::before').animationName), 'none');
+    }
+    const initial = (await mentions()).items;
+    assert.equal(initial.length, 2);
+    const agent = initial.find(item => item.recipient === seed.mention_agent);
+    assert.ok(agent);
+    const url = new URL(await row.getByRole('link', { name: 'Open thread ›' }).getAttribute('href'), origin);
+    assert.equal(url.searchParams.get('message'), agent.message_id);
+
+    await control({ method: 'agent_message', operation_id: 'wiki-notes-mentions-answer',
+      reply_to: agent.message_id, body: 'The pier opens at dawn.', reply_without_quote: 'Answer from the harbor guide.' });
+    const folded = row.locator('summary');
+    await folded.getByText(/answered/).waitFor();
+    const answer = row.getByText('The pier opens at dawn.', { exact: true });
+    await answer.waitFor();
+    await folded.click();
+    await answer.waitFor({ state: 'hidden' });
+    await folded.click();
+    await answer.waitFor();
+
+    await text();
+    const moved = pause();
+    await writing.fill(agentParagraph + '\n\n' + before + '\n\n' + personParagraph);
+    assert.equal((await moved).status, 'committed');
+    await cards();
+    await row.getByText('The pier opens at dawn.', { exact: true }).waitFor();
+    assert.ok(await editor.locator('.deck-opening').evaluate(node =>
+      node.firstElementChild.matches('.wiki-notes-mention-row')));
+    assert.deepEqual(new Set((await mentions()).items.map(item => item.message_id)),
+      new Set(initial.map(item => item.message_id)));
+    await page.screenshot({ path: join(output, `mentions-${width}.png`) });
+
+    await text();
+    const removed = pause();
+    await writing.fill(before + '\n\n' + personParagraph);
+    assert.equal((await removed).status, 'committed');
+    await cards();
+    const earlier = frame.locator('details.wiki-notes-earlier-mentions');
+    await earlier.getByText('Earlier mentions · 1', { exact: true }).waitFor();
+    assert.equal(await row.count(), 0);
+    await earlier.locator(':scope > summary').click();
+    await earlier.getByText('The pier opens at dawn.', { exact: true }).waitFor();
+    assert.equal((await mentions()).items.find(item => item.message_id === agent.message_id).earlier, true);
+    report.checks.push({ width, firstClick: true, oneNoticePerMention: true, moved: true, earlier: true });
+    await page.close();
+    await stopFixture();
+    stopFixture = null;
+  }
+  assert.deepEqual(report.pageErrors, []);
+} catch (error) {
+  report.failure = error.stack;
+  if (page && !page.isClosed()) {
+    report.text = await page.locator('#topic-knowledge').innerText().catch(() => null);
+    await page.screenshot({ path: join(output, 'failure.png') }).catch(() => {});
+  }
+  throw error;
+} finally {
+  await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+  await browser?.close();
+  await stopFixture?.();
+}

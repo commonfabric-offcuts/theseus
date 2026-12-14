@@ -1033,6 +1033,15 @@ def main():
                                 }, {"wiki_id": wiki, "topic_id": "t1"}, sender=agent)
                                 assert result["status"] == "committed", result
                             answer.update(note=note, notes_page=page, line=line)
+                            if request.get("mentions"):
+                                person = "fixture-notes-reader"
+                                store().register_actor(person, "human", "Notes reader")
+                                workspace = store().view(actor, "workspace", {"workspace_id": "w1"})["workspace"]
+                                joined = command("workspace.member_set", "wiki-notes-mentions-person",
+                                                 {"actor_id": person, "present": True}, {"workspace_id": "w1"},
+                                                 {"workspace_revision": workspace["version"]})
+                                assert joined["status"] == "committed", joined
+                                answer.update(mention_agent=agent, mention_person=person)
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_correct":
                         answer = command("knowledge.supersede", "wiki-frame-correct", {
                             "subject": "Vet", "words": "Harbor health checked again", "sources": [],
