@@ -329,7 +329,7 @@ export class WikiProposed {
       this.selected.clear();
       if (attempt.terminal.status === 'rejected') {
         this.feedback = attempt.terminal.error?.message || 'Theseus refused the change.';
-        if (!this.current() && this.wikiCurrent()) showDossierUndo(this.doc, this.feedback);
+        if (!this.current() && this.wikiCurrent()) this.notice(this.feedback);
       }
       if (attempt.completed && this.wikiCurrent()) {
         if (attempt.kind === 'record') {
@@ -354,17 +354,23 @@ export class WikiProposed {
       const receipt = await this.run(attempt);
       if (this.wikiCurrent()) await this.changed();
       if (receipt?.status === 'committed') {
-        showDossierUndo(this.doc, 'Returned ' + amount(count, 'fact') + ' to Proposed');
+        this.notice('Returned ' + amount(count, 'fact') + ' to Proposed');
       } else {
         const progress = requests.length > 1 && attempt.completed
           ? 'Returned ' + amount(attempt.completed, 'fact') + ' to Proposed. ' : '';
         if (receipt) {
-          showDossierUndo(this.doc, progress + (receipt.error?.message || 'Could not undo that change.'));
+          this.notice(progress + (receipt.error?.message || 'Could not undo that change.'));
         } else {
-          showDossierUndo(this.doc, progress + 'Undo was not confirmed.', undo, undefined, 'Retry Undo');
+          this.notice(progress + 'Undo was not confirmed.', undo, 'Retry Undo');
         }
       }
     };
-    showDossierUndo(this.doc, verb + ' ' + amount(count, 'fact'), undo, undefined, 'Undo');
+    this.notice(verb + ' ' + amount(count, 'fact'), undo);
+  }
+
+  notice(words, undo, label = 'Undo') {
+    showDossierUndo(this.doc, words, undo, undefined, label, {
+      onNotice: notice => notice.classList.add('wiki-proposal-notice'),
+    });
   }
 }

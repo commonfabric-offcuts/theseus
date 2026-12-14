@@ -76,14 +76,12 @@ try {
 
   const pageName = rail.getByRole('button', { name: /^Sam Rivera/ });
   const routePattern = '**/api/command';
-  const arrived = Promise.withResolvers();
   const allow = Promise.withResolvers();
   const resumed = Promise.withResolvers();
   let intercepted = false;
   const deferRecord = async route => {
     if (route.request().postDataJSON().kind !== 'knowledge.record_proposed') return route.fallback();
     intercepted = true;
-    arrived.resolve();
     await allow.promise;
     try {
       await route.continue();
@@ -94,8 +92,11 @@ try {
   await page.route(routePattern, deferRecord);
   try {
     await selectRecord.check();
-    await queue.getByRole('button', { name: 'Record selected', exact: true }).click();
-    await arrived.promise;
+    await Promise.all([
+      page.waitForRequest(request => request.url().endsWith('/api/command') &&
+        request.postDataJSON().kind === 'knowledge.record_proposed'),
+      queue.getByRole('button', { name: 'Record selected', exact: true }).click(),
+    ]);
     await rail.getByRole('button', { name: 'Rivera household', exact: true }).click();
     await queue.waitFor({ state: 'detached' });
     await badge(3).click();
@@ -160,7 +161,11 @@ try {
     if (request.kind !== 'knowledge.record_proposed') return route.fallback();
     retried.push(request.operation_id);
     if (retried.length !== 1) return route.continue();
-    const response = await route.fetch();
+    const headers = await route.request().allHeaders();
+    delete headers['content-length'];
+    const response = await fetch(route.request().url(), {
+      method: 'POST', headers, body: route.request().postData(), signal: AbortSignal.timeout(8000),
+    });
     assert.equal((await response.json()).status, 'committed');
     await route.abort();
   };
