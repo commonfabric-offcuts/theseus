@@ -1035,13 +1035,16 @@ def main():
                             answer.update(note=note, notes_page=page, line=line)
                             if request.get("mentions"):
                                 person = "p-00000000000000000000000000001023"
+                                namesake = "p-00000000000000000000000000010231"
                                 store().register_actor(person, "human", "Notes reader")
-                                workspace = store().view(actor, "workspace", {"workspace_id": "w1"})["workspace"]
-                                joined = command("workspace.member_set", "wiki-notes-mentions-person",
-                                                 {"actor_id": person, "present": True}, {"workspace_id": "w1"},
-                                                 {"workspace_revision": workspace["version"]})
-                                assert joined["status"] == "committed", joined
-                                answer.update(mention_agent=agent, mention_person=person)
+                                store().register_actor(namesake, "human", agent)
+                                for member in (person, namesake):
+                                    workspace = store().view(actor, "workspace", {"workspace_id": "w1"})["workspace"]
+                                    joined = command("workspace.member_set", "wiki-notes-mentions-" + member,
+                                                     {"actor_id": member, "present": True}, {"workspace_id": "w1"},
+                                                     {"workspace_revision": workspace["version"]})
+                                    assert joined["status"] == "committed", joined
+                                answer.update(mention_agent=agent, mention_person=person, mention_namesake=namesake)
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_correct":
                         answer = command("knowledge.supersede", "wiki-frame-correct", {
                             "subject": "Vet", "words": "Harbor health checked again", "sources": [],

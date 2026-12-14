@@ -87,6 +87,15 @@ function textOffset(node, offset) {
   return start;
 }
 
+function uniqueNames(people, keyOf) {
+  const byKey = new Map();
+  for (const person of people) {
+    const key = keyOf(person)?.toLowerCase();
+    if (key) byKey.set(key, byKey.has(key) ? null : person.id);
+  }
+  return byKey;
+}
+
 // Walk the paragraph's formatted text once. Repeated mentions in one text
 // node are decorated together without re-reading the paragraph for each one.
 function decorateMentions(location, tokens, name) {
@@ -138,6 +147,8 @@ export class WikiNoteMentions {
     this.rows = [];
     this.pageCount = 1;
     this.people = new Map();
+    this.peopleById = new Map();
+    this.peopleByName = new Map();
     this.groups = new Map();
     this.pills = [];
     this.cards = new Map();
@@ -183,6 +194,9 @@ export class WikiNoteMentions {
         return [id, { ...person, id, preferName: person.kind === 'human',
           choiceLabel: name ? () => name : undefined }];
       }));
+      const listed = [...this.people.values()];
+      this.peopleById = uniqueNames(listed, person => person.id);
+      this.peopleByName = uniqueNames(listed.filter(person => person.enabled !== false), person => person.name);
       this.updateChoices();
       this.repaint();
     } catch {
@@ -305,12 +319,15 @@ export class WikiNoteMentions {
 
   pillsFor(row, body, start, end, location) {
     const person = this.people.get(row.recipient);
-    const names = [row.recipient, person?.name].filter(Boolean).map(name => name.toLowerCase());
     const plain = row.recipient_kind === 'human' ? actorName(person ?? { id: row.recipient }) : null;
     const tokens = [];
     for (const match of body.slice(start, end).matchAll(/(?:^|[\s([{,:;!?])(@[A-Za-z0-9_.-]+)(?=$|[\s,;:!?)}\]])/g)) {
       const token = match[1].replace(/\.+$/, '');
-      if (!names.includes(token.slice(1).toLowerCase())) continue;
+      const spelling = token.slice(1), folded = spelling.toLowerCase();
+      const recipient = spelling === row.recipient || this.people.has(spelling) ? spelling
+        : this.peopleById.has(folded) ? this.peopleById.get(folded)
+        : this.peopleByName.get(folded);
+      if (recipient !== row.recipient) continue;
       const at = location.offset + match.index + match[0].length - match[1].length;
       tokens.push({ start: at, end: at + token.length, text: token });
     }

@@ -56,10 +56,10 @@ try {
     await text();
     await writing.fill(before + '\n\n🌿 Please ask ');
     await writing.pressSequentially('@fixture-notebook');
-    const agentOption = editor.getByRole('option').filter({ hasText: seed.mention_agent });
+    const agentOption = editor.getByRole('option', { name: '@' + seed.mention_agent, exact: true });
     await agentOption.waitFor();
     await writing.press('Enter');
-    const agentParagraph = `🌿 Please ask @${seed.mention_agent} about the pier.`;
+    const agentParagraph = `🌿 Please ask @${seed.mention_agent} about the pier, then tell @${seed.mention_namesake}.`;
     await writing.fill(before + '\n\n' + agentParagraph + '\n\nAlso ask ');
     await writing.pressSequentially('@Notes');
     const personOption = editor.getByRole('option', { name: '@Notes reader', exact: true });
@@ -100,7 +100,7 @@ try {
     assert.equal(await row.count(), 1);
     assert.equal(await editor.locator('.wiki-notes-agent-pill').textContent(), '@' + seed.mention_agent);
     const plain = editor.locator('.wiki-notes-person-name');
-    assert.deepEqual(await plain.allTextContents(), ['Notes reader', 'Notes reader']);
+    assert.deepEqual(await plain.allTextContents(), [seed.mention_agent, 'Notes reader', 'Notes reader']);
     assert.equal(await plain.locator('.wiki-notes-agent-pill').count(), 0);
     assert.equal(await frame.getByRole('link', { name: 'Open thread ›' }).count(), 1);
     const [paragraphBox, cardBox] = await Promise.all([
@@ -112,7 +112,7 @@ try {
         getComputedStyle(node, '::before').animationName), 'none');
     }
     const initial = (await mentions()).items;
-    assert.equal(initial.length, 2);
+    assert.equal(initial.length, 3);
     const agent = initial.find(item => item.recipient === seed.mention_agent);
     assert.ok(agent);
     const url = new URL(await row.getByRole('link', { name: 'Open thread ›' }).getAttribute('href'), origin);
