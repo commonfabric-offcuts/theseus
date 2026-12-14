@@ -5,8 +5,9 @@ A landing wraps its suite:    python3 tools/lane_lock.py landing --label "398 11
 Anyone reads who holds what:  python3 tools/lane_lock.py status
 
 A run waits while a landing is pending or running, then takes one of the run slots.
-While a release comparison waits for a slot, its shared priority-pending flock
-lets other comparisons contend and keeps ordinary runs from claiming a slot.
+While a release comparison waits for admission, its shared priority-pending
+flock lets other comparisons contend and keeps ordinary runs from claiming a
+slot. It stays registered when it gives a slot back for a pending landing.
 A landing first marks itself pending, so no new run starts, then waits for the runs
 already started to end. Every lock is a kernel flock on an open file, and the wrapped command
 inherits that file, so the lock is held until both the wrapper and its command have exited,
@@ -182,10 +183,7 @@ def take_slot(directory, label, slots, waits, poll=1.0, *, priority=False):
     run with every slot taken tries them all again each second."""
     started = None
     priority_path = directory / 'priority-pending'
-    announced = None
     try:
-        if priority:
-            announced = Held(priority_path, fcntl.LOCK_SH)
         while True:
             if priority:
                 slot, reason = scan_slots(directory, label, slots), None
@@ -193,13 +191,14 @@ def take_slot(directory, label, slots, waits, poll=1.0, *, priority=False):
                 slot, reason = scan_normal_slots(directory, label, slots, priority_path)
             if slot is not None:
                 return slot
+            if reason and holder(directory / 'landing-pending'):
+                # Close this slot-wait interval before waiting for the landing.
+                return None
             if started is None:
                 started = (time.time_ns() // 1000000, time.monotonic_ns())
                 say((reason or 'all {} run slots are in use'.format(slots)) + '; waiting')
             time.sleep(poll)
     finally:
-        if announced is not None:
-            announced.release()
         if started is not None:
             started_ms, started_ns = started
             waits.append((started_ms, time.monotonic_ns() - started_ns))
@@ -216,25 +215,38 @@ def run_child(command, held, *, env=None, descriptors=()):
     return child.wait()
 
 
+def wait_for_landing(directory):
+    path = directory / 'landing-pending'
+    pending = holder(path) or {}
+    say('a landing is pending ({}); waiting for it to end'.format(pending.get('label')))
+    # Passing through the pending lock means that landing has ended.
+    Held(path, fcntl.LOCK_SH).release()
+
+
 def admit(directory, label, slots, waits, *, priority=False):
     """A slot and the shared running lock, taken only while no landing is pending. A run waiting
     for capacity holds no landing lock, so it cannot keep a pending landing from draining."""
-    while True:
-        slot = take_slot(directory, label, slots, waits, priority=priority)
-        try:
-            gate = Held(directory / 'landing-pending', fcntl.LOCK_SH, blocking=False)
-        except BlockingIOError:
-            slot.release()
-            pending = holder(directory / 'landing-pending')
-            say('a landing is pending ({}); waiting for it to end'.format((pending or {}).get('label')))
-            # Passing through the pending lock means that landing has ended.
-            Held(directory / 'landing-pending', fcntl.LOCK_SH).release()
-            continue
-        try:
-            # With the pending lock held shared, no landing is pending or running, so this does not wait.
-            return slot, Held(directory / 'landing-running', fcntl.LOCK_SH)
-        finally:
-            gate.release()
+    announced = Held(directory / 'priority-pending', fcntl.LOCK_SH) if priority else None
+    try:
+        while True:
+            slot = take_slot(directory, label, slots, waits, priority=priority)
+            if slot is None:
+                wait_for_landing(directory)
+                continue
+            try:
+                gate = Held(directory / 'landing-pending', fcntl.LOCK_SH, blocking=False)
+            except BlockingIOError:
+                slot.release()
+                wait_for_landing(directory)
+                continue
+            try:
+                # With the pending lock held shared, the running lock does not wait for landing.
+                return slot, Held(directory / 'landing-running', fcntl.LOCK_SH)
+            finally:
+                gate.release()
+    finally:
+        if announced is not None:
+            announced.release()
 
 
 class AdmissionInterrupted(BaseException):

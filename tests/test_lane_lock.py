@@ -175,6 +175,42 @@ class LaneLockTest(unittest.TestCase):
             release.touch()
             self.assertEqual(proc.wait(WAIT), 0)
 
+    def test_priority_comparison_keeps_first_slot_when_landing_ends(self):
+        landing, landing_started, landing_release = self.start('landing', 'landing first', 'landing')
+        self.until(landing_started.exists, 'the landing starts')
+        priority, priority_started, priority_release = self.start('run', 'release comparison', 'priority', priority=True)
+        self.until(lambda: 'a landing is pending' in self.stderr_so_far(priority), 'the comparison waits behind landing')
+        priority.send_signal(signal.SIGSTOP)
+        try:
+            normal_runs = [self.start('run', 'ordinary {}'.format(index), 'normal{}'.format(index))
+                           for index in range(3)]
+            for proc, _, _ in normal_runs:
+                self.until(lambda: 'a landing is pending' in self.stderr_so_far(proc), 'ordinary run waits for the landing')
+            self.assertFalse(priority_started.exists())
+            self.assertTrue(all(not started.exists() for _, started, _ in normal_runs))
+            landing_released_ms = time.time_ns() // 1000000
+            landing_release.touch()
+            self.assertEqual(landing.wait(WAIT), 0)
+            self.stays(lambda: all(not started.exists() for _, started, _ in normal_runs),
+                       'ordinary runs wait for the comparison after landing ends', seconds=1.1)
+            for proc, _, _ in normal_runs:
+                self.until(lambda: 'release comparison is waiting' in self.stderr_so_far(proc),
+                           'ordinary slot wait begins after landing')
+        finally:
+            priority.send_signal(signal.SIGCONT)
+        self.until(priority_started.exists, 'the waiting comparison starts after the landing')
+        self.assertIn('run-slot-0: release comparison (', self.status())
+        priority_release.touch()
+        self.assertEqual(priority.wait(WAIT), 0)
+        for proc, started, release in normal_runs:
+            self.until(started.exists, 'ordinary run starts after the comparison is admitted')
+            release.touch()
+            self.assertEqual(proc.wait(WAIT), 0)
+        wait_log = Path(self.env['THESEUS_LOCK_DIR']) / 'run-slot-waits.jsonl'
+        waits = [json.loads(line) for line in wait_log.read_text().splitlines()]
+        self.assertEqual(len(waits), 3)
+        self.assertTrue(all(wait['started_ms'] >= landing_released_ms for wait in waits))
+
     def test_a_run_returns_its_command_exit_code_and_shows_in_status_while_it_runs(self):
         proc, marker, release = self.start('run', '1174 green', 'one', code=3)
         self.until(marker.exists, 'the run starts')
