@@ -548,6 +548,7 @@ export class WikiPageFrame {
         ...this.research, host, wikiId: this.wiki.id, read: this.read, current,
         discussions: this.discussions,
         canPaint: this.canPaintWikiList.bind(this),
+        frame: this, renderers: viewRenderers,
         openPage: id => this.openPage(id, true),
         openHomePage: id => this.openPage(id, true, null, null, true),
         refreshContents: () => this.active() ? this.loadContents() : null,

@@ -589,6 +589,14 @@ fact list with `wiki_id` and an optional section. Core checks active
 membership and both outcomes each time the frame reads. Each of these reads
 runs only after entering Knowledge or opening a wiki.
 
+On a research wiki’s own Home, pass `overview: true` to the section read.
+It excludes Notes and Open questions, preserves page order, and includes
+each section’s configured `kind` (or `sentences`). The first response also
+includes `total_sections` and `has_notes`, which indicates saved Notes or
+facts filed in Notes. It returns a bounded page with the standard section cursor. Research
+Home initially requests four sections and only reads content for displayed
+sections. Facts for the front page go on Home.
+
 The Read mode of each Wiki tab starts with its pinned values, followed by
 the section's fact sentences. Fields is the complete field/value list for
 that section, including unpinned facts. Pinned values appear in the panel
