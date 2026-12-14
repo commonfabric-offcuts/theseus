@@ -14,6 +14,16 @@ export class WikiSuggestions {
 
   dispose() { this.reading?.abort(); }
 
+  currentSuggestion() {
+    return this.items.find(item => item.id === this.selected) ?? this.items[0];
+  }
+
+  bannerKey(suggestion) {
+    const queue = this.queue;
+    const locked = Boolean(queue.pendingActions.get(this.id) || this.refreshing);
+    return suggestion && JSON.stringify([suggestion, queue.wikiName, this.canCreate, this.canDismiss, locked]);
+  }
+
   async load(more = false) {
     const queue = this.queue;
     const cursor = more ? this.cursor : null;
@@ -21,12 +31,14 @@ export class WikiSuggestions {
     this.dispose();
     const reading = this.reading = new AbortController();
     const current = () => queue.current() && !reading.signal.aborted;
-    const unheld = async () => {
-      while (current() && queue.pressing()) await queue.pressHold.over();
+    const canPaint = async (keepBanner = true) => {
+      const keepsPressedBanner = () => keepBanner && this.banner && queue.pressHold?.within(this.banner) &&
+        this.bannerKey(this.currentSuggestion()) === this.drawn;
+      while (current() && queue.pressing() && !keepsPressedBanner()) await queue.pressHold.over();
       return current();
     };
     if (!queue.hasSuggestions) {
-      if (!await unheld()) return;
+      if (!await canPaint(false)) return;
       this.items = [];
       this.count = 0;
       this.selected = this.cursor = null;
@@ -55,7 +67,7 @@ export class WikiSuggestions {
     } catch (error) {
       if (current()) this.error = error.message || 'Couldn’t read possible wikis.';
     } finally {
-      if (await unheld()) {
+      if (await canPaint()) {
         this.loading = false;
         this.paint();
       }
@@ -65,14 +77,14 @@ export class WikiSuggestions {
   paint() {
     const queue = this.queue;
     const pending = queue.pendingActions.get(this.id);
-    const suggestion = this.items.find(item => item.id === this.selected) ?? this.items[0];
+    const suggestion = this.currentSuggestion();
     const snapshot = JSON.stringify([this.items, this.selected, this.count, this.expanded, this.cursor,
       queue.wikiName, this.canCreate, this.canDismiss, this.error, this.loading, Boolean(pending), Boolean(pending?.flight), Boolean(this.refreshing)]);
     if (snapshot === this.snapshot) return;
     this.snapshot = snapshot;
     this.root.hidden = !suggestion && !pending && !this.error;
     const locked = Boolean(pending || this.refreshing);
-    const drawn = suggestion && JSON.stringify([suggestion, queue.wikiName, this.canCreate, this.canDismiss, locked]);
+    const drawn = this.bannerKey(suggestion);
     // An unchanged banner stays in the page: rebuilding it under a press would lose the press.
     if (drawn !== this.drawn) this.banner = null;
     this.drawn = drawn;

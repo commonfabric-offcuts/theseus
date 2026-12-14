@@ -95,7 +95,7 @@ try {
     }
     assert(keptWords, label + ' replaced its unchanged words during a press');
   };
-  await frame.getByRole('button', { name: 'Passport ending 0123', exact: true }).waitFor();
+  await frame.getByText('Passport ending 0123').waitFor();
   await pressDuringRefresh(tell, 'Taylor Rivera');
   const sheet = page.locator('#new-message-sheet');
   const subject = sheet.getByRole('button', { name: 'Remove subject: Sam Rivera' });
