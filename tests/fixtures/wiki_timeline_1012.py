@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+import sqlite3
+
+
+DAY = 86_400_000
+
+
+def add_fact(command, page, key, words, date, sources=()):
+    fact = command("knowledge.add", "timeline-add-" + key, {
+        "subject": words, "words": words, "sources": list(sources),
+    }, {"topic_id": "t1"})["result"]
+    return command("knowledge.place", "timeline-place-" + key, {
+        "page_id": page, "field": "Milestone", "section": "Milestones", "date_ms": date,
+    }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})["result"]
+
+
+def setup(command, path, day):
+    wiki = command("wiki.create", "timeline-wiki", {
+        "name": "Harbor Plan", "purpose": "keeps",
+    }, {"topic_id": "t1"})["result"]["wiki_id"]
+    page = command("knowledge.page_create", "timeline-page", {
+        "name": "Pier renovation", "kind": "Project",
+    }, {"topic_id": "t1"})["result"]["page_id"]
+    with sqlite3.connect(str(path)) as db:
+        db.execute("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,0)", (wiki, page))
+    add_fact(command, page, "survey", "Site survey", day - DAY,
+             [{"kind": "url", "ref": "https://example.com/survey", "label": "Survey plans"}])
+    add_fact(command, page, "prepare", "Prepare the pier", day + 2 * DAY)
+    add_fact(command, page, "open", "Open the pier", day + 7 * DAY)
+    for number in range(20):
+        add_fact(command, page, "followup-%d" % number, "Follow-up %02d" % number,
+                 day + (number + 10) * DAY)
+    command("knowledge.task_add", "timeline-task", {
+        "subject": "Collect keys", "words": "Collect keys", "sources": [],
+        "section": "Milestones", "date_ms": day + DAY,
+    }, {"page_id": page})
+    add_fact(command, page, "undated", "Undated item", None)
+    command("knowledge.page_view_set", "timeline-setting", {
+        "section": "Milestones", "kind": "timeline", "order": "date",
+    }, {"page_id": page}, {"view_revision": 0})
+    return {"page": page}

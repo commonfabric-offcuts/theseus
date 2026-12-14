@@ -864,6 +864,15 @@ def main():
                                              {"fact_id": latest["fact_id"]},
                                              {"fact_revision": latest["fact_revision"]})["result"]
                         answer = {"latest": latest["fact_id"], "facts": facts}
+                    elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_setup":
+                        from fixtures.wiki_timeline_1012 import setup
+                        answer = setup(command, path, request["day"])
+                    elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_add":
+                        from fixtures.wiki_timeline_1012 import add_fact
+                        answer = add_fact(command, request["page"], "permit", "Permit signed", request["day"])
+                    elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_rename":
+                        answer = command("knowledge.page_rename", "timeline-rename", {"name": request["name"]},
+                                         {"page_id": request["page"]})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-frame-create", {
