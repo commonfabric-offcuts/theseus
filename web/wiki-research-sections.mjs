@@ -1,4 +1,4 @@
-import { appendWikiSentences } from './wiki-section-facts.mjs';
+import { appendWikiSentences, resetWikiProse } from './wiki-section-facts.mjs';
 
 const firstSections = 4;
 const nextSections = 20;
@@ -19,6 +19,7 @@ export class ResearchHomeSections {
     }, 'home-notes');
     this.notes.hidden = true;
     this.panels = new Map();
+    this.discussionCounts = new Map();
     this.requested = firstSections;
     this.expansionFocus = null;
   }
@@ -28,9 +29,12 @@ export class ResearchHomeSections {
   }
 
   clear() {
+    this.frame.discussions?.closeIn(this.host, true);
     this.request = null;
     this.page = null;
     this.panels.clear();
+    this.discussionCounts.clear();
+    this.pendingDiscussionCounts = this.countRead = null;
     this.requested = firstSections;
     this.expansionFocus = null;
     this.total = 0;
@@ -68,7 +72,10 @@ export class ResearchHomeSections {
       this.total = first.total_sections;
       this.notes.hidden = !first.has_notes;
       this.status.textContent = '';
-      this.syncPanels(items);
+      if (!this.syncPanels(items)) {
+        this.more.disabled = false;
+        return;
+      }
       const remaining = Math.min(this.total - items.size, nextSections);
       this.more.hidden = remaining <= 0;
       if (remaining > 0) {
@@ -87,6 +94,7 @@ export class ResearchHomeSections {
       for (let index = 0; current() && index < added.length; index += firstSections) {
         await Promise.all(added.slice(index, index + firstSections).map(panel => this.loadPanel(panel, read)));
       }
+      if (current()) await this.loadDiscussionCounts(read);
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
@@ -110,11 +118,11 @@ export class ResearchHomeSections {
   syncPanels(items) {
     const focused = this.home.doc.activeElement;
     const restoreFocus = this.list.contains(focused);
-    for (const [name, panel] of this.panels) {
-      if (items.get(name)?.kind !== panel.kind) {
-        panel.root.remove();
-        this.panels.delete(name);
-      }
+    const changing = [...this.panels].filter(([name, panel]) => items.get(name)?.kind !== panel.kind);
+    if (changing.some(([, panel]) => this.frame.discussions?.closeIn(panel.root) === false)) return false;
+    for (const [name, panel] of changing) {
+      panel.root.remove();
+      this.panels.delete(name);
     }
     const panels = new Map();
     for (const [name, { kind }] of items) {
@@ -141,6 +149,38 @@ export class ResearchHomeSections {
     if (restoreFocus && focused.isConnected && this.home.doc.activeElement !== focused) {
       focused.focus({ preventScroll: true });
     }
+    return true;
+  }
+
+  discussionLabels() {
+    const labels = new Map();
+    for (const panel of this.panels.values()) {
+      if (!panel.body.classList.contains('wiki-section-prose')) continue;
+      for (const fact of panel.items) labels.set(fact.fact_id, fact.field ?? fact.subject);
+    }
+    return labels;
+  }
+
+  rememberDiscussionCount(ref, count, countedAt) {
+    const previous = this.discussionCounts.get(ref);
+    if (!previous || countedAt >= previous.countedAt) this.discussionCounts.set(ref, { count, countedAt });
+  }
+
+  async loadDiscussionCounts(read = null) {
+    const pending = this.pendingDiscussionCounts;
+    if (!pending || !this.home.active()) return;
+    const reading = this.countRead = Symbol();
+    const current = () => this.home.active() && reading === this.countRead && pending === this.pendingDiscussionCounts;
+    try {
+      const counted = await this.frame.refreshDiscussions(read, { sectionsOnly: true });
+      if (current() && counted) {
+        this.pendingDiscussionCounts = null;
+        this.status.querySelector('[data-research-focus="home-sections:discussion-retry"]')?.remove();
+      }
+    } catch {
+      if (current()) this.status.replaceChildren(this.home.button('Retry discussion counts',
+        () => this.loadDiscussionCounts(), 'home-sections:discussion-retry'));
+    }
   }
 
   checklistControls(panel, renderer) {
@@ -160,7 +200,12 @@ export class ResearchHomeSections {
   async moreFacts(panel) {
     if (panel.more.disabled || !panel.cursor) return;
     panel.more.disabled = true;
-    await this.loadPanel(panel, null, panel.cursor);
+    await this.loadPanelAndCounts(panel, panel.cursor);
+  }
+
+  async loadPanelAndCounts(panel, cursor) {
+    await this.loadPanel(panel, null, cursor);
+    await this.loadDiscussionCounts();
   }
 
   async loadPanel(panel, read = null, cursor = null) {
@@ -205,19 +250,17 @@ export class ResearchHomeSections {
         panel.more.disabled = false;
         return;
       }
-      panel.pages = pages;
-      panel.items = items;
-      panel.cursor = next;
       const view = response.view;
       const now = new Date();
       const today = view?.kind === 'timeline' ? Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) : null;
-      const snapshot = JSON.stringify([view, items, panel.cursor, today, controls?.snapshot?.()]);
-      if (snapshot !== panel.snapshot) {
+      const snapshot = JSON.stringify([view, items, next, today, controls?.snapshot?.()]);
+      const changed = snapshot !== panel.snapshot;
+      if (changed) {
         const opener = panel.root.contains(this.frame.card.cardOpener) ? this.frame.card.cardOpener : null;
         const focused = this.home.doc.activeElement;
         const { factId, pageId } = panel.body.contains(focused) ? focused.dataset : {};
         if (renderer) renderer.renderView({
-          host: panel.body, view, items, today, hasMore: Boolean(panel.cursor),
+          host: panel.body, view, items, today, hasMore: Boolean(next),
           ...controls?.renderProps,
           openFact: (id, button) => this.frame.card.showCard(id, button),
           openSource: (source, button) => this.frame.card.openSource(source, button),
@@ -226,9 +269,14 @@ export class ResearchHomeSections {
           addSources: (host, sources) => this.frame.card.addSources(host, sources),
         });
         else {
+          if (!resetWikiProse(this.frame, panel.body, items, next, true)) {
+            panel.more.disabled = false;
+            return false;
+          }
           panel.body.classList.add('wiki-section-prose');
-          panel.body.replaceChildren();
-          appendWikiSentences(this.frame, panel.body, items);
+          const facts = items.map(fact => ({ ...fact, thread_count: this.discussionCounts.get(fact.fact_id)?.count }));
+          appendWikiSentences(this.frame, panel.body, facts, { inlineDiscussions: Boolean(this.frame.discussions) });
+          if (this.frame.discussions) this.pendingDiscussionCounts = Symbol();
         }
         panel.snapshot = snapshot;
         if (factId || pageId) [...panel.body.querySelectorAll('[data-fact-id], [data-page-id]')]
@@ -236,6 +284,9 @@ export class ResearchHomeSections {
             control.tagName === focused.tagName)?.focus({ preventScroll: true });
         this.frame.restoreFactOpener(panel.root, opener);
       }
+      panel.pages = pages;
+      panel.items = items;
+      panel.cursor = next;
       panel.status.textContent = '';
       panel.more.hidden = !panel.cursor;
       panel.more.disabled = false;
@@ -251,7 +302,7 @@ export class ResearchHomeSections {
       }
       panel.more.disabled = false;
       panel.status.replaceChildren(this.home.button('Retry section', () => settingChanged
-        ? this.load(this.page.id) : this.loadPanel(panel, null, cursor)));
+        ? this.load(this.page.id) : this.loadPanelAndCounts(panel, cursor)));
     }
   }
 }

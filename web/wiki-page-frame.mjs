@@ -1277,23 +1277,31 @@ export class WikiPageFrame {
     }
   }
 
-  async refreshDiscussions(read) {
+  async refreshDiscussions(read, { sectionsOnly = false } = {}) {
     const home = this.researchHome;
+    if (sectionsOnly && !home?.homePageId) return;
     if (home && !home.homePageId) await home.loading;
+    read ??= this.view.bind(this);
     if (!this.active() || this.researchHome !== home) return;
     const { page, section } = this;
     const pageId = home ? home.homePageId : page?.id;
     if (!pageId || !this.discussions) return;
-    const list = home ? home.discussionRows : this.factList();
-    const request = this.discussionRefresh = Symbol();
+    const homeSections = home?.homeSections;
+    const list = home ? (sectionsOnly ? homeSections.host : home.host) : this.factList();
+    const refreshKey = sectionsOnly ? 'homeSectionDiscussionRefresh' : 'discussionRefresh';
+    const request = this[refreshKey] = Symbol();
     const current = () => this.active() && this.page === page && this.section === section &&
-      this.researchHome === home && this.discussionRefresh === request &&
+      this.researchHome === home && this[refreshKey] === request &&
       (home ? home.homePageId === pageId : this.factList() === list);
-    const labelSelector = home ? '.research-home-question' : '.wiki-field-label';
-    const labels = new Map();
-    for (const row of list.querySelectorAll('[data-fact-row]')) {
-      const ref = row.dataset.factRow;
-      labels.set(ref, row.querySelector(labelSelector).textContent);
+    const sectionLabels = homeSections?.discussionLabels();
+    const labels = new Map(sectionLabels);
+    if (!sectionsOnly) {
+      const rows = home ? home.discussionRows : list;
+      const labelSelector = home ? '.research-home-question' : '.wiki-field-label';
+      for (const row of rows.querySelectorAll('[data-fact-row]')) {
+        const ref = row.dataset.factRow;
+        labels.set(ref, row.querySelector(labelSelector).textContent);
+      }
     }
     const buttonsByRef = new Map();
     for (const button of list.querySelectorAll('.wiki-discussion-button[data-subject^="fact:"]')) {
@@ -1303,6 +1311,7 @@ export class WikiPageFrame {
       buttonsByRef.get(ref).push(button);
     }
     const refs = [...labels.keys()];
+    if (sectionsOnly && !refs.length) return true;
     const batchSize = this.discussions.countBatchSize;
     try {
       for (let start = 0; start < Math.max(1, refs.length); start += batchSize) {
@@ -1312,12 +1321,14 @@ export class WikiPageFrame {
         });
         if (answer.page_id !== pageId || !await this.canPaintWikiList(list, current)) return;
         for (const [ref, count] of Object.entries(answer.counts)) {
+          if (sectionLabels?.has(ref)) homeSections.rememberDiscussionCount(ref, count, countedAt);
           for (const button of buttonsByRef.get(ref) ?? []) {
             if (list.contains(button)) this.discussions.paintCount(button, count, labels.get(ref), countedAt);
           }
         }
       }
-      await Promise.all([this.discussions.refreshFileCounts(), this.discussions.refresh()]);
+      if (!sectionsOnly) await Promise.all([this.discussions.refreshFileCounts(), this.discussions.refresh()]);
+      return current();
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code !== 'FORBIDDEN') throw error;

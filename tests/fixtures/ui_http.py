@@ -1347,8 +1347,11 @@ def main():
                         answer = setup(command, store, path, actor, sources[0]["id"])
                     elif "--wiki-research-sections-fixture" in sys.argv and request["method"] == "wiki_research_sections_add":
                         from fixtures.research_home_sections_1153 import add_section_fact
-                        answer = add_section_fact(command, request["page"], "agent", "Water levels",
-                                                  "The marker reads 34 cm at ebb.", sender=request["keeper"])
+                        answer = add_section_fact(
+                            command, request["page"], request.get("key", "agent"),
+                            request.get("section", "Water levels"),
+                            request.get("words", "The marker reads 34 cm at ebb."), sender=request["keeper"],
+                        )
                     elif "--wiki-research-sections-fixture" in sys.argv and request["method"] == "wiki_research_sections_note":
                         from fixtures.research_home_sections_1153 import save_note
                         answer = save_note(command, request["page"])
