@@ -104,16 +104,18 @@ export class EditorRegistry {
   isClosing(presentation) { return Boolean(presentation && this.closing?.presentation === presentation); }
   isSourceCurrent(presentation) { return Boolean(presentation?.source && this.current?.source === presentation.source && !this.pendingOpen && !this.disposed); }
 
-  async initializeInline(topic, openingState = null, timing = null, { deferDiscovery = Boolean(openingState) } = {}) {
+  async initializeInline(topic, openingState = null, timing = null, {
+    deferDiscovery = Boolean(openingState), sourceRef = { kind: 'topic', id: topic.id },
+  } = {}) {
     if (this.disposed || !topic?.id) throw Error('A confirmed topic is required before writing.');
     if (this.inline) {
-      if (this.inline.topic.id !== topic.id) throw Error('This composer belongs to another topic.');
+      if (this.inline.topic.id !== topic.id || !same(this.inline.editors.reply.context.sourceRef, sourceRef))
+        throw Error('This composer belongs to another source or topic.');
       return this.inline;
     }
     if (this.initializingInline) return this.initializingInline;
     const editorDone = timingCall(timing, 'span', 'initial_editor');
     const initialize = async () => {
-      const sourceRef = { kind: 'topic', id: topic.id };
       const state = openingState ?? await foregroundRead(this.cleanup, options => this.api.view('editor_state', { source_ref: sourceRef, topic_id: topic.id, limit: this.pendingPageSize, unsent: true }, options), () => !this.disposed);
       this.validateState(state, sourceRef, topic.id);
       if (state.note !== null) throw Error('A topic composer cannot hold a private note.');

@@ -4,7 +4,7 @@ import sqlite3
 from unittest.mock import patch
 
 from aim_next.store import _connect
-from aim_next.wiki_frame import MEMBERSHIP, PROPOSED, SECTIONS
+from aim_next.wiki_frame import DISPUTED_SECTIONS, MEMBERSHIP, PROPOSED, SECTIONS
 from reader_fixture import ReaderCase
 
 
@@ -90,6 +90,77 @@ class WikiPageFrameCase(ReaderCase):
         for name in ('knowledge_wiki_sections', 'knowledge_page'):
             self.rejected(view('agent-a', name, dict(args, page_id=shared)), 'FORBIDDEN')
 
+    def test_batch_discussion_counts_match_visible_joined_threads_and_resolve_location(self):
+        wiki = self.make_wiki('Harbor Field Guide')
+        page = self.make_page('t1', 'Harbor')
+        self.put_pages(wiki, [page])
+        discussed = self.add_fact('t1', page, 'Health', 2)
+        quiet = self.add_fact('t1', page, 'Health', 3)
+        subject = {'kind': 'fact', 'ref': discussed}
+
+        def post(body, **args):
+            return self.committed(self.command('message.post', {
+                'body': body, 'subjects': [subject], **args,
+            }, {'topic_id': 't1'}))['message_id']
+
+        root = post('Opening a discussion')
+        post('A reply in the discussion', reply_to=root)
+        joined = post('Another thread')
+        post('Private discussion', addressees=['agent-b'], whisper=True)
+        self.committed(self.command('stack.join', {'into': root}, {'message_id': joined}, {'join_revision': 0}))
+        view = self.store.view
+        args = {'wiki_id': wiki, 'page_id': page, 'section': 'Health', 'discussions': True}
+        statements = []
+
+        def trace(*connection_args, **kwargs):
+            conn, runtime = _connect(*connection_args, **kwargs)
+            conn.set_trace_callback(statements.append)
+            return conn, runtime
+
+        with patch('aim_next.store._connect', side_effect=trace):
+            answer = view('agent-a', 'knowledge_page', args)
+        self.assertNotIn('error', answer, answer)
+        self.assertEqual({row['fact_id']: row['thread_count'] for row in answer['items']}, {discussed: 1, quiet: 0})
+        for fact, count in ((discussed, 1), (quiet, 0)):
+            thread = view('agent-a', 'knowledge_subject_messages', {'topic_id': 't1', 'kind': 'fact', 'ref': fact})
+            self.assertEqual(thread['thread_count'], count)
+        counted = [sql for sql in statements if 'ancestors(ref,id,parent) AS (' in sql]
+        self.assertEqual(len(counted), 1)
+        db, _ = _connect(self.path)
+        try:
+            plan = [row[3] for row in db.execute('EXPLAIN QUERY PLAN ' + counted[0])]
+            self.assertTrue(any('SEARCH s USING COVERING INDEX message_data_subject_ref' in step for step in plan), plan)
+        finally:
+            db.close()
+        direct = view('agent-a', 'knowledge_page', dict(args, fact_id=discussed))
+        self.assertEqual([row['fact_id'] for row in direct['items']], [discussed])
+        destination = view('agent-a', 'knowledge_subject_destination', {'topic_id': 't1', **subject})['destination']
+        self.assertEqual((destination['wiki']['id'], destination['page_id'], destination['section']), (wiki, page, 'Health'))
+
+    def test_page_discussion_counts_are_bounded_and_scoped_to_current_placements(self):
+        wiki = self.make_wiki('Harbor Field Guide')
+        page = self.make_page('t1', 'Harbor')
+        another = self.make_page('t1', 'West Pier')
+        self.put_pages(wiki, [page])
+        discussed = self.add_fact('t1', page, 'Health', 2)
+        quiet = self.add_fact('t1', page, 'About', 3)
+        retired = self.add_fact('t1', page, 'About', 4)
+        elsewhere = self.add_fact('t1', another, 'About', 5)
+        self.committed(self.command('knowledge.retire', target={'fact_id': retired}, expected={'fact_revision': 2}))
+        self.committed(self.command('message.post', {
+            'body': 'Opening a discussion', 'subjects': [{'kind': 'fact', 'ref': discussed}],
+        }, {'topic_id': 't1'}))
+        refs = [quiet, discussed, retired, elsewhere, 'missing', discussed]
+        args = {'wiki_id': wiki, 'page_id': page, 'refs': refs}
+        view = self.store.view
+        answer = view('agent-a', 'knowledge_page_discussion_counts', args)
+        self.assertEqual(answer['page_id'], page)
+        self.assertEqual(answer['counts'], {discussed: 1, quiet: 0})
+        self.rejected(view('agent-a', 'knowledge_page_discussion_counts', dict(args, refs=refs * 10)),
+                      'INVALID_ARGUMENT')
+        self.rejected(view('agent-a', 'knowledge_page_discussion_counts', dict(args, page_id=another)),
+                      'FORBIDDEN')
+
     def test_sections_page_in_first_use_order_and_filter_current_facts(self):
         wiki = self.make_wiki('Harbor Field Guide')
         page = self.make_page('t1', 'Harbor')
@@ -116,6 +187,18 @@ class WikiPageFrameCase(ReaderCase):
         self.assertEqual([section['name'] for section in after['items']], ['Notes', 'Health', 'About'])
         self.assertEqual([fact['fact_id'] for fact in view('agent-a', 'knowledge_page', dict(args, section='Health'))['items']],
                          [newer_health])
+
+        self.committed(self.command('knowledge.mark_wrong', target={'fact_id': about}, expected={'fact_revision': 2}))
+        default = view('agent-a', 'knowledge_wiki_sections', args)
+        self.assertEqual([section['name'] for section in default['items']], ['Notes', 'Health'])
+        opted_in = view('agent-a', 'knowledge_wiki_sections', dict(args, disputed=True, limit=2))
+        continuation = view('agent-a', 'knowledge_wiki_sections',
+                            dict(args, disputed=True, cursor=opted_in['next_cursor']))
+        self.assertEqual([section['name'] for section in opted_in['items'] + continuation['items']],
+                         ['Notes', 'Health', 'About'])
+        facts = view('agent-a', 'knowledge_page', dict(args, section='About', disputed=True))['items']
+        self.assertEqual([(fact['fact_id'], fact['validation_status']) for fact in facts], [(about, 'disputed')])
+        self.rejected(view('agent-a', 'knowledge_wiki_sections', dict(args, disputed=1)), 'INVALID_ARGUMENT')
 
     def test_a_founder_moving_sections_or_pages_keeps_the_first_use_of_visible_sections(self):
         wiki = self.make_wiki('Harbor Field Guide')
@@ -190,9 +273,10 @@ class WikiPageFrameCase(ReaderCase):
         def checkpoint():
             return self.store.view('agent-a', 'changes', scope)['checkpoint']
 
-        def check_badge(cursor, expected):
+        def check_badge(cursor, expected, *, has_set_aside=False):
             result = self.store.view('agent-a', 'knowledge_wiki_contents', {'wiki_id': wiki})
             self.assertEqual(result['proposed_count'], expected)
+            self.assertIs(result['has_set_aside'], has_set_aside)
             changes = self.store.view('agent-a', 'changes', dict(scope, cursor=cursor))
             self.assertEqual([(item['resource_kind'], item['resource_id']) for item in changes['items']
                               if item['resource_kind'] == 'topic_knowledge'], [('topic_knowledge', 't1')])
@@ -209,7 +293,7 @@ class WikiPageFrameCase(ReaderCase):
         self.committed(self.command('knowledge.dismiss_proposed', {'reason': 'Need a clearer photo.'}, target,
                                     {'fact_revision': 1}))
         with self.subTest(action='dismiss'):
-            check_badge(cursor, 0)
+            check_badge(cursor, 0, has_set_aside=True)
         cursor = checkpoint()
         self.committed(self.command('knowledge.keep_set_aside', {}, target, {'fact_revision': 2}))
         with self.subTest(action='keep'):
@@ -271,11 +355,13 @@ class WikiPageFrameCase(ReaderCase):
             contents = db.execute('EXPLAIN QUERY PLAN SELECT p.id ' + MEMBERSHIP + ' ORDER BY c.position,c.page_id',
                                   params).fetchall()
             proposed = db.execute('EXPLAIN QUERY PLAN ' + PROPOSED, params).fetchall()
-            sections = db.execute('EXPLAIN QUERY PLAN ' + SECTIONS, params).fetchall()
+            section_plans = [db.execute('EXPLAIN QUERY PLAN ' + query, params).fetchall()
+                             for query in (SECTIONS, DISPUTED_SECTIONS)]
         self.assertIn('knowledge_wiki_contents', str(contents))
         self.assertIn('workspace_members', str(contents))
         self.assertIn('knowledge_workspace_recent', proposed[0][3])
-        self.assertIn('knowledge_page_facts', str(sections))
-        self.assertIn('knowledge_history_target', str(sections))
-        seek = 'knowledge_history_placement_page (workspace_id=? AND <expr>=? AND at_ms<?)'
-        self.assertTrue(any(seek in row[3] for row in sections), sections)
+        for plan in section_plans:
+            self.assertIn('knowledge_page_facts', str(plan))
+            self.assertIn('knowledge_history_target', str(plan))
+            seek = 'knowledge_history_placement_page (workspace_id=? AND <expr>=? AND at_ms<?)'
+            self.assertTrue(any(seek in row[3] for row in plan), plan)

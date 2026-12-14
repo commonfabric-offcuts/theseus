@@ -215,9 +215,9 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| note read ITEM [--revision N] | note link ITEM [--revision N] [--origin URL] [--url-only] | link TARGET [--url-only] "
          "| current-rule OUTCOME [--history JSON] | current-rule-update OUTCOME FILE|- --expected N --notebook-expected N [--operation ID] "
          "| work-context (--outcome OUTCOME | --piece PIECE | --topic TOPIC) "
-         "| know add|search|supersede|retire|questions|research|link ... | page new|rename|retire|done|show|duplicates|kinds ... | fact place ... "
+         "| know add|search|supersede|retire|questions|research|link|propose ... | page new|rename|retire|done|show|duplicates|kinds ... | fact place ... "
          "| pipeline OUTCOME [--section S] | item OUTCOME N | item-edit OUTCOME N [--title T] [--size S] [--group G] [--needs N,M] [--bundle-slices N,M | --track-slices N,M] [--words FILE|-] "
-         "| wiki show|ran WIKI | pipeline-report OUTCOME --day YYYY-MM-DD [--window HH:MM-HH:MM] "
+         "| wiki mine|show|contents|proposed|ran ... | pipeline-report OUTCOME --day YYYY-MM-DD [--window HH:MM-HH:MM] "
          "| clock PIECE | clock-record PIECE --expected N [--operation ID] FILE|- | predictions OUTCOME --pieces P,Q "
          "| clock-run PIECE --attempt ID --source MESSAGE --source-revision N --argv JSON [--phase test|command] [--timeout SECONDS] "
          "| pipeline-on OUTCOME [--title T] [--unit one,many] [--unsized] [--releases] [--off] "
@@ -1600,6 +1600,13 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         about = item.get("about")
         if about and not about.get("hidden"):
             self.out.plain('  (about %s by %s in "%s")' % (about["message_id"], about["author_id"], _one_line(about["topic_title"], 60)))
+        subjects = []
+        for subject in item.get("subjects", []):
+            if "title" in subject:
+                kind = "in wiki" if subjects and subject["kind"] == "wiki" else subject["kind"]
+                subjects.append("%s %s %s" % (kind, _one_line(subject["title"]), subject["ref"]))
+        if subjects:
+            self.out.plain("  (about " + ", ".join(subjects) + ")")
         for link in item.get("answered_in", []):
             if link.get("withheld"):
                 self.out.plain("  (Answered in another dossier)")
