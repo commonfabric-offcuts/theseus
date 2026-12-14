@@ -8,7 +8,19 @@ import { routeHref } from './topic-navigation.mjs';
 
 const basicKinds = ['Person', 'Pet', 'Place', 'Thing', 'Project', 'Organization', 'Money'];
 const clean = words => words.trim().replace(/\s+/gu, ' ');
-const initials = words => clean(words).split(' ').slice(0, 2).map(part => [...part][0]).join('').toUpperCase() || '＋';
+const personTitle = /^(?:Dr|Mr|Mrs|Ms|Mx)\.?(?=\s|$)\s*/iu;
+const kindRules = [
+  [personTitle, 'Person'],
+  [/\b(?:dental|clinic|bank|insurance|school|builders|inc|llc|company|hospital)\b/iu, 'Organization'],
+  [/\b(?:house|lane|street|cabin|cottage|apartment)\b/iu, 'Place'],
+  [/\b(?:car|subaru|honda|toyota|bike|boat)\b/iu, 'Thing'],
+  [/\b(?:remodel|project|renovation|trip)\b/iu, 'Project'],
+  [/\b(?:dog|cat|puppy|kitten)\b/iu, 'Pet'],
+  [/^\p{Lu}[\p{L}\p{M}'’-]* \p{Lu}[\p{L}\p{M}'’-]*$/u, 'Person'],
+];
+const suggestKind = name => kindRules.find(([pattern]) => pattern.test(name))?.[1] ?? null;
+const initials = words => clean(words).replace(personTitle, '').split(' ').slice(0, 2)
+  .map(part => [...part][0]).join('').toUpperCase() || '＋';
 const styles = new WeakMap();
 
 export function loadWikiNewPageStyle(doc) {
@@ -49,7 +61,7 @@ export class WikiNewPage {
     this.abort = new AbortController();
     this.images = [];
     this.removedImages = new Set();
-    this.kind = 'Thing';
+    this.kind = null;
     const { authority_id, authority_epoch } = bootstrap.authority;
     this.authority = { authority_id, authority_epoch };
     this.savedAuthority = this.authority;
@@ -74,7 +86,9 @@ export class WikiNewPage {
 
     this.kinds = this.node('div', 'wiki-new-kinds');
     this.kinds.setAttribute('role', 'group');
-    this.kinds.setAttribute('aria-label', 'Page kind');
+    const kindLabel = this.node('p', 'wiki-new-label', 'Kind');
+    kindLabel.id = 'wiki-new-kind-label';
+    this.kinds.setAttribute('aria-labelledby', kindLabel.id);
     this.used = this.node('div', 'wiki-new-used');
     this.used.hidden = true;
     this.other = this.field('input', 'wiki-new-other-kind', 'Other kind', this.used);
@@ -87,30 +101,33 @@ export class WikiNewPage {
     this.paintKinds();
 
     const composer = this.node('div', 'composer wiki-new-composer');
-    this.instructions = this.field('textarea', 'wiki-new-instructions', 'Instruct archivist', composer);
+    this.instructions = this.field('textarea', 'wiki-new-instructions', 'Start with', composer);
     this.instructions.placeholder = 'Tell archivist how to build it (optional): paste notes, drop a screenshot, or describe what you want on this page';
     this.instructions.addEventListener('input', () => this.scheduleSave());
     this.form.addEventListener('change', () => this.scheduleSave());
     this.previews = this.node('div', 'wiki-new-previews');
-    composer.append(this.previews, this.node('p', 'wiki-new-help', 'Leave empty for a blank page with just Notes'));
+    const pickImages = this.imagePicker(false);
+    this.addPictures = this.button('＋', () => pickImages.click());
+    this.addPictures.setAttribute('aria-label', 'Add pictures to instructions');
+    const composerTools = this.node('div', 'wiki-new-composer-tools');
+    composerTools.append(this.addPictures, pickImages, this.node('span', 'wiki-new-help', 'Paste or drop anywhere on this sheet'));
+    composer.append(this.previews, composerTools);
+    const noteHint = this.node('p', 'wiki-new-help', 'Leave empty for a blank page with just Notes');
 
     const photoArea = this.node('div', 'wiki-new-photo');
+    const pick = this.imagePicker(true);
     this.photo = this.button('＋', () => pick.click());
     this.photo.className = 'wiki-new-photo-circle';
     this.photo.setAttribute('aria-label', 'Add photo');
-    const pick = this.node('input');
-    pick.type = 'file';
-    pick.accept = 'image/png,image/jpeg,image/gif,image/webp';
-    pick.hidden = true;
-    pick.onchange = () => {
-      this.addImages([...pick.files], true);
-      pick.value = '';
-    };
-    photoArea.append(this.photo, this.button('Add photo', () => pick.click()), pick);
+    this.addPhoto = this.button('Add photo', () => pick.click());
+    photoArea.append(this.photo, this.addPhoto, pick,
+      this.node('span', 'wiki-new-help', 'Paste or drop a picture on the circle'));
 
-    this.visibility = this.node('p', 'wiki-new-help', 'Visible to everyone in this outcome');
-    this.settings = this.node('a', '', 'Settings');
-    this.settings.href = routeHref({ kind: 'team', id: workspaceId });
+    const visibility = this.node('p', 'wiki-new-help wiki-new-access');
+    this.visibility = this.node('span', '', 'Visible to everyone in this outcome');
+    const settings = this.node('a', '', '(change in topic settings)');
+    settings.href = routeHref({ kind: 'topic', id: wiki.topic_id, act: 'topic-settings' });
+    visibility.append(this.visibility, ' ', settings);
     this.status = this.node('p', 'wiki-new-status');
     this.status.setAttribute('role', 'status');
     const footer = this.node('footer', 'wiki-new-actions');
@@ -124,8 +141,8 @@ export class WikiNewPage {
     footer.append(this.cancel, this.setAside, this.create);
 
     body.prepend(title);
-    body.append(this.duplicates, this.kinds, this.used, composer, photoArea,
-      this.visibility, this.settings, this.status);
+    body.append(this.duplicates, kindLabel, this.kinds, this.used, composer, noteHint,
+      this.node('p', 'wiki-new-label', 'Picture'), photoArea, visibility, this.status);
     form.append(body, footer);
     dialog.append(form);
     dialog.addEventListener('cancel', event => {
@@ -151,6 +168,7 @@ export class WikiNewPage {
     listenForFileDrop(this.photo, () => !this.busy && !this.pending && !this.parked, files => this.addImages(files, true));
     this.photo.addEventListener('drop', event => event.stopPropagation());
     listenForFileDrop(dialog, () => !this.busy && !this.pending && !this.parked, files => this.addImages(files, false));
+    this.paintImages();
     this.paintCreate();
   }
 
@@ -172,6 +190,19 @@ export class WikiNewPage {
     label.htmlFor = id;
     host.append(label, field);
     return field;
+  }
+
+  imagePicker(photo) {
+    const pick = this.node('input');
+    pick.type = 'file';
+    pick.accept = [...imageTypes].join(',');
+    pick.multiple = !photo;
+    pick.hidden = true;
+    pick.onchange = () => {
+      this.addImages([...pick.files], photo);
+      pick.value = '';
+    };
+    return pick;
   }
 
   async show() {
@@ -204,9 +235,10 @@ export class WikiNewPage {
   }
 
   paintKinds() {
-    const used = (this.usedKinds ?? []).filter(kind => !basicKinds.some(base => base.toLowerCase() === kind.toLowerCase()));
+    const builtIn = [...basicKinds.map(kind => kind.toLowerCase()), 'other'];
+    const used = (this.usedKinds ?? []).filter(kind => !builtIn.includes(kind.toLowerCase()));
     const make = kind => {
-      const selected = !this.custom && kind.toLowerCase() === this.kind.toLowerCase();
+      const selected = !this.custom && kind.toLowerCase() === this.kind?.toLowerCase();
       const button = this.button(kind, () => {
         if (this.busy || this.pending || this.parked) return;
         this.kind = kind;
@@ -225,28 +257,28 @@ export class WikiNewPage {
       return button;
     };
     this.kinds.replaceChildren(...basicKinds.map(make));
-    if (used.length) {
-      const usedRow = this.node('div', 'wiki-new-used-kinds');
-      usedRow.append(this.node('span', 'wiki-new-help', 'Used here:'), ...used.map(make));
-      this.kinds.append(usedRow);
-    }
-    const other = this.button('Other…', () => {
+    const usedRow = this.node('div', 'wiki-new-used-kinds');
+    if (used.length) usedRow.append(this.node('span', 'wiki-new-help', 'Used here:'), ...used.map(make));
+    const other = this.otherChoice = this.button('Other…', () => {
       if (this.busy || this.pending || this.parked) return;
-      this.picked = this.custom = true;
-      this.used.hidden = false;
+      this.picked = this.custom = !this.custom;
+      this.used.hidden = !this.custom;
+      if (!this.custom) this.kind = suggestKind(clean(this.name.value));
       this.paintKinds();
       this.paintCreate();
       this.scheduleSave();
-      this.other.focus();
+      (this.custom ? this.other : this.otherChoice).focus();
     });
     other.setAttribute('aria-expanded', String(Boolean(this.custom)));
-    this.kinds.append(other);
+    other.setAttribute('aria-pressed', String(Boolean(this.custom)));
+    usedRow.append(other);
+    this.kinds.append(usedRow);
   }
 
   nameChanged() {
     const name = clean(this.name.value);
     if (!this.picked) {
-      this.kind = /^(dr|mr|mrs|ms|prof)\s*\./iu.test(name) ? 'Person' : 'Thing';
+      this.kind = suggestKind(name);
       this.paintKinds();
     }
     if (!this.photoEntry) this.photo.textContent = initials(name);
@@ -254,6 +286,7 @@ export class WikiNewPage {
     this.lookup?.abort();
     clearTimeout(this.timer);
     this.dupes = null;
+    this.duplicateChoice = null;
     this.duplicates.textContent = '';
     if (name) {
       this.duplicates.textContent = 'Checking for a matching page…';
@@ -278,13 +311,11 @@ export class WikiNewPage {
           this.dismiss();
           void this.openExisting(first);
         });
-        const allow = this.button('Make another anyway', () => {
+        const allow = this.duplicateChoice = this.button('', () => {
           if (this.busy || this.pending || this.parked) return;
-          this.allowDuplicate = true;
-          allow.disabled = true;
+          this.allowDuplicate = !this.allowDuplicate;
           this.paintCreate();
           this.scheduleSave();
-          this.create.focus();
         });
         const actions = first.wiki_id || first.notes_page_id ? [' · ', open, ' ', allow] : [' · ', allow];
         this.duplicates.replaceChildren(this.node('span', '', first.name + ' already has a page'), ...actions);
@@ -304,8 +335,13 @@ export class WikiNewPage {
   paintCreate() {
     const locked = this.busy || this.pending || this.parked;
     this.name.readOnly = this.instructions.readOnly = this.other.readOnly = Boolean(locked);
-    this.photo.disabled = Boolean(locked);
+    this.photo.disabled = this.addPhoto.disabled = this.addPictures.disabled = Boolean(locked);
     for (const choice of this.kinds.querySelectorAll('button')) choice.disabled = Boolean(locked);
+    if (this.duplicateChoice) {
+      this.duplicateChoice.disabled = Boolean(locked);
+      this.duplicateChoice.textContent = this.allowDuplicate ? '✓ Making another' : 'Make another anyway';
+      this.duplicateChoice.setAttribute('aria-pressed', String(this.allowDuplicate));
+    }
     this.cancel.disabled = this.busy;
     this.cancel.textContent = this.pending ? 'Close' : this.parked ? 'Discard saved draft' : 'Cancel';
     this.setAside.hidden = !this.unresolved;
@@ -319,7 +355,8 @@ export class WikiNewPage {
   restore(saved) {
     if (!saved) return;
     const { authority, pending, name, instructions, kind, picked, custom, other, images, photoId, allowDuplicate } = saved;
-    if (saved.v !== 1 || ![name, instructions, kind, other].every(value => typeof value === 'string') ||
+    if (saved.v !== 1 || ![name, instructions, other].every(value => typeof value === 'string') ||
+        (kind !== null && typeof kind !== 'string') ||
         typeof authority?.authority_id !== 'string' || typeof authority?.authority_epoch !== 'string' ||
         !Array.isArray(images) || images.some(image => !image.removed &&
           (!(image.bytes instanceof ArrayBuffer) || typeof image.name !== 'string' || typeof image.type !== 'string')) ||
@@ -458,7 +495,7 @@ export class WikiNewPage {
 
   async submit() {
     if (this.create.disabled || this.abort.signal.aborted) return;
-    const form = { name: clean(this.name.value), kind: this.custom ? clean(this.other.value) : this.kind,
+    const form = { name: clean(this.name.value), kind: this.custom ? clean(this.other.value) : this.kind ?? 'Other',
       instructions: this.instructions.value, allow_duplicate: this.allowDuplicate, photo_ref: this.photoEntry?.id ?? null };
     const images = [...this.images];
     this.busy = true;

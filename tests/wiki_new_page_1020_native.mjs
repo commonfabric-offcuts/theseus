@@ -71,6 +71,7 @@ try {
   const open = frame.getByRole('button', { name: '＋ New page', exact: true });
   const sheet = page.getByRole('dialog', { name: 'New page' });
   const name = sheet.getByLabel('Name', { exact: true });
+  const note = sheet.getByLabel('Start with', { exact: true });
   const create = sheet.getByRole('button', { name: 'Create page', exact: true });
   const receipt = kind => page.waitForResponse(response => response.url().endsWith('/api/command') &&
     response.request().postDataJSON().kind === kind).then(response => response.json());
@@ -83,10 +84,22 @@ try {
   await sheet.waitFor();
   assert.equal(modules.length, 1);
   assert.equal(await name.evaluate(input => input === input.ownerDocument.activeElement), true);
+  const activeKind = sheet.locator('button[data-kind][aria-pressed=true]');
+  assert.equal(await activeKind.count(), 0);
+  for (const [words, kind] of [
+    ['Dr. Priya Patel', 'Person'], ['Bright Smiles Dental', 'Organization'],
+    ['Harbor Lane Project', 'Place'], ['North Subaru Trip', 'Thing'],
+    ['Kitchen Remodel', 'Project'], ['Lost Puppy', 'Pet'], ['Sam Rivera', 'Person'],
+  ]) {
+    await name.fill(words);
+    assert.equal(await activeKind.getAttribute('data-kind'), kind);
+    if (words.startsWith('Dr.')) assert.equal(await sheet.locator('.wiki-new-photo-circle').textContent(), 'PP');
+  }
   await name.fill('Sam Rivera');
   const first = receipt('knowledge.wiki_page_create');
   await create.click();
   const sam = committed(await first);
+  assert.equal(sam.kind, 'Person');
   const afterFirst = await view('knowledge_wiki_contents', { wiki_id: wiki });
   assert.equal(afterFirst.items.at(-1).id, sam.page_id);
   assert.notEqual(afterFirst.items[0].id, sam.page_id);
@@ -103,16 +116,25 @@ try {
   await name.fill('Sam');
   await sheet.getByRole('button', { name: 'Make another anyway' }).click();
   assert.equal(await create.isEnabled(), true);
+  const makingAnother = sheet.getByRole('button', { name: '✓ Making another' });
+  assert.equal(await makingAnother.getAttribute('aria-pressed'), 'true');
+  await makingAnother.click();
+  assert.equal(await create.isDisabled(), true);
+  await sheet.getByRole('button', { name: 'Make another anyway' }).click();
   report.verified.push('The sheet loads on demand and duplicate names require an explicit choice');
 
-  await sheet.getByLabel('Instruct archivist').fill('Photograph of a field note.');
+  await note.fill('Photograph of a field note.');
+  const picker = page.waitForEvent('filechooser');
+  await sheet.getByRole('button', { name: 'Add pictures to instructions' }).click();
+  await (await picker).setFiles({ name: 'extra.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+  await sheet.getByRole('button', { name: 'Remove extra.png' }).click();
   await name.evaluate((input, bytes) => {
     const transfer = new DataTransfer();
     transfer.items.add(new File([Uint8Array.from(atob(bytes), char => char.charCodeAt(0))], 'field-note.png', { type: 'image/png' }));
     input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
   }, png);
   await sheet.getByText('Screenshot · archivist will read its text', { exact: true }).waitFor();
-  await sheet.locator('input[type=file]').setInputFiles({
+  await sheet.locator('.wiki-new-photo input[type=file]').setInputFiles({
     name: 'portrait.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
   });
   await sheet.locator('.wiki-new-photo-circle img').waitFor();
@@ -122,7 +144,8 @@ try {
   const desktop = await sheet.boundingBox();
   assert.ok(Math.abs(desktop.x + desktop.width / 2 - 640) < 1 &&
     Math.abs(desktop.y + desktop.height / 2 - 450) < 1, JSON.stringify(desktop));
-  assert.ok((await sheet.getByLabel('Instruct archivist').boundingBox()).width > desktop.width - 100);
+  assert.ok((await note.boundingBox()).width > desktop.width - 100);
+  assert.equal(await sheet.getByRole('button', { name: 'Create page', exact: true }).evaluate(node => getComputedStyle(node).fontSize), '12.5px');
   await page.screenshot({ path: join(output, 'desktop-sheet.png') });
 
   const uploads = [];
@@ -157,6 +180,7 @@ try {
   const next = receipt('knowledge.wiki_page_create');
   await name.press(shortcut);
   const made = committed(await next);
+  assert.equal(made.kind, 'Other');
   assert.equal(uploads.length, 3);
   assert.equal(uploads[0], uploads[1]);
   assert.notEqual(uploads[1], uploads[2]);
@@ -195,8 +219,13 @@ try {
   });
   const bounds = await phoneSheet.boundingBox();
   const footer = phoneSheet.locator('.wiki-new-actions');
+  const phoneNote = phoneSheet.getByLabel('Start with', { exact: true });
   assert.ok(Math.abs(bounds.width - 390) < 1 && Math.abs(bounds.height - 750) < 1, JSON.stringify(bounds));
-  assert.ok((await phoneSheet.getByLabel('Instruct archivist').boundingBox()).width > bounds.width - 100);
+  assert.ok((await phoneNote.boundingBox()).width > bounds.width - 100);
+  assert.equal(await phoneNote.evaluate(node => getComputedStyle(node).fontSize), '16px');
+  assert.ok((await phoneSheet.getByRole('button', { name: 'Add pictures to instructions' }).boundingBox()).height >= 44);
+  assert.equal(await phoneSheet.locator('kbd').isVisible(), false);
+  assert.match(await phoneSheet.getByRole('link', { name: '(change in topic settings)' }).getAttribute('href'), /topic=t1#act=topic-settings$/);
   assert.equal(await footer.evaluate(node => getComputedStyle(node).position), 'sticky');
   await phone.screenshot({ path: join(output, 'phone-sheet.png') });
   const before = await footer.boundingBox();
@@ -233,7 +262,9 @@ try {
   });
   await recoveryOpen.click();
   await recoveryName.fill('Field log');
-  await recoverySheet.getByRole('button', { name: 'Other…' }).click();
+  const pickKind = recoverySheet.getByRole('button', { name: 'Other…' });
+  await pickKind.click();
+  assert.equal(await pickKind.getAttribute('aria-pressed'), 'true');
   await recoverySheet.getByLabel('Other kind').fill('Logbook');
   await recoverySheet.getByRole('button', { name: 'Create page', exact: true }).click();
   await recoverySheet.getByText('Create confirmation was interrupted.', { exact: true }).waitFor();
@@ -255,6 +286,7 @@ try {
   await recovery.close();
   assert.deepEqual(report.pageErrors, []);
   report.verified.push('After an authority change, an unknown Create can be set aside without sending it again');
+  report.verified.push('Kind suggestions follow the approved order, the duplicate override toggles, and the picture picker works');
   report.passed = true;
 } catch (error) {
   report.error = error.stack;
