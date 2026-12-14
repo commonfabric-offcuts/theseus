@@ -77,7 +77,7 @@ export class FolderMoves {
     return folderMoveTargets(outcome.folders.rows, row.folder.id, this.outline.bootstrap.limits?.folder_depth);
   }
 
-  move(outcome, row, plan) {
+  move(outcome, row, plan, placement = null) {
     const { handles, folderSelection: selection } = this.outline;
     const { folder } = row;
     if (this.waitingForProjection(outcome)) {
@@ -92,7 +92,7 @@ export class FolderMoves {
     const destination = outcome.folders.rows.get(plan.parent)?.folder.name ?? 'top level';
     const words = folder.parent_id === plan.parent ? `Reordered folder “${folder.name}”`
       : `Moved folder “${folder.name}” into “${destination}”`;
-    void selection.submit({ outcome, envelope, mode: 'move-folder', words, row });
+    void selection.submit({ outcome, envelope, mode: 'move-folder', words, row, placement });
   }
 
   undo(outcome, row, operationId) {
@@ -103,7 +103,7 @@ export class FolderMoves {
     void selection.submit({ outcome, envelope, mode: 'undo-folder-move', row });
   }
 
-  async finish({ outcome, mode, words, row }, result, sameRun) {
+  async finish({ outcome, mode, words, row, placement }, result, sameRun) {
     const { doc, handles, folderSelection: selection } = this.outline;
     const focused = doc.activeElement === row.button;
     const written = result.folder;
@@ -115,6 +115,10 @@ export class FolderMoves {
     await outcome.rail?.load(false, true);
     this.waitingForProjection(outcome);
     this.outline.refreshFolders(outcome, true);
+    if (placement && sameRun && handles === this.outline.handles &&
+        outcome.folders.rows.get(written.id)?.folder.revision === written.revision) {
+      await this.outline.placeBeside(outcome, written.parent_id, 'folder', written.id, placement);
+    }
     if (!focused || !sameRun || handles !== this.outline.handles ||
         outcome.folders.rows.get(written.id)?.folder.revision !== written.revision ||
         (doc.activeElement !== row.button && doc.activeElement !== doc.body)) return;

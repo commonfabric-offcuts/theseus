@@ -1,0 +1,272 @@
+import { notTaken, NOT_TAKEN } from './api.mjs';
+
+const viewKinds = { timeline: 'Timeline', table: 'Table', checklist: 'Checklist' };
+const orders = { date: 'Earliest first', reverse_date: 'Latest first', position: 'Page order',
+  name: 'Page name', due: 'Due date', recent: 'Most recent' };
+const day = 86_400_000;
+const dateInput = value => {
+  const timestamp = new Date(value);
+  return value != null && Number.isFinite(timestamp.getTime()) ? timestamp.toISOString().split('T')[0] : '';
+};
+
+export class WikiSectionView {
+  constructor({ host, render, more, page, section, card, tellArchivist, canTellArchivist, tellUnavailable, refresh }) {
+    Object.assign(this, { host, render, more, page, section, card, tellArchivist, refresh });
+    const bar = this.node('div', 'wiki-view-bar');
+    this.heading = this.node('h3', 'knowledge-small-caps', section);
+    this.gear = this.node('div', 'wiki-view-gear');
+    this.gearButton = this.button('⚙', () => this.setGearOpen(this.popover.hidden));
+    this.gearButton.setAttribute('aria-label', 'View settings');
+    this.popover = this.node('div', 'wiki-view-popover');
+    this.setGearOpen(false);
+    this.gear.append(this.gearButton);
+    this.title = this.node('p', 'wiki-view-popover-title');
+    this.details = this.node('dl', 'wiki-view-details');
+    this.edit = this.button('Edit view…', () => this.editSettings());
+    this.ask = this.button('Ask archivist to change it…', () => {
+      this.setGearOpen(false);
+      this.tellArchivist(this.page, { prefill: 'Change the ' + this.section + ' view: ', opener: this.gearButton });
+    });
+    this.setTellAvailable(canTellArchivist);
+    this.actions = this.node('div', 'wiki-view-actions');
+    this.actions.append(this.edit, this.ask);
+    this.popover.append(this.title, this.details, this.actions);
+    if (tellUnavailable) this.popover.append(this.node('p', 'knowledge-status', tellUnavailable));
+    this.gear.append(this.popover);
+    bar.append(this.heading);
+    bar.append(this.gear);
+    this.body = this.node('div', 'wiki-view-body');
+    this.status = this.node('p', 'knowledge-status');
+    this.status.setAttribute('role', 'status');
+    this.moreButton = this.button('More rows', () => this.loadMore());
+    this.host.replaceChildren(bar, this.body, this.status, this.moreButton);
+    this.gear.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || this.popover.hidden) return;
+      event.stopPropagation();
+      this.setGearOpen(false);
+      this.gearButton.focus();
+    });
+    this.dismissal = new AbortController();
+    host.ownerDocument.addEventListener('pointerdown', event => {
+      if (!this.popover.hidden && !this.gear.contains(event.target)) this.setGearOpen(false);
+    }, { signal: this.dismissal.signal });
+  }
+
+  setTellAvailable(available) {
+    this.ask.disabled = !available;
+  }
+
+  setGearOpen(open) {
+    this.popover.hidden = !open;
+    this.gearButton.setAttribute('aria-expanded', String(open));
+  }
+
+  node(tag, classes = '', text = '') {
+    const element = this.host.ownerDocument.createElement(tag);
+    element.className = classes;
+    element.textContent = text;
+    return element;
+  }
+
+  button(text, action) {
+    const button = this.node('button', 'wiki-control', text);
+    button.type = 'button';
+    button.onclick = action;
+    return button;
+  }
+
+  update(answer, append) {
+    const { view, items, next_cursor } = answer;
+    const changed = this.view?.view_revision !== view.view_revision;
+    const rows = append ? [...this.items, ...items] : items;
+    const now = view.kind === 'timeline' ? new Date() : null;
+    const today = now && Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const snapshot = JSON.stringify([view, rows, next_cursor, today]);
+    if (snapshot !== this.snapshot) {
+      this.snapshot = snapshot;
+      this.view = view;
+      this.items = rows;
+      this.cursor = next_cursor;
+      const focused = this.body.contains(this.host.ownerDocument.activeElement)
+        ? this.host.ownerDocument.activeElement.dataset.factId : null;
+      this.render({
+        host: this.body, view, items: rows, hasMore: Boolean(next_cursor), today,
+        openFact: (id, opener) => this.card.showCard(id, opener),
+        openSource: (source, opener) => this.card.openSource(source, opener),
+        addSources: (host, sources) => this.card.addSources(host, sources),
+      });
+      if (focused) [...this.body.querySelectorAll('[data-fact-id]')]
+        .find(button => button.dataset.factId === focused)?.focus({ preventScroll: true });
+    }
+    if (changed) this.showSettings();
+    this.moreButton.hidden = !next_cursor;
+    this.moreButton.disabled = false;
+    this.status.textContent = '';
+  }
+
+  showSettings() {
+    const view = this.view;
+    const setter = view.set_by && this.card.actorName(view.set_by);
+    this.title.textContent = viewKinds[view.kind] + ' view' + (setter ? ' · set up by ' + setter : '');
+    const filter = view.filter;
+    const dates = [filter.from_ms == null ? '' : 'from ' + dateInput(filter.from_ms),
+      filter.through_ms == null ? '' : 'through ' + dateInput(filter.through_ms)].filter(Boolean).join(' ');
+    const summary = [view.kind === 'timeline' ? 'Dated facts and tasks' : 'All rows',
+      filter.field, filter.page_kind, dates].filter(Boolean).join(' · ');
+    const details = [['Shows', summary], ['Order', orders[view.order]], ['Columns', view.columns.join(', ') || '—']];
+    this.details.replaceChildren(...details.flatMap(([label, value]) =>
+      [this.node('dt', '', label + ':'), this.node('dd', '', value)]));
+    this.edit.disabled = view.kind !== 'timeline';
+  }
+
+  async loadMore() {
+    if (!this.cursor) return;
+    this.moreButton.disabled = true;
+    this.status.textContent = 'Loading more rows…';
+    await this.more(this.cursor);
+  }
+
+  editSettings() {
+    if (this.form) {
+      this.form.elements.order.focus();
+      return;
+    }
+    const view = this.view;
+    const key = JSON.stringify(['wiki-view-settings', this.page.id, this.section]);
+    const pending = this.card.pendingActions.get(key);
+    const draft = pending?.command.args ?? view;
+    const form = this.form = this.node('form', 'wiki-view-edit');
+    const filter = draft.filter;
+    const sort = this.node('select');
+    sort.name = 'order';
+    sort.setAttribute('aria-label', 'Order');
+    for (const value of ['date', 'reverse_date']) {
+      const option = this.node('option', '', orders[value]);
+      option.value = value;
+      sort.append(option);
+    }
+    sort.value = draft.order;
+    const orderLabel = this.node('label', '', 'Order');
+    orderLabel.append(sort);
+    form.append(orderLabel);
+    for (const [name, label, value, type] of [
+      ['field', 'Field', filter.field ?? '', 'text'],
+      ['from', 'From', dateInput(filter.from_ms), 'date'],
+      ['through', 'Through', dateInput(filter.through_ms), 'date'],
+    ]) {
+      const input = this.node('input');
+      Object.assign(input, { name, type, value });
+      const field = this.node('label', '', label);
+      field.append(input);
+      form.append(field);
+    }
+    const status = this.node('p', 'knowledge-status');
+    status.setAttribute('role', 'status');
+    const save = this.node('button', 'wiki-control', 'Save view');
+    save.type = 'submit';
+    const close = () => {
+      form.remove();
+      this.form = null;
+      this.actions.hidden = false;
+      this.edit.focus();
+    };
+    const cancel = this.button('Cancel', close);
+    const actions = this.node('div', 'wiki-view-actions');
+    actions.append(cancel, save);
+    form.append(status, actions);
+    this.actions.after(form);
+    this.actions.hidden = true;
+    sort.focus();
+    const lock = () => {
+      for (const field of form.elements) field.disabled = true;
+      status.textContent = 'Saving…';
+    };
+    const showResult = result => {
+      if (!form.isConnected) return;
+      if (result.kind === 'saved') {
+        close();
+        void this.refreshSettings();
+        return;
+      }
+      status.textContent = (result.why || NOT_TAKEN[result.kind] || 'Couldn’t save the view') + '.';
+      if (result.kind === 'conflict') {
+        cancel.disabled = false;
+        cancel.textContent = 'Close';
+        cancel.onclick = () => { close(); void this.refreshSettings(); };
+        return;
+      }
+      for (const field of form.elements) {
+        field.disabled = result.retry && field !== save && field !== cancel;
+      }
+      save.textContent = result.retry ? 'Retry save' : 'Save view';
+    };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      let attempt = this.card.pendingActions.get(key);
+      if (!attempt) {
+        const fields = form.elements;
+        const filter = {};
+        if (fields.field.value.trim()) filter.field = fields.field.value.trim();
+        if (fields.from.value) {
+          filter.from_ms = fields.from.value === dateInput(view.filter.from_ms)
+            ? view.filter.from_ms : Date.parse(fields.from.value);
+        }
+        if (fields.through.value) {
+          filter.through_ms = fields.through.value === dateInput(view.filter.through_ms)
+            ? view.filter.through_ms : Date.parse(fields.through.value) + day - 1;
+        }
+        if (filter.from_ms > filter.through_ms) {
+          status.textContent = 'The last date must follow the first date.';
+          return;
+        }
+        attempt = { command: this.card.envelope({
+          kind: 'knowledge.page_view_set',
+          target: { page_id: this.page.id },
+          args: { section: this.section, kind: 'timeline', order: fields.order.value, filter },
+          expected: { view_revision: view.view_revision },
+          operation_id: this.host.ownerDocument.defaultView.crypto.randomUUID(),
+        }) };
+        this.card.pendingActions.set(key, attempt);
+      }
+      lock();
+      attempt.completion ??= this.sendSettings(key, attempt);
+      showResult(await attempt.completion);
+    };
+    if (pending) {
+      lock();
+      if (pending.completion) void pending.completion.then(showResult);
+      else showResult(pending.result);
+    }
+  }
+
+  async sendSettings(key, attempt) {
+    let receipt, error;
+    try {
+      receipt = await Promise.resolve().then(() => this.card.send(attempt.command));
+    } catch (failure) { error = failure; }
+    const outcome = receipt?.status === 'committed'
+      ? { kind: receipt.operation_id === attempt.command.operation_id ? 'saved' : 'unconfirmed' }
+      : notTaken({ receipt, error });
+    const result = { ...outcome, retry: ['busy', 'restarted', 'unconfirmed', 'unreached'].includes(outcome.kind) };
+    if (result.retry) {
+      attempt.result = result;
+      attempt.completion = null;
+    } else this.card.pendingActions.delete(key);
+    return result;
+  }
+
+  async refreshSettings() {
+    this.status.textContent = 'Reading view…';
+    try {
+      await this.refresh();
+    } catch {
+      if (this.status.isConnected) {
+        this.status.replaceChildren(this.button('Retry reading view', () => this.refreshSettings()));
+      }
+    }
+  }
+
+  dispose() {
+    this.dismissal.abort();
+  }
+}

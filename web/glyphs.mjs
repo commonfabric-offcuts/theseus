@@ -110,6 +110,7 @@ const DRAWN = {
 const BORROWED = { pencil: 'new-message', archive: 'reader-aside' };
 const BORROWED_DRAWINGS = {
   pencil: [BORROWED.pencil, ':scope > [data-pencil-glyph]'],
+  'folder-plus': [BORROWED.pencil, ':scope > [data-folder-plus-glyph]'],
   'new-dossier': [BORROWED.pencil, ':scope > [data-folder-plus-glyph]'],
   archive: [BORROWED.archive, 'svg'],
 };

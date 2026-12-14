@@ -44,7 +44,7 @@ import { OutlineMenus } from './outline-menus.mjs';
 // it come from the run of the page that is up, and from nothing before it.
 // Each run's reads and drawing are its own: what a run read lands only while
 // it is still the page, and a run that has gone draws nothing.
-import { readTopicList, revealTopicGroup, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintUnread, landsOnUnread, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR, arrange, PAGE } from './topic-navigation.mjs';
+import { readTopicList, revealTopicGroup, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintUnread, landsOnUnread, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
 import { Superseded } from './in-place-navigation.mjs';
@@ -52,7 +52,7 @@ import { readFailure } from './freshness.mjs';
 import { refreshesContent, refreshesReading, reloader } from './live.mjs';
 import { KeyTree } from './key-tree.mjs';
 import { KEY_WORDS, MESSAGE_KEY_WORDS, DOSSIER_RAIL_KEY_WORDS, keyAction } from './pane-keys.mjs';
-import { book, scopeOf, arrangeItems, moved, movedWords, orderOf, toSave } from './outline-order.mjs';
+import { arrangeItems, book, entriesOf, levelArgs, moved, movedWords, orderOf, rowKey, scopeOf, toSave } from './outline-order.mjs';
 import { panes } from './panes.mjs';
 import { presses, questionTarget } from './waiting-questions.mjs';
 import { OutlineDossiers, OutlineStarPages } from './outline-dossiers.mjs';
@@ -173,12 +173,10 @@ function closedTopicGroup(doc, name, where) {
   details.append(label, host, more);
   return { details, label, host, more };
 }
-// A pencil means "new": the glyph of the page's New message (index.html), named and given its tooltip.
-function pencil(doc, { id, className, label, tip }) {
+// A creation control borrows its drawing from the page's New message button.
+function creationButton(doc, { id, className, label, tip }, glyph) {
   const button = element(doc, 'button', { type: 'button', className: 'ol-pencil ' + className, id, title: tip, tabIndex: -1 });
   button.setAttribute('aria-label', label);
-  const glyph = doc.getElementById('new-message')?.querySelector('svg')?.cloneNode(true);
-  if (!glyph) throw Error('The page has no New message pencil to draw the outline\'s from');
   button.append(glyph);
   return button;
 }
@@ -260,7 +258,7 @@ export class OutlineRail {
     watchAnswerFeedback(this.waitingCount, () => this.paintWaitingCount());
     sums.setAttribute('role', 'group'); sums.setAttribute('aria-label', 'Across every outcome');
     // New outcome is the heading's pencil, the first row of the outline's keys.
-    this.newOutcome = pencil(doc, { id: 'outline-new-outcome', className: 'ol-new-outcome', label: 'New outcome', tip: 'New outcome' });
+    this.newOutcome = creationButton(doc, { id: 'outline-new-outcome', className: 'ol-new-outcome', label: 'New outcome', tip: 'New outcome' }, glyph('pencil', doc));
     const heading = element(doc, 'div', { className: 'rail-heading ol-heading' }, element(doc, 'h2', { textContent: 'Outcomes', id: 'outline-heading' }),
       element(doc, 'span', { className: 'ol-heading-tools' }, this.newOutcome));
     this.list = element(doc, 'ul', { className: 'ol-list' });
@@ -750,9 +748,12 @@ export class OutlineRail {
     name.dataset.workspaceId = id;
     const disclosure = element(doc, 'button', { type: 'button', className: 'ol-disclosure', tabIndex: 0 }, glyph('chevron', doc));
     // The name still navigates; disclosure is an independent in-place action.
-    // Beside the name, the pencil that starts a new topic here; a press on it opens and folds nothing.
-    const newTopic = pencil(doc, { id: `ol-pencil-${id}`, className: 'ol-new-topic', label: `New topic in ${item.title}`, tip: 'New topic' });
-    const row = element(doc, 'div', { className: 'ol-row' }, disclosure, name, newTopic);
+    // Creation beside the name leaves the disclosure under its own control.
+    const newFolder = creationButton(doc, { id: `ol-folder-plus-${id}`, className: 'ol-new-folder',
+      label: `New folder in ${item.title}`, tip: 'New folder' }, glyph('folder-plus', doc));
+    const newTopic = creationButton(doc, { id: `ol-pencil-${id}`, className: 'ol-new-topic',
+      label: `New topic in ${item.title}`, tip: 'New topic' }, glyph('pencil', doc));
+    const row = element(doc, 'div', { className: 'ol-row' }, disclosure, name, newFolder, newTopic);
     // The tree's rows are the names and the topics (key-tree.mjs); what holds them is no list of its own.
     row.setAttribute('role', 'none');
     const topics = element(doc, 'div', { className: 'ol-topics', id: `ol-topics-${id}` });
@@ -765,7 +766,7 @@ export class OutlineRail {
     // Attached before its lists are made, so every listener they add is the outline's (in-place-navigation.mjs).
     this.list.append(li);
     const part = (tag, props) => element(doc, tag, props);
-    const host = part('div', { className: 'topic-list ol-topic-list' }), more = part('button', { type: 'button', className: 'ol-core-more', textContent: 'More topics', hidden: true });
+    const host = part('div', { className: 'topic-list ol-topic-list ol-folder-list' }), more = part('button', { type: 'button', className: 'ol-core-more', textContent: 'More topics', hidden: true });
     const retry = part('button', { type: 'button', textContent: 'Retry topics', hidden: true }), message = part('div', { className: 'notice', hidden: true });
     message.setAttribute('role', 'status');
     const done = closedTopicGroup(doc, 'done', item.title), archived = closedTopicGroup(doc, 'archived', item.title);
@@ -774,12 +775,12 @@ export class OutlineRail {
     foldButton.dataset.foldToggle = 'true';
     const footer = part('div', { className: 'ol-topic-foot' });
     footer.append(more, retry, done.details, archived.details);
-    const foldersHost = part('div', { className: 'ol-folder-list' });
-    own.append(message, foldersHost, host, foldButton, footer);
+    own.append(message, host, foldButton, footer);
     topics.append(own);
-    outcome = { id, item, li, row, disclosure, name, title, standing, waiting: null, topics, own, newTopic, conversation: null, conversationRead: false, rail: null,
+    outcome = { id, item, li, row, disclosure, name, title, standing, waiting: null, topics, own, newFolder, newTopic, conversation: null, conversationRead: false, rail: null,
       parts: { host, foldButton, more, retry, message, done, archived } };
-    outcome.folders = new OutlineFolders({ host: foldersHost, opened: this.folderOpened,
+    outcome.folders = new OutlineFolders({ host, opened: this.folderOpened,
+      selectFolder: (row, event) => this.folderSelection?.click(outcome, row.folder, row.button, event, { folder: true }),
       makeRail: row => this.folderRail(outcome, row),
       rename: row => this.folderSelection.changeFolder('rename', outcome, row),
       changed: row => {
@@ -788,6 +789,7 @@ export class OutlineRail {
         if (row && this.handles) void outcome.folders.load(row, () => run === this.run);
       },
       outcomeTitle: () => outcome.item.title, dragEnabled: () => !this.phone });
+    outcome.folders.createActions = row => this.folderCreationActions(outcome, row);
     outcome.fold = new RailTopicFold({ area: own, host, footer, button: foldButton, workspaceId: id,
       scope: () => this.bootstrap ? JSON.stringify([this.bootstrap.instance_id, this.bootstrap.actor]) : null,
       storage: this.storage, doc, listen: this.listen, afterMeasure: () => this.finishPendingTopicName(outcome) });
@@ -832,6 +834,7 @@ export class OutlineRail {
       }
       return this.open(this.nameTarget(outcome), outcome.item.title);
     };
+    newFolder.onclick = () => this.createFolder(outcome.id);
     this.topicLine(outcome);
     this.outcomes.set(id, outcome);
     return outcome;
@@ -940,11 +943,16 @@ export class OutlineRail {
       const open = li.hasAttribute('data-open'), id = outcome.id;
       rows.push({ el: outcome.name, level: 1, set: this.list, key: 'outcome:' + id, parent: null, expanded: open, outcome });
       const pen = outcome.newTopic;
-      if (open || pen === this.doc.activeElement || pen.getAttribute('aria-expanded') === 'true') rows.push({ el: pen, level: 2, set: outcome.li, key: 'pencil:' + id, parent: outcome.name, outcome, byRight: true });
+      const fields = { level: 2, set: outcome.li, parent: outcome.name, outcome, byRight: true };
+      if (open || pen === this.doc.activeElement || pen.getAttribute('aria-expanded') === 'true') rows.push(
+        { ...fields, el: pen, key: 'pencil:' + id, create: 'topic' });
+      if (rows.at(-1).el === pen || outcome.newFolder === this.doc.activeElement) {
+        rows.push({ ...fields, el: outcome.newFolder, key: 'folder-plus:' + id, create: 'folder' });
+      }
       if (outcome.waiting && !outcome.waiting.hidden && outcome.waiting.getClientRects().length) rows.push({el:outcome.waiting, level:2, set:outcome.li, key:'waiting:'+id, parent:outcome.name, outcome});
       if (!open) continue;
       for (const el of outcome.topics.querySelectorAll('a[href], button, summary')) {
-        if (el.closest('.one-line')) continue;
+        if (el.closest('.one-line, .ol-folder-actions')) continue;
         const group = el.closest('details.topic-group'), summary = group?.querySelector(':scope > summary') ?? null;
         if (group && el !== summary && !group.open) continue;
         const deep = Boolean(group) && el !== summary;
@@ -964,12 +972,20 @@ export class OutlineRail {
         const branchKey = folder ? `folder:${folder.dataset.folderId}` : 'root';
         const rowKey = isFolder ? 'name' : dossiers ? (el.dataset.pageId ? 'page:' : 'dossier:') +
           (el.dataset.pageId ?? el.dataset.dossierId ?? el.textContent) : said;
-        rows.push({ el, level: 2 + depth + Number(deep) + Number(Boolean(dossiers)),
+        const level = 2 + depth + Number(deep) + Number(Boolean(dossiers));
+        const folderRow = isFolder ? outcome.folders.rows.get(folder.dataset.folderId) : null;
+        rows.push({ el, level,
           set: dossiers ?? (deep ? group : parentFolder ?? li),
           key: folder ? `${id}|${branchKey}|${rowKey}` : `${id}|${rowKey}`,
           parent: parent ?? (deep ? summary : parentFolder?.firstElementChild ?? outcome.name),
           expanded: isFolder ? !folder.lastElementChild.hidden : el === summary ? group.open : undefined,
-          folder: isFolder ? outcome.folders.rows.get(folder.dataset.folderId) : null, outcome });
+          folder: folderRow, outcome });
+        if (folderRow) {
+          const prefix = `${id}|${branchKey}|`;
+          const fields = { level: level + 1, set: folder, parent: el, outcome, byRight: true };
+          rows.push({ ...fields, el: folderRow.newTopic, key: prefix + 'pencil', create: 'topic' },
+            { ...fields, el: folderRow.newFolder, key: prefix + 'folder-plus', create: 'folder' });
+        }
       }
     }
     return rows;
@@ -982,6 +998,11 @@ export class OutlineRail {
         (action === 'right' && !row.expanded) || (action === 'left' && row.expanded))) {
       row.outcome.folders.setOpen(row.folder, action === 'open' || action === 'right');
       return;
+    }
+    if (action === 'right' && row.create) {
+      const next = rows.find(each => each.parent === row.parent &&
+        (row.create === 'topic' ? each.create === 'folder' : !each.create));
+      if (next) { this.tree.go(next); return; }
     }
     // → opens a folded outcome, goes from an open one to its first row (its
     // pencil), and from a row with nothing under it on into the messages.
@@ -1004,15 +1025,78 @@ export class OutlineRail {
     const id = row.outcome.conversation?.topic_id;
     if (id) panes.write?.({kind:'topic', id}, row.outcome.item.title);
   }
+  // The active list holds both kinds of row. Closed topic groups have their
+  // own visible siblings, but use the order for the same Core level.
+  orderGroup(outcome, el) {
+    const node = el.matches('.ol-folder-name') ? el.closest('.ol-folder') : el;
+    const host = node.parentElement, parent = host?.closest('.ol-folder')?.dataset.folderId;
+    const rail = parent ? outcome.folders.rows.get(parent)?.rail : outcome.rail;
+    if (!rail?.pages.order?.level || !rail.lists.some(list => list.host === host)) return null;
+    const rows = new Map();
+    let key;
+    for (const child of host.children) {
+      const folder = outcome.folders.rows.get(child.dataset.folderId);
+      let id;
+      if (folder?.box === child) id = rowKey('folder', folder.folder.id);
+      else {
+        const item = child.dataset.topicId ? this.loadedTopic(child) : null;
+        if (!hasPlacement(item) || item.kind === 'conversation') continue;
+        id = rowKey('topic', item.id);
+      }
+      rows.set(id, folder?.button ?? child);
+      if (child === node) key = id;
+    }
+    return { scope: rail.scope, host, rows, key };
+  }
+  creationAnchors(outcome, source) {
+    const group = source && this.orderGroup(outcome, source);
+    if (!group?.key || group.host !== outcome.parts.host) return [];
+    const rows = [...group.rows.keys()];
+    return rows.slice(0, rows.indexOf(group.key) + 1).reverse();
+  }
+  async placeBeside(outcome, parent, kind, id, { after = [], before = null, alreadyRead = false } = {}, retry = true) {
+    const handles = this.handles;
+    if (!handles || handles.current?.() === false) return;
+    const folder = parent === null ? null : outcome.folders.rows.get(parent);
+    const rail = parent === null ? this.ownRail(outcome) : folder && (folder.rail ??= this.folderRail(outcome, folder));
+    if (!rail || rail.pages.started && !rail.pages.order?.level) return;
+    if (!alreadyRead && !await rail.load(false, true)) return;
+    if (handles !== this.handles || handles.current?.() === false || !rail.pages.order?.level) return;
+    const key = rowKey(kind, id);
+    const shown = [...rail.host.children].flatMap(node => {
+      const el = node.matches('.ol-folder') ? node.firstElementChild : node;
+      return el.matches('a[data-topic-id], .ol-folder-name') ? [el] : [];
+    });
+    const first = shown[0] && this.orderGroup(outcome, shown[0]);
+    if (!first?.rows.has(key)) return;
+    const rows = [...first.rows.keys()];
+    const next = rows.filter(entry => entry !== key);
+    if (before && !next.includes(before)) return;
+    const anchor = after.find(entry => next.includes(entry));
+    const to = before ? next.indexOf(before) : anchor ? next.indexOf(anchor) + 1 : 0;
+    if (rows[to] === key) return;
+    next.splice(to, 0, key);
+    const result = await this.save(first.scope, next, null, { rereadOnConflict: !retry });
+    if (result?.conflict && retry && handles === this.handles) {
+      // The item exists already. Refresh and place only that item among the
+      // new siblings, preserving the order another device just committed.
+      await this.placeBeside(outcome, parent, kind, id, { after, before }, false);
+    }
+  }
   // ⌘↑ ⌘↓: an outcome among the outcomes shown, a topic within the list that
   // holds it in its outcome. The row keeps the focus; a screen reader hears
   // where it went.
   reorder(row, delta) {
-    if (row.folder) {
+    if (row.folder && this.folderMoves.waitingForProjection(row.outcome)) {
+      this.tree.say('Wait for the folder move to finish.');
+      return;
+    }
+    const group = row.level !== 1 && (row.folder || row.el.dataset.topicId) ? this.orderGroup(row.outcome, row.el) : null;
+    if (row.folder && !group) {
       this.folderMoves.move(row.outcome, row.folder, this.folderMoves.targets(row.outcome, row.folder)?.step(delta));
       return;
     }
-    let scope, shown, visible, title;
+    let scope, shown, visible, title, id;
     if (row.level === 1) {
       // Only outcomes the reader is on can be placed: one shown only because it is being read stands where it is.
       if (row.outcome.item.provisional) { this.tree.say('Only the outcomes you are on can be moved'); return; }
@@ -1021,6 +1105,16 @@ export class OutlineRail {
       shown = placeable.map(li => li.dataset.workspaceId);
       visible = new Set(placeable.filter(li => !li.hidden).map(li => li.dataset.workspaceId));
       title = row.outcome.item.title;
+      id = row.outcome.id;
+    } else if (group) {
+      id = group.key;
+      if (!id) return;
+      const { fold, parts } = row.outcome;
+      if (group.host === parts.host && !fold.expanded && !fold.button.hidden) fold.setExpanded(true);
+      scope = group.scope;
+      shown = [...group.rows.keys()];
+      visible = new Set([...group.rows].filter(([, el]) => el.getClientRects().length).map(([key]) => key));
+      title = row.folder?.folder.name ?? (rowTitle(row.el) || 'The topic');
     } else if (row.el.dataset.topicId) {
       if (row.outcome.fold && !row.outcome.fold.expanded && row.outcome.fold.button && !row.outcome.fold.button.hidden) {
         row.outcome.fold.setExpanded(true);
@@ -1032,8 +1126,9 @@ export class OutlineRail {
       shown = [...new Set(links.map(link => link.dataset.topicId))];
       visible = new Set([...row.el.parentElement.children].filter(link => link.dataset.topicId && link.getClientRects().length).map(link => link.dataset.topicId));
       title = rowTitle(row.el) || 'The topic';
+      id = row.el.dataset.topicId;
     } else return;
-    const id = row.level === 1 ? row.outcome.id : row.el.dataset.topicId, next = moved(shown, id, delta, visible);
+    const next = moved(shown, id, delta, visible);
     if (!next) { this.tree.say(`${title} is already ${delta < 0 ? 'first' : 'last'}`); return; }
     if (book.lastUndoFor(scope)?.matches && book.entry(scope).sending) {
       this.tree.say('Wait for the current order to save.');
@@ -1047,15 +1142,15 @@ export class OutlineRail {
     const outcome = this.outcomes.get(id);
     if (outcome && this.handles) this.reorder({ level: 1, outcome, el: outcome.name }, delta);
   }
-  moveTopic(id, delta) {
-    const row = this.treeRows().find(row => row.el.dataset.topicId === id);
+  moveTopic(id, delta, link = null) {
+    const row = this.treeRows().find(row => (!link || row.el === link) && row.el.dataset.topicId === id);
     if (!row || !this.handles) { this.tree.say('Open this topic in the outline to move it.'); return false; }
     this.reorder(row, delta); return true;
   }
-  async reorderDrop(outcome, group, ids, anchor, beforeAnchor) {
+  async reorderDrop(outcome, group, ids, anchor, beforeAnchor, level = null) {
     const selection = this.folderSelection, handles = this.handles;
     if (!selection?.admits(handles)) return;
-    const scope = scopeOf(outcome.id), order = book.entry(scope);
+    const scope = level?.scope ?? scopeOf(outcome.id), order = book.entry(scope);
     if (order.sending) { this.tree.say('Wait for the current order to save.'); return; }
     const identity = selection.identity;
     const confirm = envelope => selection.confirmOrder(envelope, identity);
@@ -1065,10 +1160,12 @@ export class OutlineRail {
     if (kept.length !== ids.length || at < 0) return;
     rest.splice(at + Number(!beforeAnchor), 0, ...kept);
     if (rest.every((id, index) => id === group[index])) return;
-    const loaded = [...new Set([...outcome.own.querySelectorAll('a[data-topic-id]')].map(link => link.dataset.topicId))];
+    const loaded = level ? [...level.rows.keys()] :
+      [...new Set([...outcome.own.querySelectorAll('a[data-topic-id]')].map(link => link.dataset.topicId))];
     const groupIds = new Set(group);
     let next = 0;
-    const shown = arrangeItems(loaded.map(id => ({ id })), previous).map(({ id }) => groupIds.has(id) ? rest[next++] : id);
+    const before = level ? loaded : arrangeItems(loaded.map(id => ({ id })), previous).map(({ id }) => id);
+    const shown = before.map(id => groupIds.has(id) ? rest[next++] : id);
     const written = toSave(previous, shown);
     let consumed = false;
     const undoDrop = () => {
@@ -1107,7 +1204,8 @@ export class OutlineRail {
     }
     if (order.revision !== revision || !action.matches(order.ids)) return;
     if (this.handles === handles) selection.clear();
-    const words = kept.length === 1 ? 'Reordered 1 topic' : `Reordered ${kept.length} topics`;
+    const words = level && kept[0].startsWith('folder:') ? 'Reordered folder'
+      : kept.length === 1 ? 'Reordered 1 topic' : `Reordered ${kept.length} topics`;
     selection.offerUndo(words, undoDrop, { preserveFocus: true });
   }
   // ⌘Z: the last move put back.
@@ -1154,32 +1252,46 @@ export class OutlineRail {
   save(scope, shown, before, options) {
     const sender = this.sender;
     if (!sender) return;
-    const within = scope === scopeOf(null) ? null : scope.slice('topics:'.length);
+    const level = scope.startsWith('level:');
+    const target = level ? levelArgs(...JSON.parse(scope.slice('level:'.length)))
+      : scope === scopeOf(null) ? {} : { workspace_id: scope.slice('topics:'.length) };
     let atRevision = options?.atRevision;
     const send = ({ ids, revision, operation }) => {
       if (atRevision !== undefined && atRevision !== revision) return { error: { code: 'REVISION_CONFLICT' } };
       atRevision = undefined;
       const { authority_id, authority_epoch } = sender.bootstrap.authority;
       const envelope = { v: 1, instance_id: sender.bootstrap.instance_id, operation_id: operation, kind: 'outline.order_set',
-        target: within === null ? {} : { workspace_id: within }, expected: { authority: { authority_id, authority_epoch }, order_revision: revision }, args: { ids } };
+        target, expected: { authority: { authority_id, authority_epoch }, order_revision: revision },
+        args: level ? { entries: entriesOf(ids) } : { ids } };
       const answer = options?.confirm ? options.confirm(envelope) : sender.api.command(envelope);
-      if (!options?.onCommit) return answer;
+      if (!level && !options?.onCommit) return answer;
       return Promise.resolve(answer).then(receipt => {
-        if (receipt?.status === 'committed') options.onCommit(revision, receipt.result);
+        if (receipt?.status === 'committed') {
+          if (level) {
+            const result = receipt.result;
+            const order = orderOf({ order: { entries: result.entries, revision: result.order_revision } }, true);
+            receipt = { ...receipt, result: { ...result, ids: order.ids } };
+          }
+          options?.onCommit?.(revision, receipt.result);
+        }
         return receipt;
       });
     };
     return book.place(scope, shown, send, before, options).then(result => {
-      if (result.conflict) { this.tree.say('Your order changed on another device; this shows it now.'); this.readOrder(scope, within); }
+      if (result.conflict && options?.rereadOnConflict !== false) {
+        this.tree.say('Your order changed on another device; this shows it now.');
+        this.readOrder(scope, target, level);
+      }
       else if (result.failed && !reportScriptFault(result.failed)) this.tree.say(`Your order could not be saved, so it is back as it was: ${result.failed.message}`);
       return result;
     });
   }
   // The order as Core holds it now, read with the first page of its list: the
   // book tells every list that draws it, the page's own and the outline's.
-  readOrder(scope, within) {
-    const read = within === null ? this.read('workspaces', { limit: 1 }, 'foreground') : this.read('workspace_topics', { workspace_id: within, limit: 1 }, 'foreground');
-    return Promise.resolve(read).then(answer => book.learn(scope, orderOf(answer))).catch(() => false);
+  readOrder(scope, target, level) {
+    const args = { ...target, limit: 1, ...(level ? { order_scope: 'level' } : {}) };
+    return Promise.resolve(this.read(target.workspace_id ? 'workspace_topics' : 'workspaces', args, 'foreground'))
+      .then(answer => book.learn(scope, orderOf(answer, level))).catch(() => false);
   }
   // The keys come to the outline, on the row they were last on; coming back
   // from the messages (reading), on the row of the place being read.
@@ -1195,9 +1307,9 @@ export class OutlineRail {
         revealTopicGroup(row?.closest('details.topic-group'));
         // A filed row may be kept behind a folded ancestor. Focus that
         // ancestor while preserving the reader's disclosure choice.
-        let folded = row?.closest('.ol-folder-body[hidden]')?.previousElementSibling;
+        let folded = row?.closest('.ol-folder-body[hidden]')?.parentElement.firstElementChild;
         for (let ancestor = folded?.closest('.ol-folder-body[hidden]'); ancestor; ancestor = folded.closest('.ol-folder-body[hidden]'))
-          folded = ancestor.previousElementSibling;
+          folded = ancestor.parentElement.firstElementChild;
         if (folded) return this.tree.focus(each => each.el === folded, { ring: true });
       }
     }
@@ -1217,7 +1329,7 @@ export class OutlineRail {
   // drew them), made the first time they are wanted.
   folderRail(outcome, folder) {
     const doc = this.doc;
-    const host = element(doc, 'div', { className: 'topic-list' });
+    const host = folder.children;
     const more = element(doc, 'button', { type: 'button', textContent: 'More topics', hidden: true });
     const retry = element(doc, 'button', { type: 'button', textContent: 'Retry topics', hidden: true });
     const message = element(doc, 'div', { className: 'notice', hidden: true });
@@ -1229,6 +1341,76 @@ export class OutlineRail {
     const pages = new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true,
       undefined, folder.folder.id);
     return this.makeRail(outcome, { pages, host, more, retry, message, done, archived }, area);
+  }
+  createFolder(workspaceId) {
+    return this.folderSelection.createFolder(this.outcomes.get(workspaceId));
+  }
+  folderCreationActions(outcome, row) {
+    const { doc } = this, { id, name } = row.folder;
+    row.newFolder = creationButton(doc, { id: `ol-folder-plus-${id}`, className: 'ol-new-folder',
+      label: `New folder inside ${name}`, tip: 'New folder' }, glyph('folder-plus', doc));
+    row.newTopic = creationButton(doc, { id: `ol-pencil-${id}`, className: 'ol-new-topic',
+      label: `New topic in ${name}`, tip: 'New topic' }, glyph('pencil', doc));
+    const buttons = element(doc, 'div', { className: 'ol-folder-create-buttons' }, row.newFolder, row.newTopic);
+    row.actionMarks = element(doc, 'span', { className: 'ol-folder-marks ol-folder-action-marks' });
+    row.actionMarks.setAttribute('aria-hidden', 'true');
+    row.button.after(element(doc, 'div', { className: 'ol-folder-actions' }, buttons, row.actionMarks));
+    row.newFolder.onclick = () => this.folderSelection.createFolder(outcome, row);
+    row.newTopic.setAttribute('aria-expanded', 'false');
+    row.newTopic.onclick = () => {
+      this.folderTopicLine(outcome, row);
+      row.newTopic.onclick();
+    };
+  }
+  folderTopicLine(outcome, row) {
+    let starter = null, choice = 0, edits = 0;
+    const folderId = row.folder.id;
+    const label = () => `Title of the new topic in ${row.folder.name}`;
+    const line = new OneLine({ id: `ol-new-topic-${folderId}`, label: label(), placeholder: 'New topic title', className: 'rail-line',
+      submit: async (title, inBackground = false) => {
+        const handles = this.handles, run = this.run, selected = choice, submittedEdit = edits;
+        if (!handles || outcome.folders.rows.get(folderId) !== row) throw Error('This folder is no longer available.');
+        const navigationCurrent = handles.navigationCurrent?.() ?? (() => false);
+        const showsSubmission = () => edits === submittedEdit && this.handles === handles && this.run === run &&
+          line.root.isConnected && navigationCurrent();
+        const current = () => choice === selected && showsSubmission();
+        starter ??= new TopicStart({ api: handles.api, bootstrap: handles.bootstrap, workspace: outcome.id, folderId });
+        let id;
+        try { id = await starter.start(title); }
+        catch (error) {
+          if (current()) throw error;
+          if (showsSubmission()) line.show(error.message, error.links ?? []);
+          else if (edits === submittedEdit) line.show('');
+          return false;
+        }
+        starter = null;
+        if (current()) {
+          // An in-place arrival can retain this projection. Read the committed topic
+          // into its folder before the originating read lane is retired.
+          row.rail ??= this.folderRail(outcome, row);
+          await row.rail.load(false, true);
+        }
+        if (edits !== submittedEdit) return false;
+        line.input.value = '';
+        if (choice !== selected) return;
+        if (!current()) {
+          line.root.remove(); row.newTopic.setAttribute('aria-expanded', 'false');
+          return;
+        }
+        outcome.folders.setOpen(row, true);
+        close(!inBackground);
+        if (!inBackground) await this.open({ kind: 'topic', id, act: 'topic-write' }, title);
+      } });
+    line.input.addEventListener('input', () => { edits++; line.show(''); });
+    const close = lineFromButton({ button: row.newTopic, after: row.button, line });
+    const toggle = row.newTopic.onclick;
+    row.newTopic.onclick = () => {
+      const wasOpen = line.root.isConnected;
+      line.input.setAttribute('aria-label', label());
+      toggle();
+      if (wasOpen !== line.root.isConnected) choice++;
+    };
+    line.cancel = () => { choice++; close(); };
   }
   makeRail(outcome, { pages, ...parts }, area, cards = false) {
     const folderId = pages.folderId, cardRun = cards ? this.run : null;
@@ -1245,7 +1427,14 @@ export class OutlineRail {
     };
     return new TopicRail({ reader: this.bootstrap.actor, nameOf: id => this.handles?.displayPerson?.(id) ?? nameForId(id), pageMax: this.pageMax,
       pages, ...parts, titleLimit: this.bootstrap.limits?.topic_list_title_chars, storage: this.storage, area, outline: !cards,
-      rootScope: !folderId, readOwner,
+      rootScope: !folderId, readOwner, levelOrder: true,
+      foldersAtLevel: cards ? null : (pages, asked) => {
+        if (!folderId && outcome.folders.project(pages.folders ?? null, asked)) {
+          if (Array.isArray(pages.folders)) this.folderSelection?.foldersChanged(outcome);
+          this.refreshFolders(outcome);
+        }
+        return outcome.folders.atLevel(folderId);
+      },
       orderHost: cards ? null : parts.host,
       aliasOf: folderId ? item => outcome.folders.aliasOf(item, folderId) : null,
       selectTopic: cards ? null : (item, link, event) => this.folderSelection?.click(outcome, item, link, event),
@@ -1256,17 +1445,15 @@ export class OutlineRail {
       },
       painted: () => {
         if (cards) { this.publishTopics(); return; }
-        if (this.folderSelection?.outcome === outcome) this.folderSelection.paint();
         if (!folderId) {
-          const pages = outcome.rail?.pages;
           if (outcome.pendingTopic && this.pendingTopicRow(outcome)?.isConnected) outcome.fold.measure();
           else outcome.fold.soon();
           if (outcome.rail?.denied) {
             if (outcome.pendingTopic?.confirmed) outcome.pendingTopic.done();
             outcome.folders.dispose();
           }
-          else if (outcome.folders.project(pages?.folders ?? null)) this.refreshFolders(outcome);
         }
+        if (this.folderSelection?.outcome === outcome) this.folderSelection.paint();
         this.tree.soon();
         this.scheduleSnapshot();
       },
@@ -1286,7 +1473,7 @@ export class OutlineRail {
         let answer = await read(args);
         if (args.scope === 'root' && !args.cursor && !args.done && !args.archived) {
           if (answer.folders_truncated === true) {
-            const { scope, ...flat } = args;
+            const { scope, order_scope, ...flat } = args;
             answer = { ...await read(flat), outline_scope: 'flat' };
           } else if (answer.folders === undefined) {
             // Retained legacy list responses have flat rows and no tree.
@@ -1315,7 +1502,7 @@ export class OutlineRail {
         const { current, extent, titleLimit } = list.pages;
         Object.assign(list.pages, pages, { current, extent, titleLimit });
         outcome.rail.serial = Math.max(outcome.rail.serial, pages.readAt);
-        book.learn(outcome.rail.scope, pages.order);
+        book.learn(outcome.rail.orderScope(pages.order), pages.order);
       }
       outcome.rail.matchOutlineScope();
       outcome.rail.paint();
@@ -1470,7 +1657,7 @@ export class OutlineRail {
       const rail = outcome && this.ownRail(outcome), readAt = rail?.pages.readAt, epoch = rail?.epoch;
       const refresh = id === null ? this.reload(new Set(['outcomes'])) : rail?.load(false, true);
       void Promise.resolve(refresh).then(ok => {
-        if (ok === false || this.handles !== handles || this.createdLists.get(id) !== marker) return;
+        if (ok === false || this.handles !== handles || handles.current?.() === false || this.createdLists.get(id) !== marker) return;
         // An older queued read may advance readAt even if this load was superseded.
         if (rail && rail.epoch !== epoch) {
           this.refreshCreatedLists();
@@ -1481,6 +1668,11 @@ export class OutlineRail {
         // The confirmed topic may already have been moved out of this list.
         const pending = outcome?.pendingTopic;
         if (pending?.id === marker && !this.pendingTopicRow(outcome)?.isConnected) pending.done();
+        if (rail?.pages.order?.level) {
+          void this.placeBeside(outcome, null, 'topic', marker, { alreadyRead: true }).catch(error => {
+            if (this.handles === handles && !reportScriptFault(error)) this.tree.say('The topic was created. Its rail position could not be saved.');
+          });
+        }
       });
     }
   }
@@ -1504,7 +1696,7 @@ export class OutlineRail {
         const handles = this.handles, run = this.run, selected = choice;
         const navigationCurrent = handles?.navigationCurrent?.() ?? (() => false);
         const sameLine = () => selected === choice && line.root.isConnected;
-        const current = () => sameLine() && this.handles === handles && this.run === run && navigationCurrent();
+        const current = () => sameLine() && this.handles === handles && handles?.current?.() !== false && this.run === run && navigationCurrent();
         if (this.sessionFenced()) return;
         if (this.handles) starter ??= new TopicStart({ api: this.handles.api, bootstrap: this.handles.bootstrap, workspace: outcome.id });
         else starter ??= new TopicStart({ ...this.sender, workspace: outcome.id });
@@ -1537,6 +1729,12 @@ export class OutlineRail {
           }
           return;
         }
+        if (current()) {
+          await this.placeBeside(outcome, null, 'topic', id).catch(error => {
+            if (current() && !reportScriptFault(error)) this.tree.say('The topic was created. Its rail position could not be saved.');
+          });
+        }
+        if (selected !== choice) return;
         const open = current();
         line.input.value = ''; close(open);
         if (open) await this.open({ kind: 'topic', id, act: 'topic-write' }, title);
@@ -1635,6 +1833,7 @@ export class OutlineRail {
           outcome.waiting.setAttribute('aria-label', `Open a question waiting on you in ${item.title}`);
         }
         outcome.newTopic.setAttribute('aria-label', `New topic in ${item.title}`);
+        outcome.newFolder.setAttribute('aria-label', `New folder in ${item.title}`);
         (waits && outcome.waiting ? outcome.waiting : outcome.name).append(outcome.standing);
       }
     });
