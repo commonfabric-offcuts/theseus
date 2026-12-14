@@ -57,7 +57,7 @@ async function scenario(browser, origin, engine, look) {
   })).message_id;
   const outward = await seed('ask'), optedOut = await seed('quiet');
   const whisper = await seed('private', { whisper: true, addressees: [agents[1]] });
-  const original = await seed('original-ask', { intent: 'ask', addressees: ['aim-ux'] });
+  const original = await seed('original-ask', { intent: 'ask', addressees: ['aim-ux', 'warp'] });
 
   const options = { viewport: { width, height: 960 }, hasTouch: mobile, isMobile: mobile,
     colorScheme: look === 'paper' ? 'light' : 'dark' };
@@ -171,9 +171,11 @@ async function scenario(browser, origin, engine, look) {
     const addedReply = await reply('aim-lead');
     await page.locator(`.message-card[data-id="${addedReply.message_id}"]`).first().waitFor({ state: 'attached' });
     await waiting.first().waitFor();
-    const pending = dossier.locator('.stack-pending-question .stack-pending-recipients');
-    assert.equal(await pending.textContent(), 'aim-ux');
+    const pending = dossier.locator('.stack-pending-recipients:visible');
+    assert.equal(await pending.textContent(), 'aim-ux, warp');
     await reply('aim-ux');
+    await pending.filter({ hasText: /^warp$/ }).waitFor();
+    await reply('warp');
     await waiting.first().waitFor({ state: 'hidden' });
     process.stdout.write(name + ' passed\n');
   } finally {

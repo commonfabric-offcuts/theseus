@@ -1146,7 +1146,8 @@ function pendingQuestionForReader(stack, viewer, answer, messages) {
   const elsewhere = latestReplyElsewhere(stack, newest);
   // An edit-added reply can belong to this same message while the original
   // Ask still waits on its own recipients.
-  if (elsewhere || newest === fallback || newest.added_edit_asks?.length) return { pending: newest, elsewhere };
+  const answeredEdit = answer?.reply_to === newest.id && newest.added_edit_asks?.includes(answer.author_id);
+  if (elsewhere || newest === fallback || answeredEdit) return { pending: newest, elsewhere };
   return fallback ? { pending: fallback, elsewhere: latestReplyElsewhere(stack, fallback) } : null;
 }
 
@@ -1715,6 +1716,15 @@ function paintFolded(entry, item, folded, { nameOf, doc, context, record }) {
     if (floating) row.firstElementChild?.classList.remove('sr-only');
     row.classList.toggle('stack-record-row', Boolean(record));
     paintFoldedWords(row, item, doc, nameOf, record, !record && foldHeaderContext(entry));
+    const waiting = row.querySelector(':scope > .folded-edit-wait');
+    if (item.added_edit_asks?.length && item.awaiting_ask_reply && item.question?.waiting_on?.length) {
+      const label = waiting ?? element(doc, 'span', 'folded-edit-wait');
+      if (!waiting) {
+        label.append(element(doc, 'span', 'stack-pending-recipients'), waitingDots(doc, 'Waiting for a reply'));
+        row.append(label);
+      }
+      detailText(label.firstElementChild, item.question.waiting_on.map(nameOf).join(', '));
+    } else waiting?.remove();
     const title = card.querySelector(':scope > .stack-head'), at = title ? title.nextElementSibling : card.firstElementChild;
     if (at !== row) card.insertBefore(row, at);
     card.dataset.folded = 'true';

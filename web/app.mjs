@@ -3746,7 +3746,7 @@ function paintViews(kind, reactionId = null) {
       paintAnswerLinks(card, item);
       if (item.added_edit_asks?.length) {
         paintAwaiting(card, item);
-        refreshFoldCue(card.querySelector(':scope > .message-fold-header'));
+        keepListAnchor(() => feedOf().updateReading([reactionId]));
       }
     }
     if (item && reader?.source?.source_ref?.id === reactionId) {
@@ -5338,7 +5338,7 @@ function paintCardAuthor(author, item) {
   }
   paintWithdrawal(author, item, document);
   paintRemoval(author, item, document);
-  paintEditAskTo(author, item, displayActor);
+  if (item.added_edit_asks?.length) paintEditAskTo(author, item, displayActor);
   author.parentElement?.classList.toggle('retracted-message', item.removal?.kind === 'retracted');
   if (item.whisper) paintWhisperAuthor(author, item, bootstrap.actor, document, displayActor);
   if (here?.conversation && !item.withdrawal && !item.removal) paintAsksYou(author, item, here.view?.waits, bootstrap.actor, document, refreshFoldCue);
@@ -6983,12 +6983,14 @@ function learnQuestionState({ message_id, question }) {
   if (!question) return;
   const known = questionStates.learn(message_id, question);
   const item = feedMessages().get(message_id);
+  let waitingChanged = false;
   if (item) {
-    item.question = known;
     if (item.added_edit_asks?.length && item.author_id === bootstrap.actor) {
+      waitingChanged = JSON.stringify(known.waiting_on ?? []) !== JSON.stringify(item.question?.waiting_on ?? []);
       item.awaiting_ask_reply = Boolean(known.waiting_on?.length);
       item.awaiting_reply = item.awaiting_ask_reply || item.awaiting_edit_ask === true;
     }
+    item.question = known;
   }
   const source = registry.current?.source;
   if (source?.source_ref?.kind === 'message' && source.source_ref.id === message_id) {
@@ -7000,10 +7002,11 @@ function learnQuestionState({ message_id, question }) {
   const card = cardIn(messageEntries.get(message_id)), author = card?.querySelector('.message-author');
   if (author && item) {
     paintCardAuthor(author, item);
-    paintAwaiting(card, item);
+    if (item.added_edit_asks?.length) paintAwaiting(card, item);
     paintCardChoiceRows(card, item);
     paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document, null, { nameOf: displayActor });
   }
+  if (waitingChanged) keepListAnchor(() => feedOf().updateReading([message_id]));
   paintReaderThumb$();
 }
 // The actor's withdrawal event also covers replies whose original is outside
