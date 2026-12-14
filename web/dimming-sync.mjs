@@ -174,7 +174,8 @@ export class DimmingSync {
     return queued;
   }
   async readCurrent(epoch, {candidate = null, notify = true} = {}) {
-    const answer = checkedView(await this.api.view('rail_dimming',candidate ? {candidate} : {}, {readClass:'background'}),this.bootstrap.instance_id);
+    const args = candidate ? {version:2,candidate} : {version:2};
+    const answer = checkedView(await this.api.view('rail_dimming',args,{readClass:'background'}),this.bootstrap.instance_id);
     if (epoch !== this.epoch) return;
     this.accept(answer);
     if (answer.dim_revision > 0) {
@@ -277,7 +278,14 @@ export class DimmingSync {
         const r = receipt.result;
         if (receipt.recorded !== true || typeof r?.changed !== 'boolean' || !equal(r.value,envelope.args.value) ||
             r.dim_revision !== envelope.expected.dim_revision + Number(r.changed)) throw diagnostic('The Dim save receipt disagrees. Retry keeps its exact request.');
-        this.accept(r); const ids=new Set(pending.ids); this.intents=this.intents.filter(x=>!ids.has(x.id)); this.prepared.shift(); this.error = null;
+        if (r.value.version === 1) {
+          // A retained v1 request must replay exactly. Its receipt has no
+          // folder lists, so confirm the v2 state before applying later edits.
+          await this.readCurrent(epoch, {notify:false});
+          if (epoch !== this.epoch) return;
+          if (this.confirmed.dim_revision < r.dim_revision) throw diagnostic('The saved Dim revision is not yet readable.');
+        } else this.accept(r);
+        const ids=new Set(pending.ids); this.intents=this.intents.filter(x=>!ids.has(x.id)); this.prepared.shift(); this.error = null;
         if (r.dim_revision > 0) this.retireStartupPreferences();
       } else if (receipt.recorded === true || receipt.recorded === false && receipt.error.code === 'INVALID_ARGUMENT') {
         this.prepared.shift();

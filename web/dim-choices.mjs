@@ -1,17 +1,20 @@
 // Dim state and semantic edits (973/1004); no network or timers.
 export const valid = id => typeof id === 'string' && id.length > 0 && [...id].length <= 200 && !/[\x00-\x1f]/.test(id);
-const empty = () => ({ focus: null, outcomes: [], topics: [] });
-export const freshDimming = () => ({ version: 1, selected: 0, sets: [empty(), empty()] });
+const empty = () => ({ focus: null, outcomes: [], topics: [], folders: [] });
+export const freshDimming = () => ({ version: 2, selected: 0, sets: [empty(), empty()] });
+const placeKey = (workspace, id) => JSON.stringify([workspace, id]);
 // Only the retired browser-only973 format has a local default. Core mode uses
 // the backend capability for decoding and every semantic edit.
 const LEGACY_LIMIT = 2048;
 export const dimmingKey = (instance, actor) => `aim-next.rail-dimming.v1:${JSON.stringify([instance, actor])}`;
 export function decodeDimming(raw, limit = LEGACY_LIMIT) {
   const value = JSON.parse(raw);
-  if (!value || Object.keys(value).length !== 3 || value.version !== 1 || ![0,1,2].includes(value.selected) || !Array.isArray(value.sets) || value.sets.length !== 2) throw Error('Invalid dim views');
+  if (!value || Object.keys(value).length !== 3 || ![1,2].includes(value.version) || ![0,1,2].includes(value.selected) || !Array.isArray(value.sets) || value.sets.length !== 2) throw Error('Invalid dim views');
+  const kinds = [['outcomes', 2], ['topics', 3]];
+  if (value.version === 2) kinds.push(['folders', 3]);
   for (const set of value.sets) {
-    if (!set || Object.keys(set).length !== 3 || !(set.focus === null || Array.isArray(set.focus) && set.focus.length === 2 && valid(set.focus[0]) && (set.focus[1] === null || valid(set.focus[1])))) throw Error('Invalid focus');
-    for (const [name, count] of [['outcomes',2],['topics',3]]) {
+    if (!set || Object.keys(set).length !== kinds.length + 1 || !(set.focus === null || Array.isArray(set.focus) && set.focus.length === 2 && valid(set.focus[0]) && (set.focus[1] === null || valid(set.focus[1])))) throw Error('Invalid focus');
+    for (const [name, count] of kinds) {
       const entries = set[name], ids = new Set();
       if (!Array.isArray(entries) || entries.length > limit) throw Error('Invalid choices');
       for (const row of entries) {
@@ -19,7 +22,9 @@ export function decodeDimming(raw, limit = LEGACY_LIMIT) {
         const key = JSON.stringify(row.slice(0,-1)); if (ids.has(key)) throw Error('Repeated choice'); ids.add(key);
       }
     }
+    if (value.version === 1) set.folders = [];
   }
+  value.version = 2;
   return value;
 }
 export class DimChoices {
@@ -46,13 +51,23 @@ export class DimChoices {
     const intent = { kind: 'select', selected: choice };
     this.value = applyDimIntent(this.value, intent, this.limit); this.keep(intent); return true;
   }
-  dimmed(workspace, topic = null) {
-    if (!this.selected) return false;
+  index() {
     const set = this.value.sets[this.selected - 1];
     if (this.indexed !== set) {
-      this.indexed = set; this.outcomes = new Map(set.outcomes); this.topics = new Map(set.topics.map(([w,t,on]) => [JSON.stringify([w,t]),on]));
+      this.indexed = set;
+      this.outcomes = new Map(set.outcomes);
+      this.topics = new Map(set.topics.map(([workspace, topic, on]) => [placeKey(workspace, topic), on]));
+      this.folders = new Map(set.folders.map(([workspace, folder, on]) => [placeKey(workspace, folder), on]));
     }
-    if (topic !== null && this.topics.has(JSON.stringify([workspace,topic]))) return this.topics.get(JSON.stringify([workspace,topic]));
+    return set;
+  }
+  dimmed(workspace, topic = null) {
+    if (!this.selected) return false;
+    const set = this.index();
+    if (topic !== null) {
+      const choice = this.topics.get(placeKey(workspace, topic));
+      if (choice !== undefined) return choice;
+    }
     if (this.outcomes.has(workspace)) return this.outcomes.get(workspace);
     return Boolean(set.focus && (workspace !== set.focus[0] || topic !== null && set.focus[1] !== null && topic !== set.focus[1]));
   }
@@ -60,8 +75,23 @@ export class DimChoices {
     if (!this.key || !valid(workspace) || topic !== null && !valid(topic)) return false;
     const intent = { kind: inverse ? 'inverse' : 'choice', set: this.selected || 1, workspace, topic,
       ...(inverse ? {} : { on: !this.dimmed(workspace, topic) }) };
-    const next = applyDimIntent(this.value, intent, this.limit); if (!next) return false;
-    this.value = next; this.keep(intent); return true;
+    return this.edit(intent);
+  }
+  folderDimmed(workspace, folder) {
+    if (!this.selected) return false;
+    this.index();
+    return this.folders.get(placeKey(workspace, folder)) ?? false;
+  }
+  toggleFolder(workspace, folder) {
+    if (!this.key || !valid(workspace) || !valid(folder)) return false;
+    return this.edit({ kind: 'folder', set: this.selected || 1, workspace, folder, on: !this.folderDimmed(workspace, folder) });
+  }
+  edit(intent) {
+    const next = applyDimIntent(this.value, intent, this.limit);
+    if (!next) return false;
+    this.value = next;
+    this.keep(intent);
+    return true;
   }
 }
 
@@ -70,19 +100,30 @@ export class DimChoices {
 export function applyDimIntent(value, intent, limit = LEGACY_LIMIT) {
   if (!intent || typeof intent !== 'object') return null;
   if (intent.kind === 'select') return [0,1,2].includes(intent.selected) && Object.keys(intent).length === 2 ? { ...value, selected: intent.selected } : null;
-  if (!['choice','inverse'].includes(intent.kind) || ![1,2].includes(intent.set) || !valid(intent.workspace) ||
-      !(intent.topic === null || valid(intent.topic)) || Object.keys(intent).length !== (intent.kind === 'choice' ? 5 : 4) ||
-      intent.kind === 'choice' && typeof intent.on !== 'boolean') return null;
-  const prior = value.sets[intent.set - 1], { workspace, topic } = intent;
+  if (![1,2].includes(intent.set) || !valid(intent.workspace)) return null;
+  const prior = value.sets[intent.set - 1], { workspace, topic, folder, on } = intent;
   let next;
-  if (intent.kind === 'inverse') next = { focus: [workspace, topic], outcomes: [], topics: [] };
-  else {
-    next = { focus: prior.focus, outcomes: [...prior.outcomes], topics: [...prior.topics] };
-    if (topic === null) {
-      next.outcomes = next.outcomes.filter(([id]) => id !== workspace); next.outcomes.push([workspace, intent.on]);
-      next.topics = next.topics.filter(([id]) => id !== workspace);
-    } else { next.topics = next.topics.filter(([w,t]) => w !== workspace || t !== topic); next.topics.push([workspace, topic, intent.on]); }
-    if (next.outcomes.length > limit || next.topics.length > limit) return null;
+  if (intent.kind === 'folder') {
+    if (!valid(folder) || typeof on !== 'boolean' || Object.keys(intent).length !== 5) return null;
+    const folders = prior.folders.filter(([w, id]) => w !== workspace || id !== folder);
+    folders.push([workspace, folder, on]);
+    next = { ...prior, folders };
+  } else {
+    if (!(topic === null || valid(topic))) return null;
+    if (intent.kind === 'inverse' && Object.keys(intent).length === 4) {
+      next = { ...empty(), focus: [workspace, topic], folders: prior.folders };
+    } else if (intent.kind === 'choice' && typeof on === 'boolean' && Object.keys(intent).length === 5) {
+      if (topic === null) {
+        const outcomes = prior.outcomes.filter(([id]) => id !== workspace);
+        outcomes.push([workspace, on]);
+        next = { ...prior, outcomes, topics: prior.topics.filter(([id]) => id !== workspace) };
+      } else {
+        const topics = prior.topics.filter(([w, id]) => w !== workspace || id !== topic);
+        topics.push([workspace, topic, on]);
+        next = { ...prior, topics };
+      }
+    } else return null;
   }
+  if (next.outcomes.length > limit || next.topics.length > limit || next.folders.length > limit) return null;
   return { ...value, selected: intent.set, sets: value.sets.map((set, index) => index === intent.set - 1 ? next : set) };
 }

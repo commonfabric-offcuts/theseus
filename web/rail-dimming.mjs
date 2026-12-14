@@ -2,11 +2,13 @@
 import { DimChoices, valid } from './dim-choices.mjs';
 import { DimmingSync } from './dimming-sync.mjs';
 
+const folderRow = '.ol-folder > button.ol-folder-name';
+
 export class RailDimming {
   constructor({ host, storage, enabled = () => true, doc = host.ownerDocument }) {
     Object.assign(this, { host, doc, enabled }); this.choices = new DimChoices(storage); this.press = null;
     this.sync = new DimmingSync({ choices:this.choices, storage, visible:()=>this.doc.visibilityState!=='hidden', changed:()=>this.paint() });
-    // Capture only Option name/topic presses. Command/Control and every
+    // Capture only Option presses on rail rows. Command/Control and every
     // other control keep the existing browser or navigation/menu owner.
     host.addEventListener('pointerdown', event => {
       const row = this.target(event.target);
@@ -21,7 +23,7 @@ export class RailDimming {
       if (this.queued) return; this.queued = true;
       queueMicrotask(() => { this.queued = false; this.paintRows(); });
     });
-    this.observer.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-current','data-topic-id','data-workspace-id','data-only','data-waiting','data-cover-waiting','class'] });
+    this.observer.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-current','data-topic-id','data-folder-id','data-workspace-id','data-only','data-waiting','data-cover-waiting','class'] });
     doc.defaultView.addEventListener?.('storage', event => {
       if (this.sync.key) return; // Core changes, not another tab's unconfirmed cache, drive this owner.
       if (this.choices.key && (event.key === this.choices.key || event.key === null)) { this.choices.refresh(); this.paint(); }
@@ -35,10 +37,12 @@ export class RailDimming {
     else { this.sync.disconnect(); this.choices.bind(instance,actor); this.paint(); }
   }
   target(target) {
-    const row = target?.closest?.('a.ol-name[data-workspace-id], a.nav-item[data-topic-id]');
+    const row = target?.closest?.(`a.ol-name[data-workspace-id], a.nav-item[data-topic-id], ${folderRow}`);
     if (!row || !this.host.contains(row) || row.closest('[inert]')) return null;
     const workspace = row.closest('.ol-outcome')?.dataset.workspaceId;
-    return valid(workspace) ? { row, workspace, topic: row.dataset.topicId ?? null } : null;
+    if (!valid(workspace)) return null;
+    const folder = row.matches(folderRow) ? row.parentElement.dataset.folderId : null;
+    return { row, workspace, folder, topic: row.dataset.topicId ?? null };
   }
   act(event) {
     const target = this.target(event.target);
@@ -50,12 +54,17 @@ export class RailDimming {
   }
   dimmed(row) {
     const target = this.target(row);
-    return target && this.enabled() && this.choices.key ? this.choices.dimmed(target.workspace,target.topic) : null;
+    if (!target || !this.enabled() || !this.choices.key) return null;
+    return target.folder === null ? this.choices.dimmed(target.workspace, target.topic)
+      : this.choices.folderDimmed(target.workspace, target.folder);
   }
   toggle(row, inverse = false) {
     const target = this.target(row);
     if (!target || !this.enabled() || !this.choices.key) return false;
-    const changed = this.choices.toggle(target.workspace,target.topic,inverse); this.paint(); return changed;
+    const changed = target.folder === null ? this.choices.toggle(target.workspace, target.topic, inverse)
+      : this.choices.toggleFolder(target.workspace, target.folder);
+    this.paint();
+    return changed;
   }
   paintRows() {
     if (!this.enabled() || !this.choices.key) return;
@@ -63,7 +72,11 @@ export class RailDimming {
     for (const li of this.host.querySelectorAll('.ol-outcome')) {
       const workspace = li.dataset.workspaceId;
       li.dataset.dimmed = String(this.choices.dimmed(workspace) || waiting && !li.hasAttribute('data-waiting'));
-      for (const row of li.querySelectorAll('a.nav-item[data-topic-id]')) {
+      for (const row of li.querySelectorAll(`a.nav-item[data-topic-id], ${folderRow}`)) {
+        if (row.matches(folderRow)) {
+          row.dataset.dimmed = String(this.choices.folderDimmed(workspace, row.parentElement.dataset.folderId));
+          continue;
+        }
         const matches = row.hasAttribute('data-cover-waiting') || Boolean(row.querySelector('.topic-state.mine'));
         // A reader wait temporarily wakes a saved dim choice; clearing it restores that choice (1003).
         row.dataset.dimmed = String(!matches && (this.choices.dimmed(workspace,row.dataset.topicId) || waiting));

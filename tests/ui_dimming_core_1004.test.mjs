@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DimChoices, dimmingKey, freshDimming } from '../web/dim-choices.mjs';
+import { DimChoices, decodeDimming, dimmingKey, freshDimming } from '../web/dim-choices.mjs';
 import { DimmingSync, dimCacheKey } from '../web/dimming-sync.mjs';
 import { openDimJournal } from '../web/dim-journal.mjs';
 import { RailReadOrder } from '../web/rail-read-order.mjs';
@@ -338,8 +338,10 @@ test('1004 a definite validation refusal without a ledger record rolls back only
   assert.equal(core.states.get('reader')?.dim_revision,1);assert.equal(a.sync.pending,null);
 });
 test('15008 legacy import drops revoked places once and retires its exact973 key when Core owns the choice',async()=>{
-  const core=server(),api=core.api('reader'),s=storage(),legacy=freshDimming();legacy.selected=2;
-  legacy.sets[1]={focus:['gone',null],outcomes:[['gone',true]],topics:[['w','allowed',true],['w','revoked',true]]};
+  const core=server(),api=core.api('reader'),s=storage(),legacy={version:1,selected:2,sets:[
+    {focus:null,outcomes:[],topics:[]},
+    {focus:['gone',null],outcomes:[['gone',true]],topics:[['w','allowed',true],['w','revoked',true]]},
+  ]};
   const key=dimmingKey('scratch-1004','reader');s.setItem(key,JSON.stringify(legacy));
   const pruned=freshDimming();pruned.selected=2;pruned.sets[1].topics=[['w','allowed',true]];
   const filtered={async view(name,args){const r=await api.view(name,args);if(name==='rail_dimming'&&args.candidate)return {...r,candidate:clone(pruned)};return r;},async command(e){
@@ -351,6 +353,47 @@ test('15008 legacy import drops revoked places once and retires its exact973 key
   assert.equal(core.calls.filter(x=>x.envelope).length,1);
   const stale=storage();stale.setItem(key,JSON.stringify(legacy));const b=device(core,'reader',stale,filtered);await b.ready;
   assert.deepEqual(b.choices.value,pruned);assert.equal(stale.getItem(key),null);assert.equal(core.calls.filter(x=>x.envelope).length,1);
+});
+
+test('1060 a retained v1 receipt confirms v2 folders before a later edit', async () => {
+  const core = server(), kept = storage(), boot = bootstrap('reader'), api = core.api('reader');
+  const state = freshDimming();
+  state.selected = 1;
+  state.sets[0].folders.push(['w', 'folder', true]);
+  await core.other('reader', state);
+  const old = { version: 1, selected: 1, sets: [
+    { focus: null, outcomes: [], topics: [['w', 'old-edit', true]] },
+    { focus: null, outcomes: [], topics: [] },
+  ] };
+  const envelope = { v: 1, instance_id: boot.instance_id, operation_id: 'retained-v1', kind: 'rail.dimming_set',
+    target: {}, expected: { dim_revision: 1, authority: { authority_id: boot.authority.authority_id,
+      authority_epoch: boot.authority.authority_epoch } }, args: { value: old } };
+  const scope = JSON.stringify([boot.instance_id, boot.actor, boot.authority.authority_id, boot.authority.authority_epoch]);
+  const journal = await openDimJournal({ storage: kept, scope, id: () => 'old-writer', locks: locksFor(kept) });
+  journal.save({ version: 1, confirmed: null,
+    intents: [{ id: 'old-intent', action: { kind: 'choice', set: 1, workspace: 'w', topic: 'old-edit', on: true } }],
+    prepared: [{ ids: ['old-intent'], envelope }] });
+  journal.close();
+  const oldReceipt = {
+    view: api.view,
+    async command(request) {
+      if (request.operation_id !== envelope.operation_id) return api.command(request);
+      assert.deepEqual(request, envelope, 'the retained v1 request keeps its original envelope');
+      const saved = decodeDimming(JSON.stringify(old));
+      saved.sets[0].folders = state.sets[0].folders;
+      const receipt = await api.command({ ...request, args: { value: saved } });
+      return { ...receipt, result: { ...receipt.result, value: old } };
+    },
+  };
+  const reader = device(core, 'reader', kept, oldReceipt);
+  await reader.ready;
+  assert.equal(reader.sync.confirmed.dim_revision, 2);
+  assert.equal(reader.choices.folderDimmed('w', 'folder'), true);
+  assert.equal(reader.choices.dimmed('w', 'old-edit'), true);
+  reader.choices.toggle('w', 'new-edit');
+  await reader.sync.idle();
+  assert.deepEqual(core.states.get('reader').value.sets[0].folders, [['w', 'folder', true]]);
+  assert.equal(reader.choices.dimmed('w', 'new-edit'), true);
 });
 test('15008 a click during the initial Core read keeps the legacy set and its newer explicit edit',async()=>{
   const core=server(),api=core.api('reader'),s=storage(),legacy=new DimChoices(s),gate=deferred();legacy.bind('scratch-1004','reader');legacy.toggle('w','old');

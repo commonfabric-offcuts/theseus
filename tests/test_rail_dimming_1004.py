@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 import concurrent.futures
+import json
 import threading
 from unittest.mock import patch
 
@@ -19,6 +20,10 @@ def value(selected=0):
     return {"version": 1, "selected": selected,
             "sets": [{"focus": None, "outcomes": [], "topics": []},
                      {"focus": None, "outcomes": [], "topics": []}]}
+
+def with_folders(state, first=(), second=()):
+    return {"version": 2, "selected": state["selected"],
+            "sets": [dict(choice, folders=list(folders)) for choice, folders in zip(state["sets"], (first, second))]}
 
 
 class RailDimmingCase(unittest.TestCase):
@@ -42,6 +47,56 @@ class RailDimmingCase(unittest.TestCase):
 
     def write(self, state, revision=0, actor="owner", op=None, **kwargs):
         return self.command("rail.dimming_set", {"value": state}, expected={"dim_revision": revision}, actor=actor, op=op, **kwargs)
+
+    def folder(self, workspace, name):
+        result = self.committed(self.command("folder.create", {"name": name}, target={"workspace_id": workspace}))
+        return result["folder"]["id"]
+
+    def test_existing_v1_storage_projects_v2_without_rewriting_or_advancing(self):
+        self.world()
+        legacy = value(2)
+        legacy["sets"][1]["topics"] = [["w1", "t1", True]]
+        raw = json.dumps(legacy)
+        self.sql("INSERT INTO rail_dimming VALUES ('owner',?,3)", (raw,))
+        self.assertEqual(self.read(version=2)["value"], with_folders(legacy))
+        self.assertEqual(self.read()["value"], legacy)
+        self.assertEqual(self.read(version=2)["dim_revision"], 3)
+        self.assertEqual(self.sql("SELECT value,revision FROM rail_dimming"), [(raw, 3)])
+        self.assertFalse(self.committed(self.write(with_folders(legacy), 3))["changed"])
+
+    def test_old_tab_writes_and_retries_keep_both_folder_presets(self):
+        self.world()
+        first, second = self.folder("w1", "First folder"), self.folder("w1", "Second folder")
+        new = with_folders(value(1), [["w1", first, True]], [["w1", second, True]])
+        self.assertEqual(self.committed(self.write(new))["value"], new)
+        old = self.read()
+        self.assertEqual(old["value"], value(1))
+        old["value"]["sets"][0]["topics"] = [["w1", "t1", True]]
+        old["value"]["selected"] = 2
+        self.refused(self.write(old["value"], 0), "REVISION_CONFLICT")
+        receipt = self.write(old["value"], old["dim_revision"], op="old-tab")
+        self.assertEqual(self.committed(receipt)["value"], old["value"])
+        self.assertEqual(self.write(old["value"], old["dim_revision"], op="old-tab"), receipt)
+        current = self.read(version=2)
+        self.assertEqual(current["value"], with_folders(old["value"], *[s["folders"] for s in new["sets"]]))
+        self.assertEqual(current["dim_revision"], 2)
+        self.assertFalse(self.committed(self.write(old["value"], 2))["changed"])
+
+    def test_folder_choices_require_readable_matching_outcomes_and_filter_lost_access(self):
+        self.world()
+        folder = self.folder("w1", "Readable folder")
+        private = self.folder("w2", "Private folder")
+        for place in [["w1", private, True], ["w2", private, True], ["w1", "missing", True]]:
+            with self.subTest(place=place):
+                self.refused(self.write(with_folders(value(1), [place]), actor="agent-a"), "FORBIDDEN")
+        self.assertEqual(self.read("agent-a", version=2)["dim_revision"], 0)
+        self.refused(self.write(with_folders(value(1), [["w1", folder, True], ["w1", folder, False]])), "INVALID_ARGUMENT")
+        self.committed(self.write(with_folders(value(1), [["w1", folder, True]]), actor="agent-a"))
+        self.sql("DELETE FROM workspace_members WHERE workspace_id='w1' AND actor_id='agent-a'")
+        self.assertEqual(self.read("agent-a", version=2)["value"], with_folders(value(1)))
+        self.committed(self.write(value(2), revision=1, actor="agent-a"))
+        stored = json.loads(self.sql("SELECT value FROM rail_dimming WHERE actor_id='agent-a'")[0][0])
+        self.assertEqual(stored["sets"][0]["folders"], [["w1", folder, True]])
 
     def test_default_is_private_dim_zero_and_two_empty_sets(self):
         expected = {"instance_id": "test-instance", "value": value(), "dim_revision": 0}

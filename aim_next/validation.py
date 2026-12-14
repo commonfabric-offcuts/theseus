@@ -359,7 +359,7 @@ VIEWS = {
     "workspace_links": {"workspace_id", "cursor", "limit"},
     "internal_link": {"kind", "id", "revision"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
-    "rail_dimming": {"candidate"},
+    "rail_dimming": {"candidate", "version"},
     "hosted_seat": {"workspace_id", "seat_request_id"},
     "hosted_seat_refresh": {"workspace_id", "actor_ids"},
     "hosted_seats": {"workspace_id", "cursor", "limit"},

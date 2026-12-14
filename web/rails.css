@@ -474,6 +474,8 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 #outline .ol-outcome[data-dimmed=true]>.ol-row:not(:hover):not(:has(>.ol-name[aria-current=page])) :is(.unread-count,.ol-waiting,.topic-state){visibility:hidden}
 #rail #outline a.nav-item[data-dimmed=true]:not(:hover,[aria-current=page],[aria-selected=true]){color:var(--dim-ink)}
 #rail #outline a.nav-item[data-dimmed=true]:not(:hover,[aria-current=page],[aria-selected=true]) :is(.unread-count,.topic-state,.topic-work){visibility:hidden}
+#outline .ol-folder-name[data-dimmed=true]:not(:hover) :is(.ol-folder-title,.glyph){color:var(--dim-ink)}
+#outline .ol-folder-name[data-dimmed=true]:not(:hover)>.ol-folder-marks{visibility:hidden}
 .rail-dim{display:inline-flex;align-items:center;gap:1px;padding:1px;border:1px solid var(--line);border-radius:.4rem;background:var(--panel)}
 .rail-dim>span{padding:0 .35rem;color:var(--muted);font-size:.68rem}
 .rail-foot .rail-dim button{min-height:2.75rem;min-width:2.75rem;padding:0 .45rem;border:0;border-radius:.3rem;background:transparent;color:var(--muted);font-size:.68rem}

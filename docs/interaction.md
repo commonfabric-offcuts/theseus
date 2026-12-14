@@ -14,6 +14,20 @@ Option-click a topic or outcome name in the left rail to dim or undim it. Option
 The current Dim choices and inverse keep their existing scope; editing with Dim0
 selects1. The rail menu uses the same choice writer.
 
+Option-click and Option-Shift-click a folder to dim or undim its row.
+The folder keeps its open or folded state, and its children keep their own
+choices. Hover over a dimmed folder to show its usual ink and marks.
+
+Each person's two saved Dim presets are available on their devices.
+Updated rails read `rail_dimming` with `version: 2`. Version 2 adds
+`folders: [[workspace_id, folder_id, dimmed], ...]` to each preset, with
+the same choice limit as topics. Core reads existing version-1 values as
+version 2 with empty folder lists. It checks that each folder is in an
+outcome the person can read. Reads without a version keep the version-1
+shape for existing tabs. A version-1 `rail.dimming_set` uses the same
+revision check and preserves both stored folder lists. Its receipt keeps
+the shape that tab sent.
+
 ## The topic page
 
 - **The light.** The message under the pointer lights, as a passage lights in
