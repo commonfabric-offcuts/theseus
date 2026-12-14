@@ -212,7 +212,7 @@ class WikiProposals:
         affected = []
         page_spec = None
         if fact_kind == "question" and (wiki["mode"] == "learns" or "placement" not in args):
-            if "placement" in args or "task" in args:
+            if args.keys() & {"placement", "task", "offered_for"}:
                 raise Refusal("INVALID_ARGUMENT", "A Frontier question belongs on the Wiki Home page")
             wiki = self._research_wiki(db, actor, wiki["id"])
             if self._research_agent(db, wiki["workspace_id"]) != actor:

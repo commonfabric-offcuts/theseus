@@ -376,6 +376,7 @@ from page membership.
 
 For an option found through Table Research, `offered_for: {page_id, section}`
 names the originating Table. The origin is a current Table in that Wiki.
+Frontier questions belong to Home and do not have a Table offer link.
 Its link is separate from the proposal's placement and stays with the
 proposal through Record and Undo. To read those offers, pass
 `table: {page_id, section}` to `knowledge_proposed` with the Wiki ID. The
@@ -711,10 +712,10 @@ question is visible in its own section and supplies no Table cell value. The
 view returns an explicit `more` flag when a cell has additional values.
 Setting and reading a view authorise the page's outcome. A Table also
 authorises its Wiki and checks each member's origin outcome before paging.
-Table responses include `research_agent: {id, name}` when the configured
-researcher can be addressed and can read the source page, and null otherwise.
 Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
+Table responses include `research_agent: {id, name}` when the configured
+researcher can be addressed and can read the source page, and null otherwise.
 Date and completion order sort the indexed range of facts in the selected
 section. Table position uses the Wiki's membership order directly, and
 name order sorts that Wiki's readable members.
