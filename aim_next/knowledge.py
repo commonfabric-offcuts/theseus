@@ -478,6 +478,17 @@ class Knowledge:
                          (RESEARCH_AGENT_KEY + workspace_id,)).fetchone()
         return row["value"] if row is not None else None
 
+    def _eligible_research_agent(self, db, workspace_id):
+        return db.execute(
+            "SELECT a.id,substr(a.name,1,128) AS name FROM metadata setting CROSS JOIN actors a ON a.id=setting.value "
+            "CROSS JOIN workspaces w ON w.id=:workspace LEFT JOIN hosted_seats seat ON seat.agent_id=a.id "
+            "WHERE setting.key=:key AND a.enabled=1 AND a.kind='agent' "
+            "AND (seat.id IS NULL OR (seat.state='ready' AND seat.end_state IS NULL)) "
+            "AND (w.owner_id=a.id OR EXISTS (SELECT 1 FROM workspace_members m "
+            "WHERE m.workspace_id=w.id AND m.actor_id=a.id))",
+            {"workspace": workspace_id, "key": RESEARCH_AGENT_KEY + workspace_id},
+        ).fetchone()
+
     def _command_knowledge_research_agent(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         if set(target) != {"workspace_id"} or set(args) != {"agent_id"}:
@@ -504,7 +515,7 @@ class Knowledge:
 
     def _command_knowledge_research(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"workspace_id"} or set(args) != {"query"}:
+        if set(target) != {"workspace_id"} or "query" not in args or args.keys() - {"query", "table"}:
             raise Refusal("INVALID_ARGUMENT", "Give the Research query and its outcome")
         query = args["query"]
         if not isinstance(query, str) or not query.strip() or len(query) > MAX_QUERY_CHARACTERS or "\x00" in query:
@@ -528,6 +539,36 @@ class Knowledge:
         if available is None:
             raise Refusal("FORBIDDEN", RESEARCH_UNAVAILABLE)
 
+        instructions = ("Record sourced facts in this dossier and a findings page in this outcome's Notebook. "
+                        "Reply here with the page and any open questions.")
+        done_when = "The outcome has sourced facts and a Notebook page with the findings."
+        if "table" in args:
+            table = args["table"]
+            if not isinstance(table, dict) or table.keys() != {"wiki_id", "page_id", "section"}:
+                raise Refusal("INVALID_ARGUMENT", "Give the Table's Wiki, page and section")
+            wiki = self._wiki(db, actor, table["wiki_id"])
+            if wiki["workspace_id"] != workspace:
+                raise Refusal("INVALID_ARGUMENT", "Choose a Table in the Research outcome")
+            page, section, setting = self._wiki_table_scope(
+                db, actor, wiki, {"page_id": table["page_id"], "section": table["section"]},
+            )
+            if page["workspace_id"] != workspace:
+                # The Find out dossier is readable by the whole Wiki outcome.
+                raise Refusal("FORBIDDEN", "Table Research needs a page in the Wiki's outcome")
+            origin = {"page_id": page["id"], "section": section}
+            context = {"wiki_id": wiki["id"], **origin, "columns": setting["columns"],
+                       "page_kind": setting["filter"].get("page_kind")}
+            instructions = (
+                "Research options for this Table:\n\n```json\n" + _json(context) + "\n```\n\n"
+                "Reply in this dossier with your sourced findings. Use the raw knowledge.propose command "
+                "with target.wiki_id from the Table and target.topic_id from this Find out topic. "
+                "Give args.subject, words, why, and source={kind: message, ref: your findings message ID}. "
+                "Use placement={new_page: {name, kind}, section, field, value} for each field of a new option. "
+                "Use a page_id instead when updating an existing option. For every proposal set "
+                "args.offered_for to " + _json(origin) + ". Reply with the options and any open questions."
+            )
+            done_when = "The Table has sourced options to review."
+
         topic_id = "t-" + uuid.uuid4().hex
         question = " ".join(query.split())
         title = "Find out: " + question
@@ -537,15 +578,14 @@ class Knowledge:
         self._open_topic(db, actor, topic_id, workspace, title, [researcher],
                          Refusal("INVALID_ARGUMENT", "Give the Research query a title"))
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, {
-            "body": heading + "\n\nRecord sourced facts in this dossier and a findings page in this outcome's Notebook. "
-                    "Reply here with the page and any open questions.",
+            "body": heading + "\n\n" + instructions,
             "intent": "ask", "addressees": [researcher], "quotes": [], "attachments": [],
         })
         message = db.execute("SELECT * FROM messages WHERE id=?", (result["message_id"],)).fetchone()
         cover = self._record_cover(db, actor, message, {}, {
             "stands": "The researcher has the question.",
             "waiting": [], "payload": None,
-            "birth": {"nature": "Question", "done_when": "The outcome has sourced facts and a Notebook page with the findings."},
+            "birth": {"nature": "Question", "done_when": done_when},
         }, 1, tell=False)
         return result, affected + [{"kind": "acts", "id": topic_id, "version": cover}]
 
