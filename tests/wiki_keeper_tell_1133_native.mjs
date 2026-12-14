@@ -73,6 +73,7 @@ try {
   assert.ok(!(await inbox(second)).includes(report.message));
   await page.screenshot({ path: join(output, 'keeper-tell-retry.png') });
 
+  await page.waitForLoadState('networkidle');
   await start();
   await dialog.getByRole('button', { name: 'Retry keeper Tell', exact: true }).click();
   await dialog.waitFor({ state: 'detached' });
