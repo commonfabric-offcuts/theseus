@@ -42,6 +42,7 @@ export class RailDimming {
     const workspace = row.closest('.ol-outcome')?.dataset.workspaceId;
     if (!valid(workspace)) return null;
     const folder = row.matches(folderRow) ? row.parentElement.dataset.folderId : null;
+    if (folder !== null && !valid(folder)) return null;
     return { row, workspace, folder, topic: row.dataset.topicId ?? null };
   }
   act(event) {

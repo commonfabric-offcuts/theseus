@@ -395,6 +395,38 @@ test('1060 a retained v1 receipt confirms v2 folders before a later edit', async
   assert.deepEqual(core.states.get('reader').value.sets[0].folders, [['w', 'folder', true]]);
   assert.equal(reader.choices.dimmed('w', 'new-edit'), true);
 });
+
+test('1060 an older writer cache at the same revision cannot replace v2 folder choices', async () => {
+  const kept = storage(), core = server(), boot = bootstrap('reader'), gate = deferred();
+  const latest = freshDimming();
+  latest.selected = 1;
+  latest.sets[0].folders.push(['w', 'folder', true]);
+  await core.other('reader', latest);
+  const scope = JSON.stringify([boot.instance_id, boot.actor, boot.authority.authority_id, boot.authority.authority_epoch]);
+  const writer = await openDimJournal({ storage: kept, scope, id: () => 'old-writer', locks: locksFor(kept) });
+  const old = { version: 1, selected: 1, sets: [
+    { focus: null, outcomes: [], topics: [] }, { focus: null, outcomes: [], topics: [] },
+  ] };
+  const cached = value => JSON.stringify({ version: 1, confirmed: { value, dim_revision: 1 } });
+  kept.setItem(dimCacheKey(boot.instance_id, boot.actor, boot.authority), cached(latest));
+  kept.setItem('aim-next.rail-dimming.core.v1:' + scope, cached(old));
+  writer.save({ version: 1, confirmed: { value: old, dim_revision: 1 }, prepared: [],
+    intents: [{ id: 'old-select', action: { kind: 'select', selected: 1 } }] });
+  writer.close();
+  const api = core.api('reader');
+  const reader = device(core, 'reader', kept, {
+    command: api.command,
+    async view(name, args) { await gate.promise; return api.view(name, args); },
+  });
+  try {
+    await turn();
+    assert.deepEqual(reader.sync.confirmed.value, latest);
+  } finally {
+    gate.resolve();
+    await reader.ready;
+  }
+  assert.equal(reader.choices.folderDimmed('w', 'folder'), true);
+});
 test('15008 a click during the initial Core read keeps the legacy set and its newer explicit edit',async()=>{
   const core=server(),api=core.api('reader'),s=storage(),legacy=new DimChoices(s),gate=deferred();legacy.bind('scratch-1004','reader');legacy.toggle('w','old');
   let first=true;const slow={command:api.command,async view(name,args){const r=await api.view(name,args);if(name==='rail_dimming'&&first){first=false;await gate.promise;}return r;}};

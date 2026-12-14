@@ -27,6 +27,9 @@ outcome the person can read. Reads without a version keep the version-1
 shape for existing tabs. A version-1 `rail.dimming_set` uses the same
 revision check and preserves both stored folder lists. Its receipt keeps
 the shape that tab sent.
+An open tab can keep an unchanged saved choice while editing another row,
+even if that folder has since disappeared. Reads omit unavailable folders
+and Core refuses new or changed choices for them.
 
 ## The topic page
 

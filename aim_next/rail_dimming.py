@@ -69,10 +69,10 @@ class RailDimming:
     def _dim_row(self, db, actor):
         return db.execute("SELECT value,revision FROM rail_dimming WHERE actor_id=?", (actor,)).fetchone()
 
-    def _dim_places(self, db, actor, value):
+    def _dim_places(self, db, actor, value, current=None):
         """Bounded indexed joins over only this preference's explicitly named places."""
         outcomes, topics, folders = set(), set(), set()
-        for choice in value["sets"]:
+        for index, choice in enumerate(value["sets"]):
             if choice["focus"] is not None:
                 workspace, topic = choice["focus"]
                 outcomes.add(workspace)
@@ -82,9 +82,15 @@ class RailDimming:
             for workspace, topic, _ in choice["topics"]:
                 outcomes.add(workspace)
                 topics.add((workspace, topic))
-            for workspace, folder, _ in choice.get("folders", []):
-                outcomes.add(workspace)
-                folders.add((workspace, folder))
+            folder_choices = choice.get("folders", [])
+            if folder_choices:
+                # An open tab can still carry an unchanged choice for a folder
+                # deleted since its last read. Validate only its new choices.
+                kept = {tuple(row) for row in current["sets"][index]["folders"]} if current else set()
+                for workspace, folder, on in folder_choices:
+                    if (workspace, folder, on) not in kept:
+                        outcomes.add(workspace)
+                        folders.add((workspace, folder))
         allowed_outcomes = {row[0] for row in db.execute(
             "SELECT w.id FROM json_each(:ids) j JOIN workspaces w ON w.id=j.value "
             "WHERE w.owner_id=:actor OR EXISTS (SELECT 1 FROM workspace_members m "
@@ -138,10 +144,10 @@ class RailDimming:
         revision = row["revision"] if row else 0
         if envelope["expected"].get("dim_revision") != revision:
             raise Refusal("REVISION_CONFLICT", "Dim changed on another device; read it again", {"dim_revision": revision})
-        places, allowed = self._dim_places(db, actor, value)
+        current = versioned(json.loads(row["value"]), 2) if row else None
+        places, allowed = self._dim_places(db, actor, value, current)
         if places != allowed:
             raise Refusal("FORBIDDEN", "Dim choices must name places you can read")
-        current = versioned(json.loads(row["value"]), 2) if row else None
         saved = versioned(value, 2)
         if value["version"] == 1 and current is not None:
             # Old tabs cannot see or modify the stored lists, even if a folder

@@ -98,6 +98,21 @@ class RailDimmingCase(unittest.TestCase):
         stored = json.loads(self.sql("SELECT value FROM rail_dimming WHERE actor_id='agent-a'")[0][0])
         self.assertEqual(stored["sets"][0]["folders"], [["w1", folder, True]])
 
+    def test_an_open_tab_can_change_a_topic_after_its_dimmed_folder_was_deleted(self):
+        self.world()
+        folder = self.folder("w1", "Soon removed")
+        saved = with_folders(value(1), [["w1", folder, True]])
+        self.committed(self.write(saved))
+        self.committed(self.command("folder.delete", {}, target={"workspace_id": "w1", "folder_id": folder},
+                                    expected={"folder_revision": 1}))
+        unrelated = value(2)
+        unrelated["sets"][0]["topics"] = [["w1", "t1", True]]
+        edited = with_folders(unrelated, [["w1", folder, True]])
+        self.assertEqual(self.committed(self.write(edited, 1))["value"], edited)
+        self.assertEqual(self.read(version=2)["value"], with_folders(unrelated))
+        self.refused(self.write(with_folders(unrelated, [["w1", folder, False]]), 2), "FORBIDDEN")
+        self.refused(self.write(with_folders(unrelated, (), [["w1", folder, True]]), 2), "FORBIDDEN")
+
     def test_default_is_private_dim_zero_and_two_empty_sets(self):
         expected = {"instance_id": "test-instance", "value": value(), "dim_revision": 0}
         self.assertEqual(self.read(), expected)
