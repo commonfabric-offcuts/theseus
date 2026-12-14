@@ -239,7 +239,7 @@ try {
     transfer.items.add(new File([Uint8Array.from(atob(bytes), char => char.charCodeAt(0))], 'field-note.png', { type: 'image/png' }));
     input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
   }, png);
-  await sheet.getByText('Screenshot · archivist will read its text', { exact: true }).waitFor();
+  await sheet.getByText('Screenshot · the agent will read its text', { exact: true }).waitFor();
   await sheet.locator('.wiki-new-photo input[type=file]').setInputFiles({
     name: 'portrait.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
   });
@@ -280,8 +280,8 @@ try {
   await sheet.waitFor();
   assert.equal(await name.inputValue(), 'Sam');
   await sheet.locator('.wiki-new-photo-circle img').waitFor();
-  await sheet.getByText('Screenshot · archivist will read its text', { exact: true }).waitFor();
-  await page.waitForFunction(() => !document.querySelector('.wiki-new-create')?.disabled);
+  await sheet.getByText('Screenshot · the agent will read its text', { exact: true }).waitFor();
+  await sheet.locator('.wiki-new-create:not(:disabled)').waitFor();
 
   const next = receipt('knowledge.wiki_page_create');
   await name.press(shortcut);
