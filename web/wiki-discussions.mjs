@@ -95,10 +95,6 @@ export class WikiDiscussions {
     }
   }
 
-  async reread() {
-    if (this.active?.current()) await this.load(this.active);
-  }
-
   paintCount(button, count, label) {
     const words = count ? '💬 ' + count : '💬';
     const name = 'Discuss ' + label;

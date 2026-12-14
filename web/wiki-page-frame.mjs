@@ -853,7 +853,6 @@ export class WikiPageFrame {
       if (!current() || answer.page.id !== page.id) return;
       for (const fact of answer.items) this.updateFactDiscussion(fact);
       await this.discussions.refreshFileCounts();
-      if (current()) await this.discussions.reread();
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code !== 'FORBIDDEN') throw error;
