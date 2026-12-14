@@ -77,7 +77,7 @@ class WikiPlacementIndexCase(ReaderCase):
             self.assertTrue(any(INDEX + " (workspace_id=? AND <expr>=? AND at_ms<?)" in row[3]
                                 for row in plan), plan)
 
-            def read():
+            def query_earlier_sections():
                 steps = 0
 
                 def step():
@@ -103,9 +103,9 @@ class WikiPlacementIndexCase(ReaderCase):
                     )
 
             insert_older_placements(0, 10)
-            read()
-            before = read()
+            query_earlier_sections()
+            before = query_earlier_sections()
             insert_older_placements(10, 10010)
-            read()
+            query_earlier_sections()
             self.assertEqual(before[0], [("Water", 11000)])
-            self.assertEqual(read(), before)
+            self.assertEqual(query_earlier_sections(), before)
