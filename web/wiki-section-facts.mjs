@@ -1,6 +1,7 @@
 import { replaceChanged } from './replace-changed.mjs';
 
 const pinReads = new WeakMap();
+const factKey = ({ thread_count, ...fact }) => JSON.stringify(fact);
 const hasOpenEnd = words => !/[.!?…:;]["”’)]*$/.test(words.trim());
 
 // Facts read as one paragraph, and each sentence still opens its card. A button can't wrap inside a line.
@@ -56,6 +57,7 @@ function mountQuestion(frame, fact, parent, mode) {
 function fieldRow(frame, fact) {
   const row = frame.node('div', 'wiki-section-fact wiki-field-row');
   row.dataset.factRow = fact.fact_id;
+  row.dataset.factKey = factKey(fact);
   const field = frame.node('dt', 'wiki-field-label knowledge-small-caps', fact.field ?? fact.subject);
   const entry = frame.node('dd');
   entry.append(frame.factWords({ ...fact, words: fact.value ?? fact.words }, 'wiki-value-words'));
@@ -94,11 +96,12 @@ function sectionReading(frame, list, section) {
   return reading;
 }
 
-export function appendWikiSectionFacts(frame, list, section, facts, countedAt) {
+export function appendWikiSectionFacts(frame, list, section, facts, countedAt, retained) {
   const reading = sectionReading(frame, list, section);
   const prose = reading.querySelector('.wiki-section-prose');
   const fields = list.querySelector(':scope > .wiki-section-fields');
   const present = new Set([...fields.children].map(row => row.dataset.factRow));
+  let before = retained ?? null;
   for (const fact of facts) {
     if (!fact.pinned && fact.answer_options) {
       const sentence = frame.node('div', 'wiki-section-fact wiki-prose-fact');
@@ -106,23 +109,36 @@ export function appendWikiSectionFacts(frame, list, section, facts, countedAt) {
       mountQuestion(frame, fact, sentence, 'read');
       prose.append(sentence);
     } else if (!fact.pinned) addSentence(frame, fact, prose);
-    if (present.has(fact.fact_id)) frame.updateFactDiscussion(fact, countedAt);
-    else fields.append(fieldRow(frame, fact));
+    if (present.has(fact.fact_id)) {
+      if (fact.fact_id === retained?.dataset.factRow) before = null;
+      frame.updateFactDiscussion(fact, countedAt);
+    } else fields.insertBefore(fieldRow(frame, fact), before);
   }
 }
 
-export function resetWikiSectionFacts(list, section) {
+export function resetWikiSectionFacts(frame, list, section, facts) {
   const reading = list.querySelector(':scope > .wiki-section-reading');
   const fields = list.querySelector(':scope > .wiki-section-fields');
   if (!reading || reading.dataset.section !== section) {
+    frame.discussions?.closeIn(list);
     list.replaceChildren();
-    return;
+    return null;
   }
   reading.querySelector('.wiki-section-prose').replaceChildren();
-  fields.replaceChildren();
+  const row = frame.discussions?.active?.button.closest('.wiki-field-row');
+  const keep = fields.contains(row) && facts.some(fact => factKey(fact) === row.dataset.factKey);
+  if (!keep) {
+    frame.discussions?.closeIn(fields);
+    fields.replaceChildren();
+  } else {
+    for (const child of [...fields.children]) {
+      if (child !== row) child.remove();
+    }
+  }
   for (const child of [...list.children]) {
     if (child !== reading && child !== fields) child.remove();
   }
+  return keep ? row : null;
 }
 
 export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor = null) {
@@ -163,8 +179,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     panel.pages = pages;
     const shown = new Map([...values.children].map(row => [row.dataset.factKey, row]));
     const rows = items.map(fact => {
-      const { thread_count, ...words } = fact;
-      const signature = JSON.stringify(words);
+      const signature = factKey(fact);
       const existing = shown.get(signature);
       if (existing) return existing;
       const row = frame.node('div', 'wiki-pinned-row');
@@ -184,11 +199,18 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     if (cursor !== null) values.append(...rows);
     else {
       const active = frame.discussions?.active;
-      if (active && values.contains(active.host) && !rows.some(row => row.contains(active.host))) {
-        frame.discussions.close();
-      }
+      const retained = active && rows.find(row => row.contains(active.host));
+      if (active && values.contains(active.host) && !retained) frame.discussions.close();
       const opener = frame.card.cardOpener;
-      replaceChanged(values, rows);
+      if (!retained) replaceChanged(values, rows);
+      else if (rows.length !== values.childElementCount || rows.some((row, index) => values.children[index] !== row)) {
+        for (const child of [...values.children]) {
+          if (child !== retained) child.remove();
+        }
+        const index = rows.indexOf(retained);
+        retained.before(...rows.slice(0, index));
+        retained.after(...rows.slice(index + 1));
+      }
       frame.restoreFactOpener(values, opener);
     }
     for (const [index, fact] of items.entries()) {

@@ -677,7 +677,7 @@ export class TopicKnowledge {
   }
 
   reanchorWikiFact(opener, replacement) {
-    if (this.cardOpener !== opener || this.cardId !== replacement.dataset.factId) return;
+    if (this.cardOpener !== opener || !this.cardId || opener.dataset.factId !== replacement.dataset.factId) return;
     this.cardOpener = replacement;
     this.detail?.layout?.reanchor(replacement);
   }

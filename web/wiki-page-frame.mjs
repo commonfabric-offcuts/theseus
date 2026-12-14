@@ -851,6 +851,7 @@ export class WikiPageFrame {
       ')(?![\\p{L}\\p{M}\\p{N}])', 'giu'))];
     if (!matches.length) return button;
     const line = this.node('span', 'wiki-fact-words ' + className);
+    line.dataset.markedFact = fact.fact_id;
     const parts = [];
     let start = 0;
     for (const match of matches) {
@@ -890,6 +891,7 @@ export class WikiPageFrame {
     anchor.append(popup);
     trigger.setAttribute('aria-expanded', 'true');
     const read = new AbortController();
+    this.nameOpener = { trigger, name };
     const dismiss = dismissPopoverOnPress(this.doc, popup, target => anchor.contains(target), focus => close(focus));
     const close = this.closeName = (focus = false) => {
       read.abort();
@@ -897,6 +899,7 @@ export class WikiPageFrame {
       popup.remove();
       trigger.setAttribute('aria-expanded', 'false');
       this.closeName = null;
+      this.nameOpener = null;
       if (focus) trigger.focus({ preventScroll: true });
     };
     const current = () => this.active() && !read.signal.aborted && trigger.isConnected;
@@ -919,6 +922,19 @@ export class WikiPageFrame {
     } catch (error) {
       if (current()) status.textContent = error.message || 'Couldn’t look for a page.';
     }
+  }
+
+  restoreNameOpener(list) {
+    const state = this.nameOpener;
+    if (!state || state.trigger.isConnected) return;
+    const old = state.trigger.closest('[data-marked-fact]');
+    const index = [...old.querySelectorAll('.wiki-fact-name')].indexOf(state.trigger);
+    const ref = CSS.escape(old.dataset.markedFact);
+    const line = [...list.querySelectorAll(`[data-marked-fact="${ref}"]`)].find(row => row.getClientRects().length);
+    const trigger = line?.querySelectorAll('.wiki-fact-name')[index];
+    const restore = trigger?.textContent === state.trigger.textContent;
+    this.closeName?.();
+    if (restore) void this.openName(state.name, trigger.parentElement, trigger);
   }
 
   restoreFactOpener(list, opener) {
@@ -972,7 +988,7 @@ export class WikiPageFrame {
         : this.view('knowledge_page', args, controller.signal, current));
       if (!current()) return;
       if (answer.page.id !== page.id) throw Error('The facts belong to a different page.');
-      let questionFocus, opener, openerList;
+      let questionFocus, opener, openerList, retained;
       if (!cursor) {
         if (refresh && !await this.canPaintWikiList(list, current)) return;
         const keeper = this.wiki.keeper;
@@ -990,17 +1006,15 @@ export class WikiPageFrame {
         if (refresh) {
           const focus = this.doc.activeElement;
           if (focus?.closest('.wiki-question-controls') && list.contains(focus)) questionFocus = focus;
-          const fields = list.querySelector('.wiki-section-fields');
-          if (fields) this.discussions?.closeIn(fields);
-          this.closeName?.();
           opener = this.card.cardOpener;
           if (list.contains(opener)) openerList = opener.closest('.wiki-section-prose, .wiki-section-fields');
-          resetWikiSectionFacts(list, section);
+          retained = resetWikiSectionFacts(this, list, section, answer.items);
         }
       } else this.sectionHasLaterPage = true;
       status.remove();
-      if (answer.items.length) appendWikiSectionFacts(this, list, section, answer.items, countedAt);
+      if (answer.items.length) appendWikiSectionFacts(this, list, section, answer.items, countedAt, retained);
       this.recoverQuestionActions(list);
+      this.restoreNameOpener(list);
       this.restoreFactOpener(openerList, opener);
       if (placed && !cursor) placed.hidden = !list.childElementCount;
       if (questionFocus?.isConnected) questionFocus.focus({ preventScroll: true });

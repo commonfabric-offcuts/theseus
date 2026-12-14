@@ -263,8 +263,8 @@ try {
       assert.equal(await prose.locator('.wiki-discussion-button').count(), 0);
 
       const name = prose.getByRole('button', { name: 'Lena Grove', exact: true });
-      await press(name);
-      await frame.getByRole('dialog', { name: 'Lena Grove', exact: true }).waitFor();
+      await pressThrough(name, 'name', 'A new fact arrived during the marked-name press.');
+      await frame.getByRole('dialog', { name: 'Lena Grove', exact: true }).getByText('No page yet').waitFor();
       await name.press('Escape');
       await press(prose.getByRole('button', { name: 'View fact: Lena Grove arrives tomorrow.', exact: true }));
       await factCard.getByText('Lena Grove arrives tomorrow.', { exact: true }).waitFor();
@@ -307,6 +307,8 @@ try {
       await press(frame.getByRole('button', { name: 'Read', exact: true }));
 
       await press(footer.getByText('Linked from', { exact: true }));
+      await press(footer.getByRole('button', { name: 'More linked facts', exact: true }));
+      await footer.getByRole('listitem').nth(12).waitFor();
       await pressThrough(footer.getByRole('button', { name: 'Harbor reference 11.', exact: true }),
         'footer', 'A newly linked fact joins the footer.');
       await factCard.getByText('Harbor reference 11.', { exact: true }).waitFor();
