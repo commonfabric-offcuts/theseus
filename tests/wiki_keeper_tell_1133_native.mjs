@@ -55,6 +55,12 @@ try {
     const answer = await forwarded.json();
     assert.equal(answer.status, 'committed', JSON.stringify(answer));
     report.message = answer.result.keeper_tell.message_id;
+    await control({
+      method: 'wiki_keeper_change', wiki_id: request.target.wiki_id, keeper_id: second,
+      operation_id: 'switch-during-tell-retry',
+    });
+    const current = await view(actor, 'knowledge_wiki', request.target);
+    report.reassignment = current.wiki.keeper_tell.message_id;
     await route.fulfill({ response: forwarded, json: {
       instance_id: request.instance_id, kind: request.kind, operation_id: request.operation_id,
       status: 'unknown', recorded: false, error: { message: 'The Tell confirmation was interrupted.' },
@@ -78,7 +84,9 @@ try {
   await dialog.getByText("Your wiki is made. Theseus isn't sure Avery was told.", { exact: true }).waitFor();
   assert.deepEqual(report.writes.map(write => write.kind), ['wiki.create', 'knowledge.wiki_questions', 'wiki.tell_keeper']);
   assert.ok((await inbox(first)).includes(report.message));
-  assert.ok(!(await inbox(second)).includes(report.message));
+  const secondInbox = await inbox(second);
+  assert.ok(secondInbox.includes(report.reassignment));
+  assert.ok(!secondInbox.includes(report.message));
   await page.screenshot({ path: join(output, 'keeper-tell-retry.png') });
 
   await page.waitForLoadState('networkidle');
@@ -90,25 +98,26 @@ try {
   assert.equal(report.writes.length, 4);
   const wikiId = report.writes.at(-1).wiki;
   const readWiki = async () => (await view(actor, 'knowledge_wiki_contents', { wiki_id: wikiId })).wiki;
-  assert.deepEqual((await readWiki()).keeper_tell, {
-    keeper_id: first, told_ms: (await readWiki()).keeper_tell.told_ms, message_id: report.message, read: true,
-  });
+  const keeperTell = (await readWiki()).keeper_tell;
+  assert.equal(keeperTell.keeper_id, second);
+  assert.equal(keeperTell.message_id, report.reassignment);
+  assert.equal(keeperTell.read, true);
   assert.equal((await inbox(first)).filter(message => message === report.message).length, 1);
   const senders = await view(actor, 'topic_messages', { topic_id: 't1', message_ids: [report.message] });
   const told = senders.items.find(item => item.id === report.message);
   assert.equal(told.author_id, actor);
   assert.equal(told.body, 'Please start on the wiki **South shore migration**. Its questions are on its Home page.');
 
-  await frame.getByRole('button', { name: 'Researched by Avery', exact: true }).click();
-  await page.getByRole('menuitemcheckbox', { name: 'Robin', exact: true }).click();
-  await frame.getByRole('button', { name: 'Researched by Robin', exact: true }).waitFor();
-  await frame.getByRole('button', { name: '✦ Tell Robin about Home…', exact: true }).waitFor();
+  await frame.getByRole('button', { name: 'Researched by Robin', exact: true }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Avery', exact: true }).click();
+  await frame.getByRole('button', { name: 'Researched by Avery', exact: true }).waitFor();
+  await frame.getByRole('button', { name: '✦ Tell Avery about Home…', exact: true }).waitFor();
   assert.equal(report.writes.at(-1).kind, 'wiki.update');
   const changed = (await readWiki()).keeper_tell;
-  assert.equal(changed.keeper_id, second);
+  assert.equal(changed.keeper_id, first);
   assert.notEqual(changed.message_id, report.message);
-  assert.ok((await inbox(second)).includes(changed.message_id));
-  assert.ok(!(await inbox(first)).includes(changed.message_id));
+  assert.ok((await inbox(first)).includes(changed.message_id));
+  assert.ok(!(await inbox(second)).includes(changed.message_id));
   await page.screenshot({ path: join(output, 'keeper-changed.png') });
 
   refuseTell = true;

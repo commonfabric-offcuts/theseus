@@ -268,7 +268,7 @@ class WikiRecords:
         receipt = self._wiki_keeper_tell(db, wiki_id, keeper_id)
         if receipt is not None:
             return dict(wiki_id=wiki_id, topic_revision=topic['version'], keeper_tell=receipt, changed=False), []
-        name = re.sub(r'([\\`*_[\]<>])', r'\\\1', ' '.join(wiki['name'].split()))
+        name = re.sub(r'([\\`*_[\]<>~:/?#-])', r'\\\1', ' '.join(wiki['name'].split()))
         if wiki['mode'] == 'learns':
             body = f"Please start on the wiki **{name}**. Its questions are on its Home page."
         else:

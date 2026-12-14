@@ -462,7 +462,10 @@ export class NewWikiSheet {
       return this.finishWiki(wiki, home);
     }
     const args = create.args.defer_keeper_tell ? { finish_setup: true } : {};
-    this.row.tell ??= this.command('wiki.tell_keeper', { wiki_id: wiki.id }, args);
+    if (!this.row.tell) {
+      this.row.tellKeeperName = this.tellKeeperName();
+      this.row.tell = this.command('wiki.tell_keeper', { wiki_id: wiki.id }, args);
+    }
     try {
       const answer = await this.receipt(this.row.tell);
       if (answer.status === 'rejected') {
@@ -475,10 +478,6 @@ export class NewWikiSheet {
         throw Error('Theseus did not confirm the keeper Tell.');
       }
     } catch (error) {
-      const latest = await this.read('knowledge_wiki', { wiki_id: wiki.id }).catch(() => null);
-      if (latest?.wiki?.id === wiki.id && latest.wiki.keeper_name) {
-        this.row.tellKeeperName = latest.wiki.keeper_name;
-      }
       const name = this.tellKeeperName();
       this.row.error = this.row.tellRejected ?
         "Your wiki is made, but " + name + " couldn't be told. " + error.message :

@@ -176,3 +176,14 @@ class WikiKeeperTellCase(AgentVerbCase):
         }, {"topic_id": "t1"}))
         self.target = {"wiki_id": wiki["wiki_id"]}
         self.assert_tell(self.committed(self.tell())["keeper_tell"], "agent-a")
+
+    def test_records_title_is_literal_markdown_in_the_tell(self):
+        wiki = self.committed(self.command("wiki.create", {
+            "name": "~~Tide~~ https://example.com", "purpose": "keeps", "keeper_id": "agent-a",
+        }, {"topic_id": "t1"}))
+        self.target = {"wiki_id": wiki["wiki_id"]}
+        result = self.committed(self.tell())
+        self.assertEqual(
+            self.sql("SELECT body FROM messages WHERE id=?", (result["keeper_tell"]["message_id"],)),
+            [(r"Please look after the wiki **\~\~Tide\~\~ https\:\/\/example.com**.",)],
+        )
