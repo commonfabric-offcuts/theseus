@@ -440,7 +440,7 @@ class ResearchWikiCase(ReaderCase):
             db.set_trace_callback(many.append)
             research = self.store._view_knowledge_research(db, "owner", {"wiki_id": self.wiki})
             self.assertEqual(len(many), len(no_home) + 1)
-            count_reads = [sql for sql in many if "message_data_subject_ref" in sql]
+            count_reads = [sql for sql in many if "ancestors(ref,id,parent)" in sql]
             self.assertEqual(len(count_reads), 1)
             self.assertLessEqual(len(research["open_questions"]), 100)
             self.assertTrue(research["partial"]["open_questions"])
