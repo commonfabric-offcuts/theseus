@@ -428,14 +428,16 @@ uses this view. `aim-next wiki ran WIKI` records the current server time
 through `wiki.ran` only when written by that Wiki's keeper or the effective
 research agent of a Learns Wiki.
 
-`wiki.tell_keeper` takes `{wiki_id}` and optional `keeper_id` in its arguments.
+`wiki.tell_keeper` takes `{wiki_id}` and optional `keeper_id` and
+`finish_setup` in its arguments.
 The topic manager can use `aim-next wiki tell WIKI` to send it to the Wiki's
 current keeper, including the effective research agent of a Learns Wiki.
 A caller can guard the expected keeper with `keeper_id`. When the New wiki
 sheet has starting questions, it passes `defer_keeper_tell: true` to
-`wiki.create` and calls `wiki.tell_keeper` after saving the questions.
-That call finishes setup and looks up the keeper who holds the assignment
-at send time. A keeper change during this setup saves the new assignment
+`wiki.create` and calls `wiki.tell_keeper` with `finish_setup: true` after
+saving the questions. That call finishes setup and looks up the keeper who
+holds the assignment at send time. The CLI offers `wiki tell WIKI --finish-setup`
+to finish a setup left waiting for the browser. A keeper change during this setup saves the new assignment
 for that final Tell. Other changes to a different assigned keeper through
 `wiki.update` publish the Tell in the change transaction. Removing an
 assignment does not send a Tell.

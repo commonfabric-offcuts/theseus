@@ -277,16 +277,20 @@ class WikiRecords:
 
     def _command_wiki_tell_keeper(self, db, actor, envelope):
         target, args = envelope['target'], envelope['args']
-        if set(target) != {'wiki_id'} or set(args) - {'keeper_id'}:
+        finish_setup = args.get('finish_setup', False)
+        if set(target) != {'wiki_id'} or set(args) - {'keeper_id', 'finish_setup'} or type(finish_setup) is not bool:
             raise Refusal('INVALID_ARGUMENT', 'Name the Wiki whose keeper should receive the Tell')
         wiki = self._wiki(db, actor, target['wiki_id'])
         topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
+        pending = self._wiki_tell_record(db, wiki['id']).get('waiting_for_questions', False)
+        if pending and not finish_setup:
+            raise Refusal('REVISION_CONFLICT', 'Finish the starting questions before telling the Wiki keeper')
         keeper = self._wiki_message_keeper(db, wiki)
         keeper_id = keeper['id'] if keeper else None
         if 'keeper_id' in args and _identifier(args['keeper_id'], 'keeper_id') != keeper_id:
             raise Refusal('REVISION_CONFLICT', 'The Wiki keeper changed before the Tell was sent')
         if keeper_id in (None, actor):
-            if not self._wiki_tell_record(db, wiki['id']).get('waiting_for_questions'):
+            if not pending:
                 raise Refusal('INVALID_RECIPIENT', 'Choose an available keeper other than yourself')
             db.execute("DELETE FROM metadata WHERE key=?", (KEEPER_TELL_KEY + wiki['id'],))
             version, affected = self._wiki_changed(db, topic, wiki['id'])

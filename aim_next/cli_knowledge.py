@@ -85,6 +85,8 @@ def register(verb):
         command = wiki.add_parser(action)
         command.add_argument("wiki_id")
         command.add_argument("--operation")
+        if action == "tell":
+            command.add_argument("--finish-setup", action="store_true")
     mine = wiki.add_parser("mine")
     mine.add_argument("--section", choices=("wikis", "topics"))
     contents = wiki.add_parser("contents")
@@ -161,7 +163,8 @@ class KnowledgeVerbs:
                 self.out.plain(wiki["keeps"])
             return
         if self.options.wiki_action == "tell":
-            result = self.command("wiki.tell_keeper", target, {}, operation=self.operation_of())
+            args = {"finish_setup": True} if self.options.finish_setup else {}
+            result = self.command("wiki.tell_keeper", target, args, operation=self.operation_of())
             receipt = result["keeper_tell"]
             if receipt:
                 words = "Told" if result["changed"] else "Already told"

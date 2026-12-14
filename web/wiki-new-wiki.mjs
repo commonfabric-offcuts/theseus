@@ -455,7 +455,8 @@ export class NewWikiSheet {
     if (tellRejected || (!create.args.defer_keeper_tell && (!keeper || keeper === this.binding.actor_id))) {
       return this.finishWiki(wiki, home);
     }
-    this.row.tell ??= this.command('wiki.tell_keeper', { wiki_id: wiki.id }, {});
+    const args = create.args.defer_keeper_tell ? { finish_setup: true } : {};
+    this.row.tell ??= this.command('wiki.tell_keeper', { wiki_id: wiki.id }, args);
     try {
       const answer = await this.receipt(this.row.tell);
       if (answer.status === 'rejected') {
