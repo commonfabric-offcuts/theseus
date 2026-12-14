@@ -1268,7 +1268,8 @@ def main():
                         }, {"item_id": log_note, "owner_scope": {"kind": "topic", "id": log}}, {"item_revision": 0})
                         answer = {"page": page, "other": other, "message": message, "note": item, "log": log, "log_note": log_note,
                                   "keeper_name": store().view(actor, "knowledge_wiki_contents", {"wiki_id": wiki})["wiki"]["keeper"]["name"]}
-                    elif "--wiki-panels-fixture" in sys.argv and request["method"] == "wiki_panels_neighbor":
+                    elif request["method"] == "wiki_panels_neighbor" and (
+                            "--wiki-panels-fixture" in sys.argv or "--wiki-frame-fixture" in sys.argv):
                         key, place, words = (request[field] for field in ("key", "place", "words"))
                         added = command("knowledge.add", key + "-add", {
                             "subject": "Neighbor", "words": words, "sources": [],
@@ -1282,7 +1283,8 @@ def main():
                             }, {"page_id": request["page"]})
                         else:
                             answer = command("knowledge.place", key + "-place", {
-                                "page_id": request["page"], "field": "Neighbor", "section": "Operations",
+                                "page_id": request["page"], "field": "Neighbor",
+                                "section": request.get("section", "Operations"),
                             }, target, {"fact_revision": fact["fact_revision"]})
                             assert answer["status"] == "committed", answer
                             if place == "pinned":

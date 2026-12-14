@@ -233,7 +233,7 @@ try {
           if (new URL(response.url()).pathname !== '/api/view') return false;
           const { name, args } = response.request().postDataJSON();
           const viewMatches = place === 'footer' ? name === 'knowledge_page_linked_from'
-            : name === 'knowledge_page' && args.section === 'Operations' && Boolean(args.pinned) === (place === 'pinned');
+            : name === 'knowledge_page' && args.section === 'Operations' && args.pinned !== true;
           if (!viewMatches) return false;
           return (await response.json().catch(() => ({}))).items?.some(item => item.words === words);
         });
@@ -255,6 +255,7 @@ try {
       await pressThrough(radio, 'pinned', 'A neighboring pin was added.');
       await factCard.getByText('The radio uses channel four.', { exact: true }).waitFor();
       await closeCard.click();
+      await operations.getByRole('button', { name: 'A neighboring pin was added.', exact: true }).waitFor();
       const pinDiscussion = operations.getByRole('button', { name: 'Discuss Radio', exact: true });
       await press(pinDiscussion);
       await frame.getByRole('textbox', { name: 'Reply about Radio…' }).waitFor();

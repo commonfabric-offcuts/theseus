@@ -275,6 +275,10 @@ try {
     await make.click();
     await sheet.waitFor();
     committed(await control({ method: 'wiki_frame_rename', page: original, name: 'Milo the cat' }));
+    await frame.getByRole('heading', { name: 'Milo the cat', exact: true }).waitFor();
+    assert.equal(await oldNameButton.evaluate(button => button.isConnected), true);
+    committed(await control({ method: 'wiki_panels_neighbor', key: 'name-sheet-fallback', place: 'fields',
+      words: 'A new fact redraws the section while Create is open.', page: original, section: 'About' }));
     await page.waitForFunction(button => !button.isConnected, oldNameButton);
     await oldNameButton.dispose();
     await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
