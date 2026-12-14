@@ -205,6 +205,7 @@ try {
   const [asked] = await Promise.all([
     receipt('wiki.file_dossier'), press(sheet.getByRole('button', { name: 'Ask ' + keeper + ' to read it', exact: true })),
   ]);
+  assert.equal(asked.result.keeper_name, keeper);
   await sheet.waitFor({ state: 'hidden' });
   await page.getByText('Asked ' + keeper + ' to read', { exact: false }).waitFor();
   const requests = commands.filter(command => command.kind === 'wiki.file_dossier');
@@ -230,7 +231,7 @@ try {
   await press(sheet.getByRole('button', { name: 'Close', exact: true }));
   await open(topics[4]);
   await menuChoice(topics[4], 'File to wiki…');
-  await sheet.getByText("The facts archivist found here need new pages, which File to wiki can't make yet.", { exact: true }).waitFor();
+  await sheet.getByText("The facts waiting here need new pages, which File to wiki can't make yet.", { exact: true }).waitFor();
   assert.equal(await sheet.getByRole('checkbox').count(), 0);
   assert.equal(await sheet.getByRole('button', { name: 'Ask archivist to read it', exact: true }).count(), 0);
   await press(sheet.getByRole('button', { name: 'Close', exact: true }));
