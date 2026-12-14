@@ -4,6 +4,8 @@ import { appendFile, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { setTimeout as wait } from 'node:timers/promises';
+import { performance } from 'node:perf_hooks';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [output, engine, widthText = '1280', look = 'black', only] = process.argv.slice(2);
@@ -22,6 +24,7 @@ try {
   scenarios.push(['socket', 2], ['unannounced', 5]);
   for (const [mode, seconds] of scenarios) {
     const name = mode + '-' + seconds;
+    const real = mode !== 'unannounced' && seconds < 25;
     if (only && only !== name && (only !== 'startup' || name !== '502-2')) continue;
     const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
     const { control, exit, errors } = fixtureControl(fixture);
@@ -54,9 +57,13 @@ try {
     try {
       const { origin, token } = await control({ method: 'ready' });
       await page.addInitScript(look => localStorage.setItem('theseus-look', look), look);
-      await page.clock.install();
+      if (!real) await page.clock.install();
       await page.goto(origin + '/?topic=t1');
       await page.locator('body[data-ready=true]').waitFor();
+      if (only === 'startup') {
+        await wait(1500);
+        await page.waitForLoadState('networkidle');
+      }
       opening = false;
       assert.equal(report.opening.filter(path => path === '/api/build').length, 0);
       if (only === 'startup') { report.passed = true; continue; }
@@ -81,17 +88,27 @@ try {
       await page.evaluate(() => { globalThis.keptDocument = true; });
       let words = 'Writing kept during ' + name;
       await writing.fill(words);
-      await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 150));
+      if (real) await page.evaluate(() => {
+        globalThis.outageNotices = 0;
+        new MutationObserver(records => {
+          for (const record of records) for (const node of record.addedNodes) {
+            if (node.matches?.('.connection-toast[data-connecting]')) globalThis.outageNotices++;
+          }
+        }).observe(document.body, { childList: true, subtree: true });
+      });
+      else await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 150));
       const faultedPath = mode === 'unannounced' ? url => url.origin === origin : '**/api/**';
       if (mode !== 'refused') await page.route(faultedPath, route => route.fulfill({ status: 502, body: '' }));
       down = true;
       if (mode === 'unannounced') await routedSocket.close();
       else await control({ method: 'server_stop' });
+      const stopped = performance.now();
       await page.locator('html[data-reconnecting]').waitFor();
-      await page.clock.runFor(2000);
-      assert.equal(await notice.count(), 0, 'nothing shows in the first two seconds');
+      if (!real) await page.clock.runFor(2000);
+      assert.equal(await notice.count(), 0, 'nothing shows at the start of the outage');
       if (seconds > 2) {
-        await page.clock.runFor(1050);
+        if (real) await notice.waitFor();
+        else await page.clock.runFor(1050);
         assert.equal(await notice.locator('.connection-copy').textContent(),
           mode === 'unannounced' ? 'Reconnecting to Theseus…' : 'Theseus is updating… Your writing is kept.');
         assert.equal(await page.locator('html').evaluate(root => getComputedStyle(root).cursor), 'progress');
@@ -125,15 +142,29 @@ try {
         const attempts = report.commandsInGap.filter(kind => kind === 'message.send').length;
         assert.ok(attempts <= (mode === 'unannounced' ? 1 : 0));
       }
+      if (real) await wait(Math.max(0, (seconds === 2 ? 1800 : 5000) - (performance.now() - stopped)));
       if (mode !== 'refused') await page.unroute(faultedPath);
       if (mode !== 'unannounced') await control({ method: 'server_start', ...(seconds === 70 ? { web: alternate } : {}) });
+      const restored = performance.now();
+      report.serverGapMs = Math.round(restored - stopped);
       down = false;
-      await page.evaluate(() => window.dispatchEvent(new Event('online')));
-      await page.clock.resume();
+      if (!real) {
+        await page.clock.runFor(31000);
+        await page.clock.resume();
+      }
       if (mode !== 'unannounced') {
-        await page.waitForFunction(token => document.querySelector('meta[name=aim-next-session]').content !== token, token, { timeout: 18000 });
+        await page.waitForFunction(token => document.querySelector('meta[name=aim-next-session]').content !== token, token, { timeout: 35000 });
       }
       await page.locator('html:not([data-reconnecting])').waitFor({ state: 'attached' });
+      if (real) {
+        await notice.waitFor({ state: 'detached' });
+        report.afterServerMs = Math.round(performance.now() - restored);
+        assert.ok(report.afterServerMs <= 1000, `dismissal took ${report.afterServerMs} ms after server start`);
+        if (seconds === 2) {
+          assert.ok(report.serverGapMs < 3000, 'the fixture completed a short restart');
+          assert.equal(await page.evaluate(() => globalThis.outageNotices), 0, 'a short restart never creates the toast');
+        }
+      }
       assert.equal(await page.evaluate(() => globalThis.keptDocument), true);
       if (seconds === 5) {
         await page.locator('#messages').getByText(words, { exact: true }).waitFor();

@@ -1371,23 +1371,27 @@ test('a refusal of the page\'s session while the feed reads live says so, renews
   const { f, sockets, pages, held, said, socket, number } = realPage();
   await f.initialize(); await drain();
   number(1); await drain();
-  const refused = 'Open this instance to establish a session.';
-  held.server = async () => sessionRefusal();
+  const attempts = [];
+  held.server = async (path, init) => {
+    if (JSON.parse(init.body)?.name === 'source') attempts.push(new Headers(init.headers).get('authorization'));
+    return sessionRefusal();
+  };
   f.registry.open = () => held.api.view('source', {});
   f.registry.current = null;
-  await f.openSource({ kind: 'message', id: 'm1' }); await drain();
-  assert.deepEqual([said('app-status'), pages.length], [refused, 1], `the open was refused for the page's session, yet the status line says ${JSON.stringify(said('app-status'))} and the renewal was asked ${pages.length} times`);
-  assert.deepEqual([sockets.length, sockets[0].closed, held.live.state], [2, true, 'down'], 'the socket opened under the refused session is let go, and the feed opened again');
-  // The new socket is refused too (the old session): the renewal under way is the one.
+  const opening = f.openSource({ kind: 'message', id: 'm1' }); await drain();
+  assert.deepEqual([said('app-status'), pages.length], ['', 1], 'the interrupted read waits behind the shared renewal');
+  assert.deepEqual([sockets.length, sockets[0].closed, held.live.state], [2, true, 'down'], 'the refused session is let go');
   socket().onclose(); await drain();
+  const joined = f.runObservation('reconnect()');
   assert.equal(pages.length, 1, 'renewals asked while one is under way share it');
-  // The server hands out its new session: the line goes, and the feed opens under it.
   const before = sockets.length;
-  held.server = null;
-  pages[0].resolve(pageWith('restarted-session')); await drain(); await drain();
-  assert.equal(said('app-status'), '', 'the server answered with its session');
-  assert.deepEqual([held.api.token, sockets.length > before, socket().protocols], ['restarted-session', true, ['theseus-live.v1', 'bearer.restarted-session']],
-    `renewed after a restart, yet the feed opened no socket under the new session (sockets ${before} -> ${sockets.length})`);
+  held.server = async (path, init) => {
+    if (JSON.parse(init.body)?.name === 'source') attempts.push(new Headers(init.headers).get('authorization'));
+    return Response.json({ instance_id: 'fixture', source_ref: { kind: 'message', id: 'm1' } });
+  };
+  pages[0].resolve(pageWith('restarted-session')); await drain(); await opening; await joined; await drain();
+  assert.deepEqual(attempts, ['Bearer fixture-session', 'Bearer restarted-session']);
+  assert.deepEqual([held.api.token, sockets.length - before, socket().protocols], ['restarted-session', 1, ['theseus-live.v1', 'bearer.restarted-session']]);
   number(2); await drain();
   assert.equal(held.live.state, 'live', 'messages arrive again');
 });
@@ -9424,11 +9428,14 @@ test('1135 actual app background health read shows the phases and upgrades its l
   const notices = () => walk(f.get('body')).filter(n => n.classList?.contains('connection-toast'));
   assert.equal(notices().length, 0);
   const writing = f.get('inline-body'); writing.value = 'newer unsent writing'; writing.focus();
-  f.runObservation('releaseToasts.gap.began -= 3000; releaseToasts.paint();');
+  assert.equal(f.runObservation('releaseToasts.gap'), undefined, 'announcement alone starts no countdown');
+  f.runObservation('releaseToasts.start(false); releaseToasts.gap.began -= 3000; releaseToasts.paint();');
   assert.equal(notices().length, 1); assert.equal(notices()[0].children[0].children[0].textContent, 'Theseus is updating…');
   f.runObservation('updatedNotice(() => {});');
   release = { ...release, phase: 'live', live_ms: 2000 }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
+  assert.equal(notices()[0].children[0].children[0].textContent, 'Theseus is updating…');
+  f.runObservation('releaseToasts.recovered()');
   const toast = notices()[0], link = toast.children[1];
   assert.equal(link.textContent, 'What changed'); assert.equal(new URL(link.href, 'https://fixture').searchParams.has('message'), false);
   release = { ...release, dossier: 'm-' + 'c'.repeat(32) }; seq++;

@@ -38,8 +38,6 @@ export class ReleaseToasts {
           prior.phase === 'live' && next.phase === 'starting'))) return false;
     if (same) next.dossier ||= prior.dossier;
     this.release = next;
-    if (next.phase === 'starting' && (!same || prior.phase !== 'starting')) this.start(true);
-    else if (next.phase !== 'starting' && !this.gap?.down) this.recovered();
     if (this.changed) {
       this.target.route = this.route();
       this.changed.href = routeHref(this.target.route);
@@ -47,18 +45,17 @@ export class ReleaseToasts {
     return true;
   }
 
-  start(updating, down = false, proven = false) {
+  start(updating, proven = false) {
     if (this.disposed) return;
     if (!this.gap) {
       let resume;
       const ready = new Promise(resolve => { resume = resolve; });
-      this.gap = { began: this.now(), ready, resume, updating, down, proven };
+      this.gap = { began: this.now(), ready, resume, updating: updating || this.release?.phase === 'starting', proven };
       this.dismiss();
       this.liveRegion();
       this.doc.documentElement.dataset.reconnecting = '';
     }
     this.gap.updating ||= updating;
-    this.gap.down ||= down;
     this.gap.proven ||= proven;
     this.paint();
   }

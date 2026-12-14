@@ -39,11 +39,13 @@ test('1131 one announced state per boundary while focus and writing stay in plac
   const f = fixture(() => tries++);
   const editor = f.doc.createElement('textarea'); editor.value = 'new writing'; f.doc.body.append(editor); editor.focus();
   f.owner.observe(answer(starting()));
-  f.advance(2999); assert.equal(f.toast(), null);
-  f.advance(3000); assert.equal(f.toast().children[0].text, 'Theseus is updating… Your writing is kept.');
+  f.advance(61000); assert.equal(f.toast(), null); assert.equal(f.owner.gap, undefined);
+  f.owner.start(false);
+  f.advance(63999); assert.equal(f.toast(), null);
+  f.advance(64000); assert.equal(f.toast().children[0].text, 'Theseus is updating… Your writing is kept.');
   const notice = f.toast(), words = notice.children[0];
-  f.advance(20000); assert.equal(words.text, 'Still updating. This one is taking longer than usual.');
-  f.advance(60000); assert.equal(words.text, 'Can’t reach Theseus. Trying again by itself.');
+  f.advance(81000); assert.equal(words.text, 'Still updating. This one is taking longer than usual.');
+  f.advance(121000); assert.equal(words.text, 'Can’t reach Theseus. Trying again by itself.');
   assert.equal(f.toast(), notice); assert.equal(f.pending.size, 0);
   notice.querySelector('button').onclick(); assert.equal(tries, 1);
   assert.equal(f.doc.activeElement, editor); assert.equal(editor.value, 'new writing');
@@ -101,11 +103,12 @@ test('1135 absent initial object is quiet and a later live transition never fabr
 });
 
 test('1135 the same pending release survives an absent restarted-process sample and completes once', () => {
-  const f = fixture(); f.owner.observe(answer(starting())); const gap = f.owner.gap;
+  const f = fixture(); f.owner.observe(answer(starting())); f.owner.start(false); const gap = f.owner.gap;
   f.owner.observe(answer(starting(), 11)); f.owner.observe(answer(undefined, 12));
   assert.equal(f.owner.gap, gap);
   f.owner.offerReload(() => {});
-  f.owner.observe(answer(live(), 13)); const completed = f.toast();
+  f.owner.observe(answer(live(), 13)); assert.equal(f.owner.gap, gap);
+  f.owner.recovered(); const completed = f.toast();
   assert.equal(completed.querySelector('a').textContent, 'What changed');
   f.owner.observe(answer(live(), 14)); assert.equal(f.toast(), completed);
 });
@@ -122,11 +125,11 @@ test('1135 failed or restored-old state cannot become Live; a fresh retry can la
 });
 
 test('1135 wrong-commit and older-sequence completion cannot complete the pending identity', () => {
-  const f = fixture(); f.owner.observe(answer(starting(), 20)); const gap = f.owner.gap;
+  const f = fixture(); f.owner.observe(answer(starting(), 20)); f.owner.start(false); const gap = f.owner.gap;
   assert.equal(f.owner.observe(answer(live({ commit: 'a'.repeat(40) }), 21)), false);
   assert.equal(f.owner.observe(answer(live(), 19)), false);
   assert.equal(f.owner.gap, gap);
-  f.owner.observe(answer(live(), 22)); assert.equal(f.owner.gap, null);
+  assert.equal(f.owner.observe(answer(live(), 22)), true); assert.equal(f.owner.gap, gap);
 });
 
 test('1135 a newer target fences a late older deploy object even if the enclosing read is newer', () => {
@@ -266,7 +269,7 @@ test('1131 only a read begun on the current side of the recovery fence can relea
   api.connectionAnswered = (_, connection) => { if (connection === api.connectionFence) f.owner.recovered(); };
   const buffered = api.view('health_light', {}, { readClass: 'background' });
   await tick();
-  f.owner.start(true, true, true);
+  f.owner.start(true, true);
   api.connectionFence = {};
   const command = api.command({ operation_id: 'wait-for-proof' });
   earlier.resolve(Response.json(answer(undefined)));
@@ -290,7 +293,7 @@ test('1131 callers joining a renewal share its original proof fence', async () =
     makeApi: () => ({ bootstrap: async () => bootstrap }) });
   api.connectionAnswered = (_, connection) => { if (connection === api.connectionFence) f.owner.recovered(); };
   const before = renewal.renew();
-  f.owner.start(true, true, true);
+  f.owner.start(true, true);
   api.connectionFence = {};
   const join = renewal.renew();
   assert.equal(before, join);

@@ -8688,10 +8688,12 @@ async function reconnect() {
   await resumeSession(result);
   return true;
 }
+let resumedToken;
 async function resumeSession(result) {
   reached();
   if (shell.reloadHiddenBuild()) return;
-  if (result === 'renewed') {
+  if (result === 'renewed' && resumedToken !== api.token) {
+    resumedToken = api.token;
     live?.reopen(); attention?.refresh();
     for (const { editor } of registry?.sessions.values() ?? []) {
       if (editor.dirty && !editor.authorityRecovery && !editor.conflict && !editor.unavailable) registry.schedule(editor);
@@ -8899,16 +8901,15 @@ async function initialize() {
     shell.connectionGate = api.connectionGate = () => releaseToasts.gap?.proven && releaseToasts.gap.ready;
     const connectionDown = (stopped, proven = stopped) => {
       if (stopped || proven && !releaseToasts.gap?.proven) api.connectionFence = {};
-      releaseToasts.start(stopped, true, proven);
+      releaseToasts.start(stopped, proven);
     };
     api.connectionMissed = () => connectionDown(false, true);
     api.connectionAnswered = (answer, connection) => {
       // A response buffered before a stop cannot reopen the gate.
       if (connection !== api.connectionFence || answer?.instance_id !== bootstrap.instance_id) return;
-      const newerBuild = shell.confirmedBuild !== shell.build && shell.confirmedBuild !== offeredBuild;
-      if ((releaseToasts.gap?.down || newerBuild) && !shell.reloadHiddenBuild()) recoverToast();
+      recoverToast();
     };
-    live = new Live({ token, initialSeq: bootstrap.transport.live.seq });
+    live = new Live({ token, initialSeq: bootstrap.transport.live.seq, renewing: () => renewal?.running });
     live.listen(event => {
       if (refreshesContent(event) || refreshesReading(event)) api.invalidateViews?.();
       if (event.kind === 'refused') {
@@ -8918,7 +8919,7 @@ async function initialize() {
         connectionDown(event.stopped === true);
       } else if (event.state === 'live') {
         reached();
-        if (releaseToasts.gap?.down && !shell.reloadHiddenBuild()) recoverToast();
+        if (releaseToasts.gap) recoverToast();
       }
     });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') live.wake(); });
@@ -10948,28 +10949,31 @@ async function openDestination(target, title, from = null, writtenQuery = false,
 }
 // Why the page stayed, said by the topic line: for a move the guard refused,
 // and for one the shell refused once it had read the build (in-place-navigation.mjs, decide).
-function stayedWhy(error) {
-  const notice=$('topic-navigation-status');
-  showLine(notice,error);
-  // Said where the person is looking: the Reader or the New message sheet,
-  // open over the page, covers the rail's notice, so it says why it stayed too.
-  const near=$('reader').open?'reader-notice':$('new-message-sheet').open?'inline-notice':null;
-  if(near)showLine($(near),error);else notice.scrollIntoView({block:'nearest'});
+function stayedWhy(error, said = () => error) {
+  const notice = $('topic-navigation-status');
+  showLine(notice, said());
+  // The open Reader or New message sheet covers the topic line.
+  const near = $('reader').open ? 'reader-notice' : $('new-message-sheet').open ? 'inline-notice' : null;
+  if (near) showLine($(near), said()); else notice.scrollIntoView({ block: 'nearest' });
 }
 function updatedNotice(reload) {
-  releaseToasts?.offerReload(reload);
+  if (releaseToasts) return releaseToasts.offerReload(reload);
+  stayedWhy(null, () => {
+    const again = node('button', 'Reload'); again.type = 'button'; again.className = 'updated-reload';
+    again.title = 'Reload Theseus'; again.onclick = reload; return ['Theseus updated.', again];
+  });
 }
 function recoverToast() {
   const build = shell.confirmedBuild;
-  if (shell.build && build !== shell.build && build !== offeredBuild) {
+  const newer = shell.build && build !== shell.build && build !== offeredBuild;
+  if (!releaseToasts.gap && !newer || shell.reloadHiddenBuild()) return;
+  if (newer) {
     offeredBuild = build;
     void shell.prefetchBuild(build);
     updatedNotice(() => shell.leave());
   }
-  if (releaseToasts?.gap?.down || build !== shell.build) {
-    releaseToasts?.recovered();
-    healthLight?.paint();
-  }
+  releaseToasts.recovered();
+  healthLight?.paint();
 }
 // painted hears the outcome rows after each read (the outcome page's "Also waiting on you" line).
 // Home rows offer the owner's Bring back action.
