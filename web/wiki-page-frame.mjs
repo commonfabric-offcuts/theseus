@@ -1112,8 +1112,15 @@ export class WikiPageFrame {
     }
   }
 
+  // A fact's card doesn't carry its count, and in a Timeline the card is the only way to its messages.
+  attachCardDiscussion(row, fact) {
+    const button = this.attachFactDiscussion(row, fact);
+    if (button) void this.discussions.readCount(button, fact);
+    return button;
+  }
+
   attachFactDiscussion(row, fact) {
-    this.discussions?.attach(row, {
+    return this.discussions?.attach(row, {
       kind: 'fact', ref: fact.fact_id, topicId: fact.topic_id, label: fact.field ?? fact.subject, count: fact.thread_count,
     });
   }
@@ -1256,13 +1263,12 @@ export class WikiPageFrame {
     const request = this.discussionRefresh = Symbol();
     const current = () => this.active() && this.page === page && this.section === section &&
       this.factList() === list && this.discussionRefresh === request;
-    const rows = new Map();
+    const labels = new Map();
     for (const row of list.querySelectorAll('[data-fact-row]')) {
       const ref = row.dataset.factRow;
-      if (!rows.has(ref)) rows.set(ref, []);
-      rows.get(ref).push(row);
+      labels.set(ref, row.querySelector('.wiki-field-label').textContent);
     }
-    const refs = [...rows.keys()];
+    const refs = [...labels.keys()];
     const batchSize = this.discussions.countBatchSize;
     try {
       for (let start = 0; start < Math.max(1, refs.length); start += batchSize) {
@@ -1271,13 +1277,10 @@ export class WikiPageFrame {
           wiki_id: this.wiki.id, page_id: page.id, refs: refs.slice(start, start + batchSize),
         });
         if (answer.page_id !== page.id || !await this.canPaintWikiList(list, current)) return;
-        for (const [ref, count] of Object.entries(answer.counts)) {
-          for (const row of rows.get(ref) ?? []) {
-            if (!list.contains(row)) continue;
-            const button = row.querySelector('.wiki-discussion-button');
-            if (button) this.discussions.paintCount(
-              button, count, row.querySelector('.wiki-field-label').textContent, countedAt,
-            );
+        for (const button of list.querySelectorAll('.wiki-discussion-button[data-subject^="fact:"]')) {
+          const ref = button.dataset.subject.slice('fact:'.length);
+          if (labels.has(ref) && Object.hasOwn(answer.counts, ref)) {
+            this.discussions.paintCount(button, answer.counts[ref], labels.get(ref), countedAt);
           }
         }
       }

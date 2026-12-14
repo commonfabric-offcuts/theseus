@@ -312,6 +312,7 @@ export class TopicKnowledge {
             sourceDiscussion: (row, source, topicId) => frame.discussions?.attach(row, {
               kind: 'file', ref: source.ref, topicId: source.topic_id ?? topicId, label: source.label || source.ref,
             }),
+            factDiscussion: (row, fact) => frame.attachCardDiscussion(row, fact),
             refreshFileDiscussions: () => frame.discussions?.refreshFileCounts(),
             closeDiscussion: force => frame.discussions?.closeIn(host, force),
           },
@@ -613,7 +614,14 @@ export class TopicKnowledge {
           button.dataset.factAction = key;
           bar.append(button);
         }
+        const talk = this.node('div', 'knowledge-card-thread');
+        const discuss = this.detail?.factDiscussion?.(talk, fact);
         this.card.append(bar);
+        if (discuss) {
+          discuss.classList.add('knowledge-outline');
+          bar.prepend(discuss);
+          this.card.append(talk);
+        }
         if (actions) bar.firstElementChild.focus({ preventScroll: true });
       }
       if (this.detail?.layout) this.detail.layout.place();

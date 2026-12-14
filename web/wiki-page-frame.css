@@ -277,7 +277,18 @@
 .wiki-prose-sentence[data-open-end]::after { content: '.'; }
 .wiki-prose-sentence:hover { background: color-mix(in srgb, var(--knowledge-accent) 14%, transparent); }
 .wiki-prose-sentence:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.wiki-prose-fact { margin-block: .35rem .8rem; }
+.wiki-prose-fact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: .5rem;
+  margin-block: .35rem .8rem;
+}
+.wiki-prose-fact > * { grid-column: 1 / -1; }
+.wiki-prose-fact > .wiki-question-words { grid-column: 1; }
+.wiki-prose-fact > .wiki-discussion-button { grid-column: 2; grid-row: 1; margin: 0; }
+.wiki-prose-thread:empty { display: none; }
+.wiki-prose-thread { margin-block: -.4rem 1rem; }
 .wiki-page .wiki-prose-fact > .knowledge-fact-words { line-height: 1.5; white-space: pre-wrap; }
 .wiki-question-controls { margin-block-start: .16rem; color: var(--knowledge-muted); font-size: .84rem; }
 .wiki-question-controls .wiki-control { margin-inline-start: .2rem; }
@@ -881,6 +892,22 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   .wiki-discussion-button { min-inline-size: 44px; min-block-size: 44px; }
 }
 .wiki-discussion-button[aria-expanded=true] { color: var(--knowledge-accent); }
+/* In a paragraph, 💬 shows only once there's a message. The fact's card starts one. */
+.wiki-prose-paragraph > .wiki-discussion-button {
+  display: inline-block;
+  min-inline-size: 0;
+  min-block-size: 0;
+  margin-inline: .25rem 0;
+  padding: 0 .2rem;
+  font: 600 .8rem/1.4 system-ui, sans-serif;
+}
+.wiki-prose-paragraph > .wiki-discussion-button[data-quiet]:not([aria-expanded=true]) { display: none; }
+@media (max-width: 760px), (any-pointer: coarse) {
+  /* 44 px to press, without moving the lines apart. */
+  .wiki-prose-paragraph > .wiki-discussion-button { min-inline-size: 44px; padding-block: 13px; margin-block: -13px; }
+}
+.knowledge-card-actions > .wiki-discussion-button { order: -1; margin: 0; opacity: 1; color: var(--knowledge-ink); }
+.knowledge-card-actions > .wiki-discussion-button[data-quiet]::after { content: ' Discuss'; }
 .wiki-source-file {
   display: flex;
   flex-wrap: wrap;
