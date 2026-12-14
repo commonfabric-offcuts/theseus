@@ -6972,9 +6972,11 @@ function receipt894(request) {
 test('1007 supplies a new prefill to an empty Tell and preserves writing already underway', () => {
   const f = pencil894(null, { popped: false });
   f.write('');
-  const wiki = { id: 'wiki-records', keeper: { id: 'keeper' } };
-  const sam = { id: 'kp-sam', name: 'Sam Rivera' };
-  const jordan = { id: 'kp-jordan', name: 'Jordan Rivera' };
+  const wiki = { id: 'wiki-records', topic_id: 't1', keeper: { id: 'keeper' } };
+  const sam = { id: 'kp-sam', name: 'Sam Rivera', topic_id: 't1' };
+  const jordan = { id: 'kp-jordan', name: 'Jordan Rivera', topic_id: 't1' };
+  f.inline.popWikiMessage(wiki, { ...sam, topic_id: 'other-topic' });
+  assert.equal(f.sheet.open, false, 'a caller cannot open a Tell for a page from another topic');
   f.inline.popWikiMessage(wiki, sam);
   f.inline.popWikiMessage(wiki, jordan, { prefill: 'What should go on this page?' });
   assert.deepEqual(f.editor.draft.wiki_subject, { wiki_id: wiki.id, page_id: jordan.id });

@@ -1,3 +1,4 @@
+import { wikiKeeperChoices } from './wiki-keeper.mjs';
 import { authorityPair } from './creation.mjs';
 import { notebookStore } from './notebook-writing.mjs';
 
@@ -157,11 +158,7 @@ export class NewWikiSheet {
     const preferred = learns ? researcher?.id ?? (team.length === 1 ? team[0].id : null) : keepers[0]?.id;
     const choices = this.field('select', learns ? 'Who researches' : 'Who keeps it');
     const mayBeEmpty = !learns || !researcher;
-    const options = new Map();
-    for (const agent of learns ? team : [...keepers, ...team]) {
-      if (!options.has(agent.id)) options.set(agent.id, agent.name);
-    }
-    if (learns && researcher) options.set(researcher.id, researcher.name);
+    const options = wikiKeeperChoices(this.setup, learns);
     if (mayBeEmpty) choices.element.append(Object.assign(this.node('option', '', 'No one yet'), { value: '' }));
     for (const [id, name] of options) {
       choices.element.append(Object.assign(this.node('option', '', name), { value: id }));
