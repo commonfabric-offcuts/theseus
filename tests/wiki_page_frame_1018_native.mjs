@@ -165,6 +165,8 @@ try {
   assert.equal(await opacity(discussion), 1, 'hovering the fact reveals its discussion');
   await page.mouse.move(0, 0);
   await healthTab.press('Tab');
+  // The macOS WebKit fixture may tab past buttons under the system keyboard setting.
+  if (engine === 'webkit') await factValue.focus();
   assert.equal(await opacity(discussion), 1, 'keyboard focus in the row reveals its discussion');
   await discussion.click();
   const replyBox = frame.getByRole('textbox', { name: 'Reply about Vet…' });
