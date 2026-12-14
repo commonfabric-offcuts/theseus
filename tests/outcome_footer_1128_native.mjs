@@ -207,12 +207,13 @@ try {
         const starredPage = outcome.locator(`.ol-page[data-page-id="${pageId}"]`);
         await dossier.waitFor();
         await starredPage.waitFor();
-        if (await done.getAttribute('aria-expanded') === 'false') {
+        const doneGroup = outcome.locator('details:has(> .topic-list[aria-label^="Done topics in "])');
+        if (!await doneGroup.evaluate(group => group.open)) {
           await done.click();
         }
-        const doneTopic = outcome.locator(`details a[data-topic-id="${topics[0].id}"]`);
+        const doneTopic = doneGroup.locator(`a[data-topic-id="${topics[0].id}"]`);
         await doneTopic.waitFor();
-        assert.equal(await done.getAttribute('aria-expanded'), 'true');
+        await footer.locator('[aria-label="Done, 1 topic"][aria-expanded="true"]').waitFor();
         const tops = await Promise.all([footer, dossier, starredPage, doneTopic]
           .map(row => row.evaluate(el => el.getBoundingClientRect().top)));
         assert.ok(tops.every((top, index) => index === 0 || top > tops[index - 1]));
