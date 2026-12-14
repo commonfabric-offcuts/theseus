@@ -183,12 +183,12 @@ class WikiFrameViews:
 
         if first_overview:
             answer.update(total_sections=rows[0]['total'] if rows else 0,
-                          has_notes=self._research_home_has_notes(db, page, params))
+                          has_notes=self._research_home_has_notes(db, actor, page, params))
         return _bounded_page(answer, rows, limit, project, lambda row: [row['first_ms'], row['name']])
 
-    def _research_home_has_notes(self, db, page, params):
-        saved = self._wiki_notes_revision(db, page) if page['notes_page_id'] else None
-        if saved and not saved['draft'] and not saved['deleted'] and (saved['body'].strip() or saved['attachment_count']):
+    def _research_home_has_notes(self, db, actor, page, params):
+        saved = self._readable_wiki_note(db, page, self._actor_kind(db, actor)) if page['notes_page_id'] else None
+        if saved and (saved['body'].strip() or saved['attachment_count']):
             return True
         return db.execute(
             "SELECT 1 FROM knowledge_facts WHERE about=:page AND workspace_id=:workspace "

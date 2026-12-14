@@ -211,6 +211,11 @@ class WikiPageFrameCase(ReaderCase):
         empty = view('owner', 'knowledge_wiki_sections', args)
         self.assertEqual((empty['items'], empty['total_sections'], empty['has_notes']), ([], 0, False))
 
+        note = self.committed(self.command('knowledge.page_notes_open', target={'page_id': home}))['item_id']
+        self.committed(self.memory(note, body='Recheck the tide markers.', revision=1, actor='owner', draft=True))
+        self.assertTrue(view('owner', 'knowledge_wiki_sections', args)['has_notes'])
+        self.assertFalse(view('agent-a', 'knowledge_wiki_sections', args)['has_notes'])
+
         ordered = ['Findings', 'Dates', 'Inventory', 'Tasks', 'Sources', 'Methods']
         for index, section in enumerate(ordered, 2):
             self.add_fact('t1', home, section, index)

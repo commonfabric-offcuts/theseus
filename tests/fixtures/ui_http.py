@@ -1325,7 +1325,7 @@ def main():
                         }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                     elif "--wiki-research-sections-fixture" in sys.argv and request["method"] == "wiki_research_sections_setup":
                         from fixtures.research_home_sections_1153 import setup
-                        answer = setup(command, store, path, actor, sources[0]["id"], request.get("full_views", False))
+                        answer = setup(command, store, path, actor, sources[0]["id"])
                     elif "--wiki-research-sections-fixture" in sys.argv and request["method"] == "wiki_research_sections_add":
                         from fixtures.research_home_sections_1153 import add_section_fact
                         answer = add_section_fact(command, request["page"], "agent", "Water levels",

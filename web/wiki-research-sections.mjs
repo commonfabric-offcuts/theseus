@@ -15,7 +15,7 @@ export class ResearchHomeSections {
     this.more.hidden = true;
     this.host.append(this.list, this.status, this.more);
     this.notes = home.button('Notes ›', () => {
-      if (this.page && home.active()) frame.openPage(this.page.id, true, null, 'Notes');
+      if (this.page && home.active()) frame.openPage(this.page.id, true, null, 'Notes', true);
     }, 'home-notes');
     this.notes.hidden = true;
     this.panels = new Map();
@@ -39,21 +39,23 @@ export class ResearchHomeSections {
     this.host.hidden = true;
   }
 
-  async load(id, refresh = null) {
+  async load(id, refresh = null, shown = this.visible) {
     if (!id || this.page && this.page.id !== id) this.clear();
     if (!id) return;
     const request = this.request = {};
     const current = () => this.current(request);
     const read = refresh ?? ((view, args) => this.frame.view(view, args, this.home.abort.signal, current));
     const args = { wiki_id: this.home.wikiId, page_id: id };
+    const expanding = shown > this.visible;
+    const previous = expanding ? new Set(this.panels.values()) : null;
     try {
       const first = await read('knowledge_wiki_sections', { ...args, overview: true, limit: firstSections });
       if (!current()) return;
       if (first.page.id !== id) throw Error('The sections belong to another page.');
       const items = new Map(first.items.map(item => [item.name, item]));
       let cursor = first.next_cursor;
-      while (cursor && items.size < this.visible) {
-        const limit = Math.min(nextSections, this.visible - items.size);
+      while (cursor && items.size < shown) {
+        const limit = Math.min(nextSections, shown - items.size);
         const next = await read('knowledge_wiki_sections', { ...args, overview: true, cursor, limit });
         if (!current()) return;
         for (const item of next.items) items.set(item.name, item);
@@ -62,10 +64,11 @@ export class ResearchHomeSections {
       if (!await this.frame.canPaintWikiList(this.home.host, current)) return;
       this.page = first.page;
       this.total = first.total_sections;
+      this.visible = shown;
       this.notes.hidden = !first.has_notes;
       this.status.textContent = '';
       this.syncPanels(items);
-      const remaining = this.total - items.size;
+      const remaining = Math.min(this.total - items.size, nextSections);
       this.more.hidden = remaining <= 0;
       if (remaining > 0) {
         const label = `Show ${remaining} more ${remaining === 1 ? 'section' : 'sections'}`;
@@ -73,7 +76,10 @@ export class ResearchHomeSections {
       }
       this.more.disabled = false;
       this.host.hidden = !items.size && this.more.hidden;
-      await Promise.all([...this.panels.values()].map(panel => this.loadPanel(panel, request, read)));
+      const added = [...this.panels.values()].filter(panel => !previous?.has(panel));
+      for (let index = 0; current() && index < added.length; index += firstSections) {
+        await Promise.all(added.slice(index, index + firstSections).map(panel => this.loadPanel(panel, request, read)));
+      }
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
@@ -91,8 +97,8 @@ export class ResearchHomeSections {
     this.more.disabled = true;
     const focus = this.home.doc.activeElement === this.more;
     const prior = new Set(this.panels.keys());
-    this.visible = Math.max(this.visible, this.total);
-    await this.load(this.page.id);
+    const shown = Math.min(this.total, this.visible + nextSections);
+    await this.load(this.page.id, null, shown);
     const focused = this.home.doc.activeElement;
     if (focus && this.home.active() && this.more.hidden && (focused === this.more || focused === this.home.doc.body)) {
       [...this.panels].find(([name]) => !prior.has(name))?.[1].heading.focus({ preventScroll: true });
@@ -100,6 +106,8 @@ export class ResearchHomeSections {
   }
 
   syncPanels(items) {
+    const focused = this.home.doc.activeElement;
+    const restoreFocus = this.list.contains(focused);
     for (const [name, panel] of this.panels) {
       if (items.get(name)?.kind !== panel.kind) {
         panel.root.remove();
@@ -128,6 +136,9 @@ export class ResearchHomeSections {
       panels.set(name, panel);
     }
     this.panels = panels;
+    if (restoreFocus && focused.isConnected && this.home.doc.activeElement !== focused) {
+      focused.focus({ preventScroll: true });
+    }
   }
 
   checklistControls(panel, renderer) {
@@ -154,15 +165,20 @@ export class ResearchHomeSections {
     const reading = panel.reading = {};
     const current = () => this.current(request) && panel.reading === reading && this.panels.get(panel.name) === panel;
     const run = read ?? ((view, args) => this.frame.view(view, args, this.home.abort.signal, current));
-    const sentences = panel.kind === 'sentences';
+    // A view this release can't draw yet shows as sentences, as the page itself does.
+    const sentences = panel.kind === 'sentences' || !this.renderers[panel.kind];
     const args = { wiki_id: this.home.wikiId, page_id: this.page.id, section: panel.name };
-    const opener = panel.root.contains(this.frame.card.cardOpener) ? this.frame.card.cardOpener : null;
+    let settingChanged = false;
     const readPage = async next => {
       const response = await run(sentences ? 'knowledge_page' : 'knowledge_page_view',
         next ? { ...args, cursor: next } : args);
       const isSection = sentences ? response.page.id === args.page_id :
-        response.page_id === args.page_id && response.section === panel.name && response.view?.kind === panel.kind;
-      if (!isSection) throw Error('The section view changed.');
+        response.page_id === args.page_id && response.section === panel.name;
+      if (!isSection) throw Error('The facts belong to another section.');
+      if (!sentences && response.view?.kind !== panel.kind) {
+        settingChanged = true;
+        throw Error('The section view changed.');
+      }
       return response;
     };
     try {
@@ -178,14 +194,13 @@ export class ResearchHomeSections {
         next = later.next_cursor;
         pages += 1;
       }
-      const renderer = !sentences && await this.renderers[panel.kind]?.();
+      const renderer = sentences ? null : await this.renderers[panel.kind]();
       if (!current() || !await this.frame.canPaintWikiList(this.home.host, current)) return;
-      if (!sentences && !renderer) {
-        panel.status.textContent = 'Open the full page to see this view.';
+      const controls = panel.kind === 'checklist' ? this.checklistControls(panel, renderer) : null;
+      if (controls?.holding()) {
+        panel.more.disabled = false;
         return;
       }
-      const controls = panel.kind === 'checklist' ? this.checklistControls(panel, renderer) : null;
-      if (controls?.holding()) return;
       panel.pages = pages;
       panel.items = items;
       panel.cursor = next;
@@ -194,6 +209,7 @@ export class ResearchHomeSections {
       const today = view?.kind === 'timeline' ? Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) : null;
       const snapshot = JSON.stringify([view, items, panel.cursor, today, controls?.snapshot?.()]);
       if (snapshot !== panel.snapshot) {
+        const opener = panel.root.contains(this.frame.card.cardOpener) ? this.frame.card.cardOpener : null;
         const focused = this.home.doc.activeElement;
         const { factId, pageId } = panel.body.contains(focused) ? focused.dataset : {};
         if (renderer) renderer.renderView({
@@ -230,7 +246,8 @@ export class ResearchHomeSections {
         return this.load(this.page.id);
       }
       panel.more.disabled = false;
-      panel.status.replaceChildren(this.home.button('Retry section', () => this.load(this.page.id)));
+      panel.status.replaceChildren(this.home.button('Retry section', () => settingChanged
+        ? this.load(this.page.id) : this.loadPanel(panel, this.request, null, cursor)));
     }
   }
 }

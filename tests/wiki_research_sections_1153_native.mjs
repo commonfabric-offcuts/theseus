@@ -10,6 +10,7 @@ const width = Number(process.env.W ?? 1280);
 const look = process.env.LOOK ?? 'black';
 const engine = process.env.AIM_ENGINE ?? 'chromium';
 const full = process.env.AIM_1153_FULL === '1';
+const accessEnabled = full || process.env.AIM_1153_ACCESS === '1';
 const { [engine]: browserType } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-research-sections-fixture']);
@@ -54,7 +55,7 @@ async function checkAppearance(button) {
 let browser, page;
 try {
   const { origin } = await control({ method: 'ready' });
-  const seeded = await control({ method: 'wiki_research_sections_setup', full_views: full });
+  const seeded = await control({ method: 'wiki_research_sections_setup' });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const context = await browser.newContext({
     viewport: { width, height: 900 }, hasTouch: width < 600, isMobile: width < 600,
@@ -100,7 +101,14 @@ try {
   if (full) {
     await list.locator('.wiki-table-view table').getByRole('columnheader', { name: 'Page' }).waitFor();
     await list.locator('.wiki-checklist').getByRole('button', { name: 'Check the pier marker' }).waitFor();
+  } else {
+    await list.getByRole('button', { name: 'The outer flats are sandy.', exact: true }).waitFor();
+    await list.getByRole('button', { name: 'Bring the depth gauge.', exact: true }).waitFor();
+    assert.equal(await list.locator('.wiki-table-view, .wiki-checklist').count(), 0);
   }
+  const catalog = await control({ method: 'agent_view', actor: seeded.keeper, name: 'knowledge_wiki_sections',
+    args: { wiki_id: seeded.wiki, page_id: seeded.home, overview: true, limit: 4 } });
+  assert.deepEqual(catalog.items.map(item => item.kind), ['sentences', 'timeline', 'table', 'checklist']);
   await page.screenshot({ path: join(output, 'first-four.png') });
   const moreAppearance = await checkAppearance(more);
   if (width === 390) await more.tap();
@@ -151,13 +159,23 @@ try {
   if (full) {
     assert.equal(await taskInput.inputValue(), 'Check the stilling well');
     const changed = list.getByRole('checkbox', { name: 'Check the pier marker' });
+    const settled = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      response.request().postDataJSON().kind === 'knowledge.task_done_set');
     await changed.check();
+    const receipt = await (await settled).json();
+    assert.equal(receipt.status, 'committed');
     assert.equal(await changed.isChecked(), true);
+  }
+  if (accessEnabled) {
     const access = overview.getByRole('button', { name: 'All facts and notes on this page ›', exact: true });
     assert.ok(await access.evaluate(button => Boolean(button.previousElementSibling.matches('.research-home-sections'))));
-    await access.click();
+    if (width === 390) await access.tap();
+    else await access.click();
+    await panel.locator('.wiki-section-prose').getByRole('button', { name: 'The shoal shelters young fish.' }).waitFor();
     const fields = panel.getByRole('button', { name: 'Fields', exact: true });
-    await fields.click();
+    if (width === 390) await fields.tap();
+    else await fields.click();
+    assert.equal(await fields.getAttribute('aria-pressed'), 'true');
     await panel.locator('.wiki-section-fields').getByRole('button', { name: 'The shoal shelters young fish.' }).waitFor();
     await panel.locator('.wiki-contents-name').getByText('Tidal ecology', { exact: true }).click();
   }
@@ -165,6 +183,8 @@ try {
   const notesTab = panel.getByRole('tab', { name: 'Notes', exact: true });
   await panel.locator('.wiki-notes-editor').getByText('Survey season starts in autumn.', { exact: true }).waitFor();
   assert.equal(await notesTab.getAttribute('aria-selected'), 'true');
+  if (accessEnabled) assert.equal(await panel.locator('.wiki-contents-row[aria-current=page] .wiki-contents-name')
+    .textContent(), 'Tidal ecology');
   await panel.locator('.wiki-contents-name').getByText('Tidal ecology', { exact: true }).click();
   await notes.waitFor();
   await notes.click();

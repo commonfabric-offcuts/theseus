@@ -18,7 +18,7 @@ def add_section_fact(command, home, key, section, words, *, sender=None, at=None
         return command("knowledge.place", "1153-place-" + key, args, target, expected, sender=sender)["result"]
 
 
-def setup(command, store, path, person, source, full_views):
+def setup(command, store, path, person, source):
     state = research_home_fixture(command, store, path, person, source)
     empty = command("wiki.create", "1153-empty-home", {
         "name": "Marsh Sound", "purpose": "learns",
@@ -34,13 +34,11 @@ def setup(command, store, path, person, source, full_views):
     add_section_fact(command, home, "tasks", "Next survey", "Bring the depth gauge.", at=40)
     add_section_fact(command, home, "method", "Methods", "Use the same transect.", at=50)
     add_section_fact(command, home, "source", "Sources", "Compare the two public surveys.", at=60)
-    settings = [("Dates", "timeline")]
-    if full_views:
-        settings.extend([("Sites", "table"), ("Next survey", "checklist")])
-        command("knowledge.task_add", "1153-task", {
-            "section": "Next survey", "subject": "Check the pier marker",
-            "words": "Check the pier marker", "sources": [],
-        }, page)
+    settings = [("Dates", "timeline"), ("Sites", "table"), ("Next survey", "checklist")]
+    command("knowledge.task_add", "1153-task", {
+        "section": "Next survey", "subject": "Check the pier marker",
+        "words": "Check the pier marker", "sources": [],
+    }, page)
     for section, kind in settings:
         command("knowledge.page_view_set", "1153-view-" + kind, {
             "section": section, "kind": kind,
