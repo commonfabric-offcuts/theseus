@@ -147,11 +147,11 @@
 .wiki-table-missing { color: var(--knowledge-muted); }
 
 .wiki-records-table, .wiki-table-prose { max-inline-size: 610px; }
-.wiki-records-table :is(th, td) { min-width: 0; }
+.wiki-records-table :is(th, td) { min-width: 0; overflow-wrap: break-word; }
 .topic-knowledge .wiki-records-table :is(.wiki-table-link, .wiki-table-fact, .wiki-table-status) {
   max-inline-size: 100%;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .wiki-record-from-label { display: none; }
 @media (max-width: 480px) {
