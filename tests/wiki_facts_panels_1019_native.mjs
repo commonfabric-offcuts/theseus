@@ -119,13 +119,10 @@ try {
     await frame.locator('.wiki-page-footer').getByText('Work on this (0 dossiers ↗)', { exact: true }).waitFor();
     await press(frame.getByRole('button', { name: /^Main Harbor/ }));
     await press(footer.getByText('Mentioned in', { exact: true }));
-    const sourceRead = page.waitForRequest(request => {
-      if (new URL(request.url()).pathname !== '/api/view') return false;
-      const { name, args } = request.postDataJSON();
-      return name === 'source' && args.source_ref?.id === seeded.log_note && args.source_ref.revision === 1;
-    });
     await press(logMention);
-    await sourceRead;
+    const reader = page.getByRole('dialog');
+    await reader.getByText('Harbor log excerpt', { exact: true }).waitFor();
+    await reader.getByText(/Notebook · revision 1/).waitFor();
     assert.deepEqual(pageErrors, []);
     await page.close();
   }
