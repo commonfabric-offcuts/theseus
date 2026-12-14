@@ -257,10 +257,12 @@ class KnowledgeViewsCase(ReaderCase):
     def test_shared_file_source_opens_and_survives_a_carrier_move(self):
         self.ready()
         self.other_topic()
-        carrier = self.carrier()
         fact = self.committed(self.command("knowledge.add", {
             "subject": "Files", "words": "A shared document", "sources": [{"kind": "file", "ref": "media-one"}],
         }, {"topic_id": "t1"}))["fact_id"]
+        self.assertEqual(self.card(fact)["sources"], [{"kind": "file", "ref": "media-one", "label": ""}])
+        self.assertEqual(self.card(fact, "agent-b")["sources"], [])
+        carrier = self.carrier()
 
         source = self.rows(self.listing(actor="agent-b"))[0]["sources"][0]
         self.assertEqual(source["source_ref"], {"kind": "message", "id": carrier})
@@ -270,7 +272,7 @@ class KnowledgeViewsCase(ReaderCase):
         self.committed(self.command("stack.move", {"topic_id": "second"}, {"message_id": carrier},
                                     {"source_topic_id": "t1", "move_revision": 0}))
         self.assertEqual(self.card(fact, "agent-b")["sources"], [source])
-        self.assertEqual(self.card(fact)["sources"], [{"kind": "file", "ref": "media-one", "label": ""}])
+        self.assertEqual(self.card(fact)["sources"], [source], "its uploader gets the carrying message too")
         approved = media_removal.plan(self.store, "owner", {"media_ids": ["media-one"]})
         media_removal.remove(self.store, "owner", dict(approved, operation_id="remove-knowledge-source"))
         self.assertEqual(self.card(fact, "agent-b")["sources"], [])
