@@ -650,6 +650,17 @@ Proposed screen. It adds `page_title` to facts and `dossier_title` and
 Notebook-sourced proposals by exact saved revision and returns a
 `notebook: {ref, revision, title}` label for each readable source. Labels
 cover only the returned page and follow the same access checks as their links.
+On a page from the Wiki’s own topic, the title action opens the composer
+addressed to its available keeper. A page shared from another topic stays
+readable when the reader has origin access, and Tell shows why it is disabled.
+The removable page subject is saved in the draft as
+`wiki_subject: {wiki_id, page_id}`. Publishing rechecks the page and keeper
+and records the existing page and Wiki subjects with the message.
+`knowledge_proposed` takes `request_page_id` to return proposals from public
+request dossiers with that page and Wiki subject. The scope follows the
+request when it proposes a new page or moves a fact. The page offers use the
+same Record and Undo commands as Proposed.
+
 Wiki Contents reports `has_set_aside` when the pending count is zero and
 there are set-aside facts the reader can recover.
 The counts describe the read snapshot. The page cursor contains

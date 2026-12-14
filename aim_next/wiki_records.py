@@ -146,6 +146,11 @@ class WikiRecords:
             keeper = self._research_agent(db, wiki['workspace_id'])
         return self._available_wiki_keeper(db, keeper, wiki['workspace_id'])
 
+    def _wiki_message_keeper(self, db, wiki):
+        if wiki["mode"] == "learns":
+            return self._wiki_researcher(db, wiki)
+        return self._available_wiki_keeper(db, wiki["keeper_id"], wiki["workspace_id"])
+
     def _wiki_settings(self, db, topic, args, wiki=None):
         values = {
             'name': _knowledge_text(args.get('name', wiki['name'] if wiki else None), 'Wiki name', required=True).strip(),
