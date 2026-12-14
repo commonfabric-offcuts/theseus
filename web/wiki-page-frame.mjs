@@ -780,6 +780,7 @@ export class WikiPageFrame {
           if (this.card.cardSnapshot) await this.card.rereadCard(read);
           return;
         }
+        if (refresh && !await this.canPaintWikiList(list, current)) return;
         this.sectionSnapshot = snapshot;
         this.sectionHasLaterPage = false;
         if (refresh) {
