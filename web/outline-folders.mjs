@@ -76,8 +76,15 @@ export class OutlineFolders {
     if (!folders?.length) { this.counts = null; this.projected = false; }
     const grouped = new Map([[null, []]]), keep = new Map();
     for (const folder of folders ?? []) {
-      const row = this.rows.get(folder.id) ?? this.make(folder);
-      if (row.folder.name !== folder.name) row.said = null;
+      let row = this.rows.get(folder.id);
+      if (!row) {
+        row = this.make(folder);
+        this.createActions?.(row);
+      } else if (row.folder.name !== folder.name) {
+        row.said = null;
+        row.newFolder?.setAttribute('aria-label', `New folder inside ${folder.name}`);
+        row.newTopic?.setAttribute('aria-label', `New topic in ${folder.name}`);
+      }
       row.folder = folder;
       keep.set(folder.id, row);
       grouped.get(folder.parent_id).push(row);
@@ -126,6 +133,7 @@ export class OutlineFolders {
         row.marks.append(badge);
       }
       if (facts) paintUnread(row.marks, facts);
+      row.actionMarks?.replaceChildren(...Array.from(row.marks.children, mark => mark.cloneNode(true)));
     }
     return needsRead;
   }
