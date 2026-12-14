@@ -191,6 +191,13 @@ export class WikiPageFrame {
         : this.view('knowledge_wiki_contents', args, controller.signal, current));
       if (!current()) return;
       if (result.wiki.id !== this.wiki.id) throw Error('Contents belong to a different wiki.');
+      const pressHold = this.proposals?.pressHold;
+      // In the stacked layout the Contents rail can move the pressed control below it.
+      if (pressHold?.within(this.pageBody) &&
+          this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)').matches) {
+        while (current() && pressHold.within(this.pageBody)) await pressHold.over();
+        if (!current()) return;
+      }
       const previousName = this.wiki.name;
       this.wiki = result.wiki;
       this.keeper.update(result.wiki, result.topic_revision, result.can_manage);

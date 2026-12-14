@@ -333,6 +333,29 @@ try {
   await assertSticky(844);
   await page.screenshot({ path: join(output, 'proposed-phone.png') });
 
+  await selectEarlier.scrollIntoViewIfNeeded();
+  const heldOnPhone = await selectEarlier.boundingBox();
+  const refreshedContents = page.waitForResponse(async response => {
+    const request = readRequest(response.request());
+    if (request?.name !== 'knowledge_wiki_contents' || request.args.wiki_id !== wiki) return false;
+    return (await response.json()).items.some(item => item.name === 'Harbor landing');
+  });
+  const landing = rail.getByRole('button', { name: /^Harbor landing/ });
+  await page.mouse.move(heldOnPhone.x + heldOnPhone.width / 2, heldOnPhone.y + heldOnPhone.height / 2);
+  await page.mouse.down();
+  try {
+    assert.equal((await control({ method: 'wiki_proposed_add_place', wiki })).status, 'committed');
+    await refreshedContents;
+    await painted();
+    assert.equal(await landing.count(), 0, 'adding a Contents section waits while Proposed is pressed underneath');
+    assert.deepEqual(await selectEarlier.boundingBox(), heldOnPhone);
+  } finally {
+    await page.mouse.up();
+  }
+  await landing.waitFor();
+  assert.equal(await selectEarlier.isChecked(), false, 'the same checkbox unticks on release');
+  report.stackedContentsKeptPress = true;
+
   await page.getByRole('tab', { name: /^Feed/ }).click();
   await queue.waitFor({ state: 'detached' });
   assert.deepEqual(pageErrors, []);
