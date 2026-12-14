@@ -110,13 +110,13 @@ from .knowledge import Knowledge, KNOWLEDGE_HISTORY_UP, KNOWLEDGE_UP
 from .knowledge_pages import WikiPages
 from .research_wikis import ResearchWikis
 from .wiki_proposals import WikiProposals
-from .knowledge_wiki import WIKI_UP
+from .knowledge_wiki import WIKI_PLACEMENT_INDEX_UP, WIKI_UP
 from .wiki_records import WikiRecords
 from .wiki_views import WikiViews
 from .wiki_dossiers import WikiDossiers
 from .knowledge_wiki_later import WIKI_LATER_UP
 from .data_subjects import DataSubjectMessages
-SCHEMA_VERSION = "104"
+SCHEMA_VERSION = "105"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -225,7 +225,7 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
                               DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP + OPERATE_UP +
                               WATCHER_UP + list(POST_ANSWER_UP) + IMAGE_EDIT_UP + MESSAGE_LINK_SCHEMA + list(EMOJI_UP) + list(DESIGN_UP) +
                               DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA + KNOWLEDGE_UP + KNOWLEDGE_HISTORY_UP +
-                              WIKI_UP + WIKI_LATER_UP):
+                              WIKI_UP + WIKI_LATER_UP + WIKI_PLACEMENT_INDEX_UP):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))

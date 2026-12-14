@@ -3,9 +3,13 @@ from __future__ import annotations
 import sqlite3
 import unittest
 
-from aim_next.migrations import MigrationError, migrate
+from aim_next.knowledge_wiki_later import WIKI_LATER_UP
+from aim_next.migrations import STEPS, MigrationError, migrate
 from test_pipeline_steering import PipelineCase
 from tests.migration_fixtures import everything, schema
+
+
+BEFORE_WIKI_LATER, WIKI_LATER_VERSION = next(step[:2] for step in STEPS if step[2] is WIKI_LATER_UP)
 
 
 class WikiLaterSchemaCase(PipelineCase):
@@ -64,11 +68,11 @@ class WikiLaterSchemaCase(PipelineCase):
                 self.db.execute("DELETE FROM message_subjects WHERE message_id=?", (self.message_id,))
 
     def test_upgrade_keeps_existing_rows_and_accepts_a_page_subject(self):
-        self.assertEqual(self.migrate("103")["schema_version"], "103")
+        self.assertEqual(self.migrate(BEFORE_WIKI_LATER)["schema_version"], BEFORE_WIKI_LATER)
         before = self.subjects()
         legacy_schema = self.legacy_subject_schema()
         self.assertEqual({row[3] for row in before}, {"item", "check"})
-        self.assertEqual(self.migrate("104")["schema_version"], "104")
+        self.assertEqual(self.migrate(WIKI_LATER_VERSION)["schema_version"], WIKI_LATER_VERSION)
         self.assertEqual(self.subjects(), before)
         self.assertEqual(self.legacy_subject_schema(), legacy_schema)
         self.assert_subject_index()
@@ -85,7 +89,7 @@ class WikiLaterSchemaCase(PipelineCase):
     def test_downgrade_preserves_legacy_rows_schema_and_constraint(self):
         before = self.subjects()
         legacy_schema = self.legacy_subject_schema()
-        self.assertEqual(self.migrate("103")["schema_version"], "103")
+        self.assertEqual(self.migrate(BEFORE_WIKI_LATER)["schema_version"], BEFORE_WIKI_LATER)
         self.assertEqual(self.subjects(), before)
         self.assertEqual(self.legacy_subject_schema(), legacy_schema)
         self.assert_subject_index()
@@ -144,7 +148,7 @@ class WikiLaterSchemaCase(PipelineCase):
     def assert_occupied(self):
         before = self.records()
         with self.assertRaises(MigrationError) as refused:
-            self.migrate("103")
+            self.migrate(BEFORE_WIKI_LATER)
         self.assertEqual(refused.exception.code, "RECORDS_WOULD_BE_LOST")
         self.assertEqual(self.records(), before)
 
@@ -163,15 +167,16 @@ class WikiLaterSchemaCase(PipelineCase):
 
     def test_tables_round_trip_empty_without_changing_existing_records(self):
         self.wiki_pages()
+        self.assertEqual(self.migrate(WIKI_LATER_VERSION)["schema_version"], WIKI_LATER_VERSION)
         full_layout = schema(self.path)
         full_rows = everything(self.path)
         for _ in range(2):
-            self.assertEqual(self.migrate("103")["schema_version"], "103")
+            self.assertEqual(self.migrate(BEFORE_WIKI_LATER)["schema_version"], BEFORE_WIKI_LATER)
             self.assertEqual(self.sql(
                 "SELECT name FROM sqlite_schema WHERE name IN "
                 "('wiki_reads','knowledge_page_views','page_links','message_data_subjects','active_message_subjects')"
             ), [])
-            self.assertEqual(self.migrate("104")["schema_version"], "104")
+            self.assertEqual(self.migrate(WIKI_LATER_VERSION)["schema_version"], WIKI_LATER_VERSION)
             self.assertEqual(schema(self.path), full_layout)
             self.assertEqual(everything(self.path), full_rows)
 
