@@ -1,7 +1,16 @@
 import { createTable } from './wiki-table-view.mjs';
 
 const tabs = ['What it is', 'Evidence', 'Sources', 'Notes'];
-const strength = { validated: 'Checked', disputed: 'Disputed', unchecked: 'Unchecked' };
+// Nearly every fact is unconfirmed, so "Unchecked" on each row would say nothing. A claim shows a strength
+// only when someone gave it one: a dispute, the agent's own Strength value, or a person's confirmation.
+function strengthOf(fact) {
+  if (fact.validation_status === 'disputed') return ['Disputed', 'disputed'];
+  if (fact.field?.trim().toLowerCase() === 'strength' && fact.value?.trim()) {
+    const words = fact.value.trim();
+    return [words, words.toLowerCase() === 'strong' ? 'strong' : 'other'];
+  }
+  return fact.validation_status === 'validated' ? ['Checked', 'strong'] : ['—', 'none'];
+}
 
 export function conceptTabs(sections) {
   const ordinary = sections.filter(name => !tabs.includes(name) &&
@@ -69,7 +78,7 @@ function appendEvidence(frame, view, items) {
   if (!body) {
     const table = createTable(frame.doc, 'Evidence', ['Claim', 'Strength', 'Source']);
     body = table.body;
-    const host = frame.node('div', 'wiki-table-view');
+    const host = frame.node('div', 'wiki-table-view wiki-concept-evidence');
     host.append(table.scroller);
     view.append(host);
   }
@@ -77,8 +86,11 @@ function appendEvidence(frame, view, items) {
     const row = frame.node('tr');
     const claim = frame.node('td', 'wiki-table-page');
     claim.append(frame.factWords(fact, 'wiki-table-fact'));
-    const status = frame.node('td', '', strength[fact.validation_status] ?? strength.unchecked);
-    const source = frame.node('td');
+    const [words, tone] = strengthOf(fact);
+    const status = frame.node('td');
+    status.append(frame.node('span', 'wiki-concept-strength', words));
+    status.firstElementChild.dataset.tone = tone;
+    const source = frame.node('td', 'wiki-concept-source');
     if (fact.source) frame.card.addSources(source, [fact.source], false, fact.topic_id);
     else source.textContent = 'No source listed';
     row.append(claim, status, source);

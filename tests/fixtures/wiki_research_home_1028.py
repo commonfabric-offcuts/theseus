@@ -103,16 +103,21 @@ def seed_concept(command, topic, wiki, pages, keeper, person, question):
     intro = None
     for key, section, words in (("intro", "About", "Tidal flow is the movement of water with the tides."),
                                 ("checked", "Evidence", "The spring tide reached the restored beds."),
-                                ("disputed", "Evidence", "The western inlet always floods at noon.")):
+                                ("disputed", "Evidence", "The western inlet always floods at noon."),
+                                ("strong", "Evidence", "Tides bring the seeds that regrow the beds."),
+                                ("plain", "Evidence", "The flats drain within two hours.")):
         fact = command("knowledge.add", "1029-" + key, {
             "subject": "Tidal flow", "words": words,
             "sources": [{"kind": "url", "ref": "https://example.org/tides", "label": "Tide survey"}],
         }, topic)["result"]
         placed = command("knowledge.place", "1029-place-" + key, {
-            "page_id": page, "section": section, "field": section,
+            "page_id": page, "section": section, "field": "Strength" if key == "strong" else section,
+            **({"value": "Strong"} if key == "strong" else {}),
         }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})["result"]
         if key == "intro":
             intro = placed
+        elif key in ("strong", "plain"):
+            continue
         elif key == "checked":
             command("knowledge.confirm", "1029-confirm", {}, {"fact_id": fact["fact_id"]},
                     {"fact_revision": placed["fact_revision"]})

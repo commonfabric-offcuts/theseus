@@ -64,14 +64,19 @@ try {
   await claim.waitFor();
   await evidence.getByText('Checked', { exact: true }).waitFor();
   await evidence.getByText('Disputed', { exact: true }).waitFor();
+  const strengthOf = words => evidence.getByRole('row').filter({ hasText: words }).getByRole('cell').nth(1).textContent();
+  assert.equal(await strengthOf('Tides bring the seeds'), 'Strong', 'the agent’s own strength shows');
+  assert.equal(await strengthOf('The flats drain'), '—', 'a claim nobody has judged says nothing');
   assert.deepEqual(await evidence.getByRole('link', { name: 'Tide survey' }).evaluateAll(links => [...new Set(links.map(link => link.href))]),
     ['https://example.org/tides']);
+  await evidence.scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(output, 'concept-evidence.png') });
   await press(frame.getByRole('button', { name: 'Fields', exact: true }));
   await panel.locator('.wiki-section-fields').getByText('The western inlet always floods at noon.').waitFor();
   await press(tabs.getByText('Sources', { exact: true }));
-  await panel.getByText('Cited by 2 claims').waitFor();
+  await panel.getByText('Cited by 4 claims').waitFor();
   assert.equal(await panel.getByRole('link', { name: 'Tide survey' }).count(), 1);
+  await panel.getByText('Cited by 4 claims').scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(output, 'concept-sources.png') });
   await press(tabs.getByText('Notes', { exact: true }));
   await panel.locator('.wiki-notes-editor').waitFor({ state: 'attached' });

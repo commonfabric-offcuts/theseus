@@ -203,9 +203,11 @@ the question stays on Home with a Find out action. An unconfirmed step can
 retry the same operation. Drop uses `knowledge.dismiss_proposed`.
 
 Concept pages in a Learns Wiki open to What it is. Evidence shows each
-claim from the Evidence section with its checked status and first readable
-source. Sources lists readable citations from the page and their usage
-counts. Notes opens the page's existing Notes tab.
+claim with its first readable source. Strength shows a dispute first,
+then a supplied Strength field value, then Checked when someone confirmed
+the claim. A dash marks an unassessed claim. Sources lists readable
+citations from the page and their usage counts. Notes opens the existing
+Notes tab.
 
 To link a concept page in a Find out update, write
 `[Page name](?topic=TOPIC&wiki=WIKI&wiki_page=PAGE)`. Use the Wiki's topic
