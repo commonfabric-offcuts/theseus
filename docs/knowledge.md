@@ -432,6 +432,13 @@ and topic, and reports off while the keeper has no active participation.
 Ordinary removal clears a running mode. Rejoining as a participant requires
 a fresh mode choice. These settings record intent for the keeper to use.
 
+The topic menu finds the outcome's available Keeps Wiki keepers in
+`knowledge_wiki_setup` on demand and reads the selected keeper's effective
+mode and topic revision from `knowledge_reading_mode`. The Wiki Home
+uses `can_update` and `reachable_keeper_name` from `knowledge_wiki` and
+saves only `keeps` at the topic revision it read. The keeper picker uses
+`wiki.keeper_name` for the configured keeper, including an unavailable keeper.
+
 `search` accepts `wiki_id` as a scope for Wiki pages and their current facts.
 It matches the indexed Wiki membership for each page across topics and
 outcomes. Every result checks the source outcome's current access.
@@ -509,6 +516,9 @@ Review (default), Record all and Skip tonight. Choosing Skip tonight
 answers the Ask and leaves the facts Proposed. Existing Record commands
 record the person's selection. The keeper uses `wiki.ran` and sets its next
 wake through the existing scheduling tools.
+
+Post the nightly Ask in the Keeps Wiki's topic and name the Wiki as its
+data subject. After Review commits, it opens that Wiki's Tonight queue.
 
 `knowledge_page_dossiers` takes `page_id` and an optional `cursor` and
 `limit`. Work on this uses its paged list of readable public dossiers that
@@ -624,6 +634,20 @@ batches, and search. A suggestion can have up to 25 open facts.
 the total number of open suggestions and up to five newest entries. Each
 entry has its `id`, name, count, and the `open_facts` seen in that reading.
 The count includes facts previously set aside from the same suggestion.
+
+Wiki Contents includes `has_suggestions` so readers can open Proposed even
+when there are only suggestions. Proposed reads suggestions on opening and
+refresh. Its first banner shows the newest suggestion, and the list of other
+suggestions pages on demand. Core returns `can_create` and `can_dismiss`
+with the suggestion read. Wiki Contents and the File to wiki list return
+`keeper_name` for copy that names the assigned keeper.
+
+When the Possible new wiki banner and the nightly Ask are both available,
+the keeper reads `knowledge_wiki_suggestions` with the Wiki ID before
+posting the nightly Ask. If `count` is positive, add “1 possible new wiki”
+or “N possible new wikis” as its own line. Use the total `count`, since
+`items` is only the first page. Review still opens the Wiki's Proposed
+queue, and rendering the Ask needs no extra read.
 
 For Not now, send `knowledge.dismiss_wiki_suggestion` with target
 `{wiki_id, suggestion_id}` and args `{open_facts}` from that reading. It parks

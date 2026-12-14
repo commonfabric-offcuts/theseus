@@ -1,6 +1,7 @@
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { WikiKeeper } from './wiki-keeper.mjs';
 import { wikiInitials } from './wiki-page-name.mjs';
+import { showWikiKeeps } from './wiki-keeps.mjs';
 
 const firstKinds = ['people', 'pets', 'places', 'things', 'projects', 'organizations', 'money'];
 const kinds = {
@@ -43,6 +44,7 @@ export class WikiPageFrame {
     if (proposals) {
       const binding = proposals.envelope({ expected: {} });
       this.proposalKey = JSON.stringify(['wiki-proposed', binding.instance_id, binding.expected.authority, wiki.id]);
+      this.suggestionKey = this.proposalKey + ':suggestion';
     }
     this.article = this.node('section', 'wiki-page');
     this.rail = this.node('aside', 'wiki-contents');
@@ -191,7 +193,7 @@ export class WikiPageFrame {
         : this.view('knowledge_wiki_contents', args, controller.signal, current));
       if (!current()) return;
       if (result.wiki.id !== this.wiki.id) throw Error('Contents belong to a different wiki.');
-      const previousName = this.wiki.name;
+      const previous = this.wiki;
       this.wiki = result.wiki;
       this.keeper.update(result.wiki, result.topic_revision, result.can_manage);
       this.paintTell();
@@ -201,9 +203,17 @@ export class WikiPageFrame {
       const includesHome = [...this.contents.values()].some(page => this.isResearchHomePage(page));
       const pageCount = result.page_count - Number(includesHome);
       this.contentsCount.textContent = pageCount.toLocaleString();
+      this.hasSuggestions = result.has_suggestions === true;
+      if (this.proposalQueue) {
+        this.proposalQueue.hasSuggestions = this.hasSuggestions;
+        this.proposalQueue.keeperName = result.wiki.keeper_name;
+        this.proposalQueue.wikiName = result.wiki.name;
+      }
       this.setProposedCount(result.proposed_count, result.has_set_aside);
-      if (!this.pageId && !this.proposalOpening &&
-          (!this.overviewDrawn || previousName !== this.wiki.name || this.overviewKeeps !== (this.wiki.keeps ?? ''))) {
+      this.paintOverviewKeeper?.(this.wiki.keeper?.name);
+      if (!this.pageId && !this.proposalOpening && !this.pageBody.querySelector('.wiki-keeps[data-editing=true]') &&
+          (!this.overviewDrawn || previous.name !== this.wiki.name ||
+            this.overviewKeeps !== (this.wiki.keeps ?? ''))) {
         this.showOverview();
       }
       if (!this.searchBox.value.trim()) {
@@ -350,10 +360,11 @@ export class WikiPageFrame {
   setProposedCount(count, hasSetAside = this.hasSetAside) {
     this.proposedCount = count;
     this.hasSetAside = hasSetAside;
-    const pending = this.proposals?.pendingActions.has(this.proposalKey);
-    this.proposed.hidden = !count && !hasSetAside && !pending && !this.proposalOpening;
+    const pending = this.proposals?.pendingActions;
+    const pendingChange = pending?.has(this.proposalKey) || pending?.has(this.suggestionKey);
+    this.proposed.hidden = !count && !hasSetAside && !this.hasSuggestions && !pendingChange && !this.proposalOpening;
     const label = count ? '✦ Proposed · ' + count.toLocaleString()
-      : hasSetAside ? 'Set-aside facts' : '✦ Proposed';
+      : hasSetAside && !this.hasSuggestions ? 'Set-aside facts' : '✦ Proposed';
     if (this.proposed.textContent !== label) this.proposed.textContent = label;
   }
 
@@ -366,9 +377,13 @@ export class WikiPageFrame {
     this.setProposedCount(this.proposedCount);
   }
 
-  async openProposed() {
-    if (this.proposalOpening || !this.proposals) return;
-    const showSetAside = !this.proposedCount && this.hasSetAside;
+  async openProposed({ tonight = false } = {}) {
+    if (this.proposalOpening) {
+      if (tonight) this.proposalQueue?.filter(true);
+      return;
+    }
+    if (!this.proposals) return;
+    const showSetAside = !tonight && !this.proposedCount && !this.hasSuggestions && this.hasSetAside;
     this.closePage();
     const opening = this.proposalOpening = {};
     const current = () => this.active() && this.proposalOpening === opening;
@@ -381,9 +396,24 @@ export class WikiPageFrame {
       const { WikiProposed } = await import('./wiki-proposed.mjs');
       if (!current()) return;
       this.proposalQueue = new WikiProposed({
-        ...this.proposals, host: this.pageBody, wikiId: this.wiki.id, current, showSetAside, keeperName: this.wiki.keeper_name,
-        topicId: this.wiki.topic_id, pendingKey: this.proposalKey,
+        ...this.proposals, host: this.pageBody, wikiId: this.wiki.id, current, showSetAside,
+        topicId: this.wiki.topic_id, pendingKey: this.proposalKey, suggestionKey: this.suggestionKey,
         read: this.read, wikiCurrent: () => this.active(),
+        hasSuggestions: this.hasSuggestions, keeperName: this.wiki.keeper_name, wikiName: this.wiki.name,
+        startWiki: this.proposals.startWiki && ((suggestion, opener) =>
+          this.proposals.startWiki({ wikiId: this.wiki.id, suggestion, opener, current,
+            failed: words => this.proposalQueue.notice(words),
+            restoreFocus: () => {
+              if (!current()) return;
+              const focus = opener.isConnected && !opener.disabled ? opener : this.proposalQueue.heading;
+              focus.focus({ preventScroll: true });
+            },
+            created: async wiki => {
+              if (!current()) return;
+              await this.refreshAfterProposalChange();
+              if (!current()) return;
+              showDossierUndo(this.doc, 'Created “' + wiki.name + '”', () => this.openWiki(wiki), undefined, 'Open');
+            } })),
         countChanged: count => this.setProposedCount(count),
         changed: () => this.refreshAfterProposalChange(),
       });
@@ -392,7 +422,7 @@ export class WikiPageFrame {
       if (!current()) return;
       this.closeProposed();
       status.textContent = error.message || 'Couldn’t open Proposed.';
-      this.pageBody.replaceChildren(status, this.button('Retry Proposed', () => this.openProposed()));
+      this.pageBody.replaceChildren(status, this.button('Retry Proposed', () => this.openProposed({ tonight })));
     }
   }
 
@@ -423,13 +453,26 @@ export class WikiPageFrame {
   showOverview() {
     this.overviewDrawn = true;
     this.overviewKeeps = this.wiki.keeps ?? '';
+    this.paintOverviewKeeper = null;
     const heading = this.node('h2', 'wiki-page-title', this.wiki.name);
     heading.tabIndex = -1;
     const purpose = this.node('p', 'knowledge-small-caps', this.wiki.purpose === 'learns' ? 'Research wiki' : 'Wiki');
     this.pageBody.replaceChildren(purpose, heading);
     this.closeResearchHome();
     const learnerHome = this.wiki.purpose === 'learns' && this.research;
-    if (!learnerHome && this.wiki.keeps) this.pageBody.append(this.node('p', 'wiki-page-subtitle', this.wiki.keeps));
+    if (this.wiki.purpose === 'keeps' && this.proposals) {
+      const host = this.node('div', 'wiki-keeps');
+      this.pageBody.append(host);
+      queueMicrotask(() => {
+        const current = () => this.active() && host.isConnected && !this.pageId && !this.proposalOpening;
+        if (current()) {
+          this.paintOverviewKeeper = showWikiKeeps(host, this.wiki, {
+            ...this.proposals, read: this.view.bind(this), current,
+            changed: keeps => { this.wiki.keeps = this.overviewKeeps = keeps; },
+          });
+        }
+      });
+    } else if (!learnerHome && this.wiki.keeps) this.pageBody.append(this.node('p', 'wiki-page-subtitle', this.wiki.keeps));
     this.pageBody.append(this.keeper.root);
     if (learnerHome) {
       this.pageBody.dataset.researchOverview = '';

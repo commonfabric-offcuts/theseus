@@ -907,6 +907,13 @@ def main():
                             "name": request["name"], "kind": "Person", "allow_duplicate": False,
                             "instructions": "", "attachments": [], "photo_ref": None,
                         }, {"wiki_id": request["wiki"]})["result"]
+                    elif "--wiki-archivist-fixture" in sys.argv and request["method"] == "wiki_archivist_new_wiki":
+                        answer = command("knowledge.propose", "archivist-offer-unrelated-wiki", {
+                            "subject": "Shorebirds", "words": "The harbor has a shorebird survey.",
+                            "why": "Belongs in a separate Wiki",
+                            "source": {"kind": "message", "ref": request["message_id"]},
+                            "new_wiki": {"name": "Shorebirds"},
+                        }, {"wiki_id": request["wiki"], "topic_id": "t1"}, sender=request["keeper"])
                     elif "--wiki-archivist-fixture" in sys.argv and request["method"] == "wiki_archivist_offer":
                         source_ref = {"kind": "message", "ref": request["message_id"]}
                         wiki = {"wiki_id": request["wiki"], "topic_id": "t1"}
@@ -965,6 +972,50 @@ def main():
                         operation = request.get('operation_id', 'wiki-keeper-other-editor')
                         answer = command('wiki.update', operation, {'keeper_id': request['keeper_id']},
                                          {'wiki_id': wiki_id}, {'topic_revision': revision})
+                    elif "--wiki-suggestions-fixture" in sys.argv and request["method"] == "wiki_suggestions_setup":
+                        from unittest.mock import patch
+                        agent = on_team("wiki-suggestions")
+                        managed_topic = {"topic_id": "t1"}
+                        other = "fixture-other-person"
+                        shared_topic = {"topic_id": command("workspace.create", "wiki-suggestions-shared", {
+                            "id": "wiki-suggestions-shared", "title": "Shared records", "team": [actor, agent],
+                        }, sender=other)["result"]["conversation_id"]}
+                        result = {}
+                        for key, name, topic, owner, keeper, names in [
+                            ("managed", "Household records", managed_topic, actor, None,
+                             ["Orchard", "Trail maps", "Garden", "Birds", "Watersheds", "Shorebirds"]),
+                            ("shared", "Shared survey", shared_topic, other, agent, ["Travel archive"]),
+                        ]:
+                            wiki = command("wiki.create", f"wiki-suggestions-{key}-create", {
+                                "name": name, "purpose": "keeps", "keeper_id": keeper,
+                            }, topic, sender=owner)["result"]["wiki_id"]
+                            source = command("message.post", f"wiki-suggestions-{key}-source", {
+                                "body": "A week of field observations.",
+                                "divergence_reason": "A sourced fact for the fixture.",
+                            }, topic, sender=owner)["result"]["message_id"]
+                            facts = []
+                            for index, suggestion in enumerate(names):
+                                with patch("aim_next.wiki_proposals._now_ms", return_value=1000 + index):
+                                    facts.append(command("knowledge.propose", f"wiki-suggestions-{key}-{index}", {
+                                        "subject": suggestion, "words": f"The first survey noted {suggestion}.",
+                                        "why": "Outside Keeps", "source": {"kind": "message", "ref": source},
+                                        "new_wiki": {"name": suggestion},
+                                    }, {"wiki_id": wiki, **topic}, sender=agent)["result"])
+                            result[key] = {"wiki": wiki, "source": source, "facts": facts, **topic}
+                        answer = result
+                    elif "--wiki-suggestions-fixture" in sys.argv and request["method"] == "wiki_suggestions_park":
+                        wiki = request["wiki"]
+                        shown = store().view(actor, "knowledge_wiki_suggestions", {"wiki_id": wiki})
+                        group = next(item for item in shown["items"] if item["name"] == request["name"])
+                        answer = command("knowledge.dismiss_wiki_suggestion", "fixture-park-" + group["id"],
+                                         {"open_facts": group["open_facts"]},
+                                         {"wiki_id": wiki, "suggestion_id": group["id"]})["result"]
+                    elif "--wiki-suggestions-fixture" in sys.argv and request["method"] == "wiki_suggestions_late":
+                        answer = command("knowledge.propose", "wiki-suggestions-late", {
+                            "subject": "Shorebirds", "words": "The next survey counted five shorebirds.",
+                            "why": "Outside Keeps", "source": {"kind": "message", "ref": request["source"]},
+                            "new_wiki": {"name": "Shorebirds"},
+                        }, {"wiki_id": request["wiki"], "topic_id": "t1"}, sender="fixture-notebook-agent")["result"]
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_setup":
                         from unittest.mock import patch
                         agent = on_team("wiki-proposed")
@@ -997,6 +1048,32 @@ def main():
                         command("knowledge.dismiss_proposed", "wiki-proposed-aside", {"reason": "Outside Keeps"},
                                 {"wiki_id": wiki, "fact_id": facts["aside"]}, {"fact_revision": 1})
                         answer = {"wiki": wiki, "source": source, "facts": facts, "keeper": agent}
+                    elif "--wiki-reading-fixture" in sys.argv and request["method"] == "wiki_reading_suggestions":
+                        for index, name in enumerate(("Railways", "Coast", "Birds", "Weather", "Forests", "Travel archive")):
+                            command("knowledge.propose", f"wiki-reading-suggestion-{index}", {
+                                "subject": name, "words": f"The survey includes {name}.", "why": "Outside Keeps",
+                                "source": {"kind": "message", "ref": request["source"]}, "new_wiki": {"name": name},
+                            }, {"wiki_id": request["wiki"], "topic_id": "t1"}, sender=request["keeper"])
+                        answer = store().view(request["keeper"], "knowledge_wiki_suggestions", {"wiki_id": request["wiki"]})
+                    elif "--wiki-reading-fixture" in sys.argv and request["method"] == "wiki_nightly_ask":
+                        wiki, keeper = request["wiki"], request["keeper"]
+                        mode = store().view(keeper, "knowledge_reading_mode", {"topic_id": "t1", "keeper_id": keeper})
+                        if mode.get("mode") == "nightly":
+                            count = store().view(keeper, "knowledge_wiki_suggestions", {"wiki_id": wiki})["count"]
+                            body = request["body"]
+                            if count:
+                                noun = "wiki" if count == 1 else "wikis"
+                                body += f"\n\n{count} possible new {noun}"
+                            question = {"actor_id": actor, "text": "Review tonight’s Wiki facts?", "default": "Review", "reason": None,
+                                        "options": ["Review", "Record all", "Skip tonight"]}
+                            answer = command("message.post", request["operation_id"], {
+                                "body": body, "intent": "ask", "addressees": [actor],
+                                "divergence_reason": "A nightly review is a new subject in this fixture.",
+                                "subjects": [{"kind": "wiki", "ref": wiki}],
+                                "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [question]},
+                            }, {"topic_id": "t1"}, sender=keeper)["result"]["message_id"]
+                        else:
+                            answer = None
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_refresh":
                         topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
                         run = request["run"]

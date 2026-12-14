@@ -70,6 +70,21 @@ class WikiRecordsCase(ReaderCase):
         self.assertEqual(contents['wiki']['keeper_id'], 'agent-b')
         self.assertEqual(contents['wiki']['keeper_name'], self.setup()['keepers'][0]['name'])
 
+    def test_wiki_settings_distinguish_configured_and_reachable_keeper(self):
+        wiki = self.make_wiki()
+        settings = self.wiki(wiki)
+        name = settings['wiki']['keeper_name']
+        self.assertTrue(name)
+        self.assertEqual(settings['reachable_keeper_name'], name)
+        self.assertTrue(settings['can_update'])
+        self.assertFalse(self.wiki(wiki, actor='agent-b')['can_update'])
+
+        self.sql("UPDATE actors SET enabled=0 WHERE id='agent-b'")
+        settings = self.wiki(wiki)
+        self.assertEqual(settings['wiki']['keeper_id'], 'agent-b')
+        self.assertEqual(settings['wiki']['keeper_name'], name)
+        self.assertIsNone(settings['reachable_keeper_name'])
+
     def test_setup_prefers_this_topic_and_rechecks_availability(self):
         self.sql("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('other','w1','Elsewhere','owner',1)")
         self.make_wiki(keeper='agent-b')
