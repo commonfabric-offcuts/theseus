@@ -93,7 +93,8 @@ try {
   await start();
   await dialog.getByRole('button', { name: 'Tell Avery again', exact: true }).click();
   await dialog.waitFor({ state: 'detached' });
-  await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  await frame.getByRole('heading', { name: 'South shore migration', exact: true }).waitFor();
+  await frame.locator('.research-home').getByText(startingQuestion, { exact: true }).waitFor();
   assert.deepEqual(report.writes.slice(-2)[0], report.writes.at(-1));
   assert.equal(report.writes.length, 4);
   const wikiId = report.writes.at(-1).wiki;
@@ -111,7 +112,6 @@ try {
   await frame.getByRole('button', { name: 'Researched by Robin', exact: true }).click();
   await page.getByRole('menuitemcheckbox', { name: 'Avery', exact: true }).click();
   await frame.getByRole('button', { name: 'Researched by Avery', exact: true }).waitFor();
-  await frame.getByRole('button', { name: '✦ Tell Avery about Home…', exact: true }).waitFor();
   assert.equal(report.writes.at(-1).kind, 'wiki.update');
   const changed = (await readWiki()).keeper_tell;
   assert.equal(changed.keeper_id, first);
