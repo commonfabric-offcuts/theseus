@@ -1554,6 +1554,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             heading += " whispers to " + item["private_to"]
         elif item["addressees"]:
             heading += {"ask": " asks ", "tell": " tells "}.get(item.get("intent"), " to ") + ", ".join(item["addressees"])
+        if item.get("added_edit_asks"):
+            heading += " asks " + ", ".join(item["added_edit_asks"]) + " (added in an edit)"
         if item["reply_to"]:
             heading += " replying to " + item["reply_to"]
         summary = item.get("dossier_exchange")
