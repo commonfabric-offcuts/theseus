@@ -338,12 +338,6 @@
   text-underline-offset: .2em;
 }
 .wiki-fact-name-anchor { position: relative; }
-/* A name stays on its line. On touch, its press area is still 44 px tall. */
-.topic-knowledge .wiki-fact-words .wiki-fact-name { position: relative; min-height: 0; }
-.wiki-fact-rest { cursor: pointer; }
-@media (max-width: 760px), (pointer: coarse) {
-  .wiki-fact-name::after { content: ''; position: absolute; inset: -.65rem -.2rem; }
-}
 .wiki-fact-name-popover {
   position: absolute;
   z-index: 2;
