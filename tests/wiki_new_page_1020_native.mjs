@@ -234,8 +234,11 @@ try {
   assert.equal(await frame.locator('.wiki-page-avatar').textContent(), 'PP');
   if (marked) {
     report.phase = 'create from an unlinked name and undo only the links';
-    const milo = frame.getByRole('button', { name: /^Milo\b/ });
+    const contents = frame.getByRole('complementary', { name: 'Wiki Contents' });
+    await contents.getByRole('button', { name: /^Dr\. Priya Patel\b/ }).waitFor();
+    const milo = contents.getByRole('button', { name: /^Milo\b/ });
     await milo.click();
+    await frame.getByRole('heading', { name: 'Milo', exact: true }).waitFor();
     await frame.getByRole('button', { name: 'Taylor', exact: true }).click();
     const matches = frame.getByRole('dialog', { name: 'Taylor', exact: true });
     await matches.getByRole('button', { name: 'Taylor West ›' }).waitFor();
@@ -395,6 +398,7 @@ try {
 } catch (error) {
   report.error = error.stack;
   report.sheetStatus = await activePage?.locator('.wiki-new-status').allTextContents().catch(() => []);
+  report.wikiHeadings = await activePage?.locator('.wiki-page-title').allTextContents().catch(() => []);
   throw error;
 } finally {
   await browser?.close();
