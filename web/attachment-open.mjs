@@ -147,8 +147,8 @@ function watchFileDownloads(host, current) {
   };
 }
 
-// A file page shows verified metadata and leaves saving the bytes to Download.
-// The only URL carrying file bytes has an opaque content type.
+// A file page shows verified metadata, with a picture when its source allows it.
+// The separate Download URL carries opaque bytes.
 export async function openAttachment(control, { name, size, read, current, notice, downloads }) {
   if (control.getAttribute('aria-busy') === 'true' || !current()) return;
   downloads ??= watchFileDownloads(control, current);
@@ -162,6 +162,13 @@ export async function openAttachment(control, { name, size, read, current, notic
     doc.title = name;
     doc.body.textContent = 'Opening file…';
     const result = await read();
+    if (result.preview) {
+      if (tab.closed) return;
+      if (!current()) { tab.close(); return; }
+      result.preview(tab);
+      notice('');
+      return;
+    }
     const bytes = result.blob ?? result;
     const filename = result.blob ? result.name ?? name : name;
     if (tab.closed) return;
@@ -172,12 +179,20 @@ export async function openAttachment(control, { name, size, read, current, notic
     details.textContent = fileSize(size ?? bytes.size);
     const urls = tab.URL;
     const url = urls.createObjectURL(bytes.slice(0, bytes.size, 'application/octet-stream'));
+    let picture;
+    if (result.picture) {
+      picture = doc.createElement('img');
+      picture.className = 'attachment-file-picture';
+      picture.alt = filename;
+      picture.src = urls.createObjectURL(bytes);
+    }
     releaseDownload = () => {
       // A closed tab has already released the URLs it created.
       if (!tab.closed && download.href === url) {
         urls.revokeObjectURL(url);
         download.removeAttribute('href');
-        download.textContent = 'File no longer available';
+        // The picture stays, as a PDF's tab does: its URL belongs to this tab and goes when the tab closes.
+        download.textContent = picture ? 'To download, open this file again' : 'File no longer available';
       }
       downloads?.delete(releaseDownload);
     };
@@ -187,7 +202,13 @@ export async function openAttachment(control, { name, size, read, current, notic
     download.download = filename;
     download.textContent = 'Download';
     main.className = 'attachment-file-page';
-    main.append(title, details, download);
+    main.toggleAttribute('data-picture', Boolean(picture));
+    main.append(...(picture ? [picture] : []), title, details, download);
+    // A new tab has no width of its own, so a phone would draw it at desktop scale.
+    const viewport = doc.createElement('meta');
+    viewport.name = 'viewport';
+    viewport.content = 'width=device-width, initial-scale=1';
+    doc.head.append(viewport);
     const styles = doc.createElement('link');
     styles.rel = 'stylesheet';
     styles.href = new URL('/aim.css', control.ownerDocument.location.href).href;
