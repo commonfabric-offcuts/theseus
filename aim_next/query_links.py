@@ -214,7 +214,7 @@ def _route_target(params):
         return ("topic", topic, None, None)
     if topic and params.get("message") and keys <= {"topic", "message", "land"} and params.get("land", "only") in ("only", "dossier", "waiting"):
         return ("message", params["message"], ("topic", topic), None)
-    if keys == {"topic", "wiki", "wiki_page"}:
+    if keys == {"topic", "wiki", "wiki_page"} and all(params.values()):
         return ("wiki_page", params["wiki_page"], (topic, params["wiki"]), None)
     if params.get("page") and bool(topic) != bool(workspace) and keys <= {"topic" if topic else "workspace", "page", "revision"}:
         revision = params.get("revision")

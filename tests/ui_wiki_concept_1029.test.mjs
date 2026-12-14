@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { loadConceptView } from '../web/wiki-concept.mjs';
+import { ResearchHome } from '../web/wiki-research-home.mjs';
+import { parseRoute, routeHref } from '../web/topic-navigation.mjs';
+
+test('a Find out update link keeps the Wiki and page in its topic route', () => {
+  const route = { kind: 'topic', id: 't1', wiki: 'wiki-tides', wikiPage: 'page-tide' };
+  const href = '/?topic=t1&wiki=wiki-tides&wiki_page=page-tide';
+  assert.equal(routeHref(route), href.slice(1));
+  assert.deepEqual(parseRoute(new URL(href, 'https://test.example')), route);
+  assert.throws(() => parseRoute(new URL(href + '&message=m-other', 'https://test.example')));
+});
+
+test('a concept source refresh leaves an open discussion when its draft cannot close', async () => {
+  const list = { dataset: {}, contains: () => false, replaceChildren: () => assert.fail('the draft host was replaced') };
+  let statusRemoved = false;
+  const frame = {
+    doc: {}, card: {}, canPaintWikiList: async () => true,
+    discussions: { closeIn: host => { assert.equal(host, list); return false; } },
+  };
+  await loadConceptView(frame, {
+    page: { id: 'tides' }, section: 'Sources', list, cursor: null,
+    read: async () => ({ page_id: 'tides', items: [], next_cursor: null }),
+    current: () => true, status: { remove: () => { statusRemoved = true; } },
+  });
+  assert.equal(statusRemoved, true);
+});
+
+test('an interrupted digest jump does not report that the question was resolved', async () => {
+  const group = { items: new Map(), cursor: 'second page' };
+  const home = {
+    groups: new Map([['open_questions', group]]), active: () => true,
+    loadStatus: { textContent: '' }, snapshot: null, more: async () => false,
+  };
+  const review = () => ResearchHome.prototype.reviewContested.call(home, 'q-tides', () => true);
+  assert.equal(await review(), null);
+  home.snapshot = 'home loaded';
+  assert.equal(await review(), null);
+  group.cursor = null;
+  assert.equal(await review(), false);
+});

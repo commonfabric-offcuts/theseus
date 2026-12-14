@@ -35,13 +35,27 @@ try {
   assert.ok(!reads.some(name => name === 'knowledge_wiki_sections' || name === 'knowledge_page_sources'));
   const update = page.locator('.message-preview').filter({ hasText: 'Updated 2 pages' });
   const link = update.getByRole('link', { name: 'Tidal flow', exact: true });
+  await link.waitFor();
+  await page.screenshot({ path: join(output, 'find-out-update.png') });
   await press(link);
   const heading = frame.getByRole('heading', { name: 'Tidal flow', exact: true });
   await heading.waitFor();
   const tabs = frame.getByRole('tablist', { name: 'Page sections' }).getByRole('tab');
   assert.deepEqual(await tabs.allTextContents(), ['What it is', 'Evidence', 'Sources', 'Notes']);
   const panel = frame.getByRole('tabpanel');
-  await panel.locator('.wiki-section-prose').getByText('Tidal flow is the movement of water with the tides.').waitFor();
+  const definition = panel.locator('.wiki-section-prose').getByText('Tidal flow is the movement of water with the tides.');
+  await definition.waitFor();
+  let intro = seeded.intro;
+  for (const section of ['What it is', 'About']) {
+    const read = page.waitForResponse(response => new URL(response.url()).pathname === '/api/view' &&
+      response.request().postDataJSON().name === 'knowledge_page' &&
+      response.request().postDataJSON().args.section === section);
+    void read.catch(() => {});
+    intro = await control({ method: 'wiki_concept_move_intro', page: seeded.concept, section, intro });
+    await read;
+    await definition.waitFor();
+    assert.equal(await tabs.getByText('What it is', { exact: true }).getAttribute('aria-selected'), 'true');
+  }
   await press(tabs.getByText('Evidence', { exact: true }));
   const evidence = panel.getByRole('table');
   await evidence.waitFor();
@@ -49,8 +63,12 @@ try {
   const claim = evidence.getByRole('button', { name: 'The spring tide reached the restored beds.' });
   await claim.waitFor();
   await evidence.getByText('Checked', { exact: true }).waitFor();
-  assert.equal(await evidence.getByRole('link', { name: 'Tide survey' }).getAttribute('href'), 'https://example.org/tides');
+  await evidence.getByText('Disputed', { exact: true }).waitFor();
+  assert.deepEqual(await evidence.getByRole('link', { name: 'Tide survey' }).evaluateAll(links => [...new Set(links.map(link => link.href))]),
+    ['https://example.org/tides']);
   await page.screenshot({ path: join(output, 'concept-evidence.png') });
+  await press(frame.getByRole('button', { name: 'Fields', exact: true }));
+  await panel.locator('.wiki-section-fields').getByText('The western inlet always floods at noon.').waitFor();
   await press(tabs.getByText('Sources', { exact: true }));
   await panel.getByText('Cited by 2 claims').waitFor();
   assert.equal(await panel.getByRole('link', { name: 'Tide survey' }).count(), 1);
@@ -58,6 +76,7 @@ try {
   await press(tabs.getByText('Notes', { exact: true }));
   await panel.locator('.wiki-notes-editor').waitFor({ state: 'attached' });
   await press(tabs.getByText('Evidence', { exact: true }));
+  await press(frame.getByRole('button', { name: 'Read', exact: true }));
   await claim.waitFor();
 
   await page.goto(origin + '/?topic=t1');
@@ -65,6 +84,7 @@ try {
   const review = digest.getByRole('button', { name: 'Review contested', exact: true });
   await review.waitFor();
   assert.equal(await digest.getByRole('button', { name: 'Pause research', exact: true }).count(), 1);
+  await page.screenshot({ path: join(output, 'digest-ask.png') });
   await press(review);
   const disputed = frame.locator(`[data-question-id="${seeded.contested}"]`)
     .getByRole('heading', { name: 'Did the inlet change?' });

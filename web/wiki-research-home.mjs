@@ -374,9 +374,10 @@ export class ResearchHome {
       group.cursor = JSON.stringify(returned) === JSON.stringify(cursor) ? null : returned;
       this.preserveFocus(() => this.paintGroup(key, group, countedAt));
       this.paintAction();
+      return true;
     } catch (error) {
       if (!this.active() || snapshot !== this.snapshot) return;
-      if (error.details?.error?.code === 'FORBIDDEN') return this.load();
+      if (error.details?.error?.code === 'FORBIDDEN') { await this.load(); return; }
       group.more.disabled = false;
       group.more.textContent = 'Retry';
     }
@@ -385,18 +386,19 @@ export class ResearchHome {
   async reviewContested(questionId, current) {
     const group = this.groups.get('open_questions');
     const active = () => this.active() && current();
+    if (!active() || !this.snapshot || this.loadStatus.textContent) return null;
     const contested = () => questionId ? group.items.get(questionId) :
       [...group.items.values()].find(item => item.status === 'contested');
     let item = contested();
     while (!item && group.cursor && active()) {
       const cursor = group.cursor;
-      await this.more('open_questions');
-      if (cursor === group.cursor) break;
+      if (!await this.more('open_questions') || cursor === group.cursor) return null;
       item = contested();
     }
-    if (!active() || item?.status !== 'contested') return false;
+    if (!active()) return null;
+    if (item?.status !== 'contested') return false;
     const heading = group.drawn.get(item.id)?.row.querySelector('.research-home-question');
-    if (!heading?.isConnected) return false;
+    if (!heading?.isConnected) return null;
     heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
     heading.scrollIntoView({ block: 'center' });

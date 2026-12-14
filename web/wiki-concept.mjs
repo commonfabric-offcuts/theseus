@@ -13,7 +13,9 @@ export function conceptSection(section, sections) {
   return section === 'What it is' && !sections.includes(section) ? 'About' : section;
 }
 
-export const hasConceptView = section => section === 'Evidence' || section === 'Sources';
+export function hasConceptView(section, fields) {
+  return section === 'Sources' || (section === 'Evidence' && !fields);
+}
 
 export async function loadConceptView(frame, { page, section, list, cursor, read, current, status }) {
   const evidence = section === 'Evidence';
@@ -34,8 +36,8 @@ export async function loadConceptView(frame, { page, section, list, cursor, read
   const opener = frame.card.cardOpener;
   let view = list.firstElementChild;
   if (!cursor || view?.dataset.conceptView !== section) {
-    frame.discussions?.closeIn(list);
-    view = frame.node('div', 'wiki-section-reading');
+    if (frame.discussions?.closeIn(list) === false) { status.remove(); return; }
+    view = frame.node('div', 'wiki-concept-view');
     view.dataset.conceptView = section;
     list.replaceChildren(view);
     list.dataset.conceptSnapshot = snapshot;

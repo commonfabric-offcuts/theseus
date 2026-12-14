@@ -100,17 +100,24 @@ def research_home_fixture(command, store, path, person, source, *, include_home_
 
 def seed_concept(command, topic, wiki, pages, keeper, person, question):
     page = pages[0]
-    for section, words in (("What it is", "Tidal flow is the movement of water with the tides."),
-                           ("Evidence", "The spring tide reached the restored beds.")):
-        fact = command("knowledge.add", "1029-" + section, {
+    intro = None
+    for key, section, words in (("intro", "About", "Tidal flow is the movement of water with the tides."),
+                                ("checked", "Evidence", "The spring tide reached the restored beds."),
+                                ("disputed", "Evidence", "The western inlet always floods at noon.")):
+        fact = command("knowledge.add", "1029-" + key, {
             "subject": "Tidal flow", "words": words,
             "sources": [{"kind": "url", "ref": "https://example.org/tides", "label": "Tide survey"}],
         }, topic)["result"]
-        placed = command("knowledge.place", "1029-place-" + section, {
+        placed = command("knowledge.place", "1029-place-" + key, {
             "page_id": page, "section": section, "field": section,
         }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})["result"]
-        if section == "Evidence":
-            command("knowledge.confirm", "1029-checked", {}, {"fact_id": fact["fact_id"]},
+        if key == "intro":
+            intro = placed
+        elif key == "checked":
+            command("knowledge.confirm", "1029-confirm", {}, {"fact_id": fact["fact_id"]},
+                    {"fact_revision": placed["fact_revision"]})
+        else:
+            command("knowledge.mark_wrong", "1029-mark-disputed", {}, {"fact_id": fact["fact_id"]},
                     {"fact_revision": placed["fact_revision"]})
     dossier = command("knowledge.research", "1029-find-out", {"question_id": question},
                       {"workspace_id": "w1"})["result"]
@@ -120,4 +127,4 @@ def seed_concept(command, topic, wiki, pages, keeper, person, question):
         "intent": "tell", "addressees": [person], "reply_to": dossier["message_id"],
         "reply_without_quote": "The update concerns the whole research question.",
     }, {"topic_id": dossier["topic"]["id"]}, sender=keeper)["result"]
-    return {"concept": page, "find_out_topic": dossier["topic"]["id"], "update": reply["message_id"]}
+    return {"concept": page, "intro": intro, "find_out_topic": dossier["topic"]["id"], "update": reply["message_id"]}

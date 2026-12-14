@@ -5876,8 +5876,10 @@ async function openWikiLink(topicId, wikiId, { page, question, current = () => t
     await showTopicKnowledge();
     if (!here()) return;
     const frame = await topicKnowledge?.openWiki(wiki, page);
-    if (!page && here() && frame?.active() && !await frame.reviewContested(question, here) && here()) {
-      stayedWhy(question ? 'This question is no longer contested.' : 'There are no contested questions to review.');
+    if (!page && here() && frame?.active()) {
+      if (await frame.reviewContested(question, here) === false && here()) {
+        stayedWhy(question ? 'This question is no longer contested.' : 'There are no contested questions to review.');
+      }
     }
     return Boolean(here() && frame?.active());
   } catch (error) {

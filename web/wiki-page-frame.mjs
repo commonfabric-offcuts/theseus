@@ -595,8 +595,8 @@ export class WikiPageFrame {
 
   async reviewContested(questionId, current) {
     await this.focusResearchOverview(false);
-    if (!current()) return false;
-    return this.researchHome?.reviewContested(questionId, current) ?? false;
+    if (!current()) return null;
+    return this.researchHome?.reviewContested(questionId, current) ?? null;
   }
 
   // Research Home lists only its own groups. Its ordinary page holds the other facts and Notes.
@@ -879,7 +879,7 @@ export class WikiPageFrame {
     this.readMode.setAttribute('aria-pressed', String(!fields));
     this.fieldsMode.setAttribute('aria-pressed', String(fields));
     this.sectionList.toggleAttribute('data-fields', fields);
-    if (!changed) return;
+    if (!changed || (this.concept && this.section === 'Sources')) return;
     this.discussions?.closeIn(this.sectionList);
     const mode = fields ? 'fields' : 'read';
     for (const host of this.sectionList.querySelectorAll('[data-question-mode="' + mode + '"]')) {
@@ -887,7 +887,7 @@ export class WikiPageFrame {
       if (action && !host.contains(action)) host.append(action);
     }
     this.closeFact();
-    if (this.sectionsWithViews.has(this.section) || this.concept?.hasConceptView(this.section)) return this.loadSection();
+    if (this.sectionsWithViews.has(this.section) || (this.concept && this.section === 'Evidence')) return this.loadSection();
   }
 
   clearSectionView() {
@@ -1017,7 +1017,7 @@ export class WikiPageFrame {
     try {
       const readSection = read ?? ((name, args) => this.view(name, args, controller.signal, current));
       const canPaint = () => current() && !(refresh && this.discussions?.unprotected);
-      if (this.concept?.hasConceptView(section) && !this.fieldMode) {
+      if (this.concept?.hasConceptView(section, this.fieldMode)) {
         await this.concept.loadConceptView(this, { page, section, list, cursor, read: readSection, current: canPaint, status });
         if (canPaint() && refresh && this.card.cardSnapshot) await this.card.rereadCard(read);
         return;
@@ -1031,7 +1031,8 @@ export class WikiPageFrame {
         return;
       }
       if (!current()) return;
-      const args = { wiki_id: this.wiki.id, page_id: page.id, section, discussions: Boolean(this.discussions), ...(cursor ? { cursor } : {}) };
+      const args = { wiki_id: this.wiki.id, page_id: page.id, section, discussions: Boolean(this.discussions),
+        ...(this.concept && section === 'Evidence' ? { disputed: true } : {}), ...(cursor ? { cursor } : {}) };
       const answer = await (read ? read('knowledge_page', args)
         : this.view('knowledge_page', args, controller.signal, current));
       if (!current()) return;
@@ -1277,10 +1278,12 @@ export class WikiPageFrame {
       this.page = first.page;
       this.sections = shown;
       this.sectionCursor = cursor;
-      const conceptSections = ['About', 'What it is', 'Evidence', 'Sources'];
-      if (!shown.includes(this.section) && this.section !== 'Notes' &&
-          !(this.concept && conceptSections.includes(this.section))) {
-        this.section = shown.find(name => name !== 'Notes') ?? 'Notes';
+      if (!shown.includes(this.section) && this.section !== 'Notes') {
+        if (this.concept && (this.section === 'About' || this.section === 'What it is')) {
+          this.section = this.concept.conceptSection('What it is', shown);
+        } else if (!this.concept?.hasConceptView(this.section, false)) {
+          this.section = shown.find(name => name !== 'Notes') ?? 'Notes';
+        }
       }
       if (changed) {
         const oldList = this.sectionList;
