@@ -453,6 +453,22 @@ outcomes. Every result checks the source outcome's current access.
 `knowledge_page` is a Wiki page search kind, separate from Notebook pages.
 Search requests without a Wiki scope keep their existing default kinds
 and results. Keeps text does not determine membership.
+
+Use `all_wikis: true` in place of `wiki_id` to search all current Wikis the
+reader can open. The response includes `wiki_count` and one
+`knowledge_page` result group, with each page appearing once. A page result
+has `id`, `title`, `topic_id`, `wiki: {id, name, topic_id}`, and
+`match_count` with up to four `matches` previews. Each preview has a
+`kind`, `id`, `title`, `excerpt`, and `match: {start, end}`.
+The reader must be able to open the Wiki and the page's outcome, and any
+matched fact must also come from a readable outcome. For a page shared
+across Wikis, the result prefers a readable Wiki in the page's topic, then
+the lowest readable Wiki ID. The group uses the standard `more` cursor.
+The count is independent of the query. If the count exceeds the search
+time budget, `wiki_count` is null and `partial` is true.
+
+In this scope, `kinds` can select `knowledge_page`, `knowledge`, or both.
+Set-aside search remains scoped to a single Wiki.
 ## Wiki page frame
 
 `knowledge_wikis` lists the current wikis in a readable topic, with
