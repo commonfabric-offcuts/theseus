@@ -326,6 +326,7 @@ VIEWS = {
     "knowledge_fact": {"fact_id", "source_offset"},
     "knowledge_research": {"wiki_id", "section", "cursor"},
     "knowledge_subject_messages": {"topic_id", "kind", "ref", "cursor", "limit"},
+    "knowledge_subject_counts": {"topic_id", "kind", "refs"},
     "knowledge_page": {"page_id", "wiki_id", "section", "history", "cursor", "limit"},
     "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit"},
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
