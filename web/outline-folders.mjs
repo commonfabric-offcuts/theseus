@@ -55,13 +55,14 @@ export class OutlineFolders {
     name.className = 'ol-folder-title'; marks.className = 'ol-folder-marks';
     button.append(name, marks); body.append(children); box.append(button, body);
     const row = { folder, box, button, body, children, name, marks, rail: null };
-    button.onclick = () => this.setOpen(row, row.body.hidden);
-    name.ondblclick = event => {
-      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      // Both click handlers have already toggled the disclosure.
-      event.preventDefault();
-      event.stopPropagation();
-      this.rename(row);
+    let startedOnName = false;
+    button.onclick = event => {
+      const plain = event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+      const rename = plain && event.detail === 2 && startedOnName;
+      // Folding can put an unread badge under the pointer for the second click.
+      startedOnName = plain && event.detail === 1 && name.contains(event.target);
+      this.setOpen(row, row.body.hidden);
+      if (rename) this.rename(row);
     };
     return row;
   }

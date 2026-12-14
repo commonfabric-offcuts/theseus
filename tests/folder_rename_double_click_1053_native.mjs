@@ -20,13 +20,17 @@ try {
   const { actor, origin } = await control({ method: 'ready' });
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   for (const colorScheme of ['light', 'dark']) {
-    const name = `Reading folder (${colorScheme})`;
+    const name = `Reading folder (${colorScheme}) ` + 'with a long title '.repeat(8).trimEnd();
     const topic = `1053-child-${colorScheme}`;
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Field notes' }] });
     const made = await control({ method: 'folder', kind: 'folder.create', target: { workspace_id: 'w1' },
       args: { name, topic_ids: [topic] }, operation_id: '1053-create-' + colorScheme });
     assert.equal(made.status, 'committed');
     const folderId = made.result.folder.id;
+    const unread = await control({ method: 'agent_message', topic_id: topic, join: true, whole_topic: true,
+      body: 'A new note in this folder.', operation_id: '1053-unread-' + colorScheme,
+      post_args: { divergence_reason: 'A separate note for the unread badge fixture.' } });
+    assert.equal(unread.status, 'committed');
 
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme });
     try {
@@ -84,6 +88,40 @@ try {
       }
 
       if (!controlOnly) {
+        // The unread badge takes space from a clipped title as the first click folds the row.
+        if (await expanded() === 'true') await title.click();
+        const badge = button.locator('.unread-count');
+        await badge.waitFor();
+        const bounds = await badge.boundingBox();
+        const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+        const hit = selector => page.evaluate(({ x, y, selector }) =>
+          Boolean(document.elementFromPoint(x, y)?.closest(selector)), { ...point, selector });
+        assert.equal(await hit('.unread-count'), true, 'the fixed pointer is on the folded badge');
+        await title.click();
+        assert.equal(await expanded(), 'true');
+        assert.equal(await hit('.ol-folder-title'), true, 'the same point is on the open title');
+        await button.evaluate(node => {
+          node.dataset.renameHits = '';
+          node.addEventListener('click', event => {
+            node.dataset.renameHits += event.target.closest('.ol-folder-title') ? 'title ' :
+              event.target.closest('.unread-count') ? 'badge ' : 'other ';
+          }, { capture: true });
+        });
+        await page.mouse.dblclick(point.x, point.y);
+        const hits = await button.getAttribute('data-rename-hits');
+        assert.equal(hits, 'title badge ', 'the second click really lands on the moving badge');
+        assert.equal(await expanded(), 'true', 'the folder stays open after the two toggles');
+        assert.equal(await edit.count(), 1, 'a double-click starting on the clipped name opens rename');
+        assert.equal(await edit.evaluate(input => input.selectionEnd - input.selectionStart), name.length);
+        await edit.press('Escape');
+        await edit.waitFor({ state: 'detached' });
+        report.cases.push({ colorScheme, openBefore: true, hits });
+        await title.click();
+        assert.equal(await hit('.unread-count'), true);
+        await page.mouse.dblclick(point.x, point.y);
+        assert.equal(await expanded(), 'false', 'two clicks on the badge keep the folder folded');
+        assert.equal(await edit.count(), 0, 'a gesture starting on a badge does not rename');
+
         const state = await expanded();
         await title.dblclick();
         await edit.fill('Survey reference');
