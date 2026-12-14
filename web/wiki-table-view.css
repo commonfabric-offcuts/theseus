@@ -45,7 +45,7 @@
   }
 }
 .topic-knowledge .wiki-table-view :is(.wiki-table-link, .wiki-table-fact) { padding: 0; border: 0; text-underline-offset: .2em; }
-.topic-knowledge .wiki-table-view .wiki-table-link { text-decoration: underline dotted; }
+.topic-knowledge .wiki-table-view .wiki-table-link { text-decoration-line: underline; text-decoration-style: dotted; }
 .topic-knowledge .wiki-table-view :is(.wiki-table-link, .wiki-table-fact):hover { text-decoration: underline; }
 .topic-knowledge .wiki-table-view .wiki-table-status { padding: .05rem .55rem; border: 1px solid currentColor; border-radius: 1em; font-size: .8125rem; line-height: 1.5; }
 .topic-knowledge .wiki-table-view .wiki-table-status[data-status=shortlisted] { color: var(--knowledge-accent); }

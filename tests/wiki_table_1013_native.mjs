@@ -58,6 +58,7 @@ try {
   assert.equal(await grid.getByRole('rowheader', { name: 'Supplier comparison' }).count(), 0);
 
   const vendor = grid.getByRole('button', { name: 'Cedar Tools', exact: true });
+  assert.equal(await vendor.evaluate(button => getComputedStyle(button).textDecorationLine), 'underline');
   assert.equal(await vendor.evaluate(button => getComputedStyle(button).textDecorationStyle), 'dotted');
   const status = grid.getByRole('button', { name: 'Shortlisted', exact: true });
   const chipHeight = (await status.boundingBox()).height;
