@@ -18,6 +18,7 @@ READING_MODES = ('off', 'nightly', 'live')
 SETTINGS = {'name', 'keeps', 'keeper_id', 'cadence', 'approve_first'}
 SETUP_KEEPER_LIMIT = 10
 KEEPER_TELL_KEY = "wiki-keeper-tell:"
+WIKI_REQUEST_KEY = "wiki-request:"
 
 READY_AGENT = """a.kind='agent' AND a.enabled=1
     AND (s.id IS NULL OR (s.state='ready' AND s.end_state IS NULL))"""
@@ -186,7 +187,7 @@ class WikiRecords:
         self._signal_wiki_record(db, topic, wiki_id, version)
         return version, [{'kind': 'topic', 'id': topic['id'], 'version': version}]
 
-    def _wiki_requested_by(self, db, actor, topic, message_id, name):
+    def _wiki_requested_by(self, db, actor, topic, message_id):
         request_id = _identifier(message_id, 'asked_in')
         refused = Refusal('WIKI_NOT_ASKED', 'Name a message in this topic sent to you by a person who can make a Wiki here')
         if self._actor_kind(db, actor) != 'agent':
@@ -197,7 +198,9 @@ class WikiRecords:
             "AND NOT EXISTS (SELECT 1 FROM message_removals x WHERE x.message_id=m.id) "
             "AND NOT EXISTS (SELECT 1 FROM message_withdrawals x WHERE x.message_id=m.id) "
             "AND EXISTS (SELECT 1 FROM deliveries d INDEXED BY ordinary_message_delivery "
-            "WHERE d.message_id=m.id AND d.recipient_id=? AND d.revision=1 AND d.answer_id IS NULL AND d.state<>'held' "
+            "JOIN delivery_groups g ON g.id=d.group_id "
+            "WHERE d.message_id=m.id AND d.recipient_id=? AND d.revision=1 AND d.answer_id IS NULL "
+            "AND (d.state='acknowledged' OR (d.state='pending' AND g.active=1)) "
             "AND (m.addressees='[]' OR EXISTS (SELECT 1 FROM delivery_reasons r "
             "WHERE r.delivery_id=d.id AND r.reason='addressed')))",
             (request_id, topic['id'], actor),
@@ -205,19 +208,10 @@ class WikiRecords:
         if request is None:
             raise refused
         try:
-            self._topic(db, request['author_id'], topic['id'], manage=True)
+            self._wiki_topic(db, request['author_id'], topic['id'], manage=True)
         except Refusal:
             raise refused
         self._refuse_if_closed(db, actor, topic['workspace_id'])
-        wikis = db.execute(
-            "SELECT k.id,k.name FROM message_data_subjects s JOIN knowledge_wikis k ON k.id=s.ref "
-            "WHERE s.message_id=? AND s.kind='wiki' AND k.topic_id=?",
-            (request_id, topic['id']),
-        )
-        key = name_key(name) if isinstance(name, str) else None
-        for wiki in wikis:
-            if name_key(wiki['name']) == key:
-                raise Refusal('WIKI_MADE', f"That request already has this Wiki: {wiki['id']}")
         return request_id
 
     def _command_wiki_create(self, db, actor, envelope):
@@ -230,7 +224,7 @@ class WikiRecords:
             raise Refusal('INVALID_ARGUMENT', 'Only a Learns Wiki can wait to tell its keeper during setup')
         on_request = 'asked_in' in args
         topic = self._wiki_topic(db, actor, target['topic_id'], manage=not on_request)
-        request_id = (self._wiki_requested_by(db, actor, topic, args['asked_in'], args.get('name'))
+        request_id = (self._wiki_requested_by(db, actor, topic, args['asked_in'])
                       if on_request else None)
         if on_request:
             if defer or 'from_suggestion' in args:
@@ -238,6 +232,11 @@ class WikiRecords:
             if args.get('keeper_id') is None:
                 args = dict(args, keeper_id=actor)
         values = self._wiki_settings(db, topic, args)
+        if request_id:
+            request_key = WIKI_REQUEST_KEY + _json([request_id, name_key(values['name'])])
+            made = db.execute("SELECT value FROM metadata WHERE key=?", (request_key,)).fetchone()
+            if made is not None:
+                raise Refusal('WIKI_MADE', f"That request already has this Wiki: {made['value']}")
         suggestion = None
         if 'from_suggestion' in args:
             suggestion = self._wiki_suggestion_create_source(db, actor, topic, args['from_suggestion'])
@@ -251,6 +250,7 @@ class WikiRecords:
             db.execute("INSERT INTO metadata(key,value) VALUES (?,?)",
                        (KEEPER_TELL_KEY + wiki_id, _json({'waiting_for_questions': True})))
         if request_id:
+            db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (request_key, wiki_id))
             self._record_subjects(db, actor, topic, request_id, [{'kind': 'wiki', 'ref': wiki_id}])
             keeper = values['keeper_id']
             if keeper != actor:

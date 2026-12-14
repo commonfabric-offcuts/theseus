@@ -19,8 +19,8 @@ with sources. Treat ordinary language about keeping track of projects,
 possessions, or research as the subject matter. Explain the result in the
 person’s own words. Use the commands in this order.
 
-1. Read the original request and run `aim-next wiki guide`. Identify the
-   topic and reuse its intended Wiki if one already exists. For a new Wiki,
+1. Read the original request with `aim-next read TOPIC` and run
+   `aim-next wiki guide`. Identify the topic and reuse its intended Wiki if one already exists. For a new Wiki,
    use `aim-next wiki create TOPIC --name NAME --purpose keeps --asked-in MESSAGE`
    for records or `--purpose learns` for ongoing research. Name the person's
    message asking you to create it there. Set `--keeper AGENT` and

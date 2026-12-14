@@ -450,7 +450,7 @@ agent as an addressee or name no one, and be available to the agent outside
 a pre-delivery edit hold. A delegated, withdrawn, or removed message gives
 no authority. A single request can create one Wiki per normalized name.
 A second operation for that name returns `WIKI_MADE` with the original Wiki
-ID. An ordinary retry returns its original receipt. Creation links the
+ID, including after a rename or Archive. An ordinary retry returns its original receipt. Creation links the
 request to the Wiki in its data subjects. The requested agent keeps the
 Wiki by default. Core tells another keeper if the agent names one.
 

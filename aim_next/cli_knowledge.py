@@ -195,7 +195,8 @@ class KnowledgeVerbs:
         options = self.options
         if options.wiki_action == "guide":
             self.out.raw({"guide": GUIDE})
-            self.out.plain(GUIDE)
+            for line in GUIDE.splitlines():
+                self.out.plain(line)
             return
         if options.wiki_action == "create":
             args = {"name": options.name, "purpose": options.purpose, "approve_first": options.approve_first}

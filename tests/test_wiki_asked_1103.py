@@ -54,7 +54,11 @@ class WikiCreateRequestCase(ReaderCase):
         version = saved["topic_revision"]
         self.rejected(self.command("wiki.update", {"name": "Rename"}, {"wiki_id": wiki},
                                    {"topic_revision": version}, actor="agent-b"), "FORBIDDEN")
-        self.committed(self.command("wiki.archive", {}, {"wiki_id": wiki}, {"topic_revision": version}))
+        renamed = self.committed(self.command("wiki.update", {"name": "Tours"}, {"wiki_id": wiki},
+                                              {"topic_revision": version}))
+        self.rejected(self.create(request), "WIKI_MADE")
+        self.committed(self.command("wiki.archive", {}, {"wiki_id": wiki},
+                                    {"topic_revision": renamed["topic_revision"]}))
         self.rejected(self.create(request), "WIKI_MADE")
 
     def test_an_unaddressed_public_request_reaches_a_follower(self):
@@ -83,7 +87,8 @@ class WikiCreateRequestCase(ReaderCase):
                                            "workspace_id": "w1", "title": "Another topic", "participants": ["agent-b"],
                                        }))
         self.committed(self.prepare("other-opening", "t-other", submission="open-other", send_op="open-other-topic"))
-        self.committed(self.command("topic.create_and_send", {"submission_id": "open-other"}, {"topic_id": "t-other"}))
+        self.committed(self.command("topic.create_and_send", {"submission_id": "open-other"},
+                                    {"topic_id": "t-other"}, op="open-other-topic"))
         self.rejected(self.create(request, topic="t-other"), "WIKI_NOT_ASKED")
 
     def test_creation_tells_another_keeper_once(self):

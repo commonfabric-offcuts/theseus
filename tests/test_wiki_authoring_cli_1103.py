@@ -50,6 +50,9 @@ class WikiAuthoringCLICase(AgentVerbCase):
 
     def test_guide_moves_one_sourced_notebook_passage_to_the_right_wiki_page(self):
         guide = self.read("wiki", "guide")["guide"]
+        code, words, error = self.run_cli("wiki", "guide")
+        self.assertEqual(code, 0, error)
+        self.assertEqual(words.strip(), guide)
         for command in ("wiki create", "page new --wiki", "wiki contents", "know propose",
                         "note read", "Facts for the front page go on Home."):
             self.assertIn(command, guide)
