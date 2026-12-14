@@ -634,7 +634,8 @@ class Knowledge:
         fact = self._knowledge_write_target(db, actor, envelope, ("current", "wrong"))
         workspace, topic_id = fact["workspace_id"], fact["topic_id"]
         fields, sources = self._knowledge_fields(db, actor, topic_id, envelope["args"], default_kind=fact["kind"])
-        if fact["state"] == "wrong" and fact["about"] is not None:
+        checks_value_slot = fields[1] != "question" and (fact["state"] == "wrong" or fact["kind"] == "question")
+        if fact["about"] is not None and checks_value_slot:
             self._check_wiki_correction(db, fact)
         now, operation = _now_ms(), envelope["operation_id"]
         new_id, added = self._insert_knowledge_fact(db, actor, operation, workspace, topic_id,
