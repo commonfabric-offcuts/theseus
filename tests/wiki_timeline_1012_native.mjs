@@ -54,14 +54,38 @@ try {
   assert.equal(await timeline.getByRole('link', { name: 'Survey plans' }).getAttribute('href'), 'https://example.com/survey');
   assert.equal(await timeline.getByText('Undated item').count(), 0);
   assert.equal(report.modules.length, 2);
-  await frame.getByRole('button', { name: 'More rows' }).click();
-  await timeline.getByRole('button', { name: 'Follow-up 19' }).waitFor();
-  assert.equal(await rows.count(), 24);
-  await control({ method: 'wiki_timeline_add', page: wikiPage, day });
+  const more = frame.getByRole('button', { name: 'More rows', exact: true });
   const newFact = timeline.getByRole('button', { name: 'Permit signed' });
-  await newFact.waitFor();
-  assert.deepEqual((await facts.allTextContents()).slice(0, 5),
-    ['Site survey', 'Permit signed', 'Collect keys', 'Prepare the pier', 'Open the pier']);
+  const releasePage = Promise.withResolvers();
+  let holdFirstPageTurn = true;
+  const pagingRead = request => {
+    if (!request.url().endsWith('/api/view')) return false;
+    const body = request.postDataJSON();
+    return body.name === 'knowledge_page_view' && Boolean(body.args.cursor);
+  };
+  const holdPaging = async route => {
+    if (!holdFirstPageTurn || !pagingRead(route.request())) return route.fallback();
+    holdFirstPageTurn = false;
+    await releasePage.promise;
+    await route.continue().catch(() => {});
+  };
+  await page.route('**/api/view', holdPaging);
+  try {
+    await Promise.all([page.waitForRequest(pagingRead), more.click()]);
+    await control({ method: 'wiki_timeline_add', page: wikiPage, day });
+    await newFact.waitFor();
+    await frame.getByText('Loading facts…', { exact: true }).waitFor({ state: 'hidden' });
+    await frame.getByText('Loading more rows…', { exact: true }).waitFor({ state: 'hidden' });
+    assert.deepEqual((await facts.allTextContents()).slice(0, 5),
+      ['Site survey', 'Permit signed', 'Collect keys', 'Prepare the pier', 'Open the pier']);
+    await more.click();
+    await timeline.getByRole('button', { name: 'Follow-up 19' }).waitFor();
+    assert.equal(await rows.count(), 25);
+    report.cancelledPagingRecovered = true;
+  } finally {
+    releasePage.resolve();
+    await page.unroute('**/api/view', holdPaging);
+  }
   await newFact.click();
   const card = frame.locator('.wiki-fact-card-host .knowledge-card');
   await card.getByRole('button', { name: 'Close' }).click();

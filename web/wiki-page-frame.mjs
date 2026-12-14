@@ -727,7 +727,10 @@ export class WikiPageFrame {
     const page = this.page, section = this.section;
     const status = this.node('p', 'knowledge-status', 'Loading facts…');
     status.setAttribute('role', 'status');
-    if (!refresh) list.append(status);
+    if (!refresh) {
+      list.append(status);
+      controller.signal.addEventListener('abort', () => status.remove(), { once: true });
+    }
     try {
       const readSection = read ?? ((name, args) => this.view(name, args, controller.signal, current));
       if ((!cursor || this.sectionView) &&
