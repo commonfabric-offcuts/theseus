@@ -59,7 +59,7 @@ export class ResearchHomeSections {
         for (const item of next.items) items.set(item.name, item);
         cursor = next.next_cursor;
       }
-      if (!await this.frame.canPaintWikiList(this.host, current)) return;
+      if (!await this.frame.canPaintWikiList(this.home.host, current)) return;
       this.page = first.page;
       this.total = first.total_sections;
       this.notes.hidden = !first.has_notes;
@@ -67,7 +67,10 @@ export class ResearchHomeSections {
       this.syncPanels(items);
       const remaining = this.total - items.size;
       this.more.hidden = remaining <= 0;
-      if (remaining > 0) this.more.textContent = `Show ${remaining} more ${remaining === 1 ? 'section' : 'sections'}`;
+      if (remaining > 0) {
+        const label = `Show ${remaining} more ${remaining === 1 ? 'section' : 'sections'}`;
+        if (this.more.textContent !== label) this.more.textContent = label;
+      }
       this.more.disabled = false;
       this.host.hidden = !items.size && this.more.hidden;
       await Promise.all([...this.panels.values()].map(panel => this.loadPanel(panel, request, read)));
@@ -176,7 +179,7 @@ export class ResearchHomeSections {
         pages += 1;
       }
       const renderer = !sentences && await this.renderers[panel.kind]?.();
-      if (!current() || !await this.frame.canPaintWikiList(panel.root, current)) return;
+      if (!current() || !await this.frame.canPaintWikiList(this.home.host, current)) return;
       if (!sentences && !renderer) {
         panel.status.textContent = 'Open the full page to see this view.';
         return;
