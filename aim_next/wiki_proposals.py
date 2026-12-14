@@ -392,11 +392,13 @@ class WikiProposals:
                 raise Refusal("FACT_STATE", "Choose one move for each current fact")
             originals.add(source["id"])
             if source["about"] is not None:
-                old_slots.setdefault((source["about"], source["field"]), set()).add(source["id"])
+                old_slots.setdefault((source["about"], source["field"]), {})[source["id"]] = source["kind"]
         for fact, page, field, single in plans:
             if single and fact["kind"] == "move":
-                occupants = old_slots.get((page, field), set())
-                if occupants - {moves[fact["id"]]["id"]}:
+                source = moves[fact["id"]]
+                occupants = old_slots.get((page, field), {})
+                if any(fact_id != source["id"] and (source["kind"] == "question" or kind != "question")
+                       for fact_id, kind in occupants.items()):
                     raise Refusal("FIELD_OCCUPIED", "Record a move separately from replacing the same fact")
         return moves
 
@@ -537,10 +539,10 @@ class WikiProposals:
                 page = self._wiki_page(db, actor, old_page, checked_workspace=wiki["workspace_id"])
                 if page["state"] != "current" or page["workspace_id"] != wiki["workspace_id"]:
                     raise Refusal("PAGE_STATE", "The previous page is no longer current in this outcome")
-                if db.execute(
+                if source["kind"] != "question" and db.execute(
                     "SELECT 1 FROM knowledge_fields k JOIN knowledge_facts f ON f.field=k.name_key "
                     "WHERE k.topic_id=? AND k.name_key=? AND k.cardinality='one' "
-                    "AND f.about=? AND f.state='current' AND f.workspace_id=? AND f.id<>? "
+                    "AND f.about=? AND f.state='current' AND f.workspace_id=? AND f.id<>? AND f.kind<>'question' "
                     "AND f.id NOT IN (SELECT value FROM json_each(?)) LIMIT 1",
                     (page["topic_id"], field, old_page, wiki["workspace_id"], source["id"], undone_ids),
                 ).fetchone() is not None:

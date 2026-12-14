@@ -231,8 +231,9 @@ cardinality. Omit `value` to keep the fact's existing short value, or pass
 null to clear it. The original sentence stays in `words`.
 
 A `one` field keeps one current value per page across sections. Placing a
-different fact there supersedes the former value and points it to the placed
-fact. A `many` field keeps each current value. Both changes and their search
+different value there supersedes the former value and points it to the placed
+fact. Open questions can share the field and stay open during value
+placement. A `many` field keeps each current value. Both changes and their search
 projections and fact history commit together. Placement writes a `placed`
 act with the before and after page, field, section and value. A repeat with
 the same placement and current revision changes nothing.
@@ -383,8 +384,9 @@ kind in the Wiki. It uses a matching current member page, in page ID order
 when several match. Otherwise it creates the page in the Wiki's topic and
 adds it to the Wiki in the same transaction. In a research Wiki, position
 zero is reserved for its Home page. The Record result includes
-`created_page_ids` when it creates pages. Recording replaces a one-value
-field's prior current fact with History. Undo restores the displaced value
+`created_page_ids` when it creates pages. Recording or moving a value into a
+one-value field sends the previous value to History. An open question in the
+same field stays open. Undo restores the displaced value
 and returns recorded facts and their original placement to Proposed. Undo
 retires a page created by that Record if it has no other attached facts
 or Notes and still belongs to that Wiki alone. Undo checks recorded
@@ -402,8 +404,8 @@ items with `proposal_id`, `proposal_revision`, `fact_id`, `fact_revision`,
 and `before` and `after` placements with `page_id`, `field` and `section`.
 `facts` and `displaced` keep their existing shapes. Undo restores the move
 and its proposal in the same transaction as the rest of the batch. It
-refuses if the original fact changed, its old page retired or a new
-occupant prevents restoring its old one-value field. Record and Undo
+refuses if the original fact changed, its old page retired or another
+value prevents restoring a moved value to its old one-value field. Record and Undo
 signal both affected pages of a move.
 
 The `knowledge_proposed` view accepts `wiki_id`, optional `tonight` and
@@ -479,8 +481,9 @@ sets the original to `superseded`, pointing to the replacement. The
 replacement uses its supplied sources and dossier, defaults to the
 original kind, and carries forward the original's pin and Wiki page, field
 and section. The corrected sentence is shown as the new value. The earlier
-short value stays in History. Correcting a disputed fact whose one-value
-field already holds another current fact returns `FIELD_OCCUPIED`. The old
+short value stays in History. Correcting a disputed fact or converting an
+open question to a value returns `FIELD_OCCUPIED` if the one-value field
+already holds another current value. The old
 fact keeps its record, sources, and links. Retiring a current or incorrect fact sets
 it to `retired`. Both actions remove the original from the search
 projection in the same transaction.

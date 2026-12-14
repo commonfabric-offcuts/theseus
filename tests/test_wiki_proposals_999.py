@@ -421,6 +421,66 @@ class WikiProposalsCase(ReaderCase):
         self.rejected(self.propose(kind="question", placement={**placement, "value": "Current"}), "INVALID_ARGUMENT")
         self.rejected(self.propose(kind="question", placement=placement, task={}), "INVALID_ARGUMENT")
 
+    def test_recording_or_moving_a_non_answer_preserves_the_open_question(self):
+        for position, action in enumerate(("record", "move")):
+            with self.subTest(action=action):
+                page = self.wiki_page("Travel " + action, position)
+                placement = {"page_id": page, "field": "Loyalty program", "section": "Accounts"}
+                seed = self.current_fact(placement, cardinality="one")
+                self.committed(self.command("knowledge.retire", {}, {"fact_id": seed}, {"fact_revision": 2}))
+                question = self.committed(self.propose(kind="question", words="What is the United account number?",
+                                                       placement=placement))["fact_id"]
+                self.committed(self.record([(question, 1)]))
+                if action == "move":
+                    value = self.committed(self.command("knowledge.add", {
+                        "subject": "Loyalty program", "words": "Delta Gold", "sources": [],
+                    }, {"topic_id": "t1"}))["fact_id"]
+                    proposal = self.committed(self.propose_move(value, placement))["fact_id"]
+                else:
+                    value = self.committed(self.propose(words="Delta Gold", placement=placement))["fact_id"]
+                    proposal = value
+                operation = "non-answer-" + action
+                receipt = self.committed(self.record([(proposal, 1)], op=operation))
+                self.assertEqual(receipt["displaced"], [])
+                current = self.store.view("owner", "knowledge_page", {"page_id": page, "section": "Accounts"})
+                self.assertEqual({row["fact_id"]: row["fact_revision"] for row in current["items"]},
+                                 {question: 2, value: 2})
+                self.committed(self.undo(operation))
+                current = self.store.view("owner", "knowledge_page", {"page_id": page, "section": "Accounts"})
+                self.assertEqual([(row["fact_id"], row["fact_revision"]) for row in current["items"]], [(question, 2)])
+
+    def test_move_undo_restores_a_value_beside_an_open_question(self):
+        old, new = self.wiki_page("Identity", 0), self.wiki_page("Travel", 1)
+        origin = {"page_id": old, "field": "Passport", "section": "ID"}
+        value = self.current_fact(origin, cardinality="one")
+        move = self.committed(self.propose_move(value, {**origin, "page_id": new}))["fact_id"]
+        self.committed(self.record([(move, 1)], op="move-before-question"))
+        question = self.committed(self.propose(kind="question", placement=origin))["fact_id"]
+        self.committed(self.record([(question, 1)]))
+        self.committed(self.undo("move-before-question"))
+        current = self.store.view("owner", "knowledge_page", {"page_id": old, "section": "ID"})
+        self.assertEqual({row["fact_id"]: row["fact_revision"] for row in current["items"]}, {value: 4, question: 2})
+
+    def test_direct_placement_and_correction_distinguish_questions_from_values(self):
+        page = self.wiki_page("Travel", 0)
+        placement = {"page_id": page, "field": "Loyalty program", "section": "Accounts"}
+        value = self.current_fact(placement, cardinality="one")
+        question = self.committed(self.propose(kind="question", words="What is the account number?",
+                                               placement={**placement, "field": "Open items"}))["fact_id"]
+        self.committed(self.record([(question, 1)]))
+        self.committed(self.command("knowledge.place", placement, {"fact_id": question}, {"fact_revision": 2}))
+        current = self.store.view("owner", "knowledge_page", {"page_id": page, "section": "Accounts"})
+        self.assertEqual({row["fact_id"] for row in current["items"]}, {value, question})
+        correction = {"kind": "fact", "subject": "Loyalty program", "words": "Delta Gold", "sources": []}
+        self.rejected(self.command("knowledge.supersede", correction, {"fact_id": question},
+                                   {"fact_revision": 3}), "FIELD_OCCUPIED")
+        self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": value}, {"fact_revision": 2}))
+        new_value = self.committed(self.command("knowledge.supersede", correction, {"fact_id": value},
+                                                {"fact_revision": 3}))["fact_id"]
+        current = self.store.view("owner", "knowledge_page", {"page_id": page, "section": "Accounts"})
+        self.assertEqual({row["fact_id"]: row["fact_revision"] for row in current["items"]},
+                         {new_value: 1, question: 3})
+
     def test_travel_move_and_questions_record_and_undo_together(self):
         old, new = self.wiki_page("Identity", 0), self.wiki_page("Travel", 1)
         origin = {"page_id": old, "field": "Passport", "section": "ID"}
