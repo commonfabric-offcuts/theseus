@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from .contract import Refusal, _identifier, _revision
+from .contract import LIMITS, Refusal, _identifier, _revision, organises
 from .knowledge import _knowledge_text
 from .delivery import _now_ms
 
@@ -11,9 +11,43 @@ PURPOSES = ('keeps', 'learns')
 CADENCES = ('nightly', 'weekly', 'on_request', 'paused')
 READING_MODES = ('off', 'nightly', 'live')
 SETTINGS = {'name', 'keeps', 'keeper_id', 'cadence', 'approve_first'}
+SETUP_KEEPER_LIMIT = 10
+
+READY_AGENT = """a.kind='agent' AND a.enabled=1
+    AND (s.id IS NULL OR (s.state='ready' AND s.end_state IS NULL))"""
+
+SETUP_KEEPERS = """
+    SELECT a.id,substr(a.name,1,128) AS name
+    FROM topics t INDEXED BY workspace_topics
+    CROSS JOIN knowledge_wikis wiki INDEXED BY knowledge_wiki_topic ON wiki.topic_id=t.id
+    CROSS JOIN actors a ON a.id=wiki.keeper_id
+    LEFT JOIN hosted_seats s ON s.agent_id=a.id
+    WHERE t.workspace_id=:workspace AND wiki.workspace_id=:workspace
+      AND wiki.mode='keeps' AND wiki.state='current'
+      AND (a.id=:owner OR EXISTS (
+          SELECT 1 FROM workspace_members m WHERE m.workspace_id=:workspace AND m.actor_id=a.id))
+      AND """ + READY_AGENT + """
+    GROUP BY a.id
+    ORDER BY MIN(CASE WHEN t.id=:topic THEN 0 ELSE 1 END),a.id
+    LIMIT :limit
+"""
+
+
+SETUP_RESEARCHERS = """
+    SELECT a.id,substr(a.name,1,128) AS name
+    FROM (SELECT actor_id FROM workspace_members WHERE workspace_id=:workspace
+          UNION SELECT :owner) team
+    CROSS JOIN actors a ON a.id=team.actor_id
+    LEFT JOIN hosted_seats s ON s.agent_id=a.id
+    WHERE """ + READY_AGENT + """
+    ORDER BY a.id LIMIT :limit
+"""
 
 
 class WikiRecords:
+    def _wiki_may_create(self, db, topic, actor):
+        return (topic['creator_id'] == actor or organises(topic, actor)) and not self._closed(db, topic['workspace_id'])
+
     def _wiki(self, db, actor, wiki_id):
         wiki = db.execute(
             "SELECT * FROM knowledge_wikis WHERE id=? AND state='current'",
@@ -32,14 +66,31 @@ class WikiRecords:
     def _wiki_keeper(self, db, keeper, workspace_id):
         _identifier(keeper, 'keeper_id')
         available = db.execute(
-            "SELECT 1 FROM actors a LEFT JOIN hosted_seats s ON s.agent_id=a.id "
-            "WHERE a.id=? AND a.kind='agent' AND a.enabled=1 "
-            "AND (s.id IS NULL OR (s.state='ready' AND s.end_state IS NULL))",
+            "SELECT a.id,substr(a.name,1,128) AS name "
+            "FROM actors a LEFT JOIN hosted_seats s ON s.agent_id=a.id "
+            "WHERE a.id=? AND " + READY_AGENT,
             (keeper,),
         ).fetchone()
         if available is None:
             raise Refusal('INVALID_RECIPIENT', 'Choose an available keeper agent')
         self._workspace(db, keeper, workspace_id)
+        return available
+
+    def _available_wiki_keeper(self, db, keeper, workspace_id):
+        if keeper is None:
+            return None
+        try:
+            return self._wiki_keeper(db, keeper, workspace_id)
+        except Refusal as refusal:
+            if refusal.code not in ('INVALID_RECIPIENT', 'FORBIDDEN'):
+                raise
+            return None
+
+    def _wiki_researcher(self, db, wiki):
+        keeper = wiki['keeper_id']
+        if keeper is None:
+            keeper = self._research_agent(db, wiki['workspace_id'])
+        return self._available_wiki_keeper(db, keeper, wiki['workspace_id'])
 
     def _wiki_settings(self, db, topic, args, wiki=None):
         values = {
@@ -100,7 +151,11 @@ class WikiRecords:
         if set(envelope['target']) != {'wiki_id'} or envelope['args']:
             raise Refusal('INVALID_ARGUMENT', 'Name the Wiki that ran')
         wiki = self._wiki(db, actor, envelope['target']['wiki_id'])
-        if wiki['keeper_id'] != actor:
+        keeper = wiki['keeper_id']
+        if wiki['mode'] == 'learns':
+            researcher = self._wiki_researcher(db, wiki)
+            keeper = researcher['id'] if researcher is not None else None
+        if keeper != actor:
             raise Refusal('FORBIDDEN', 'Only this Wiki’s keeper can record its run')
         topic = self._wiki_topic(db, actor, wiki['topic_id'])
         last_run_ms = max(_now_ms(), wiki['last_run_ms'] or 0)
@@ -163,6 +218,25 @@ class WikiRecords:
                 'approve_first': bool(wiki['approve_first']),
             },
             'topic_revision': topic['version'],
+        }
+
+    def _view_knowledge_wiki_setup(self, db, actor, args):
+        topic = self._wiki_topic(db, actor, args.get('topic_id'))
+        workspace = topic['workspace_id']
+        can_create = self._wiki_may_create(db, topic, actor)
+        researcher = self._available_wiki_keeper(db, self._research_agent(db, workspace), workspace)
+        keepers = db.execute(SETUP_KEEPERS, {
+            'workspace': workspace, 'owner': topic['owner_id'],
+            'topic': topic['id'], 'limit': SETUP_KEEPER_LIMIT,
+        })
+        researchers = db.execute(SETUP_RESEARCHERS, {
+            'workspace': workspace, 'owner': topic['owner_id'], 'limit': LIMITS['workspace_members'],
+        }).fetchall() if can_create else []
+        return {
+            'instance_id': self.instance_id, 'topic_id': topic['id'], 'can_create': can_create,
+            'research_agent': dict(researcher) if researcher is not None else None,
+            'keepers': [dict(keeper) for keeper in keepers],
+            'researchers': [dict(agent) for agent in researchers],
         }
 
     def _view_knowledge_reading_mode(self, db, actor, args):

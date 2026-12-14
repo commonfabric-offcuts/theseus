@@ -13,11 +13,11 @@ from reader_fixture import ReaderCase
 
 
 class WikiRecordsCase(ReaderCase):
-    def make_wiki(self, *, purpose='keeps', keeper='agent-b'):
+    def make_wiki(self, *, purpose='keeps', keeper='agent-b', topic='t1'):
         return self.committed(self.command('wiki.create', {
             'name': 'Field journal', 'purpose': purpose, 'keeper_id': keeper,
             'keeps': 'Weather observations', 'cadence': 'weekly',
-        }, {'topic_id': 't1'}))['wiki_id']
+        }, {'topic_id': topic}))['wiki_id']
 
     def topic_revision(self):
         return self.store.view('owner', 'topic', {'topic_id': 't1'})['topic']['version']
@@ -31,6 +31,69 @@ class WikiRecordsCase(ReaderCase):
 
     def wiki(self, wiki_id, actor='owner'):
         return self.store.view(actor, 'knowledge_wiki', {'wiki_id': wiki_id})
+
+    def setup(self, actor='owner'):
+        return self.store.view(actor, 'knowledge_wiki_setup', {'topic_id': 't1'})
+
+    def test_setup_matches_wiki_create_access_and_allows_the_first_wiki(self):
+        setup = self.setup()
+        self.assertIsNone(setup['research_agent'])
+        self.assertEqual(setup['keepers'], [])
+        self.assertEqual([agent['id'] for agent in setup['researchers']], ['agent-a', 'agent-b'])
+        for actor, can_create in [('owner', True), ('agent-a', True), ('agent-b', False)]:
+            wikis = self.store.view(actor, 'knowledge_wikis', {'topic_id': 't1'})
+            self.assertEqual(wikis['items'], [])
+            self.assertIs(wikis['can_create'], can_create)
+            self.assertIs(self.setup(actor)['can_create'], can_create)
+        self.assertEqual(self.setup('agent-b')['researchers'], [])
+        self.participation('outsider', True)
+        self.rejected(self.setup('outsider'), 'FORBIDDEN')
+        args = {'name': 'First Wiki', 'purpose': 'keeps'}
+        self.rejected(self.command('wiki.create', args, {'topic_id': 't1'}, actor='agent-b'), 'FORBIDDEN')
+        wiki = self.committed(self.command('wiki.create', args, {'topic_id': 't1'}))['wiki_id']
+        self.assertIsNone(self.wiki(wiki)['wiki']['keeper_id'])
+        self.assertEqual(self.setup()['keepers'], [])
+
+    def test_setup_prefers_this_topic_and_rechecks_availability(self):
+        self.sql("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('other','w1','Elsewhere','owner',1)")
+        self.make_wiki(keeper='agent-b')
+        self.make_wiki(keeper='agent-b', topic='other')
+        self.make_wiki(keeper='agent-a', topic='other')
+        self.make_wiki(purpose='learns', keeper='agent-a')
+        self.committed(self.command('knowledge.research_agent', {'agent_id': 'agent-a'}, {'workspace_id': 'w1'}))
+        self.sql("INSERT INTO hosted_seats(id,workspace_id,agent_id,inviter_id,owner_id,role,state,stage,version,created_ms) "
+                 "VALUES ('setup-seat','w1','agent-b','owner','owner','Keeps records','ready','ready',1,0)")
+        before = self.setup()
+        self.assertEqual([keeper['id'] for keeper in before['keepers']], ['agent-b', 'agent-a'])
+        self.assertEqual(before['research_agent'], before['keepers'][1])
+        self.assertEqual(set(before['research_agent']), {'id', 'name'})
+        self.sql("UPDATE hosted_seats SET end_state='ended' WHERE id='setup-seat'")
+        self.assertEqual(self.setup()['keepers'], [before['research_agent']])
+        self.assertEqual(self.setup()['researchers'], [before['research_agent']])
+        self.sql("DELETE FROM workspace_members WHERE workspace_id='w1' AND actor_id='agent-a'")
+        after = self.setup()
+        self.assertEqual(after['keepers'], [])
+        self.assertIsNone(after['research_agent'])
+
+    def test_setup_caps_distinct_keepers_within_the_outcome(self):
+        self.committed(self.command('workspace.create', {'id': 'w2', 'title': 'Other', 'team': ['agent-a']}))
+        self.sql("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('elsewhere','w2','Other','owner',1)")
+        self.make_wiki(keeper='agent-a', topic='elsewhere')
+        for index in range(12):
+            keeper = f'fixture-keeper-{index:02}'
+            self.sql("INSERT INTO actors(id,kind,name) VALUES (?,'agent',?)", (keeper, keeper))
+            self.sql("INSERT INTO workspace_members(workspace_id,actor_id) VALUES ('w1',?)", (keeper,))
+            self.make_wiki(keeper=keeper)
+        self.make_wiki(keeper='fixture-keeper-00')
+        self.sql("UPDATE actors SET enabled=0 WHERE id='fixture-keeper-00'")
+        self.sql("UPDATE knowledge_wikis SET state='retired' WHERE keeper_id='fixture-keeper-01'")
+        self.assertEqual([keeper['id'] for keeper in self.setup()['keepers']], [
+            f'fixture-keeper-{index:02}' for index in range(2, 12)
+        ])
+        self.sql("UPDATE actors SET enabled=1 WHERE id='fixture-keeper-00'")
+        self.assertEqual([keeper['id'] for keeper in self.setup()['keepers']], [
+            'fixture-keeper-00', *(f'fixture-keeper-{index:02}' for index in range(2, 11))
+        ])
 
     def test_record_settings_conflicts_and_keeper_only_run(self):
         wiki = self.make_wiki(purpose='learns')
