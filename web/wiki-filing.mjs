@@ -109,7 +109,7 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
     if (!active()) return;
     if (page.wiki_id !== wiki_id) throw Error('The proposals belong to another Wiki.');
     const wiki = wikis.get(wiki_id);
-    const keeper = wiki.keeper_name;
+    const keeper = wiki?.keeper_name;
     ask.textContent = keeper ? 'Ask ' + keeper + ' to read it' : 'Ask the keeper to read it';
     const available = notes ? page.count - page.task_count : page.count;
     if (notes) {
