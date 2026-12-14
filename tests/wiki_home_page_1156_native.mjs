@@ -79,8 +79,12 @@ try {
   });
   assert.equal(await homeRow.count(), 1);
   assert.equal(await panel.locator('.wiki-contents-name').getByText('Home', { exact: true }).count(), 0);
-  assert.equal(await body.getByText(/Home finding number/).count(), 0);
-  assert.deepEqual(reads.filter(call => pageReads.has(call.name)), [], 'no page facts or Notes reads before pressing');
+  const shown = body.locator('.research-home-sections');
+  for (const words of findings) await shown.getByRole('button', { name: words, exact: true }).waitFor();
+  const activeOverviewRead = call => (call.name === 'knowledge_wiki_sections' && call.args.overview) ||
+    (call.name === 'knowledge_page' && call.args.section === 'Research findings');
+  const fullPageReads = call => pageReads.has(call.name) && !activeOverviewRead(call);
+  assert.deepEqual(reads.filter(fullPageReads), [], 'no full-page or Notes reads before pressing');
   const before = reads.map(call => call.name);
   await writeFile(join(output, 'before-press.json'), JSON.stringify(before, null, 2) + '\n');
 
@@ -94,7 +98,7 @@ try {
   for (const state of [rest, hover, focus]) assert.ok(state.contrast >= 4.5, JSON.stringify(state));
   if (width === 390) assert.ok(rest.height >= 44, JSON.stringify(rest));
   await page.screenshot({ path: join(output, 'research-home.png') });
-  assert.deepEqual(reads.filter(call => pageReads.has(call.name)), []);
+  assert.deepEqual(reads.filter(fullPageReads), []);
   if (width < 600) await button.tap();
   else await button.click();
 
