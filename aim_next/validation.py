@@ -333,7 +333,7 @@ VIEWS = {
     "knowledge_research": {"wiki_id", "section", "cursor"},
     "knowledge_subject_messages": {"topic_id", "kind", "ref", "cursor", "limit"},
     "knowledge_subject_counts": {"topic_id", "kind", "refs"},
-    "knowledge_page": {"page_id", "wiki_id", "section", "history", "sources", "cursor", "limit"},
+    "knowledge_page": {"page_id", "wiki_id", "section", "history", "sources", "pinned", "cursor", "limit"},
     "knowledge_page_sources": {"page_id", "cursor", "limit"},
     "knowledge_question_answers": {"wiki_id", "page_id", "fact_id", "cursor", "limit"},
     "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit"},
