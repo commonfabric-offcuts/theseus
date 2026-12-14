@@ -11520,8 +11520,13 @@ function knowledgeControls(current) {
             media_id: source.ref, ...(sourceRef ? { source_ref: sourceRef } : {}),
           }, { readClass: 'foreground', whileBusy: attached }), bootstrap.instance_id);
           if (!attached() || answer.media_id !== source.ref) throw Error('The file is no longer available here.');
-          const { blob } = await api.media(bootstrap.instance_id, { ...answer, id: answer.media_id }, sourceRef);
-          return { blob, name: answer.name };
+          const attachment = { ...answer, id: answer.media_id };
+          // The same as Files: a PDF shows in the tab, and so does a picture. Anything else keeps its Download page.
+          if (answer.content_type === 'application/pdf' && sourceRef) {
+            return { preview: tab => api.openPdfPreview(bootstrap.instance_id, attachment, sourceRef, document, tab) };
+          }
+          const { blob, inline } = await api.media(bootstrap.instance_id, attachment, sourceRef, { messagePicture: true });
+          return { blob, name: answer.name, picture: inline };
         },
       });
     }),

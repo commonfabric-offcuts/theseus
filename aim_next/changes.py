@@ -21,6 +21,14 @@ _CURSOR_FIELDS = {"v", "kind", "instance_id", "authority_id", "authority_epoch",
                   "actor_id", "scope", "after_seq"}
 
 
+def latest_workspace_resource_change(db, workspace_id, kind, resource_id):
+    return db.execute(
+        "SELECT seq,version FROM changes INDEXED BY source_cover_changes "
+        "WHERE scope_kind='workspace' AND scope_id=? AND resource_kind=? AND resource_id=? "
+        "ORDER BY seq DESC LIMIT 1", (workspace_id, kind, resource_id),
+    ).fetchone()
+
+
 def _scope(value):
     if (not isinstance(value, dict) or set(value) != {"kind", "id"}
             or value["kind"] not in ("actor", "topic", "workspace")):
