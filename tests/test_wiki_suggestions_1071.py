@@ -53,6 +53,8 @@ class WikiSuggestionsCase(ReaderCase):
         self.assertEqual(first["suggestion_id"], second["suggestion_id"])
         self.assertEqual(self.states(), {first["fact_id"]: "suggested", second["fact_id"]: "suggested"})
         self.assertEqual(self.queue()["count"], 0)
+        self.assertEqual(self.queue(tonight=True)["count"], 0)
+        self.assertEqual(self.queue(dossier_id=self.opening["id"])["count"], 0)
         self.assertEqual(self.queue(set_aside=True)["count"], 0)
         self.assertEqual(self.sql("SELECT source_id FROM search_documents WHERE source LIKE 'knowledge%'"), [])
         self.assertEqual(self.suggestions()["count"], 1)
