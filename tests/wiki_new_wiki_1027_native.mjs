@@ -107,6 +107,8 @@ try {
   await dialog.getByLabel('How often').selectOption('nightly');
   await dialog.getByLabel('Recording').selectOption('ask');
   await dialog.getByLabel(/^Tell .* what to look into/).fill('Start with last year’s survey.');
+  assert.equal(await dialog.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(23, 29, 32)');
+  assert.equal(await dialog.getByLabel('Who researches').evaluate(el => getComputedStyle(el).appearance), 'none');
   await page.screenshot({ path: join(output, 'learns-1280.png') });
 
   const creations = [], questionOps = [];
@@ -149,6 +151,7 @@ try {
   await create.click();
   const retry = frame.getByRole('region', { name: 'Unsaved starting questions' });
   await retry.getByText('The wiki is made. 2 questions didn’t save', { exact: true }).waitFor();
+  await page.screenshot({ path: join(output, 'questions-retry-1280.png') });
   assert.equal(await retry.getByLabel('Question 2', { exact: true }).inputValue(), 'When does the water reach the boardwalk?');
   await retry.getByLabel('Question 2', { exact: true }).fill('At which tide is the boardwalk covered?');
   await leave(() => page.getByRole('tab', { name: /^Feed/ }).click());
@@ -241,6 +244,8 @@ try {
   await phone.getByRole('button', { name: '＋ New wiki…' }).click();
   const phoneDialog = phone.getByRole('dialog', { name: 'New wiki' });
   await phoneDialog.getByRole('radio', { name: /Learns a subject/ }).check();
+  await phoneDialog.getByLabel('Name').fill('Tidal habitats');
+  await phoneDialog.getByLabel('Question 1', { exact: true }).fill('Which grasses survive the spring tide?');
   const bounds = await phoneDialog.boundingBox();
   assert.ok(Math.abs(bounds.width - 390) < 1 && Math.abs(bounds.height - 750) < 1, JSON.stringify(bounds));
   assert.equal(await phoneDialog.locator('footer').evaluate(el => getComputedStyle(el).position), 'sticky');

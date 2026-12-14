@@ -1,3 +1,11 @@
+:root[data-look=black] .new-wiki {
+  --knowledge-ink: #ebe6de;
+  --knowledge-muted: #a29d94;
+  --knowledge-paper: #171d20;
+  --knowledge-line: rgba(235, 230, 222, .08);
+  --knowledge-accent: #6cc3b0;
+  color-scheme: dark;
+}
 .new-wiki {
   width: min(39rem, calc(100vw - 2rem));
   height: fit-content;
@@ -69,6 +77,26 @@
 .new-wiki :is(input:not([type=radio]), textarea, select), .new-wiki-retry input {
   min-width: 0;
   width: 100%;
+}
+.new-wiki select { appearance: none; padding-inline-end: 2rem; }
+.new-wiki-field:has(select)::after {
+  content: '';
+  grid-area: 2 / 1;
+  align-self: center;
+  justify-self: end;
+  width: .42rem;
+  height: .42rem;
+  margin-inline-end: .85rem;
+  border: solid var(--knowledge-muted);
+  border-width: 0 1px 1px 0;
+  transform: translateY(-.15rem) rotate(45deg);
+  pointer-events: none;
+}
+.new-wiki-field > select { grid-area: 2 / 1; }
+.new-wiki :is(input, textarea, select, button):focus-visible,
+.new-wiki-retry :is(input, button):focus-visible {
+  outline: 2px solid var(--knowledge-accent);
+  outline-offset: 1px;
 }
 .new-wiki textarea { min-height: 5.5rem; resize: vertical; }
 .new-wiki-question {

@@ -5,6 +5,9 @@ const styles = new WeakMap();
 const maxQuestions = 100;
 const defaults = () => ({ name: '', purpose: 'keeps', keeps: '', instructions: '', questions: [''],
   cadence: 'weekly', approveFirst: false });
+const validForm = form => form && ['keeps', 'learns'].includes(form.purpose) &&
+  Array.isArray(form.questions) && form.questions.length <= maxQuestions &&
+  [...form.questions, form.name, form.keeps, form.instructions].every(words => typeof words === 'string');
 
 export function loadNewWikiStyle(doc) {
   if (styles.has(doc)) return styles.get(doc);
@@ -29,6 +32,7 @@ export class NewWikiSheet {
     Object.assign(this, { host, opener, topic, bootstrap, read, send, envelope, current, openWiki, closed });
     this.doc = host.ownerDocument;
     this.binding = { instance_id: bootstrap.instance_id, actor_id: bootstrap.actor, kind: 'wiki-create', topic_id: topic.id };
+    this.editKey = 'theseus-wiki-draft:' + JSON.stringify(this.binding);
     this.row = { v: 1, form: defaults(), create: null, wiki: null, questions: null, images: [] };
     this.writes = Promise.resolve();
     this.lifetime = new AbortController();
@@ -72,6 +76,7 @@ export class NewWikiSheet {
     this.doc.defaultView.addEventListener('pagehide', flush, { signal: this.lifetime.signal });
     this.doc.addEventListener('visibilitychange', () => { if (this.doc.hidden) flush(); }, { signal: this.lifetime.signal });
     if (saved) this.restore(saved);
+    this.restoreEdits();
     if (!this.row.wiki) this.showDialog();
     else if (this.row.wiki.purpose === 'learns' && (this.row.questions || this.row.error)) await this.showQuestionRetry();
     else await this.run(() => this.saveQuestions());
@@ -82,10 +87,7 @@ export class NewWikiSheet {
     const requestFor = (request, kind, target, id) => request?.kind === kind &&
       request.instance_id === this.binding.instance_id && request.target?.[target] === id &&
       typeof request.operation_id === 'string' && request.operation_id.length > 0;
-    if (saved.v !== 1 || !form || !['keeps', 'learns'].includes(form.purpose) ||
-        !Array.isArray(form.questions) || form.questions.length > maxQuestions ||
-        !form.questions.every(question => typeof question === 'string') ||
-        ![form.name, form.keeps, form.instructions].every(words => typeof words === 'string') ||
+    if (saved.v !== 1 || !validForm(form) ||
         (create && !requestFor(create, 'wiki.create', 'topic_id', this.topic.id)) ||
         (wiki && (!create || typeof wiki.id !== 'string' || wiki.topic_id !== this.topic.id ||
           wiki.purpose !== create.args?.purpose || wiki.name !== create.args?.name)) ||
@@ -269,7 +271,28 @@ export class NewWikiSheet {
     }
   }
 
+  restoreEdits() {
+    try {
+      const edit = JSON.parse(this.doc.defaultView.sessionStorage.getItem(this.editKey));
+      const { wiki, questions, create } = this.row;
+      if (!edit || edit.wikiId !== (wiki?.id ?? null) || questions || (create && !wiki) || !validForm(edit.form)) return;
+      this.row.form = edit.form;
+      this.edited();
+    } catch { /* The device journal still holds the most recent saved draft. */ }
+  }
+
+  clearEdit() {
+    this.edit = null;
+    try { this.doc.defaultView.sessionStorage.removeItem(this.editKey); }
+    catch { /* This tab might have session storage disabled. */ }
+  }
+
   edited() {
+    // A reload can end the IndexedDB transaction. Save typed words in this
+    // tab too until the journal has caught up. Operation IDs stay in the journal.
+    this.edit = { wikiId: this.row.wiki?.id ?? null, form: this.row.form };
+    try { this.doc.defaultView.sessionStorage.setItem(this.editKey, JSON.stringify(this.edit)); }
+    catch { /* The regular journal save can still succeed. */ }
     clearTimeout(this.editTimer);
     this.editTimer = setTimeout(() => this.save().catch(error => {
       if (this.active()) this.showStatus(error.message);
@@ -279,8 +302,10 @@ export class NewWikiSheet {
   save() {
     clearTimeout(this.editTimer);
     this.editTimer = null;
-    const row = structuredClone(this.row);
-    this.writes = this.writes.catch(() => {}).then(() => this.store.put(row));
+    const row = structuredClone(this.row), edit = this.edit;
+    this.writes = this.writes.catch(() => {}).then(() => this.store.put(row)).then(() => {
+      if (edit && edit === this.edit) this.clearEdit();
+    });
     return this.writes;
   }
 
@@ -289,6 +314,7 @@ export class NewWikiSheet {
     this.editTimer = null;
     await this.writes.catch(() => {});
     await this.store.delete();
+    this.clearEdit();
   }
 
   async receipt(request) {
