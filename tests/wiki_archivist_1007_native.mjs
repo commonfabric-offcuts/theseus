@@ -210,6 +210,40 @@ try {
   const afterUndo = await view('knowledge_page', { ...pageArgs, section: 'About' });
   assert.equal(afterUndo.items.find(item => item.fact_id === passport).section, 'About');
   report.checks.push('Not now preserves offers. Record and Undo move the passport, add or remove two questions, and show or remove Travel');
+  const original = card.getByRole('checkbox', { name: 'Select What is Sam’s Global Entry number?', exact: true });
+  const newOffer = card.getByRole('checkbox', { name: 'Select What is travel detail 1?', exact: true });
+  for (const row of await rows.all()) await row.check();
+  await original.scrollIntoViewIfNeeded();
+  assert.equal(await original.isChecked(), true);
+  const held = await original.elementHandle();
+  const box = await original.boundingBox();
+  const incoming = page.waitForResponse(async response => {
+    if (!response.url().endsWith('/api/view')) return false;
+    const { name, args } = response.request().postDataJSON();
+    if (name !== 'knowledge_proposed' || args.request_page_id !== pageArgs.page_id) return false;
+    return (await response.json()).count === 16;
+  });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  try {
+    const receipt = await control({ method: 'wiki_archivist_more_offers', wiki, keeper, message_id, page_id: pageArgs.page_id });
+    assert.equal(receipt.count, 13);
+    await incoming;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await newOffer.count(), 0);
+    assert.deepEqual(await original.boundingBox(), box);
+  } finally {
+    await page.mouse.up();
+  }
+  await newOffer.waitFor();
+  await card.getByRole('button', { name: 'Record 15', exact: true }).waitFor();
+  assert.equal(await original.isChecked(), false);
+  assert.equal(await original.evaluate((node, before) => node === before, held), true);
+  assert.equal(await newOffer.evaluate((node, before) =>
+    Boolean(node.compareDocumentPosition(before) & Node.DOCUMENT_POSITION_FOLLOWING), held), true);
+  await held.dispose();
+  report.checks.push('The shared page card keeps its checkbox under a held press as newer offers arrive');
+  await page.screenshot({ path: join(output, 'page-offer-new-arrivals.png') });
   assert.deepEqual(report.pageErrors, []);
 } finally {
   await browser?.close();
