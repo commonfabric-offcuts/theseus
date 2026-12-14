@@ -85,16 +85,17 @@ function figureButton(frame, fact, label, words) {
 
 function paintPinnedValue(frame, row, fact, words, figure) {
   const [label, entry] = row.children;
+  const value = entry.firstElementChild;
   const name = fact.field ?? fact.subject;
   row.classList.toggle('wiki-pinned-figure', figure);
   label.classList.toggle('sr-only', figure);
   label.textContent = name;
-  entry.querySelector(':scope > .wiki-pinned-disputed')?.remove();
-  const previous = entry.firstElementChild;
+  value.querySelector(':scope > .wiki-pinned-disputed')?.remove();
+  const previous = value.firstElementChild;
   const button = figure ? figureButton(frame, fact, name, words.trim())
     : frame.factWords({ ...fact, words }, 'wiki-value-words');
   if (previous) previous.replaceWith(button);
-  else entry.prepend(button);
+  else value.prepend(button);
   if (figure) return;
   const pin = frame.node('span', 'wiki-pin-mark');
   pin.setAttribute('aria-hidden', 'true');
@@ -233,8 +234,12 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       const key = frame.node('dt', 'wiki-field-label knowledge-small-caps');
       const entry = frame.node('dd');
       row.append(key, entry);
+      // The thread follows the value and its discussion button without moving the figure cell.
+      const value = frame.node('div', 'wiki-pinned-value');
+      entry.append(value);
       paintPinnedValue(frame, row, fact, words, figure);
-      frame.attachFactDiscussion(entry, fact);
+      const discuss = frame.attachFactDiscussion(entry, fact);
+      if (discuss) value.append(discuss);
       if (fact.answer_options) row.classList.add('wiki-section-fact');
       return row;
     });

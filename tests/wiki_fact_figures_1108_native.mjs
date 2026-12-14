@@ -106,6 +106,28 @@ try {
     await page.screenshot({ path: join(output, key + '.png') });
     const card = frame.getByRole('dialog', { name: 'Fact card' });
     const closeCard = card.getByRole('button', { name: 'Close', exact: true });
+    if ((width === 1280 || width === 390) && look === 'paper' && colorScheme === 'dark') {
+      const positions = () => pins.evaluate(grid => {
+        const bounds = grid.getBoundingClientRect();
+        return [...grid.querySelectorAll('.wiki-figure-button')].map(button => {
+          const { x, y, width, height } = button.getBoundingClientRect();
+          return { x: x - bounds.x, y: y - bounds.y, width, height };
+        });
+      });
+      const thirdDiscussion = panel.getByRole('button', { name: 'Discuss Switched on', exact: true });
+      const before = await positions();
+      await press(thirdDiscussion);
+      const thread = panel.getByRole('region', { name: 'Discussion about Switched on' });
+      await thread.getByRole('textbox', { name: 'Reply about Switched on…' }).waitFor();
+      assert.deepEqual(await positions(), before, 'opening the third discussion leaves all four figures in place');
+      const opened = await thread.boundingBox();
+      const grid = await pins.boundingBox();
+      const lowestFigure = Math.max(...before.map(({ y, height }) => y + height));
+      assert.ok(opened.y >= grid.y + lowestFigure && opened.width >= grid.width - 1);
+      await panel.screenshot({ path: join(output, key + '-discussion.png') });
+      await press(thirdDiscussion);
+      await thread.waitFor({ state: 'detached' });
+    }
     const discussionButton = panel.getByRole('button', { name: 'Discuss Paid back', exact: true });
     const discussionReply = panel.getByRole('textbox', { name: 'Reply about Paid back…' });
     let previousReply;

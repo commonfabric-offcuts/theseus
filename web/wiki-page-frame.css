@@ -264,16 +264,16 @@
 @container wiki-pins (max-width: 28rem) {
   .wiki-pinned-values { --figure-columns: 2; }
 }
-.wiki-pinned-values > .wiki-pinned-row { grid-column: 1 / -1; }
-.wiki-pinned-values > .wiki-pinned-figure {
-  display: block;
-  grid-column: auto;
-  border-block-start: 0;
-}
-.wiki-pinned-figure > dd { display: grid; }
-.wiki-pinned-values > .wiki-pinned-figure:has(.wiki-discussion) { grid-column: 1 / -1; }
-.wiki-pinned-figure:has(.wiki-discussion) .wiki-figure-button {
-  max-inline-size: calc((100% + var(--figure-gap)) / var(--figure-columns) - var(--figure-gap));
+.wiki-pinned-values > .wiki-pinned-row { grid-column: 1 / -1; order: 2; }
+.wiki-pinned-value { display: contents; }
+/* Each figure is a cell. An open thread takes the full width under them all, so no figure moves. */
+.wiki-pinned-values > .wiki-pinned-figure, .wiki-pinned-figure > dd { display: contents; }
+.wiki-pinned-figure .wiki-discussion { grid-column: 1 / -1; order: 1; margin-block-end: .6rem; }
+.wiki-pinned-figure .wiki-pinned-value { display: block; position: relative; min-inline-size: 0; padding-block: .25rem .55rem; }
+.wiki-pinned-figure .wiki-pinned-value > .wiki-discussion-button {
+  position: absolute;
+  inset: auto 0 .55rem auto;
+  margin: 0;
 }
 .topic-knowledge .wiki-pinned-figure .wiki-figure-button {
   display: block;
@@ -306,6 +306,8 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
+  min-block-size: 2.7em;
+  margin-inline-end: 28px;
 }
 .wiki-figure-source[data-review], .wiki-pinned-disputed { color: var(--knowledge-amber); }
 .wiki-pinned-disputed { margin-inline-start: .35rem; }
@@ -930,13 +932,17 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 @media (hover: hover) and (not (any-pointer: coarse)) {
   .wiki-discussion-button[data-quiet] { opacity: 0; }
   :is(.wiki-section-fact, .wiki-source-file):hover > .wiki-discussion-button,
-  :is(.wiki-pinned-row, .wiki-field-row):hover > dd > .wiki-discussion-button { opacity: 1; }
+  .wiki-field-row:hover > dd > .wiki-discussion-button,
+  .wiki-pinned-row:not(.wiki-pinned-figure):hover .wiki-discussion-button,
+  .wiki-pinned-value:hover > .wiki-discussion-button { opacity: 1; }
 }
 :is(.wiki-section-fact, .wiki-source-file):has(:focus-visible) > .wiki-discussion-button,
-:is(.wiki-pinned-row, .wiki-field-row):has(:focus-visible) > dd > .wiki-discussion-button,
+.wiki-field-row:has(:focus-visible) > dd > .wiki-discussion-button,
+.wiki-pinned-value:has(:focus-visible) > .wiki-discussion-button,
 .wiki-discussion-button[aria-expanded=true] { opacity: 1; }
 @media (max-width: 760px), (any-pointer: coarse) {
   .wiki-discussion-button { min-inline-size: 44px; min-block-size: 44px; }
+  .wiki-figure-source { margin-inline-end: 44px; }
 }
 .wiki-discussion-button[aria-expanded=true] { color: var(--knowledge-accent); }
 .wiki-source-file {

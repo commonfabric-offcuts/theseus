@@ -1034,7 +1034,7 @@ export class WikiPageFrame {
   }
 
   attachFactDiscussion(row, fact) {
-    this.discussions?.attach(row, {
+    return this.discussions?.attach(row, {
       kind: 'fact', ref: fact.fact_id, topicId: fact.topic_id, label: fact.field ?? fact.subject, count: fact.thread_count,
     });
   }
