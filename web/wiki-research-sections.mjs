@@ -40,10 +40,8 @@ export class ResearchHomeSections {
   }
 
   async load(id, refresh = null) {
-    if (!id) {
-      this.clear();
-      return;
-    }
+    if (!id || this.page && this.page.id !== id) this.clear();
+    if (!id) return;
     const request = this.request = {};
     const current = () => this.current(request);
     const read = refresh ?? ((view, args) => this.frame.view(view, args, this.home.abort.signal, current));

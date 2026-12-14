@@ -68,19 +68,24 @@ try {
   await list.getByRole('heading', { name: 'Sources', exact: true }).waitFor();
   assert.deepEqual(await headings.allTextContents(), [...first, 'Methods', 'Sources']);
 
-  const refresh = page.waitForResponse(response => response.url().endsWith('/api/view') &&
-    response.request().postDataJSON().args?.section === 'Dates');
+  const refresh = page.waitForResponse(response => {
+    if (!response.url().endsWith('/api/view')) return false;
+    const { name, args } = response.request().postDataJSON();
+    return name === 'knowledge_wiki_sections' && args.overview && !args.cursor;
+  });
   let pressed;
   if (width > 390) {
     await datedFact.scrollIntoViewIfNeeded();
-    pressed = await datedFact.boundingBox();
-    await page.mouse.move(pressed.x + pressed.width / 2, pressed.y + pressed.height / 2);
+    pressed = await datedFact.elementHandle();
+    const bounds = await pressed.boundingBox();
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
     await page.mouse.down();
   }
   try {
     const added = await control({ method: 'wiki_research_sections_add', page: seeded.home, keeper: seeded.keeper });
     assert.ok(added.fact_revision > 0);
     await (await refresh).finished();
+    if (pressed) assert.equal(await pressed.evaluate(button => button.isConnected), true);
   } finally {
     if (pressed) await page.mouse.up();
   }
