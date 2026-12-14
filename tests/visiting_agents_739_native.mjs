@@ -20,8 +20,9 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
   try {
     const { origin } = await control({ method: 'ready' });
     browser = await (phone ? webkit.launch() : chromium.launch({ executablePath: process.env.AIM_CHROME }));
-    page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme,
+    const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme,
       isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
+    page = await context.newPage();
     const rosterReceipts = [];
     const observe = watched => {
       watched.setDefaultTimeout(8500);
@@ -170,6 +171,10 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
     const followHeading = page.locator('#topic-add-people .topic-follow-heading');
     assert.equal(await followHeading.locator('strong').textContent(), 'Have an agent follow this topic');
     assert.equal(await followHeading.locator('small').textContent(), 'It reads every message here, which uses more of its allowance.');
+    const followSearch = page.locator('#topic-add-people input');
+    const headingBox = await followHeading.boundingBox(), searchBox = await followSearch.boundingBox();
+    assert.ok(headingBox && searchBox && headingBox.y + headingBox.height <= searchBox.y,
+      'the follow heading and its description are above the search field');
     await page.screenshot({ path: `${output}/${title}-follow.png` });
     await press(follow);
     await follow.waitFor({ state: 'hidden' });
@@ -191,7 +196,7 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
     const openReply = async () => {
       // Keep previous pages alive until browser teardown so WebKit can finish
       // their background reads without a navigation cancelling their fetches.
-      page = await page.context().newPage();
+      page = await context.newPage();
       observe(page);
       await page.goto(`${origin}/?topic=t1&message=${original.message}`);
       const reader = page.locator('#reader[open]');
