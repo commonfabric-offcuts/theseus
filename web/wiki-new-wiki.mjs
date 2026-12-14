@@ -146,13 +146,13 @@ export class NewWikiSheet {
     const { form } = this.row;
     const learns = form.purpose === 'learns';
     this.modeFields.replaceChildren();
-    const agents = learns ? this.setup.researchers : this.setup.keepers;
+    const agents = (learns ? this.setup.researchers : this.setup.keepers) ?? [];
     const key = learns ? 'researcher' : 'keeper';
-    const preferred = learns ? this.setup.research_agent?.id : agents[0]?.id;
+    const preferred = learns ? this.setup.research_agent?.id ?? (agents.length === 1 ? agents[0].id : null) : agents[0]?.id;
     const choices = this.field('select', learns ? 'Who researches' : 'Who keeps it');
     const none = Object.assign(this.node('option', '',
       learns && this.setup.research_agent ? 'Use outcome researcher' : 'No one yet'), { value: '' });
-    const options = new Map((agents ?? []).map(agent => [agent.id, agent.name]));
+    const options = new Map(agents.map(agent => [agent.id, agent.name]));
     if (learns && this.setup.research_agent) options.set(this.setup.research_agent.id, this.setup.research_agent.name);
     choices.element.append(none, ...[...options].map(([id, name]) => Object.assign(this.node('option', '', name), { value: id })));
     form[key] ??= preferred ?? '';
@@ -176,7 +176,10 @@ export class NewWikiSheet {
       this.select('Recording', [['record', 'Record with sources, weekly digest'], ['ask', 'Ask before recording']],
         form.approveFirst ? 'ask' : 'record', value => { form.approveFirst = value === 'ask'; }),
     );
-    const instructionLabel = () => 'Tell ' + (options.get(form.researcher) || 'the researcher') + ' what to look into (optional)';
+    const instructionLabel = () => {
+      const researcher = options.get(form.researcher) ?? this.setup.research_agent?.name ?? 'the researcher';
+      return 'Tell ' + researcher + ' what to look into (optional)';
+    };
     const instruct = this.field('textarea', instructionLabel(), form.instructions);
     const hint = instruct.host.firstElementChild;
     instruct.element.oninput = () => { form.instructions = instruct.element.value; this.edited(); };

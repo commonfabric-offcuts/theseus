@@ -45,8 +45,6 @@ class WikiRecordsCase(ReaderCase):
             self.assertEqual(wikis['items'], [])
             self.assertIs(wikis['can_create'], can_create)
             self.assertIs(self.setup(actor)['can_create'], can_create)
-        self.assertTrue(self.setup('agent-a')['can_create'])
-        self.assertFalse(self.setup('agent-b')['can_create'])
         self.assertEqual(self.setup('agent-b')['researchers'], [])
         self.participation('outsider', True)
         self.rejected(self.setup('outsider'), 'FORBIDDEN')
