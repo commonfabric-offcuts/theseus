@@ -80,6 +80,8 @@ try {
   await table.scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(output, 'phone-black.png') });
   await page.setViewportSize({ width: 1280, height: 900 });
+  const mobileDetail = await table.locator('.wiki-record-mobile-detail').first().elementHandle();
+  await page.waitForFunction(element => getComputedStyle(element).display === 'none', mobileDetail);
 
   const openOffer = frame.locator('.wiki-table-offer > summary');
   await openOffer.click();
@@ -173,9 +175,14 @@ try {
   const y = bottom - 2;
   const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.textContent, { x, y });
   assert.equal(hit, firstChip, 'the extended part of the chip receives the press');
-  await page.touchscreen.tap(x, y);
+  await chips[0].tap();
   await card.getByText(firstChip, { exact: true }).waitFor();
   await close.tap();
+  await control({ method: 'wiki_records_without_status', page: setup.page, section: setup.section });
+  const fromCell = phoneInspection.getByRole('cell').getByRole('button', { name: 'City', exact: true });
+  await fromCell.waitFor();
+  const fromArea = await reach(fromCell);
+  assert.ok(fromArea.width >= 44 && fromArea.height >= 44, JSON.stringify(fromArea));
   assert.deepEqual(report.pageErrors, []);
   report.passed = true;
 } catch (error) {

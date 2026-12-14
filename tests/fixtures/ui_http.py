@@ -1206,6 +1206,11 @@ def main():
                                 "UPDATE knowledge_fields SET cardinality='many' WHERE topic_id='t1' AND name_key='status'"
                             )
                         answer = record_touch_setup(command, request["page"], request["section"], request["source"])
+                    elif "--wiki-table-fixture" in sys.argv and request["method"] == "wiki_records_without_status":
+                        answer = command("knowledge.page_view_set", "record-table-without-status", {
+                            "section": request["section"], "kind": "table", "rows": "records", "order": "name",
+                            "columns": ["It settles", "From"],
+                        }, {"page_id": request["page"]}, {"view_revision": 2})
                     elif "--wiki-table-fixture" in sys.argv and request["method"] == "wiki_table_offer":
                         from fixtures.wiki_table_1013 import offer
                         answer = offer(command, request["wiki"], request["table"], request["agent"],

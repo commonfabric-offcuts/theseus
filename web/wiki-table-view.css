@@ -112,7 +112,7 @@
     text-decoration: none;
   }
   .topic-knowledge .wiki-records-table .wiki-table-link::after { inset: -.4rem -.25rem; }
-  .topic-knowledge .wiki-records-table .wiki-table-status {
+  .topic-knowledge .wiki-records-table :is(.wiki-table-status, .wiki-table-fact) {
     min-block-size: 1.5rem;
     min-inline-size: 2rem;
   }
