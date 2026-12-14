@@ -21,6 +21,17 @@ function pressableWords(frame, fact, className, text) {
   return words;
 }
 
+// The words beside a marked name, as pressable text.
+function flowing(frame, fact, marked) {
+  if (!marked?.matches('.wiki-fact-words')) return marked;
+  const button = marked.querySelector('.knowledge-fact-words');
+  const words = pressableWords(frame, fact, 'wiki-fact-rest', button.textContent);
+  words.setAttribute('aria-label', button.getAttribute('aria-label'));
+  button.replaceWith(words);
+  marked.onclick = event => { if (event.target === marked) words.click(); };
+  return marked;
+}
+
 // Facts read as one paragraph, and each sentence still opens its card.
 function addSentence(frame, fact, prose) {
   const ownLines = fact.words.includes('\n');
@@ -34,11 +45,7 @@ function addSentence(frame, fact, prose) {
     ? frame.factWords(fact, 'wiki-prose-sentence') : null;
   if (marked?.matches('.wiki-fact-words')) {
     marked.toggleAttribute('data-open-end', hasOpenEnd(fact.words));
-    const button = marked.querySelector('.knowledge-fact-words');
-    const words = pressableWords(frame, fact, 'wiki-fact-rest', button.textContent);
-    words.setAttribute('aria-label', button.getAttribute('aria-label'));
-    button.replaceWith(words);
-    marked.onclick = event => { if (event.target === marked) words.click(); };
+    flowing(frame, fact, marked);
     marked.addEventListener('click', event => {
       if (event.detail && frame.doc.getSelection()?.isCollapsed === false) event.stopPropagation();
     }, true);
@@ -69,7 +76,7 @@ function fieldRow(frame, fact) {
   row.dataset.factKey = factKey(fact);
   const field = frame.node('dt', 'wiki-field-label knowledge-small-caps', fact.field ?? fact.subject);
   const entry = frame.node('dd');
-  entry.append(frame.factWords({ ...fact, words: fact.value ?? fact.words }, 'wiki-value-words'));
+  entry.append(flowing(frame, fact, frame.factWords({ ...fact, words: fact.value ?? fact.words }, 'wiki-value-words')));
   mountQuestion(frame, fact, entry, 'fields');
   frame.attachFactDiscussion(entry, fact);
   row.append(field, entry);
@@ -199,7 +206,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       const key = frame.node('dt', 'wiki-field-label knowledge-small-caps', fact.field ?? fact.subject);
       key.prepend(mark);
       const entry = frame.node('dd');
-      entry.append(frame.factWords({ ...fact, words: fact.value ?? fact.words }, 'wiki-value-words'));
+      entry.append(flowing(frame, fact, frame.factWords({ ...fact, words: fact.value ?? fact.words }, 'wiki-value-words')));
       frame.attachFactDiscussion(entry, fact);
       row.append(key, entry);
       if (fact.answer_options) row.classList.add('wiki-section-fact');
