@@ -233,12 +233,12 @@ try {
   await menuChoice(topics[4], 'File to wiki…');
   await sheet.getByText("The facts waiting here need new pages, which File to wiki can't make yet.", { exact: true }).waitFor();
   assert.equal(await sheet.getByRole('checkbox').count(), 0);
-  assert.equal(await sheet.getByRole('button', { name: 'Ask archivist to read it', exact: true }).count(), 0);
+  assert.equal(await sheet.getByRole('button', { name: /^Ask / }).count(), 0);
   await press(sheet.getByRole('button', { name: 'Close', exact: true }));
   await open(noWiki);
   await menuChoice(noWiki, 'File to wiki…');
   await sheet.getByText('No wiki in this outcome yet.', { exact: true }).waitFor();
-  assert.equal(await sheet.getByRole('button', { name: 'Ask archivist to read it', exact: true }).count(), 0);
+  assert.equal(await sheet.getByRole('button', { name: /^Ask / }).count(), 0);
   console.log(`${engine}: lazy filing, Record recovery after Close and topic switches, Undo, Live and Off, keeper Ask, and long list passed`);
 } finally {
   await browser?.close();
