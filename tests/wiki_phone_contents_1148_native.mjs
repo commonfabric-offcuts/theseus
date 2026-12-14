@@ -127,6 +127,23 @@ try {
   const sheet = page.getByRole('dialog', { name: 'New page' });
   await sheet.waitFor();
   await sheet.getByRole('button', { name: 'Cancel', exact: true }).tap();
+
+  await search.tap();
+  await query.fill('Milo');
+  await rail.getByRole('button', { name: 'Milo', exact: true }).waitFor();
+  await page.route('**/api/view', async route => {
+    const { name, args } = route.request().postDataJSON();
+    if (name !== 'knowledge_wiki_contents' || args.wiki_id !== wiki) return route.continue();
+    return route.fulfill({ status: 403, json: { error: { code: 'FORBIDDEN', message: 'Wiki access ended.' } } });
+  });
+  const grass = contents.items.find(item => item.name === 'Harbor grass');
+  assert.equal((await control({ method: 'wiki_frame_rename', page: grass.id, name: 'Broadleaf grass' })).status, 'committed');
+  const unavailable = rail.getByText('This wiki is no longer available.', { exact: true });
+  await unavailable.waitFor();
+  await rail.getByRole('button', { name: 'Contents', exact: true }).tap();
+  assert.equal(await unavailable.isVisible(), true);
+  assert.equal(await list.getByRole('button', { includeHidden: true }).count(), 0);
+
   await back.tap();
   await page.getByRole('button', { name: 'Harbor Archive', exact: true }).tap();
   await frame.getByRole('heading', { name: 'Harbor Archive', exact: true }).waitFor();

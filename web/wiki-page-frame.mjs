@@ -355,8 +355,9 @@ export class WikiPageFrame {
     clearTimeout(this.searchTimer);
     const query = this.searchBox.value.trim();
     if (!query) {
-      this.paintContentsStatus('');
-      this.paintContents();
+      const recovering = this.contentsStatus.hasAttribute('data-recovery');
+      if (!recovering) this.paintContentsStatus('');
+      if (!recovering || this.contents.size) this.paintContents();
       return;
     }
     if (!refresh) this.contentsList.replaceChildren();
