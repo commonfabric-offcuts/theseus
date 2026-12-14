@@ -37,6 +37,7 @@ export class WikiPageFrame {
     Object.assign(this, { host, wiki, read, current, back, research });
     this.doc = host.ownerDocument;
     this.contents = new Map();
+    this.pageId = null;
     this.abort = new AbortController();
     this.article = this.node('section', 'wiki-page');
     this.rail = this.node('aside', 'wiki-contents');

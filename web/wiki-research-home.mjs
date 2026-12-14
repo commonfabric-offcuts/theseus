@@ -194,7 +194,9 @@ export class ResearchHome {
     const words = item.words || item.subject;
     if (key === 'concepts' || key === 'reading_list') {
       const title = item.year ? `${item.name} · ${item.year}` : item.name;
-      row.append(this.button(title, () => this.openPage(item.id), key + ':' + item.id, 'research-home-page'));
+      const open = this.button(title, () => this.openPage(item.id), key + ':' + item.id, 'research-home-page');
+      row.classList.add('research-home-link');
+      row.append(open);
       if (item.summary) row.append(this.node('p', 'research-home-description', item.summary));
       return row;
     }
@@ -203,9 +205,10 @@ export class ResearchHome {
     head.append(this.node('h4', 'research-home-question', words));
     row.append(head);
     if (key === 'frontier') {
-      if (item.why) row.append(this.node('p', 'research-home-description', item.why));
+      row.classList.add('research-home-frontier');
+      if (item.why) head.append(this.node('p', 'research-home-description', item.why));
       const actions = this.node('div', 'research-home-actions');
-      actions.append(this.actionButton('Keep', 'keep', item), this.actionButton('Drop', 'drop', item));
+      actions.append(this.actionButton('Drop', 'drop', item), this.actionButton('Keep', 'keep', item));
       row.append(actions);
       return row;
     }
@@ -219,6 +222,8 @@ export class ResearchHome {
     if (item.answer) {
       const answer = this.node('p', 'research-home-answer', item.answer.words);
       for (const source of item.answer.sources) answer.append(this.sourceNumber(source));
+      const others = count - item.answer.sources.length;
+      if (others > 0) answer.append(this.node('sup', 'research-home-source', '+' + others));
       row.append(answer);
     }
     if (item.find_out) {

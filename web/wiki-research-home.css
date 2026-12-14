@@ -50,7 +50,6 @@
   padding: .75rem .9rem;
   border: 1px solid var(--knowledge-line);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--knowledge-ink) 2%, var(--knowledge-paper));
   overflow-wrap: anywhere;
 }
 .research-home-row > a {
@@ -80,7 +79,9 @@
   line-height: 1.35;
 }
 .research-home-chip[data-status=answered] { color: var(--knowledge-accent); }
-.research-home-chip[data-status=contested] { color: var(--knowledge-amber); }
+.research-home-chip[data-status=contested] {
+  color: color-mix(in srgb, var(--knowledge-amber) 70%, var(--knowledge-ink));
+}
 
 .research-home-answer {
   margin: .4rem 0 0;
@@ -118,3 +119,46 @@
   margin-block-start: .65rem;
 }
 .research-home .research-home-row > .wiki-control { margin-block-start: .5rem; }
+
+/* A page or source: the whole row opens it. */
+.research-home-link {
+  position: relative;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: .55rem .8rem;
+}
+.research-home .research-home-link > .research-home-page { min-height: 0; margin: 0; }
+.research-home-link > .research-home-page::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.research-home-link:hover { background: color-mix(in srgb, var(--knowledge-ink) 5%, var(--knowledge-paper)); }
+.research-home-link > .research-home-description { margin: 0; font-size: .82rem; }
+.research-home-link:hover > .research-home-description {
+  color: color-mix(in srgb, var(--knowledge-muted) 90%, var(--knowledge-ink));
+}
+
+/* A Frontier question: its words, with Drop and Keep beside them. */
+.research-home-frontier {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem .75rem;
+  padding: .55rem .8rem;
+  border-style: dashed;
+}
+.research-home-frontier > .research-home-question-head {
+  flex: 1 1 14rem;
+  flex-direction: column;
+  align-items: stretch;
+  gap: .1rem;
+  min-width: 0;
+}
+.research-home-frontier .research-home-question { flex: none; font-size: 1rem; }
+.research-home-frontier .research-home-description { margin: 0; font-size: .82rem; }
+.research-home-frontier > .research-home-actions { flex: none; margin-block-start: 0; }

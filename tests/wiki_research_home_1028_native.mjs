@@ -52,7 +52,8 @@ try {
   assert.match(await home.getByRole('link', { name: 'Digest ›' }).getAttribute('href'), new RegExp(seeded.digest));
   await home.getByText('Answered · 4 sources').waitFor();
   const answered = home.locator('li[data-question-id]').filter({ hasText: 'Why did the eelgrass return?' });
-  assert.deepEqual(await answered.locator('sup').allTextContents(), ['1', '2', '3']);
+  assert.deepEqual(await answered.locator('sup').allTextContents(), ['1', '2', '3', '+1']);
+  assert.equal(await panel.locator('.wiki-contents-row[aria-current=page] .wiki-contents-name').textContent(), 'Tidal ecology');
   await home.getByText('Contested', { exact: true }).waitFor();
   await home.getByRole('button', { name: 'Tidal flow', exact: true }).waitFor();
   await home.getByRole('button', { name: 'The early estuary survey · 2024' }).waitFor();
@@ -128,7 +129,10 @@ try {
   });
   await frontier(paused).getByRole('button', { name: 'Keep' }).click();
   await home.getByRole('button', { name: 'Retry', exact: true }).waitFor();
-  await home.getByRole('button', { name: 'Tidal flow', exact: true }).click();
+  const conceptRow = home.locator('.research-home-link').filter({ hasText: 'Tidal flow' });
+  await conceptRow.scrollIntoViewIfNeeded();
+  const conceptBounds = await conceptRow.boundingBox();
+  await page.mouse.click(conceptBounds.x + conceptBounds.width - 12, conceptBounds.y + conceptBounds.height / 2);
   await panel.getByRole('heading', { name: 'Tidal flow', exact: true }).waitFor();
   let refuseHomeRead = true;
   await page.route('**/api/view', async route => {
@@ -216,6 +220,24 @@ try {
   await phone.getByRole('button', { name: 'Tidal ecology Learns' }).click();
   await phone.getByRole('heading', { name: 'Open questions', exact: true }).waitFor();
   assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth), 390);
+  const paperContrast = await phone.locator('.research-home').evaluate(home => {
+    const drawing = document.createElement('canvas').getContext('2d');
+    const luminance = color => {
+      drawing.fillStyle = color;
+      drawing.fillRect(0, 0, 1, 1);
+      const channel = value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      const [red, green, blue] = Array.from(drawing.getImageData(0, 0, 1, 1).data).map(value => channel(value / 255));
+      return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+    };
+    const surface = luminance(getComputedStyle(home.closest('.wiki-page-frame')).backgroundColor);
+    return Object.fromEntries(['.research-home-chip[data-status=contested]', '.research-home-description'].map(selector => {
+      const ink = luminance(getComputedStyle(home.querySelector(selector)).color);
+      return [selector, (surface + 0.05) / (ink + 0.05)];
+    }));
+  });
+  for (const [selector, ratio] of Object.entries(paperContrast)) {
+    assert.ok(ratio >= 4.5, selector + ' Paper contrast was ' + ratio.toFixed(2));
+  }
   await phone.screenshot({ path: join(output, 'research-home-390-paper.png'), fullPage: true });
   process.stdout.write('Research Home lazy loading, sources, links, Frontier Keep and Drop, and retry passed.\n');
 } finally {
