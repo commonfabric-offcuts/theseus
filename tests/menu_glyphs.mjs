@@ -45,6 +45,7 @@ export const glyphOf = label => (Object.hasOwn(GLYPH_OF, label) ? GLYPH_OF[label
 // grid (vb, its viewBox, where it differs), stroked in the text's colour, sw wide, filled where fill; or a character,
 // text. The original catalog is written here; unwatched is rendered from a pinned shipped module. Neither reads
 // today's web/glyphs.mjs, so a drawing blanked, swapped or redrawn there fails these checks (misdrawn below).
+const folderPlus = { d: 'M3 7V4h7l3 3h8v13H3Z M3 7h18 M12 10v7 M8.5 13.5h7' };
 export const APPROVED = Object.freeze({
   // Item 807's saved-answer tick, approved in #16679.
   'answer-saved': { vb: '0 0 16 16', sw: '2', d: 'M3.5 8.5l3 3 6-7' },
@@ -95,7 +96,8 @@ export const APPROVED = Object.freeze({
   star: { d: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z' },
   starred: { d: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z', fill: true },
   pencil: { d: 'M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16z M13.5 6.5l4 4' },
-  'new-dossier': { d: 'M3 7V4h7l3 3h8v13H3Z M3 7h18 M12 10v7 M8.5 13.5h7' },
+  'folder-plus': folderPlus,
+  'new-dossier': folderPlus,
   quote: { text: '❝' },
   openpage: { vb: '0 0 20 20', sw: '1.7', d: 'M11.5 3.5h5v5M16.5 3.5l-6 6M8.5 4.5h-4v11h11v-4' },
   // Item 942, the settings gear approved in #20542.
@@ -132,6 +134,7 @@ export const APPROVED = Object.freeze({
 // topic's New message button's own drawing, and its tray the Reader's archive button's, whatever either draws.
 export const FROM = Object.freeze({
   pencil: '#new-message > [data-pencil-glyph]',
+  'folder-plus': '#new-message > [data-folder-plus-glyph]',
   'new-dossier': '#new-message > [data-folder-plus-glyph]',
   archive: '#reader-aside svg',
 });

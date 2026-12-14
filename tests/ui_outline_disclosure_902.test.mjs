@@ -93,7 +93,13 @@ async function fixture(t, { storage = memory(), actor = 'reader', instance = 'fi
   doc.getElementById = id => [...doc.body.descendants()].find(node => node.id === id) ?? null;
   doc.querySelector = selector => selector === '#main > .topic-header' ? null : doc.body.querySelector(selector);
   doc.defaultView = { matchMedia: () => ({ matches: phone }), MutationObserver: class { observe() {} disconnect() {} } };
-  const pencil = doc.createElement('button'); pencil.id = 'new-message'; pencil.append(doc.createElement('svg')); doc.body.append(pencil);
+  const create = doc.createElement('button'); create.id = 'new-message';
+  for (const drawing of ['pencil', 'folder-plus']) {
+    const svg = doc.createElement('svg');
+    svg.setAttribute(`data-${drawing}-glyph`, '');
+    create.append(svg);
+  }
+  doc.body.append(create);
   const rail = doc.createElement('aside'); rail.id = 'rail'; rail.className = 'rail'; doc.body.append(rail);
   const host = doc.createElement('div'); host.id = 'outline'; rail.append(host);
   globalThis.document = doc;
