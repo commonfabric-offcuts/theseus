@@ -89,6 +89,10 @@ class WikiSuggestions:
                    "'suggestion_group','parked_suggestion_group','suggestion_name')",
                    (fact_id,))
 
+    @staticmethod
+    def _has_open_wiki_suggestions(db, wiki):
+        return db.execute("SELECT 1 " + OPEN_GROUPS + " LIMIT 1", _group_params(wiki)).fetchone() is not None
+
     def _view_knowledge_wiki_suggestions(self, db, actor, args):
         wiki = self._proposal_wiki(db, actor, args.get("wiki_id"))
         params = _group_params(wiki)
@@ -118,7 +122,11 @@ class WikiSuggestions:
                     "last_ms": group["last_ms"],
                     "open_facts": [{"fact_id": row["fact_id"], "fact_revision": row["fact_revision"]} for row in rows]}
 
-        return _bounded_page({"instance_id": self.instance_id, "wiki_id": wiki["id"], "count": total},
+        topic = self._topic(db, actor, wiki["topic_id"])
+        return _bounded_page({"instance_id": self.instance_id, "wiki_id": wiki["id"], "count": total,
+                              "can_create": self._wiki_may_create(db, topic, actor),
+                              "can_dismiss": self._actor_kind(db, actor) == "human"
+                              and self._closed(db, wiki["workspace_id"]) is None},
                              groups, PREVIEW_LIMIT, item, lambda row: [row["last_ms"], row["id"]])
 
     @staticmethod

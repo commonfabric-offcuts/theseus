@@ -455,3 +455,36 @@ body:has(.wiki-proposal-queue) .wiki-proposal-notice { bottom: calc(4.5rem + env
 }
 
 .wiki-keeper-status { font-size: .875rem; }
+
+.wiki-proposal-actions[hidden] { display: none; }
+.wiki-suggestion-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem .9rem;
+  padding: .65rem .8rem;
+  border: 1px solid var(--knowledge-line);
+  border-radius: .5rem;
+  overflow-wrap: anywhere;
+}
+
+.wiki-suggestion-words { flex: 1 1 14rem; min-width: 0; }
+.wiki-suggestion-words > * { margin: 0; }
+.wiki-suggestion-words > .wiki-suggestion-name { margin-block: .15rem; }
+.wiki-suggestion-count { color: var(--knowledge-muted); font-size: .85rem; line-height: 1.4; }
+.topic-knowledge .wiki-suggestion-start:enabled {
+  border-color: var(--knowledge-accent);
+  background: var(--knowledge-accent);
+  color: var(--knowledge-paper);
+}
+
+.wiki-suggestion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+
+.wiki-suggestions { margin-block: .75rem; }
+.wiki-suggestion-more { margin-block-start: .35rem; color: var(--knowledge-muted); }
+.wiki-suggestion-other { margin-block: .2rem .4rem; padding-inline-start: 1.5rem; }
+.wiki-suggestion-other button { white-space: normal; overflow-wrap: anywhere; text-align: start; }

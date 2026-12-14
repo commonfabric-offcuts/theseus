@@ -42,6 +42,7 @@ export class WikiPageFrame {
     if (proposals) {
       const binding = proposals.envelope({ expected: {} });
       this.proposalKey = JSON.stringify(['wiki-proposed', binding.instance_id, binding.expected.authority, wiki.id]);
+      this.suggestionKey = this.proposalKey + ':suggestion';
     }
     this.article = this.node('section', 'wiki-page');
     this.rail = this.node('aside', 'wiki-contents');
@@ -197,6 +198,12 @@ export class WikiPageFrame {
       for (const page of result.items) this.contents.set(page.id, page);
       this.contentsCursor = result.next_cursor;
       this.contentsCount.textContent = result.page_count.toLocaleString();
+      this.hasSuggestions = result.has_suggestions === true;
+      if (this.proposalQueue) {
+        this.proposalQueue.hasSuggestions = this.hasSuggestions;
+        this.proposalQueue.keeperName = result.wiki.keeper_name;
+        this.proposalQueue.wikiName = result.wiki.name;
+      }
       this.setProposedCount(result.proposed_count, result.has_set_aside);
       if (!this.pageId && !this.proposalOpening &&
           (!this.overviewDrawn || previousName !== this.wiki.name || this.overviewKeeps !== this.wiki.keeps)) {
@@ -337,10 +344,11 @@ export class WikiPageFrame {
   setProposedCount(count, hasSetAside = this.hasSetAside) {
     this.proposedCount = count;
     this.hasSetAside = hasSetAside;
-    const pending = this.proposals?.pendingActions.has(this.proposalKey);
-    this.proposed.hidden = !count && !hasSetAside && !pending && !this.proposalOpening;
+    const pending = this.proposals?.pendingActions;
+    const pendingChange = pending?.has(this.proposalKey) || pending?.has(this.suggestionKey);
+    this.proposed.hidden = !count && !hasSetAside && !this.hasSuggestions && !pendingChange && !this.proposalOpening;
     const label = count ? '✦ Proposed · ' + count.toLocaleString()
-      : hasSetAside ? 'Set-aside facts' : '✦ Proposed';
+      : hasSetAside && !this.hasSuggestions ? 'Set-aside facts' : '✦ Proposed';
     if (this.proposed.textContent !== label) this.proposed.textContent = label;
   }
 
@@ -355,7 +363,7 @@ export class WikiPageFrame {
 
   async openProposed() {
     if (this.proposalOpening || !this.proposals) return;
-    const showSetAside = !this.proposedCount && this.hasSetAside;
+    const showSetAside = !this.proposedCount && !this.hasSuggestions && this.hasSetAside;
     this.closePage();
     const opening = this.proposalOpening = {};
     const current = () => this.active() && this.proposalOpening === opening;
@@ -369,8 +377,23 @@ export class WikiPageFrame {
       if (!current()) return;
       this.proposalQueue = new WikiProposed({
         ...this.proposals, host: this.pageBody, wikiId: this.wiki.id, current, showSetAside,
-        topicId: this.wiki.topic_id, pendingKey: this.proposalKey,
+        topicId: this.wiki.topic_id, pendingKey: this.proposalKey, suggestionKey: this.suggestionKey,
         read: this.read, wikiCurrent: () => this.active(),
+        hasSuggestions: this.hasSuggestions, keeperName: this.wiki.keeper_name, wikiName: this.wiki.name,
+        startWiki: this.proposals.startWiki && ((suggestion, opener) =>
+          this.proposals.startWiki({ wikiId: this.wiki.id, suggestion, opener, current,
+            failed: words => this.proposalQueue.notice(words),
+            restoreFocus: () => {
+              if (!current()) return;
+              const focus = opener.isConnected && !opener.disabled ? opener : this.proposalQueue.heading;
+              focus.focus({ preventScroll: true });
+            },
+            created: async wiki => {
+              if (!current()) return;
+              await this.refreshAfterProposalChange();
+              if (!current()) return;
+              showDossierUndo(this.doc, 'Created “' + wiki.name + '”', () => this.openWiki(wiki), undefined, 'Open');
+            } })),
         countChanged: count => this.setProposedCount(count),
         changed: () => this.refreshAfterProposalChange(),
       });
