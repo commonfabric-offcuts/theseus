@@ -68,6 +68,7 @@ try {
     const notice = page.locator('.connection-toast');
     const writing = page.locator('#inline-writing-body');
     const press = locator => phone ? locator.tap() : locator.click();
+    const sent = words => page.locator('#messages .md-block').and(page.getByText(words, { exact: true }));
     try {
       const { origin, token } = await control({ method: 'ready' });
       await page.addInitScript(look => localStorage.setItem('theseus-look', look), look);
@@ -85,7 +86,7 @@ try {
         const words = 'HTTP still works when the live socket is blocked.';
         await writing.fill(words);
         await press(page.locator('#inline-send'));
-        await page.locator('#messages').getByText(words, { exact: true }).waitFor();
+        await sent(words).waitFor();
         await notice.waitFor({ state: 'detached' });
         report.passed = true;
         console.log(engine, width, look, name, 'passes');
@@ -201,8 +202,8 @@ try {
       }
       assert.equal(await page.evaluate(() => globalThis.keptDocument), true);
       if (seconds === 5) {
-        await page.locator('#messages').getByText(words, { exact: true }).waitFor();
-        assert.equal(await page.locator('#messages').getByText(words, { exact: true }).count(), 1);
+        await sent(words).waitFor();
+        assert.equal(await sent(words).count(), 1);
       } else assert.equal(await writing.inputValue(), words);
       if (seconds === 70) {
         assert.equal(await notice.locator('.connection-copy').innerText(), phone ? 'Updated.' : 'Theseus is updated.');
