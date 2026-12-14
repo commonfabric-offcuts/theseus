@@ -66,12 +66,18 @@ try {
       assert.equal(await diagram.getByRole('heading').textContent(), 'Harbor diagram.png');
       await diagram.screenshot({ path: join(output, (phone ? 'phone' : 'desktop') + '-picture.png') });
 
-      await closeCard();
-      await diagram.getByText('File no longer available', { exact: true }).waitFor();
-      assert.equal(await picture.count(), 0);
+      // Reading on to another fact, or leaving the card, keeps the picture on screen. Only Download expires.
+      const shown = () => picture.evaluate(image => image.complete && image.naturalWidth > 0 && image.getClientRects().length > 0);
+      await (phone ? closeCard() : showFact(2));
+      await diagram.getByText('To download, open this file again', { exact: true }).waitFor();
+      assert.ok(await shown(), 'the picture stays after its card');
       assert.equal(await diagram.locator('a[href]').count(), 0);
+      await page.reload();
+      await page.locator('body[data-ready=true]').waitFor();
+      assert.ok(await shown(), 'the picture stays after the board reloads');
       await diagram.close();
 
+      await page.getByRole('tab', { name: /^Knowledge/ }).click();
       await showFact(2);
       const notes = await openFile('Harbor notes.txt');
       await notes.getByRole('link', { name: 'Download', exact: true }).waitFor();

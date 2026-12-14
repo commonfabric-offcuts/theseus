@@ -187,16 +187,12 @@ export async function openAttachment(control, { name, size, read, current, notic
       picture.src = urls.createObjectURL(bytes);
     }
     releaseDownload = () => {
-      if (picture && !tab.closed && picture.hasAttribute('src')) {
-        urls.revokeObjectURL(picture.src);
-        picture.removeAttribute('src');
-        picture.remove();
-      }
       // A closed tab has already released the URLs it created.
       if (!tab.closed && download.href === url) {
         urls.revokeObjectURL(url);
         download.removeAttribute('href');
-        download.textContent = 'File no longer available';
+        // The picture stays, as a PDF's tab does: its URL belongs to this tab and goes when the tab closes.
+        download.textContent = picture ? 'To download, open this file again' : 'File no longer available';
       }
       downloads?.delete(releaseDownload);
     };
