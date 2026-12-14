@@ -58,7 +58,11 @@ try {
   await card.getByText('Sources', { exact: true }).waitFor();
   await close.click();
   await table.scrollIntoViewIfNeeded();
-  assert.ok((await table.boundingBox()).width <= 610);
+  const tableFrame = frame.locator('.wiki-records-table');
+  await page.waitForFunction(element => getComputedStyle(element).maxInlineSize === '610px',
+    await tableFrame.elementHandle());
+  const desktopWidth = (await tableFrame.boundingBox()).width;
+  assert.ok(desktopWidth <= 610, 'the visible desktop table is ' + desktopWidth + 'px wide');
   await page.screenshot({ path: join(output, 'desktop-black.png') });
   const look = name => page.getByRole('button', { name, exact: true });
   await look('Paper').click();
