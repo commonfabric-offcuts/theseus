@@ -274,6 +274,7 @@ export class WikiNoteMentions {
   card(row) {
     const name = actorName(this.people.get(row.recipient) ?? { id: row.recipient });
     const card = this.node(row.answer ? 'details' : 'article', 'wiki-notes-mention');
+    card.dataset.deckReadControl = '';
     const sent = Number.isFinite(row.sent_ms) && new Date(row.sent_ms);
     const heading = this.node(row.answer ? 'summary' : 'div', 'wiki-notes-mention-by',
       row.answer ? `↳ ${name} answered` : name);

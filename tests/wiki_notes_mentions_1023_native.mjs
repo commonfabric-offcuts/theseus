@@ -137,12 +137,19 @@ try {
 
     await text();
     const moved = pause();
-    await writing.fill(agentParagraph + '\n\n' + before + '\n\n' + personParagraph);
+    await writing.fill(before + '\n\n## Follow-up\n\n' + agentParagraph + '\n\n' + personParagraph);
     assert.equal((await moved).status, 'committed');
     await cards();
     await row.getByText('The pier opens at dawn.', { exact: true }).waitFor();
-    assert.ok(await editor.locator('.deck-opening').evaluate(node =>
-      node.firstElementChild.matches('.wiki-notes-mention-row')));
+    const movedCard = editor.locator('.deck-card').filter({ hasText: 'Follow-up' });
+    const movedAnswer = movedCard.getByText('The pier opens at dawn.', { exact: true });
+    await movedAnswer.waitFor();
+    await movedCard.locator('summary').press('Enter');
+    await movedAnswer.waitFor({ state: 'hidden' });
+    assert.equal(await editor.locator('.deck-writing').count(), 0);
+    await movedCard.locator('summary').click();
+    await movedAnswer.waitFor();
+    assert.equal(await editor.locator('.deck-writing').count(), 0);
     assert.deepEqual(new Set((await mentions()).items.map(item => item.message_id)),
       new Set(initial.map(item => item.message_id)));
     await page.screenshot({ path: join(output, `mentions-${width}.png`) });
