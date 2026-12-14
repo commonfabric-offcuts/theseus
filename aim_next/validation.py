@@ -345,7 +345,7 @@ VIEWS = {
     "knowledge_page_sources": {"page_id", "cursor", "limit"},
     "knowledge_page_source_facts": {"page_id", "kind", "ref", "cursor", "limit"},
     "knowledge_question_answers": {"wiki_id", "page_id", "fact_id", "cursor", "limit"},
-    "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit"},
+    "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit", "settings_only"},
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
     "knowledge_page_mentions_in": {"page_id", "cursor", "limit"},
     "knowledge_page_note_mentions": {"page_id", "cursor", "limit"},
