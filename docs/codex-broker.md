@@ -152,9 +152,10 @@ type that retains the `id`, `status`, `items` and `error` the host reads.
 Apply the pin when switching the hosted runner and broker to the prepared
 runtime. Keep `0.167.0-alpha.3.2` installed, preserve the pre-upgrade Codex
 home snapshot, and pair a binary rollback with the broker and host code
-reviewed for that version. Confirm every hosted route specifies
+reviewed for that version. Confirm every active hosted route specifies
 `gpt-6.2-sol` and its saved effort before switching. Build Master's pin and
-model also live in its hosted runner route.
+model also live in its hosted runner route. Reconcile the copied routes
+with the runner's `thread_replaced` events before testing saved threads.
 
 ### Previous runtime
 
