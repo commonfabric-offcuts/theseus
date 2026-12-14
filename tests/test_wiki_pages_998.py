@@ -151,7 +151,8 @@ class WikiPageCase(ReaderCase):
         self.assertNotIn("removed-file", by_ref)
 
         for _ in range(2):
-            a = self.facts_by_source(page, message, limit=1)
+            a = self.facts_by_source(page, message, limit=1, cursor=None)
+            self.assertEqual(a, self.facts_by_source(page, message, limit=1))
             b = self.facts_by_source(page, message, limit=1, cursor=a["next_cursor"])
             self.assertCountEqual([a["items"][0]["fact_id"], b["items"][0]["fact_id"]], [first, second])
             self.assertIsNone(b["next_cursor"])

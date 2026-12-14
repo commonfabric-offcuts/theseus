@@ -79,6 +79,8 @@ def _placement(row):
 
 
 def page_cursor(view, cursor):
+    if view == "knowledge_page_source_facts" and cursor is None:
+        return
     if view == "knowledge_page_sources":
         if (not isinstance(cursor, list) or len(cursor) != 2 or cursor[0] not in SOURCE_KINDS
                 or not isinstance(cursor[1], str) or not cursor[1]
@@ -427,8 +429,9 @@ class WikiPages(WikiNotes, WikiFactLinks):
         window = max(SOURCE_FACT_WINDOW_MIN, limit)
         params = dict(page=page["id"], workspace=page["workspace_id"], kind=kind, ref=ref, limit=window + 1)
         query = PAGE_SOURCE_FACTS
-        if "cursor" in args:
-            state, section, created, fact_id = args["cursor"]
+        after = args.get("cursor")
+        if after is not None:
+            state, section, created, fact_id = after
             params.update(state=state, section=section, created=created, id=fact_id)
             query += AFTER_VALUE
         rows = db.execute(query + " ORDER BY f.section,f.created_ms DESC,f.id LIMIT :limit", params).fetchall()

@@ -371,7 +371,8 @@ cited source, with optional `cursor` and `limit`. It returns current facts
 on that page that cite a readable version of the source. Each item includes
 `fact_id`, `fact_revision`, `topic_id`, `subject`, `words`, `state`,
 `section`, and `created_ms`. The view checks source access again and returns
-an empty result for an unreadable source. It examines a bounded window of
+an empty result for an unreadable source. A null or omitted cursor starts the
+read. It examines a bounded window of
 the page's current facts. Follow `next_cursor` even if the window has no
 matching facts.
 
