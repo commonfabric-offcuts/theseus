@@ -159,9 +159,10 @@ class OutlineOrder:
                 if len(known) != len(places):
                     raise Refusal("INVALID_ARGUMENT", "Each topic in this order must be one of this outcome's")
         else:
+            ids = places
             on = {value for (value,) in db.execute("SELECT m.workspace_id FROM json_each(?) AS j JOIN workspace_members AS m "
                                                    "ON m.workspace_id=j.value AND m.actor_id=?", (encoded, actor))}
-            if len(on) != len(places):
+            if len(on) != len(ids):
                 # The same words for an outcome that does not exist, so a refusal tells nobody it does.
                 raise Refusal("FORBIDDEN", "You can only place the outcomes you are on")
         row = self._order_row(db, actor, within)
