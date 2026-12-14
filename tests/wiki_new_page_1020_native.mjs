@@ -221,7 +221,8 @@ try {
   const footer = phoneSheet.locator('.wiki-new-actions');
   const phoneNote = phoneSheet.getByLabel('Start with', { exact: true });
   assert.ok(Math.abs(bounds.width - 390) < 1 && Math.abs(bounds.height - 750) < 1, JSON.stringify(bounds));
-  assert.ok((await phoneNote.boundingBox()).width > bounds.width - 100);
+  const noteBounds = await phoneNote.boundingBox();
+  assert.ok(noteBounds.width > bounds.width - 100 && noteBounds.height >= 112, JSON.stringify(noteBounds));
   assert.equal(await phoneNote.evaluate(node => getComputedStyle(node).fontSize), '16px');
   assert.ok((await phoneSheet.getByRole('button', { name: 'Add pictures to instructions' }).boundingBox()).height >= 44);
   assert.equal(await phoneSheet.locator('kbd').isVisible(), false);

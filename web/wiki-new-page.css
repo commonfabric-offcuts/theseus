@@ -120,7 +120,8 @@
   .wiki-new-page :is(button, input:not([type=file])),
   .wiki-new-page .wiki-new-kinds button { min-height: 44px; }
   .wiki-new-page :is(input:not([type=file]), textarea) { font-size: 16px; }
-  .wiki-new-page .wiki-new-composer textarea { min-height: 8rem; }
+  /* The shared mobile composer sets a 44 px minimum with !important. */
+  .wiki-new-page .wiki-new-composer textarea { min-height: 8rem !important; }
   .wiki-new-page .wiki-new-photo-circle { width: 44px; height: 44px; }
   .wiki-new-page .wiki-new-kinds button, .wiki-new-page .wiki-control, .wiki-new-create { font-size: .875rem; }
   .wiki-new-create kbd { display: none; }
