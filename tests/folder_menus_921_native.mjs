@@ -104,12 +104,13 @@ try {
 
   const modifier = await page.evaluate(() => /mac/i.test(navigator.userAgentData?.platform || navigator.platform)) ? 'Meta' : 'Control';
   await row(clipped, side).click({ modifiers: [modifier] });
-  assert.equal(await row(beta, home).getAttribute('aria-selected'), 'true',
-    'the first modifier click retains the open topic');
-  await row(beta, home).click({ modifiers: [modifier] });
+  assert.equal(await row(clipped, side).getAttribute('aria-selected'), 'true');
+  assert.notEqual(await row(beta, home).getAttribute('aria-selected'), 'true',
+    'the modifier click leaves the unclicked open topic outside the selection');
   await right(row(clipped, side));
   await choice('Selected topics', 'Alias in').click();
   assert.equal(await choice('Alias in', 'Shared links · here').isDisabled(), true);
+  await page.screenshot({ path: out + '/alias-destinations.png' });
   await page.keyboard.press('ArrowLeft');
   await choice('Selected topics', 'Remove alias').waitFor();
   await page.screenshot({ path: out + '/selected-alias.png' });

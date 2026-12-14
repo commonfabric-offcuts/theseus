@@ -2596,7 +2596,10 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
       }
       anchorDepth--; restoreListAnchor(saved, { painted: true });
       restoreWindows?.();
-      anchorWatch?.interaction.rebase();
+      // A passive repaint only needs a baseline for later frames. Keep
+      // the current baseline synchronous when a person owns the place.
+      const afterFrame = !interaction && !act && !closingWriting && !typingField(document.activeElement);
+      anchorWatch?.interaction.rebase({ afterFrame });
       rememberListAnchor();
     }
   };
@@ -3399,7 +3402,7 @@ const messageCards = {
 };
 
 function exchangePlaceholder(item) {
-  const entry = node('span');
+  const entry = node('span', undefined, 'exchange-placeholder');
   Object.assign(entry.dataset, { id: item.id, seq: String(item.seq), exchangePlaceholder: '' });
   entry.hidden = true;
   return entry;
@@ -9224,6 +9227,8 @@ async function initialize() {
       topicAgents?.day?.paintComposer();
       topicAgents?.page?.topicRoster?.paintFirst();
     },
+    starBehindComposerBackdrop: event => panes.outline?.dossiers.starBehindBackdrop(event),
+    composerBackdropClicked: (event, star) => panes.outline?.dossiers.openWindowFromBackdrop(event, star),
     recipientsPainted: names => { if (here?.conversation || answering.size) answeredBy(inline, $('inline-composer').querySelector('.audience'), names, Boolean(here?.conversation)); },
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
@@ -12705,17 +12710,29 @@ function floatStarredPage(id, opener) {
 const openingStarredDossiers = new Set();
 function floatStarredDossier({ id: topicId, message: root }, opener) {
   const windows = messageWindows;
-  if (!windows?.current() || !windows.desktop.matches) return false;
+  if (!windows) return false;
+  if (!windows.desktop.matches) {
+    panes.outline?.menus.notice('Widen this page to open dossier windows.', opener);
+    return true;
+  }
+  if (!windows.current()) return false;
   if (topicId !== topic?.id) return windows.openRemote(topicId, root, { opener });
+  const open = () => {
+    if (!windows.openDossierWindow(root, { opener }) && windows.canOpen()) {
+      status('The dossier window could not be opened here.');
+    }
+  };
   if (feedMessages().has(root)) {
-    windows.openDossierWindow(root, { opener });
+    open();
   } else if (!openingStarredDossiers.has(root) && windows.canOpen()) {
     const current = () => windows === messageWindows && windows.current() && opener.isConnected;
     openingStarredDossiers.add(root);
     void run(async () => {
       try {
         const loaded = await loadDossierMembers(root, null, null, current, { background: true, pin: root });
-        if (loaded && current()) windows.openDossierWindow(root, { opener });
+        if (!current()) return;
+        if (loaded) open();
+        else status('The dossier window could not be opened here.');
       } finally {
         openingStarredDossiers.delete(root);
       }

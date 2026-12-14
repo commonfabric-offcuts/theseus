@@ -47,6 +47,11 @@ COVER_WAIT_BACKFILL = [
 COVER_WAIT_DOWN = ["DROP TABLE cover_waiting"]
 _MET_OWNER_KEY = "cover_waiting_met_owner:"
 _MET_COUNTS_READY = "cover_waiting_met_counts_v1"
+# Use the global expression index only when its useful range is small. The
+# capped probe bounds the cost even if other owners have many old revisions.
+_GLOBAL_PAYLOAD_LIMIT = 1024
+_INDEXED_PAYLOAD = "a.kind='cover' AND json_extract(a.value,'$.payload.message_id') > ''"
+
 _CURRENT_COVER_ACT = ("(SELECT b.id FROM message_acts b WHERE b.message_id=m.id "
                       "AND b.kind='cover' AND b.owner='' ORDER BY b.revision DESC LIMIT 1)")
 
@@ -303,7 +308,18 @@ class Covers:
     def _pending_payload_covers(self, db, actor, workspace_id, topics, *, roots=None):
         # An unaccepted payload is actionable even on a cover with no explicit waiting row.
         prefix = ""
-        if workspace_id is None and topics is None:
+        if workspace_id is None and topics is None and db.execute(
+            "SELECT 1 FROM message_acts a INDEXED BY cover_payloads WHERE " + _INDEXED_PAYLOAD
+            + " LIMIT 1 OFFSET ?", (_GLOBAL_PAYLOAD_LIMIT,),
+        ).fetchone() is None:
+            # Cover writers have always required a nonempty message ID, even
+            # before newer payload fields existed. Seek those indexed entries.
+            candidates = ("message_acts a INDEXED BY cover_payloads "
+                          "CROSS JOIN messages m ON m.id=a.message_id AND m.seq=a.seq "
+                          "CROSS JOIN topics t ON t.id=a.topic_id JOIN workspaces w ON w.id=t.workspace_id ")
+            scope = ("AND " + _INDEXED_PAYLOAD + " "
+                     "AND a.id=" + _CURRENT_COVER_ACT + " ")
+        elif workspace_id is None and topics is None:
             # The owner alone can accept a payload. Within their active topics,
             # each indexed step jumps past all revisions for the last message.
             prefix = (

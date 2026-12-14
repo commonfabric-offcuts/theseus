@@ -180,7 +180,7 @@ test('1048 an immediate Images Archive round trip preserves each image column', 
 test('1048 a removed selected replica takes its surviving neighbour through KeyTree', () => {
   for (const at of [0, 2, 3]) {
     const f = cursorFixture(), before = f.rail.treeRows(), selected = before.find(r => r.el === f.archived[at]);
-    const tree = Object.assign(Object.create(KeyTree.prototype), { doc: f.doc, list: () => f.rail.treeRows(),
+    const tree = Object.assign(Object.create(KeyTree.prototype), { doc: f.doc, rows: () => f.rail.treeRows(),
       fallback: (...args) => f.rail.missingRow(...args), previousRows: before, current: selected.el, currentKey: selected.key,
       chosen: true, wanted: true, marked: new Set(before.map(r => r.el)) });
     selected.el.remove(); f.doc.activeElement = f.doc.body; tree.refresh();
@@ -201,7 +201,7 @@ test('1048 images sharing a message keep distinct cursor keys and return columns
 
 test('1048 hiding the whole shelf and showing it again retains dossier2 as the kept place', () => {
   const f = cursorFixture({ pipeline: true }), before = f.rail.treeRows(), selected = before.find(r => r.el === f.archived[1]);
-  const tree = Object.assign(Object.create(KeyTree.prototype), { doc: f.doc, list: () => f.rail.treeRows(),
+  const tree = Object.assign(Object.create(KeyTree.prototype), { doc: f.doc, rows: () => f.rail.treeRows(),
     fallback: (...args) => f.rail.missingRow(...args), previousRows: before, current: selected.el, currentKey: selected.key,
     chosen: true, wanted: false, marked: new Set(before.map(r => r.el)) });
   f.shelf.hidden = true; tree.refresh(); assert.equal(tree.currentKey, selected.key);

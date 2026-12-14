@@ -37,12 +37,12 @@ export function keepLineRoom(main, list) {
     if (room !== kept()) main.style.setProperty('--line-room', `${room}px`);
   };
   const measure = () => { if (!frame) frame = win.requestAnimationFrame(fit); };
-  new win.MutationObserver(records => { if (records.some(record => record.type === 'childList' ? record.target === list : record.target.classList?.contains('new-line'))) fit(); })
+  new win.MutationObserver(records => { if (records.some(record => record.type === 'childList' ? record.target === list : record.target.classList?.contains('new-line'))) measure(); })
     .observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
   new win.ResizeObserver(measure).observe(main);
   win.addEventListener('resize', fit);
   win.addEventListener('scroll', () => { if (kept() > needed) fit(); }, { passive: true });
-  fit();
+  measure();
 }
 
 // Where main's own content ends, in the window's coordinates, with its padding below and without the room: the
