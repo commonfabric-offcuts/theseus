@@ -93,6 +93,7 @@ try {
   try {
     await open.click();
     await sheet.waitFor();
+    assert.equal(contentsHeld, true);
     assert.match(await sheet.getByRole('link', { name: '(change in topic settings)' }).getAttribute('href'),
       /topic=t1#act=topic-settings$/);
   } finally {
@@ -221,6 +222,14 @@ try {
   const retired = await view('memory_current', { item_id: made.notes_page_id });
   assert.ok(retired.deleted || retired.error?.code === 'PAGE_DELETED', JSON.stringify(retired));
   report.verified.push('Undo retires the created page and Notes and preserves the original page');
+
+  await open.click();
+  await name.fill('Dr. Priya Patel');
+  const titled = receipt('knowledge.wiki_page_create');
+  await create.click();
+  committed(await titled);
+  await frame.getByRole('heading', { name: 'Dr. Priya Patel', exact: true }).waitFor();
+  assert.equal(await frame.locator('.wiki-page-avatar').textContent(), 'PP');
   await finishReads(page);
   await page.close();
 

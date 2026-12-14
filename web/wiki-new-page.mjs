@@ -5,12 +5,12 @@ import { imageTypes } from './upload-state.mjs';
 import { fileDigest } from './uploads.mjs';
 import { namedPastedImage, pasteImages } from './writing-helpers.mjs';
 import { routeHref } from './topic-navigation.mjs';
+import { wikiInitials, wikiPersonTitle } from './wiki-page-name.mjs';
 
 const basicKinds = ['Person', 'Pet', 'Place', 'Thing', 'Project', 'Organization', 'Money'];
 const clean = words => words.trim().replace(/\s+/gu, ' ');
-const personTitle = /^(?:Dr|Mr|Mrs|Ms|Mx)\.?(?=\s|$)\s*/iu;
 const kindRules = [
-  [personTitle, 'Person'],
+  [wikiPersonTitle, 'Person'],
   [/\b(?:dental|clinic|bank|insurance|school|builders|inc|llc|company|hospital)\b/iu, 'Organization'],
   [/\b(?:house|lane|street|cabin|cottage|apartment)\b/iu, 'Place'],
   [/\b(?:car|subaru|honda|toyota|bike|boat)\b/iu, 'Thing'],
@@ -19,8 +19,7 @@ const kindRules = [
   [/^\p{Lu}[\p{L}\p{M}'’-]* \p{Lu}[\p{L}\p{M}'’-]*$/u, 'Person'],
 ];
 const suggestKind = name => kindRules.find(([pattern]) => pattern.test(name))?.[1] ?? null;
-const initials = words => clean(words).replace(personTitle, '').split(' ').slice(0, 2)
-  .map(part => [...part][0]).join('').toUpperCase() || '＋';
+const initials = words => wikiInitials(words) || '＋';
 const styles = new WeakMap();
 
 export function loadWikiNewPageStyle(doc) {

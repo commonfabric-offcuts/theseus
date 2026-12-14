@@ -1,4 +1,5 @@
 import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { wikiInitials } from './wiki-page-name.mjs';
 
 const firstKinds = ['people', 'pets', 'places', 'things', 'projects', 'organizations', 'money'];
 const kinds = {
@@ -30,9 +31,6 @@ const categoryOf = kind => {
   const key = kind.trim().toLowerCase();
   return Object.hasOwn(kinds, key) ? kinds[key] : key || 'pages';
 };
-
-const initialsOf = name => name.trim().split(/\s+/u).slice(0, 2)
-  .map(part => Array.from(part)[0]).join('').toLocaleUpperCase();
 
 export class WikiPageFrame {
   constructor({ host, wiki, read, current, back, factCard, writing, openWiki }) {
@@ -227,7 +225,7 @@ export class WikiPageFrame {
     const active = this.pageId === (page?.id ?? null);
     const button = this.button('', () => page ? this.openPage(page.id, true) : this.openOverview(), 'wiki-contents-row');
     const name = page?.name ?? this.wiki.name;
-    const icon = this.node('span', 'wiki-avatar', initialsOf(name));
+    const icon = this.node('span', 'wiki-avatar', wikiInitials(name));
     icon.setAttribute('aria-hidden', 'true');
     const label = this.node('span', 'wiki-contents-name', name);
     button.title = name;
@@ -385,7 +383,7 @@ export class WikiPageFrame {
     const page = this.page;
     const header = this.node('header', 'wiki-page-header');
     header.toggleAttribute('data-long-title', [...page.name].length > 48);
-    const avatar = this.node('span', 'wiki-avatar wiki-page-avatar', initialsOf(page.name));
+    const avatar = this.node('span', 'wiki-avatar wiki-page-avatar', wikiInitials(page.name));
     avatar.setAttribute('aria-hidden', 'true');
     const title = this.node('h2', 'wiki-page-title', page.name);
     title.tabIndex = -1;
