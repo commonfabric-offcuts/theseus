@@ -188,6 +188,18 @@ class WikiPageFrameCase(ReaderCase):
         self.assertEqual([fact['fact_id'] for fact in view('agent-a', 'knowledge_page', dict(args, section='Health'))['items']],
                          [newer_health])
 
+        self.committed(self.command('knowledge.mark_wrong', target={'fact_id': about}, expected={'fact_revision': 2}))
+        default = view('agent-a', 'knowledge_wiki_sections', args)
+        self.assertEqual([section['name'] for section in default['items']], ['Notes', 'Health'])
+        opted_in = view('agent-a', 'knowledge_wiki_sections', dict(args, disputed=True, limit=2))
+        continuation = view('agent-a', 'knowledge_wiki_sections',
+                            dict(args, disputed=True, cursor=opted_in['next_cursor']))
+        self.assertEqual([section['name'] for section in opted_in['items'] + continuation['items']],
+                         ['Notes', 'Health', 'About'])
+        facts = view('agent-a', 'knowledge_page', dict(args, section='About', disputed=True))['items']
+        self.assertEqual([(fact['fact_id'], fact['validation_status']) for fact in facts], [(about, 'disputed')])
+        self.rejected(view('agent-a', 'knowledge_wiki_sections', dict(args, disputed=1)), 'INVALID_ARGUMENT')
+
     def test_a_founder_moving_sections_or_pages_keeps_the_first_use_of_visible_sections(self):
         wiki = self.make_wiki('Harbor Field Guide')
         page = self.make_page('t1', 'Harbor')
@@ -338,7 +350,7 @@ class WikiPageFrameCase(ReaderCase):
             check_refresh(cursor)
 
     def test_frame_queries_use_the_contents_and_facts_indexes(self):
-        params = {'wiki': 'wiki-fixture', 'actor': 'agent-a', 'page': 'page-fixture', 'workspace': 'w1'}
+        params = {'wiki': 'wiki-fixture', 'actor': 'agent-a', 'page': 'page-fixture', 'workspace': 'w1', 'disputed': True}
         with sqlite3.connect(self.path) as db:
             contents = db.execute('EXPLAIN QUERY PLAN SELECT p.id ' + MEMBERSHIP + ' ORDER BY c.position,c.page_id',
                                   params).fetchall()

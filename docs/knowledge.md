@@ -345,9 +345,9 @@ window of recorded links.
 `knowledge_page` takes `page_id` and returns `page` plus paged `items`
 with the readable fact values and their revisions. Each item includes
 `date_ms` (milliseconds or null) and `validation_status` (`unchecked`,
-`validated`, or `disputed`). The default includes current and disputed
-facts. Pass `history: true` to include replaced, retired and set-aside facts
-as well. A fact's `names` array contains
+`validated`, or `disputed`). The default includes current facts. Pass
+`disputed: true` to include disputed facts, or `history: true` to include
+disputed, replaced, retired, and set-aside facts. A fact's `names` array contains
 only its explicitly marked names, in supplied order, with `{name, page_id}`
 for each. An exact case-folded name resolves to the unique current page in
 the fact's readable outcome. An unresolved or ambiguous name has a null
@@ -462,7 +462,9 @@ revision refusal so Undo cannot overwrite a newer setting.
 `knowledge_wiki_sections` takes a wiki and page ID and pages the current
 sections in first-use order from the facts’ placement history, with creation
 time for facts that have no placement act. A section stays visible while it
-has a current fact. Its first placement still counts after the fact that
+has a current fact. Pass `disputed: true` to also include sections with
+disputed facts. Use the same flag when reading those facts with
+`knowledge_page`. A section's first placement still counts after the fact that
 opened it has moved to another section or page. The placement history index
 seeks the page in its origin outcome before applying the time cutoff. The
 frame uses the existing `knowledge_page`

@@ -319,6 +319,9 @@ class WikiPages(WikiNotes, WikiFactLinks):
         history = args.get("history", False)
         if type(history) is not bool:
             raise Refusal("INVALID_ARGUMENT", "History must be true or false")
+        disputed = args.get("disputed", False)
+        if type(disputed) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Disputed must be true or false")
         sources = args.get("sources", False)
         if type(sources) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Sources must be true or false")
@@ -326,14 +329,16 @@ class WikiPages(WikiNotes, WikiFactLinks):
         params = {"page": page["id"], "topic": page["topic_id"],
                   "workspace": page["workspace_id"], "limit": limit + 1}
         cursor = args.get("cursor")
-        if cursor is not None and cursor[0] == "wrong":
+        if (history or disputed) and cursor is not None and cursor[0] == "wrong":
             # The index orders states first. Skip earlier ranges on a disputed continuation.
-            states = "'wrong'"
+            state_filter = "f.state='wrong'"
         elif history:
-            states = "'current','superseded','retired','wrong','set_aside'"
+            state_filter = "f.state IN ('current','superseded','retired','wrong','set_aside')"
+        elif disputed:
+            state_filter = "f.state IN ('current','wrong')"
         else:
-            states = "'current','wrong'"
-        query = PAGE_VALUES + f" AND f.state IN ({states}) AND f.workspace_id=:workspace"
+            state_filter = "f.state='current'"
+        query = PAGE_VALUES + f" AND {state_filter} AND f.workspace_id=:workspace"
         if "fact_id" in args:
             params["fact"] = _identifier(args["fact_id"], "fact_id")
             query += " AND f.id=:fact"

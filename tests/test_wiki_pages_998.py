@@ -170,8 +170,7 @@ class WikiPageCase(ReaderCase):
         correction = {"subject": "Address", "words": "The corrected address is Eugene.", "sources": []}
         self.rejected(self.command("knowledge.supersede", correction, {"fact_id": disputed}, {"fact_revision": 3}),
                       "FIELD_OCCUPIED")
-        self.assertEqual([(row["fact_id"], row["fact_revision"]) for row in self.show(page)["items"]],
-                         [(current, 2), (disputed, 3)])
+        self.assertEqual([(row["fact_id"], row["fact_revision"]) for row in self.show(page)["items"]], [(current, 2)])
         self.assertEqual(self.sql("SELECT state,revision FROM knowledge_facts WHERE id=?", (disputed,)), [("wrong", 3)])
 
     def test_page_fact_dates_and_validation_across_the_disputed_cursor(self):
@@ -189,16 +188,21 @@ class WikiPageCase(ReaderCase):
         self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": disputed}, {"fact_revision": 3}))
         self.committed(self.command("knowledge.retire", {}, {"fact_id": retired}, {"fact_revision": 2}))
 
-        first = self.show(page, limit=2)
-        self.assertEqual([row["date_ms"] for row in first["items"]], [None, 0])
+        default = self.show(page)
+        self.assertEqual([(row["fact_id"], row["date_ms"], row["validation_status"]) for row in default["items"]],
+                         [(unchecked, None, "unchecked"), (checked, 0, "validated")])
+        self.assertEqual(self.show(page, disputed=False), default)
+        self.rejected(self.show(page, disputed="true"), "INVALID_ARGUMENT")
+        first = self.show(page, disputed=True, limit=2)
         self.assertIsNotNone(first["next_cursor"], "The disputed fact continues the page")
-        second = self.show(page, cursor=first["next_cursor"], limit=2)
+        second = self.show(page, disputed=True, cursor=first["next_cursor"], limit=2)
         self.assertEqual([(row["fact_id"], row["date_ms"], row["validation_status"], row["state"])
                           for row in first["items"] + second["items"]],
                          [(unchecked, None, "unchecked", "current"), (checked, 0, "validated", "current"),
                           (disputed, 1234, "disputed", "wrong")])
         self.assertIsNone(second["next_cursor"])
-        self.assertEqual(self.show(page, section="Health", fact_id=disputed)["items"], second["items"])
+        self.assertEqual(self.show(page, section="Health", fact_id=disputed, disputed=True)["items"], second["items"])
+        self.assertEqual(self.show(page, section="Health", fact_id=disputed)["items"], [])
         self.assertEqual({row["fact_id"] for row in self.show(page, history=True)["items"]},
                          {unchecked, checked, disputed, retired})
 
@@ -208,7 +212,7 @@ class WikiPageCase(ReaderCase):
             fact = self.fact(words)
             self.committed(self.place(fact, page))
             self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": fact}, {"fact_revision": 2}))
-        first = self.show(page, limit=1)
+        first = self.show(page, disputed=True, limit=1)
         cursor = first["next_cursor"]
         self.assertEqual(cursor[0], "wrong")
 
@@ -225,7 +229,9 @@ class WikiPageCase(ReaderCase):
 
                 db.set_progress_handler(step, 1)
                 try:
-                    answer = self.store._view_knowledge_page(db, "owner", {"page_id": page, "cursor": cursor})
+                    answer = self.store._view_knowledge_page(
+                        db, "owner", {"page_id": page, "cursor": cursor, "disputed": True},
+                    )
                 finally:
                     db.set_progress_handler(None, 0)
                 return answer["items"], steps

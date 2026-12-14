@@ -24,7 +24,7 @@ WHERE f.workspace_id=:workspace
 """
 PROPOSED = "SELECT count(*) " + PROPOSAL_ROWS + "AND f.state='proposed'"
 SET_ASIDE = "SELECT EXISTS (SELECT 1 " + PROPOSAL_ROWS + "AND f.state='set_aside')"
-# Current facts determine visibility. The page's indexed placement history
+# Current and opted-in disputed facts determine visibility. The indexed placement history
 # preserves earlier use after a fact moves to another page.
 SECTIONS = """
 WITH visible AS (
@@ -37,7 +37,7 @@ WITH visible AS (
     FROM knowledge_facts f
     WHERE f.about=:page AND f.workspace_id=:workspace AND f.state IN ('current','superseded','retired','wrong')
     GROUP BY coalesce(f.section,'About')
-    HAVING max(f.state='current')
+    HAVING max(f.state='current' OR (:disputed AND f.state='wrong'))
 ),
 earlier AS (
     SELECT json_extract(h.detail,'$.after.section') AS name,min(h.at_ms) AS first_ms
@@ -143,7 +143,10 @@ class WikiFrameViews:
     def _view_knowledge_wiki_sections(self, db, actor, args):
         page = self._wiki_frame_page(db, actor, args.get('wiki_id'), args.get('page_id'))
         limit = _page_size(args)
-        params = {'page': page['id'], 'workspace': page['workspace_id'], 'limit': limit + 1}
+        disputed = args.get('disputed', False)
+        if type(disputed) is not bool:
+            raise Refusal('INVALID_ARGUMENT', 'Disputed must be true or false')
+        params = {'page': page['id'], 'workspace': page['workspace_id'], 'limit': limit + 1, 'disputed': disputed}
         sql = 'SELECT * FROM (' + SECTIONS + ')'
         if 'cursor' in args:
             first, name = args['cursor']
