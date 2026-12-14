@@ -12,7 +12,7 @@ const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '-
   '--teardown-observations', out + '/teardown.jsonl']);
 const { control, exit, errors } = fixtureControl(fixture);
 const report = { engine, head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-  commands: [], operationReads: [], reloadCancellations: [], errors: [] };
+  commands: [], operationReads: [], errors: [] };
 const saved = reply => {
   assert.equal(reply.status, 'committed', JSON.stringify(reply));
   return reply.result;
@@ -33,15 +33,7 @@ try {
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
   page.setDefaultTimeout(9000);
-  let reloading = false;
-  page.on('pageerror', error => {
-    const detail = error.stack ?? error.message;
-    // WebKit reports a cancelled read from the departing document as an access error.
-    if (engine === 'webkit' && reloading &&
-        error.message === `Fetch API cannot load ${facts.origin}/api/view due to access control checks.`) {
-      report.reloadCancellations.push(detail);
-    } else report.errors.push(detail);
-  });
+  page.on('pageerror', error => report.errors.push(error.stack ?? error.message));
   page.on('request', request => {
     if (request.url().endsWith('/api/command')) {
       const { kind, args, target, operation_id } = request.postDataJSON();
@@ -217,8 +209,9 @@ try {
   const clipped = await view('workspace_topics', rootArgs);
   await control({ method: 'read_fault', name: 'workspace_topics', args_match: rootArgs, status: 200,
     body: { ...clipped, folders: undefined, folders_truncated: true }, count: 20 });
-  reloading = true;
-  try { await page.reload(); } finally { reloading = false; }
+  // Let the outgoing document finish its background reads before reloading.
+  await page.waitForLoadState('networkidle');
+  await page.reload();
   await page.locator('body[data-ready=true]').waitFor();
   const flatTopic = page.locator('#outline .ol-topic-list a[data-topic-id="range-middle"]');
   await flatTopic.click({ modifiers: ['Meta'] });
