@@ -116,6 +116,7 @@ export class OutlineFolders {
         row.marks.append(badge);
       }
       if (facts) paintUnread(row.marks, facts);
+      row.actionMarks?.replaceChildren(...Array.from(row.marks.children, mark => mark.cloneNode(true)));
     }
     return needsRead;
   }

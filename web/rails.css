@@ -58,8 +58,10 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-topics .topic-group>summary{cursor:pointer;color:var(--muted);font-size:.85rem;padding:.35rem .2rem}
 .ol-folder{position:relative;--folder-header-height:2rem;--folder-action-width:1.65rem}
 .ol-folder-name{display:flex;align-items:center;gap:.35rem;width:100%;min-height:var(--folder-header-height);padding:.2rem .5rem;border:0;border-radius:.5rem;background:transparent;color:var(--ink);text-align:start;font:inherit;font-size:.85rem;font-weight:600}
-.ol-folder-actions{position:absolute;inset:0 0 auto auto;display:flex;pointer-events:none}
-.ol-folder-actions>.ol-pencil{width:var(--folder-action-width);height:var(--folder-header-height);min-height:0}
+.ol-folder-actions{position:absolute;inset:0 0 auto auto;display:flex;align-items:center;pointer-events:none}
+.ol-folder-create-buttons{display:flex;border-radius:.4rem}
+.ol-folder-create-buttons>.ol-pencil{width:var(--folder-action-width);height:var(--folder-header-height);min-height:0}
+.ol-folder-marks.ol-folder-action-marks{display:none}
 .ol-folder-name[hidden]~.ol-folder-actions{display:none}
 .ol-folder>.rail-line{margin:.1rem .3rem .3rem 1.15rem}
 .ol-folder-name:hover{background:var(--rail-hover,var(--row-hover))}
@@ -96,20 +98,26 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-pencil:focus-visible,.ol-pencil[aria-expanded=true],.ol-row:has(>.ol-name:focus-visible)>.ol-pencil{opacity:1}
 @media(hover:hover){.ol-row:hover>.ol-pencil,.ol-heading:hover .ol-pencil{opacity:1}.ol-pencil:hover{color:var(--ink);background:var(--soft)}}
 @media(hover:none),(max-width:760px){.ol-pencil{opacity:1}}
-.ol-folder-actions>.ol-pencil{pointer-events:none}
+.ol-folder-create-buttons>.ol-pencil{pointer-events:none}
 .ol-row:has(>.ol-pencil:focus)>.ol-pencil,
-.ol-folder:has(>.ol-folder-name:focus-visible)>.ol-folder-actions>.ol-pencil,
-.ol-folder-actions>.ol-pencil[aria-expanded=true],
-.ol-folder-actions:focus-within>.ol-pencil{opacity:1;pointer-events:auto}
+.ol-folder:has(>.ol-folder-name:focus-visible)>.ol-folder-actions .ol-pencil,
+.ol-folder-create-buttons>.ol-pencil[aria-expanded=true],
+.ol-folder-actions:focus-within .ol-pencil{opacity:1;pointer-events:auto}
 @media(hover:hover){
-  .ol-folder:has(>.ol-folder-name:hover,>.ol-folder-actions:hover)>.ol-folder-actions>.ol-pencil{opacity:1;pointer-events:auto}
+  .ol-folder:has(>.ol-folder-name:hover,>.ol-folder-actions:hover)>.ol-folder-actions .ol-pencil{opacity:1;pointer-events:auto}
 }
 @media(hover:hover) and (pointer:fine) and (min-width:761px){
-  .ol-folder-actions>.ol-pencil{background:var(--rail-hover,var(--row-hover))}
-  .ol-folder-actions>.ol-pencil:hover{background:var(--soft)}
+  .ol-folder-actions{inset-inline-end:.5rem}
+  .ol-folder-action-marks:not(:empty){display:inline-flex;visibility:hidden;margin-inline-start:.25rem}
+  /* The invisible marks keep the same width as the real badges at the right edge. */
+  .ol-folder:has(>.ol-folder-name:is(:hover,:focus-visible),>.ol-folder-actions:is(:hover,:focus-within),
+    >.ol-folder-actions .ol-pencil[aria-expanded=true])>.ol-folder-name>.ol-folder-marks{margin-inline-start:auto}
+  .ol-folder:has(>.ol-folder-name:is(:hover,:focus-visible),>.ol-folder-actions:is(:hover,:focus-within))
+    >.ol-folder-actions>.ol-folder-create-buttons,
+  .ol-folder-create-buttons>.ol-pencil[aria-expanded=true]{background:var(--rail-hover,var(--row-hover))}
 }
 @media(pointer:coarse){.ol-pencil{opacity:1}}
-@media(hover:none),(pointer:coarse),(max-width:760px){.ol-folder-actions>.ol-pencil{pointer-events:auto}}
+@media(hover:none),(pointer:coarse),(max-width:760px){.ol-folder-create-buttons>.ol-pencil{pointer-events:auto}}
 .ol-key{display:none;font-size:.78rem;margin:.8rem 0 0}
 /* The keys move through the outline and the right rail as trees (key-tree.mjs): the row the keys are on wears the ring. */
 [role=tree] [role=treeitem]:focus-visible{outline:2px solid var(--focus);outline-offset:1px}

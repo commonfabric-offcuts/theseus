@@ -57,7 +57,7 @@
   .ol-row>:is(.ol-new-folder,.ol-new-topic){position:absolute;inset-inline-end:var(--create-end);top:50%;transform:translateY(-50%);width:var(--rail-create-width,1.5rem);height:1.4rem;min-height:0;border-radius:.3rem;background:var(--rail-hover)!important}
   .ol-row>.ol-new-folder{inset-inline-end:calc(var(--create-end) + var(--rail-create-width,1.5rem) + .1rem)}
   .ol-row:has(>.ol-name[aria-current=page])>:is(.ol-new-folder,.ol-new-topic){background:var(--row-current)!important}
-  .ol-row>:is(.ol-new-folder,.ol-new-topic) svg,.ol-folder-actions>.ol-pencil svg{width:.8rem;height:.8rem}
+  .ol-row>:is(.ol-new-folder,.ol-new-topic) svg,.ol-folder-create-buttons>.ol-pencil svg{width:.8rem;height:.8rem}
 
   /* A New topic or New outcome title line: one quiet field the height of a row, under the name. */
   .ol-outcome>.rail-line,.ol-folder>.rail-line,.outline>.rail-line,.ol-heading~.rail-line{margin:.1rem .3rem .3rem 1.1rem;gap:.15rem}
@@ -112,7 +112,7 @@
   :root[data-rail-regular]:not([data-rail-roomy]){
     --rail-create-width:1.75rem;
     .ol-row>.ol-new-folder{height:1.6rem;border-radius:.35rem}
-    .ol-row>.ol-new-folder svg,.ol-folder-actions>.ol-pencil svg{width:.9rem;height:.9rem}
+    .ol-row>.ol-new-folder svg,.ol-folder-create-buttons>.ol-pencil svg{width:.9rem;height:.9rem}
     .ol-folder{--folder-header-height:1.875rem;--folder-action-width:1.75rem}
   }
 }
@@ -142,7 +142,7 @@
   /* 950: keep Roomy's spacing while its status words and their empty control go. */
   .ol-row small.standing,.ol-row>.ol-waiting{visibility:hidden}
   .ol-row>:is(.ol-new-folder,.ol-new-topic){width:1.9rem;min-width:0;height:2.5rem;min-height:0;border-radius:.4rem}
-  .ol-row>:is(.ol-new-folder,.ol-new-topic) svg,.ol-folder-actions>.ol-pencil svg{width:.95rem;height:.95rem}
+  .ol-row>:is(.ol-new-folder,.ol-new-topic) svg,.ol-folder-create-buttons>.ol-pencil svg{width:.95rem;height:.95rem}
   .rail .brand,.ol-sums,.ol-heading{margin-left:.45rem}
   .ol-row{grid-template-columns:1.15rem minmax(0,1fr) auto auto}
   .ol-disclosure{width:1.15rem;min-width:0;justify-self:end;border-radius:.35rem}

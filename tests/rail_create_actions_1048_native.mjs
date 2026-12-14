@@ -78,8 +78,10 @@ try {
         assert.deepEqual(await Promise.all(labels.map(label => button(label).locator('svg').getAttribute('data-glyph'))), ['folder-plus', 'pencil']);
       };
       const checkRestingFolder = async () => {
-        const name = box(spacingFolder).locator(':scope > .ol-folder-name');
-        await name.locator('.unread-count').waitFor();
+        const row = box(spacingFolder), name = row.locator(':scope > .ol-folder-name');
+        const count = name.locator('.unread-count');
+        const labels = [`New folder inside ${spacingName}`, `New topic in ${spacingName}`];
+        await count.waitFor();
         const measure = () => name.evaluate(el => {
           const title = el.querySelector('.ol-folder-title'), marks = el.querySelector('.ol-folder-marks');
           const right = el.getBoundingClientRect().right, titleBox = title.getBoundingClientRect();
@@ -92,14 +94,48 @@ try {
           assert(Math.abs(facts.inset - 8) < 0.5, `${density} unread count sits 8 px from the row end`);
           assert(facts.clipped && Math.abs(facts.titleWidth - facts.maxTitleWidth) < 0.5,
             `${density} long title uses the space up to the count`);
-          await checkControls([`New folder inside ${spacingName}`, `New topic in ${spacingName}`], '0');
+          await checkControls(labels, '0');
           return { density, ...facts };
+        };
+        const checkActive = async (density, state) => {
+          const badge = await count.boundingBox();
+          const actions = await Promise.all(labels.map(label => button(label).boundingBox()));
+          assert(actions.every(action => action.x + action.width <= badge.x),
+            `${density} ${state} puts both creation targets left of the unread count`);
+          const surface = state === 'editor' ? button(labels[1])
+            : row.locator(':scope > .ol-folder-actions > .ol-folder-create-buttons');
+          const fill = await surface.evaluate(el => getComputedStyle(el).backgroundColor);
+          assert.notEqual(fill, 'rgba(0, 0, 0, 0)', 'a filled surface keeps the text clear of the controls');
+          await shot('folder-' + density.toLowerCase() + '-' + state);
+        };
+        const checkActiveStates = async density => {
+          await name.hover();
+          await checkControls(labels, '1');
+          await checkActive(density, 'hover');
+          await page.mouse.move(650, 180);
+          await page.keyboard.press('Tab');
+          await name.focus();
+          await checkControls(labels, '1');
+          await checkActive(density, 'focus');
+          await activate(button(labels[1]));
+          await page.mouse.move(650, 180);
+          await checkActive(density, 'editor');
+          await row.locator(':scope > .rail-line input').press('Escape');
         };
         const desktop = page.locator('html');
         run.spacing = [await check('Compact')];
+        await checkActiveStates('Compact');
         await desktop.evaluate(el => el.setAttribute('data-rail-regular', ''));
-        try { run.spacing.push(await check('Regular')); await shot('folder-regular-at-rest'); }
+        try {
+          await page.mouse.move(650, 180);
+          await outcomeName.focus();
+          run.spacing.push(await check('Regular'));
+          await shot('folder-regular-at-rest');
+          await checkActiveStates('Regular');
+        }
         finally { await desktop.evaluate(el => el.removeAttribute('data-rail-regular')); }
+        await outcomeName.focus();
+        await page.locator('#topic-title').click();
       };
       const command = async (kind, act) => {
         const result = page.waitForResponse(response => response.url().endsWith('/api/command') &&

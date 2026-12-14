@@ -59,8 +59,13 @@ export function foldFixture({ count = 10, phone = false, view = 'full', storage 
     return { map, getItem: k => map.has(k) ? map.get(k) : null, setItem: (k, v) => map.set(k, String(v)), removeItem: k => map.delete(k) };
   })();
   const doc = { activeElement: null, createElement: tag => new Row(tag, doc) };
-  const pencil = doc.createElement('button'); pencil.append(doc.createElement('svg'));
-  doc.getElementById = id => id === 'new-message' ? pencil : null;
+  const newMessage = doc.createElement('button');
+  for (const drawing of ['pencilGlyph', 'folderPlusGlyph']) {
+    const svg = doc.createElement('svg');
+    svg.dataset[drawing] = '';
+    newMessage.append(svg);
+  }
+  doc.getElementById = id => id === 'new-message' ? newMessage : null;
   doc.createElementNS = (_ns,tag) => doc.createElement(tag);
   doc.defaultView = { localStorage: store, matchMedia: () => ({matches:phone}), MutationObserver: Observer, ResizeObserver: Observer,
     requestAnimationFrame: callback => { const id = ++serial; frames.set(id,callback); return id; }, cancelAnimationFrame: id => frames.delete(id) };

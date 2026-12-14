@@ -1255,7 +1255,10 @@ export class OutlineRail {
       label: `New folder inside ${name}`, tip: 'New folder' }, glyph('folder-plus', doc));
     row.newTopic = creationButton(doc, { id: `ol-pencil-${id}`, className: 'ol-new-topic',
       label: `New topic in ${name}`, tip: 'New topic' }, glyph('pencil', doc));
-    row.button.after(element(doc, 'div', { className: 'ol-folder-actions' }, row.newFolder, row.newTopic));
+    const buttons = element(doc, 'div', { className: 'ol-folder-create-buttons' }, row.newFolder, row.newTopic);
+    row.actionMarks = element(doc, 'span', { className: 'ol-folder-marks ol-folder-action-marks' });
+    row.actionMarks.setAttribute('aria-hidden', 'true');
+    row.button.after(element(doc, 'div', { className: 'ol-folder-actions' }, buttons, row.actionMarks));
     row.newFolder.onclick = () => this.folderSelection.createFolder(outcome, row);
     row.newTopic.setAttribute('aria-expanded', 'false');
     row.newTopic.onclick = () => {
