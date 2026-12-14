@@ -91,7 +91,11 @@ export class ResearchHomeSections {
       for (let index = 0; current() && index < added.length; index += firstSections) {
         await Promise.all(added.slice(index, index + firstSections).map(panel => this.loadPanel(panel, read)));
       }
-      if (!current()) return;
+      if (!current()) {
+        // Expansion can finish while a previously mounted panel is still painting.
+        if (this.page?.id === id) await this.loadDiscussionCounts();
+        return;
+      }
       if (held && !held.items.length && !held.status.textContent &&
           !held.root.contains(this.frame.discussions?.active?.host ?? null)) {
         this.panels.delete(held.name);
