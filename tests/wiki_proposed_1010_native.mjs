@@ -48,11 +48,42 @@ try {
   await page.getByRole('button', { name: 'Rivera household', exact: true }).click();
   const rail = page.getByRole('complementary', { name: 'Wiki Contents' });
   const badge = count => rail.getByRole('button', { name: '✦ Proposed · ' + count, exact: true });
+  let refreshRun = 0;
+  const readRequest = request => new URL(request.url()).pathname === '/api/view' ? request.postDataJSON() : null;
+  const painted = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const refreshWiki = async (name, matches = () => true) => {
+    const read = page.waitForResponse(response => {
+      const request = readRequest(response.request());
+      return request?.name === name && matches(request.args);
+    });
+    assert.equal((await control({ method: 'wiki_proposed_refresh', wiki, run: ++refreshRun })).status, 'committed');
+    await (await read).finished();
+    await painted();
+  };
+  const pressThroughRefresh = async (button, view, matches) => {
+    await button.scrollIntoViewIfNeeded();
+    const original = await button.evaluateHandle(node => node.firstChild);
+    const { x, y, width, height } = await button.boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    try {
+      await refreshWiki(view, matches);
+      assert.equal(await button.evaluate((node, text) => node.firstChild === text, original), true,
+        'an unchanged label keeps its text node during the press');
+    } finally {
+      await page.mouse.up();
+      await original.dispose();
+    }
+  };
   await badge(2).waitFor();
   assert.equal(reads.filter(name => name === 'knowledge_proposed').length, 0);
   assert.deepEqual(modules, []);
-  await badge(2).click();
+  await pressThroughRefresh(badge(2), 'knowledge_wiki_contents');
   const queue = page.locator('.wiki-proposal-queue');
+  const undo = words => page.locator('.wiki-proposal-notice').filter({
+    has: page.getByText(words, { exact: true }),
+  }).getByRole('button', { name: 'Undo', exact: true }).last();
   const select = text => queue.getByRole('checkbox', { name: 'Select ' + text, exact: true });
   const selectEarlier = select('The earlier trip took a train.');
   const selectRecord = select('Sam drove to the coast.');
@@ -67,12 +98,21 @@ try {
   await queue.getByRole('heading', { name: 'From Travel notes · 1' }).waitFor();
   assert.equal(await queue.getByRole('link', { name: 'from this page ↗' }).getAttribute('href'),
     '?topic=t1&page=' + notebook + '&revision=1');
-  await queue.getByRole('button', { name: '1 set aside · show', exact: true }).click();
+  await pressThroughRefresh(queue.getByRole('button', { name: '1 set aside · show', exact: true }),
+    'knowledge_proposed', args => args.set_aside === true);
   await queue.getByText('Outside Keeps', { exact: true }).waitFor();
   await queue.getByRole('button', { name: 'Keep this' }).click();
   await selectAside.waitFor();
   await badge(3).waitFor();
   await queue.getByRole('button', { name: /set aside ·/ }).waitFor({ state: 'hidden' });
+  await selectAside.check();
+  await queue.getByRole('button', { name: 'Dismiss', exact: true }).click();
+  await badge(2).waitFor();
+  const collapsedAside = queue.getByRole('button', { name: '1 set aside · show', exact: true });
+  await collapsedAside.click();
+  await queue.getByRole('button', { name: 'Keep this', exact: true }).click();
+  await badge(3).waitFor();
+  await collapsedAside.waitFor({ state: 'hidden' });
 
   const pageName = rail.getByRole('button', { name: /^Sam Rivera/ });
   const routePattern = '**/api/command';
@@ -115,7 +155,7 @@ try {
   const recorded = await control({ method: 'agent_view', actor, name: 'knowledge_proposed', args: { wiki_id: wiki } });
   assert.equal(recorded.count, 2);
   assert(!recorded.groups.some(group => group.facts.some(fact => fact.fact_id === facts.record)));
-  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await undo('Recorded 1 fact').click();
   await badge(3).waitFor();
   await frame.getByRole('button', { name: 'Sam drove to the coast.', exact: true }).waitFor({ state: 'detached' });
   await frame.getByText('This page is no longer available.', { exact: true }).waitFor();
@@ -134,8 +174,7 @@ try {
     await selectEarlier.waitFor({ state: 'detached' });
   };
   await dismissEarlier();
-  await page.getByText('Dismissed 1 fact', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Undo', exact: true }).last().click();
+  await undo('Dismissed 1 fact').click();
   await selectEarlier.waitFor();
   await badge(2).waitFor();
   await dismissEarlier();
@@ -148,7 +187,38 @@ try {
   await setAsideEntry.waitFor();
   await pageName.click();
   await queue.waitFor({ state: 'detached' });
-  await setAsideEntry.click();
+  const releaseInitialAside = Promise.withResolvers(), releaseRefreshedAside = Promise.withResolvers();
+  const isAsideRead = request => {
+    const view = readRequest(request);
+    return view?.name === 'knowledge_proposed' && view.args.set_aside === true;
+  };
+  let asideReads = 0;
+  const holdAsideDuringOpen = async route => {
+    if (!isAsideRead(route.request())) return route.fallback();
+    const attempt = ++asideReads;
+    if (attempt === 1) await releaseInitialAside.promise;
+    if (attempt === 2) await releaseRefreshedAside.promise;
+    await route.continue().catch(() => {});
+  };
+  await page.route('**/api/view', holdAsideDuringOpen);
+  try {
+    await Promise.all([
+      page.waitForRequest(isAsideRead),
+      pressThroughRefresh(setAsideEntry, 'knowledge_wiki_contents'),
+    ]);
+    const refreshedAside = page.waitForRequest(isAsideRead);
+    const refresh = refreshWiki('knowledge_proposed', args => args.set_aside === true);
+    await refreshedAside;
+    releaseInitialAside.resolve();
+    await painted();
+    releaseRefreshedAside.resolve();
+    await refresh;
+    await queue.getByRole('button', { name: '1 set aside · hide', exact: true }).waitFor();
+  } finally {
+    releaseInitialAside.resolve();
+    releaseRefreshedAside.resolve();
+    await page.unroute('**/api/view', holdAsideDuringOpen);
+  }
   await queue.getByText('dismissed', { exact: true }).waitFor();
   await queue.getByRole('button', { name: 'Keep this' }).click();
   await selectEarlier.waitFor();
@@ -184,7 +254,7 @@ try {
     await retry.waitFor({ state: 'hidden' });
     assert.equal(retried.length, 2);
     assert.equal(retried[0], retried[1]);
-    await page.getByRole('button', { name: 'Undo', exact: true }).last().click();
+    await undo('Recorded 1 fact').click();
     await badge(1).waitFor();
     if (!(await queue.isVisible())) await badge(1).click();
     await queue.getByRole('button', { name: 'All', exact: true }).click();

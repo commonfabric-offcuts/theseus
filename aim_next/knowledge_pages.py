@@ -266,7 +266,9 @@ class WikiPages(WikiNotes):
         if before == after:
             return _knowledge_result(fact["id"], fact["revision"], False), []
         now = _now_ms()
-        replaced = self._replace_wiki_value(db, actor, envelope, page, field, fact["id"], now) if cardinality == "one" else []
+        replaced = []
+        if cardinality == "one" and fact["kind"] != "question":
+            replaced = self._replace_wiki_value(db, actor, envelope, page, field, fact["id"], now)
         db.execute("UPDATE knowledge_facts SET about=?,field=?,section=?,value=?,date_ms=?,revision=revision+1 WHERE id=?",
                    (page["id"], field, section, value, date, fact["id"]))
         result, affected = self._change_knowledge_fact(db, actor, envelope, fact, "placed",
@@ -281,14 +283,15 @@ class WikiPages(WikiNotes):
             "SELECT 1 FROM knowledge_pages p "
             "JOIN knowledge_fields k ON k.topic_id=p.topic_id AND k.name_key=? AND k.cardinality='one' "
             "WHERE p.id=? AND EXISTS (SELECT 1 FROM knowledge_facts f "
-            "WHERE f.about=p.id AND f.state='current' AND f.field=k.name_key)",
+            "WHERE f.about=p.id AND f.state='current' AND f.field=k.name_key AND f.kind<>'question')",
             (fact["field"], fact["about"]),
         ).fetchone():
             raise Refusal("FIELD_OCCUPIED", "This one-value field already has a current fact. Correct that fact instead")
 
     def _replace_wiki_value(self, db, actor, envelope, page, field, fact_id, now):
+        # Questions can stay open beside a value until someone answers them.
         rows = db.execute("SELECT id,workspace_id,topic_id,revision,about FROM knowledge_facts "
-                          "WHERE about=? AND state='current' AND field=? AND id<>? LIMIT 2",
+                          "WHERE about=? AND state='current' AND field=? AND id<>? AND kind<>'question' LIMIT 2",
                           (page["id"], field, fact_id)).fetchall()
         if not rows:
             return []
