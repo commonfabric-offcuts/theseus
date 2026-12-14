@@ -333,7 +333,8 @@ class ResearchWikis:
         return {"keeper_id": keeper_id, "cadence": wiki["cadence"],
                 "approve_first": bool(wiki["approve_first"]), "last_run_ms": wiki["last_run_ms"],
                 "recorded_last_week": recorded, "research_agent_id": researcher_id,
-                "research_agent_name": researcher["name"] if researcher else None, "digest": digest}
+                "research_agent_name": researcher["name"] if researcher else None, "digest": digest,
+                "keeper_tell": self._wiki_keeper_tell_projection(db, wiki)}
 
     def _view_knowledge_research(self, db, actor, args):
         wiki = self._research_wiki(db, actor, args.get("wiki_id"))

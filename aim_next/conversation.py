@@ -628,15 +628,18 @@ class Conversation:
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
-                 message_id=None):
+                 message_id=None, addressed_only=False):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
         notices (health.py), written into an outcome's conversation by no member
         of it: whoever a notice is about gets it settled, so it is never work
-        that wakes them. record_only is an internal assessment-report capability:
-        it retains the message/freshness, but not work-state or subscription wakes.
-        No public message command accepts this flag."""
+        that wakes them. record_only retains the message and freshness without
+        work-state or subscription wakes. addressed_only skips even settled
+        subscription deliveries for a generated record-only Tell.
+        No public message command accepts these flags."""
+        if addressed_only and not record_only:
+            raise ValueError("Addressed-only audience requires a record-only message")
         internal_notice = topic is not None
         topic = self._topic(db, actor, topic_id) if topic is None else topic
         writer = delegation.check_writing(self, db, actor, topic, snapshot)
@@ -716,8 +719,8 @@ class Conversation:
             whispers.quote_allowed(db, actor, source, private)
         audience = {}
         unavailable = []
-        # A whisper reaches its one other person, and nobody else in the topic.
-        for row in () if private else db.execute("SELECT p.actor_id,p.epoch,a.enabled FROM topic_participants p JOIN actors a ON a.id=p.actor_id WHERE p.topic_id=? AND p.active=1", (topic_id,)):
+        # Whispers and addressed-only notices have no subscription audience.
+        for row in () if private or addressed_only else db.execute("SELECT p.actor_id,p.epoch,a.enabled FROM topic_participants p JOIN actors a ON a.id=p.actor_id WHERE p.topic_id=? AND p.active=1", (topic_id,)):
             if row["enabled"]:
                 audience[row["actor_id"]] = {"subscription": row["epoch"]}
             else:

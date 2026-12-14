@@ -952,10 +952,18 @@ def main():
                             'name': 'Shared records', 'purpose': 'keeps', 'keeper_id': keepers[0],
                         }, {'topic_id': reader_topic}, sender=owner)
                         answer = {'keeps': keeps, 'learns': learns, 'reader_topic': reader_topic}
+                        if request.get('fallback'):
+                            command('knowledge.research_agent', 'wiki-fallback-keeper',
+                                    {'agent_id': keepers[1]}, {'workspace_id': 'w1'})
+                            fallback = command('wiki.create', 'wiki-keeper-fallback', {
+                                'name': 'Fallback research', 'purpose': 'learns',
+                            }, {'topic_id': 't1'})['result']['wiki_id']
+                            answer['fallback'] = fallback
                     elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_touch_topic':
                         revision = store().view(actor, 'topic', {'topic_id': 't1'})['topic']['version']
-                        answer = command('participation.set', 'wiki-keeper-unrelated-participation',
-                                         {'actor_id': 'fixture-keeper-a', 'present': True},
+                        keeper = request.get('keeper', 'fixture-keeper-a')
+                        answer = command('participation.set', 'wiki-keeper-participation-' + keeper,
+                                         {'actor_id': keeper, 'present': True},
                                          {'topic_id': 't1'}, {'topic_revision': revision})
                     elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_long_name':
                         wiki_id = request['wiki_id']
