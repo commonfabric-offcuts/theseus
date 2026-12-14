@@ -35,8 +35,8 @@ function attachReadDiscussion(frame, fact, words, thread) {
   delete thread.dataset.focus;
 }
 
-// A thread held across a refresh stays attached while its paragraph is drawn again.
-function appendWikiSentences(frame, prose, facts) {
+// The page's Read view adds inline controls to the prose shared with Research Home.
+export function appendWikiSentences(frame, prose, facts, reading = false) {
   let held = prose.querySelector(':scope > [data-held]');
   if (held?.matches(':empty')) {
     held.remove();
@@ -45,9 +45,9 @@ function appendWikiSentences(frame, prose, facts) {
   let paragraph = held ? held.previousElementSibling : prose.lastElementChild;
   while (paragraph?.matches(proseThread)) paragraph = paragraph.previousElementSibling;
   for (const fact of facts) {
-    if (fact.pinned) continue;
+    if (reading && fact.pinned) continue;
     let words;
-    if (fact.answer_options) {
+    if (reading && fact.answer_options) {
       const question = frame.node('div', 'wiki-section-fact wiki-prose-fact');
       words = frame.factWords(fact, 'wiki-question-words');
       question.append(words);
@@ -65,7 +65,7 @@ function appendWikiSentences(frame, prose, facts) {
       words.toggleAttribute('data-open-end', hasOpenEnd(fact.words));
       paragraph.append(words, ' ');
     }
-    if (!frame.discussions) continue;
+    if (!reading || !frame.discussions) continue;
     let thread = held;
     if (held?.dataset.thread === fact.fact_id) {
       delete held.dataset.held;
@@ -137,7 +137,7 @@ function sectionReading(frame, list, section) {
 export function appendWikiSectionFacts(frame, list, section, facts, countedAt, retained) {
   const reading = sectionReading(frame, list, section);
   const prose = reading.querySelector('.wiki-section-prose');
-  appendWikiSentences(frame, prose, facts);
+  appendWikiSentences(frame, prose, facts, true);
   const fields = list.querySelector(':scope > .wiki-section-fields');
   const present = new Set([...fields.children].map(row => row.dataset.factRow));
   let before = retained ?? null;

@@ -339,6 +339,19 @@ class WikiViewsCase(ReaderCase):
         self.assertIn('"rows":"records"', body)
         self.assertIn("option's name as args.subject", body)
         self.assertIn("placement={page_id, section, field, value}", body)
+        table = {"page_id": self.page, "section": "Quotes"}
+        for subject in ("Atlas Supply", "ATLAS   SUPPLY", "Brook Supply"):
+            self.committed(self.command("knowledge.propose", {
+                "subject": subject, "words": "Quoted $140.", "why": "Fits the budget",
+                "source": {"kind": "message", "ref": self.opening["id"]},
+                "placement": {**table, "field": "Status"},
+                "offered_for": table,
+            }, {"wiki_id": self.wiki, "topic_id": "t1"}, actor="agent-b"))
+        queue = self.store.view("owner", "knowledge_proposed", {"wiki_id": self.wiki, "table": table})
+        self.assertEqual({fact["subject"]: fact["subject_key"]
+                          for group in queue["groups"] for fact in group["facts"]},
+                         {"Atlas Supply": "atlas supply", "ATLAS   SUPPLY": "atlas supply",
+                          "Brook Supply": "brook supply"})
 
     def test_learns_table_uses_its_keeper_with_or_without_an_outcome_research_agent(self):
         records = self.wiki
