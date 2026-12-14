@@ -16,7 +16,7 @@ from . import wake_adapter
 
 # The one Codex app-server version reviewed for every method and shape the broker
 # and the Codex host send and parse (docs/codex-broker.md, "Reviewed version").
-VERSION = '0.167.0-alpha.3.2'
+VERSION = '0.177.4'
 CLIENT = 'theseus_wake_broker'
 # A version as Codex spells it after its client name, short enough to record.
 _VERSION_TEXT = re.compile(r'[0-9A-Za-z][0-9A-Za-z.+-]{0,39}')
