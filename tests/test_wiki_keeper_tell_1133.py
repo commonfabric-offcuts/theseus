@@ -23,7 +23,7 @@ class WikiKeeperTellCase(AgentVerbCase):
         }, {"topic_id": "t1"}))
         self.target = {"wiki_id": wiki["wiki_id"]}
 
-    def read(self):
+    def wiki_view(self):
         return self.store.view("owner", "knowledge_wiki", self.target)
 
     def tell(self, *, op=None, actor="owner", **args):
@@ -36,7 +36,7 @@ class WikiKeeperTellCase(AgentVerbCase):
         )
         self.assertEqual((topic, author, json.loads(recipients), intent), ("t1", sender, [keeper], "tell"))
         self.assertEqual(sent_ms, receipt["told_ms"])
-        wiki = self.read()["wiki"]
+        wiki = self.wiki_view()["wiki"]
         if wiki["purpose"] == "learns":
             self.assertEqual(body, f"Please start on the wiki **{wiki['name']}**. Its questions are on its Home page.")
         else:
@@ -46,12 +46,12 @@ class WikiKeeperTellCase(AgentVerbCase):
         self.assertEqual(self.sql("SELECT recipient_id,state FROM deliveries WHERE message_id=?", (message,)),
                          [(keeper, "pending")])
         projected = dict(receipt, read=False)
-        self.assertEqual(self.read()["wiki"]["keeper_tell"], projected)
+        self.assertEqual(self.wiki_view()["wiki"]["keeper_tell"], projected)
         contents = self.store.view("owner", "knowledge_wiki_contents", self.target)
         self.assertEqual(contents["wiki"]["keeper_tell"], projected)
 
     def test_cli_tells_only_keeper_and_retries_after_starting_questions(self):
-        self.assertIsNone(self.read()["wiki"]["keeper_tell"])
+        self.assertIsNone(self.wiki_view()["wiki"]["keeper_tell"])
         self.committed(self.command("knowledge.wiki_questions", {"questions": ["How high is the tide?"]}, self.target))
         self.rejected(self.tell(actor="agent-b"), "FORBIDDEN")
         before = self.sql("SELECT count(*) FROM messages WHERE topic_id='t1'")[0][0]
@@ -76,11 +76,11 @@ class WikiKeeperTellCase(AgentVerbCase):
 
     def test_keeper_change_wakes_the_new_keeper_and_preserves_receipt_on_retry(self):
         original = self.committed(self.tell())["keeper_tell"]
-        expected = {"topic_revision": self.read()["topic_revision"]}
+        expected = {"topic_revision": self.wiki_view()["topic_revision"]}
         change = self.command("wiki.update", {"keeper_id": "agent-b"}, self.target, expected, op="keeper-change")
         result = self.committed(change)
-        self.assertEqual(result["topic_revision"], self.read()["topic_revision"])
-        replacement = self.read()["wiki"]["keeper_tell"]
+        self.assertEqual(result["topic_revision"], self.wiki_view()["topic_revision"])
+        replacement = self.wiki_view()["wiki"]["keeper_tell"]
         self.assertNotEqual(replacement["message_id"], original["message_id"])
         self.assert_tell(replacement, "agent-b")
         self.assertEqual(self.command("wiki.update", {"keeper_id": "agent-b"}, self.target, expected,
@@ -92,9 +92,9 @@ class WikiKeeperTellCase(AgentVerbCase):
         self.assertEqual(self.sql("SELECT count(*) FROM message_data_subjects WHERE kind='wiki' AND ref=?",
                                   (self.target["wiki_id"],)), [(2,)])
 
-        expected = {"topic_revision": self.read()["topic_revision"]}
+        expected = {"topic_revision": self.wiki_view()["topic_revision"]}
         self.committed(self.command("wiki.update", {"keeper_id": None}, self.target, expected))
-        self.assertIsNone(self.read()["wiki"]["keeper_tell"])
+        self.assertIsNone(self.wiki_view()["wiki"]["keeper_tell"])
         self.rejected(self.tell(), "INVALID_RECIPIENT")
 
     def test_setup_keeper_change_waits_for_questions_and_notifies_the_current_keeper(self):
@@ -104,9 +104,9 @@ class WikiKeeperTellCase(AgentVerbCase):
         self.target = {"wiki_id": wiki["wiki_id"]}
         before = self.sql("SELECT count(*) FROM messages")[0][0]
         self.committed(self.command("wiki.update", {"keeper_id": "agent-b"}, self.target,
-                                    {"topic_revision": self.read()["topic_revision"]}))
+                                    {"topic_revision": self.wiki_view()["topic_revision"]}))
         self.assertEqual(self.sql("SELECT count(*) FROM messages"), [(before,)])
-        self.assertIsNone(self.read()["wiki"]["keeper_tell"])
+        self.assertIsNone(self.wiki_view()["wiki"]["keeper_tell"])
         self.rejected(self.tell(), "REVISION_CONFLICT")
         self.rejected(self.tell(keeper_id="agent-a", finish_setup=True), "REVISION_CONFLICT")
         self.committed(self.command("knowledge.wiki_questions", {"questions": ["Is the channel open?"]}, self.target))
@@ -129,8 +129,8 @@ class WikiKeeperTellCase(AgentVerbCase):
             db.executemany("INSERT INTO topic_participants(topic_id,actor_id,active,epoch) VALUES ('t1',?,1,1)",
                            [(actor,) for actor, _ in bystanders])
         self.committed(self.command("wiki.update", {"keeper_id": "agent-b"}, self.target,
-                                    {"topic_revision": self.read()["topic_revision"]}))
-        receipt = self.read()["wiki"]["keeper_tell"]
+                                    {"topic_revision": self.wiki_view()["topic_revision"]}))
+        receipt = self.wiki_view()["wiki"]["keeper_tell"]
         self.assert_tell(receipt, "agent-b")
 
     def test_assigning_the_fallback_keeper_sends_once_if_they_were_never_told(self):
@@ -139,19 +139,19 @@ class WikiKeeperTellCase(AgentVerbCase):
             "name": "Fallback keeper", "purpose": "learns",
         }, {"topic_id": "t1"}))
         self.target = {"wiki_id": wiki["wiki_id"]}
-        self.assertIsNone(self.read()["wiki"]["keeper_tell"])
+        self.assertIsNone(self.wiki_view()["wiki"]["keeper_tell"])
 
         def assign(keeper_id):
             return self.committed(self.command("wiki.update", {"keeper_id": keeper_id}, self.target,
-                                               {"topic_revision": self.read()["topic_revision"]}))
+                                               {"topic_revision": self.wiki_view()["topic_revision"]}))
 
         assign("agent-b")
-        receipt = self.read()["wiki"]["keeper_tell"]
+        receipt = self.wiki_view()["wiki"]["keeper_tell"]
         self.assert_tell(receipt, "agent-b")
         assign(None)
         second = assign("agent-b")
-        self.assertEqual(self.read()["topic_revision"], second["topic_revision"])
-        self.assertEqual(self.read()["wiki"]["keeper_tell"], receipt)
+        self.assertEqual(self.wiki_view()["topic_revision"], second["topic_revision"])
+        self.assertEqual(self.wiki_view()["wiki"]["keeper_tell"], receipt)
         self.assertEqual(self.sql("SELECT count(*) FROM message_data_subjects WHERE kind='wiki' AND ref=?",
                                   (self.target["wiki_id"],)), [(1,)])
 
@@ -160,9 +160,9 @@ class WikiKeeperTellCase(AgentVerbCase):
         self.assert_tell(receipt, "agent-a")
         ref = {"kind": "message", "id": receipt["message_id"]}
         self.source(ref, actor="agent-b")
-        self.assertFalse(self.read()["wiki"]["keeper_tell"]["read"])
+        self.assertFalse(self.wiki_view()["wiki"]["keeper_tell"]["read"])
         self.source(ref, actor="agent-a")
-        self.assertTrue(self.read()["wiki"]["keeper_tell"]["read"])
+        self.assertTrue(self.wiki_view()["wiki"]["keeper_tell"]["read"])
         contents = self.store.view("owner", "knowledge_wiki_contents", self.target)
         self.assertEqual(contents["wiki"]["keeper_tell"], dict(receipt, read=True))
         research = self.store.view("owner", "knowledge_research", self.target)
@@ -194,21 +194,21 @@ class WikiKeeperTellCase(AgentVerbCase):
             "name": "Harbor timing", "purpose": "learns",
         }, {"topic_id": "t1"}))
         self.target = {"wiki_id": wiki["wiki_id"]}
-        self.assertIsNone(self.read()["wiki"]["keeper_tell"])
+        self.assertIsNone(self.wiki_view()["wiki"]["keeper_tell"])
         assigned = self.committed(self.command("wiki.update", {"keeper_id": "agent-a"}, self.target,
-                                               {"topic_revision": self.read()["topic_revision"]}))
-        initial = self.read()["wiki"]["keeper_tell"]
+                                               {"topic_revision": self.wiki_view()["topic_revision"]}))
+        initial = self.wiki_view()["wiki"]["keeper_tell"]
         self.assert_tell(initial, "agent-a")
 
         expected = {"topic_revision": assigned["topic_revision"]}
         undo = self.command("wiki.update", {"keeper_id": None}, self.target, expected, op="undo-to-fallback")
         restored = self.committed(undo)
-        current = self.read()["wiki"]
+        current = self.wiki_view()["wiki"]
         self.assertIsNone(current["keeper_id"])
         self.assertIsNotNone(current["keeper_tell"])
         self.assertNotEqual(current["keeper_tell"]["message_id"], initial["message_id"])
         self.assert_tell(current["keeper_tell"], "agent-b")
-        self.assertEqual(restored["topic_revision"], self.read()["topic_revision"])
+        self.assertEqual(restored["topic_revision"], self.wiki_view()["topic_revision"])
         self.assertEqual(self.command("wiki.update", {"keeper_id": None}, self.target, expected,
                                       op="undo-to-fallback"), undo)
         self.assertEqual(self.sql("SELECT count(*) FROM message_data_subjects WHERE kind='wiki' AND ref=?",
