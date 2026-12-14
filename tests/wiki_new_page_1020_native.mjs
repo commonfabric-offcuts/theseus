@@ -36,6 +36,9 @@ try {
     page.setDefaultTimeout(9000);
     const pending = new Set();
     pageReads.set(page, pending);
+    page.on('framenavigated', frame => {
+      if (frame === page.mainFrame()) pending.clear();
+    });
     page.on('request', request => {
       if (new URL(request.url()).pathname === '/api/view') pending.add(request);
     });
