@@ -9,7 +9,7 @@ const visibleDossier = item => item.sourceRef?.kind === 'topic' && Number.isSafe
 // nothing is written. edit takes exactly these, and moving or emptying the
 // writing (outcome-conversation.mjs) goes by the same list, so no field the
 // editor holds as writing can be left out of either.
-const NO_WRITING = { body: '', attachments: [], quotes: [], addressees: [], intent: null, whisper: null, caret: { start: 0, end: 0 } };
+const NO_WRITING = { body: '', attachments: [], quotes: [], addressees: [], intent: null, whisper: null, wiki_subject: null, caret: { start: 0, end: 0 } };
 export const WRITING_FIELDS = Object.freeze(Object.keys(NO_WRITING));
 export const noWriting = () => copy(NO_WRITING);
 
@@ -28,7 +28,7 @@ export const written = draft => Boolean(draft.body.trim() || draft.attachments.l
 // Whether a reply or note holds anything the person wrote or chose. Core keeps
 // the same rule: only writing holds on to the Notebook revision it is about.
 export const holdsWriting = draft => Boolean(draft && (draft.body || draft.attachments?.length || draft.quotes?.length ||
-  draft.addressees?.length || ['reply_to', 'exchange_id', 'opening'].some(name => draft[name] != null)));
+  draft.addressees?.length || draft.wiki_subject || ['reply_to', 'exchange_id', 'opening'].some(name => draft[name] != null)));
 // Names a reply took from its offer go back to being offered when nothing else
 // is written (Editor.offerAddressees).
 const reoffer = (draft, offered) => {
@@ -177,7 +177,7 @@ export class Editor {
     }
     const addressing = this.addressingOffer;
     const editsReply = this.visibleReply && (Object.hasOwn(patch, 'body') && patch.body !== this.draft.body ||
-      Object.hasOwn(patch, 'attachments') || Object.hasOwn(patch, 'quotes'));
+      Object.hasOwn(patch, 'attachments') || Object.hasOwn(patch, 'quotes') || Object.hasOwn(patch, 'wiki_subject'));
     // An edit to already saved or recovered writing keeps its original start.
     if (editsReply) this.startReplyWriting();
     // Only writing fields may be changed by user input, never its identity.

@@ -62,6 +62,21 @@ export class InlineComposer {
       this.coverQuoteLabel.hidden = true;
       this.field.before(this.coverQuoteLabel);
     }
+    if (!cardReply && !outcome) {
+      const chip = this.wikiSubjectChip = root.ownerDocument.createElement('button');
+      chip.className = 'person-pill wiki-subject-chip';
+      chip.type = 'button';
+      chip.hidden = true;
+      chip.onclick = () => {
+        const editor = this.editor;
+        if (!this.admits() || this.state().readOnly || !editor?.draft.wiki_subject) return;
+        editor.edit({ wiki_subject: null });
+        this.callbacks.edit(editor, this.presentation);
+        this.paintStatus();
+        this.field.focus();
+      };
+      this.$('pending').before(chip);
+    }
     this.kind = this.defaultKind(); this.notebookJobs = new WeakMap();
     this.noteTarget = ''; this.notePages = [];
     this.$('note-page')?.addEventListener('change', () => {
@@ -737,6 +752,29 @@ export class InlineComposer {
     if (!this.sheetHeight?.open()) this.trackSheetHeight();
     return true;
   }
+  popWikiMessage(wiki, page, { prefill = '', opener } = {}) {
+    const editor = this.editor;
+    if (!wiki.keeper || !this.admits() || !this.pop('message', { returnFocus: opener })) return;
+    if (this.state().readOnly || editor.conflict || editor.unavailable || editor.authorityRecovery || editor.dossierSendPending) return;
+    this.wikiSubjectPage = page;
+    const subject = editor.draft.wiki_subject;
+    if (subject?.wiki_id === wiki.id && subject.page_id === page.id) {
+      this.paintStatus();
+      return;
+    }
+    if (written(editor.draft) || editor.draft.quotes.length || subject || currentImages(editor).length || imageBarrier(editor)) {
+      this.notice('Your existing draft is open. Finish it before starting this Wiki message.');
+      return;
+    }
+    editor.edit({ wiki_subject: { wiki_id: wiki.id, page_id: page.id }, addressees: [wiki.keeper.id],
+      intent: 'tell', whisper: false, ...(prefill ? { body: prefill, caret: { start: prefill.length, end: prefill.length } } : {}) });
+    this.callbacks.edit(editor, this.presentation);
+    this.drawEditor();
+    this.paintRecipients();
+    this.paintStatus();
+    this.paintChoice();
+  }
+
   popFirstMessage(addressees, returnFocus, sent) {
     this.popWithRecipients(addressees, { returnFocus, sent });
   }
@@ -1014,6 +1052,7 @@ export class InlineComposer {
     const p = this.presentation, editor = this.editor;
     if (this.agentDay || this.kind !== 'message' || !this.admits(p, editor) || this.state().readOnly) { this.paintChoice(); return; }
     const writing = chosen(choice);
+    if (choice === 'whisper' && editor.draft.wiki_subject) writing.wiki_subject = null;
     if (this.firstOfferEditor === editor) {
       writing.addressees = draftNames(editor, this.firstOfferEditor);
       this.clearFirstOffer();
@@ -1062,6 +1101,17 @@ export class InlineComposer {
     }, id => uploads.preview(id));
   }
   paintStatus() {
+    const chip = this.wikiSubjectChip, subject = this.editor?.draft.wiki_subject;
+    if (chip) {
+      chip.hidden = !subject || (this.mode ?? this.kind) !== 'message';
+      if (!chip.hidden) {
+        const page = this.wikiSubjectPage;
+        const title = page?.id === subject.page_id ? page.name : 'this Wiki page';
+        chip.textContent = 'About ' + title + ': ×';
+        chip.setAttribute('aria-label', 'Remove subject: ' + title);
+        chip.disabled = this.state().readOnly;
+      }
+    }
     if (!this.editor) return;
     const state = this.state(), editor = this.editor, active = this.admits();
     if (editor.restoredVersion === editor.localVersion && this.field.value !== editor.draft.body) this.drawEditor();

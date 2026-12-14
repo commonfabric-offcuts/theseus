@@ -217,7 +217,7 @@
   .wiki-page-frame button, .topic-knowledge .wiki-page-actions button { min-height: 44px; }
 }
 
-.wiki-proposal-queue {
+:is(.wiki-proposal-queue, .wiki-page-offer) {
   color: var(--knowledge-ink);
   min-width: 0;
 }
@@ -238,9 +238,9 @@
   border-color: var(--knowledge-accent);
 }
 .wiki-proposal-list { display: grid; }
-.wiki-proposal-queue button, .wiki-proposal-queue a { font: 500 12.5px/1.3 var(--look-ui, system-ui, sans-serif); }
-.wiki-proposal-queue button { min-height: 30px; }
-body:has(.wiki-proposal-queue) .wiki-proposal-notice { bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
+:is(.wiki-proposal-queue, .wiki-page-offer) :is(button, a) { font: 500 12.5px/1.3 var(--look-ui, system-ui, sans-serif); }
+:is(.wiki-proposal-queue, .wiki-page-offer) button { min-height: 30px; }
+body:has(.wiki-proposal-queue, .wiki-page-offer) .wiki-proposal-notice { bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
 .wiki-proposal-group + .wiki-proposal-group-head { margin-block-start: 1.1rem; }
 .wiki-proposal-group {
   overflow: hidden;
@@ -350,3 +350,14 @@ body:has(.wiki-proposal-queue) .wiki-proposal-notice { bottom: calc(4.5rem + env
   }
   .wiki-proposal-queue button[hidden] { display: none; }
 }
+
+.wiki-tell-action { display: grid; gap: .2rem; justify-items: start; }
+.wiki-keeper-hint { color: var(--knowledge-muted); font: 500 .75rem/1.3 var(--look-ui, system-ui, sans-serif); }
+.wiki-page-offers {
+  margin-block: .75rem;
+  padding: .75rem 1rem;
+  border: 1px solid var(--knowledge-line);
+  border-radius: 12px;
+}
+.wiki-page-offers[hidden], .wiki-keeper-hint[hidden] { display: none; }
+.wiki-page-offer .wiki-proposal-actions { position: static; padding-block: .5rem 0; }

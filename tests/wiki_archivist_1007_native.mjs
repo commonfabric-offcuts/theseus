@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const output = process.argv[2];
+await mkdir(output, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-archivist-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+const report = { checks: [], pageErrors: [], commands: [], commandErrors: [] };
+let browser;
+
+try {
+  const { origin, actor } = await control({ method: 'ready' });
+  const { wiki, pages, keeper, passport } = await control({ method: 'wiki_archivist_setup' });
+  const view = (name, args) => control({ method: 'agent_view', actor, name, args });
+  const wikiArgs = { wiki_id: wiki };
+  const pageArgs = { wiki_id: wiki, page_id: pages['Sam Rivera'] };
+  const contents = await view('knowledge_wiki_contents', wikiArgs);
+
+  browser = await playwright.chromium.launch({ executablePath: process.env.AIM_CHROME });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
+  page.setDefaultTimeout(12000);
+  page.on('pageerror', error => report.pageErrors.push(error.message));
+  page.on('response', async response => {
+    if (!response.url().endsWith('/api/command')) return;
+    const kind = response.request().postDataJSON()?.kind;
+    const envelope = await response.json().catch(() => null);
+    report.commands.push({ kind, status: envelope?.status });
+    if (envelope?.status !== 'committed') report.commandErrors.push({ kind, envelope });
+  });
+  const coldReads = [], coldModules = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/view') coldReads.push(request.postDataJSON().name);
+    if (path.endsWith('/wiki-proposed.mjs') || path.endsWith('/wiki-page-frame.mjs')) coldModules.push(path);
+  });
+  await page.goto(origin + '/?topic=t1');
+  await page.locator('body[data-ready=true]').waitFor();
+  assert.deepEqual(coldModules, []);
+  assert(!coldReads.includes('knowledge_wiki_contents') && !coldReads.includes('knowledge_proposed'));
+  report.checks.push('Topic opening makes no offer reads or Wiki module loads');
+
+  await page.getByRole('tab', { name: /^Knowledge/ }).click();
+  await page.getByRole('button', { name: 'Unstaffed records', exact: true }).click();
+  const rail = page.getByRole('complementary', { name: 'Wiki Contents' });
+  await rail.getByRole('button', { name: /^Alex Rivera/ }).click();
+  const frame = page.locator('.wiki-page-body');
+  await frame.getByText('No one keeps this wiki yet', { exact: true }).waitFor();
+  assert(await frame.getByRole('button', { name: 'Tell about Alex Rivera…' }).isDisabled());
+  await rail.getByRole('button', { name: '‹ Wikis' }).click();
+  await page.getByRole('button', { name: 'Rivera household', exact: true }).click();
+  const goToSam = () => rail.getByRole('button', { name: /^Sam Rivera/ }).click();
+  await goToSam();
+  const tell = frame.getByRole('button', { name: 'Tell ' + contents.wiki.keeper.name + ' about Sam Rivera…', exact: true });
+  await tell.click();
+  const sheet = page.locator('#new-message-sheet');
+  const subject = sheet.getByRole('button', { name: 'Remove subject: Sam Rivera' });
+  const field = sheet.locator('#inline-writing-body');
+  await subject.waitFor();
+  await subject.click();
+  await subject.waitFor({ state: 'hidden' });
+  assert(await field.evaluate(node => node === document.activeElement));
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'hidden' });
+  await tell.focus();
+  await tell.press('Enter');
+  await subject.waitFor();
+  await field.fill('Give Sam a Travel tab with his passport, Global Entry and frequent-flyer numbers.');
+  await page.screenshot({ path: join(output, 'page-subject.png'), animations: 'disabled' });
+  const [sent] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      response.request().postDataJSON().kind === 'message.send'),
+    sheet.locator('#inline-send').click({ timeout: 5000 }),
+  ]).catch(async error => {
+    report.sendState = await sheet.innerText().catch(() => '');
+    await page.screenshot({ path: join(output, 'send-stopped.png') });
+    throw error;
+  });
+  const sentReceipt = await sent.json();
+  assert.equal(sentReceipt.status, 'committed', JSON.stringify(sentReceipt));
+  const message_id = sentReceipt.result.message_id;
+  await sheet.waitFor({ state: 'hidden' });
+  const feed = await view('topic_messages', { topic_id: 't1', message_ids: [message_id] });
+  const request = feed.items.find(item => item.id === message_id);
+  assert.deepEqual(request.addressees, [keeper]);
+  assert.equal(request.intent, 'tell');
+  assert.deepEqual(request.subjects.map(({ kind, ref }) => ({ kind, ref })),
+    [{ kind: 'page', ref: pages['Sam Rivera'] }, { kind: 'wiki', ref: wiki }]);
+  report.checks.push('Keeper name and no-keeper state, removable subject, and durable addressed Tell');
+
+  const proposed = await control({ method: 'wiki_archivist_offer', wiki, keeper, passport, message_id,
+    page_id: pages['Sam Rivera'] });
+  assert.equal(proposed.length, 3);
+  const card = frame.locator('.wiki-page-offer');
+  const rows = card.getByRole('checkbox');
+  const travel = frame.getByRole('tab', { name: 'Travel', exact: true });
+  await rows.nth(2).waitFor();
+  assert.equal(await rows.count(), 3);
+  assert.equal(await travel.count(), 0);
+  await card.getByRole('button', { name: 'Not now', exact: true }).click();
+  await card.waitFor({ state: 'hidden' });
+  const offerArgs = { ...wikiArgs, request_page_id: pages['Sam Rivera'] };
+  assert.equal((await view('knowledge_proposed', offerArgs)).count, 3);
+  await rail.getByRole('button', { name: 'Rivera household', exact: true }).click();
+  await goToSam();
+  await rows.nth(2).waitFor();
+  for (const row of await rows.all()) await row.check();
+  await page.screenshot({ path: join(output, 'offer.png'), animations: 'disabled' });
+  await card.getByRole('button', { name: 'Record 3', exact: true }).click();
+  await travel.waitFor();
+  await travel.click();
+  const travelPage = await view('knowledge_page', { ...pageArgs, section: 'Travel' });
+  assert.deepEqual(travelPage.items.map(item => item.kind).sort(), ['fact', 'question', 'question']);
+  assert.equal(travelPage.items.find(item => item.kind === 'fact').fact_id, passport);
+  await page.getByText('Recorded 3 facts', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await travel.waitFor({ state: 'detached' });
+  await rows.nth(2).waitFor();
+  assert.equal((await view('knowledge_proposed', offerArgs)).count, 3);
+  const afterUndo = await view('knowledge_page', { ...pageArgs, section: 'About' });
+  assert.equal(afterUndo.items.find(item => item.fact_id === passport).section, 'About');
+  report.checks.push('Not now preserves offers. Record and Undo move the passport, add or remove two questions, and show or remove Travel');
+  assert.deepEqual(report.pageErrors, []);
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  await exit;
+  report.fixtureErrors = errors();
+  await writeFile(join(output, 'results.json'), JSON.stringify(report, null, 2) + '\n');
+}
+

@@ -5,13 +5,13 @@ import sqlite3
 import time
 
 from . import knowledge_pages
-from .contract import Refusal, _bounded_page, _identifier, _json, _page_size, _revision
+from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size, _revision
 from .delivery import _now_ms
 from .dossier_feed import dossier_title
 from .invite import name_key
 from .knowledge import RECALL_SECONDS, _knowledge_text
 from .knowledge_pages import _label
-from .message_edit import revision, withheld, words
+from .message_edit import reading, revision, withheld, words
 from .research_wikis import QUESTION_SECTION
 from .search_query import match_expression
 from .stacks import MEMBERS, StackRoots
@@ -45,6 +45,21 @@ PROPOSAL_FILTER = " AND f.state=:state AND " + PROPOSAL_LINK + PROPOSAL_PAGE_ACC
 # Start at the requested state so recorded history cannot lengthen the open queue scan.
 PROPOSAL_FROM = (" FROM knowledge_facts f INDEXED BY knowledge_workspace_recent"
                  + PROPOSAL_JOINS + " WHERE f.workspace_id=:workspace" + PROPOSAL_FILTER)
+PAGE_REQUEST_PROPOSALS = """
+    AND EXISTS (
+        SELECT 1 FROM messages request
+        JOIN message_data_subjects page ON page.message_id=request.id
+            AND page.kind='page' AND page.ref=:request_page
+        JOIN message_data_subjects wiki ON wiki.message_id=request.id
+            AND wiki.kind='wiki' AND wiki.ref=:wiki
+        WHERE request.id=f.dossier_id AND request.topic_id=:request_topic
+          AND request.private_to IS NULL
+          AND NOT EXISTS (SELECT 1 FROM message_removals removed WHERE removed.message_id=request.id)
+          AND (:request_held_after IS NULL OR NOT EXISTS (
+              SELECT 1 FROM message_edit_sessions h WHERE h.message_id=request.id
+              AND h.state='open' AND h.released_ms IS NULL AND h.renewed_ms>:request_held_after))
+    )
+"""
 NOTES_PROPOSAL_FROM = NOTE_SOURCES + PROPOSAL_JOINS + " WHERE " + NOTE_SCOPE + PROPOSAL_FILTER
 NOTES_SET_ASIDE_SEARCH = """
     AND EXISTS (SELECT 1 FROM search_documents d INDEXED BY search_document_source
@@ -661,8 +676,9 @@ class WikiProposals:
         params = {"actor": actor, "wiki": wiki["id"], "workspace": wiki["workspace_id"], "limit": limit + 1,
                   "state": "set_aside" if set_aside else "proposed"}
         notes_scope, dossier_scope = "notes_page_id" in args, "dossier_id" in args
-        if notes_scope and (dossier_scope or "table" in args):
-            raise Refusal("INVALID_ARGUMENT", "Choose a Notes, dossier or Table proposal scope")
+        request_scope = "request_page_id" in args
+        if sum((notes_scope, dossier_scope, request_scope)) > 1 or (notes_scope or request_scope) and "table" in args:
+            raise Refusal("INVALID_ARGUMENT", "Choose one proposal scope")
         if "task" in args and (not notes_scope or type(args["task"]) is not bool):
             raise Refusal("INVALID_ARGUMENT", "Use a boolean task filter with a Notes proposal scope")
         source = NOTES_PROPOSAL_FROM if notes_scope else PROPOSAL_FROM
@@ -687,6 +703,13 @@ class WikiProposals:
             answer["dossier_id"] = params["root"] = dossier["id"]
             cte = MEMBERS
             source += DOSSIER_PROPOSALS
+        if request_scope:
+            page = self._wiki_frame_page(db, actor, wiki["id"], args["request_page_id"])
+            answer["request_page_id"] = params["request_page"] = page["id"]
+            params["request_topic"] = wiki["topic_id"]
+            view = reading.get()
+            params["request_held_after"] = view.now - LIMITS["edit_hold_ms"] if view is not None and view.agent else None
+            source += PAGE_REQUEST_PROPOSALS
         page_filter = "" if include_named else NO_NAMED_PAGES
         note = actor_kind = None
         if notes_scope:
@@ -706,7 +729,7 @@ class WikiProposals:
         if "cursor" in args:
             params["created_ms"], params["fact_id"] = args["cursor"]
             page_filter += PROPOSAL_AFTER
-        timed = notes_scope or dossier_scope or "query" in args
+        timed = notes_scope or dossier_scope or request_scope or "query" in args
         if timed:
             deadline = time.monotonic() + RECALL_SECONDS
             db.set_progress_handler(lambda: time.monotonic() >= deadline, 250)
