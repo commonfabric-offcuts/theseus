@@ -205,9 +205,7 @@ class WikiViews:
         revision = previous["view_revision"] if previous else 0
         _revision(envelope["expected"], "view_revision", revision)
         result = {"page_id": page["id"], "section": section}
-        if previous and previous["kind"] == kind and all(
-            previous.get(key) == settings.get(key) for key in ("filter", "order", "columns", "rows")
-        ):
+        if previous and previous["kind"] == kind and _config(kind, previous) == settings:
             return dict(result, view=previous, changed=False), []
         # The view can change without merging the field slots of existing record rows.
         if settings.get("rows") == "records" or (previous and previous.get("record_section")):

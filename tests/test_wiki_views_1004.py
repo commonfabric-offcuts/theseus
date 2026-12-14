@@ -179,6 +179,25 @@ class WikiViewsCase(ReaderCase):
         self.assertEqual(refused["code"], "CHART_VALUE_INVALID")
         self.assertIn(bad_text, refused["message"])
 
+    def test_changing_only_the_chart_unit_advances_revision_and_repairs_read(self):
+        filters = {"field": "Price"}
+        original = self.committed(self.setting("chart", "Prices", filter=filters, expected_unit="$"))
+        self.assertEqual(original["view"]["view_revision"], 1)
+        fact = self.fact(self.page, "Price in euros", "Prices", "Price", date=100, value="€212")
+        self.rejected(self.read_view("Prices", wiki_id=self.wiki), "CHART_VALUE_INVALID")
+
+        edited = self.committed(self.setting("chart", "Prices", expected=1, filter=filters, expected_unit="€"))
+        self.assertTrue(edited["changed"])
+        self.assertEqual(edited["view"]["view_revision"], 2)
+        self.assertEqual(edited["view"]["expected_unit"], "€")
+        view = self.read_view("Prices", wiki_id=self.wiki)
+        point, = view["items"]
+        self.assertEqual((point["fact_id"], point["amount"], point["unit"]), (fact, 212, "€"))
+
+        repeated = self.committed(self.setting("chart", "Prices", expected=2, filter=filters, expected_unit="€"))
+        self.assertFalse(repeated["changed"])
+        self.assertEqual(repeated["view"]["view_revision"], 2)
+
     def test_chart_selects_its_indexed_page_section_and_offer_link(self):
         params = dict(page=self.page, workspace="w1", section="Prices", wiki=self.wiki, field="price",
                       from_ms=0, through_ms=1000)
