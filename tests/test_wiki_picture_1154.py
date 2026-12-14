@@ -292,6 +292,7 @@ class WikiPictureCase(test_agent_verbs.AgentVerbCase):
 
     def test_picture_probes_use_existing_keys_without_base_table_scans(self):
         from aim_next import wiki_pictures
+        from aim_next.research_wikis import HOME_PAGE_WITH_PICTURE
 
         args = {"wiki": self.wiki, "target": self.page, "page": self.page, "workspace": "w1",
                 "section": "About", "row": "north jetty", "topic": "t1", "message": self.message,
@@ -307,3 +308,6 @@ class WikiPictureCase(test_agent_verbs.AgentVerbCase):
                     plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + getattr(wiki_pictures, name), params)]
                     self.assertTrue(any(row.startswith("SEARCH ") for row in plan), plan)
                     self.assertFalse(any(row.startswith("SCAN ") and row != "SCAN CONSTANT ROW" for row in plan), plan)
+            home_plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + HOME_PAGE_WITH_PICTURE, (self.wiki, "w1"))]
+            self.assertTrue(any("SEARCH picture" in row and "(page_id=? AND section=?)" in row for row in home_plan),
+                            home_plan)

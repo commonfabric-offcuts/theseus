@@ -342,10 +342,10 @@ class WikiPictures:
         return dict(fields, pins=pins, content_type=file["content_type"],
                     source_ref={"kind": "message", "id": entry["message_id"]})
 
-    def _page_picture(self, db, actor, page, wiki_id=None):
+    def _page_picture(self, db, actor, page, wiki_id=None, *, config=None):
         if page["state"] != "current":
             return {}
-        state = self._picture_state(db, page["id"])
+        state = self._picture_state(db, page["id"]) if config is None else json.loads(config)
         if not state["revision"]:
             return {}
         picture = self._project_picture(db, actor, wiki_id, page, state["picture"])
