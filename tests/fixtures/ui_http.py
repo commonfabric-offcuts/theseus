@@ -1140,6 +1140,16 @@ def main():
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_rename":
                         answer = command("knowledge.page_rename", "wiki-frame-rename", {"name": request["name"]},
                                          {"page_id": request["page"]})
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_cite_notes":
+                        answer = command("knowledge.add", "wiki-frame-cite-notes", {
+                            "subject": "Survey", "words": request["words"],
+                            "sources": [{"kind": "page", "ref": request["notes"]}],
+                        }, {"topic_id": "t1"})
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_unfile":
+                        with sqlite3.connect(str(path)) as fixture_db:
+                            fixture_db.execute("DELETE FROM knowledge_wiki_pages WHERE wiki_id=? AND page_id=?",
+                                               (request["wiki"], request["page"]))
+                        answer = {"ok": True}
                     elif "--research-fixture" in sys.argv and request["method"] == "research_setup":
                         store().register_actor("researcher", "agent", "Fixture researcher")
                         command("workspace.create", "fixture-research-outcome", {

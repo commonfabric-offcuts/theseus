@@ -1,6 +1,7 @@
 import { wikiKeeperChoices } from './wiki-keeper.mjs';
 import { authorityPair } from './creation.mjs';
 import { notebookStore } from './notebook-writing.mjs';
+import { offerWikiDraftUndo } from './wiki-draft-undo.mjs';
 
 const styles = new WeakMap();
 const maxQuestions = 100;
@@ -34,8 +35,8 @@ export function loadNewWikiStyle(doc) {
 }
 
 export class NewWikiSheet {
-  constructor({ host, opener, topic, bootstrap, read, send, envelope, current, openWiki, closed, suggestion = null, restoreFocus = () => opener.focus() }) {
-    Object.assign(this, { host, opener, topic, bootstrap, read, send, envelope, current, openWiki, closed, restoreFocus });
+  constructor({ host, opener, topic, bootstrap, read, send, envelope, current, openWiki, reopen, closed, suggestion = null, restoreFocus = () => opener.focus() }) {
+    Object.assign(this, { host, opener, topic, bootstrap, read, send, envelope, current, openWiki, reopen, closed, restoreFocus });
     this.doc = host.ownerDocument;
     this.binding = { instance_id: bootstrap.instance_id, actor_id: bootstrap.actor, kind: 'wiki-create', topic_id: topic.id };
     this.requestedSuggestion = suggestion && { wiki_id: suggestion.wikiId, suggestion_id: suggestion.id };
@@ -504,9 +505,18 @@ export class NewWikiSheet {
 
   closeDialog() {
     this.run(async () => {
-      if (!this.row.create) await this.clear();
+      const { form, images } = this.row;
+      const written = images.length || [form.name, form.keeps, form.instructions, ...form.questions].some(words => words.trim());
+      const draft = !this.row.create && this.row.editRevision && written ? structuredClone(this.row) : null;
+      if (!this.row.create) {
+        await this.clear();
+        const store = this.store;
+        this.store = null;
+        await store.close();
+      }
       this.dispose();
       this.restoreFocus();
+      if (draft) offerWikiDraftUndo(this.doc, this.binding, draft, this.reopen, undefined, 'Wiki draft discarded');
     });
   }
 
