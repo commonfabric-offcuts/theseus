@@ -85,11 +85,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-alias-arrow{color:var(--accent);font-size:.85em;font-style:normal}
 .outline[data-only=new] .ol-folder:not([data-folder-fresh]):has(>.ol-folder-body[hidden]){display:none}
 .outline[data-only=waiting] .ol-folder:not([data-folder-waiting])>.ol-folder-name[aria-expanded=false]{opacity:.55}
-@media(max-width:760px),(pointer:coarse),(hover:none){
-  .ol-folder{--folder-header-height:2.75rem;--folder-action-width:2.75rem}
-  .ol-folder-name{padding-inline-end:calc(2 * var(--folder-action-width))}
-  .ol-topics .ol-folder-foot>.topic-group>summary{min-height:44px}
-}
+@media(max-width:760px),(pointer:coarse){.ol-folder-name,.ol-topics .ol-folder-foot>.topic-group>summary{min-height:44px}}
 @media(max-width:760px){.ol-topics .topic-list .ol-folder-name{width:100%;max-width:none}}
 /* Creation icons are quiet until their row has the pointer or keys. Touch always shows both. */
 .ol-pencil{display:inline-grid;place-items:center;width:2.75rem;height:2.75rem;min-height:2.75rem;padding:0;border:0;border-radius:.5rem;background:transparent;color:var(--muted);opacity:0}
@@ -119,10 +115,16 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
     >.ol-folder-actions .ol-pencil[aria-expanded=true])>.ol-folder-name>.ol-folder-marks{margin-inline-start:auto}
   .ol-folder:has(>.ol-folder-name:is(:hover,:focus-visible),>.ol-folder-actions:is(:hover,:focus-within))
     >.ol-folder-actions>.ol-folder-create-buttons,
-  .ol-folder-create-buttons>.ol-pencil[aria-expanded=true]{background:var(--rail-hover,var(--row-hover))}
+  .ol-folder-create-buttons>.ol-pencil[aria-expanded=true]{background:var(--folder-create-fill,var(--rail-hover,var(--row-hover)))}
+  /* Keep the creation controls on the same fill as the selected rail row. */
+  .ol-folder:has(>.ol-folder-name[aria-selected=true]){--folder-create-fill:#164b48}
 }
 @media(pointer:coarse){.ol-pencil{opacity:1}}
-@media(hover:none),(pointer:coarse),(max-width:760px){.ol-folder-create-buttons>.ol-pencil{pointer-events:auto}}
+@media(hover:none),(pointer:coarse),(max-width:760px){
+  .ol-folder{--folder-header-height:2.75rem;--folder-action-width:2.75rem}
+  .ol-folder-name{padding-inline-end:calc(2 * var(--folder-action-width))}
+  .ol-folder-create-buttons>.ol-pencil{pointer-events:auto}
+}
 .ol-key{display:none;font-size:.78rem;margin:.8rem 0 0}
 /* The keys move through the outline and the right rail as trees (key-tree.mjs): the row the keys are on wears the ring. */
 [role=tree] [role=treeitem]:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
