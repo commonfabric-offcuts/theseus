@@ -27,6 +27,22 @@ class DataSubjectCase(ReaderCase):
     def about(self, subject, *, actor="owner", topic="t1", **extra):
         return self.store.view(actor, "knowledge_subject_messages", dict(subject, topic_id=topic, **extra))
 
+    def file_counts(self, refs, *, actor="owner", kind="file"):
+        return self.store.view(actor, "knowledge_subject_counts",
+                               {"topic_id": "t1", "kind": kind, "refs": refs})
+
+    def attach_file(self, ref, **extra):
+        data = b"Fixture contents"
+        publish = "publish-" + ref
+        self.committed(self.command("media.begin", {
+            "name": "sample.txt", "content_type": "text/plain", "size_bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(), "publish_operation_id": publish,
+        }, {"media_id": ref}, {"media_revision": 0}))
+        self.committed(self.store.publish_media("owner", self.envelope(
+            "media.publish", {"media_id": ref}, {}, {"media_revision": 1}, op=publish),
+            io.BytesIO(data)))
+        return self.committed(self.post(attachments=[{"id": ref}], **extra))["message_id"]
+
     def item_subject(self):
         self.committed(self.command("pipeline.configure", {"enabled": True}, {"workspace_id": "w1"},
                                     {"pipeline_revision": 0}))
@@ -123,16 +139,7 @@ class DataSubjectCase(ReaderCase):
         self.assertEqual(self.about(subject)["thread_count"], 1)
 
     def test_file_subject_rechecks_its_carrier_for_each_reader(self):
-        data = b"Fixture contents"
-        self.committed(self.command("media.begin", {
-            "name": "sample.txt", "content_type": "text/plain", "size_bytes": len(data),
-            "sha256": hashlib.sha256(data).hexdigest(), "publish_operation_id": "publish-fixture",
-        }, {"media_id": "sample-file"}, {"media_revision": 0}))
-        self.committed(self.store.publish_media("owner", self.envelope(
-            "media.publish", {"media_id": "sample-file"}, {}, {"media_revision": 1}, op="publish-fixture"),
-            io.BytesIO(data)))
-        carrier = self.committed(self.post(attachments=[{"id": "sample-file"}], whisper=True,
-                                           addressees=["agent-b"]))["message_id"]
+        carrier = self.attach_file("sample-file", whisper=True, addressees=["agent-b"])
         subject = {"kind": "file", "ref": "sample-file"}
         public = self.committed(self.post([subject]))["message_id"]
         self.assertEqual(self.feed("agent-b")[public]["subjects"], [{**subject, "title": "sample.txt"}])
@@ -142,6 +149,104 @@ class DataSubjectCase(ReaderCase):
         self.committed(self.command("message.retract", target={"message_id": carrier}))
         self.rejected(self.about(subject), "FORBIDDEN")
         self.assertNotIn("subjects", self.feed()[public])
+
+    def test_file_counts_follow_joins_and_recheck_file_and_message_visibility(self):
+        other_topic = "t-other-file"
+        opening = {"opening_id": "opening-other-file"}
+        self.committed(self.command("opening.save", {
+            "workspace_id": "w1", "topic_id": other_topic, "title": "Other files",
+            "participants": [], "body": "", "attachments": [],
+        }, opening, {"opening_revision": 0}))
+        self.committed(self.command("opening.publish", target=opening, expected={"opening_revision": 1}))
+        self.attach_file("other-file", topic=other_topic)
+        self.assertEqual(self.about({"kind": "file", "ref": "other-file"}, topic=other_topic)["thread_count"], 0)
+        self.attach_file("public-file")
+        self.attach_file("shared-file")
+        self.attach_file("quiet-file")
+        carrier = self.attach_file("private-file", whisper=True, addressees=["agent-b"])
+        public = {"kind": "file", "ref": "public-file"}
+        shared = {"kind": "file", "ref": "shared-file"}
+        private = {"kind": "file", "ref": "private-file"}
+        root = self.committed(self.post([public, shared]))["message_id"]
+        merged = self.committed(self.post([public]))["message_id"]
+        self.committed(self.post([public], parent=root))
+        self.committed(self.post([public, private], whisper=True, addressees=["agent-b"]))
+        refs = ["public-file", "shared-file", "quiet-file", "private-file", "other-file", "unknown-file", "public-file"]
+
+        self.assertEqual(self.file_counts(refs, actor="agent-a")["counts"],
+                         {"public-file": 2, "shared-file": 1, "quiet-file": 0})
+        self.committed(self.command("stack.join", {"into": root}, {"message_id": merged}, {"join_revision": 0}))
+        for reader, expected in (("agent-a", {"public-file": 1, "shared-file": 1, "quiet-file": 0}),
+                                 ("agent-b", {"public-file": 2, "shared-file": 1, "quiet-file": 0,
+                                              "private-file": 1})):
+            counts = self.file_counts(refs, actor=reader)["counts"]
+            self.assertEqual(counts, expected)
+            for ref, count in counts.items():
+                self.assertEqual(self.about({"kind": "file", "ref": ref}, actor=reader)["thread_count"], count)
+        self.rejected(self.file_counts(refs, actor="outsider"), "FORBIDDEN")
+        self.committed(self.command("message.retract", target={"message_id": carrier}))
+        self.assertNotIn("private-file", self.file_counts(refs, actor="agent-b")["counts"])
+
+    def test_one_panel_count_uses_bounded_indexed_subject_and_carrier_reads(self):
+        refs = ["panel-file-%d" % i for i in range(50)]
+        for ref in refs:
+            self.attach_file(ref)
+        for ref in refs[::10]:
+            self.committed(self.post([{"kind": "file", "ref": ref}]))
+        self.assertEqual(self.file_counts([])["counts"], {})
+        for malformed in (refs + [refs[0]], "file", [None], [""]):
+            self.rejected(self.file_counts(malformed), "INVALID_ARGUMENT")
+        self.rejected(self.file_counts(refs, kind="fact"), "INVALID_ARGUMENT")
+
+        traced = []
+        original = core._connect
+
+        def connect(*args, **kwargs):
+            db, lock = original(*args, **kwargs)
+            db.set_trace_callback(traced.append)
+            return db, lock
+
+        with patch.object(core, "_connect", connect):
+            self.assertEqual(self.file_counts(refs)["counts"],
+                             {ref: int(i % 10 == 0) for i, ref in enumerate(refs)})
+            self.assertTrue(any("ancestors(ref,id,parent)" in sql for sql in traced), traced)
+            self.assertTrue(any("FROM message_file_carriers carrier" in sql for sql in traced), traced)
+            opening_start = len(traced)
+            self.assertNotIn("error", self.store.view("owner", "topic_opening", {"topic_id": "t1"}))
+        counts = [sql for sql in traced[:opening_start] if "ancestors(ref,id,parent)" in sql]
+        carriers = [sql for sql in traced[:opening_start] if "FROM message_file_carriers carrier" in sql]
+        self.assertEqual(len(counts), 1)
+        self.assertEqual(len(carriers), 1)
+        self.assertFalse(any("ancestors(ref,id,parent)" in sql for sql in traced[opening_start:]))
+        db, _ = original(self.path)
+        try:
+            count_plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + counts[0])]
+            carrier_plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + carriers[0])]
+            self.assertTrue(any("SEARCH s USING COVERING INDEX message_data_subject_ref" in step
+                                and "workspace_id=? AND kind=? AND ref=?" in step
+                                for step in count_plan), count_plan)
+            self.assertTrue(any("SEARCH carrier USING" in step and "media_id=?" in step
+                                for step in carrier_plan), carrier_plan)
+        finally:
+            db.close()
+
+    def test_fact_panel_helper_reuses_the_same_visible_root_count(self):
+        from aim_next.data_subjects import fact_thread_counts
+
+        fact = self.add_fact()
+        quiet = self.add_fact()
+        subject = {"kind": "fact", "ref": fact}
+        root = self.committed(self.post([subject]))["message_id"]
+        joined = self.committed(self.post([subject]))["message_id"]
+        self.committed(self.command("stack.join", {"into": root}, {"message_id": joined}, {"join_revision": 0}))
+        self.committed(self.post([subject], whisper=True, addressees=["agent-b"]))
+        db, _ = core._connect(self.path)
+        try:
+            for reader in ("agent-a", "agent-b"):
+                counts = fact_thread_counts(db, reader, "w1", [fact, quiet])
+                self.assertEqual(counts, {fact: self.about(subject, actor=reader)["thread_count"]})
+        finally:
+            db.close()
 
     def test_opening_and_reverse_subject_queries_probe_their_indexes(self):
         subject = {"kind": "fact", "ref": self.add_fact()}

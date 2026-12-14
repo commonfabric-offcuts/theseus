@@ -214,7 +214,7 @@ try {
   report.verified.push('Pasting in Name adds a screenshot and Create saves the photo with Notes');
 
   const undo = receipt('knowledge.wiki_page_create_undo');
-  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true }).click();
   committed(await undo);
   const restored = await view('knowledge_wiki_contents', { wiki_id: wiki });
   assert.ok(restored.items.some(item => item.id === sam.page_id));
