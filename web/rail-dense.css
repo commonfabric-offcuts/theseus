@@ -63,6 +63,8 @@
   .rail-line input:focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 22%,transparent)}
   .rail-line input::placeholder{color:var(--muted)}
   .rail-line .one-line-state{font-size:.7rem;padding-left:.1rem}
+  .ol-outcome>.rail-line[data-pending-topic]{min-block-size:1.6rem}
+  .rail-topic-pending{block-size:1.5rem;line-height:1.5rem;font-size:.77rem}
   /* The pencil whose line is open: its glyph in the accent, no box. */
   .ol-row>.ol-new-topic[aria-expanded=true]{color:var(--accent);background:transparent!important}
   .ol-row:hover>.ol-new-topic[aria-expanded=true]{background:var(--rail-hover)!important}

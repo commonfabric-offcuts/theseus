@@ -111,8 +111,18 @@ vanishes under the hand.
   on its way, when a second Return sends nothing more; and refused by the
   server, in the server's words with the title kept as typed for Return
   again. In every one the line sits under its row or heading, clear of it
-  and of its pencil, inside the rail or the open drawer, and Escape closes
-  it and gives the pencil the keys.
+  and of its pencil, inside the rail or the open drawer. An outside press,
+  focus leaving the line, or another press on its pencil saves a typed name
+  in place and closes the box. An empty line closes without creating anything.
+  While a new topic saves in place, its title keeps the box's space until
+  the confirmed topic appears in the list.
+  The outside control still does its usual job. Return and Escape with a title
+  create and open the new topic or outcome. Empty Escape returns focus to its
+  pencil. The folder name box also saves on outside press or focus change,
+  including the box offered after creating a folder. Leaving an empty folder
+  name keeps its current name. If another folder change cannot be confirmed,
+  the clicked link still opens. The tab keeps the queued name and its
+  original write. When the earlier change is resolved, the name can be sent.
 
 An outcome's Build topics show once, in the right rail (item 297). On an
 outcome whose pipeline is on, an agent-created topic some piece is built in
