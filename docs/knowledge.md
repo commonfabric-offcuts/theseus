@@ -289,6 +289,7 @@ sources, author and original topic when placed or moved.
 | `knowledge.wiki_page_create_undo` | `{wiki_id, operation_id}` | None |
 | `knowledge.page_rename` | `{page_id}` | `name` |
 | `knowledge.page_retire` | `{page_id}` | None |
+| `knowledge.page_restore` | `{page_id, operation_id}` | None. Requires `expected.page_revision` from the Delete receipt. |
 | `knowledge.page_done` | `{page_id}` | `done` (boolean) |
 | `knowledge.page_link` | `{page_id}` | `linked` (boolean) and `facts`, 1–25 distinct `{fact_id, fact_revision}` selections |
 | `knowledge.page_link_undo` | `{page_id, operation_id}` | None. The operation must be the reader's committed link batch. |
@@ -296,7 +297,14 @@ sources, author and original topic when placed or moved.
 
 Pages accept duplicate names. Retirement keeps the page, its Wiki memberships
 and facts. Contents reads use only current pages. The page remains readable
-by ID. Placing a fact requires a current page and `expected.fact_revision`.
+by ID and its facts stay in Knowledge. When `knowledge.page_retire` changes
+the page, its receipt returns `page_revision`. Pass that revision and the same
+actor's committed Delete operation ID to `knowledge.page_restore`. Core checks
+that this is still the retirement being undone. Restore makes the page current
+again with its existing facts, Notes and position in each Wiki's Contents.
+Undo of a Learns Wiki's Home refuses if that Wiki has a replacement Home.
+A second Delete of an already retired page returns `changed: false`.
+Placing a fact requires a current page and `expected.fact_revision`.
 The field belongs to the page's topic, and field names use case-folded
 keys. The first placement in a field defines it as `one` or `many`
 (default `many`). Later placements use that definition and may omit
@@ -383,6 +391,18 @@ readers and returns the owning topic revision. `aim-next wiki show WIKI`
 uses this view. `aim-next wiki ran WIKI` records the current server time
 through `wiki.ran` only when written by that Wiki's keeper or the effective
 research agent of a Learns Wiki.
+
+`wiki.archive` takes `{wiki_id}` and `expected.topic_revision` from the
+Wiki read. `wiki.restore` takes `{wiki_id, operation_id}` and
+`expected.topic_revision` from the same actor's committed Archive receipt.
+Both commands take empty arguments, require permission to manage the
+Wiki's topic, and return `wiki_id`, `state` and the updated `topic_revision`.
+An archived Wiki is omitted from active lists and refuses its scoped reads
+and writes, including scheduled keeper and research runs. Its pages, facts
+and settings remain in place. Independently configured topic reading modes
+still apply to their topics. Restore makes the Wiki and its Contents available
+again if the archived version is still this Wiki’s latest change. Other
+topic activity does not invalidate Undo.
 
 `knowledge_wiki_setup` takes a readable `topic_id` in an outcome the reader
 can access. It returns `instance_id`, `topic_id`, `can_create`,
