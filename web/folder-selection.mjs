@@ -7,7 +7,10 @@ import { onMac } from './writing-input.mjs';
 const rowSelector = 'a.nav-item[data-topic-id]';
 const UNDO_MS = 6000;
 const keptKey = 'aim-next.folder-action.v1:';
-const kindOf = mode => ({ create: 'folder.create', move: 'folder.place', alias: 'folder.place', undo: 'folder.place_undo' })[mode];
+const kindOf = mode => ({
+  create: 'folder.create', move: 'folder.place', alias: 'folder.place',
+  unalias: 'folder.place', undo: 'folder.place_undo',
+})[mode];
 const topicWords = count => count === 1 ? '1 topic' : `${count} topics`;
 
 export function leavesPlacement({ before, after }, dest, scope) {
@@ -87,6 +90,7 @@ export class FolderSelection {
       this.identity = identity;
       this.pending = this.completed = this.undoNotice = null;
       this.busy = false;
+      this.anchor = null;
       this.clear();
       if (identity) this.restore();
     }
@@ -219,7 +223,11 @@ export class FolderSelection {
       return toggle || range;
     }
     event?.preventDefault();
-    if (!toggle && !range) { this.clear(); return true; }
+    if (!toggle && !range) {
+      this.anchor = { outcome, link };
+      this.clear();
+      return true;
+    }
     if (!hasPlacement(item)) return true;
     if (!sameSurface) {
       this.cancelRename?.();
@@ -230,21 +238,17 @@ export class FolderSelection {
     const max = this.outline.bootstrap.limits?.folder_topic_ids;
     if (!Number.isSafeInteger(max)) return true;
     const selected = new Set(this.ids);
-    const current = selected.size || surface ? null : this.outline.currentTopicIn(outcome.id);
     if (range) {
       const rows = this.rows(outcome, surface).filter(row => row.getClientRects().length &&
         hasPlacement(surface ? surface.items.get(row.dataset.topicId) : this.outline.loadedTopic(row)));
       const target = rows.indexOf(link);
       if (target < 0) return true;
-      const opened = rows.filter(row => row.dataset.topicId === current?.id);
-      const anchor = opened.find(row => !row.hasAttribute('data-folder-alias')) ?? opened[0] ??
-        (this.anchor?.outcome === outcome ? this.anchor.link : null);
+      const anchor = this.anchor?.outcome === outcome ? this.anchor.link : null;
       const from = rows.indexOf(anchor), first = from < 0 ? target : from;
       if (!toggle) selected.clear();
       for (const row of rows.slice(Math.min(first, target), Math.max(first, target) + 1)) selected.add(row.dataset.topicId);
       this.anchor = { outcome, link: from < 0 ? link : anchor };
     } else {
-      if (current?.kind === 'topic' && !current.build && current.id !== item.id) selected.add(current.id);
       if (selected.has(item.id) && !hold) selected.delete(item.id);
       else selected.add(item.id);
       this.anchor = { outcome, link };
@@ -317,7 +321,7 @@ export class FolderSelection {
   }
 
   begin() {
-    this.anchor = null;
+    // Opening a topic keeps its clicked row as the range anchor while that row is drawn.
     this.dialog?.close();
     this.cancelRename?.();
     this.dismissUndo?.();
@@ -438,7 +442,7 @@ export class FolderSelection {
   changeFolder(mode, outcome, row) {
     const handles = this.outline.handles, { folder } = row;
     if (!this.ready(handles) || outcome.folders.rows.get(folder.id) !== row) return;
-    if (mode === 'rename') return this.startRename({ handles, outcome, folder });
+    if (mode === 'rename') return this.startRename({ handles, outcome, folder, inlineButton: row.button });
     const workspace_id = outcome.id;
     const envelope = mode === 'inside'
       ? this.envelope(handles, 'folder.create', { workspace_id }, { name: 'New folder', parent_id: folder.id })
@@ -678,13 +682,13 @@ export class FolderSelection {
     void this.submit({ outcome, envelope, mode: edit ? 'edit-undo' : 'undo', parentId: change.folder?.parent_id });
   }
 
-  startRename({ handles, outcome, folder, operationId: creationId }) {
-    const row = outcome.folders.rows.get(folder.id);
-    const button = !this.surface && row?.button.getClientRects().length ? row.button : null;
+  startRename({ handles, outcome, folder, operationId: creationId,
+    inlineButton = this.surface ? null : outcome.folders.rows.get(folder.id)?.button }) {
+    const button = inlineButton?.getClientRects().length ? inlineButton : null;
     this.cancelRename?.();
     const form = this.doc.createElement('form'), input = this.doc.createElement('input');
     form.className = 'ol-folder-rename';
-    input.type = 'text'; input.value = folder.name; input.required = true;
+    input.type = 'text'; input.value = folder.name;
     input.setAttribute('aria-label', 'Folder name');
     form.append(input);
     if (button) {
@@ -727,10 +731,11 @@ export class FolderSelection {
       event.preventDefault();
       if (this.outline.handles !== handles || !this.admits(handles) || this.busy ||
           this.pending && this.pending !== action) return;
-      if (!action && input.value.trim() === folder.name) { close(); return; }
       if (!action) {
+        const name = input.value.trim();
+        if (!name || name === folder.name) { close(); return; }
         const envelope = this.envelope(handles, 'folder.rename', { workspace_id: outcome.id, folder_id: folder.id },
-          { name: input.value.trim() }, { folder_revision: folder.revision });
+          { name }, { folder_revision: folder.revision });
         action = { outcome, envelope, mode: 'rename', creationId, settleRename };
       }
       input.disabled = true;

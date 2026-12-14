@@ -27,6 +27,7 @@ import { compareReplies, compareReplyPositions, editPlacement, replyPosition } f
 // the earlier ones, which shows them as rows for this visit (item 476): a way
 // of showing it, kept by the page alone, never recorded.
 import { cardIn, opened } from './fold.mjs';
+import { afterPaint } from './after-paint.mjs';
 import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival } from './stack-order.mjs';
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
@@ -646,7 +647,7 @@ function foldCueLayout(doc) {
   if (foldCueLayouts.has(doc)) return foldCueLayouts.get(doc);
   const pending = new Set();
   const queue = header => {
-    if (!pending.size) queueMicrotask(() => {
+    if (!pending.size) afterPaint(doc.defaultView, () => {
       const changes = [];
       const words = doc.createRange();
       for (const header of pending) {
@@ -666,7 +667,9 @@ function foldCueLayout(doc) {
         changes.push([drawn.foldGlyph, clear]);
       }
       pending.clear();
-      for (const [glyph, clear] of changes) glyph.toggleAttribute('data-byline-clear', clear);
+      return () => {
+        for (const [glyph, clear] of changes) glyph.toggleAttribute('data-byline-clear', clear);
+      };
     });
     pending.add(header);
   };

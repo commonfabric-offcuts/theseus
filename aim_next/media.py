@@ -433,7 +433,11 @@ class Media:
         media_id = _identifier(args.get("media_id"), "media_id")
         row = db.execute("SELECT * FROM media_intents WHERE id=?", (media_id,)).fetchone()
         if "source_ref" in args:
-            source = self._source(db, actor, args["source_ref"])
+            ref = args["source_ref"]
+            if isinstance(ref, dict) and ref.get("kind") == "message":
+                source = self._source(db, actor, ref, for_attachment=True)
+            else:
+                source = self._source(db, actor, args["source_ref"])
             if source.get("withheld") and source["source_ref"].get("kind") == "message":
                 # A message its author has open in Edit is held from agents, its attachments too (docs/message-edit.md).
                 raise held_refusal(source["source_ref"]["id"])

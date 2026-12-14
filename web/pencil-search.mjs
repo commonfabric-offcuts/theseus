@@ -42,7 +42,7 @@ export class PencilSearch {
     const { input, list, panel, scope } = this;
     const doc = list.ownerDocument;
     this.scopeRow = doc.createElement('div');
-    this.scopeRow.className = 'pencil-search-scopes';
+    this.scopeRow.className = 'pencil-search-scopes pencil-search-control';
     this.scopeRow.setAttribute('role', 'group');
     this.scopeRow.setAttribute('aria-label', 'Search scope');
     const label = doc.createElement('span');
