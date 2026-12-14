@@ -30,13 +30,12 @@ function addSentence(frame, fact, prose) {
 }
 
 function addFact(frame, fact, prose, fields) {
-  if (fact.answer_options) {
+  if (!fact.pinned && fact.answer_options) {
     const sentence = frame.node('div', 'wiki-section-fact wiki-prose-fact');
     sentence.append(frame.card.factButton(fact));
     const actions = frame.questionAction(fact);
     if (actions) sentence.append(actions);
     prose.append(sentence);
-  // The panel already shows pinned values.
   } else if (!fact.pinned) addSentence(frame, fact, prose);
 
   const row = frame.node('div', 'wiki-section-fact wiki-field-row');
@@ -119,7 +118,17 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     }
     if (!current()) return;
     if (cursor !== null) panel.pages = (panel.pages ?? 1) + 1;
+    const oldQuestions = new Map([...values.children]
+      .filter(row => row.dataset.questionKey)
+      .map(row => [row.dataset.questionKey, row]));
+    const questions = [];
     const rows = items.map(fact => {
+      const questionKey = fact.answer_options ? JSON.stringify([fact.fact_id, fact.fact_revision]) : null;
+      if (questionKey && oldQuestions.has(questionKey)) {
+        const row = oldQuestions.get(questionKey);
+        questions.push([row, fact]);
+        return row;
+      }
       const row = frame.node('div', 'wiki-pinned-row');
       const mark = frame.node('span', 'wiki-pin-mark');
       mark.setAttribute('aria-hidden', 'true');
@@ -128,10 +137,20 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       const entry = frame.node('dd');
       entry.append(frame.card.factButton({ ...fact, words: fact.value ?? fact.words }));
       row.append(key, entry);
+      if (questionKey) {
+        row.classList.add('wiki-section-fact');
+        row.dataset.questionKey = questionKey;
+        questions.push([row, fact]);
+      }
       return row;
     });
     if (cursor !== null) values.append(...rows);
     else replaceChanged(values, rows);
+    for (const [row, fact] of questions) {
+      const actions = frame.questionAction(fact);
+      if (actions && !row.contains(actions)) row.lastElementChild.append(actions);
+    }
+    frame.recoverQuestionActions(list);
     panel.hidden = !values.childElementCount && answer.next_cursor === null;
     if (read && previous?.isConnected && !previous.disabled && JSON.stringify(panel.nextPage) === JSON.stringify(answer.next_cursor)) return;
     previous?.remove();
