@@ -202,6 +202,49 @@ try {
     await turningOff.stop();
   }
 
+  // Core may commit the first tick before its receipt is lost. Keep the next intent
+  // even when that commit's refresh replaces every row.
+  const lostTick = Promise.withResolvers(), dropTick = Promise.withResolvers();
+  const oldCheckbox = await keys.elementHandle();
+  let firstTickId;
+  const loseTickReply = async route => {
+    if (!taskRequest(route.request(), keysId, false) || firstTickId) return route.continue();
+    firstTickId = route.request().postDataJSON().operation_id;
+    const receipt = await (await route.fetch()).json();
+    assert.equal(receipt.status, 'committed');
+    lostTick.resolve();
+    await dropTick.promise;
+    await route.abort();
+  };
+  await page.route('**/api/command', loseTickReply);
+  try {
+    await keys.press('Space');
+    await lostTick.promise;
+    await keys.press('Space');
+    assert.equal(await keys.isChecked(), true, 'the queued reversal is visible');
+    dropTick.resolve();
+    await page.waitForFunction(node => !node.isConnected, oldCheckbox);
+    const replacement = checklist.getByRole('listitem').filter({
+      has: page.getByRole('checkbox', { name: 'Find backup keys', exact: true }),
+    });
+    const retry = replacement.getByRole('button', { name: 'Retry task change', exact: true });
+    const [retryResponse, reversalResponse] = await Promise.all([
+      page.waitForResponse(response => taskRequest(response.request(), keysId, false)),
+      page.waitForResponse(response => taskRequest(response.request(), keysId, true)),
+      retry.press('Enter'),
+    ]);
+    const retried = await accepted(retryResponse), reversed = await accepted(reversalResponse);
+    assert.equal(retried.operation_id, firstTickId);
+    const reversal = reversalResponse.request().postDataJSON();
+    assert.equal(reversal.expected.fact_revision, retried.result.fact_revision);
+    assert.notEqual(reversed.operation_id, firstTickId);
+    await frame.getByRole('heading', { name: 'Tasks · 0 open' }).waitFor();
+    assert.equal(await keys.isChecked(), true);
+  } finally {
+    dropTick.resolve();
+    await page.unroute('**/api/command', loseTickReply);
+  }
+
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, timezoneId: 'UTC' });
   try {
     phone.on('pageerror', error => report.pageErrors.push(error.message));

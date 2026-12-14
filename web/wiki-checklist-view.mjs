@@ -68,8 +68,8 @@ function taskRow(doc, task, controls) {
   const status = make(doc, 'p', 'knowledge-status wiki-task-status');
   status.setAttribute('role', 'status');
   const retry = button(doc, 'wiki-control', 'Retry task change',
-    () => save(controls.pendingDone(task.fact_id), true));
-  retry.hidden = controls.pendingDone?.(task.fact_id) === undefined;
+    () => save(controls.pendingTick?.(task.fact_id)?.command.args.done, true));
+  retry.hidden = !controls.pendingTick?.(task.fact_id);
   // Keep a held row in place, and let readers change their mind before Core replies.
   const saving = make(doc, 'span', 'wiki-task-saving');
   saving.setAttribute('role', 'status');
@@ -81,7 +81,14 @@ function taskRow(doc, task, controls) {
   };
   const save = async (checked, retrying = false) => {
     if (!controls.setDone || checked === undefined) return;
-    if (!retrying || requested === undefined) requested = checked;
+    const pending = controls.pendingTick?.(task.fact_id);
+    // The receipt can be lost after Core commits. A refresh may then rebuild the row
+    // before Retry, so keep any reversal with the operation whose receipt is still due.
+    if (retrying) requested = pending?.desiredDone ?? checked;
+    else {
+      requested = checked;
+      if (pending) pending.desiredDone = checked;
+    }
     show(requested);
     if (busy) return;
     const focused = doc.activeElement === checkbox;
@@ -117,7 +124,7 @@ function taskRow(doc, task, controls) {
       saving.remove();
       busy = retry.disabled = false;
       if (row.isConnected) {
-        retry.hidden = controls.pendingDone?.(task.fact_id) === undefined;
+        retry.hidden = !controls.pendingTick?.(task.fact_id);
         checkbox.disabled = !retry.hidden;
         if (retry.hidden) requested = undefined;
         if (focused && doc.activeElement === doc.body) (retry.hidden ? checkbox : retry).focus({ preventScroll: true });
@@ -199,11 +206,11 @@ function heading(items, hasMore) {
 }
 
 export function renderView({ host, items, hasMore, openFact, openSource, actorName = () => '',
-  setDone, addTask, pendingDone, showHeading = true, now = Date.now() }) {
+  setDone, addTask, pendingTick, showHeading = true, now = Date.now() }) {
   const doc = host.ownerDocument;
   stylesheet(doc);
   const list = make(doc, 'ul', 'wiki-checklist');
-  for (const item of items) list.append(taskRow(doc, item, { openFact, openSource, actorName, setDone, pendingDone, now }));
+  for (const item of items) list.append(taskRow(doc, item, { openFact, openSource, actorName, setDone, pendingTick, now }));
   const title = showHeading ? [make(doc, 'h4', 'knowledge-small-caps wiki-checklist-count', heading(items, hasMore))] : [];
   host.replaceChildren(...title, list);
   if (addTask) host.append(taskEntry(doc, addTask));
@@ -225,9 +232,10 @@ export function createControls({ host, page, section, writing, envelope, send, p
     if (pending && (!same || pending.sending)) {
       throw Error('Retry the previous task change first.');
     }
-    const attempt = pending ?? { command: envelope({
-      operation_id: doc.defaultView.crypto.randomUUID(), kind, target, args, expected,
-    }) };
+    const attempt = pending ?? {
+      command: envelope({ operation_id: doc.defaultView.crypto.randomUUID(), kind, target, args, expected }),
+      desiredDone: args.done,
+    };
     pendingActions.set(key, attempt);
     attempt.sending = true;
     try {
@@ -260,7 +268,7 @@ export function createControls({ host, page, section, writing, envelope, send, p
       throw error;
     }
   };
-  renderProps.pendingDone = id => pendingActions.get(keyOf(id))?.command.args.done;
+  renderProps.pendingTick = id => pendingActions.get(keyOf(id));
   const addKey = keyOf('add');
   const add = taskEntry(doc, async words => {
     const result = await write(addKey, 'knowledge.task_add', { page_id: page.id },
