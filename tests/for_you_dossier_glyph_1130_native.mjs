@@ -10,7 +10,7 @@ const [output, comparison] = process.argv.slice(2);
 assert.ok(output && process.env.AIM_CHROME);
 const controlRun = comparison === '--control';
 const control = comparison && !controlRun ? JSON.parse(await readFile(comparison, 'utf8')) : {};
-const title = 'Cross-department refrigeration installation inspection paperwork';
+const longTitle = 'Cross-department refrigeration installation inspection paperwork';
 const measurements = {};
 await mkdir(output, { recursive: true });
 
@@ -18,8 +18,9 @@ const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
 const fixture = fixtureControl(child);
 try {
   const { origin } = await fixture.control({ method: 'ready' });
-  const { long: root } = await fixture.control({ method: 'for-you-link-pills' });
-  await fixture.control({ method: 'agent-card-name-wait', root, title });
+  const { named, bare } = await fixture.control({ method: 'for-you-link-pills' });
+  const titles = new Map([[named, longTitle + ' North'], [bare, longTitle + ' South']]);
+  for (const [root, title] of titles) await fixture.control({ method: 'agent-card-name-wait', root, title });
 
   for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
     const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -39,9 +40,15 @@ try {
           const panel = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
           if (phone) await page.locator('.for-you-chip[aria-haspopup="dialog"]').tap();
           else await panel.locator('.floating-window-title').click();
+          const idleCards = [...titles.keys()]
+            .map(id => `[data-dossier="${id}"]:not([data-open-now]):not([data-popped-out])`).join(', ');
+          const root = await panel.locator(idleCards).first().getAttribute('data-dossier');
+          const title = titles.get(root);
           const row = panel.locator(`[data-dossier="${root}"]`);
           const link = row.locator('.for-you-dossier');
           await link.scrollIntoViewIfNeeded();
+          await page.mouse.move(0, 0);
+          assert.equal(await row.getAttribute('data-open-now'), null, key);
           const name = link.locator('.for-you-dossier-name');
           const cue = link.locator('.for-you-dossier-cue');
           const icon = link.locator('[data-glyph="dossier"]');
