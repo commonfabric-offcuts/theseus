@@ -5,6 +5,8 @@ A landing wraps its suite:    python3 tools/lane_lock.py landing --label "398 11
 Anyone reads who holds what:  python3 tools/lane_lock.py status
 
 A run waits while a landing is pending or running, then takes one of the run slots.
+While a release comparison waits for a slot, its shared priority-pending flock
+lets other comparisons contend and keeps ordinary runs from claiming a slot.
 A landing first marks itself pending, so no new run starts, then waits for the runs
 already started to end. Every lock is a kernel flock on an open file, and the wrapped command
 inherits that file, so the lock is held until both the wrapper and its command have exited,
@@ -45,7 +47,7 @@ class Held:
         self.fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
         try:
             fcntl.flock(self.fd, mode | (0 if blocking else fcntl.LOCK_NB))
-        except BlockingIOError:
+        except BaseException:
             os.close(self.fd)
             raise
 
@@ -141,24 +143,63 @@ def record_slot_wait(directory, waits, *, abandoned):
         say('could not record the slot wait: {}'.format(error))
 
 
-def take_slot(directory, label, slots, waits, poll=1.0):
+def scan_slots(directory, label, slots):
+    for index in range(slots):
+        try:
+            slot = Held(directory / 'run-slot-{}'.format(index), fcntl.LOCK_EX, blocking=False)
+        except BlockingIOError:
+            continue
+        try:
+            slot.name(label)
+        except BaseException:
+            slot.release()
+            raise
+        return slot
+    return None
+
+
+def scan_normal_slots(directory, label, slots, priority_path):
+    # Serialize these short scans so an ordinary claimant cannot mistake
+    # another ordinary claimant's exclusive probe for a priority waiter.
+    claimant = Held(directory / 'normal-slot-claim', fcntl.LOCK_EX)
+    try:
+        try:
+            gate = Held(priority_path, fcntl.LOCK_EX, blocking=False)
+        except BlockingIOError:
+            return None, 'a release comparison is waiting for a run slot'
+        try:
+            # Hold the probe through acquisition so a priority waiter cannot
+            # register between the probe and taking a slot.
+            return scan_slots(directory, label, slots), None
+        finally:
+            gate.release()
+    finally:
+        claimant.release()
+
+
+def take_slot(directory, label, slots, waits, poll=1.0, *, priority=False):
     """Wait for a free run slot. flock cannot wait on any one of several files, so a
     run with every slot taken tries them all again each second."""
     started = None
+    priority_path = directory / 'priority-pending'
+    announced = None
     try:
+        if priority:
+            announced = Held(priority_path, fcntl.LOCK_SH)
         while True:
-            for index in range(slots):
-                try:
-                    slot = Held(directory / 'run-slot-{}'.format(index), fcntl.LOCK_EX, blocking=False)
-                except BlockingIOError:
-                    continue
-                slot.name(label)
+            if priority:
+                slot, reason = scan_slots(directory, label, slots), None
+            else:
+                slot, reason = scan_normal_slots(directory, label, slots, priority_path)
+            if slot is not None:
                 return slot
             if started is None:
                 started = (time.time_ns() // 1000000, time.monotonic_ns())
-                say('all {} run slots are in use; waiting'.format(slots))
+                say((reason or 'all {} run slots are in use'.format(slots)) + '; waiting')
             time.sleep(poll)
     finally:
+        if announced is not None:
+            announced.release()
         if started is not None:
             started_ms, started_ns = started
             waits.append((started_ms, time.monotonic_ns() - started_ns))
@@ -175,11 +216,11 @@ def run_child(command, held, *, env=None, descriptors=()):
     return child.wait()
 
 
-def admit(directory, label, slots, waits):
+def admit(directory, label, slots, waits, *, priority=False):
     """A slot and the shared running lock, taken only while no landing is pending. A run waiting
     for capacity holds no landing lock, so it cannot keep a pending landing from draining."""
     while True:
-        slot = take_slot(directory, label, slots, waits)
+        slot = take_slot(directory, label, slots, waits, priority=priority)
         try:
             gate = Held(directory / 'landing-pending', fcntl.LOCK_SH, blocking=False)
         except BlockingIOError:
@@ -201,7 +242,7 @@ class AdmissionInterrupted(BaseException):
         self.signum = signum
 
 
-def run(label, command, slots=SLOTS):
+def run(label, command, slots=SLOTS, *, priority=False):
     directory = lock_dir()
     waits = []
 
@@ -214,7 +255,7 @@ def run(label, command, slots=SLOTS):
             previous[signum] = signal.signal(signum, interrupt)
     try:
         try:
-            slot, running = admit(directory, label, slots, waits)
+            slot, running = admit(directory, label, slots, waits, priority=priority)
         finally:
             for signum, handler in previous.items():
                 signal.signal(signum, handler)
@@ -276,6 +317,8 @@ def main(argv=None):
     for action in ('run', 'landing'):
         p = sub.add_parser(action)
         p.add_argument('--label', required=True)
+        if action == 'run':
+            p.add_argument('--priority', action='store_true', help='give a release comparison first use of a free slot')
         p.add_argument('command', nargs=argparse.REMAINDER)
     sub.add_parser('status')
     args = parser.parse_args(argv)
@@ -285,7 +328,7 @@ def main(argv=None):
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
     if not command:
         parser.error('a command follows --')
-    return run(args.label, command) if args.action == 'run' else landing(args.label, command)
+    return run(args.label, command, priority=args.priority) if args.action == 'run' else landing(args.label, command)
 
 
 if __name__ == '__main__':
