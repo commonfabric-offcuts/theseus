@@ -7,7 +7,10 @@ import { onMac } from './writing-input.mjs';
 const rowSelector = 'a.nav-item[data-topic-id]';
 const UNDO_MS = 6000;
 const keptKey = 'aim-next.folder-action.v1:';
-const kindOf = mode => ({ create: 'folder.create', move: 'folder.place', alias: 'folder.place', undo: 'folder.place_undo' })[mode];
+const kindOf = mode => ({
+  create: 'folder.create', move: 'folder.place', alias: 'folder.place',
+  unalias: 'folder.place', undo: 'folder.place_undo',
+})[mode];
 const topicWords = count => count === 1 ? '1 topic' : `${count} topics`;
 
 export function leavesPlacement({ before, after }, dest, scope) {

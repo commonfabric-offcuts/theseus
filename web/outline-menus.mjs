@@ -87,7 +87,8 @@ export class OutlineMenus {
     const disabled = !selection.ready(this.outline.handles);
     const choices = (mode, label, key) => {
       if (!sameSelection()) return;
-      const items = selection.destinations(outcome, mode).map(({ id: dest, name, here }) => ({
+      const folders = [...outcome.folders.rows.values()].map(({ folder }) => folder);
+      const items = selection.destinations(folders, mode).map(({ id: dest, name, here }) => ({
         key: dest ?? 'top', label: here ? `${name} · here` : name, disabled: here,
         glyph: dest ? 'dossier-closed' : 'up', act: () => {
           if (sameSelection() && (dest === null || outcome.folders.rows.has(dest))) selection.place(mode, dest, name);

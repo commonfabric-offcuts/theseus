@@ -110,6 +110,7 @@ try {
   await right(row(clipped, side));
   await choice('Selected topics', 'Alias in').click();
   assert.equal(await choice('Alias in', 'Shared links · here').isDisabled(), true);
+  await page.screenshot({ path: out + '/alias-destinations.png' });
   await page.keyboard.press('ArrowLeft');
   await choice('Selected topics', 'Remove alias').waitFor();
   await page.screenshot({ path: out + '/selected-alias.png' });
