@@ -1,3 +1,4 @@
+import { replaceChanged } from './replace-changed.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { WikiKeeper } from './wiki-keeper.mjs';
 import { wikiInitials } from './wiki-page-name.mjs';
@@ -184,12 +185,13 @@ export class WikiPageFrame {
     const current = () => this.active() && !controller.signal.aborted;
     const args = { wiki_id: this.wiki.id, ...(cursor ? { cursor } : {}) };
     this.moreContents.disabled = true;
-    this.contentsStatus.textContent = 'Loading Contents…';
+    if (!read) this.contentsStatus.textContent = 'Loading Contents…';
     try {
       const result = await (read ? read('knowledge_wiki_contents', args)
         : this.view('knowledge_wiki_contents', args, controller.signal, current));
       if (!current()) return;
       if (result.wiki.id !== this.wiki.id) throw Error('Contents belong to a different wiki.');
+      if (!await this.canPaintContents(current)) return;
       const previousName = this.wiki.name;
       this.wiki = result.wiki;
       this.keeper.update(result.wiki, result.topic_revision, result.can_manage);
@@ -205,7 +207,7 @@ export class WikiPageFrame {
       if (!this.searchBox.value.trim()) {
         this.contentsStatus.textContent = result.page_count ? '' : 'No pages in this wiki yet.';
         this.paintContents();
-      } else this.search();
+      } else this.search({ refresh: true });
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
@@ -228,6 +230,16 @@ export class WikiPageFrame {
     }
   }
 
+  async canPaintContents(current) {
+    const pressHold = this.proposals?.pressHold;
+    // In the stacked layout the Contents rail can move the pressed control below it.
+    while (current() && pressHold?.within(this.pageBody) &&
+           this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)').matches) {
+      await pressHold.over();
+    }
+    return current();
+  }
+
   paintMoreContents() {
     this.moreContents.disabled = false;
     this.moreContents.hidden = !this.contentsCursor || Boolean(this.searchBox.value.trim());
@@ -241,6 +253,7 @@ export class WikiPageFrame {
     icon.setAttribute('aria-hidden', 'true');
     const label = this.node('span', 'wiki-contents-name', name);
     button.title = name;
+    button.dataset.pageKey = page?.id ?? '';
     button.append(icon, label);
     if (active) button.setAttribute('aria-current', 'page');
     if (page?.created_ms > Date.now() - day) button.append(this.node('span', 'wiki-new', 'New'));
@@ -251,8 +264,6 @@ export class WikiPageFrame {
   }
 
   paintContents() {
-    const focused = this.doc.activeElement;
-    const key = this.contentsList.contains(focused) ? focused.dataset.pageKey : undefined;
     const groups = new Map();
     for (const page of this.contents.values()) {
       const kind = categoryOf(page.kind);
@@ -261,23 +272,25 @@ export class WikiPageFrame {
     }
     const order = [...firstKinds.filter(kind => groups.has(kind)),
       ...[...groups.keys()].filter(kind => !firstKinds.includes(kind))];
-    const home = this.contentsButton(null);
-    home.dataset.pageKey = '';
-    this.contentsList.replaceChildren(home);
+    const rows = [this.contentsButton(null)];
     for (const kind of order) {
       const group = this.node('section', 'wiki-kind-group');
       group.setAttribute('aria-label', kind);
       group.append(this.node('h3', 'knowledge-small-caps', kind));
-      for (const page of groups.get(kind)) {
-        const row = this.contentsButton(page);
-        row.dataset.pageKey = page.id;
-        group.append(row);
-      }
-      this.contentsList.append(group);
+      for (const page of groups.get(kind)) group.append(this.contentsButton(page));
+      rows.push(group);
     }
-    if (key !== undefined) [...this.contentsList.querySelectorAll('[data-page-key]')]
-      .find(element => element.dataset.pageKey === key)?.focus({ preventScroll: true });
+    this.paintContentsRows(rows);
     this.paintMoreContents();
+  }
+
+  paintContentsRows(rows) {
+    const focused = this.doc.activeElement;
+    const key = this.contentsList.contains(focused) ? focused.dataset.pageKey : undefined;
+    if (replaceChanged(this.contentsList, rows) && key !== undefined) {
+      [...this.contentsList.querySelectorAll('[data-page-key]')]
+        .find(element => element.dataset.pageKey === key)?.focus({ preventScroll: true });
+    }
   }
 
   toggleSearch() {
@@ -289,7 +302,7 @@ export class WikiPageFrame {
     } else this.searchBox.focus();
   }
 
-  search() {
+  search({ refresh = false } = {}) {
     this.searchAbort?.abort();
     clearTimeout(this.searchTimer);
     const query = this.searchBox.value.trim();
@@ -298,7 +311,7 @@ export class WikiPageFrame {
       this.paintContents();
       return;
     }
-    this.contentsList.replaceChildren();
+    if (!refresh) this.contentsList.replaceChildren();
     this.paintMoreContents();
     if ([...query].length < 2) {
       this.contentsStatus.textContent = 'Enter at least two letters.';
@@ -306,19 +319,22 @@ export class WikiPageFrame {
     }
     const controller = this.searchAbort = new AbortController();
     const current = () => this.active() && !controller.signal.aborted;
-    this.contentsStatus.textContent = 'Searching…';
+    if (!refresh) this.contentsStatus.textContent = 'Searching…';
     this.searchTimer = setTimeout(async () => {
       try {
         const answer = await this.view('search', { query, wiki_id: this.wiki.id, kinds: ['knowledge_page'] },
           controller.signal, current);
-        if (!current()) return;
+        if (!await this.canPaintContents(current)) return;
         const pages = answer.groups[0]?.results ?? [];
-        this.contentsList.replaceChildren(...pages.map(page =>
+        this.paintContentsRows(pages.map(page =>
           this.contentsButton({ id: page.id, name: page.title, kind: 'pages' })));
         this.contentsStatus.textContent = answer.partial ? 'Narrow the search to see more matches.' :
           pages.length ? '' : 'No matching pages.';
       } catch (error) {
-        if (current()) this.contentsStatus.textContent = error.message || 'Couldn’t search this wiki.';
+        if (!current()) return;
+        if (error.details?.error?.code === 'FORBIDDEN') this.contentsList.replaceChildren();
+        else if (!await this.canPaintContents(current)) return;
+        this.contentsStatus.textContent = error.message || 'Couldn’t search this wiki.';
       }
     }, 150);
   }
@@ -726,6 +742,10 @@ export class WikiPageFrame {
         cursor = next.next_cursor;
       }
       const changed = JSON.stringify(first.page) !== JSON.stringify(this.page);
+      // Repainting the page may also move the offer card mounted above its sections.
+      const pressHold = this.proposals?.pressHold;
+      while (changed && current() && pressHold?.within(this.pageBody)) await pressHold.over();
+      if (!current()) return;
       const tabsChanged = JSON.stringify(sections) !== JSON.stringify(this.sections)
         || Boolean(cursor) !== Boolean(this.sectionCursor);
       this.page = first.page;

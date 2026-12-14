@@ -6,7 +6,19 @@ import { newPageCount, newPageSuffix } from './wiki-proposal-count.mjs';
 const LIMIT = 25;
 const amount = (count, word) => count.toLocaleString() + ' ' + word + (count === 1 ? '' : 's');
 const selection = fact => ({ fact_id: fact.fact_id, fact_revision: fact.fact_revision });
-const queueState = () => ({ groups: new Map(), count: null, cursor: null });
+const queueState = () => ({ groups: new Map(), drawn: new Map(), count: null, cursor: null });
+
+function orderChildren(host, rows) {
+  const kept = new Set(rows);
+  for (const row of [...host.children]) {
+    if (!kept.has(row)) row.remove();
+  }
+  let next = host.firstElementChild;
+  for (const row of rows) {
+    if (row === next) next = next.nextElementSibling;
+    else host.insertBefore(row, next);
+  }
+}
 
 export class WikiProposed {
   constructor(options) {
@@ -101,49 +113,64 @@ export class WikiProposed {
     const cursor = more ? queue.cursor : null;
     queue.loading = true;
     queue.error = null;
-    this.updateControls();
+    if (!this.pressHold?.within(this.host)) this.updateControls();
+    let answer, failure;
     try {
-      const answer = await this.read('knowledge_proposed', {
+      answer = await this.read('knowledge_proposed', {
         wiki_id: this.wikiId, include_labels: true, limit: LIMIT,
         ...(setAside ? { set_aside: true } : { tonight: this.tonight }),
         ...(cursor ? { cursor } : {}),
       }, controller.signal, current);
       if (!current()) return;
       if (answer.wiki_id !== this.wikiId || answer.partial) throw Error('Couldn’t read the Wiki proposals.');
-      if (!cursor) queue.groups.clear();
-      for (const group of answer.groups) {
-        const key = group.notebook ? JSON.stringify([group.notebook.ref, group.notebook.revision]) : group.dossier_id;
-        const previous = queue.groups.get(key)?.facts ?? [];
-        const facts = new Map(previous.map(fact => [fact.fact_id, fact]));
-        for (const fact of group.facts) facts.set(fact.fact_id, fact);
-        queue.groups.set(key, { ...group, facts: [...facts.values()] });
-      }
-      queue.count = answer.count;
-      queue.cursor = answer.next_cursor;
-      if (setAside && queue.count === 0) this.asideOpen = false;
-      if (!setAside) {
-        const visible = new Map([...queue.groups.values()].flatMap(group => group.facts.map(fact => [fact.fact_id, fact])));
-        for (const [id, kept] of this.selected) {
-          if (visible.get(id)?.fact_revision !== kept.fact_revision || visible.get(id)?.available === false) this.selected.delete(id);
-        }
-        if (!this.tonight) this.countChanged(queue.count);
-      }
-      this.paint(setAside);
     } catch (error) {
-      if (!current()) return;
-      queue.error = error.message || 'Couldn’t read the Wiki proposals.';
-      if (error.details?.error?.code === 'FORBIDDEN') {
-        queue.groups.clear();
-        queue.cursor = null;
-        if (!setAside) this.selected.clear();
-        this.paint(setAside);
-      }
-    } finally {
-      if (current()) {
-        queue.loading = false;
-        this.updateControls();
-      }
+      failure = error;
     }
+    if (!current()) return;
+
+    const apply = () => {
+      if (!current()) return;
+      // A second press may start before the first release callback runs.
+      if (this.pressHold?.within(this.host) && failure?.details?.error?.code !== 'FORBIDDEN') {
+        void this.pressHold.over().then(apply);
+        return;
+      }
+      if (failure) {
+        queue.error = failure.message || 'Couldn’t read the Wiki proposals.';
+        if (failure.details?.error?.code === 'FORBIDDEN') {
+          queue.groups.clear();
+          queue.cursor = null;
+          if (!setAside) this.selected.clear();
+          this.paint(setAside);
+        }
+      } else this.applyRead(queue, setAside, cursor, answer);
+      queue.loading = false;
+      this.updateControls();
+    };
+    // Keep the old controls through their click without delaying other Wiki reads.
+    apply();
+  }
+
+  applyRead(queue, setAside, cursor, answer) {
+    if (!cursor) queue.groups.clear();
+    for (const group of answer.groups) {
+      const key = group.notebook ? JSON.stringify([group.notebook.ref, group.notebook.revision]) : group.dossier_id;
+      const previous = queue.groups.get(key)?.facts ?? [];
+      const facts = new Map(previous.map(fact => [fact.fact_id, fact]));
+      for (const fact of group.facts) facts.set(fact.fact_id, fact);
+      queue.groups.set(key, { ...group, facts: [...facts.values()] });
+    }
+    queue.count = answer.count;
+    queue.cursor = answer.next_cursor;
+    if (setAside && queue.count === 0) this.asideOpen = false;
+    if (!setAside) {
+      const visible = new Map([...queue.groups.values()].flatMap(group => group.facts.map(fact => [fact.fact_id, fact])));
+      for (const [id, kept] of this.selected) {
+        if (visible.get(id)?.fact_revision !== kept.fact_revision || visible.get(id)?.available === false) this.selected.delete(id);
+      }
+      if (!this.tonight) this.countChanged(queue.count);
+    }
+    this.paint(setAside);
   }
 
   paint(setAside) {
@@ -153,9 +180,11 @@ export class WikiProposed {
     if (queue.snapshot === snapshot) return;
     queue.snapshot = snapshot;
     const focusKey = list.contains(this.doc.activeElement) && this.doc.activeElement.dataset.proposalFocus;
-    const groups = [...queue.groups.values()].flatMap(group => {
-      const section = this.node('section', 'wiki-proposal-group');
-      const header = this.node('header', 'wiki-proposal-group-head');
+    const drawn = new Map();
+    const groups = [...queue.groups].flatMap(([key, group]) => {
+      const previous = queue.drawn.get(key);
+      const section = previous?.section ?? this.node('section', 'wiki-proposal-group');
+      let header = this.node('header', 'wiki-proposal-group-head');
       const label = group.dossier_title || group.notebook?.title;
       const title = label ? 'From ' + label : 'Proposals';
       const counts = ' · ' + group.facts.length.toLocaleString() + newPageSuffix(newPageCount(group.facts));
@@ -165,12 +194,23 @@ export class WikiProposed {
         link.href = routeHref({ kind: 'topic', id: group.topic_id, message: group.dossier_id });
         header.append(link);
       }
-      section.append(...group.facts.map(fact => this.factRow(fact, setAside)));
+      if (previous && header.isEqualNode(previous.header)) header = previous.header;
+      const facts = new Map();
+      for (const fact of group.facts) {
+        const key = JSON.stringify(fact);
+        const row = previous?.facts.get(key) ?? this.factRow(fact, setAside);
+        facts.set(key, row);
+      }
+      orderChildren(section, [...facts.values()]);
+      drawn.set(key, { header, section, facts });
       return [header, section];
     });
-    list.replaceChildren(...groups);
-    if (focusKey) [...list.querySelectorAll('[data-proposal-focus]')]
-      .find(element => element.dataset.proposalFocus === focusKey)?.focus({ preventScroll: true });
+    orderChildren(list, groups);
+    queue.drawn = drawn;
+    if (focusKey && this.doc.activeElement?.dataset.proposalFocus !== focusKey) {
+      [...list.querySelectorAll('[data-proposal-focus]')]
+        .find(element => element.dataset.proposalFocus === focusKey)?.focus({ preventScroll: true });
+    }
   }
 
   factRow(fact, setAside) {

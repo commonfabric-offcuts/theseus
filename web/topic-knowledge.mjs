@@ -2,6 +2,7 @@ import { notTaken, NOT_TAKEN } from './api.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { messageOf } from './links.mjs';
 import { openMessageMenu } from './message-menu.mjs';
+import { replaceChanged } from './replace-changed.mjs';
 import { searchExcerpt } from './search-excerpt.mjs';
 
 const count = value => value.toLocaleString();
@@ -26,8 +27,8 @@ function pathReference(words) {
 const messageReference = words => /^m-[a-zA-Z0-9_-]+$/.test(words) ? words : messageOf(words)?.messageId;
 
 export class TopicKnowledge {
-  constructor({ host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting }) {
-    Object.assign(this, { host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, wikiWriting });
+  constructor({ host, topic, pressHold, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting }) {
+    Object.assign(this, { host, topic, pressHold, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, wikiWriting });
     this.doc = host.ownerDocument;
     this.destinations = destinations ?? detail?.destinations;
     this.groups = new Map();
@@ -191,16 +192,19 @@ export class TopicKnowledge {
         const answer = await (read ? read('knowledge_wikis', args) : this.view('knowledge_wikis', args));
         if (!this.active()) return;
         if (answer.topic_id !== this.topic.id) throw Error('These wikis belong to a different topic.');
-        const focused = this.doc.activeElement?.dataset.wikiId;
-        if (!cursor) this.wikiRows.replaceChildren();
-        for (const wiki of answer.items) {
+        const focused = this.wikiRows.contains(this.doc.activeElement)
+          ? this.doc.activeElement.dataset.wikiId : undefined;
+        const rows = answer.items.map(wiki => {
           const open = this.button(wiki.name, () => this.openWiki({ ...wiki, topic_id: answer.topic_id }), 'topic-wiki-choice');
           open.dataset.wikiId = wiki.id;
           if (wiki.purpose === 'learns') {
             open.append(this.doc.createTextNode(' '), this.node('span', 'topic-wiki-purpose', 'Learns'));
           }
-          this.wikiRows.append(open);
-          if (focused === wiki.id) open.focus({ preventScroll: true });
+          return open;
+        });
+        if (cursor) this.wikiRows.append(...rows);
+        else if (replaceChanged(this.wikiRows, rows)) {
+          rows.find(row => row.dataset.wikiId === focused)?.focus({ preventScroll: true });
         }
         this.wikiCursor = answer.next_cursor;
         this.wikiMore.hidden = !this.wikiCursor;
@@ -291,7 +295,7 @@ export class TopicKnowledge {
           envelope: this.envelope, pendingActions: this.pendingActions },
         openWiki: (destination, id) => this.openWiki(destination, id),
         back: () => this.closeWiki(),
-        proposals: { envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions },
+        proposals: { pressHold: this.pressHold, envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions },
         factCard: (host, current) => new TopicKnowledge({
           host, current, read: this.read, envelope: this.envelope, send: this.send,
           openSource: this.openSource, actorName: this.actorName, pendingActions: this.pendingActions,

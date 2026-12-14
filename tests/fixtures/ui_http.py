@@ -948,15 +948,23 @@ def main():
                         command("knowledge.dismiss_proposed", "wiki-proposed-aside", {"reason": "Outside Keeps"},
                                 {"wiki_id": wiki, "fact_id": facts["aside"]}, {"fact_revision": 1})
                         answer = {"wiki": wiki, "source": source, "facts": facts, "keeper": agent}
-                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_refresh":
+                    elif (request["method"] == "wiki_proposed_refresh"
+                          and any(flag in sys.argv for flag in ("--wiki-proposed-fixture", "--wiki-frame-fixture"))):
                         topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
                         run = request["run"]
                         answer = command("wiki.update", f"wiki-proposed-refresh-{run}",
                                          {"keeps": f"Travel records {run}"}, {"wiki_id": request["wiki"]},
                                          {"topic_revision": topic["version"]})
+                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_add_place":
+                        name = request.get("name", "Harbor landing")
+                        answer = command("knowledge.wiki_page_create", f"wiki-proposed-add-place-{name}", {
+                            "name": name, "kind": "Place", "allow_duplicate": False,
+                            "instructions": "", "attachments": [], "photo_ref": None,
+                        }, {"wiki_id": request["wiki"]})
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_crowd":
                         agent = request["keeper"]
-                        for number in range(13):
+                        start, count = request.get("start", 0), request.get("count", 13)
+                        for number in range(start, start + count):
                             result = command("knowledge.propose", f"wiki-proposed-crowd-{number}", {
                                 "subject": "Sam Rivera", "words": f"Recorded trip {number + 1} in Sam’s travel log.",
                                 "why": "Fits Keeps", "source": {"kind": "message", "ref": request["source"]},
@@ -964,7 +972,7 @@ def main():
                             }, {"wiki_id": request["wiki"], "topic_id": "t1"}, sender=agent)
                             if result["status"] != "committed":
                                 raise ValueError(result)
-                        answer = {"count": 13}
+                        answer = {"count": count}
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-frame-create", {
