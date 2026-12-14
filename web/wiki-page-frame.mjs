@@ -272,11 +272,14 @@ export class WikiPageFrame {
     const purpose = this.node('p', 'knowledge-small-caps', this.wiki.purpose === 'learns' ? 'Research wiki' : 'Wiki');
     this.pageBody.replaceChildren(purpose, heading);
     this.closeResearchHome();
-    if (this.wiki.purpose === 'learns' && this.research) this.openResearchHome();
-    else if (this.wiki.keeps) this.pageBody.append(this.node('p', 'wiki-page-subtitle', this.wiki.keeps));
+    if (this.wiki.purpose === 'learns' && this.research) {
+      this.pageBody.dataset.researchOverview = '';
+      this.openResearchHome();
+    } else if (this.wiki.keeps) this.pageBody.append(this.node('p', 'wiki-page-subtitle', this.wiki.keeps));
   }
 
   closeResearchHome() {
+    delete this.pageBody.dataset.researchOverview;
     this.researchOpening = null;
     this.researchHome?.dispose();
     this.researchHome = null;

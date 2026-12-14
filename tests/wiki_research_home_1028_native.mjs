@@ -43,6 +43,8 @@ try {
   const home = panel.locator('.research-home');
   const openQuestions = home.getByRole('heading', { name: 'Open questions', exact: true });
   await openQuestions.waitFor();
+  const title = panel.getByRole('heading', { name: 'Tidal ecology', exact: true });
+  assert.equal(await title.evaluate(el => getComputedStyle(el).color), 'rgb(235, 230, 222)');
   assert.equal(modules.filter(path => path.endsWith('.mjs')).length, 1);
   assert.equal(modules.filter(path => path.endsWith('.css')).length, 1);
   assert.equal(views.filter(name => name === 'knowledge_research').length, 1);

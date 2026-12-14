@@ -1,3 +1,7 @@
+.wiki-page-body[data-research-overview] > :is(.wiki-page-title, .knowledge-small-caps) {
+  color: var(--knowledge-ink);
+}
+
 .research-home {
   margin-block-start: .55rem;
   color: var(--knowledge-ink);
