@@ -297,6 +297,7 @@
   align-items: start;
 }
 .wiki-document-card {
+  container: wiki-document / inline-size;
   min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -405,6 +406,18 @@
 .wiki-document-file .wiki-discussion {
   flex-basis: 100%;
 }
+/* A wiki message box has no × to keep room for. */
+.wiki-discussion .wiki-data-reply > .compose-head { padding-inline-end: .3rem !important; }
+/* Half a page is narrow for a message box. Who it goes to keeps the room; the key hint and ⤢ give way. */
+@container wiki-document (max-width: 18rem) {
+  .wiki-document-card .wiki-discussion { border-inline-start: 0; padding-inline-start: 0; }
+  .wiki-data-reply :is(.taller-field, .compose-send > :not(.send-word)) { display: none; }
+}
+@media (max-width: 760px), (any-pointer: coarse) {
+  /* Both presses stay 44 px high, and their words sit together in the middle. */
+  .topic-knowledge .wiki-document-open { display: grid; align-content: end; }
+  .topic-knowledge .wiki-document-facts-toggle { display: inline-flex; align-items: flex-start; padding-block: 0; }
+}
 .wiki-document-facts {
   margin: 4px 0;
   padding-inline-start: 1.2em;
@@ -417,7 +430,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 760px), (pointer: coarse) {
+@media (max-width: 760px), (any-pointer: coarse) {
   .wiki-document-card { padding-block: 4px; }
   .wiki-document-facts-toggle { min-width: 44px; }
   .wiki-document-open,

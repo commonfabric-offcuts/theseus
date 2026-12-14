@@ -185,6 +185,7 @@ export class WikiPageDocuments {
     if (count > 1 && source.topic_id) {
       const button = this.frame.button('💬', () => this.open(entry), 'wiki-discussion-button');
       button.setAttribute('aria-label', 'Discuss files in ' + source.document_name);
+      button.dataset.quiet = '';
       entry.discussions.append(button);
     } else if (file.kind === 'file' && file.topic_id) {
       this.fileDiscussion(entry.discussions, file);

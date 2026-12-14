@@ -77,7 +77,28 @@ try {
     if (mobile) {
       await verifyTouch(sample.getByRole('button', { name: 'Signed quote.pdf', exact: true }));
       await verifyTouch(sample.getByRole('button', { name: '2 facts', exact: true }));
+      const name = await sample.locator('.wiki-document-name').boundingBox();
+      const size = await sample.locator('.wiki-document-size').boundingBox();
+      assert.ok(size.y - (name.y + name.height) < 12, JSON.stringify({ name, size }));
     }
+  }
+
+  async function checkDiscussionAudience(docs, screenshot) {
+    const sample = card(docs, 'Signed quote.pdf');
+    const discuss = sample.getByRole('button', { name: 'Discuss Signed quote.pdf', exact: true });
+    const grouped = card(docs, 'Power bills').getByRole('button', { name: 'Discuss files in Power bills', exact: true });
+    assert.equal(await grouped.getAttribute('data-quiet'), '');
+    await discuss.click();
+    await sample.getByRole('textbox', { name: 'Reply about Signed quote.pdf…' }).waitFor();
+    const audience = sample.locator('.wiki-data-reply .who-chip');
+    await audience.waitFor();
+    const dimensions = await audience.evaluate(button => ({
+      words: button.textContent, visibleWidth: button.clientWidth, contentWidth: button.scrollWidth,
+    }));
+    assert.match(dimensions.words, /Everyone here/);
+    assert.ok(dimensions.contentWidth <= dimensions.visibleWidth + 1, JSON.stringify(dimensions));
+    await sample.screenshot({ path: join(output, screenshot) });
+    await discuss.click();
   }
 
   async function checkContrast(docs) {
@@ -120,12 +141,14 @@ try {
   await checkContrast(docs);
   assert.ok(documentReads.some(read => read.page_id === pageId && read.limit === 6));
   await docs.screenshot({ path: join(output, 'documents-black-1280.png') });
+  await checkDiscussionAudience(docs, 'discussion-black-1280.png');
 
-  for (const [theme, mobile] of [['paper', false], ['black', true]]) {
+  for (const [theme, mobile] of [['paper', false], ['black', true], ['paper', true]]) {
     const view = await openWiki(theme, mobile);
     await checkLayout(view.docs, mobile);
     await checkContrast(view.docs);
     await view.docs.screenshot({ path: join(output, `documents-${theme}-${mobile ? 390 : 1280}.png`) });
+    await checkDiscussionAudience(view.docs, `discussion-${theme}-${mobile ? 390 : 1280}.png`);
     await view.page.close();
   }
 
