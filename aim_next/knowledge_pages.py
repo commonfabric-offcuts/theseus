@@ -10,7 +10,7 @@ from .changes import latest_workspace_resource_change
 from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size, _revision
 from .delivery import _now_ms
 from .data_subjects import fact_thread_counts
-from .file_tags import FILE_AVAILABLE
+from .file_tags import FILE_AVAILABLE, visible_file_carrier
 from .invite import name_key
 from .knowledge import (
     RECALL_SECONDS, SOURCE_KINDS, SOURCE_REF_BYTES, _knowledge_result, _knowledge_sources, _knowledge_text,
@@ -61,6 +61,8 @@ MESSAGE_SOURCE_FILES = """
     CROSS JOIN media_intents i ON i.id=json_extract(a.value,'$.id')
     WHERE m.id=? AND """ + FILE_AVAILABLE + " ORDER BY a.key"
 SOURCE_FACT_WINDOW_MIN = 64
+DOCUMENT_NAME_LIMIT = LIMITS["media_name_utf8_bytes"]
+DOCUMENT_KINDS = ("file", "message", "page")
 DUPLICATE_FACTS = """
     SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.subject,f.words
     FROM search_fts
@@ -127,10 +129,27 @@ def _placement(row):
     return {"page_id": row["about"], "field": row["field"], "section": row["section"], "value": row["value"]}
 
 
-def page_cursor(view, cursor):
+def _document_cursor(row):
+    return [-row["count"], row["document_name"], row["kind"], row["ref"]]
+
+
+def _document_order(cursor):
+    count, name, kind, ref = cursor
+    return count, name.casefold(), kind, ref
+
+
+def page_cursor(view, cursor, *, documents=False):
     if view == "knowledge_page_source_facts" and cursor is None:
         return
     if view == "knowledge_page_sources":
+        if documents:
+            if (not isinstance(cursor, list) or len(cursor) != 4
+                    or type(cursor[0]) is not int or not -(2**63) < cursor[0] < 0
+                    or not isinstance(cursor[1], str) or not 0 < len(cursor[1]) <= DOCUMENT_NAME_LIMIT
+                    or cursor[2] not in DOCUMENT_KINDS):
+                raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding Wiki documents response")
+            _identifier(cursor[3], "document source")
+            return
         if (not isinstance(cursor, list) or len(cursor) != 2 or cursor[0] not in SOURCE_KINDS
                 or not isinstance(cursor[1], str) or not cursor[1]
                 or len(cursor[1].encode("utf-8")) > SOURCE_REF_BYTES):
@@ -554,11 +573,16 @@ class WikiPages(WikiNotes, WikiFactLinks):
         page = self._wiki_page(db, actor, args.get("page_id"))
         actor_kind = self._actor_kind(db, actor)
         limit = _page_size(args)
-        kind, ref = args.get("cursor") or ("", "")
+        documents, cursor = args.get("documents", False), args.get("cursor")
+        if type(documents) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Documents must be true or false")
+        kind, ref = ("", "") if documents or cursor is None else cursor
         rows = db.execute(PAGE_SOURCES, dict(page=page["id"], workspace=page["workspace_id"], kind=kind, ref=ref))
         sources = []
         # Count each cited revision only after checking its own access.
-        for _, revisions in groupby(rows, lambda row: (row["kind"], row["ref"])):
+        for (source_kind, _), revisions in groupby(rows, lambda row: (row["kind"], row["ref"])):
+            if documents and source_kind not in DOCUMENT_KINDS:
+                continue
             source, count = None, 0
             for row in revisions:
                 uses = row["uses"]
@@ -571,12 +595,50 @@ class WikiPages(WikiNotes, WikiFactLinks):
                     elif not source["label"] and readable["label"]:
                         source["label"] = readable["label"]
             if source is not None:
-                sources.append(dict(source, count=count))
-                if len(sources) > limit:
+                source = dict(source, count=count)
+                if documents:
+                    document = self._wiki_document(db, actor, source)
+                    if document is not None:
+                        sources.append(document)
+                else:
+                    sources.append(source)
+                if not documents and len(sources) > limit:
                     break
-        return _bounded_page({"instance_id": self.instance_id, "page_id": page["id"]}, sources, limit,
+        answer = {"instance_id": self.instance_id, "page_id": page["id"]}
+        if documents:
+            answer["document_count"] = len(sources)
+            sources.sort(key=lambda source: _document_order(_document_cursor(source)))
+            if cursor is not None:
+                after = _document_order(cursor)
+                sources = [source for source in sources if _document_order(_document_cursor(source)) > after]
+            return _bounded_page(answer, sources, limit, dict, _document_cursor)
+        return _bounded_page(answer, sources, limit,
                              lambda source: self._wiki_source_metadata(db, source),
                              lambda row: [row["kind"], row["ref"]])
+
+    def _wiki_document(self, db, actor, source):
+        document = self._wiki_source_metadata(db, source)
+        kind, ref = source["kind"], source["ref"]
+        if kind == "message":
+            if not document["attachments"]:
+                return None
+            name = document["attachments"][0]["name"]
+            message_id = ref
+        elif kind == "file":
+            name = document["name"]
+            carrier = source.get("source_ref") or visible_file_carrier(db, actor, None, ref)
+            message_id = carrier["id"] if carrier is not None else None
+        else:
+            message_id = None
+            name = db.execute(
+                "SELECT substr(r.title,1,?) FROM memory_items i CROSS JOIN memory_revisions r ON r.item_id=i.id "
+                "AND r.revision=coalesce(?,i.current_revision) WHERE i.id=?",
+                (DOCUMENT_NAME_LIMIT, source.get("revision"), ref),
+            ).fetchone()[0]
+        if message_id is not None:
+            document["source_ref"] = {"kind": "message", "id": message_id}
+            document["topic_id"] = db.execute("SELECT topic_id FROM messages WHERE id=?", (message_id,)).fetchone()[0]
+        return dict(document, document_name=source["label"].strip() or name.strip() or ref)
 
     @staticmethod
     def _wiki_source_metadata(db, source):

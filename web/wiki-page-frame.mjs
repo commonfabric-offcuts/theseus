@@ -1,6 +1,7 @@
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { WikiKeeper } from './wiki-keeper.mjs';
 import { WikiPageFooter } from './wiki-page-footer.mjs';
+import { WikiPageDocuments } from './wiki-page-documents.mjs';
 import { wikiInitials } from './wiki-page-name.mjs';
 import { showWikiKeeps } from './wiki-keeps.mjs';
 import { WikiQuestionRow } from './wiki-question-row.mjs';
@@ -368,6 +369,7 @@ export class WikiPageFrame {
     this.sectionAbort?.abort();
     this.clearSectionView();
     this.footer = null;
+    this.documents = null;
     this.notesTab?.dispose();
     this.notesTab = null;
     this.discussions?.close();
@@ -614,7 +616,7 @@ export class WikiPageFrame {
       this.section = initialSection ?? this.sections.find(name => name !== 'Notes') ?? 'Notes';
       this.paintPage();
       if (focus) this.pageBody.querySelector('h2').focus({ preventScroll: true });
-      await Promise.all([this.loadSection(null, read), this.refreshOffer(), this.footer.read(read)]);
+      await Promise.all([this.loadSection(null, read), this.refreshOffer(), this.footer.read(read), this.documents.read(read)]);
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code === 'FORBIDDEN') this.pageUnavailable();
@@ -671,11 +673,12 @@ export class WikiPageFrame {
     if (!this.footer) {
       const signal = this.pageAbort.signal;
       this.footer = new WikiPageFooter(this, page, () => this.active() && !signal.aborted, signal);
+      this.documents = new WikiPageDocuments(this, page, () => this.active() && !signal.aborted, signal);
     }
     if (keepSection) {
       this.sectionList.previousElementSibling.replaceWith(this.tabs);
       this.pageBody.firstElementChild.replaceWith(header);
-    } else this.pageBody.replaceChildren(header, this.offerHost, this.tabs, this.sectionList, this.footer.root);
+    } else this.pageBody.replaceChildren(header, this.offerHost, this.tabs, this.sectionList, this.documents.root, this.footer.root);
     if (page.id === this.wiki.home_page_id) header.after(this.keeper.root);
     this.setFields(this.fieldMode);
     this.paintTabs();
@@ -819,6 +822,7 @@ export class WikiPageFrame {
       if (!this.active()) return;
       this.section = name;
       this.loadSection();
+      void this.documents?.read();
     }
     for (const tab of this.tabs.querySelectorAll('[role=tab]')) {
       const selected = tab.textContent === name;
@@ -901,7 +905,10 @@ export class WikiPageFrame {
 
   async canPaintWikiList(list, current) {
     const press = this.proposals?.pressHold;
-    while (current() && press?.within(list)) await press.over();
+    const documents = this.documents?.root;
+    // A facts repaint can move the Documents controls below it during a press.
+    while (current() && (press?.within(list) ||
+        (documents && list === this.sectionList && press?.within(documents)))) await press.over();
     return current();
   }
 
@@ -1229,14 +1236,14 @@ export class WikiPageFrame {
       } else if (tabsChanged) this.paintTabs(this.tabs.contains(this.doc.activeElement));
       await this.refreshOffer();
       if (!current()) return;
-      const footer = this.footer.read(read);
+      const references = Promise.all([this.footer.read(read), this.documents?.read(read)]);
       if (changed || this.section !== selected || this.section === section) {
         if (this.section !== selected) {
           this.sectionSnapshot = null;
           this.closeFact();
         }
-        await Promise.all([this.loadSection(null, read), footer]);
-      } else await footer;
+        await Promise.all([this.loadSection(null, read), references]);
+      } else await references;
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code !== 'FORBIDDEN') throw error;
