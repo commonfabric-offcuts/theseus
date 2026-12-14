@@ -126,3 +126,25 @@ class WikiKeeperTellCase(AgentVerbCase):
         self.committed(self.command("wiki.update", {"keeper_id": "agent-b"}, self.target,
                                     {"topic_revision": self.read()["topic_revision"]}))
         self.assert_tell(self.read()["wiki"]["keeper_tell"], "agent-b")
+
+    def test_assigning_the_fallback_keeper_sends_once_if_they_were_never_told(self):
+        self.committed(self.command("knowledge.research_agent", {"agent_id": "agent-b"}, {"workspace_id": "w1"}))
+        wiki = self.committed(self.command("wiki.create", {
+            "name": "Fallback keeper", "purpose": "learns",
+        }, {"topic_id": "t1"}))
+        self.target = {"wiki_id": wiki["wiki_id"]}
+        self.assertIsNone(self.read()["wiki"]["keeper_tell"])
+
+        def assign(keeper_id):
+            return self.committed(self.command("wiki.update", {"keeper_id": keeper_id}, self.target,
+                                               {"topic_revision": self.read()["topic_revision"]}))
+
+        assign("agent-b")
+        receipt = self.read()["wiki"]["keeper_tell"]
+        self.assert_tell(receipt, "agent-b")
+        assign(None)
+        second = assign("agent-b")
+        self.assertEqual(self.read()["topic_revision"], second["topic_revision"])
+        self.assertEqual(self.read()["wiki"]["keeper_tell"], receipt)
+        self.assertEqual(self.sql("SELECT count(*) FROM message_data_subjects WHERE kind='wiki' AND ref=?",
+                                  (self.target["wiki_id"],)), [(1,)])
