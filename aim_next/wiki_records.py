@@ -278,6 +278,7 @@ class WikiRecords:
     def _view_knowledge_wiki(self, db, actor, args):
         wiki = self._wiki(db, actor, args.get('wiki_id'))
         topic = self._wiki_topic(db, actor, wiki['topic_id'])
+        keeper = self._available_wiki_keeper(db, wiki['keeper_id'], wiki['workspace_id'])
         return {
             'instance_id': self.instance_id,
             'wiki': {
@@ -288,6 +289,8 @@ class WikiRecords:
                 'approve_first': bool(wiki['approve_first']),
             },
             'topic_revision': topic['version'],
+            'can_update': self._wiki_may_create(db, topic, actor),
+            'reachable_keeper_name': keeper['name'] if keeper else None,
         }
 
     def _view_knowledge_wiki_setup(self, db, actor, args):

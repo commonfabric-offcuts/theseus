@@ -108,6 +108,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.wiki-keeps { margin: .75rem 0 1.25rem; }
+.wiki-keeps-line { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.wiki-keeps-line[hidden] { display: none; }
+.wiki-keeps-line input { flex: 1 1 14rem; min-width: 0; border: 1px solid var(--knowledge-line); background: transparent; color: inherit; padding: .45rem; font: inherit; }
+.wiki-keeps-actions { display: flex; gap: .5rem; }
+.wiki-keeps-pencil { min-width: 2.5rem; }
 .wiki-reading-modes {
   display: inline-flex;
   border: 1px solid var(--knowledge-line);
