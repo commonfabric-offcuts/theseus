@@ -26,7 +26,7 @@ PROPOSED = "SELECT count(*) " + PROPOSAL_ROWS + "AND f.state='proposed'"
 SET_ASIDE = "SELECT EXISTS (SELECT 1 " + PROPOSAL_ROWS + "AND f.state='set_aside')"
 # Current and opted-in disputed facts determine visibility. The indexed placement history
 # preserves earlier use after a fact moves to another page.
-SECTIONS = """
+_SECTION_QUERY = """
 WITH visible AS (
     SELECT coalesce(f.section,'About') AS name,min(coalesce((
         SELECT min(h.at_ms) FROM knowledge_history h
@@ -37,7 +37,7 @@ WITH visible AS (
     FROM knowledge_facts f
     WHERE f.about=:page AND f.workspace_id=:workspace AND f.state IN ('current','superseded','retired','wrong')
     GROUP BY coalesce(f.section,'About')
-    HAVING max(f.state='current' OR (:disputed AND f.state='wrong'))
+    HAVING max({visible_state})
 ),
 earlier AS (
     SELECT json_extract(h.detail,'$.after.section') AS name,min(h.at_ms) AS first_ms
@@ -50,6 +50,8 @@ earlier AS (
 SELECT v.name,min(v.first_ms,coalesce(e.first_ms,v.first_ms)) AS first_ms
 FROM visible v LEFT JOIN earlier e ON e.name=v.name
 """
+SECTIONS = _SECTION_QUERY.format(visible_state="f.state='current'")
+DISPUTED_SECTIONS = _SECTION_QUERY.format(visible_state="f.state IN ('current','wrong')")
 
 WIKI_PAGE_CHANGES = """
 WITH outcomes(id) AS (
@@ -146,8 +148,8 @@ class WikiFrameViews:
         disputed = args.get('disputed', False)
         if type(disputed) is not bool:
             raise Refusal('INVALID_ARGUMENT', 'Disputed must be true or false')
-        params = {'page': page['id'], 'workspace': page['workspace_id'], 'limit': limit + 1, 'disputed': disputed}
-        sql = 'SELECT * FROM (' + SECTIONS + ')'
+        params = {'page': page['id'], 'workspace': page['workspace_id'], 'limit': limit + 1}
+        sql = 'SELECT * FROM (' + (DISPUTED_SECTIONS if disputed else SECTIONS) + ')'
         if 'cursor' in args:
             first, name = args['cursor']
             sql += ' WHERE (first_ms,name) > (:first,:name)'

@@ -4,7 +4,7 @@ import sqlite3
 from unittest.mock import patch
 
 from aim_next.store import _connect
-from aim_next.wiki_frame import MEMBERSHIP, PROPOSED, SECTIONS
+from aim_next.wiki_frame import DISPUTED_SECTIONS, MEMBERSHIP, PROPOSED, SECTIONS
 from reader_fixture import ReaderCase
 
 
@@ -350,16 +350,18 @@ class WikiPageFrameCase(ReaderCase):
             check_refresh(cursor)
 
     def test_frame_queries_use_the_contents_and_facts_indexes(self):
-        params = {'wiki': 'wiki-fixture', 'actor': 'agent-a', 'page': 'page-fixture', 'workspace': 'w1', 'disputed': True}
+        params = {'wiki': 'wiki-fixture', 'actor': 'agent-a', 'page': 'page-fixture', 'workspace': 'w1'}
         with sqlite3.connect(self.path) as db:
             contents = db.execute('EXPLAIN QUERY PLAN SELECT p.id ' + MEMBERSHIP + ' ORDER BY c.position,c.page_id',
                                   params).fetchall()
             proposed = db.execute('EXPLAIN QUERY PLAN ' + PROPOSED, params).fetchall()
-            sections = db.execute('EXPLAIN QUERY PLAN ' + SECTIONS, params).fetchall()
+            section_plans = [db.execute('EXPLAIN QUERY PLAN ' + query, params).fetchall()
+                             for query in (SECTIONS, DISPUTED_SECTIONS)]
         self.assertIn('knowledge_wiki_contents', str(contents))
         self.assertIn('workspace_members', str(contents))
         self.assertIn('knowledge_workspace_recent', proposed[0][3])
-        self.assertIn('knowledge_page_facts', str(sections))
-        self.assertIn('knowledge_history_target', str(sections))
-        seek = 'knowledge_history_placement_page (workspace_id=? AND <expr>=? AND at_ms<?)'
-        self.assertTrue(any(seek in row[3] for row in sections), sections)
+        for plan in section_plans:
+            self.assertIn('knowledge_page_facts', str(plan))
+            self.assertIn('knowledge_history_target', str(plan))
+            seek = 'knowledge_history_placement_page (workspace_id=? AND <expr>=? AND at_ms<?)'
+            self.assertTrue(any(seek in row[3] for row in plan), plan)
