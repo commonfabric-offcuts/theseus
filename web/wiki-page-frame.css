@@ -534,8 +534,9 @@ body:has(.wiki-proposal-queue, .wiki-page-offer) .wiki-proposal-notice { bottom:
   background: transparent;
   color: var(--knowledge-ink);
   font: inherit;
-  color-scheme: dark;
+  color-scheme: light dark;
 }
+:root[data-look=black] .wiki-view-edit :is(input, select) { color-scheme: dark; }
 :root[data-look=paper] .wiki-view-edit :is(input, select) { color-scheme: light; }
 .wiki-view-edit :is(input, select):focus-visible { outline: 2px solid var(--knowledge-accent); outline-offset: 1px; }
 .wiki-view-edit option { color: CanvasText; background: Canvas; }

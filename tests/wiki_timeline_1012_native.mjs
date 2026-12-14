@@ -57,7 +57,7 @@ try {
   assert.equal(await timeline.getByText('Undated item').count(), 0);
   assert.equal(report.modules.length, 2);
 
-  const localPage = await browser.newPage({ timezoneId: 'America/Los_Angeles' });
+  const localPage = await browser.newPage({ timezoneId: 'America/Los_Angeles', colorScheme: 'light' });
   try {
     // At 6 or 7 PM in Los Angeles, it is already the next UTC day.
     await localPage.clock.setFixedTime(new Date(day + 3 * 86_400_000 + 2 * 3_600_000));
@@ -72,6 +72,11 @@ try {
     await marker.waitFor();
     assert.equal(await marker.getAttribute('data-timeline-status'), 'next');
     report.losAngelesEveningKeepsToday = true;
+    await localPage.evaluate(() => document.documentElement.removeAttribute('data-look'));
+    await localPage.getByRole('button', { name: 'View settings', exact: true }).click();
+    await localPage.getByRole('button', { name: 'Edit view…', exact: true }).click();
+    assert.equal(await localPage.getByRole('combobox', { name: 'Order', exact: true })
+      .evaluate(select => getComputedStyle(select).colorScheme), 'light dark');
   } finally {
     await localPage.close();
   }
@@ -194,9 +199,12 @@ try {
   assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390, JSON.stringify(bounds));
   await page.screenshot({ path: join(output, 'timeline-phone.png') });
 
+  await page.evaluate(() => { document.documentElement.dataset.look = 'paper'; });
   await press(editView);
-  assert.ok(await viewForm.locator('input, select').evaluateAll(fields => fields.every(field =>
-    field.getBoundingClientRect().height >= 44 && getComputedStyle(field).fontSize === '16px')));
+  assert.ok(await viewForm.locator('input, select').evaluateAll(fields => fields.every(field => {
+    const style = getComputedStyle(field);
+    return field.getBoundingClientRect().height >= 44 && style.fontSize === '16px' && style.colorScheme === 'light';
+  })));
   await page.screenshot({ path: join(output, 'timeline-edit-phone.png') });
   await press(viewForm.getByRole('button', { name: 'Cancel', exact: true }));
   const ask = frame.getByRole('button', { name: 'Ask ' + keeperName + ' to change it…', exact: true });
