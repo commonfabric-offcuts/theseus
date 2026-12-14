@@ -6,7 +6,6 @@ import { routeHref } from './topic-navigation.mjs';
 export const RELEASES_TOPIC = 't-9e76576dce8d4e6082f163ddb3697490';
 const phases = new Set(['starting', 'live', 'failed']);
 const positive = n => Number.isSafeInteger(n) && n > 0;
-const identity = r => `${r.number}:${r.commit}`;
 const owners = new WeakMap();
 const clock = { setTimeout: (run, wait) => setTimeout(run, wait), clearTimeout: timer => clearTimeout(timer) };
 
@@ -33,12 +32,13 @@ export class ReleaseToasts {
     const next = releaseObservation(answer.release);
     if (!next) return false;
     const prior = this.release;
+    const same = next.started_ms === prior?.started_ms && next.number === prior.number && next.commit === prior.commit;
     if (prior && (next.number < prior.number || next.started_ms < prior.started_ms ||
-        next.started_ms === prior.started_ms && (identity(prior) !== identity(next) ||
-          prior.phase === 'failed' && next.phase !== 'failed' || prior.phase === 'live' && next.phase === 'starting'))) return false;
-    if (identity(prior ?? {}) === identity(next) && prior?.dossier && !next.dossier) next.dossier = prior.dossier;
+        next.started_ms === prior.started_ms && (!same || prior.phase === 'failed' && next.phase !== 'failed' ||
+          prior.phase === 'live' && next.phase === 'starting'))) return false;
+    if (same) next.dossier ||= prior.dossier;
     this.release = next;
-    if (next.phase === 'starting' && (prior?.phase !== 'starting' || identity(prior) !== identity(next))) this.start(true);
+    if (next.phase === 'starting' && (!same || prior.phase !== 'starting')) this.start(true);
     else if (next.phase !== 'starting' && !this.gap?.down) this.recovered();
     if (this.changed) {
       this.target.route = this.route();

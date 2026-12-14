@@ -8699,7 +8699,6 @@ async function resumeSession(result) {
     // Access a check could not confirm while the session was refused is checked again.
     if (registry?.current?.availabilityUnconfirmed || registry?.inline?.availabilityUnconfirmed || [...registry.cards.values()].some(p => p.availabilityUnconfirmed)) { freshness?.invalidate('availability', 0, true); freshness?.request(); }
   }
-  recoverToast();
   if (updateState?.kind === 'reconnect' && reconnectRetried !== api.token) {
     reconnectRetried = api.token; await freshness?.request({ refresh: true, retry: true });
   }
@@ -8905,8 +8904,9 @@ async function initialize() {
     api.connectionMissed = () => connectionDown(false, true);
     api.connectionAnswered = (answer, connection) => {
       // A response buffered before a stop cannot reopen the gate.
-      if (releaseToasts.gap?.down && connection === api.connectionFence &&
-          answer?.instance_id === bootstrap.instance_id && !shell.reloadHiddenBuild()) recoverToast();
+      if (connection !== api.connectionFence || answer?.instance_id !== bootstrap.instance_id) return;
+      const newerBuild = shell.confirmedBuild !== shell.build && shell.confirmedBuild !== offeredBuild;
+      if ((releaseToasts.gap?.down || newerBuild) && !shell.reloadHiddenBuild()) recoverToast();
     };
     live = new Live({ token, initialSeq: bootstrap.transport.live.seq });
     live.listen(event => {
@@ -11397,10 +11397,7 @@ async function initializePeopleAdminPage({ person }) {
       const options = { passiveSession: true, signal: controller.signal,
         onRefused: () => { if (page.current()) host.hidden = add.hidden = true; } };
       const result = api.peopleChecking ? await checkPeopleIdentity('passive', options) : await renewal.renew(options);
-      if (result && page.current() && !api.peopleChecking) {
-        host.hidden = add.hidden = false;
-        recoverToast();
-      }
+      if (result && page.current() && !api.peopleChecking) host.hidden = add.hidden = false;
     } finally {
       checking = null;
       scheduleCheck();

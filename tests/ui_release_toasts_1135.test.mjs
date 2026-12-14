@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
+import { SessionRenewal } from '../web/session-renewal.mjs';
 import { Api } from '../web/api.mjs';
 import { ReleaseToasts, releaseToastsFor, RELEASES_TOPIC } from '../web/release-toasts.mjs';
 import { HealthLight } from '../web/health-light.mjs';
@@ -241,7 +242,7 @@ test('1135 shared reads coalesce same-commit reconnect and preserve a later comm
   const task = health.heard({ kind: 'state', state: 'live', seq: 10, health: { red: [], seq: 10 } });
   health.heard({ kind: 'commit', seq: 10, health: { red: [], seq: 10 } }); assert.equal(reads, 1);
   health.heard({ kind: 'commit', seq: 11, health: { red: [], seq: 11 } }); first.resolve(answer(starting(), 10)); await task;
-  assert.equal(reads, 2); assert.equal(f.notices().length, 0, 'an unread older Starting is not replayed after the newer floor');
+  assert.equal(reads, 2); assert.equal(f.toast(), null, 'an unread older Starting is not replayed after the newer floor');
   await tick(); assert.equal(reads, 2, 'settling starts no recurring poll');
 });
 
@@ -275,5 +276,27 @@ test('1131 only a read begun on the current side of the recovery fence can relea
   await api.view('changes', {}, { readClass: 'background' });
   await command;
   assert.equal(reads, 3);
+  assert.equal(f.owner.gap, null);
+});
+
+
+test('1131 callers joining a renewal share its original proof fence', async () => {
+  const f = fixture(), earlier = deferred();
+  const api = new Api('old');
+  const bootstrap = { instance_id: 'fixture', actor: 'person' };
+  let reads = 0;
+  const html = () => new Response('<meta name="aim-next-session" content="new">');
+  const renewal = new SessionRenewal({ api, bootstrap, fetcher: () => ++reads === 1 ? earlier.promise : html(),
+    makeApi: () => ({ bootstrap: async () => bootstrap }) });
+  api.connectionAnswered = (_, connection) => { if (connection === api.connectionFence) f.owner.recovered(); };
+  const before = renewal.renew();
+  f.owner.start(true, true, true);
+  api.connectionFence = {};
+  const join = renewal.renew();
+  assert.equal(before, join);
+  earlier.resolve(html());
+  assert.equal(await join, 'renewed');
+  assert.ok(f.owner.gap);
+  assert.equal(await renewal.renew(), 'current');
   assert.equal(f.owner.gap, null);
 });

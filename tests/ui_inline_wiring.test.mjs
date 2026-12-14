@@ -327,7 +327,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     trackInteractionLayout: () => ({ rebase() {}, settle() {}, stop() {} }),
     observeFlowChildren: () => () => {},
   };
-  const context = vm.createContext(Object.assign(scope, interactionLayout, { AbortController, listen: documentListen }, overrides));
+  const context = vm.createContext(Object.assign(scope, interactionLayout, { AbortController, listen: documentListen, setTimeout: () => 0, clearTimeout: () => {} }, overrides));
   loadPageScope(context, 'app.mjs');
   let source = webSource('app.mjs').replace(/^import [^;]*;\n/gm, '');
   assert.equal(source.match(/^begin\(\);$/gm)?.length, 1); source = source.replace(/^begin\(\);$/m, '');
