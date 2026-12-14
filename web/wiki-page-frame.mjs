@@ -1208,7 +1208,7 @@ export class WikiPageFrame {
           );
         }
       }
-      await this.discussions.refreshFileCounts();
+      await Promise.all([this.discussions.refreshFileCounts(), this.discussions.refresh()]);
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code !== 'FORBIDDEN') throw error;

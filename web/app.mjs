@@ -55,7 +55,7 @@ import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
 import { currentImages, readableUploads, samePin, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
 import { typingField } from './writing-input.mjs';
 import { captureInteraction, interactionTarget, observeFlowChildren, trackInteractionLayout, watchReadingIntent } from './interaction-anchor.mjs';
-import { Freshness, initialViews, actorBaseline, readFailure, checkedView, bindingOf } from './freshness.mjs';
+import { Freshness, initialViews, actorBaseline, readFailure, checkedView, bindingOf, changesPage } from './freshness.mjs';
 import { OutcomeChanges, outcomeReads } from './outcome-refresh.mjs';
 import { OutlineReturn } from './outline-return.mjs';
 import { recordedActionRefresh } from './recorded-refresh.mjs';
@@ -3611,6 +3611,57 @@ function wikiDiscussionControls(current) {
         cue.replaceWith(link);
       }
       return card;
+    },
+    watchTopic: (topicId, signal, still, refresh) => {
+      if (topicId === topic.id || !freshness?.enabled) return;
+      const binding = () => ({ ...bootstrap, authority: registry.runtime.current });
+      const opened = binding();
+      const read = operation => registry.cleanup.read(options => {
+        if (signal.aborted) throw new DOMException('The discussion closed.', 'AbortError');
+        return operation(options);
+      });
+      const scope = { kind: 'topic', id: topicId };
+      let watcher, starting, requested;
+      const visible = () => document.visibilityState === 'visible';
+      const start = () => {
+        if (watcher || !still() || !visible()) return;
+        if (starting) { requested = true; return; }
+        starting = api.view('changes', { scope, limit: 50 }, { readClass: 'background', signal, whileBusy: still }).then(answer => {
+          if (!still()) return;
+          watcher = new Freshness({
+            api, bootstrap: opened, topicId, checkpoint: changesPage(answer, opened, topicId).checkpoint, live, read, binding,
+            keys: item => item.resource_kind === 'topic' ? [{ key: 'discussion', version: item.seq }] : [],
+            refresh, denied: refresh, rebuild: refresh,
+          });
+          // Keep the initial refresh owed if the tab was hidden during the baseline read.
+          watcher.invalidate('discussion', 0, true);
+          void watcher.setVisible(visible());
+        }).catch(error => {
+          if (still() && readFailure(error).kind === 'forbidden') void refresh();
+        }).finally(() => {
+          starting = null;
+          if (requested) {
+            requested = false;
+            start();
+          }
+        });
+      };
+      const stop = live?.listen(event => {
+        if (refreshesContent(event) || event.state === 'live' && !watcher) {
+          if (watcher) void watcher.request();
+          else start();
+        } else if (event.state === 'down' || event.state === 'unavailable') watcher?.schedule();
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (watcher) void watcher.setVisible(visible());
+        else start();
+      }, { signal });
+      window.addEventListener('online', () => {
+        if (watcher) void watcher.request();
+        else start();
+      }, { signal });
+      signal.addEventListener('abort', () => { stop?.(); watcher?.dispose(); }, { once: true });
+      start();
     },
     changed: () => freshness?.request(),
     refreshCounts: () => {
@@ -8432,6 +8483,8 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     actorRead: cursor => shell.fileChangesRead(cursor),
     actorChanges: items => {
       messageWindows?.cross?.changed(items);
+      const discussions = topicKnowledge?.wikiFrame?.discussions;
+      if (items.some(item => discussions?.affects(item))) freshness.invalidate('wiki_discussions', 0, true);
       const linked = items.filter(item => item.resource_kind === 'workspace' ||
         item.resource_kind === 'linked_knowledge' && item.resource_id === topic?.workspace_id);
       if (!linked.length) return;

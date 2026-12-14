@@ -1197,13 +1197,14 @@ subjects commit together. The CLI accepts the same kinds in
 `reply --subject KIND:REF` and `post --subject KIND:REF`.
 
 `knowledge_subject_messages` takes `topic_id`, `kind`, `ref`, and optional
-`limit` and `cursor`. It lists visible messages explicitly about the
-subject in subject-index order, with a message ID, sequence, author, revision,
-sent time and excerpt. Its first page also gives `thread_count`, the
-number of distinct visible dossiers containing those messages. A reply
-with its own subject adds a message to the list and keeps its existing
-dossier. Pass `next_cursor` to continue. Unsent, retracted and held content
-is excluded as appropriate to the reader.
+`limit` and `cursor`. It lists visible messages tagged with the subject
+and their visible descendants in the same topic, including replies without
+a tag. Current dossier joins determine what belongs below a tagged message.
+Messages appear once, newest first by sequence and message ID, with their
+author, revision, sent time and excerpt. The first page gives
+`thread_count`, the number of distinct visible dossiers containing a
+tagged message. Pass `next_cursor` to continue. Unsent, retracted and
+held content is excluded as appropriate to the reader.
 
 `knowledge_subject_counts` takes `topic_id`, `kind: "file"`, and `refs`, an
 array of up to 50 media IDs from the visible file cards. Its `counts`
@@ -1235,8 +1236,9 @@ data draft independent.
 the current facts placed on the readable page. A readable fact with no
 threads returns zero. Unplaced, retired, and unrelated facts are omitted.
 The Wiki uses this view to refresh visible badges after a topic change,
-including rows loaded through More facts. The refresh leaves the existing
-fact rows and composer in place.
+including rows loaded through More facts. An open discussion refreshes
+through its oldest loaded message. More messages opens the older history.
+The fact rows and composer stay in place.
 
 The Wiki can request `discussions: true` on `knowledge_page` for visible
 dossier counts on the returned page of facts. A named `fact_id` can land
