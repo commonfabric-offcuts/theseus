@@ -6,7 +6,19 @@
   --knowledge-accent: #6cc3b0;
   --knowledge-amber: #e2b45f;
 }
-:root[data-look=paper] .topic-knowledge .wiki-page-frame { --knowledge-amber: #b27a17; }
+:root[data-look=paper] .topic-knowledge .wiki-page-frame { --knowledge-amber: #b27a17; color-scheme: light; }
+/* The page paints its own surface, so shared controls inside it take its colors too. */
+.topic-knowledge .wiki-page-frame {
+  --ink: var(--knowledge-ink);
+  --muted: var(--knowledge-muted);
+  --paper: var(--knowledge-paper);
+  --panel: var(--knowledge-paper);
+  --line: var(--knowledge-line);
+  --accent: var(--knowledge-accent);
+  --soft: color-mix(in srgb, var(--knowledge-ink) 7%, var(--knowledge-paper));
+  --focus: var(--knowledge-accent);
+  color: var(--knowledge-ink);
+}
 
 [data-topic-wiki] :is(#things, #things-open, .things-backdrop) { display: none; }
 
@@ -213,6 +225,7 @@
   width: 100%;
   margin: .75rem 0;
   text-align: start;
+  color: var(--knowledge-muted);
   border-style: dashed;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -252,7 +265,8 @@
   font-size: .75rem;
 }
 .wiki-notes-editor ::highlight(wiki-notes-recorded) {
-  text-decoration: underline dotted;
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
   text-decoration-color: var(--knowledge-accent);
 }
 .wiki-notes-editor ::highlight(wiki-notes-current-line) {

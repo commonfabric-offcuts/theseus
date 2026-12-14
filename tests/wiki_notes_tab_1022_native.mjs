@@ -18,7 +18,11 @@ try {
   const seed = await control({ method: 'wiki_frame_setup', notes: true });
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   for (const [width, look] of [[1280, 'black'], [390, 'paper']]) {
-    const page = activePage = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: width === 390 });
+    const page = activePage = await browser.newPage({
+      viewport: { width, height: 900 },
+      hasTouch: width === 390,
+      colorScheme: look === 'paper' ? 'dark' : 'light',
+    });
     await page.addInitScript(theme => localStorage.setItem('theseus-look', theme), look);
     const reads = [], modules = [];
     page.on('pageerror', error => report.pageErrors.push(error.message));
@@ -70,7 +74,7 @@ try {
     await sheet.getByRole('button', { name: 'Record 1', exact: true }).click();
     const marked = editor.locator('[data-wiki-recorded]');
     await marked.waitFor();
-    assert.match(await marked.textContent(), /pier lantern/);
+    assert.equal((await marked.textContent()).trim(), 'The pier lantern glows amber.');
     assert.equal(await marked.getAttribute('title'), 'Recorded as a fact');
     assert.ok(await isSecond('wiki-notes-recorded'), 'the record marks the same exact paragraph');
     await offer.waitFor({ state: 'hidden' });
@@ -102,6 +106,7 @@ try {
       await frame.getByRole('button', { name: 'Start Notes', exact: true }).click();
       await frame.getByText('Archivist will offer records as you write', { exact: true }).waitFor();
       await frame.getByText('The harbor notes were filed', { exact: true }).waitFor();
+      await frame.getByLabel('Notebook writing', { exact: true }).waitFor();
     }
     report.checks.push({ width, look, offers: 1, recordAndUndo: true });
     await page.close();

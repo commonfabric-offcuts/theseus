@@ -919,7 +919,7 @@ def main():
                             note = command("knowledge.page_notes_open", "wiki-notes-tab-open", {}, {"page_id": page})["result"]["item_id"]
                             line = "The pier lantern glows amber."
                             command("memory.revise", "wiki-notes-tab-revise", {
-                                "title": project_name, "body": f"{line}\n\nA second observation.\n\n{line}",
+                                "title": project_name, "body": f"{line}\n\nA second observation.\n\n{line}\n\nThe survey ends here.",
                                 "attachments": [], "references": [],
                             }, {"item_id": note}, {"item_revision": 1})
                             saved = {"kind": "page", "ref": note, "revision": 2, "line_start": 5, "line_end": 5}

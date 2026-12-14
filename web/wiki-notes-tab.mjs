@@ -104,6 +104,11 @@ export class WikiNotesTab {
     });
     this.note.inNotebookSheet = true;
     await this.update(null, true);
+    if (!this.active() || !this.note.source || this.note.source.body.trim() || this.note.readOnly) return;
+    // An empty page opens ready to write, without taking the keyboard from its tab.
+    const focused = this.doc.activeElement;
+    this.note.switchView('text');
+    if (focused && focused !== this.doc.body && focused.isConnected) focused.focus({ preventScroll: true });
   }
 
   async startNotes() {
@@ -271,7 +276,12 @@ export class WikiNotesTab {
         const excerpt = { text: fact.excerpt, start: at, end: at + fact.excerpt.length };
         if (notebookSourceSpan(source.body, text, excerpt, state.bounds).start === start) {
           const range = rangeOf(node, excerpt.start, excerpt.end, { includeDelimiters: false });
-          if (range?.getClientRects().length) return { node, range };
+          if (range?.getClientRects().length) {
+            const { endContainer } = range;
+            const last = endContainer.nodeType === 3 ? endContainer.parentElement : endContainer;
+            const line = last.closest('.md-block');
+            return { node: line && node.contains(line) ? line : node, range };
+          }
         }
       }
     }
