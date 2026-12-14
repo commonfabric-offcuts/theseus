@@ -86,7 +86,8 @@ try {
 
       await delay(250);
       holdAgents.resolve();
-      await page.getByRole('heading', { name: 'Pick who works here', exact: true }).waitFor();
+      const agentsHeading = page.getByRole('heading', { name: 'Pick who works here', exact: true });
+      await agentsHeading.waitFor();
       trace.afterAgents = await page.evaluate(() => ({
         focus: document.activeElement?.id,
         title: document.getElementById('ol-new-topic-w1')?.value ?? null,
@@ -98,9 +99,11 @@ try {
       assert.deepEqual(trace.saves, [firstTitle], 'typing in the focused box sends no save');
       assert.equal(trace.publishes.length, 1, 'Agents and typing publish no second topic');
 
+      const beforeSave = page.url();
       const saved = page.waitForResponse(response => command(response.request())?.kind === 'opening.publish');
+      saved.catch(() => {});
       if (save === 'return') await box.press('Enter', { noWaitAfter: true });
-      else await page.locator('#outline a[data-topic-id=t1]').click();
+      else await agentsHeading.click();
       const receipt = await (await saved).json();
       assert.equal(receipt.status, 'committed');
       assert.deepEqual(trace.saves, [firstTitle, fullTitle]);
@@ -108,7 +111,7 @@ try {
       const { topic } = await control({ method: 'agent_view', actor, name: 'topic',
         args: { topic_id: receipt.result.topic.id } });
       assert.equal(topic.title, fullTitle);
-      if (save === 'outside click') await page.waitForURL(url => url.searchParams.get('topic') === 't1');
+      if (save === 'outside click') assert.equal(page.url(), beforeSave);
       trace.savedTitle = topic.title;
       assert.deepEqual(trace.pageErrors, []);
     } finally {
