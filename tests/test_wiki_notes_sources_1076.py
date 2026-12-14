@@ -88,6 +88,13 @@ class WikiNotesSourcesCase(ReaderCase):
         first = self.marks(limit=1)
         second = self.marks(limit=1, cursor=first['next_cursor'])
         self.assertIsNone(second['next_cursor'])
+        sourced = self.marks(include_source=True)['items']
+        self.assertEqual({row['fact_id'] for row in sourced}, {fact, task})
+        for row in sourced:
+            self.assertEqual(row['source'], {
+                'kind': 'page', 'ref': self.note, 'revision': 2, 'line_start': 2, 'line_end': 2,
+                'now': {'revision': 2, 'line_start': 2},
+            })
         self.assertEqual([row['fact_id'] for row in first['items'] + second['items']], sorted([fact, task]))
         self.assertEqual((self.queue()['count'], self.queue()['task_count']), (0, 0))
         self.committed(self.command('knowledge.record_undo', {},
@@ -142,6 +149,46 @@ class WikiNotesSourcesCase(ReaderCase):
         self.assertEqual(row['excerpt'], 'Observe the heron.')
         self.assertTrue(row['earlier'])
         self.assertEqual(row['source']['revision'], 2)
+
+    def test_source_keeps_its_line_only_while_everything_through_it_is_unchanged(self):
+        amber, green = 'The lantern is amber.', 'The lantern is green.'
+        north, south, west, status = 'North pier', 'South pier', 'West pier', 'Status'
+        revision = 2
+        for saved, line, edited, kept in [
+            ([south, amber], 2, [south, amber, 'More.'], True),
+            ([north, amber, south, amber], 4, [north, amber, south, amber, west, amber], True),
+            ([north, amber, south, amber], 2, [north, amber, south, green], True),
+            ([north, amber, south, amber], 2, [north, amber, south], True),
+            ([north, amber, south, amber], 4, [north, amber, south, green], False),
+            ([north, amber, south, amber], 4, [north, amber], False),
+            ([south, amber], 2, [south, green, north, amber], False),
+            ([north, amber, south, amber], 4, [north, amber, south, green, west, amber], False),
+            ([south, status, amber], 3, [south, status, green, north, status, amber], False),
+            ([south, status, amber, 'End.'], 3,
+             [south, status, green, 'End.', north, status, amber, 'End.'], False),
+            ([south, amber], 2, ['New first line.', south, amber], False),
+        ]:
+            with self.subTest(saved=saved, edited=edited):
+                self.committed(self.memory(self.note, body='\n'.join(saved), revision=revision, actor='owner'))
+                proposed, recorded = (self.offer(name + str(revision), revision=revision + 1, start=line, end=line)
+                                      for name in ['Proposed ', 'Recorded '])
+                self.record([recorded], op='record-' + str(revision))
+                self.committed(self.memory(self.note, body='\n'.join(edited), revision=revision + 1, actor='owner'))
+                revision += 2
+                rows = {row['fact_id']: row['source']
+                        for row in self.rows(self.queue()) + self.marks(include_source=True)['items']}
+                for fact in [proposed, recorded]:
+                    self.assertEqual((rows[fact]['revision'], rows[fact]['line_start']), (revision - 1, line))
+                    self.assertEqual(rows[fact]['now'], {'revision': revision, 'line_start': line} if kept else None)
+
+    def test_deleting_an_adjacent_copy_leaves_both_source_lines_ambiguous(self):
+        self.committed(self.memory(self.note, body='Start\nAmber\nAmber\nEnd', revision=2, actor='owner'))
+        first = self.offer('First amber', revision=3, start=2, end=2)
+        second = self.offer('Second amber', revision=3, start=3, end=3)
+        self.committed(self.memory(self.note, body='Start\nAmber\nEnd', revision=3, actor='owner'))
+        rows = {row['fact_id']: row['source'] for row in self.rows(self.queue())}
+        self.assertIsNone(rows[first]['now'])
+        self.assertIsNone(rows[second]['now'])
 
     def test_notes_inputs_and_access_fail_closed(self):
         self.participation('other-reader', True)

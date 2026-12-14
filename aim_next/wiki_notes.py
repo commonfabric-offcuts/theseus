@@ -67,6 +67,7 @@ class WikiNoteExcerpts:
         self.db = db
         self.note_id = note['id']
         self.current = note
+        self.current_lines = note['body'].splitlines()
         self.ranges = {}
         self.excerpts = {}
         for row in rows:
@@ -86,18 +87,33 @@ class WikiNoteExcerpts:
             return
         # Keep only the requested excerpts, so a page of facts cannot retain
         # a full Notebook body for each of its source revisions.
-        lines = saved['body'].splitlines(keepends=True)
+        body = saved['body']
+        lines = body.splitlines(keepends=True)
+        words = body.splitlines()
+        now = self.current_lines
+        common = min(len(words), len(now))
+        prefix = next((i for i, (old, new) in enumerate(zip(words, now)) if old != new), common)
+        suffix = next((i for i, (old, new) in enumerate(zip(reversed(words), reversed(now))) if old != new), common)
         for start, end in ranges:
             if end <= len(lines):
                 # The last line's separator is outside the source selection.
                 excerpt = ''.join(lines[start - 1:end - 1]) + lines[end - 1].splitlines()[0]
-                self.excerpts[revision, start, end] = excerpt[:1024], excerpt not in self.current['body']
+                self.excerpts[revision, start, end] = (
+                    excerpt[:1024], excerpt not in self.current['body'],
+                    start if self._line_unmoved(words, end, prefix, suffix) else None)
+
+    def _line_unmoved(self, words, end, prefix, suffix):
+        # Keep a citation only when everything from the top through its last line
+        # is unchanged, so it cannot move to the same words under another heading.
+        # After a deletion, overlapping unchanged ends mean an equal copy may be gone.
+        now = len(self.current_lines)
+        return end <= prefix and (now >= len(words) or end <= now - suffix)
 
     def read(self, row):
         revision = row['note_revision']
         if revision in self.ranges:
             self._load(revision, self.ranges.pop(revision))
-        return self.excerpts.get((revision, row['line_start'], row['line_end']), (None, False))
+        return self.excerpts.get((revision, row['line_start'], row['line_end']), (None, False, None))
 
 
 class WikiNotes:
@@ -119,7 +135,7 @@ class WikiNotes:
 
     def _wiki_notes_revision(self, db, page):
         return db.execute(
-            'SELECT i.id,r.revision,r.author_id,r.body,r.draft,r.deleted FROM memory_items i '
+            'SELECT i.id,r.revision,r.author_id,r.operation_id,r.body,r.draft,r.deleted FROM memory_items i '
             'JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision '
             "WHERE i.id=? AND i.scope_kind='workspace' AND i.scope_id=?",
             (page['notes_page_id'], page['workspace_id']),
@@ -134,12 +150,19 @@ class WikiNotes:
     def _view_knowledge_page_note_facts(self, db, actor, args):
         page = self._wiki_page(db, actor, args.get('page_id'))
         limit = _page_size(args)
+        include_source = args.get('include_source', False)
+        if type(include_source) is not bool:
+            raise Refusal('INVALID_ARGUMENT', 'Choose whether to include the recorded source location')
         answer = {'instance_id': self.instance_id, 'page_id': page['id']}
         if page['state'] != 'current':
             return dict(answer, items=[], next_cursor=None)
         note = self._readable_wiki_note(db, page, self._actor_kind(db, actor))
         if note is None:
             return dict(answer, items=[], next_cursor=None)
+        if include_source:
+            saved = db.execute('SELECT recorded_ms FROM operations WHERE actor_id=? AND id=?',
+                               (note['author_id'], note['operation_id'])).fetchone()
+            answer.update(note_revision=note['revision'], note_edited_ms=saved[0] if saved else None)
         rows = db.execute(
             "SELECT f.id AS fact_id,f.subject," + NOTE_PASSAGE_FIELDS + NOTE_SOURCES +
             " WHERE " + NOTE_SCOPE + " AND f.state='current' AND note.revision IS NOT NULL"
@@ -150,8 +173,13 @@ class WikiNotes:
         excerpts = WikiNoteExcerpts(db, note, rows[:limit])
 
         def project(row):
-            excerpt, earlier = excerpts.read(row)
-            return dict(fact_id=row['fact_id'], subject=row['subject'], excerpt=excerpt or '', earlier=earlier)
+            excerpt, earlier, line = excerpts.read(row)
+            item = dict(fact_id=row['fact_id'], subject=row['subject'], excerpt=excerpt or '', earlier=earlier)
+            if include_source and excerpt is not None:
+                item['source'] = dict(kind='page', ref=note['id'], revision=row['note_revision'],
+                                      line_start=row['line_start'], line_end=row['line_end'],
+                                      now=dict(revision=note['revision'], line_start=line) if line else None)
+            return item
 
         return _bounded_page(answer, rows, limit, project, 'fact_id')
 
