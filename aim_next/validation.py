@@ -41,6 +41,7 @@ COMMANDS = {
     "knowledge.page_notes_pause": "_command_knowledge_page_notes_pause",
     "knowledge.page_rename": "_command_knowledge_page_rename",
     "knowledge.page_retire": "_command_knowledge_page_retire",
+    "knowledge.page_restore": "_command_knowledge_page_restore",
     "knowledge.page_done": "_command_knowledge_page_done",
     "knowledge.page_link": "_command_knowledge_page_link",
     "knowledge.page_link_undo": "_command_knowledge_page_link_undo",
@@ -50,6 +51,8 @@ COMMANDS = {
     "knowledge.place": "_command_knowledge_place",
     "wiki.create": "_command_wiki_create",
     "wiki.update": "_command_wiki_update",
+    "wiki.archive": "_command_wiki_archive",
+    "wiki.restore": "_command_wiki_restore",
     "wiki.ran": "_command_wiki_ran",
     "wiki.file_dossier": "_command_wiki_file_dossier",
     "wiki.reading_mode_set": "_command_wiki_reading_mode_set",
@@ -290,11 +293,13 @@ for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
 EXPECTED["wiki.create"] = EXPECTED["wiki.ran"] = EXPECTED["wiki.file_dossier"] = set()
-for kind in ("wiki.update", "wiki.reading_mode_set"):
+for kind in ("wiki.update", "wiki.archive", "wiki.restore", "wiki.reading_mode_set"):
     EXPECTED[kind] = {"topic_revision"}
     REQUIRED_EXPECTED[kind] = "topic_revision"
 EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = EXPECTED["knowledge.research"] = set()
 EXPECTED["knowledge.page_notes_open"] = set()
+EXPECTED["knowledge.page_restore"] = {"page_revision"}
+REQUIRED_EXPECTED["knowledge.page_restore"] = "page_revision"
 EXPECTED["knowledge.page_notes_pause"] = {"item_revision"}
 REQUIRED_EXPECTED["knowledge.page_notes_pause"] = "item_revision"
 for kind in ("knowledge.page_create", "knowledge.wiki_page_create", "knowledge.wiki_page_create_undo",
@@ -333,8 +338,12 @@ VIEWS = {
     "knowledge_research": {"wiki_id", "section", "cursor"},
     "knowledge_subject_messages": {"topic_id", "kind", "ref", "cursor", "limit"},
     "knowledge_subject_counts": {"topic_id", "kind", "refs"},
-    "knowledge_page": {"page_id", "wiki_id", "section", "history", "sources", "cursor", "limit"},
+    "knowledge_subject_destination": {"topic_id", "kind", "ref"},
+    "knowledge_page": {"page_id", "wiki_id", "section", "history", "disputed", "sources", "discussions", "fact_id", "cursor", "limit"},
+    "knowledge_page_discussion_counts": {"wiki_id", "page_id", "refs"},
     "knowledge_page_sources": {"page_id", "cursor", "limit"},
+    "knowledge_page_source_facts": {"page_id", "kind", "ref", "cursor", "limit"},
+    "knowledge_question_answers": {"wiki_id", "page_id", "fact_id", "cursor", "limit"},
     "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit"},
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
     "knowledge_page_mentions_in": {"page_id", "cursor", "limit"},
@@ -355,7 +364,7 @@ VIEWS = {
     "knowledge_wiki_suggestions": {"wiki_id", "cursor"},
     "knowledge_wikis": {"topic_id", "cursor", "limit"},
     "knowledge_wiki_contents": {"wiki_id", "cursor", "limit"},
-    "knowledge_wiki_sections": {"wiki_id", "page_id", "cursor", "limit"},
+    "knowledge_wiki_sections": {"wiki_id", "page_id", "disputed", "cursor", "limit"},
     "knowledge_reading_mode": {"topic_id", "keeper_id"},
     "knowledge_kept": {"section", "cursor", "limit"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
@@ -363,7 +372,7 @@ VIEWS = {
     "agent_roles": {"actor_id", "before_version", "limit"},
     "agent_invitation": {"workspace_id", "actor_id"},
     "role_stations": {"workspace_id"},
-    "search": {"query", "workspace_id", "topic_id", "wiki_id", "everywhere", "kinds", "limit", "more",
+    "search": {"query", "workspace_id", "topic_id", "wiki_id", "all_wikis", "everywhere", "kinds", "limit", "more",
                "include_set_aside"},
     "agent_prompt": {"actor_id", "version"},
     "agent_prompt_history": {"actor_id", "cursor", "limit"},
@@ -676,9 +685,14 @@ def _view_arguments(name, args):
         elif name in ("knowledge_wikis", "knowledge_wiki_contents", "knowledge_wiki_sections"):
             from .wiki_frame import frame_cursor
             frame_cursor(name, cursor)
-        elif name in ("knowledge_page", "knowledge_page_kinds", "knowledge_page_sources"):
+        elif name in ("knowledge_page", "knowledge_page_kinds", "knowledge_page_sources", "knowledge_page_source_facts"):
             from .knowledge_pages import page_cursor
             page_cursor(name, cursor)
+        elif name == "knowledge_question_answers":
+            if (not isinstance(cursor, list) or len(cursor) != 2
+                    or type(cursor[0]) is not int or not 0 <= cursor[0] < 2**63):
+                raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding answer choices")
+            _identifier(cursor[1], "answer cursor")
         elif name in ("knowledge_page_view", "knowledge_task_history"):
             from .wiki_views import wiki_view_cursor
             wiki_view_cursor(name, cursor)
