@@ -11,6 +11,7 @@ const commit = 'b'.repeat(40), dossier = 'm-' + 'c'.repeat(32);
 const starting = (more = {}) => ({ phase: 'starting', number: 364, commit, started_ms: 1000, ...more });
 const live = (more = {}) => starting({ phase: 'live', live_ms: 2000, ...more });
 const answer = (release, commit_seq = 10, more = {}) => ({ instance_id: 'fixture', red: [], commit_seq, release, ...more });
+const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function fixture(retry) {
@@ -60,17 +61,24 @@ test('1131 a short stop stays silent; an unannounced gap uses the reconnect word
   f.advance(5180); assert.equal(f.toast(), null); assert.equal(f.pending.size, 0);
 });
 
-test('1131 build confirmation offers Reload with the current guarded Releases link', t => {
+test('1135 actual shared health read paints Starting, confirmed Live, Releases fallback and in-place dossier upgrade', async t => {
   const f = fixture();
   let reloads = 0, prevented = 0;
   const opened = []; openLinksWith(route => opened.push(route)); t.after(() => openLinksWith(null));
-  f.owner.observe(answer(starting())); f.owner.start(true, true); f.advance(3000);
+  let served = answer(starting()), reads = 0;
+  const health = new HealthLight({ link: f.doc.createElement('a'), feed: () => 'live',
+    observe: result => f.owner.observe(result), read: async () => { reads++; return served; } });
+  await health.load();
+  f.owner.start(true, true); f.advance(3000);
+  assert.ok(f.toast());
   f.owner.offerReload(() => reloads++);
   f.owner.recovered();
   const toast = f.toast(), link = toast.querySelector('a'), buttons = toast.querySelectorAll('button');
   assert.equal(link.text, 'What changed');
   assert.equal(parseRoute(new URL(link.href, 'https://fixture')).id, RELEASES_TOPIC);
-  f.owner.observe(answer(live({ dossier }), 11));
+  served = answer(live({ dossier }), 11);
+  await health.heard({ kind: 'commit', seq: 11, health: { seq: 11, red: [] } });
+  assert.equal(reads, 2);
   assert.equal(parseRoute(new URL(link.href, 'https://fixture')).message, dossier);
   link.listeners.click({ button: 0, preventDefault() { prevented++; }, stopPropagation() {} });
   assert.equal(prevented, 1); assert.equal(opened[0].message, dossier);
@@ -79,15 +87,62 @@ test('1131 build confirmation offers Reload with the current guarded Releases li
   f.owner.observe(answer(live({ dossier }), 12)); assert.equal(f.toast(), null);
 });
 
-test('1131 cold open is quiet and a delayed observation cannot replace the pending release', () => {
+test('1135 initial already-live, repeated observations and reconnect do not replay historical phases', () => {
   const f = fixture();
-  f.owner.observe(answer(live(), 10)); assert.equal(f.toast(), null);
-  f.owner.observe(answer(starting({ number: 365, started_ms: 3000 }), 11));
-  for (const a of [answer(live(), 12), answer(live({ number: 365, live_ms: 4000, started_ms: 3000 }), 10),
-    answer(live({ number: 0 }), 13), answer(live({ dossier: '<a>' }), 14)])
-    assert.equal(f.owner.observe(a), false);
-  assert.equal(f.owner.release.phase, 'starting');
-  f.advance(3000); assert.ok(f.toast());
+  f.owner.observe(answer(live())); f.owner.observe(answer(live(), 11));
+  f.owner.observe(answer(undefined, 12)); f.owner.observe(answer(live(), 13)); f.advance(5000);
+  assert.equal(f.toast(), null);
+});
+
+test('1135 absent initial object is quiet and a later live transition never fabricates Starting', () => {
+  const f = fixture(); f.owner.observe(answer(undefined)); f.owner.observe(answer(live(), 11));
+  assert.equal(f.owner.gap, undefined); assert.equal(f.toast(), null);
+});
+
+test('1135 the same pending release survives an absent restarted-process sample and completes once', () => {
+  const f = fixture(); f.owner.observe(answer(starting())); const gap = f.owner.gap;
+  f.owner.observe(answer(starting(), 11)); f.owner.observe(answer(undefined, 12));
+  assert.equal(f.owner.gap, gap);
+  f.owner.offerReload(() => {});
+  f.owner.observe(answer(live(), 13)); const completed = f.toast();
+  assert.equal(completed.querySelector('a').textContent, 'What changed');
+  f.owner.observe(answer(live(), 14)); assert.equal(f.toast(), completed);
+});
+
+test('1135 failed or restored-old state cannot become Live; a fresh retry can later complete', () => {
+  const f = fixture();
+  f.owner.observe(answer(starting())); f.owner.observe(answer(starting({ phase: 'failed', failed_ms: 2000 }), 11));
+  assert.equal(f.owner.observe(answer(live({ number: 363, started_ms: 100, live_ms: 200 }), 12)), false);
+  assert.equal(f.owner.observe(answer(live(), 13)), false);
+  assert.equal(f.toast(), null);
+  f.owner.observe(answer(starting({ started_ms: 3000 }), 14)); f.owner.offerReload(() => {});
+  f.owner.observe(answer(live({ started_ms: 3000, live_ms: 4000 }), 15));
+  assert.ok(f.toast().querySelector('a'));
+});
+
+test('1135 wrong-commit and older-sequence completion cannot complete the pending identity', () => {
+  const f = fixture(); f.owner.observe(answer(starting(), 20)); const gap = f.owner.gap;
+  assert.equal(f.owner.observe(answer(live({ commit: 'a'.repeat(40) }), 21)), false);
+  assert.equal(f.owner.observe(answer(live(), 19)), false);
+  assert.equal(f.owner.gap, gap);
+  f.owner.observe(answer(live(), 22)); assert.equal(f.owner.gap, null);
+});
+
+test('1135 a newer target fences a late older deploy object even if the enclosing read is newer', () => {
+  const f = fixture();
+  f.owner.observe(answer(starting())); f.owner.observe(answer(starting({ number: 365, started_ms: 3000 }), 11));
+  assert.equal(f.owner.observe(answer(live(), 12)), false);
+  assert.equal(f.owner.release.number, 365);
+});
+
+test('1135 malformed, wrong-instance, recovering and unverified objects create no success', () => {
+  for (const malformed of [answer(live(), 10, { instance_id: 'another' }), answer(live({ live_ms: null })),
+    answer(starting({ number: 0 })), answer(live({ phase: 'recovering' })), answer(live({ dossier: '<a>' })),
+    answer(live({ commit: 'wrong' }))]) {
+    const f = fixture(); f.owner.observe(answer(starting()));
+    assert.equal(f.owner.observe({ ...malformed, commit_seq: 11 }), false);
+    assert.equal(f.owner.release.phase, 'starting');
+  }
 });
 
 test('1131 Health holds the last paint and uses the same background read', async () => {
@@ -108,6 +163,11 @@ test('1131 closing the page releases the shared wait and stale observations stay
   f.owner.start(false, true); const ready = f.owner.gap.ready;
   f.owner.dispose(); assert.equal(await ready, false);
   f.owner.observe(answer(starting(), 10)); f.advance(3000); assert.equal(f.toast(), null);
+});
+
+test('1135 denied device storage retains in-memory once-only behavior and actor/instance isolation', () => {
+  const f = fixture();
+  f.doc.defaultView = { get sessionStorage() { throw Error('Storage is blocked.'); } };
   const current = releaseToastsFor(f.doc, 'fixture', 'person');
   assert.equal(releaseToastsFor(f.doc, 'fixture', 'person'), current);
   assert.notEqual(releaseToastsFor(f.doc, 'fixture', 'other'), current);
@@ -155,4 +215,43 @@ test('1131 a queued action is cancelled if its owner leaves before recovery', as
   const sending = api.command({ operation_id: 'retired' }, { whileBusy: () => current });
   await tick(); current = false; f.owner.recovered();
   await assert.rejects(sending, { name: 'AbortError' });
+});
+
+test('1131 the previous fade cannot dismiss a new-build offer', () => {
+  const f = fixture();
+  f.owner.start(false, true); f.advance(3000);
+  f.owner.recovered();
+  f.owner.offerReload(() => {});
+  f.advance(3180);
+  assert.equal(f.toast().querySelector('a').textContent, 'What changed');
+});
+
+test('1135 a read failure and a read from before the live-feed floor deliver no release observation', async () => {
+  const f = fixture(); let feed = 'live', served = answer(starting(), 5), failure = false;
+  const health = new HealthLight({ link: f.doc.createElement('a'), feed: () => feed, observe: a => f.owner.observe(a), read: async () => { if (failure) throw Error('offline'); return served; } });
+  await health.heard({ kind: 'state', state: 'live', seq: 8, health: { red: [], seq: 8 } }); assert.equal(f.notices().length, 0);
+  failure = true; await health.load(); assert.equal(f.notices().length, 0);
+  failure = false; served = answer(starting(), 9); feed = 'down'; await health.load(); assert.equal(f.notices().length, 0);
+});
+
+test('1135 shared reads coalesce same-commit reconnect and preserve a later commit without a second poller', async () => {
+  const f = fixture(), first = deferred(); let reads = 0;
+  const health = new HealthLight({ link: f.doc.createElement('a'), feed: () => 'live', observe: a => f.owner.observe(a),
+    read: () => ++reads === 1 ? first.promise : Promise.resolve(answer(live(), 11)) });
+  const task = health.heard({ kind: 'state', state: 'live', seq: 10, health: { red: [], seq: 10 } });
+  health.heard({ kind: 'commit', seq: 10, health: { red: [], seq: 10 } }); assert.equal(reads, 1);
+  health.heard({ kind: 'commit', seq: 11, health: { red: [], seq: 11 } }); first.resolve(answer(starting(), 10)); await task;
+  assert.equal(reads, 2); assert.equal(f.notices().length, 0, 'an unread older Starting is not replayed after the newer floor');
+  await tick(); assert.equal(reads, 2, 'settling starts no recurring poll');
+});
+
+test('1135 dismissal and disposal do not resurrect on dossier enrichment or a late shared read', async () => {
+  const f = fixture(); f.owner.observe(answer(live())); f.owner.offerReload(() => {});
+  f.toast().querySelectorAll('button')[1].onclick();
+  f.owner.observe(answer(live({ dossier }), 11)); assert.equal(f.toast(), null);
+  const wait = deferred();
+  const health = new HealthLight({ link: f.doc.createElement('a'), read: () => wait.promise, observe: a => f.owner.observe(a) });
+  const running = health.load(); f.owner.dispose();
+  wait.resolve(answer(starting({ number: 365, started_ms: 3000 }), 12)); await running;
+  assert.equal(f.toast(), null);
 });

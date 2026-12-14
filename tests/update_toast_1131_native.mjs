@@ -18,7 +18,9 @@ try {
   await cp('web', alternate, { recursive: true });
   await appendFile(join(alternate, 'rails.css'), '\n/* A newer build on the isolated server. */\n');
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const mode of ['502', 'refused']) for (const seconds of [2, 5, 25, 70]) {
+  const scenarios = ['502', 'refused'].flatMap(mode => [2, 5, 25, 70].map(seconds => [mode, seconds]));
+  scenarios.push(['socket', 2], ['unannounced', 5]);
+  for (const [mode, seconds] of scenarios) {
     const name = mode + '-' + seconds;
     if (only && only !== name && (only !== 'startup' || name !== '502-2')) continue;
     const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -33,6 +35,12 @@ try {
       const path = new URL(request.url()).pathname;
       if (opening && path.startsWith('/api/')) report.opening.push(request.postDataJSON()?.name ?? path);
       if (down && path === '/api/command') report.commandsInGap.push(request.postDataJSON()?.kind);
+    });
+    let routedSocket;
+    if (mode === 'socket' || mode === 'unannounced') await page.routeWebSocket('**/api/live', socket => {
+      if (mode === 'socket' || down) return socket.close();
+      routedSocket = socket;
+      socket.connectToServer();
     });
     let live = false;
     page.on('websocket', socket => socket.on('framereceived', frame => {
@@ -52,6 +60,16 @@ try {
       opening = false;
       assert.equal(report.opening.filter(path => path === '/api/build').length, 0);
       if (only === 'startup') { report.passed = true; continue; }
+      if (mode === 'socket') {
+        const words = 'HTTP still works when the live socket is blocked.';
+        await writing.fill(words);
+        await press(page.locator('#inline-send'));
+        await page.locator('#messages').getByText(words, { exact: true }).waitFor();
+        await notice.waitFor({ state: 'detached' });
+        report.passed = true;
+        console.log(engine, width, look, name, 'passes');
+        continue;
+      }
       for (let attempt = 0; !live && attempt < 30; attempt++) await new Promise(resolve => setTimeout(resolve, 100));
       assert.equal(live, true);
       const reading = page.locator('#outline .ol-row').first();
@@ -61,18 +79,20 @@ try {
       const oldRail = await reading.evaluate(row => row.getBoundingClientRect().top);
       const oldBuild = await page.locator('script[type=module][src]').first().getAttribute('src');
       await page.evaluate(() => { globalThis.keptDocument = true; });
-      const words = 'Writing kept during ' + name;
+      let words = 'Writing kept during ' + name;
       await writing.fill(words);
       await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 150));
-      if (mode === '502') await page.route('**/api/**', route => route.fulfill({ status: 502, body: '' }));
-      await control({ method: 'server_stop' });
+      if (mode !== 'refused') await page.route('**/api/**', route => route.fulfill({ status: 502, body: '' }));
       down = true;
+      if (mode === 'unannounced') await routedSocket.close();
+      else await control({ method: 'server_stop' });
       await page.locator('html[data-reconnecting]').waitFor();
       await page.clock.runFor(2000);
       assert.equal(await notice.count(), 0, 'nothing shows in the first two seconds');
       if (seconds > 2) {
         await page.clock.runFor(1050);
-        assert.match(await notice.locator('[role=status]').textContent(), /Theseus is updating… Your writing is kept\./);
+        assert.equal(await notice.locator('.connection-copy').textContent(),
+          mode === 'unannounced' ? 'Reconnecting to Theseus…' : 'Theseus is updating… Your writing is kept.');
         assert.equal(await page.locator('html').evaluate(root => getComputedStyle(root).cursor), 'progress');
         assert.notEqual(await notice.evaluate(node => getComputedStyle(node, '::after').animationName), 'none');
         await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -87,25 +107,31 @@ try {
         assert.equal(await writing.inputValue(), words);
         await page.screenshot({ path: join(output, name + '-updating.png') });
       }
+      words += ' and after the connection dropped';
+      await writing.fill(words);
+      assert.equal(await writing.inputValue(), words);
       if (seconds >= 25) {
         await page.clock.runFor(20000);
-        assert.match(await notice.locator('[role=status]').textContent(), /Still updating\. This one is taking longer than usual\./);
+        assert.match(await notice.locator('.connection-copy').textContent(), /Still updating\. This one is taking longer than usual\./);
       }
       if (seconds === 70) {
         await page.clock.runFor(40000);
-        assert.match(await notice.locator('[role=status]').textContent(), /Can’t reach Theseus\. Trying again by itself\./);
+        assert.match(await notice.locator('.connection-copy').textContent(), /Can’t reach Theseus\. Trying again by itself\./);
         await press(notice.getByRole('button', { name: 'Try now' }));
       }
       if (seconds === 5) {
         await press(page.locator('#inline-send'));
-        assert.equal(report.commandsInGap.filter(kind => kind === 'message.send').length, 0);
+        const attempts = report.commandsInGap.filter(kind => kind === 'message.send').length;
+        assert.ok(attempts <= (mode === 'unannounced' ? 1 : 0));
       }
-      if (mode === '502') await page.unroute('**/api/**');
-      await control({ method: 'server_start', ...(seconds === 70 ? { web: alternate } : {}) });
+      if (mode !== 'refused') await page.unroute('**/api/**');
+      if (mode !== 'unannounced') await control({ method: 'server_start', ...(seconds === 70 ? { web: alternate } : {}) });
       down = false;
       await page.evaluate(() => window.dispatchEvent(new Event('online')));
       await page.clock.resume();
-      await page.waitForFunction(token => document.querySelector('meta[name=aim-next-session]').content !== token, token, { timeout: 18000 });
+      if (mode !== 'unannounced') {
+        await page.waitForFunction(token => document.querySelector('meta[name=aim-next-session]').content !== token, token, { timeout: 18000 });
+      }
       await page.locator('html:not([data-reconnecting])').waitFor({ state: 'attached' });
       assert.equal(await page.evaluate(() => globalThis.keptDocument), true);
       if (seconds === 5) {
@@ -113,7 +139,7 @@ try {
         assert.equal(await page.locator('#messages').getByText(words, { exact: true }).count(), 1);
       } else assert.equal(await writing.inputValue(), words);
       if (seconds === 70) {
-        assert.equal(await notice.getByRole('status').innerText(), phone ? 'Updated.' : 'Theseus is updated.');
+        assert.equal(await notice.locator('.connection-copy').innerText(), phone ? 'Updated.' : 'Theseus is updated.');
         assert.ok(await notice.getByRole('link', { name: 'What changed' }).isVisible());
         const reload = notice.getByRole('button', { name: 'Reload', exact: true });
         assert.ok(await reload.isVisible());

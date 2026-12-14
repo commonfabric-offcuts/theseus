@@ -8187,6 +8187,7 @@ function placeUpdateStatus(dialog) {
   const home = inReader ? $('reader-updates') : $('page-notices');
   if (notice.parentElement !== home) home.insertBefore(notice, inReader ? null : $('topic-navigation-status'));
   repaintChoiceNotices(document);
+  releaseToasts?.place();
 }
 function updateStatus(state) {
   if (state.kind === 'authority') {
@@ -8896,7 +8897,11 @@ async function initialize() {
   });
   window.addEventListener('pagehide', () => releaseToasts.dispose());
   if (liveOffered(bootstrap) && !live) {
-    shell.connectionGate = api.connectionGate = () => releaseToasts.gap?.down && releaseToasts.gap.ready;
+    shell.connectionGate = api.connectionGate = () => releaseToasts.gap?.proven && releaseToasts.gap.ready;
+    api.connectionMissed = () => releaseToasts.start(false, true, true);
+    api.connectionAnswered = answer => {
+      if (releaseToasts.gap?.down && answer?.instance_id === bootstrap.instance_id && !shell.reloadHiddenBuild()) recoverToast();
+    };
     live = new Live({ token, initialSeq: bootstrap.transport.live.seq });
     live.listen(event => {
       if (refreshesContent(event) || refreshesReading(event)) api.invalidateViews?.();
@@ -8904,7 +8909,7 @@ async function initialize() {
         if (asked.kind === 'people' && bootstrap.people_admin === true && bootstrap.person) return;
         run(reconnect);
       } else if (event.state === 'down') {
-        releaseToasts.start(event.stopped === true, true);
+        releaseToasts.start(event.stopped === true, true, event.stopped === true);
       } else if (event.state === 'live') {
         reached();
         if (releaseToasts.gap?.down && !shell.reloadHiddenBuild()) recoverToast();
@@ -8936,7 +8941,8 @@ async function initialize() {
     // without it, the page opening and the page coming back into view read
     // it, and it says it could not check while the feed is down
     // (health-light.mjs).
-    healthLight = new HealthLight({ link: $('health-link'), feed: () => live?.state ?? null,
+    healthLight = new HealthLight({ link: $('health-link'),
+      feed: () => live?.state === 'down' && !releaseToasts.gap ? null : live?.state ?? null,
       held: () => Boolean(releaseToasts.gap),
       observe: answer => { if (!retired) releaseToasts.observe(answer); },
       read: async () => checkedView(await api.view('health_light', {}, { readClass: 'background' }), bootstrap.instance_id) });
@@ -10953,7 +10959,10 @@ function recoverToast() {
     void shell.prefetchBuild(build);
     updatedNotice(() => shell.leave());
   }
-  if (releaseToasts?.gap?.down || build !== shell.build) releaseToasts?.recovered();
+  if (releaseToasts?.gap?.down || build !== shell.build) {
+    releaseToasts?.recovered();
+    healthLight?.paint();
+  }
 }
 // painted hears the outcome rows after each read (the outcome page's "Also waiting on you" line).
 // Home rows offer the owner's Bring back action.
@@ -11381,7 +11390,10 @@ async function initializePeopleAdminPage({ person }) {
       const options = { passiveSession: true, signal: controller.signal,
         onRefused: () => { if (page.current()) host.hidden = add.hidden = true; } };
       const result = api.peopleChecking ? await checkPeopleIdentity('passive', options) : await renewal.renew(options);
-      if (result && page.current() && !api.peopleChecking) host.hidden = add.hidden = false;
+      if (result && page.current() && !api.peopleChecking) {
+        host.hidden = add.hidden = false;
+        recoverToast();
+      }
     } finally {
       checking = null;
       scheduleCheck();

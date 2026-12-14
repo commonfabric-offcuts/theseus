@@ -242,7 +242,9 @@ async function attempted(api, attempt, signal, read = null) {
   if (signal) { if (!out.has(signal)) out.set(signal, new Set()); out.get(signal).add(entry); }
   try {
     const result = await attempt();
-    if (result !== PEOPLE_CHECKING) { doubted = false; answered(); }
+    if (result !== PEOPLE_CHECKING) {
+      doubted = false; answered(); api.connectionAnswered?.(result);
+    }
     return result;
   }
   catch (error) {
@@ -251,7 +253,9 @@ async function attempted(api, attempt, signal, read = null) {
     if (error instanceof AttemptError) {
       error.began = began;
       if (!unreached(error)) { doubted = false; answered(); }
-      else if (!signal?.aborted) unansweredAttempt(began);
+      else if (!signal?.aborted && contact.answered <= began) {
+        unansweredAttempt(began); api.connectionMissed?.();
+      }
       if (sessionRefused(error)) api.refused(error);
     }
     throw error;
@@ -424,7 +428,8 @@ export class Api {
   request(path, data, options) {
     const read = path === '/api/view' || path === '/api/bootstrap';
     const foreground = read && options?.readClass !== 'background';
-    const connectionManaged = path === '/api/command' || path === '/api/view';
+    // Existing background reads can confirm HTTP recovery if the socket alone fails.
+    const connectionManaged = path === '/api/command' || path === '/api/view' && foreground;
     const signal = options?.signal;
     const send = async (reading = null, replay = true) => {
       const opening = connectionManaged && this.connectionGate?.();

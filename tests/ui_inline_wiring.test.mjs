@@ -9410,7 +9410,7 @@ test('1117 actual pagehide owner releases document URLs and fences a late read',
 });
 
 //1131 keeps the existing shared health read and guarded Releases link.
-test('1131 actual app health read starts the toast and maintains the update link', async () => {
+test('1135 actual app background health read shows the phases and upgrades its link without changing newer writing or focus', async () => {
   const f = fixture(), base = f.api.view, reads = [];
   let release = { phase: 'starting', number: 364, commit: 'b'.repeat(40), started_ms: 1000 }, seq = 10;
   f.api.view = (name, args, options) => {

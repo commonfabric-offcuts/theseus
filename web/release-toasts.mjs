@@ -48,17 +48,19 @@ export class ReleaseToasts {
     return true;
   }
 
-  start(updating, down = false) {
+  start(updating, down = false, proven = false) {
     if (this.disposed) return;
     if (!this.gap) {
       let resume;
       const ready = new Promise(resolve => { resume = resolve; });
-      this.gap = { began: this.now(), ready, resume, updating, down };
+      this.gap = { began: this.now(), ready, resume, updating, down, proven };
       this.dismiss();
+      this.liveRegion();
       this.doc.documentElement.dataset.reconnecting = '';
     }
     this.gap.updating ||= updating;
     this.gap.down ||= down;
+    this.gap.proven ||= proven;
     this.paint();
   }
 
@@ -98,6 +100,7 @@ export class ReleaseToasts {
     if (this.disposed) return;
     this.reload = reload;
     if (this.gap || this.changed) return;
+    this.timers.clearTimeout(this.timer);
     this.target = { written: true, route: this.route() };
     const link = this.changed = linkNode(this.doc, 'What changed', this.target);
     this.show('Theseus is updated.', '', link, this.button('Reload', reload), this.button('×', () => {
@@ -112,13 +115,32 @@ export class ReleaseToasts {
     return button;
   }
 
+  liveRegion() {
+    if (!this.announcement) {
+      this.announcement = this.doc.createElement('span');
+      this.announcement.className = 'sr-only';
+      this.announcement.setAttribute('role', 'status');
+      this.announcement.setAttribute('aria-atomic', 'true');
+      this.place();
+    }
+    return this.announcement;
+  }
+
+  place() {
+    const parent = this.doc.querySelector?.('dialog:modal') ?? this.doc.body;
+    if (this.announcement && this.announcement.parentElement !== parent) parent.append(this.announcement);
+    if (this.host && this.host.parentElement !== parent) {
+      parent.append(this.host); this.host.showPopover?.();
+    }
+  }
+
   show(words, more, ...actions) {
     if (!this.host) {
       this.host = this.doc.createElement('div'); this.host.className = 'release-toast connection-toast';
       this.host.setAttribute('popover', 'manual');
-      this.words = this.doc.createElement('span'); this.words.setAttribute('role', 'status');
-      this.words.setAttribute('aria-atomic', 'true');
-      this.doc.body.append(this.host); this.host.showPopover?.();
+      this.words = this.doc.createElement('span'); this.words.className = 'connection-copy';
+      this.words.setAttribute('aria-hidden', 'true');
+      this.host.append(this.words); this.place();
     }
     this.host.classList.remove('connection-toast-fade');
     this.host.toggleAttribute('data-connecting', Boolean(this.gap));
@@ -132,11 +154,16 @@ export class ReleaseToasts {
       short.textContent = 'Updated.'; title.className = 'connection-desktop-copy'; this.words.append(short);
     }
     this.phase = words;
-    this.host.replaceChildren(this.words, ...actions.filter(Boolean));
+    this.liveRegion().textContent = words + (more ? ' ' + more : '');
+    for (const control of [...this.host.children].slice(1)) control.remove();
+    this.host.append(...actions.filter(Boolean));
   }
 
-  dismiss() { this.host?.remove(); this.host = this.words = this.changed = this.phase = null; }
-  dispose() { this.disposed = true; this.finish(false); this.dismiss(); }
+  dismiss() {
+    this.host?.remove(); this.host = this.words = this.changed = this.phase = null;
+    if (this.announcement) this.announcement.textContent = '';
+  }
+  dispose() { this.disposed = true; this.finish(false); this.dismiss(); this.announcement?.remove(); }
 }
 
 export function releaseToastsFor(doc, instanceId, actor, retry) {
