@@ -45,6 +45,9 @@ PROPOSAL_FROM = (" FROM knowledge_facts f INDEXED BY knowledge_workspace_recent"
 PROPOSAL_ORDER = " ORDER BY f.created_ms DESC,f.id LIMIT :limit"
 PROPOSAL_AFTER = " AND f.created_ms<=:created_ms AND (f.created_ms<:created_ms OR f.id>:fact_id)"
 DOSSIER_PROPOSALS = " AND f.dossier_id IN (SELECT id FROM members)"
+TABLE_PROPOSALS = """ AND EXISTS (SELECT 1 FROM knowledge_links offer
+    WHERE offer.fact_id=f.id AND offer.rel='offered_for' AND offer.target_kind='page_view'
+    AND offer.target_id=:table)"""
 SET_ASIDE_FROM = """
     FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
     CROSS JOIN knowledge_facts f ON f.id=d.source_id AND f.topic_id=d.scope_id
@@ -169,12 +172,17 @@ class WikiProposals:
         target, args = envelope["target"], envelope["args"]
         fact_kind = args.get("kind", "fact")
         required = {"why", "source"} | ({"move"} if fact_kind == "move" else {"subject", "words"})
-        if set(target) != {"wiki_id", "topic_id"} or required - args.keys() or args.keys() - required - {"placement", "task", "kind"}:
+        optional = {"placement", "task", "kind", "offered_for"}
+        if set(target) != {"wiki_id", "topic_id"} or required - args.keys() or args.keys() - required - optional:
             raise Refusal("INVALID_ARGUMENT", "Give a Wiki, origin topic, fact words, why, and source")
         wiki = self._proposal_wiki(db, actor, target["wiki_id"], writer_kind="agent")
         topic = self._topic(db, actor, target["topic_id"])
         if topic["workspace_id"] != wiki["workspace_id"]:
             raise Refusal("INVALID_ARGUMENT", "Choose an origin topic in the Wiki outcome")
+        table_key = None
+        if "offered_for" in args:
+            page, section, _ = self._wiki_table_scope(db, actor, wiki, args["offered_for"])
+            table_key = _json([page["id"], section])
         why = args["why"]
         if not isinstance(why, str) or not why.strip() or len(why) > 60:
             raise Refusal("INVALID_ARGUMENT", "Give a nonblank reason within 60 characters")
@@ -242,6 +250,9 @@ class WikiProposals:
         if page_spec is not None:
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'proposed_page','page_spec',?)",
                        (fact_id, _json(page_spec)))
+        if table_key is not None:
+            db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'offered_for','page_view',?)",
+                       (fact_id, table_key))
         self._signal_knowledge_topic(db, topic["id"])
         if wiki["topic_id"] != topic["id"]:
             self._signal_knowledge_topic(db, wiki["topic_id"])
@@ -639,6 +650,9 @@ class WikiProposals:
             params["since"] = wiki["last_run_ms"]
             source += " AND f.created_ms>=:since"
         dossier_scope = "dossier_id" in args
+        table_scope = "table" in args
+        if table_scope and dossier_scope:
+            raise Refusal("INVALID_ARGUMENT", "Choose a Table or dossier proposal scope")
         include_named = args.get("include_named_pages", True)
         if type(include_named) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Choose whether to include named page proposals")
@@ -651,11 +665,16 @@ class WikiProposals:
             cte = MEMBERS
             source += DOSSIER_PROPOSALS
             fields = f",(SELECT name FROM knowledge_pages WHERE id={page_id}) AS page_title"
+        if table_scope:
+            page, section, _ = self._wiki_table_scope(db, actor, wiki, args["table"])
+            answer["table"] = {"page_id": page["id"], "section": section}
+            params["table"] = _json([page["id"], section])
+            source += TABLE_PROPOSALS
         page_filter = "" if include_named else NO_NAMED_PAGES
         if "cursor" in args:
             params["created_ms"], params["fact_id"] = args["cursor"]
             page_filter += PROPOSAL_AFTER
-        timed = dossier_scope or "query" in args
+        timed = dossier_scope or table_scope or "query" in args
         if timed:
             deadline = time.monotonic() + RECALL_SECONDS
             db.set_progress_handler(lambda: time.monotonic() >= deadline, 250)

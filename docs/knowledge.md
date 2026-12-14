@@ -89,6 +89,14 @@ the outcome's Notebook. The researcher writes them through the existing
 Knowledge and Notebook commands, under that outcome's membership checks.
 Opening a topic adds no Research read.
 
+Table Research uses the same command with
+`args.table: {wiki_id, page_id, section}`. Its Wiki belongs to the named
+outcome, the page belongs to that Wiki, and the section has a Table view.
+Both the requester and the configured researcher must be able to read
+the Wiki and source page. The question includes the Table columns and
+page-kind filter, and asks the researcher to publish the sources in the
+new dossier and propose the option's fields from that message.
+
 ## Research Wiki questions
 
 `know questions WIKI --question TEXT` adds starting questions to a learns
@@ -347,7 +355,7 @@ state changes. A proposed fact enters normal fact search only when recorded.
 
 | Command | Target | Arguments |
 | --- | --- | --- |
-| `knowledge.propose` | `{wiki_id, topic_id}` | `subject`, `words`, `why`, `source`, optional `placement` |
+| `knowledge.propose` | `{wiki_id, topic_id}` | `subject`, `words`, `why`, `source`, optional `placement` and `offered_for` |
 | `knowledge.record_proposed` | `{wiki_id}` | `facts`, a list of `{fact_id, fact_revision}` for up to 25 selections |
 | `knowledge.record_undo` | `{wiki_id, operation_id}` | None. The operation must be the reader's committed Record batch. |
 | `knowledge.dismiss_proposed` | `{wiki_id, fact_id}` | A nonblank `reason` |
@@ -365,6 +373,15 @@ belongs to the Wiki and the fact's outcome. A named new page is available
 for ordinary fact proposals. Unplaced proposals can still be recorded.
 The proposal's Wiki relation and proposed page are stored separately
 from page membership.
+
+For an option found through Table Research, `offered_for: {page_id, section}`
+names the originating Table. The origin is a current Table in that Wiki.
+Its link is separate from the proposal's placement and stays with the
+proposal through Record and Undo. To read those offers, pass
+`table: {page_id, section}` to `knowledge_proposed` with the Wiki ID. The
+Table scope cannot be combined with `dossier_id`. Counts and pagination
+apply to the Table scope. The unscoped Proposed queue includes these
+offers alongside ordinary proposals.
 
 A Keeps Wiki can also propose an open question or a move. For
 `kind: "question"`, supply the subject, question words, source, reason and
@@ -694,6 +711,8 @@ question is visible in its own section and supplies no Table cell value. The
 view returns an explicit `more` flag when a cell has additional values.
 Setting and reading a view authorise the page's outcome. A Table also
 authorises its Wiki and checks each member's origin outcome before paging.
+Table responses include `research_agent: {id, name}` when the configured
+researcher can be addressed and can read the source page, and null otherwise.
 Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
 Date and completion order sort the indexed range of facts in the selected

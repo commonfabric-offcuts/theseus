@@ -7,7 +7,7 @@ from .contract import LIMITS, READABLE, Refusal, _identifier, _json
 from .delivery import _now_ms
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .invite import name_key
-from .knowledge import RECALL_READABLE, RESEARCH_AGENT_KEY, _knowledge_text
+from .knowledge import RECALL_READABLE, _knowledge_text
 from .message_edit import reading
 from .whispers import VISIBLE
 
@@ -250,15 +250,7 @@ class ResearchWikis:
 
     def _research_header(self, db, wiki, params):
         recorded = db.execute(RECORDED_BY_KEEPER, params).fetchone()[0]
-        researcher = db.execute(
-            "SELECT a.id,substr(a.name,1,128) AS name FROM metadata setting CROSS JOIN actors a ON a.id=setting.value "
-            "CROSS JOIN workspaces w ON w.id=:workspace LEFT JOIN hosted_seats seat ON seat.agent_id=a.id "
-            "WHERE setting.key=:key AND a.enabled=1 AND a.kind='agent' "
-            "AND (seat.id IS NULL OR (seat.state='ready' AND seat.end_state IS NULL)) "
-            "AND (w.owner_id=a.id OR EXISTS (SELECT 1 FROM workspace_members m "
-            "WHERE m.workspace_id=w.id AND m.actor_id=a.id))",
-            {"workspace": wiki["workspace_id"], "key": RESEARCH_AGENT_KEY + wiki["workspace_id"]},
-        ).fetchone()
+        researcher = self._eligible_research_agent(db, wiki["workspace_id"])
         return {"keeper_id": wiki["keeper_id"], "cadence": wiki["cadence"],
                 "approve_first": bool(wiki["approve_first"]), "last_run_ms": wiki["last_run_ms"],
                 "recorded_last_week": recorded, "research_agent_id": researcher["id"] if researcher else None,
