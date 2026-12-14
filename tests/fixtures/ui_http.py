@@ -1023,6 +1023,10 @@ def main():
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_rename":
                         answer = command("knowledge.page_rename", "timeline-rename-" + request["step"],
                                          {"name": request["name"]}, {"page_id": request["page"]})
+                    elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_keeper_name":
+                        with sqlite3.connect(str(path)) as fixture_db:
+                            fixture_db.execute("UPDATE actors SET name=? WHERE id=?", (request["name"], request["keeper"]))
+                        answer = {"name": request["name"]}
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_remove_keeper":
                         topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
                         answer = command("wiki.update", "timeline-clear-keeper", {"keeper_id": None},

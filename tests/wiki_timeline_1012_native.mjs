@@ -184,6 +184,7 @@ try {
   await gear.press('Escape');
   await page.screenshot({ path: join(output, 'timeline-desktop.png') });
 
+  const press = button => engine === 'webkit' ? button.tap() : button.click();
   await page.setViewportSize({ width: 390, height: 844 });
   await gear.scrollIntoViewIfNeeded();
   assert.equal(await gear.evaluate(node => getComputedStyle(node).opacity), '1');
@@ -193,16 +194,15 @@ try {
   assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390, JSON.stringify(bounds));
   await page.screenshot({ path: join(output, 'timeline-phone.png') });
 
-  await editView.click();
+  await press(editView);
   assert.ok(await viewForm.locator('input, select').evaluateAll(fields => fields.every(field =>
     field.getBoundingClientRect().height >= 44 && getComputedStyle(field).fontSize === '16px')));
   await page.screenshot({ path: join(output, 'timeline-edit-phone.png') });
-  await viewForm.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await press(viewForm.getByRole('button', { name: 'Cancel', exact: true }));
   const ask = frame.getByRole('button', { name: 'Ask ' + keeperName + ' to change it…', exact: true });
   const sheet = page.locator('#new-message-sheet[open]');
   const field = sheet.locator('#inline-writing-body');
   const subject = sheet.getByRole('button', { name: 'Remove subject: Pier redevelopment' });
-  const press = button => engine === 'webkit' ? button.tap() : button.click();
   await press(ask);
   await subject.waitFor();
   assert.equal(await field.inputValue(), 'Change the Milestones view: ');
@@ -270,6 +270,18 @@ try {
   report.checkedComposer.sharedPageDisabled = true;
   await press(frame.getByRole('button', { name: /^Pier redevelopment(?: New)?$/ }));
   await gear.waitFor();
+
+  const longKeeper = 'Alexandria' + 'Reference'.repeat(8);
+  assert.equal((await control({ method: 'wiki_timeline_keeper_name', keeper, name: longKeeper })).name, longKeeper);
+  await renamePage('keeper-layout', 'Pier and harbor milestones');
+  await frame.getByRole('heading', { name: 'Pier and harbor milestones' }).waitFor();
+  await press(gear);
+  const longAsk = frame.getByRole('button', { name: 'Ask ' + longKeeper + ' to change it…', exact: true });
+  await longAsk.waitFor();
+  const longBox = await longAsk.boundingBox();
+  const popoverBox = await frame.locator('.wiki-view-popover').boundingBox();
+  assert.ok(longBox.x >= popoverBox.x && longBox.x + longBox.width <= popoverBox.x + popoverBox.width + 1);
+  report.checkedComposer.longKeeperFitsPhone = true;
 
   await control({ method: 'wiki_timeline_remove_keeper', wiki });
   await frame.getByText('No one keeps this wiki yet', { exact: true }).waitFor();

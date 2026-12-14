@@ -510,6 +510,11 @@ body:has(.wiki-proposal-queue, .wiki-page-offer) .wiki-proposal-notice { bottom:
 .wiki-view-details dd { margin: 0; overflow-wrap: anywhere; }
 .wiki-view-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .wiki-view-actions[hidden] { display: none; }
+.wiki-view-actions > button {
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .wiki-view-edit, .wiki-view-edit label { display: grid; gap: .35rem; }
 .wiki-view-edit { margin-block-start: .6rem; padding-block-start: .6rem; border-block-start: 1px solid var(--knowledge-line); }
 .wiki-view-edit label {
