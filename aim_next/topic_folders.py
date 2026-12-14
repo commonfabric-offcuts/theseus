@@ -504,6 +504,15 @@ class TopicFolders:
         return self._write_folder_placements(db, workspace, dest, [
             {"topic_id": topic, "before": {"home": None, "alias": False}, "after": {"home": dest, "alias": False}}])
 
+    def _place_opened_topic(self, db, workspace, topic, dest, operation):
+        self._folder(db, workspace, dest)
+        # The new topic has no placement yet. Undo returns it to that state.
+        changes = [{"topic_id": topic, "revision": 1, "before": {"home": None, "alias": False},
+                    "after": {"home": dest, "alias": False}}]
+        result = {"workspace_id": workspace, "dest": dest, "changes": changes, "unchanged": [],
+                  "undo": {"operation_id": operation}}
+        return result, self._write_folder_placements(db, workspace, dest, changes)
+
     def _command_folder_place(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         if (set(target) != {"workspace_id"} or set(args) != {"topic_ids", "dest", "mode"}
@@ -544,9 +553,12 @@ class TopicFolders:
         self._refuse_if_closed(db, actor, workspace)
         forward_id = _identifier(target["operation_id"], "operation_id")
         row = db.execute("SELECT outcome,kind FROM operations WHERE actor_id=? AND id=? "
-                         "AND kind IN ('folder.place','folder.create')", (actor, forward_id)).fetchone()
+                         "AND kind IN ('folder.place','folder.create','topic.create_and_send','opening.publish')",
+                         (actor, forward_id)).fetchone()
         receipt = json.loads(row["outcome"]) if row else {}
         forward = receipt.get("result") or {}
+        if row and row["kind"] in ("topic.create_and_send", "opening.publish"):
+            forward = forward.get("placement", {})
         if receipt.get("status") != "committed" or forward.get("workspace_id") != workspace:
             raise Refusal("FORBIDDEN", "No committed folder placement of yours in this outcome")
         old_changes = forward["changes"]
