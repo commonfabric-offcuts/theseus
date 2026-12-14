@@ -2514,8 +2514,9 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 .for-you-sheet .for-you-pop{display:none}
 .for-you-footer{flex-wrap:nowrap}
 .for-you-dossier{display:flex;align-items:baseline;gap:.22rem;flex:1;min-width:0;color:var(--muted);text-decoration:none}
+.for-you-dossier>.glyph{flex:none;align-self:center}
 .for-you-dossier-cue,.for-you-pop,.for-you-dismiss{flex:none}
-.for-you-dossier:hover{text-decoration:underline}
+.for-you-dossier:hover .for-you-dossier-name{text-decoration:underline}
 :is(.for-you-window,.for-you-sheet) a.agent-card-wait-dossier{color:inherit;text-underline-offset:.15em}
 .for-you-open-now{display:none;color:var(--muted);font-size:.78rem}
 .for-you-list-row[data-open-now] .for-you-open-now{display:inline}
