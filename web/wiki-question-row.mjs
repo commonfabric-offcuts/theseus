@@ -1,0 +1,287 @@
+import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { openMessageMenu } from './message-menu.mjs';
+import { wikiReceipt } from './wiki-receipt.mjs';
+
+const answerLink = question => ({ rel: 'answers', target_kind: 'fact', target_id: question });
+const emptyField = 'No facts in this field yet';
+const undoDuration = 6000;
+
+export class WikiQuestionRow {
+  constructor(frame, question) {
+    this.frame = frame;
+    this.doc = frame.doc;
+    this.key = JSON.stringify([frame.proposalKey, question.fact_id, 'question-action']);
+    this.scope = { wiki: frame.wiki.id, page: frame.pageId };
+    this.pending = frame.proposals.pendingActions;
+    this.root = frame.node('div', 'wiki-question-controls');
+    this.bar = frame.node('div', 'wiki-question-tools');
+    this.status = frame.node('p', 'knowledge-status');
+    this.status.setAttribute('role', 'status');
+    this.root.append(this.bar, this.status);
+    this.update(question);
+  }
+
+  get hasWriting() { return Boolean(this.editor?.value || this.pending.has(this.key)); }
+
+  update(question, unlisted = this.unlisted) {
+    this.question = question;
+    this.unlisted = unlisted;
+    const { keeper, workspace_id } = this.frame.wiki;
+    const available = keeper && keeper.id !== this.frame.writing?.bootstrap.actor;
+    const canAsk = available && workspace_id === this.frame.page?.workspace_id;
+    const pending = this.pending.get(this.key);
+    const snapshot = JSON.stringify([question.fact_revision, question.answer_options, keeper?.id, keeper?.name, canAsk, unlisted,
+      pending?.request.operation_id, pending?.sending]);
+    if (snapshot === this.snapshot) return;
+    this.snapshot = snapshot;
+    this.menu?.close(false);
+    this.menu = null;
+    const nodes = [this.frame.node('span', 'wiki-question-unknown', unlisted ? 'Answer for ' + question.words : 'Not known yet')];
+    if (pending) {
+      if (pending.result) {
+        this.bar.replaceChildren(...nodes);
+        queueMicrotask(() => {
+          if (this.frame.active() && this.root.isConnected) void this.confirmed(pending);
+        });
+        return;
+      }
+      const retry = this.frame.button(pending.sending ? 'Working…' : pending.retry, () => this.run(pending));
+      retry.disabled = Boolean(pending.sending);
+      nodes.push(retry);
+      this.setEditorLocked(true);
+      this.bar.replaceChildren(...nodes);
+      if (pending.sending && pending.owner !== this && this.observed !== pending.completion) {
+        this.observed = pending.completion;
+        void pending.completion.then(() => {
+          if (!this.frame.active() || !this.root.isConnected) return;
+          this.status.textContent = pending.message ?? '';
+          this.update(this.question);
+          if (pending.result) void this.confirmed(pending);
+        });
+      }
+      return;
+    }
+    if (unlisted) {
+      this.bar.replaceChildren(...nodes);
+      this.setEditorLocked(false);
+      return;
+    }
+    const { inline, existing } = question.answer_options;
+    const answer = this.frame.button(inline ? 'Answer' : 'Answered by…', () =>
+      inline ? this.openEditor() : this.openPicker());
+    if (!inline && !existing) {
+      answer.disabled = true;
+      answer.title = emptyField;
+    }
+    this.ask = this.frame.button(keeper ? 'Ask ' + keeper.name : 'Ask keeper',
+      canAsk ? () => this.askKeeper(keeper) : null);
+    if (!available) this.ask.title = 'This Wiki has no available keeper';
+    else if (!canAsk) this.ask.title = 'Ask is available in the question’s own outcome';
+    const more = this.frame.button('⋯', () => this.openMenu(more));
+    more.setAttribute('aria-label', 'Question actions');
+    more.setAttribute('aria-haspopup', 'menu');
+    const dot = () => {
+      const separator = this.frame.node('span', 'wiki-question-unknown', '·');
+      separator.setAttribute('aria-hidden', 'true');
+      return separator;
+    };
+    this.bar.replaceChildren(...nodes, dot(), answer, dot(), this.ask, more);
+    this.setEditorLocked(false);
+  }
+
+  setEditorLocked(locked) {
+    if (!this.editor) return;
+    this.editor.readOnly = locked;
+    const stale = this.editorBasis.fact_revision !== this.question.fact_revision;
+    this.save.disabled = locked || stale || this.unlisted || !this.question.answer_options.inline;
+    this.cancel.disabled = locked;
+    if (stale || this.unlisted || !this.question.answer_options.inline) {
+      this.status.textContent = 'This question changed. Copy your answer before closing the editor.';
+    }
+  }
+
+  closePanel() {
+    this.panel?.remove();
+    this.panel = this.editor = this.editorBasis = this.save = this.cancel = null;
+  }
+
+  openEditor() {
+    if (this.editor) return this.editor.focus();
+    this.closePanel();
+    const form = this.panel = this.frame.node('form', 'wiki-question-edit');
+    const input = this.editor = this.frame.node('input');
+    input.required = true;
+    input.maxLength = 500;
+    input.setAttribute('aria-label', 'Answer value');
+    input.placeholder = 'Answer value';
+    this.cancel = this.frame.button('Cancel', () => {
+      this.closePanel();
+      if (this.unlisted) this.root.remove();
+      this.bar.querySelector('button')?.focus();
+    });
+    this.save = this.frame.button('Save answer');
+    this.save.disabled = false;
+    this.save.type = 'submit';
+    const actions = this.frame.node('div', 'wiki-question-save');
+    actions.append(this.cancel, this.save);
+    form.append(input, actions);
+    this.root.append(form);
+    const basis = this.editorBasis = this.question;
+    form.onsubmit = event => {
+      event.preventDefault();
+      const words = input.value.trim();
+      if (!words || this.save.disabled) return;
+      this.start(this.frame.card.command('supersede', basis, {
+        kind: 'fact', subject: basis.subject, words, sources: [],
+      }), 'Retry answer', 'retire');
+    };
+    input.focus();
+  }
+
+  openMenu(anchor) {
+    const available = this.question.answer_options.existing;
+    this.menu = openMessageMenu({
+      anchor, label: 'Question actions', fit: true, selectRow: false,
+      sheet: this.doc.defaultView.matchMedia('(max-width: 760px)').matches,
+      doc: this.doc, win: this.doc.defaultView,
+      items: [{ label: 'Answered by…', glyph: 'link', disabled: !available,
+        ...(!available && { description: emptyField, tooltip: emptyField }),
+        act: () => this.openPicker() }],
+    });
+  }
+
+  openPicker() {
+    if (this.editor?.value) {
+      this.status.textContent = 'Finish or cancel your answer first.';
+      return;
+    }
+    this.closePanel();
+    const panel = this.panel = this.frame.node('div', 'wiki-question-picker');
+    const heading = this.frame.node('strong', '', 'Answered by…');
+    const values = this.frame.node('div', 'wiki-question-choices');
+    const status = this.frame.node('p', 'knowledge-status');
+    status.setAttribute('role', 'status');
+    panel.append(heading, this.frame.button('Close choices', () => {
+      this.closePanel();
+      this.bar.querySelector('[aria-label="Question actions"]')?.focus();
+    }), values, status);
+    this.root.append(panel);
+    const questionId = this.question.fact_id;
+    const load = async cursor => {
+      status.textContent = 'Loading facts…';
+      try {
+        const answer = await this.frame.view('knowledge_question_answers', {
+          wiki_id: this.frame.wiki.id, page_id: this.frame.pageId, fact_id: questionId,
+          ...(cursor ? { cursor } : {}),
+        });
+        if (this.panel !== panel || !this.root.isConnected) return;
+        status.textContent = cursor || answer.items.length ? '' : emptyField;
+        for (const fact of answer.items) {
+          values.append(this.frame.button(fact.value ?? fact.words, () => this.start(
+            this.frame.card.command('link', fact, answerLink(questionId)), 'Retry answer link', 'unlink')));
+        }
+        if (answer.next_cursor) status.append(this.frame.button('More facts', () => load(answer.next_cursor)));
+      } catch (error) {
+        if (this.panel !== panel || !this.root.isConnected) return;
+        status.textContent = error.message;
+        status.append(this.frame.button('Retry choices', () => load(cursor)));
+      }
+    };
+    void load(null);
+    panel.querySelector('button').focus();
+  }
+
+  askKeeper(keeper) {
+    const { id, topic_id } = this.frame.wiki;
+    const { fact_id, words, topic_id: questionTopic } = this.question;
+    // A question from this topic is asked in its own words. One from another topic is named by its ID alone.
+    const ask = questionTopic === topic_id
+      ? 'Please find the answer to “' + words.replace(/\s+/g, ' ').trim() + '” with a source, for ' + this.frame.page.name + '. Wiki question `' + fact_id + '`.'
+      : 'Please find a sourced answer for Wiki question `' + fact_id + '`.';
+    this.start(this.frame.proposals.envelope({
+      kind: 'message.post', operation_id: this.doc.defaultView.crypto.randomUUID(),
+      target: { topic_id }, expected: {},
+      args: { body: ask,
+        intent: 'ask', addressees: [keeper.id], subjects: [{ kind: 'wiki', ref: id }] },
+    }), 'Retry Ask', null, keeper.name);
+  }
+
+  start(request, retry, undo, keeperName = null) {
+    if (this.pending.has(this.key)) return;
+    return this.run({ request, retry, undo, keeperName, question: this.question, scope: this.scope });
+  }
+
+  async run(attempt) {
+    if (attempt.sending || this.pending.get(this.key)?.sending) return;
+    let settled;
+    attempt.completion = new Promise(resolve => { settled = resolve; });
+    attempt.owner = this;
+    attempt.sending = true;
+    attempt.message = null;
+    this.pending.set(this.key, attempt);
+    if (attempt.undo === 'unlink') this.closePanel();
+    this.status.textContent = '';
+    this.update(this.question);
+    try {
+      attempt.result = await wikiReceipt(this.frame.proposals.send, attempt.request);
+      attempt.expires = Date.now() + undoDuration;
+      this.doc.defaultView.setTimeout(() => {
+        if (this.pending.get(this.key) === attempt) this.pending.delete(this.key);
+      }, undoDuration);
+      if (attempt.undo) this.closePanel();
+      if (this.frame.active()) await this.confirmed(attempt);
+    } catch (error) {
+      if (error.recorded) this.pending.delete(this.key);
+      this.status.textContent = attempt.message = error.message;
+      if (error.code === 'FIELD_OCCUPIED' || error.code === 'FACT_STATE' || error.code === 'REVISION_CONFLICT') {
+        await this.frame.refreshQuestionChange();
+      }
+    } finally {
+      attempt.sending = false;
+      attempt.owner = null;
+      this.update(this.question);
+      settled();
+    }
+  }
+
+  async confirmed(attempt) {
+    if (attempt.noticed) return;
+    attempt.noticed = true;
+    if (this.pending.get(this.key) === attempt) this.pending.delete(this.key);
+    if (!attempt.undo) {
+      this.status.textContent = 'Asked ' + attempt.keeperName + '.';
+      this.update(this.question);
+      return;
+    }
+    const result = attempt.result;
+    const linkedNow = attempt.undo === 'unlink' && result.fact_revision !== attempt.request.expected.fact_revision;
+    const remaining = attempt.expires - Date.now();
+    if (remaining > 0 && result.changed && (attempt.undo === 'retire' || linkedNow)) {
+      this.noticeUndo(attempt, result, remaining);
+    } else showDossierUndo(this.doc, 'Answered', null);
+    await this.frame.refreshQuestionChange();
+  }
+
+  noticeUndo(attempt, result, remaining) {
+    const kind = attempt.undo === 'retire' ? 'retire' : 'link';
+    const args = kind === 'retire' ? {} : { ...attempt.request.args, linked: false };
+    const operation = this.frame.card.command(kind, result, args);
+    const options = { duration: undoDuration, stack: 'card-reply-undo-tray' };
+    const undo = async () => {
+      try {
+        await wikiReceipt(this.frame.proposals.send, operation);
+        showDossierUndo(this.doc, kind === 'retire' ? 'Answer undone' : 'Answer link removed',
+          null, undefined, undefined, options);
+        await this.frame.refreshQuestionChange();
+      } catch (error) {
+        showDossierUndo(this.doc, error.message, error.recorded ? null : undo, undefined, 'Retry Undo', options);
+      }
+    };
+    showDossierUndo(this.doc, 'Answered', undo, undefined, 'Undo', { ...options, duration: remaining });
+  }
+
+  dispose() {
+    this.menu?.close(false);
+    this.closePanel();
+  }
+}

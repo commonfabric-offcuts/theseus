@@ -75,6 +75,9 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
     copy.append(el('span', { className: 'wiki-filing-destination', textContent: destination }));
     if (newPage) copy.append(el('span', { className: 'wiki-filing-page-name', textContent: newPage.name }));
     copy.append(el('span', { className: 'wiki-filing-value', textContent: fact.words }));
+    if (fact.answers?.words) {
+      copy.append(el('span', { className: 'wiki-filing-answer', textContent: 'Answers: ' + fact.answers.words }));
+    }
     row.append(checkbox, copy);
     if (notes) {
       const entry = el('div', { className: 'wiki-notes-offer' });
