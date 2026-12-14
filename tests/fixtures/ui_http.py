@@ -368,6 +368,9 @@ def main():
         if "--other-person" in sys.argv:
             # A second person, whose messages are neither the person's own nor an agent's.
             actors.append({"id": "fixture-other-person", "kind": "human"})
+        if '--wiki-keeper-fixture' in sys.argv:
+            actors.extend({'id': key, 'kind': 'agent', 'name': name}
+                          for key, name in [('fixture-keeper-a', 'Avery'), ('fixture-keeper-b', 'Robin')])
         if '--opaque-people-637' in sys.argv:
             actors.extend({'id': 'p-' + digit * 32, 'kind': 'human', 'name': name}
                           for digit, name in [('0', 'Avery'), ('1', 'Cynthia'), ('2', 'Morgan')])
@@ -870,6 +873,49 @@ def main():
                         command("knowledge.research_agent", "wiki-new-researcher", {"agent_id": agent},
                                 {"workspace_id": "w1"})
                         answer = store().view(actor, "knowledge_wiki_setup", {"topic_id": "t1"})
+                    elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_setup':
+                        keepers = ['fixture-keeper-a', 'fixture-keeper-b']
+                        for keeper in keepers:
+                            revision = store().view(actor, 'workspace', {'workspace_id': 'w1'})['workspace']['version']
+                            command('workspace.member_set', 'wiki-keeper-' + keeper, {'actor_id': keeper, 'present': True},
+                                    {'workspace_id': 'w1'}, {'workspace_revision': revision})
+                        keeps = command('wiki.create', 'wiki-keeper-keeps', {
+                            'name': 'Family records', 'purpose': 'keeps', 'keeps': 'Care and service dates',
+                        }, {'topic_id': 't1'})['result']['wiki_id']
+                        learns = command('wiki.create', 'wiki-keeper-learns', {
+                            'name': 'Coastal research', 'purpose': 'learns', 'keeper_id': keepers[1],
+                        }, {'topic_id': 't1'})['result']['wiki_id']
+                        command('knowledge.wiki_questions', 'wiki-keeper-starting-questions', {
+                            'questions': ['Which birds return to the coast in June?'],
+                        }, {'wiki_id': learns})
+                        owner = 'fixture-other-person'
+                        reader_topic = command('workspace.create', 'wiki-keeper-reader-outcome', {
+                            'id': 'keeper-reader-outcome', 'title': 'Shared reference', 'team': [actor, *keepers],
+                        }, sender=owner)['result']['conversation_id']
+                        command('wiki.create', 'wiki-keeper-reader', {
+                            'name': 'Shared records', 'purpose': 'keeps', 'keeper_id': keepers[0],
+                        }, {'topic_id': reader_topic}, sender=owner)
+                        answer = {'keeps': keeps, 'learns': learns, 'reader_topic': reader_topic}
+                    elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_touch_topic':
+                        revision = store().view(actor, 'topic', {'topic_id': 't1'})['topic']['version']
+                        answer = command('participation.set', 'wiki-keeper-unrelated-participation',
+                                         {'actor_id': 'fixture-keeper-a', 'present': True},
+                                         {'topic_id': 't1'}, {'topic_revision': revision})
+                    elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_long_name':
+                        wiki_id = request['wiki_id']
+                        keeper_id, name = 'fixture-keeper-a', 'Archivist' + 'Reference' * 11
+                        revision = store().view(actor, 'knowledge_wiki', {'wiki_id': wiki_id})['topic_revision']
+                        command('wiki.update', 'wiki-keeper-long-name', {'keeper_id': keeper_id},
+                                {'wiki_id': wiki_id}, {'topic_revision': revision})
+                        with sqlite3.connect(str(path)) as fixture_db:
+                            fixture_db.execute('UPDATE actors SET name=? WHERE id=?', (name, keeper_id))
+                        answer = {'name': name}
+                    elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_change':
+                        wiki_id = request['wiki_id']
+                        revision = store().view(actor, 'knowledge_wiki', {'wiki_id': wiki_id})['topic_revision']
+                        operation = request.get('operation_id', 'wiki-keeper-other-editor')
+                        answer = command('wiki.update', operation, {'keeper_id': request['keeper_id']},
+                                         {'wiki_id': wiki_id}, {'topic_revision': revision})
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_setup":
                         from unittest.mock import patch
                         agent = on_team("wiki-proposed")
@@ -902,6 +948,12 @@ def main():
                         command("knowledge.dismiss_proposed", "wiki-proposed-aside", {"reason": "Outside Keeps"},
                                 {"wiki_id": wiki, "fact_id": facts["aside"]}, {"fact_revision": 1})
                         answer = {"wiki": wiki, "source": source, "facts": facts, "keeper": agent}
+                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_refresh":
+                        topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
+                        run = request["run"]
+                        answer = command("wiki.update", f"wiki-proposed-refresh-{run}",
+                                         {"keeps": f"Travel records {run}"}, {"wiki_id": request["wiki"]},
+                                         {"topic_revision": topic["version"]})
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_crowd":
                         agent = request["keeper"]
                         for number in range(13):
@@ -1215,8 +1267,8 @@ def main():
                             for index, (words, placed) in enumerate(item["facts"]):
                                 args = {"subject": "Field notes", "words": words, "why": "Fits Keeps",
                                         "source": {"kind": "message", "ref": item["root"]}}
-                                if placed == "named":
-                                    args["placement"] = {"new_page": {"name": "Cliff trail", "kind": "Trail"},
+                                if isinstance(placed, str):
+                                    args["placement"] = {"new_page": {"name": placed, "kind": "Trail"},
                                                          "field": "Detail", "section": "Observations"}
                                 elif placed:
                                     args["placement"] = {"page_id": page, "field": "Detail", "section": "Observations"}
