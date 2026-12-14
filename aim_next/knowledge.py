@@ -715,7 +715,7 @@ class Knowledge:
         fact = self._knowledge_write_target(db, actor, envelope, ("current", "wrong"))
         workspace, topic_id = fact["workspace_id"], fact["topic_id"]
         fields, sources = self._knowledge_fields(db, actor, topic_id, envelope["args"], default_kind=fact["kind"])
-        require_page_recording(db, actor, fact["about"], answer=fact["id"])
+        require_page_recording(db, actor, fact["about"], fact_id=fact["id"])
         checks_value_slot = fields[1] != "question" and (fact["state"] == "wrong" or fact["kind"] == "question")
         renamed_value = fields[1] != "question" and fields[2] != fact["subject"]
         if fact["about"] is not None and (checks_value_slot or renamed_value):
@@ -779,7 +779,7 @@ class Knowledge:
         fact = self._knowledge_write_target(db, actor, envelope, ("current", "wrong", "retired"))
         if fact["state"] == "retired":
             return _knowledge_result(fact["id"], fact["revision"], False), []
-        require_page_recording(db, actor, fact["about"], answer=fact["id"], removing=True)
+        require_page_recording(db, actor, fact["about"], fact_id=fact["id"], removing=True)
         db.execute("UPDATE knowledge_facts SET state='retired',revision=revision+1 WHERE id=?", (fact["id"],))
         result, changes = self._change_knowledge_fact(
             db, actor, envelope, fact, "retired",

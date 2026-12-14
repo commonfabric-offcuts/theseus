@@ -111,13 +111,14 @@ offer needs and `--answers QUESTION` for an answer. Core applies the setting
 whenever any current Wiki containing the page asks first, including shared pages.
 
 Core refuses direct agent changes that place, correct, or remove facts,
-add tasks or starting questions, link or unlink answers, or create, rename,
-or delete pages. The setting covers changes to answers even when the answer
-fact has no placement of its own. Ask a person to rename or remove an
-existing page or fact. Agents can still save unfiled facts, make offers,
-mark facts wrong, pin, tick tasks, set section layout, and record runs.
-Only a person can turn the setting off. People can continue to record
-directly and use Record all.
+add tasks or starting questions, link or unlink answers or page facts,
+or create, rename, or delete pages. The setting covers facts displayed as
+answers or in Linked from even when those facts have no placement of their
+own. Ask a person to change the page’s fact links or to rename or remove
+an existing page or fact. Agents can still save unfiled facts, make offers,
+mark facts wrong, pin, mark work done, set section layout, and record runs.
+Only a person can turn the setting off or archive a Wiki with it enabled.
+People can continue to record directly and use Record all.
 
 `aim-next wiki show WIKI` reports the setting and `aim-next wiki guide`
 explains how to offer changes. On a Research Wiki, `aim-next wiki check WIKI`
@@ -506,6 +507,7 @@ Wiki read. `wiki.restore` takes `{wiki_id, operation_id}` and
 `expected.topic_revision` from the same actor's committed Archive receipt.
 Both commands take empty arguments, require permission to manage the
 Wiki's topic, and return `wiki_id`, `state` and the updated `topic_revision`.
+Only a person can archive a Wiki that asks before recording.
 An archived Wiki is omitted from active lists and refuses its scoped reads
 and writes, including scheduled keeper and research runs. Its pages, facts
 and settings remain in place. Independently configured topic reading modes

@@ -442,7 +442,7 @@ class WikiPages(WikiNotes, WikiFactLinks):
             (page["id"], page["workspace_id"], field, fact_id, *params),
         ).fetchall()
         if direct_placement is not None:
-            require_page_recording(db, actor, *direct_placement, answer=rows[0]["id"] if rows else None)
+            require_page_recording(db, actor, *direct_placement, fact_id=rows[0]["id"] if rows else None)
         if not rows:
             return []
         if len(rows) != 1:

@@ -10,7 +10,7 @@ from .invite import name_key
 from .knowledge import RESEARCH_AGENT_KEY, _knowledge_text
 from .delivery import _now_ms
 from .operation_records import committed_result
-from .wiki_recording import require_person_to_disable
+from .wiki_recording import require_person_to_disable, require_wiki_recording
 
 
 PURPOSES = ('keeps', 'learns')
@@ -321,6 +321,7 @@ class WikiRecords:
         wiki = self._wiki(db, actor, target['wiki_id'])
         topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
         _revision(envelope['expected'], 'topic_revision', topic['version'])
+        require_wiki_recording(db, actor, wiki, removing=True)
         return self._set_wiki_state(db, topic, wiki['id'], 'archived')
 
     def _command_wiki_restore(self, db, actor, envelope):

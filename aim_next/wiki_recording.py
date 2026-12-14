@@ -13,11 +13,14 @@ MEMBERSHIP = """
     WHERE member.page_id IN ({pages}) AND wiki.state='current' AND wiki.approve_first=1
     LIMIT 1
 """
-ANSWER_PAGES = """
+FACT_DISPLAY_PAGES = """
     SELECT q.about FROM knowledge_links link
     CROSS JOIN knowledge_facts q ON q.id=link.target_id
     WHERE link.fact_id=? AND link.rel='answers' AND link.target_kind='fact'
       AND q.kind='question' AND q.state IN ('current','superseded')
+    UNION ALL
+    SELECT target_id FROM knowledge_links
+    WHERE fact_id=? AND rel='page_link' AND target_kind='page'
 """
 
 
@@ -37,23 +40,23 @@ def _refuse(removing):
     raise Refusal("FORBIDDEN", "This wiki asks before recording. " + next_step)
 
 
-def require_wiki_recording(db, actor, wiki):
+def require_wiki_recording(db, actor, wiki, *, removing=False):
     if wiki["approve_first"] and _actor_kind(db, actor) == "agent":
-        _refuse(False)
+        _refuse(removing)
 
 
-def require_page_recording(db, actor, *pages, answer=None, removing=False):
+def require_page_recording(db, actor, *pages, fact_id=None, removing=False):
     if _actor_kind(db, actor) != "agent":
         return
     pages = tuple(dict.fromkeys(page for page in pages if page is not None))
-    if not pages and answer is None:
+    if not pages and fact_id is None:
         return
-    if answer is None:
+    if fact_id is None:
         selection = ",".join("?" for _ in pages)
     else:
         explicit = " UNION ALL ".join("SELECT ?" for _ in pages)
-        selection = explicit + " UNION ALL " + ANSWER_PAGES if explicit else ANSWER_PAGES
-        pages += (answer,)
+        selection = explicit + " UNION ALL " + FACT_DISPLAY_PAGES if explicit else FACT_DISPLAY_PAGES
+        pages += (fact_id, fact_id)
     if db.execute(MEMBERSHIP.format(pages=selection), pages).fetchone():
         _refuse(removing)
 

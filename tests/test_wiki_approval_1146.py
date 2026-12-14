@@ -49,6 +49,7 @@ class WikiApprovalCase(ReaderCase):
                 page = {"page_id": saved["page_id"]}
                 self.checked_write("knowledge.page_rename", {"name": f"New station {protected}"}, page,
                                    protected=protected, removing=True)
+                self.committed(self.command("knowledge.page_done", {"done": True}, page, actor="agent-a"))
                 task = self.checked_write("knowledge.task_add", dict(self.fact_args(), section="Tasks"), page,
                                           protected=protected)
                 self.committed(self.command("knowledge.task_done_set", {"done": True},
@@ -151,9 +152,65 @@ class WikiApprovalCase(ReaderCase):
         self.rejected(move, "FORBIDDEN")
         target = {"wiki_id": protected}
         review = self.store.view("owner", "knowledge_wiki", target)
-        self.committed(self.command("wiki.archive", {}, target, {"topic_revision": review["topic_revision"]}))
+        archived = self.checked_write("wiki.archive", {}, target, {"topic_revision": review["topic_revision"]},
+                                      protected=True, removing=True)
+        self.assertEqual(archived["state"], "archived")
         self.committed(self.command("knowledge.place", self.place_args(destination), fact,
                                     {"fact_revision": placed["fact_revision"]}, actor="agent-a"))
+        open_target = {"wiki_id": open_wiki}
+        current = self.store.view("owner", "knowledge_wiki", open_target)
+        archived = self.checked_write("wiki.archive", {}, open_target,
+                                      {"topic_revision": current["topic_revision"]}, protected=False)
+        self.assertEqual(archived["state"], "archived")
+
+    def test_page_fact_links_require_the_destination_wikis_approval(self):
+        for protected in (False, True):
+            with self.subTest(protected=protected):
+                wiki = self.wiki(f"Station file {protected}", protected=protected)
+                saved = self.committed(self.command("knowledge.wiki_page_create", self.page_args(f"Station {protected}"),
+                                                    {"wiki_id": wiki}))
+                page = {"page_id": saved["page_id"]}
+                fact = {"fact_id": self.new_fact(), "fact_revision": 1}
+                link = self.checked_write("knowledge.page_link", {"facts": [fact], "linked": True}, page,
+                                          protected=protected, removing=True)
+                linked = self.store.view("owner", "knowledge_page_linked_from", page)["items"]
+                self.assertEqual([item["fact_id"] for item in linked], [fact["fact_id"]])
+                self.checked_write("knowledge.page_link", {"facts": link["facts"], "linked": False}, page,
+                                   protected=protected, removing=True)
+                self.assertEqual(self.store.view("owner", "knowledge_page_linked_from", page)["items"], [])
+
+    def test_page_fact_link_undo_rechecks_current_approval(self):
+        wiki = {"wiki_id": self.wiki("Station file")}
+        saved = self.committed(self.command("knowledge.wiki_page_create", self.page_args("Station"), wiki))
+        page = {"page_id": saved["page_id"]}
+        recorded = {}
+        for actor in ("agent-a", "owner"):
+            fact = {"fact_id": self.new_fact(), "fact_revision": 1}
+            receipt = self.command("knowledge.page_link", {"facts": [fact], "linked": True}, page, actor=actor)
+            self.committed(receipt)
+            recorded[actor] = dict(page, operation_id=receipt["operation_id"])
+        current = self.store.view("owner", "knowledge_wiki", wiki)
+        self.committed(self.command("wiki.update", {"approve_first": True}, wiki,
+                                    {"topic_revision": current["topic_revision"]}))
+
+        denied = self.command("knowledge.page_link_undo", {}, recorded["agent-a"], actor="agent-a")
+        self.rejected(denied, "FORBIDDEN")
+        self.assertIn("Ask the person", denied["error"]["message"])
+        self.assertTrue(self.committed(self.command("knowledge.page_link_undo", {}, recorded["owner"]))["changed"])
+        self.assertEqual(len(self.store.view("owner", "knowledge_page_linked_from", page)["items"]), 1)
+
+    def test_page_fact_link_protects_the_record_displayed_in_linked_from(self):
+        wiki = self.wiki("Protected", protected=True)
+        saved = self.committed(self.command("knowledge.wiki_page_create", self.page_args("Station"),
+                                            {"wiki_id": wiki}))
+        page = {"page_id": saved["page_id"]}
+        for kind, args in (("supersede", self.fact_args("The station opens on Tuesday.")), ("retire", {})):
+            with self.subTest(kind=kind):
+                fact = {"fact_id": self.new_fact(), "fact_revision": 1}
+                self.committed(self.command("knowledge.page_link", {"facts": [fact], "linked": True}, page))
+                self.checked_write("knowledge." + kind, args, {"fact_id": fact["fact_id"]},
+                                   {"fact_revision": 2}, protected=True, removing=kind == "retire")
+                self.assertEqual(self.store.view("owner", "knowledge_page_linked_from", page)["items"], [])
 
     def test_replacing_a_one_value_field_cannot_remove_a_protected_answer(self):
         research = self.wiki("Protected questions", protected=True, mode="learns")
