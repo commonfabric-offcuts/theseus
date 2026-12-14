@@ -109,18 +109,26 @@ try {
         const held = Promise.withResolvers(), release = Promise.withResolvers();
         const intercept = async route => {
           if (route.request().postDataJSON().kind !== 'opening.publish') return route.continue();
-          const response = await route.fetch();
-          held.resolve(committed(await response.json()).topic.id);
-          await release.promise;
-          await route.fulfill({ response });
+          try {
+            const response = await route.fetch({ timeout: 8000 });
+            held.resolve(committed(await response.json()).topic.id);
+            await release.promise;
+            await route.fulfill({ response });
+          } catch (error) {
+            held.reject(error);
+          }
         };
         await page.route('**/api/command', intercept);
         try {
-          const before = page.url();
+          const before = new URL(page.url()).search;
           await folderName.hover();
           await activate(button(controls.folder[1]));
           await topicTitle.fill(title);
-          await topicTitle.press('Enter');
+          await Promise.all([
+            page.waitForRequest(request => request.url().endsWith('/api/command') &&
+              request.postDataJSON().kind === 'opening.publish'),
+            topicTitle.press('Enter'),
+          ]);
           const created = await held.promise;
           await activate(button(controls.folder[1]));
           await topicTitle.waitFor({ state: 'detached' });
@@ -129,7 +137,7 @@ try {
           release.resolve();
           await topicTitle.and(page.locator('input:not([aria-busy])')).waitFor();
           assert.equal(await topicTitle.inputValue(), nextTitle);
-          assert.equal(page.url(), before, 'a stale publication leaves the reopened editor in place');
+          assert.equal(new URL(page.url()).search, before, 'a stale publication leaves the reopened editor in place');
           if (!nextTitle) {
             const publishes = run.commands.filter(cmd => cmd.kind === 'opening.publish').length;
             await topicTitle.press('Enter');
