@@ -1720,6 +1720,139 @@ def answers(*pairs):
     return run, calls
 
 
+class RunnerNormalization(Seat):
+    def setUp(self):
+        super().setUp()
+        guard_dir = self.root / 'guard'
+        tools = guard_dir / 'tools'
+        tools.mkdir(parents=True)
+        (tools / '__init__.py').touch()
+        deploy = tools / 'deploy.py'
+        deploy.write_text(
+            "import json, os, sys, time\n"
+            "from pathlib import Path\n"
+            "from types import SimpleNamespace\n"
+            "class Refused(Exception): pass\n"
+            "def load_config(path):\n"
+            "    raw = json.loads(Path(path).read_text())\n"
+            "    raw['instance'] = Path(raw['instance'])\n"
+            "    return SimpleNamespace(**raw)\n"
+            "def supervisor_argv(config): return config.planned\n"
+            "def run_dirs(config, kind): return sorted(config.instance.glob(f'run-{kind}-*'))\n"
+            "def processes():\n"
+            "    if (root / 'next-argv.json').exists():\n"
+            "        argv = json.loads((root / 'next-argv.json').read_text())\n"
+            "        return [(4343, 1, ' '.join(argv))]\n"
+            "    if (root / 'sent-term').exists(): return []\n"
+            "    return [(4242, 1, config.resumed)]\n"
+            "def find(rows, argv): return [pid for pid, _, cmd in rows if cmd.endswith(' '.join(argv))]\n"
+            "def kill(pid, signal):\n"
+            "    assert (pid, signal) == (4242, 15)\n"
+            "    assert (root / '.runner-hold').exists()\n"
+            "    (root / 'sent-term').touch()\n"
+            "    (run_dirs(config, 'runner')[-1] / 'stdout.log').write_text('{\"status\":\"stopped\"}\\n')\n"
+            "def wait_exit(pid): return identity(pid) is None\n"
+            "def identity(pid):\n"
+            "    return 'fixture supervisor' if any(row[0] == pid for row in processes()) else None\n"
+            "def start(config, revision, argv, run_dir, previous, source=None):\n"
+            "    assert revision == 'approved-source' and previous['pid'] == 4242\n"
+            "    assert source == {'root': 'fixture-export'}\n"
+            "    (root / 'next-argv.json').write_text(json.dumps(argv))\n"
+            "    (root / 'next-extra.json').write_text(json.dumps(previous['extra']))\n"
+            "    run_dir.mkdir()\n"
+            "    (run_dir / 'stdout.log').write_text('{\"status\":\"ready\"}\\n')\n"
+            "    return SimpleNamespace(poll=lambda: None)\n"
+            "def wait_line(path, process): return path.read_text().strip()\n"
+            "root = Path(os.environ['FIXTURE_NORMALIZE_WORK'])\n"
+            "config = load_config(os.environ['FIXTURE_NORMALIZE_CONFIG'])\n"
+            "if Path(sys.argv[0]).name == 'normalize_runner.py': os.kill = kill\n"
+            "if Path(sys.argv[0]).name == 'start_runner_with.py': time.sleep = lambda seconds: None\n"
+        )
+        self.coordinator = Path(self.settings['coordinator'])
+        (self.coordinator / self.settings['guard']).write_text(json.dumps({
+            'checkout': str(guard_dir), 'tool': str(deploy),
+            'tool_sha256': hashlib.sha256(deploy.read_bytes()).hexdigest(), 'verified_file_sha256': {},
+        }))
+        self.work = Path(self.settings['work'])
+        self.config_path = self.coordinator / 'deploy-trains.json'
+        self.env.update(FIXTURE_NORMALIZE_WORK=str(self.work), FIXTURE_NORMALIZE_CONFIG=str(self.config_path))
+        self.previous = Path(self.settings['instance']) / 'run-runner-01'
+        self.previous.mkdir(parents=True)
+        self.canonical = ['python', '-I', 'fixture-supervisor', 'supervise', '--runner-id', '123']
+        self.hold = self.work / '.runner-hold'
+
+    def reset_runner(self, template, *, invalid=None):
+        extra = ['--seat-template', template] if isinstance(template, str) and template else []
+        planned = self.canonical + extra
+        resumed = ' '.join(planned + ['--resume-version', '7'])
+        recorded = self.canonical + ['--seat-template', 'old-seat', '--resume-version', '7',
+                                     '--resume-reason', 'cleanup_confirmed']
+        if invalid == 'planned':
+            planned[0] = None
+        if invalid == 'recorded':
+            recorded[0] = 1
+        if invalid == 'missing value':
+            recorded.append('--seat-template')
+        if invalid == 'different plan':
+            recorded[5] = '999'
+        self.config_path.write_text(json.dumps({
+            'instance': self.settings['instance'], 'seat_template': template,
+            'planned': planned, 'resumed': resumed,
+        }))
+        (self.previous / 'launch.json').write_text(json.dumps({'revision': 'approved-source', 'argv': recorded}))
+        (self.previous / 'source.json').write_text('{"root": "fixture-export"}')
+        (self.previous / 'pid.json').write_text('{"pid": 4242}')
+        (self.previous / 'stdout.log').write_text('{"status":"ready"}\n')
+        for name in ('sent-term', 'next-argv.json', 'next-extra.json'):
+            (self.work / name).unlink(missing_ok=True)
+        new_run = self.previous.with_name('run-runner-02')
+        if new_run.exists():
+            shutil.rmtree(new_run)
+        return extra
+
+    def test_check_and_swap_with_optional_template(self):
+        for template in (None, '', 'new-seat'):
+            with self.subTest(template=template):
+                extra = self.reset_runner(template)
+                check = self.run_kit('normalize_runner.py', '--check')
+                self.assertEqual(check.returncode, 3, check.stdout + check.stderr)
+                self.assertEqual(json.loads(check.stdout)['state'], 'RESUMED')
+                self.assertFalse(self.hold.exists())
+                self.assertFalse((self.work / 'sent-term').exists())
+
+                swap = self.run_kit('normalize_runner.py')
+                self.assertEqual(swap.returncode, 0, swap.stdout + swap.stderr)
+                self.assertEqual(json.loads(swap.stdout)['state'], 'SWAPPED')
+                self.assertTrue((self.work / 'sent-term').exists())
+                self.assertFalse(self.hold.exists())
+                self.assertEqual(json.loads((self.work / 'next-argv.json').read_text()), self.canonical + extra)
+                self.assertEqual(json.loads((self.work / 'next-extra.json').read_text()), extra)
+
+                check = self.run_kit('normalize_runner.py', '--check')
+                self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+                self.assertEqual(json.loads(check.stdout), {'state': 'VISIBLE', 'supervisor': 4343})
+
+    def test_bad_argv_refuses_before_hold_or_term(self):
+        for template, invalid in ((False, None), (3, None), ('a\0b', None), (None, 'planned'),
+                                  (None, 'recorded'), (None, 'missing value'), (None, 'different plan')):
+            with self.subTest(template=template, invalid=invalid):
+                self.reset_runner(template, invalid=invalid)
+                self.hold.write_text('held by the landing')
+                os.utime(self.hold, ns=(10_000_000_000, 10_000_000_000))
+                before = self.hold.stat().st_mtime_ns
+                try:
+                    swap = self.run_kit('normalize_runner.py')
+                    self.assertEqual(swap.returncode, 2, swap.stdout + swap.stderr)
+                    self.assertEqual(json.loads(swap.stdout)['state'], 'REFUSED')
+                    self.assertIn('invalid restart command', swap.stdout)
+                    self.assertEqual(self.hold.stat().st_mtime_ns, before)
+                    self.assertEqual(self.hold.read_text(), 'held by the landing')
+                    self.assertFalse((self.work / 'sent-term').exists())
+                    self.assertFalse((self.work / 'next-argv.json').exists())
+                finally:
+                    self.hold.unlink()
+
+
 class RunnerVisible(unittest.TestCase):
     def test_visible_passes_after_the_kits_own_check(self):
         run, calls = answers((0, 'VISIBLE'), (0, 'VISIBLE'))

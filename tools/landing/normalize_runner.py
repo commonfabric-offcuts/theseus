@@ -12,11 +12,22 @@ plus --resume-version N. Without --check it is stopped with TERM by PID, its run
 stopped, and start_runner_with.py starts it again from the planned argv; the deploy's own find must then see it.
 Anything else refuses with exit 2 and changes nothing. .runner-hold in the seat's landing work folder is held for
 the swap, so the keepalive stays out."""
-import hashlib, json, pathlib, re, subprocess, sys
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+
+KIT = pathlib.Path(__file__).resolve().parent
 
 CHECK = '--check' in sys.argv
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(KIT))
 import config as landing  # noqa: E402
+from start_runner_with import restart_argv, validate_argv  # noqa: E402
 CO = pathlib.Path(landing.get('coordinator'))
 guard = json.loads((CO / landing.get('guard')).read_text())
 assert hashlib.sha256(pathlib.Path(guard['tool']).read_bytes()).hexdigest() == guard['tool_sha256']
@@ -25,13 +36,26 @@ for relative, digest in guard['verified_file_sha256'].items():
 sys.path.insert(0, guard['checkout'])
 from tools import deploy as deployment  # noqa: E402
 
-config = deployment.load_config(str(CO / 'deploy-trains.json'))
-planned = deployment.supervisor_argv(config)[1:]
-
-
 def say(state, code, **fields):
-    print(json.dumps(dict(state=state, **fields))); sys.exit(code)
+    print(json.dumps(dict(state=state, **fields)))
+    sys.exit(code)
 
+
+try:
+    config = deployment.load_config(str(CO / 'deploy-trains.json'))
+    template = getattr(config, 'seat_template', None)
+    if template is not None and not isinstance(template, str):
+        raise ValueError('seat_template must be a string or omitted')
+    extra = ['--seat-template', template] if template else []
+    starter = KIT / 'start_runner_with.py'
+    restart = ['/usr/bin/python3', '-I', str(starter), *extra]
+    validate_argv(restart)
+    supervisor = deployment.supervisor_argv(config)
+    validate_argv(supervisor)
+    planned = supervisor[1:]
+    validate_argv(planned)
+except (deployment.Refused, OSError, TypeError, ValueError) as error:
+    say('REFUSED', 2, why=f'invalid restart command: {error}')
 
 rows = deployment.processes()
 visible = deployment.find(rows, planned)
@@ -47,19 +71,31 @@ if len(resumed) != 1:
 pid = resumed[0][0]
 if CHECK:
     say('RESUMED', 3, supervisor=pid, command_tail=resumed[0][1][-40:])
+try:
+    if not starter.is_file():
+        raise ValueError('start_runner_with.py is missing')
+    last = deployment.run_dirs(config, 'runner')[-1]
+    launch = json.loads((last / 'launch.json').read_text())
+    if not isinstance(launch.get('revision'), str) or not launch['revision']:
+        raise ValueError('the recorded launch revision is missing')
+    if restart_argv(launch['argv'], extra)[1:] != planned:
+        raise ValueError('the recorded restart argv does not match the deploy plan')
+    record = json.loads((last / 'pid.json').read_text())
+    if record['pid'] != pid:
+        raise ValueError('the resumed supervisor does not match the latest run record')
+except (deployment.Refused, OSError, AttributeError, KeyError, TypeError, ValueError) as error:
+    say('REFUSED', 2, why=f'invalid restart command: {error}')
+
 hold = pathlib.Path(landing.get('work')) / '.runner-hold'
 held_before = hold.exists()
 hold.touch()
 try:
-    import os
     os.kill(pid, 15)
     exited = deployment.wait_exit(pid)
-    last = deployment.run_dirs(config, 'runner')[-1]
     final = (last / 'stdout.log').read_text().splitlines()[-1]
     if json.loads(final).get('status') != 'stopped':
         say('REFUSED', 2, why='the resumed runner did not stop cleanly; nothing started', final=final[:200], exited=exited)
-    started = subprocess.run(['/usr/bin/python3', '-I', str(pathlib.Path(__file__).resolve().parent / 'start_runner_with.py'),
-                              '--seat-template', config.seat_template], capture_output=True, text=True)
+    started = subprocess.run(restart, capture_output=True, text=True)
     after = deployment.find(deployment.processes(), planned)
     if started.returncode != 0 or len(after) != 1:
         say('REFUSED', 2, why='the restarted runner is not visible to the deploy', exit=started.returncode,
