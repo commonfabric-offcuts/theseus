@@ -423,3 +423,35 @@ body:has(.wiki-proposal-queue) .wiki-proposal-notice { bottom: calc(4.5rem + env
   }
   .wiki-proposal-queue button[hidden] { display: none; }
 }
+
+.wiki-keeper {
+  margin-block: .35rem 1rem;
+  color: var(--knowledge-muted);
+  overflow-wrap: anywhere;
+}
+
+.wiki-keeper-control {
+  min-block-size: 2.25rem;
+  max-inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--knowledge-accent);
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+}
+
+.wiki-keeper .wiki-keeper-control:is(:hover, :active, [aria-expanded=true]) {
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+
+/* The picker opens outside the Wiki frame. Keep even a long agent name within its menu. */
+.message-menu-list[aria-label="Choose Wiki keeper"] button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.wiki-keeper-status { font-size: .875rem; }
