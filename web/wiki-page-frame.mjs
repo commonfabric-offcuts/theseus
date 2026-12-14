@@ -116,7 +116,7 @@ export class WikiPageFrame {
       for (const page of result.items) this.contents.set(page.id, page);
       this.contentsCursor = result.next_cursor;
       this.contentsCount.textContent = result.page_count.toLocaleString();
-      this.setProposedCount(result.proposed_count);
+      this.setProposedCount(result.proposed_count, result.has_set_aside);
       if (!this.pageId && !this.proposalOpening &&
           (!this.overviewDrawn || previousName !== this.wiki.name || this.overviewKeeps !== this.wiki.keeps)) {
         this.showOverview();
@@ -250,10 +250,12 @@ export class WikiPageFrame {
     this.pageId = null;
   }
 
-  setProposedCount(count) {
+  setProposedCount(count, hasSetAside = this.hasSetAside) {
     this.proposedCount = count;
-    this.proposed.hidden = !count && !this.proposalOpening;
-    this.proposed.textContent = '✦ Proposed · ' + count.toLocaleString();
+    this.hasSetAside = hasSetAside;
+    this.proposed.hidden = !count && !hasSetAside && !this.proposalOpening;
+    this.proposed.textContent = count ? '✦ Proposed · ' + count.toLocaleString()
+      : hasSetAside ? 'Set-aside facts' : '✦ Proposed';
   }
 
   closeProposed() {
@@ -262,11 +264,12 @@ export class WikiPageFrame {
     this.proposalQueue?.dispose();
     this.proposalQueue = null;
     this.proposed.removeAttribute('aria-current');
-    this.proposed.hidden = !this.proposedCount;
+    this.proposed.hidden = !this.proposedCount && !this.hasSetAside;
   }
 
   async openProposed() {
     if (this.proposalOpening || !this.proposals) return;
+    const showSetAside = !this.proposedCount && this.hasSetAside;
     this.closePage();
     const opening = this.proposalOpening = {};
     const current = () => this.active() && this.proposalOpening === opening;
@@ -279,12 +282,12 @@ export class WikiPageFrame {
       const { WikiProposed } = await import('./wiki-proposed.mjs');
       if (!current()) return;
       this.proposalQueue = new WikiProposed({
-        ...this.proposals, host: this.pageBody, wikiId: this.wiki.id, current,
+        ...this.proposals, host: this.pageBody, wikiId: this.wiki.id, current, showSetAside,
         read: this.read, wikiCurrent: () => this.active(),
         countChanged: count => this.setProposedCount(count),
         changed: () => { if (this.active()) return this.loadContents(); },
       });
-      await this.proposalQueue.refresh();
+      await this.proposalQueue.open();
     } catch (error) {
       if (!current()) return;
       this.closeProposed();

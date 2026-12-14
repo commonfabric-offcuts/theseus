@@ -14,7 +14,7 @@ export class WikiProposed {
     this.selected = new Map();
     this.proposed = queueState();
     this.aside = queueState();
-    this.tonight = true;
+    this.tonight = !options.showSetAside;
     const binding = this.envelope({ expected: {} });
     this.pendingKey = JSON.stringify(['wiki-proposed', binding.instance_id, binding.expected.authority, this.wikiId]);
 
@@ -90,6 +90,11 @@ export class WikiProposed {
   dispose() {
     this.proposed.controller?.abort();
     this.aside.controller?.abort();
+  }
+
+  async open() {
+    await this.refresh();
+    if (this.showSetAside && this.current() && this.aside.count && this.asidePanel.hidden) this.toggleAside();
   }
 
   refresh() {

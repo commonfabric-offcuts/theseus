@@ -119,6 +119,20 @@ try {
   assert.deepEqual(paper, black);
   assert.equal(paper.wide, false);
   await page.screenshot({ path: join(output, 'proposed-paper.png'), fullPage: true });
+
+  await selectAside.check();
+  await queue.getByRole('button', { name: 'Record selected', exact: true }).click();
+  const setAsideEntry = rail.getByRole('button', { name: 'Set-aside facts', exact: true });
+  await setAsideEntry.waitFor();
+  await pageName.click();
+  await queue.waitFor({ state: 'detached' });
+  await setAsideEntry.click();
+  await queue.getByText(dismissal, { exact: true }).waitFor();
+  await queue.getByRole('button', { name: 'Keep this' }).click();
+  await selectEarlier.waitFor();
+  await badge(1).waitFor();
+  await setAsideEntry.waitFor({ state: 'hidden' });
+
   await page.getByRole('tab', { name: /^Feed/ }).click();
   await queue.waitFor({ state: 'detached' });
   assert.deepEqual(pageErrors, []);
