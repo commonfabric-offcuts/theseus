@@ -138,6 +138,17 @@ test('switching To onto a draft that holds writing merges nothing: both drafts s
   }
 });
 
+test('a Wiki page subject keeps its draft in the original topic when To changes', async () => {
+  const subject = { wiki_id: 'wiki-home', page_id: 'kp-home' };
+  const wiki = at('t1', { body: 'Please move this fact.', wiki_subject: subject });
+  const there = at('w1-conversation');
+  const result = await switched(wiki, there);
+  assert.equal(result.stayed, true);
+  assert.deepEqual(result.kept, []);
+  assert.deepEqual(wiki.draft.wiki_subject, subject);
+  assert.equal(there.draft.body, '');
+});
+
 test('writing with an image in any state stays where the image was chosen: attached, uploading, failed, or an image action under way', async () => {
   for (const [state, [fields, held]] of Object.entries(IMAGES)) {
     const r = await switched(at('t1', { body: 'With a picture.', ...fields }, held), at('w1-conversation'));

@@ -229,27 +229,33 @@ export class TopicKnowledge {
     return this.loadingWikis;
   }
 
-  async newWiki() {
-    if (!this.active() || this.newWikiButton.hidden || this.openingNewWiki || this.newWikiSheet) return;
+  async newWiki(from = null) {
+    if (!this.active() || this.openingNewWiki || this.newWikiSheet || !this.wikiWriting?.bootstrap ||
+        (from ? !from.current() : this.newWikiButton.hidden)) return;
+    const opener = from?.opener ?? this.newWikiButton;
     this.openingNewWiki = true;
-    this.newWikiButton.disabled = true;
+    opener.disabled = true;
     try {
       const { NewWikiSheet, loadNewWikiStyle } = await import('./wiki-new-wiki.mjs');
       if (!this.active()) return;
       await loadNewWikiStyle(this.doc);
-      if (!this.active()) return;
+      if (!this.active() || (from && !from.current())) return;
       const sheet = new NewWikiSheet({
-        host: this.host, opener: this.newWikiButton, topic: this.topic, bootstrap: this.wikiWriting.bootstrap,
-        read: this.view.bind(this), envelope: this.envelope, send: this.send,
-        current: () => this.active() && this.newWikiSheet === sheet,
-        openWiki: (wiki, pageId) => this.openWiki(wiki, pageId, Boolean(pageId)),
+        host: this.host, opener, topic: this.topic, bootstrap: this.wikiWriting.bootstrap,
+        suggestion: from && { wikiId: from.wikiId, id: from.suggestion.id, name: from.suggestion.name },
+        read: this.view.bind(this), envelope: this.envelope, send: this.send, restoreFocus: from?.restoreFocus,
+        current: () => this.active() && this.newWikiSheet === sheet && (!from || from.current()),
+        openWiki: (wiki, pageId, source) => from && source?.wiki_id === from.wikiId && source.suggestion_id === from.suggestion.id
+          ? from.created(wiki) : this.openWiki(wiki, pageId, Boolean(pageId)),
         closed: () => { if (this.newWikiSheet === sheet) this.newWikiSheet = null; },
       });
       this.newWikiSheet = sheet;
       await sheet.show();
     } catch (error) {
       this.newWikiSheet?.dispose();
-      if (this.active()) {
+      if (from) {
+        if (from.current()) from.failed(error.message || 'Couldn’t open the New wiki sheet.');
+      } else if (this.active()) {
         this.wikis.querySelector('[role=status]')?.remove();
         const status = this.node('p', 'knowledge-status', error.message || 'Couldn’t open the New wiki sheet.');
         status.setAttribute('role', 'status');
@@ -257,7 +263,7 @@ export class TopicKnowledge {
       }
     } finally {
       this.openingNewWiki = false;
-      if (this.active()) this.newWikiButton.disabled = false;
+      if (this.active()) opener.disabled = false;
     }
   }
 
@@ -287,10 +293,12 @@ export class TopicKnowledge {
       const host = this.node('div', 'wiki-page-frame');
       const frame = new WikiPageFrame({
         host, wiki, read: this.read, current: () => this.active() && this.wikiFrame === frame,
-        writing: this.wikiWriting && { ...this.wikiWriting, workspaceId: this.topic.workspace_id, envelope: this.envelope },
+        writing: this.wikiWriting && { ...this.wikiWriting, workspaceId: this.topic.workspace_id,
+          envelope: this.envelope, pendingActions: this.pendingActions },
         openWiki: (destination, id) => this.openWiki(destination, id),
         back: () => this.closeWiki(),
-        proposals: { envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions },
+        proposals: { envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions,
+          startWiki: this.wikiWriting && (source => this.newWiki(source)) },
         factCard: (host, current) => new TopicKnowledge({
           host, current, read: this.read, envelope: this.envelope, send: this.send,
           openSource: this.openSource, actorName: this.actorName, pendingActions: this.pendingActions,

@@ -22,9 +22,10 @@ try {
   const note = await control({ method: 'agent_page', operation_id: notebook, item_id: notebook, topic_id: 't1',
     title: 'Travel notes', body: 'Planning\nThe earlier trip took a train.' });
   assert.equal(note.status, 'committed');
-  const { wiki, keeper } = await control({ method: 'wiki_proposed_setup', notebook });
+  const { wiki, keeper, source } = await control({ method: 'wiki_proposed_setup', notebook });
   const settings = () => view('knowledge_wiki', { wiki_id: wiki });
-  const keeperName = (await settings()).keeper_name;
+  const keeperName = (await settings()).reachable_keeper_name;
+  assert.equal((await settings()).wiki.keeper_name, keeperName);
   assert.ok(keeperName);
   const mode = () => view('knowledge_reading_mode', { topic_id: 't1', keeper_id: keeper });
   const nightly = (operation_id, body) => control({ method: 'wiki_nightly_ask', wiki, keeper, operation_id, body });
@@ -64,10 +65,14 @@ try {
   await page.screenshot({ path: join(output, 'reading-1280.png') });
   await dialog.getByRole('button', { name: 'Close topic settings' }).click();
 
+  const suggestions = await control({ method: 'wiki_reading_suggestions', wiki, keeper, source });
+  assert.equal(suggestions.count, 6);
+  assert.equal(suggestions.items.length, 5);
   const ask = await nightly('nightly-review', `${keeperName} · tonight\n\nOne new fact to review.`);
   assert.ok(ask);
   const askSource = (await view('topic_messages', { topic_id: 't1', message_ids: [ask] })).items[0];
   assert.equal(askSource.id, ask);
+  assert.match(askSource.body, /\n6 possible new wikis$/);
   assert.equal(askSource.question.choice_rows[0].can_choose, true, JSON.stringify(askSource.question));
   reviewPage = await desktop.newPage();
   reviewPage.setDefaultTimeout(12000);
@@ -80,8 +85,11 @@ try {
   await queue.getByRole('button', { name: 'Tonight', exact: true, pressed: true }).waitFor();
   await queue.getByRole('checkbox', { name: 'Select Sam drove to the coast.' }).waitFor();
   assert.equal(await queue.getByRole('checkbox', { name: 'Select The earlier trip took a train.' }).count(), 0);
+  const banner = queue.getByRole('region', { name: 'Possible new wikis' });
+  await banner.getByRole('heading', { level: 3 }).waitFor();
+  await banner.getByRole('button', { name: '5 more possible wikis · show' }).waitFor();
   assert.equal(commands.filter(kind => kind === 'message.choose').length, 1);
-  report.checks.push('Review uses the native Ask and opens the matched Wiki’s Tonight queue');
+  report.checks.push('Review opens the matched Wiki’s Tonight queue with the banner and total count of six suggestions');
 
   await reviewPage.getByRole('complementary', { name: 'Wiki Contents' }).getByRole('button', { name: 'Rivera household' }).click();
   const keeps = reviewPage.locator('.wiki-keeps');
@@ -99,7 +107,7 @@ try {
   assert.equal((await settings()).wiki.keeps, 'Road trips and car service');
   assert.equal(commands.filter(kind => kind === 'wiki.update').length, 1);
   await reviewPage.screenshot({ path: join(output, 'keeps-1280.png') });
-  report.checks.push('Keeps saves on Enter, cancels on Escape, and names the configured keeper');
+  report.checks.push('Keeps saves on Enter, cancels on Escape, and names the reachable keeper');
 
   const readerAsk = await nightly('nightly-reader', `${keeperName} · tonight\n\nReview from the Reader.`);
   const readerPage = await desktop.newPage();
@@ -136,6 +144,20 @@ try {
   assert.equal(topic.participants.some(entry => (entry.actor_id ?? entry) === keeper), false);
   assert.equal(await nightly('nightly-after-off', 'A second nightly card.'), null);
   report.checks.push('Off on phone removes the keeper and the next nightly run skips this topic');
+  const keeperCaption = keeps.getByText(`${keeperName} uses this to judge what’s worth keeping.`);
+  await keeperCaption.waitFor();
+  await edit.click();
+  await input.fill('A draft to preserve while changing the keeper');
+  await reviewPage.locator('.wiki-keeper').getByRole('button', { name: `Kept by ${keeperName}` }).press('Enter');
+  await reviewPage.getByRole('menu', { name: 'Choose Wiki keeper' })
+    .getByRole('menuitemcheckbox', { name: 'No one' }).press('Enter');
+  await keeperCaption.waitFor({ state: 'hidden' });
+  assert.equal((await settings()).wiki.keeper_id, null);
+  assert.equal(await reviewPage.locator('.wiki-keeper button:focus').count(), 1);
+  assert.equal(await input.inputValue(), 'A draft to preserve while changing the keeper');
+  await keeps.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal((await settings()).wiki.keeps, 'Road trips and car service');
+  report.checks.push('Clearing the keeper updates the caption and preserves the picker focus and Keeps draft');
   assert.deepEqual(report.errors, []);
 } catch (error) {
   report.failure = error.stack;
