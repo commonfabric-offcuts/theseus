@@ -492,6 +492,8 @@ class WikiPages(WikiNotes, WikiFactLinks):
         def project(row):
             item = dict(row, names=names.get(row["fact_id"], []), validation_status=_validation_status(row))
             del item["marked_names"], item["confirmed_by"], item["wrong_by"], item["field_key"]
+            if pinned is not True or not item["unchecked"]:
+                del item["unchecked"]
             cardinality = item.pop("field_cardinality")
             if (wiki_page and item["kind"] == "question" and item["state"] == "current"
                     and item["fact_id"] not in answered):
