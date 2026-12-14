@@ -715,7 +715,15 @@ def _view_arguments(name, args):
         elif name == "knowledge":
             if not isinstance(cursor, str) or len(cursor) > 230:
                 raise Refusal("INVALID_ARGUMENT", "Invalid Knowledge cursor")
-        elif name in ("knowledge_subject_messages", "knowledge_page_note_mentions", "knowledge_page_mentions_in"):
+        elif name == "knowledge_subject_messages":
+            if isinstance(cursor, str):
+                _identifier(cursor, "message cursor")
+            else:
+                if (not isinstance(cursor, list) or len(cursor) != 2
+                        or type(cursor[0]) is not int or not 0 <= cursor[0] < 2**63):
+                    raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding discussion messages")
+                _identifier(cursor[1], "message cursor")
+        elif name in ("knowledge_page_note_mentions", "knowledge_page_mentions_in"):
             _identifier(cursor, "message or Notebook cursor")
         elif name in ("knowledge_page_note_facts", "knowledge_page_linked_from"):
             _identifier(cursor, "fact cursor")

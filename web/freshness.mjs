@@ -1,5 +1,5 @@
 // Scoped read state only. This module owns no editor, operation or delivery.
-import { busyCode } from './api.mjs';
+import { busyCode, unreached } from './api.mjs';
 const copy = structuredClone;
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const integer = x => Number.isSafeInteger(x) && x >= 0;
@@ -18,7 +18,7 @@ export function supportsAdmission(bootstrap) {
 export function readFailure(value) {
   const error = value?.details?.error ?? value?.error ?? value;
   const code = error?.code, status = value?.status ?? 0;
-  const result = kind => ({ kind, code: code ?? 'READ_FAILED', message: busyCode(code) ? '' : error?.message ?? value?.message ?? 'The view could not be read.' });
+  const result = kind => ({ kind, code: code ?? 'READ_FAILED', ...(unreached(value) ? { unreached: true } : {}), message: busyCode(code) ? '' : error?.message ?? value?.message ?? 'The view could not be read.' });
   if (['AUTHORITY_CHANGED', 'INVALID_BINDING'].includes(code)) return result('authority');
   if (code === 'READ_SUPERSEDED') return result('superseded');
   if (code === 'CLEANUP_DEFERRED') return result('defer');

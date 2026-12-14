@@ -1,3 +1,4 @@
+import { isPictureAttachment } from './api.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
@@ -6,13 +7,14 @@ import { coverAnswers } from './cover-answers.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
 import { FloatingWindow } from './floating-window.mjs';
 import { ForYouArrivals } from './for-you-arrivals.mjs';
-import { forYouRow, forYouWords, waitExcerptCharacters } from './for-you-row.mjs';
+import { forYouQuestionLinks, forYouRow, forYouWords, waitExcerptCharacters } from './for-you-row.mjs';
 import { glyph } from './glyphs.mjs';
 import { readFailure } from './freshness.mjs';
 import { holdInteraction, interactionTarget, watchReadingIntent } from './interaction-anchor.mjs';
 import { refreshesContent, reloader } from './live.mjs';
 import { withoutInlineEmphasis } from './message-format.mjs';
 import { openMessageMenu } from './message-menu.mjs';
+import { replyWords } from './reply-basis.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { timeNode } from './times.mjs';
 
@@ -155,16 +157,30 @@ function hasUnconfirmedTail(doc, heading, wait) {
   return linkCount(candidate) > linkCount(heading);
 }
 
-function verifiedWaitWords(item, source) {
+function matchesWaitSource(item, source) {
   const { wait } = item;
-  if (source?.source_ref?.kind !== 'message' || source.source_ref.id !== wait.message_id ||
-      source.topic_id !== item.topic_id || source.withheld || source.removal || source.withdrawal ||
-      !Number.isSafeInteger(source.revision) || typeof source.body !== 'string') return null;
+  return source?.source_ref?.kind === 'message' && source.source_ref.id === wait.message_id &&
+    source.topic_id === item.topic_id && !source.withheld && !source.removal && !source.withdrawal &&
+    Number.isSafeInteger(source.revision) && typeof source.body === 'string';
+}
+
+function verifiedWaitWords(item, source) {
   const head = [...source.body].slice(0, waitExcerptCharacters).join('');
-  if (foldWaitExcerpt(head) !== wait.text) return null;
+  if (foldWaitExcerpt(head) !== item.wait.text) return null;
   const full = foldWaitExcerpt(source.body);
-  const end = full.indexOf(' ', wait.text.length);
+  const end = full.indexOf(' ', item.wait.text.length);
   return end < 0 ? full : full.slice(0, end);
+}
+
+function takeQuestionLinks(...parts) {
+  const links = new Map();
+  for (const part of parts) {
+    for (const link of part?.querySelectorAll('.for-you-link') ?? []) {
+      link.replaceWith(link.textContent);
+      if (links.size < 3 && !links.has(link.href)) links.set(link.href, link);
+    }
+  }
+  return [...links.values()];
 }
 
 function forYouContext(doc, wait, heading, title) {
@@ -191,9 +207,9 @@ function forYouContext(doc, wait, heading, title) {
 export class ForYouWindow {
   constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
     reply, keepReply, popOut = null, isPoppedOut = () => false, raisePoppedOut = () => false, isAnswered = () => false, changed, dismissed, dismissalChanged, notice,
-    readSource, watchSourceChanges }) {
+    readSource, watchSourceChanges, paintAttachments }) {
     Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, checkAsk, uncheckAsk, now,
-      reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, dismissalChanged, notice, readSource });
+      reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, dismissalChanged, notice, readSource, paintAttachments });
     this.chip = phoneChip;
     this.doc = layer.ownerDocument;
     watchReadingIntent(this.doc);
@@ -207,7 +223,7 @@ export class ForYouWindow {
     this.checkingRows = new Map();
     this.checkingCount = 0;
     this.checkingPages = 1;
-    this.linkReads = new Map();
+    this.sourceReads = new Map();
     this.thumbAnswers = new Map();
     this.actionEpoch = 0;
     this.readEpoch = 0;
@@ -264,7 +280,8 @@ export class ForYouWindow {
       event.preventDefault();
       event.stopImmediatePropagation();
     }, { ...options, capture: true });
-    this.stopSourceChanges = watchSourceChanges?.(id => this.sourceChanged(id));
+    this.stopSourceChanges = watchSourceChanges?.(
+      id => this.sourceChanged(id), topic => this.sourceChanged(null, topic));
     this.stop = live?.listen(event => {
       if (event.kind === 'refused') this.fence();
       else if (refreshesContent(event)) this.refresh();
@@ -642,10 +659,15 @@ export class ForYouWindow {
     this.readRows = readRows;
     this.cursor = after;
     this.rows = next;
-    this.retryLinkReads();
-    if (this.linkReads?.size) {
-      const sources = new Set([...next.values()].filter(row => row.linkPreview).map(row => row.item.wait.message_id));
-      for (const id of this.linkReads.keys()) if (!sources.has(id)) this.linkReads.delete(id);
+    if (refreshing) {
+      for (const { sourcePreview } of next.values()) {
+        if (sourcePreview) sourcePreview.refreshing = false;
+      }
+    }
+    this.retrySourceReads();
+    if (this.sourceReads?.size) {
+      const sources = new Set([...next.values()].filter(row => row.sourcePreview).map(row => row.item.wait.message_id));
+      for (const id of this.sourceReads.keys()) if (!sources.has(id)) this.sourceReads.delete(id);
     }
     this.fenced = false;
     this.readFailed = false;
@@ -960,12 +982,12 @@ export class ForYouWindow {
       wholeHeader: true, onClose: () => this.close().catch(this.notice), onMore: anchor => this.more(anchor),
       changed: () => {
         this.place();
-        this.scheduleLinkReads();
+        this.scheduleSourceReads();
         if (frame.state.folded !== this.wasFolded) this.paint();
       },
     });
     frame.panel.classList.add('for-you-window');
-    frame.body.addEventListener('scroll', () => this.scheduleLinkReads(), { passive: true, signal: this.listeners.signal });
+    frame.body.addEventListener('scroll', () => this.scheduleSourceReads(), { passive: true, signal: this.listeners.signal });
     frame.footer.hidden = true;
     frame.closeButton.setAttribute('aria-label', 'Close For you');
     frame.newBadge = node(this.doc, 'span', 'message-window-new for-you-new-badge');
@@ -1059,7 +1081,7 @@ export class ForYouWindow {
     this.stopOutsideSheet = closeOnOutsideClick(sheet, close, this.win);
     header.append(this.sheetTitle, this.sheetMore, closer);
     this.sheetBody = node(this.doc, 'div', 'for-you-sheet-body');
-    this.sheetBody.addEventListener('scroll', () => this.scheduleLinkReads(), { passive: true, signal: this.listeners.signal });
+    this.sheetBody.addEventListener('scroll', () => this.scheduleSourceReads(), { passive: true, signal: this.listeners.signal });
     this.sheetFooter = node(this.doc, 'footer', 'for-you-sheet-footer');
     this.sheetEmptyLead = node(this.doc, 'span', '', 'Nothing here needs you');
     this.sheetScopeButton = node(this.doc, 'button', 'for-you-scope-link');
@@ -1110,7 +1132,7 @@ export class ForYouWindow {
     if (!this.sheet?.open) return;
     this.arrivals?.stop();
     this.sheet.close();
-    this.linkViewport = null;
+    this.sourceViewport = null;
     this.chip.setAttribute('aria-expanded', 'false');
     this.menu?.close(false);
     this.phoneAvailabilityChanged?.();
@@ -1387,88 +1409,160 @@ export class ForYouWindow {
       if (element !== next && !(focused && element.contains(focused))) this.list.insertBefore(element, next);
       next = element.nextElementSibling;
     }
-    this.scheduleLinkReads();
+    this.scheduleSourceReads();
   }
 
-  linkReadBody() {
-    if (!this.available() || this.fenced) return null;
+  sourceReadBody() {
+    if (!this.available() || this.fenced || this.listeners.signal.aborted) return null;
     if (this.sheet?.open) return this.sheetBody;
     return this.frame && !this.frame.panel.hidden && !this.frame.state.folded ? this.frame.body : null;
   }
 
-  retryLinkReads() {
-    for (const { linkPreview } of this.rows.values()) {
-      if (linkPreview?.attempt?.retry) linkPreview.attempt = null;
+  retrySourceReads() {
+    for (const { sourcePreview } of this.rows.values()) {
+      if (sourcePreview?.attempt?.retry) sourcePreview.attempt = null;
     }
   }
 
-  scheduleLinkReads() {
+  sourceRowVisible(row, body, bounds = body?.getBoundingClientRect()) {
+    if (!body || row.element.hidden || !body.contains(row.element)) return false;
+    const box = row.element.getBoundingClientRect();
+    return box.bottom > bounds.top && box.top < bounds.bottom && box.right > bounds.left && box.left < bounds.right;
+  }
+
+  scheduleSourceReads() {
     if (!this.readSource) return;
-    const body = this.linkReadBody();
-    if (body !== this.linkViewport) {
-      this.linkViewport = body;
-      if (body) this.retryLinkReads();
+    const body = this.sourceReadBody();
+    if (body !== this.sourceViewport) {
+      this.sourceViewport = body;
+      if (body) this.retrySourceReads();
     }
-    if (!body) return;
-    const bounds = body.getBoundingClientRect();
-    for (const row of this.rows.values()) {
-      const preview = row.linkPreview;
-      if (!preview || preview.attempt || row.result || row.superseded || row.element.hidden || !body.contains(row.element)) continue;
-      const box = preview.heading.getBoundingClientRect();
-      if (box.bottom <= bounds.top || box.top >= bounds.bottom) continue;
-      const attempt = preview.attempt = {};
-      // Let the existing row paint first. Only opaque terminal addresses need this read.
-      this.win.requestAnimationFrame(() => this.win.setTimeout(() => this.confirmRowLink(row, attempt), 0));
-    }
+    if (!body || this.sourceFrame != null || this.sourceTimer != null) return;
+    // Render the card before scheduling any source reads.
+    this.sourceFrame = this.win.requestAnimationFrame(() => {
+      this.sourceFrame = null;
+      this.sourceTimer = this.win.setTimeout(() => {
+        this.sourceTimer = null;
+        const viewport = this.sourceReadBody();
+        if (!viewport) return;
+        const bounds = viewport.getBoundingClientRect();
+        for (const row of this.rows.values()) {
+          const preview = row.sourcePreview;
+          if (!preview || preview.attempt || preview.refreshing || row.result || row.superseded ||
+              !this.sourceRowVisible(row, viewport, bounds)) continue;
+          this.readRowSource(row, preview.attempt = {});
+        }
+      }, 0);
+    });
   }
 
-  async confirmRowLink(row, attempt) {
-    const { item, linkPreview } = row;
-    const current = () => this.linkReadBody()?.contains(row.element) && this.rows.get(rowId(item)) === row &&
-      !row.result && !row.superseded && !row.element.hidden && linkPreview.attempt === attempt && row.element.isConnected;
-    if (!current()) {
-      if (linkPreview.attempt === attempt) linkPreview.attempt = null;
-      return;
-    }
+  async readRowSource(row, attempt) {
+    const { item, sourcePreview: preview } = row;
+    const { message_id: id, revision, edited_ms: edited, text: excerpt } = item.wait;
+    const current = () => this.current() && !this.fenced && !this.listeners.signal.aborted &&
+      this.rows.get(rowId(item)) === row && !row.result && !row.superseded && !row.element.hidden &&
+      preview.attempt === attempt && row.element.isConnected;
+    const onSurface = () => current() && this.sourceReadBody()?.contains(row.element);
+    const key = JSON.stringify([item.topic_id, revision, edited, preview.question ? null : excerpt]);
     try {
-      const { message_id: id, text: excerpt } = item.wait;
-      let read = this.linkReads.get(id);
-      if (!read || read.topic !== item.topic_id || read.excerpt !== excerpt) {
-        read = { topic: item.topic_id, excerpt };
-        this.linkReads.set(id, read);
-        const owns = () => current() && this.linkReads.get(id) === read;
-        read.result = this.readSource(id, this.listeners.signal, owns).then(source => verifiedWaitWords(item, source), error => {
+      let read = this.sourceReads.get(id);
+      if (read?.key !== key) {
+        read = { key };
+        this.sourceReads.set(id, read);
+        const owns = () => onSurface() && this.sourceReads.get(id) === read &&
+          this.sourceRowVisible(row, this.sourceReadBody());
+        read.result = this.readSource(id, this.listeners.signal, owns).then(source => {
+          const result = matchesWaitSource(item, source) ? source : null;
+          read.hasFiles = result?.attachments?.some(file => file && !file.removal) ?? false;
+          return result;
+        }, error => {
           if (!['retry', 'defer', 'superseded', 'reconnect', 'authority'].includes(readFailure(error).kind)) return null;
-          if (this.linkReads.get(id) === read) this.linkReads.delete(id);
+          if (this.sourceReads.get(id) === read) this.sourceReads.delete(id);
           return undefined;
         });
       }
-      const text = await read.result;
-      if (!current()) return;
-      if (text === undefined) attempt.retry = true;
-      if (this.linkReads.get(id) !== read || !text) return;
-      const words = node(this.doc, 'span', '');
-      words.append(...forYouWords(this.doc, text));
-      if (linkCount(words) <= linkPreview.visibleLinks) return;
-      const held = this.holdReadingRow();
-      replaceLinkHeading(linkPreview, words.childNodes);
-      held?.();
+      const source = await read.result;
+      if (!onSurface()) return;
+      if (source === undefined) attempt.retry = true;
+      if (this.sourceReads.get(id) !== read || !source) return;
+      if (!this.sourceRowVisible(row, this.sourceReadBody())) {
+        preview.attempt = null;
+        return;
+      }
+      if (preview.question) {
+        // The wire revision of a go-ahead stays at one after edits. The
+        // projected edit time identifies which set of words the card shows.
+        if ((source.edited_ms ?? null) !== (edited ?? null)) return;
+        const body = replyWords(source.body, source.reply_basis, source.author_kind === 'agent' && Boolean(source.reply_to));
+        const links = forYouQuestionLinks(this.doc, body);
+        const held = this.holdReadingRow();
+        this.paintQuestionResources(row, links, source, current);
+        held?.();
+      } else {
+        const text = verifiedWaitWords(item, source);
+        if (!text) return;
+        const words = node(this.doc, 'span', '');
+        words.append(...forYouWords(this.doc, text));
+        if (linkCount(words) <= preview.visibleLinks) return;
+        const held = this.holdReadingRow();
+        replaceLinkHeading(preview, words.childNodes);
+        held?.();
+      }
       this.schedulePlace();
     } finally {
-      if (!current() && linkPreview.attempt === attempt) linkPreview.attempt = null;
+      if (preview.attempt === attempt && !this.sourceRowVisible(row, this.sourceReadBody())) preview.attempt = null;
     }
   }
 
-  sourceChanged(id) {
-    if (id == null) this.linkReads.clear();
-    else this.linkReads.delete(id);
+  paintQuestionResources(row, links, source, current) {
+    const preview = row.sourcePreview, { strip } = preview;
+    const active = this.doc.activeElement;
+    const focused = strip.contains(active);
+    const scroll = strip.scrollLeft;
+    strip.replaceChildren(...links);
+    const pictures = [], files = [];
+    for (const file of source?.attachments ?? []) {
+      if (!file || file.removal) continue;
+      (isPictureAttachment(file) ? pictures : files).push(file);
+    }
+    const overflow = pictures.length - 3;
+    strip.hidden = !links.length && !pictures.length && !files.length;
+    if (pictures.length) this.paintAttachments?.(strip, pictures.slice(0, 3), source, current, row.status);
+    if (overflow > 0) {
+      const more = node(this.doc, 'span', 'for-you-more-pictures', `+${overflow}`);
+      more.setAttribute('aria-label', `${overflow} more pictures`);
+      strip.append(more);
+    }
+    if (files.length) this.paintAttachments?.(strip, files, source, current, row.status);
+    strip.scrollLeft = scroll;
+    if (focused) {
+      const target = links.find(link => link.href === active.href) ?? row.element.querySelector('.for-you-dossier');
+      target?.focus({ preventScroll: true });
+    }
+  }
+
+  sourceChanged(id, topic = null) {
+    if (id == null && topic == null) this.sourceReads.clear();
+    else if (id != null) this.sourceReads.delete(id);
     let held, refresh = false;
     for (const row of this.rows.values()) {
-      if (!row.linkPreview || id != null && row.item.wait.message_id !== id) continue;
+      const { item, sourcePreview: preview } = row;
+      if (!preview || (id != null && item.wait.message_id !== id) ||
+          (topic != null && (!preview.question || item.topic_id !== topic))) continue;
+      const cached = this.sourceReads.get(item.wait.message_id);
+      if (topic != null && (!cached || cached.hasFiles === false)) continue;
       if (!refresh) held = this.holdReadingRow();
-      const preview = row.linkPreview;
+      this.sourceReads.delete(item.wait.message_id);
       preview.attempt = null;
-      replaceLinkHeading(preview, forYouWords(this.doc, row.item.wait.text, { partial: true }));
+      if (preview.question) {
+        // Keep existing links for a file-only update. An edit may have
+        // removed those links too, so clear them until the list catches up.
+        preview.refreshing = true;
+        const links = topic == null ? [] : [...preview.strip.querySelectorAll('.for-you-link')];
+        this.paintQuestionResources(row, links);
+      } else {
+        replaceLinkHeading(preview, forYouWords(this.doc, item.wait.text, { partial: true }));
+      }
       refresh = true;
     }
     held?.();
@@ -1551,16 +1645,28 @@ export class ForYouWindow {
       heading.before(confirmed);
     }
     const summary = forYouContext(doc, wait, heading, title);
-    if (this.readSource && hasUnconfirmedTail(doc, heading, wait))
-      entry.linkPreview = { heading, visibleLinks: linkCount(heading), attempt: null, strip: null };
-    const strip = keepPillsReachable(heading);
-    if (entry.linkPreview) entry.linkPreview.strip = strip;
-    if (summary) {
-      card.append(summary);
-      keepPillsReachable(summary);
-    }
     const status = node(doc, 'span', 'cover-answer-status');
     status.setAttribute('role', 'status');
+    entry.status = status;
+    let resources;
+    if (wait.ask_id && this.readSource) {
+      resources = node(doc, 'div', 'for-you-link-strip for-you-question-resources');
+      entry.sourcePreview = { heading, question: true, strip: resources };
+      // Core's edited heading is an excerpt of the stored words, including a
+      // quoted reply prefix. The projected context already excludes that prefix.
+      if (wait.edited_ms != null) takeQuestionLinks(heading);
+      this.paintQuestionResources(entry, takeQuestionLinks(wait.edited_ms == null ? heading : null, summary));
+    } else {
+      if (this.readSource && hasUnconfirmedTail(doc, heading, wait))
+        entry.sourcePreview = { heading, visibleLinks: linkCount(heading), attempt: null, strip: null };
+      const strip = keepPillsReachable(heading);
+      if (entry.sourcePreview) entry.sourcePreview.strip = strip;
+    }
+    if (summary) {
+      card.append(summary);
+      if (!resources) keepPillsReachable(summary);
+    }
+    if (resources) card.append(resources);
     const host = node(doc, 'div', 'for-you-reply');
     host.tabIndex = -1;
     const openReply = opener => {
@@ -1942,7 +2048,7 @@ export class ForYouWindow {
     this.cancelTear();
     this.menu?.close(false);
     if (this.frame) this.frame.panel.hidden = true;
-    this.linkViewport = null;
+    this.sourceViewport = null;
     this.changed();
   }
 
@@ -1964,6 +2070,8 @@ export class ForYouWindow {
     this.arrivals?.dispose();
     this.cancelTear();
     this.listeners.abort();
+    this.win.cancelAnimationFrame(this.sourceFrame);
+    this.win.clearTimeout(this.sourceTimer);
     this.finishScope();
     this.stop?.();
     this.stopSourceChanges?.();
@@ -1977,7 +2085,7 @@ export class ForYouWindow {
     this.frame?.panel.remove();
     this.sheet?.remove();
     this.thumbAnswers.clear();
-    this.linkReads.clear();
+    this.sourceReads.clear();
     this.rows.clear();
   }
 }

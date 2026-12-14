@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Writing from the page that starts with @names goes to exactly those members (item 329,
+"""Writing from the page can add recipients by @name in prose (item 1137,
 docs/reader.md "Naming who a message is to", aim_next/addressing.py).
 
 The fixture outcome w1 is owned by owner (a person), with agent-a and agent-b
@@ -14,7 +14,6 @@ import unittest
 
 import test_conversation
 
-from aim_next import standing_conversation as standing
 
 
 class AtNamesCase(test_conversation.ConversationCase):
@@ -36,11 +35,11 @@ class AtNamesCase(test_conversation.ConversationCase):
         return self.committed(self.command("message.post", {"body": "Seen", "addressees": ["owner"], "intent": "tell"},
                                            target={"topic_id": topic}, actor="agent-a"))["message_id"]
 
-    def topic_message(self, body, topic="t1"):
+    def topic_message(self, body, topic="t1", **writing):
         """A message from the topic's composer (no message above it), sent as the page does."""
         key = "topic-%s" % (self.serial + 1)
         self.committed(self.command("draft.save", {"source_ref": {"kind": "topic", "id": topic}, "topic_id": topic, "generation": "gA",
-                                                    "body": body, "attachments": [], "quotes": [], "addressees": []},
+                                                    "body": body, "attachments": [], "quotes": [], "addressees": [], **writing},
                                     target={"draft_id": key}, expected={"draft_revision": 0}))
         self.committed(self.prepare(key, topic, submission=key, send_op=key + "-send"))
         return self.committed(self.command("message.send", {"submission_id": key}, target={"topic_id": topic}, op=key + "-send"))["message_id"]
@@ -54,44 +53,68 @@ class AtNamesCase(test_conversation.ConversationCase):
             "SELECT d.recipient_id FROM deliveries d JOIN delivery_reasons r ON r.delivery_id=d.id "
             "WHERE d.message_id=? AND r.reason='addressed'", (message_id,)))
 
-    def test_a_reply_that_starts_with_a_members_name_goes_to_them_and_they_answer_it_in_place(self):
-        # Tony's case: a reply to fable's message, starting "@auditor", in the outcome's conversation.
+    def test_a_trailing_name_adds_the_outcome_member_to_the_reply_author(self):
         status = self.posted("The wake check is in.", actor="agent-a")
-        words = "@agent-b can you reply here when your tool for watching this topic is running?"
+        words = "Can you reply here when your tool is running @agent-b?"
         reply = self.page_reply(status, words, addressees=["agent-a"], topic=self.conversation)
-        # agent-b answers it where it was asked (the refusal Tony hit), and it was recorded to agent-b alone.
-        self.committed(self.post("It is running now.", actor="agent-b", reply_to=reply, addressees=["owner"], intent="tell"))
-        self.assertEqual(self.recorded(reply), (words, ["agent-b"], "tell"), "to agent-b alone, the words as written, a tell as the page said")
-        self.assertEqual(self.addressed_deliveries(reply), ["agent-b"])
-        # agent-a, the author it answered, is not named, and is refused as for any item not addressed to it.
-        self.assertEqual(self.refusal(self.post("Me too", actor="agent-a", reply_to=reply), standing.NOT_THE_ANSWERER),
-                         "agent-b answers this one; you answer here only when you are named")
-
-    def test_a_reply_in_a_topic_goes_to_the_named_members_in_any_case_and_the_writer_is_not_one(self):
-        # agent-b is on the team, not in the topic: still a member a message can go to.
-        reply = self.page_reply(None, "  @AGENT-B, @agent-a: both of you, please", addressees=["agent-a"])
-        self.assertEqual(self.recorded(reply)[1:], (["agent-b", "agent-a"], "tell"))
+        self.assertEqual(self.recorded(reply), (words, ["agent-a", "agent-b"], "tell"))
         self.assertEqual(self.addressed_deliveries(reply), ["agent-a", "agent-b"])
-        # A name, as well as an id, names a member; a name ending in "." or followed by "!" still does.
-        self.sql_write("UPDATE actors SET name='Builder' WHERE id='agent-b'")
-        self.assertEqual(self.recorded(self.page_reply(None, "@builder. Over to you", addressees=["agent-a"]))[1], ["agent-b"])
-        self.assertEqual(self.recorded(self.page_reply(None, "@agent-b! Look", addressees=["agent-a"]))[1], ["agent-b"])
-        # The topic's composer, which names nobody by default, names the members too.
-        self.assertEqual(self.recorded(self.topic_message("@agent-b see above"))[1:], (["agent-b"], "tell"))
+        self.committed(self.post("It is running now.", actor="agent-b", reply_to=reply, addressees=["owner"], intent="tell"))
 
-    def test_an_at_word_that_names_no_member_is_plain_text_and_the_default_stands(self):
-        cases = (("nobody by that name", "@nobody hello"), ("an actor outside the outcome", "@outsider hello"),
-                 ("the writer", "@owner note to self"), ("not a word on its own", "@agent-b's tool is down"),
-                 ("not at the start", "Hello @agent-b"), ("an e-mail address", "agent-b@example.com"),
-                 ("a member after a name that is not", "@nobody @agent-b hello"))
-        for name, body in cases:
-            with self.subTest(case=name):
-                self.assertEqual(self.recorded(self.page_reply(None, body, addressees=["agent-a"])), (body, ["agent-a"], "tell"))
-        # A name stops the run where the next word names nobody: what follows is plain text.
-        self.assertEqual(self.recorded(self.page_reply(None, "@agent-b @nobody @agent-a hi", addressees=["agent-a"]))[1], ["agent-b"])
-        # A switched-off member is no one to send to.
+    def test_prose_names_keep_named_people_and_ignore_nonmembers(self):
+        self.sql_write("UPDATE actors SET name='Builder' WHERE id='agent-b'")
+        for words in ("  @AGENT-B, @agent-a: both of you, please", "@builder. Over to you",
+                      "@nobody hello @agent-b", "@owner note and @agent-b!"):
+            with self.subTest(words=words):
+                reply = self.page_reply(None, words, addressees=["agent-a"])
+                self.assertEqual(self.recorded(reply), (words, ["agent-a", "agent-b"], "tell"))
+                self.assertEqual(self.addressed_deliveries(reply), ["agent-a", "agent-b"])
+        for words in ("@outsider hello", "@agent-b's tool is down", "agent-b@example.com",
+                      "`@agent-b`\n> @agent-b\n```\n@agent-b\n```"):
+            with self.subTest(words=words):
+                reply = self.page_reply(None, words, addressees=["agent-a"])
+                self.assertEqual(self.recorded(reply), (words, ["agent-a"], "tell"))
         self.sql_write("UPDATE actors SET enabled=0 WHERE id='agent-b'")
-        self.assertEqual(self.recorded(self.page_reply(None, "@agent-b hello", addressees=["agent-a"]))[1], ["agent-a"])
+        self.assertEqual(self.recorded(self.page_reply(None, "Hello @agent-b", addressees=["agent-a"]))[1], ["agent-a"])
+
+    def test_prose_after_pasted_code_adds_its_recipient_on_send(self):
+        words = "```text\nKeep @owner out of the code audience```\nCan you look @agent-b?"
+        reply = self.page_reply(None, words, addressees=["agent-a"])
+        self.assertEqual(self.recorded(reply), (words, ["agent-a", "agent-b"], "tell"))
+        self.assertEqual(self.addressed_deliveries(reply), ["agent-a", "agent-b"])
+
+    def test_visiting_agent_receives_the_ask_without_joining_the_topic(self):
+        words = "When will you start on this @agent-b?"
+        participants = "SELECT actor_id FROM topic_participants WHERE topic_id='t1' AND active=1 ORDER BY actor_id"
+        revision = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
+        self.committed(self.command("participation.set", {"actor_id": "agent-a", "present": False},
+                                    {"topic_id": "t1"}, {"topic_revision": revision}))
+        before = self.sql(participants)
+        self.assertEqual(before, [("owner",)])
+        schedule = "SELECT recipient_id,wake_generation FROM recipient_schedule ORDER BY recipient_id"
+        wake_before = dict(self.sql(schedule))
+        sent = self.topic_message(words, intent="ask")
+        self.assertEqual(self.recorded(sent), (words, ["agent-b"], "ask"))
+        self.assertEqual(self.addressed_deliveries(sent), ["agent-b"])
+        self.assertEqual(self.sql(participants), before)
+        self.assertEqual([actor for actor, generation in self.sql(schedule) if generation != wake_before.get(actor, 0)],
+                         ["agent-b"])
+
+    def test_saved_everyone_choice_survives_prepare_and_send(self):
+        words = "Some context @agent-b and @agent-a."
+        self.assertEqual(self.recorded(self.topic_message(words, mention_exclusions=["agent-a", "agent-b"])), (words, [], None))
+
+    def test_visible_draft_recipient_removal_survives_prepare_and_send(self):
+        words = "Some context @agent-b and @agent-a."
+        self.committed(self.command("submission.prepare", {
+            "draft_id": "visible-exclusion", "submission_id": "exclusion-send", "send_operation_id": "exclusion-publish",
+            "visible_reply": {"source_ref": {"kind": "topic", "id": "t1"}, "body": words,
+                              "intent": "ask", "mention_exclusions": ["agent-b"]},
+        }, {"topic_id": "t1"}, {"draft_revision": 0, "reply_through": 0}))
+        sent = self.committed(self.command("message.send", {"submission_id": "exclusion-send"},
+                                           {"topic_id": "t1"}, op="exclusion-publish"))["message_id"]
+        self.assertEqual(self.recorded(sent), (words, ["agent-a"], "ask"))
+        self.assertEqual(self.addressed_deliveries(sent), ["agent-a"])
 
     def test_agent_page_prepares_the_agent_and_the_additional_leading_recipients(self):
         words = "@agent-b @agent-a Please review"
@@ -128,8 +151,8 @@ class AtNamesCase(test_conversation.ConversationCase):
                                            {"topic_id": "t1"}, op="visible-agent-page-publish"))["message_id"]
         self.assertEqual(self.recorded(sent), (words, ["agent-a", "agent-b"], "tell"))
 
-    def test_whisper_preparation_refuses_a_changed_recipient_and_keeps_writing(self):
-        # The person opened Whisper on agent-a. At that point @newname was ordinary text.
+    def test_whisper_preparation_keeps_its_named_recipient_even_when_a_prose_name_changes(self):
+        # The person chose Whisper to agent-a. The prose @name is only words.
         words = "@newname These words are private."
         writing = {"source_ref": {"kind": "topic", "id": "t1"}, "body": words,
                    "addressees": ["agent-a"], "whisper": True}
@@ -140,15 +163,18 @@ class AtNamesCase(test_conversation.ConversationCase):
                 "send_operation_id": "private-publish", "whisper_addressee": "agent-a"}
         target = {"topic_id": "t1"}
         self.sql_write("UPDATE actors SET name='newname' WHERE id='agent-b'")
-        self.refusal(self.command("submission.prepare", args, target, {"draft_revision": 1}),
+        wrong = dict(args, whisper_addressee="agent-b")
+        self.refusal(self.command("submission.prepare", wrong, target, {"draft_revision": 1}),
                      "WHISPER_RECIPIENT_CHANGED")
-        self.refusal(self.command("submission.prepare", dict(args, visible_reply=writing),
+        self.refusal(self.command("submission.prepare", dict(wrong, visible_reply=writing),
                                   target, {"draft_revision": 1, "reply_through": 0}), "WHISPER_RECIPIENT_CHANGED")
-        self.assertEqual(self.sql("SELECT id FROM submissions WHERE id='private-prepared'"), [])
-        self.sql_write("UPDATE actors SET name='Builder' WHERE id='agent-b'")
         self.committed(self.command("submission.prepare", args, target, {"draft_revision": 1}))
         frozen = self.store.view("owner", "submission", {"submission_id": "private-prepared"})
         self.assertEqual((frozen["body"], frozen["addressees"], frozen["whisper"]), (words, ["agent-a"], True))
+        sent = self.committed(self.command("message.send", {"submission_id": "private-prepared"}, target,
+                                           op="private-publish"))["message_id"]
+        self.assertEqual(self.sql("SELECT private_to FROM messages WHERE id=?", (sent,)), [("agent-a",)])
+        self.assertEqual(self.addressed_deliveries(sent), ["agent-a"])
 
     def test_without_a_leading_name_the_message_keeps_todays_addressee(self):
         self.assertEqual(self.recorded(self.page_reply(None, "Thanks", addressees=["agent-a"])), ("Thanks", ["agent-a"], "tell"))
@@ -166,7 +192,7 @@ class AtNamesCase(test_conversation.ConversationCase):
 class LeadingNamesRule(unittest.TestCase):
     """The rule itself, from the cases tests/ui_at_names.test.mjs reads too, so Core and the page agree word for word."""
 
-    def test_the_leading_run_of_member_names(self):
+    def test_the_leading_and_prose_rules(self):
         from aim_next import addressing
         with open(str(Path(__file__).resolve().parent / "fixtures" / "at_names.json"), encoding="utf-8") as cases:
             table = json.load(cases)
@@ -174,6 +200,9 @@ class LeadingNamesRule(unittest.TestCase):
         for body, named in table["cases"]:
             with self.subTest(body=body):
                 self.assertEqual(addressing.leading_names(body, members), named)
+        for body, named in table["prose_cases"]:
+            with self.subTest(body=body):
+                self.assertEqual(addressing.prose_names(body, members), named)
 
 
 if __name__ == "__main__":
