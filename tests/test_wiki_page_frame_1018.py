@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 from unittest.mock import patch
 
+from aim_next.contract import LIMITS
 from aim_next.store import _connect
 from aim_next.wiki_frame import DISPUTED_SECTIONS, MEMBERSHIP, PROPOSED, SECTIONS
 from reader_fixture import ReaderCase
@@ -262,6 +263,27 @@ class WikiPageFrameCase(ReaderCase):
         revised, after = measure()
         self.assertEqual(original, revised)
         self.assertEqual(before, after, f'Unrelated placement history raised the VM step count from {before} to {after}')
+
+    def test_sparse_pins_continue_after_an_empty_index_window(self):
+        wiki = self.make_wiki('Harbor Field Guide')
+        page = self.make_page('t1', 'Harbor')
+        self.put_pages(wiki, [page])
+        pin = self.add_fact('t1', page, 'Health', 1)
+        self.committed(self.command('knowledge.pin', {'pinned': True}, {'fact_id': pin}, {'fact_revision': 2}))
+        with sqlite3.connect(self.path) as db:
+            db.execute('UPDATE knowledge_facts SET created_ms=1 WHERE id=?', (pin,))
+            db.executemany(
+                "INSERT INTO knowledge_facts(id,workspace_id,topic_id,subject,words,author_id,created_ms,about,section) "
+                "VALUES (?,'w1','t1','Observation','A recent unpinned observation.','owner',?,?,'Health')",
+                [('wiki-unpinned-%d' % index, index + 2, page) for index in range(LIMITS['page_max'])],
+            )
+        args = {'wiki_id': wiki, 'page_id': page, 'section': 'Health', 'pinned': True}
+        first = self.store.view('owner', 'knowledge_page', args)
+        self.assertEqual(first['items'], [])
+        self.assertIsNotNone(first['next_cursor'])
+        later = self.store.view('owner', 'knowledge_page', dict(args, cursor=first['next_cursor']))
+        self.assertEqual([item['fact_id'] for item in later['items']], [pin])
+        self.assertIsNone(later['next_cursor'])
 
     def test_proposed_count_refreshes_the_wiki_when_the_fact_starts_in_another_topic(self):
         wiki = self.make_wiki('Harbor Field Guide')

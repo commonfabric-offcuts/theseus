@@ -186,6 +186,14 @@ numbered `answer.sources` preview shows at most three. The header’s
 `digest` is `{id, topic_id}` for the newest readable Ask by the effective
 keeper tagged with this Wiki, or null.
 
+In Knowledge, opening a Learns Wiki loads its Research Home and
+`knowledge_research` after the Wiki is selected. The Home keeps each
+section's continuation separate. Frontier Keep records the proposal
+through `knowledge.record_proposed`, then starts or reuses the Find out
+dossier with the recorded question's ID. If the dossier step is refused,
+the question stays on Home with a Find out action. An unconfirmed step can
+retry the same operation. Drop uses `knowledge.dismiss_proposed`.
+
 ### Keeper runbook
 
 1. Start each wake with `aim-next wiki mine`. Follow the cursors as
@@ -314,6 +322,7 @@ sources, author and original topic when placed or moved.
 | `knowledge.wiki_page_create_undo` | `{wiki_id, operation_id}` | None |
 | `knowledge.page_rename` | `{page_id}` | `name` |
 | `knowledge.page_retire` | `{page_id}` | None |
+| `knowledge.page_restore` | `{page_id, operation_id}` | None. Requires `expected.page_revision` from the Delete receipt. |
 | `knowledge.page_done` | `{page_id}` | `done` (boolean) |
 | `knowledge.page_link` | `{page_id}` | `linked` (boolean) and `facts`, 1–25 distinct `{fact_id, fact_revision}` selections |
 | `knowledge.page_link_undo` | `{page_id, operation_id}` | None. The operation must be the reader's committed link batch. |
@@ -321,7 +330,14 @@ sources, author and original topic when placed or moved.
 
 Pages accept duplicate names. Retirement keeps the page, its Wiki memberships
 and facts. Contents reads use only current pages. The page remains readable
-by ID. Placing a fact requires a current page and `expected.fact_revision`.
+by ID and its facts stay in Knowledge. When `knowledge.page_retire` changes
+the page, its receipt returns `page_revision`. Pass that revision and the same
+actor's committed Delete operation ID to `knowledge.page_restore`. Core checks
+that this is still the retirement being undone. Restore makes the page current
+again with its existing facts, Notes and position in each Wiki's Contents.
+Undo of a Learns Wiki's Home refuses if that Wiki has a replacement Home.
+A second Delete of an already retired page returns `changed: false`.
+Placing a fact requires a current page and `expected.fact_revision`.
 The field belongs to the page's topic, and field names use case-folded
 keys. The first placement in a field defines it as `one` or `many`
 (default `many`). Later placements use that definition and may omit
@@ -428,6 +444,18 @@ uses this view. `aim-next wiki ran WIKI` records the current server time
 through `wiki.ran` only when written by that Wiki's keeper or the effective
 research agent of a Learns Wiki.
 
+`wiki.archive` takes `{wiki_id}` and `expected.topic_revision` from the
+Wiki read. `wiki.restore` takes `{wiki_id, operation_id}` and
+`expected.topic_revision` from the same actor's committed Archive receipt.
+Both commands take empty arguments, require permission to manage the
+Wiki's topic, and return `wiki_id`, `state` and the updated `topic_revision`.
+An archived Wiki is omitted from active lists and refuses its scoped reads
+and writes, including scheduled keeper and research runs. Its pages, facts
+and settings remain in place. Independently configured topic reading modes
+still apply to their topics. Restore makes the Wiki and its Contents available
+again if the archived version is still this Wiki’s latest change. Other
+topic activity does not invalidate Undo.
+
 `knowledge_wiki_setup` takes a readable `topic_id` in an outcome the reader
 can access. It returns `instance_id`, `topic_id`, `can_create`,
 `research_agent`, `keepers` and `researchers`. `can_create` follows the topic manage check
@@ -481,6 +509,22 @@ outcomes. Every result checks the source outcome's current access.
 `knowledge_page` is a Wiki page search kind, separate from Notebook pages.
 Search requests without a Wiki scope keep their existing default kinds
 and results. Keeps text does not determine membership.
+
+Use `all_wikis: true` in place of `wiki_id` to search all current Wikis the
+reader can open. The response includes `wiki_count` and one
+`knowledge_page` result group, with each page appearing once. A page result
+has `id`, `title`, `topic_id`, `wiki: {id, name, topic_id}`, and
+`match_count` with up to four `matches` previews. Each preview has a
+`kind`, `id`, `title`, `excerpt`, and `match: {start, end}`.
+The reader must be able to open the Wiki and the page's outcome, and any
+matched fact must also come from a readable outcome. For a page shared
+across Wikis, the result prefers a readable Wiki in the page's topic, then
+the lowest readable Wiki ID. The group uses the standard `more` cursor.
+The count is independent of the query. If the count exceeds the search
+time budget, `wiki_count` is null and `partial` is true.
+
+In this scope, `kinds` can select `knowledge_page`, `knowledge`, or both.
+Set-aside search remains scoped to a single Wiki.
 ## Wiki page frame
 
 `knowledge_wikis` lists the current wikis in a readable topic, with
@@ -512,6 +556,22 @@ frame uses the existing `knowledge_page`
 fact list with `wiki_id` and an optional section. Core checks active
 membership and both outcomes each time the frame reads. Each of these reads
 runs only after entering Knowledge or opening a wiki.
+
+The Read mode of each Wiki tab starts with its pinned values, followed by
+the section's fact sentences. Fields is the complete field/value list for
+that section, including unpinned facts. Pinned values appear in the panel
+and Fields. Other values read as continuous paragraphs with each fact
+available as a separate action. The panel reads `knowledge_page`
+with `pinned: true`, using an independent cursor so a pin remains visible
+even when its fact sentence is on a later page. This read searches one
+bounded window of the section's indexed facts per request, and a sparse
+window can continue even without a pin. Whether a question gets answer
+controls comes from `answer_options`. The page footer counts readable
+dossiers when the page opens. Linked from and Mentioned in read on expansion, and all
+three lists follow their own view cursors. Mention links name the returned
+Notebook revision and dossier links name the returned topic and dossier.
+Refreshes preserve unchanged pinned controls and open footer rows,
+including loaded continuation pages.
 
 ## Dossiers into the Wiki
 
@@ -992,7 +1052,8 @@ A Notebook revision indexes exact Wiki-page Markdown links such as
 `[Species](?wiki_page=kp-…)` as it is written. A link names a page ID, so
 renaming the page preserves the link. `knowledge_page_mentions_in` takes
 `page_id` and optional `limit` and `cursor`. It pages through exact source
-revisions on the reverse index and returns readable current matches.
+revisions on the reverse index and returns readable current matches, with
+each Notebook item's `owner_scope` for opening its exact revision.
 
 `knowledge.page_notes_pause` takes `{page_id}`, no arguments, and an expected
 `item_revision` from the writer's latest successful save. A Notes editor

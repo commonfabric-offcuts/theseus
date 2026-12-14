@@ -674,9 +674,10 @@ export class Api {
     };
     return this.confirmedPeopleRead(send, options?.signal);
   }
-  openPdfPreview(instanceId, attachment, sourceRef, doc) {
+  // A caller that had to read the file's type first passes the tab it opened on the press. A phone blocks a later one.
+  openPdfPreview(instanceId, attachment, sourceRef, doc, opened = null) {
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
-    const tab = doc.defaultView.open('about:blank', '_blank');
+    const tab = opened ?? doc.defaultView.open('about:blank', '_blank');
     if (!tab) throw Error('Allow pop-ups to open the PDF.');
     try {
       tab.opener = null;

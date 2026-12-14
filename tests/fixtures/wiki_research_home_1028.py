@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+import sqlite3
+
+
+def research_home_fixture(command, store, path, person, source):
+    keeper = "fixture-estuary-keeper"
+    store().register_actor(keeper, "agent", "Kiran")
+    workspace = {"workspace_id": "w1"}
+    version = store().view(person, "workspace", workspace)["workspace"]["version"]
+    command("workspace.member_set", "1028-keeper-member", {"actor_id": keeper, "present": True},
+            workspace, {"workspace_revision": version})
+    command("knowledge.research_agent", "1028-default-researcher", {"agent_id": keeper}, workspace)
+    topic = {"topic_id": "t1"}
+    wiki = command("wiki.create", "1028-create", {
+        "name": "Tidal ecology", "purpose": "learns", "keeper_id": keeper, "cadence": "weekly",
+    }, topic)["result"]["wiki_id"]
+    command("wiki.create", "1028-keeps", {"name": "Harbor inventory", "purpose": "keeps"}, topic)
+    target = {"wiki_id": wiki}
+    questions = command("knowledge.wiki_questions", "1028-questions", {
+        "questions": ["Why did the eelgrass return?", "Did the inlet change?"],
+    }, target)["result"]["facts"]
+    for index, (question, words) in enumerate(zip(questions, (
+        "Early surveys point to restored tidal flow.", "The measurements need another survey.",
+    ))):
+        answer = command("knowledge.add", f"1028-answer-{index}", {
+            "subject": "Survey findings", "words": words,
+            "sources": [{"kind": "url", "ref": f"https://example.org/survey/{n}", "label": f"Survey {n}"}
+                        for n in range(1, 5)],
+        }, topic)["result"]
+        command("knowledge.link", f"1028-link-{index}", {
+            "rel": "answers", "target_kind": "fact", "target_id": question["fact_id"],
+        }, {"fact_id": answer["fact_id"]}, {"fact_revision": answer["fact_revision"]})
+        if index == 1:
+            command("knowledge.mark_wrong", "1028-contested", {}, {"fact_id": answer["fact_id"]},
+                    {"fact_revision": answer["fact_revision"] + 1})
+    pages = []
+    for kind, name in (("concept", "Tidal flow"), ("source", "The early estuary survey")):
+        pages.append(command("knowledge.page_create", f"1028-{kind}", {"kind": kind, "name": name},
+                             topic)["result"]["page_id"])
+    with sqlite3.connect(str(path)) as db:
+        db.executemany("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,?)",
+                       [(wiki, page, n) for n, page in enumerate(pages, 1)])
+    for field, words in (("year", "2024"), ("summary", "Maps the first eelgrass beds.")):
+        fact = command("knowledge.add", f"1028-reading-{field}", {
+            "subject": field, "words": words, "sources": [],
+        }, topic)["result"]
+        command("knowledge.place", f"1028-reading-place-{field}", {
+            "page_id": pages[1], "field": field, "section": "Reading", "value": words,
+        }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+    frontier = {}
+    for index, words in enumerate((
+        "How did salinity change?", "Was the old marker moved?", "Where should we sample next?",
+        "Which channels flood first?",
+    )):
+        frontier[words] = command("knowledge.propose", f"1028-frontier-{index}", {
+            "kind": "question", "subject": words, "words": words, "why": "Compare the next survey",
+            "source": {"kind": "message", "ref": source},
+        }, {"wiki_id": wiki, "topic_id": "t1"}, sender=keeper)["result"]["fact_id"]
+    command("wiki.ran", "1028-ran", {}, target, sender=keeper)
+    digest = command("message.post", "1028-digest", {
+        "body": "The estuary surveys are ready. Anything to correct?", "intent": "ask",
+        "addressees": [person], "subjects": [{"kind": "wiki", "ref": wiki}],
+        "divergence_reason": "Fixture digest for the Research Home",
+        "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [{
+            "actor_id": person, "text": "Anything to correct?", "options": ["Looks good", "Review contested"],
+            "default": "Looks good", "reason": None,
+        }]},
+    }, topic, sender=keeper)["result"]["message_id"]
+    return {"wiki": wiki, "keeper": keeper, "frontier": frontier, "digest": digest}

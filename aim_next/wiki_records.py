@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import uuid
 
+from .changes import latest_workspace_resource_change
 from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size, _revision, organises
 from .knowledge import RESEARCH_AGENT_KEY, _knowledge_text
 from .delivery import _now_ms
+from .operation_records import committed_result
 
 
 PURPOSES = ('keeps', 'learns')
@@ -95,12 +97,12 @@ class WikiRecords:
     def _wiki_may_create(self, db, topic, actor):
         return (topic['creator_id'] == actor or organises(topic, actor)) and not self._closed(db, topic['workspace_id'])
 
-    def _wiki(self, db, actor, wiki_id):
+    def _wiki(self, db, actor, wiki_id, *, include_archived=False):
         wiki = db.execute(
-            "SELECT * FROM knowledge_wikis WHERE id=? AND state='current'",
+            "SELECT * FROM knowledge_wikis WHERE id=?",
             (_identifier(wiki_id, 'wiki_id'),),
         ).fetchone()
-        if wiki is None:
+        if wiki is None or (wiki['state'] != 'current' and not (include_archived and wiki['state'] == 'archived')):
             raise Refusal('FORBIDDEN', 'No permission for this wiki')
         self._workspace(db, actor, wiki['workspace_id'])
         return wiki
@@ -215,6 +217,37 @@ class WikiRecords:
         )
         version, affected = self._wiki_changed(db, topic, wiki['id'])
         return {'wiki_id': wiki['id'], 'topic_revision': version}, affected
+
+    def _set_wiki_state(self, db, topic, wiki_id, state):
+        db.execute("UPDATE knowledge_wikis SET state=? WHERE id=?", (state, wiki_id))
+        revision, affected = self._wiki_changed(db, topic, wiki_id)
+        return {'wiki_id': wiki_id, 'state': state, 'topic_revision': revision}, affected
+
+    def _command_wiki_archive(self, db, actor, envelope):
+        target = envelope['target']
+        if set(target) != {'wiki_id'} or envelope['args']:
+            raise Refusal('INVALID_ARGUMENT', 'Name the Wiki to archive')
+        wiki = self._wiki(db, actor, target['wiki_id'])
+        topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
+        _revision(envelope['expected'], 'topic_revision', topic['version'])
+        return self._set_wiki_state(db, topic, wiki['id'], 'archived')
+
+    def _command_wiki_restore(self, db, actor, envelope):
+        target = envelope['target']
+        if set(target) != {'wiki_id', 'operation_id'} or envelope['args']:
+            raise Refusal('INVALID_ARGUMENT', 'Name the Wiki and Archive operation to undo')
+        wiki = self._wiki(db, actor, target['wiki_id'], include_archived=True)
+        topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
+        archived = committed_result(db, actor, target['operation_id'], 'wiki.archive')
+        if archived.get('wiki_id') != wiki['id'] or archived.get('state') != 'archived':
+            raise Refusal('FORBIDDEN', 'No committed Archive of yours to undo for this Wiki')
+        # A new message or another Wiki can advance the topic independently.
+        change = latest_workspace_resource_change(db, wiki['workspace_id'], 'knowledge_wiki', wiki['id'])
+        revision = change['version'] if change else 0
+        _revision(envelope['expected'], 'topic_revision', revision)
+        if wiki['state'] != 'archived' or archived['topic_revision'] != revision:
+            raise Refusal('REVISION_CONFLICT', 'The Wiki changed after this Archive')
+        return self._set_wiki_state(db, topic, wiki['id'], 'current')
 
     def _command_wiki_ran(self, db, actor, envelope):
         if set(envelope['target']) != {'wiki_id'} or envelope['args']:

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 """The command journal's optional Core timestamp."""
 
-from .contract import _json
+import json
+
+from .contract import _identifier, _json
 
 OPERATION_TIME_UP = [
     "ALTER TABLE operations ADD COLUMN recorded_ms INTEGER",
@@ -21,3 +23,10 @@ def record_operation(db, actor, operation, fingerprint, kind, receipt, ms, *, wr
         return
     db.execute("INSERT INTO operations(actor_id,id,fingerprint,kind,outcome,recorded_ms) VALUES (?,?,?,?,?,?)",
                (actor, operation, fingerprint, kind, _json(receipt), ms))
+
+
+def committed_result(db, actor, operation, kind):
+    row = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=? AND kind=?",
+                     (actor, _identifier(operation, "operation_id"), kind)).fetchone()
+    receipt = json.loads(row["outcome"]) if row else {}
+    return (receipt.get("result") or {}) if receipt.get("status") == "committed" else {}
