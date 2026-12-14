@@ -916,6 +916,66 @@ def main():
                         operation = request.get('operation_id', 'wiki-keeper-other-editor')
                         answer = command('wiki.update', operation, {'keeper_id': request['keeper_id']},
                                          {'wiki_id': wiki_id}, {'topic_revision': revision})
+                    elif "--wiki-questions-fixture" in sys.argv and request["method"] == "wiki_questions_setup":
+                        agent = on_team("wiki-questions")
+                        topic = {"topic_id": "t1"}
+
+                        def recorded(kind, key, args, target, expected=None, sender=None):
+                            receipt = command(kind, "wiki-questions-" + key, args, target, expected or {}, sender=sender)
+                            assert receipt["status"] == "committed", receipt
+                            return receipt["result"]
+
+                        wiki = recorded("wiki.create", "create", {
+                            "name": "Harbor Answers", "purpose": "keeps", "keeper_id": agent,
+                        }, topic)["wiki_id"]
+                        empty = recorded("wiki.create", "no-keeper", {
+                            "name": "Unkept Harbor", "purpose": "keeps",
+                        }, topic)["wiki_id"]
+                        page_id = recorded("knowledge.page_create", "page", {
+                            "kind": "Place", "name": "West Pier",
+                        }, topic)["page_id"]
+                        with sqlite3.connect(str(path)) as fixture_db:
+                            fixture_db.executemany("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,0)",
+                                                   [(wiki, page_id), (empty, page_id)])
+                        source = recorded("message.post", "dossier", {
+                            "body": "West Pier source notes", "divergence_reason": "A separate fixture source.",
+                        }, topic)["message_id"]
+
+                        def placed(key, field, words, *, section="Details", cardinality="many"):
+                            fact = recorded("knowledge.add", key, {
+                                "subject": field, "words": words, "sources": [],
+                            }, topic)
+                            return recorded("knowledge.place", key + "-place", {
+                                "page_id": page_id, "field": field, "section": section, "cardinality": cardinality,
+                            }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+
+                        def propose(key, field, words, **extra):
+                            return recorded("knowledge.propose", key, {
+                                "subject": field, "words": words, "why": "Fits the Harbor notebook",
+                                "source": {"kind": "message", "ref": source},
+                                "placement": {"page_id": page_id, "field": field, "section": "Details"},
+                                **extra,
+                            }, {"wiki_id": wiki, **topic}, sender=agent)["fact_id"]
+
+                        old = placed("former-berth", "Berth", "Former berth", cardinality="one")
+                        recorded("knowledge.retire", "retire-old", {}, {"fact_id": old["fact_id"]},
+                                 {"fact_revision": old["fact_revision"]})
+                        questions = {
+                            "inline": propose("tide-question", "Tide", "When is high tide?", kind="question"),
+                            "existing": propose("berth-question", "Berth", "Which berth does the ferry use?", kind="question"),
+                            "proposal": propose("wind-question", "Wind", "Which way is the wind blowing?", kind="question"),
+                        }
+                        recorded("knowledge.record_proposed", "record-questions", {
+                            "facts": [{"fact_id": fact_id, "fact_revision": 1} for fact_id in questions.values()],
+                        }, {"wiki_id": wiki})
+                        existing = placed("ferry-berth", "Berth", "Berth 4", section="Other", cardinality="one")
+                        placed("another-field", "Operator", "Harbor Authority", section="Other")
+                        proposal = propose("wind-answer", "Wind", "The wind is out of the west.",
+                                           answers={"fact_id": questions["proposal"]})
+                        info = store().view(actor, "knowledge_wiki_contents", {"wiki_id": wiki})
+                        answer = {"wiki": wiki, "page": page_id, "source": source, "keeper": agent,
+                                  "keeper_name": info["wiki"].get("keeper_name"),
+                                  "questions": questions, "existing": existing["fact_id"], "proposal": proposal}
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_setup":
                         from unittest.mock import patch
                         agent = on_team("wiki-proposed")

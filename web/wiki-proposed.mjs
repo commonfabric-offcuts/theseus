@@ -186,6 +186,9 @@ export class WikiProposed {
       words.prepend(from ? 'Move from ' + from + ' · ' : 'Move · ');
     }
     copy.append(this.node('span', 'knowledge-small-caps wiki-proposal-destination', destination), ' ', words);
+    if (fact.answers?.words) {
+      copy.append(this.node('span', 'wiki-proposal-answer', 'Answers: ' + fact.answers.words));
+    }
     const evidence = this.node('div', 'wiki-proposal-evidence');
     const why = setAside ? fact.aside_reason : fact.why;
     if (why) evidence.append(this.node('span', 'wiki-proposal-why', why));

@@ -125,6 +125,26 @@ to remove the link and use the existing versioned `knowledge.link` act.
 To remove a Find out link after a dossier join, pass the same message ID
 you used to add it.
 
+When a proposal's `answers` includes the words of a still-open question,
+Proposed and File to wiki show those words beneath the proposed answer.
+
+On a Wiki page, each current question in `knowledge_page` has an
+`answer_options` object. `inline` is false when its one-value field already
+has a current answer candidate, and `existing` says whether that field has
+any current facts to choose from. The picker reads
+`knowledge_question_answers` with `wiki_id`, `page_id`, `fact_id` (the
+question), and optional `limit` and `cursor`. It pages current non-question
+facts from the question's field on that page, newest first.
+
+Saving an inline answer uses `knowledge.supersede` with `kind: "fact"`.
+Its Undo retires only the fact returned by that receipt. Choosing an
+existing answer uses the versioned `knowledge.link` with relation
+`answers`; its Undo removes that relationship. `knowledge_wiki_contents`
+supplies the Wiki's available keeper. On a page from the Wiki's outcome,
+Ask posts a reference to the question in the Wiki's topic for that keeper.
+The public Ask carries the question's ID so its words stay behind the
+Knowledge read's access check.
+
 `know research WIKI` reads `knowledge_research` with `wiki_id`. The
 Wiki outcome's members can read the header, Open questions, Frontier,
 What we know (Concept pages) and the Reading list (Source pages with Year

@@ -194,6 +194,18 @@ class ResearchWikiCase(ReaderCase):
         with patch("aim_next.delivery._now_ms", return_value=renewed + LIMITS["edit_hold_ms"] + 1):
             self.assertEqual(self.home("agent-a")["open_questions"][0]["answer"]["sources"][0]["ref"], message)
 
+    def test_linked_home_question_has_no_open_question_controls(self):
+        starting = self.committed(self.questions("Who maintains the pier?"))
+        question = starting["facts"][0]["fact_id"]
+        args = {"wiki_id": self.wiki, "page_id": starting["home_page_id"]}
+        before = self.store.view("owner", "knowledge_page", args)["items"][0]
+        self.assertEqual(before["answer_options"], {"inline": True, "existing": False})
+        answer = self.add_answer()
+        self.committed(self.link(answer, question))
+        after = self.store.view("owner", "knowledge_page", args)["items"][0]
+        self.assertEqual((after["fact_id"], after["state"]), (question, "current"))
+        self.assertNotIn("answer_options", after)
+
     def test_linking_an_existing_answer_closes_a_newly_placed_question(self):
         query = self.committed(self.questions("What happened?"))
         question = query["facts"][0]["fact_id"]
