@@ -64,6 +64,7 @@ try {
   assert.equal(modules.length, 1);
   assert.equal(reads.filter(name => name === 'knowledge_wiki_setup').length, 1);
   assert.equal(await dialog.getByLabel('Name').evaluate(input => input === input.ownerDocument.activeElement), true);
+  assert.equal(await dialog.getByRole('status').evaluate(el => getComputedStyle(el).display), 'block');
   assert.equal(await dialog.getByLabel('Who keeps it').inputValue(), '');
   await dialog.getByRole('radio', { name: /Learns a subject/ }).check();
   assert.equal(await dialog.getByLabel('Who researches').inputValue(), '');

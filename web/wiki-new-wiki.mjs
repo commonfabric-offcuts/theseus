@@ -166,8 +166,8 @@ export class NewWikiSheet {
     for (const [id, name] of options) {
       choices.element.append(Object.assign(this.node('option', '', name), { value: id }));
     }
-    form[key] ??= preferred ?? '';
-    if (!options.has(form[key])) form[key] = mayBeEmpty ? '' : preferred;
+    const selected = form[key];
+    if (!options.has(selected) && (selected !== '' || !mayBeEmpty)) form[key] = preferred ?? '';
     choices.element.value = form[key];
     choices.element.onchange = () => {
       form[key] = choices.element.value;
