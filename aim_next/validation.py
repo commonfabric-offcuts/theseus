@@ -342,6 +342,7 @@ VIEWS = {
     "knowledge_page": {"page_id", "wiki_id", "section", "history", "sources", "discussions", "fact_id", "cursor", "limit"},
     "knowledge_page_discussion_counts": {"wiki_id", "page_id", "refs"},
     "knowledge_page_sources": {"page_id", "cursor", "limit"},
+    "knowledge_page_source_facts": {"page_id", "kind", "ref", "cursor", "limit"},
     "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit"},
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
     "knowledge_page_mentions_in": {"page_id", "cursor", "limit"},
@@ -683,7 +684,7 @@ def _view_arguments(name, args):
         elif name in ("knowledge_wikis", "knowledge_wiki_contents", "knowledge_wiki_sections"):
             from .wiki_frame import frame_cursor
             frame_cursor(name, cursor)
-        elif name in ("knowledge_page", "knowledge_page_kinds", "knowledge_page_sources"):
+        elif name in ("knowledge_page", "knowledge_page_kinds", "knowledge_page_sources", "knowledge_page_source_facts"):
             from .knowledge_pages import page_cursor
             page_cursor(name, cursor)
         elif name in ("knowledge_page_view", "knowledge_task_history"):
