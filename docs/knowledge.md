@@ -800,6 +800,14 @@ with its own subject adds a message to the list and keeps its existing
 dossier. Pass `next_cursor` to continue. Unsent, retracted and held content
 is excluded as appropriate to the reader.
 
+`knowledge_subject_counts` takes `topic_id`, `kind: "file"`, and `refs`, an
+array of up to 50 media IDs from the visible file cards. Its `counts`
+object maps each currently readable ID to the same dossier count as
+`knowledge_subject_messages`, including zero. Duplicate IDs have one entry,
+and unknown or unreadable files have no entry. Counts are computed on demand
+through the subject index. The file panel requests them after its cards
+paint and when their discussions change.
+
 Feed messages with visible subjects carry a `subjects` array. Each entry
 has `kind` and `ref`. Data subjects also have the current `title` for the
 chip. Facts placed on a Wiki page can also give its `page` name and the
