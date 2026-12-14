@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
+from aim_next.contract import LIMITS
 from aim_next.profile import write_profile
 
 from test_agent_verbs import AgentVerbCase
@@ -27,12 +29,12 @@ class WikiKeeperTellCase(AgentVerbCase):
     def tell(self, *, op=None, actor="owner", **args):
         return self.command("wiki.tell_keeper", args, self.target, actor=actor, op=op)
 
-    def assert_tell(self, receipt, keeper):
+    def assert_tell(self, receipt, keeper, *, sender="owner"):
         message = receipt["message_id"]
         [(topic, author, body, recipients, intent, sent_ms)] = self.sql(
             "SELECT topic_id,author_id,body,addressees,intent,sent_ms FROM messages WHERE id=?", (message,),
         )
-        self.assertEqual((topic, author, json.loads(recipients), intent), ("t1", "owner", [keeper], "tell"))
+        self.assertEqual((topic, author, json.loads(recipients), intent), ("t1", sender, [keeper], "tell"))
         self.assertEqual(sent_ms, receipt["told_ms"])
         self.assertIn("aim-next know research " + self.target["wiki_id"] + " --section open_questions", body)
         self.assertEqual(self.sql("SELECT kind,ref FROM message_data_subjects WHERE message_id=?", (message,)),
@@ -106,3 +108,21 @@ class WikiKeeperTellCase(AgentVerbCase):
         result = self.committed(self.tell(finish_setup=True))
         self.assert_tell(result["keeper_tell"], "agent-b")
         self.assertEqual(self.sql("SELECT count(*) FROM messages"), [(before + 1,)])
+
+    def test_generated_tell_can_be_sent_by_an_agent_who_manages_the_topic(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE topics SET creator_id='agent-b' WHERE id='t1'")
+        result = self.committed(self.tell(actor="agent-b"))
+        self.assert_tell(result["keeper_tell"], "agent-a", sender="agent-b")
+
+    def test_full_topic_does_not_count_bystanders_as_recipients(self):
+        count = LIMITS["topic_participants"]
+        bystanders = [(f"bystander-{n}", f"Bystander {n}") for n in range(count)]
+        with sqlite3.connect(self.path) as db:
+            db.execute("DELETE FROM topic_participants WHERE topic_id='t1'")
+            db.executemany("INSERT INTO actors(id,kind,name) VALUES (?,'agent',?)", bystanders)
+            db.executemany("INSERT INTO topic_participants(topic_id,actor_id,active,epoch) VALUES ('t1',?,1,1)",
+                           [(actor,) for actor, _ in bystanders])
+        self.committed(self.command("wiki.update", {"keeper_id": "agent-b"}, self.target,
+                                    {"topic_revision": self.read()["topic_revision"]}))
+        self.assert_tell(self.read()["wiki"]["keeper_tell"], "agent-b")

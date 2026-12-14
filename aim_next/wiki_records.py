@@ -263,7 +263,7 @@ class WikiRecords:
         else:
             body = f"Please keep this Wiki up to date. Open its Contents with `aim-next wiki contents {wiki_id}`."
         snapshot = self._writing({'body': body, 'addressees': [keeper_id], 'intent': 'tell'})
-        message, affected = self._publish(db, actor, operation, topic['id'], snapshot,
+        message, affected = self._publish(db, actor, operation, topic['id'], snapshot, topic=topic,
                                           record_only=True, addressed_only=True)
         message_id = message['message_id']
         self._record_subjects(db, actor, topic, message_id, [{'kind': 'wiki', 'ref': wiki_id}])
