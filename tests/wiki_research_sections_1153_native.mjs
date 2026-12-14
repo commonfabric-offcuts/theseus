@@ -57,6 +57,7 @@ try {
   const initial = reads.filter(call => call.args?.page_id === seeded.home);
   assert.equal(initial.filter(call => call.name === 'knowledge_wiki_sections' && call.args.overview).length, 1);
   assert.deepEqual(initial.filter(call => call.args.section).map(call => call.args.section).sort(), [...first].sort());
+  let taskInput;
   if (full) {
     await list.locator('.wiki-table-view table').getByRole('columnheader', { name: 'Page' }).waitFor();
     await list.locator('.wiki-checklist').getByRole('button', { name: 'Check the pier marker' }).waitFor();
@@ -95,6 +96,11 @@ try {
     await card.getByRole('button', { name: 'Close' }).click();
   }
   assert.deepEqual(await headings.allTextContents(), [...first, 'Methods', 'Sources']);
+  if (full) {
+    await list.getByRole('button', { name: '＋ Add task' }).click();
+    taskInput = list.getByRole('textbox', { name: 'New task' });
+    await taskInput.fill('Check the stilling well');
+  }
   const again = overview.getByRole('button', { name: 'Show 1 more section', exact: true });
   await again.click();
   await list.getByRole('button', { name: 'The marker reads 34 cm at ebb.' }).waitFor();
@@ -103,6 +109,10 @@ try {
   assert.equal(saved.status, 'committed');
   await notes.waitFor();
   if (full) {
+    assert.equal(await taskInput.inputValue(), 'Check the stilling well');
+    const changed = list.getByRole('checkbox', { name: 'Check the pier marker' });
+    await changed.check();
+    assert.equal(await changed.isChecked(), true);
     const access = overview.getByRole('button', { name: 'All facts and notes on this page ›', exact: true });
     assert.ok(await access.evaluate(button => Boolean(button.previousElementSibling.matches('.research-home-sections'))));
     await access.click();

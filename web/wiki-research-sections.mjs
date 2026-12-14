@@ -127,6 +127,20 @@ export class ResearchHomeSections {
     this.panels = panels;
   }
 
+  checklistControls(panel, renderer) {
+    if (panel.controls || !renderer.createControls || !this.frame.writing) return panel.controls;
+    const host = this.home.node('div');
+    panel.root.append(host);
+    panel.controls = renderer.createControls({
+      host, page: this.page, section: panel.name, writing: this.frame.writing,
+      envelope: this.home.envelope, send: this.home.send, pendingActions: this.home.pendingActions,
+      current: () => this.home.active() && this.panels.get(panel.name) === panel,
+      refresh: () => this.loadPanel(panel, this.request),
+      actorName: id => this.frame.card.actorName(id),
+    });
+    return panel.controls;
+  }
+
   async moreFacts(panel) {
     if (panel.more.disabled || !panel.cursor) return;
     panel.more.disabled = true;
@@ -167,16 +181,21 @@ export class ResearchHomeSections {
         panel.status.textContent = 'Open the full page to see this view.';
         return;
       }
+      const controls = panel.kind === 'checklist' ? this.checklistControls(panel, renderer) : null;
+      if (controls?.holding()) return;
       panel.pages = pages;
       panel.items = items;
       panel.cursor = next;
       const view = response.view;
       const now = new Date();
       const today = view?.kind === 'timeline' ? Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) : null;
-      const snapshot = JSON.stringify([view, items, panel.cursor, today]);
+      const snapshot = JSON.stringify([view, items, panel.cursor, today, controls?.snapshot?.()]);
       if (snapshot !== panel.snapshot) {
+        const focused = this.home.doc.activeElement;
+        const { factId, pageId } = panel.body.contains(focused) ? focused.dataset : {};
         if (renderer) renderer.renderView({
           host: panel.body, view, items, today, hasMore: Boolean(panel.cursor),
+          ...controls?.renderProps,
           openFact: (id, button) => this.frame.card.showCard(id, button),
           openSource: (source, button) => this.frame.card.openSource(source, button),
           openPage: id => this.home.openPage(id),
@@ -189,6 +208,9 @@ export class ResearchHomeSections {
           appendWikiSentences(this.frame, panel.body, items);
         }
         panel.snapshot = snapshot;
+        if (factId || pageId) [...panel.body.querySelectorAll('[data-fact-id], [data-page-id]')]
+          .find(control => control.dataset.factId === factId && control.dataset.pageId === pageId &&
+            control.tagName === focused.tagName)?.focus({ preventScroll: true });
         this.frame.restoreFactOpener(panel.root, opener);
       }
       panel.status.textContent = '';
