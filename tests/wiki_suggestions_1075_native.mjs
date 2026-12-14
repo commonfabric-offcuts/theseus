@@ -14,8 +14,8 @@ await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
   '--other-person', '--wiki-suggestions-fixture']);
 const { control, exit, errors } = fixtureControl(fixture);
-const reads = [], commands = [], pageErrors = [];
-let browser;
+const reads = [], commands = [], pageErrors = [], navigationReadCancellations = [];
+let browser, page;
 const phone = width < 640;
 const press = control => phone ? control.tap() : control.click();
 const bounded = (promise, description) => Promise.race([promise, delay(10000, null, { ref: false })
@@ -26,18 +26,29 @@ try {
   const { managed, shared } = await control({ method: 'wiki_suggestions_setup' });
   const read = (name, wiki_id) => control({ method: 'agent_view', name, args: { wiki_id }, actor });
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, hasTouch: phone, colorScheme: 'dark' });
+  page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, hasTouch: phone, colorScheme: 'dark' });
   page.setDefaultTimeout(10000);
-  page.on('pageerror', error => pageErrors.push(error.message));
+  let leaving = false;
+  const cancelledRead = `Fetch API cannot load ${origin}/api/view due to access control checks.`;
+  page.on('pageerror', error => {
+    const detail = error.stack ?? error.message;
+    if (engine === 'webkit' && leaving && detail.split('\n')[0] === cancelledRead) navigationReadCancellations.push(detail);
+    else pageErrors.push(detail);
+  });
   page.on('request', request => {
     if (request.url().endsWith('/api/view')) reads.push(request.postDataJSON().name);
     if (request.url().endsWith('/api/command')) commands.push(request.postDataJSON());
   });
   await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
   const openKnowledge = async topic => {
-    await page.goto(origin + '/?topic=' + topic);
-    await page.locator('body[data-ready=true]').waitFor();
-    await press(page.getByRole('tab', { name: /^Knowledge/ }));
+    leaving = true;
+    try {
+      await page.goto(origin + '/?topic=' + topic);
+      await page.locator('body[data-ready=true]').waitFor();
+      await press(page.getByRole('tab', { name: /^Knowledge/ }));
+    } finally {
+      leaving = false;
+    }
   };
   const rail = page.getByRole('complementary', { name: 'Wiki Contents' });
   const openWiki = name => press(page.getByRole('button', { name, exact: true }));
@@ -77,7 +88,7 @@ try {
   await banner('Shorebirds').waitFor();
 
   const late = Promise.withResolvers();
-  await page.route('**/api/command', async route => {
+  const addLateFact = async route => {
     if (route.request().postDataJSON().kind !== 'knowledge.dismiss_wiki_suggestion') return route.fallback();
     try {
       const fact = await control({ method: 'wiki_suggestions_late', ...managed });
@@ -87,9 +98,15 @@ try {
       late.reject(error);
       await route.abort();
     }
-  }, { times: 1 });
-  await press(later);
-  const lateFact = await bounded(late.promise, 'the late fact');
+  };
+  await page.route('**/api/command', addLateFact);
+  let lateFact;
+  try {
+    await press(later);
+    lateFact = await bounded(late.promise, 'the late fact');
+  } finally {
+    await page.unroute('**/api/command', addLateFact);
+  }
   const firstDismiss = commands.find(command => command.kind === 'knowledge.dismiss_wiki_suggestion');
   const firstFact = managed.facts.at(-1);
   assert.deepEqual(firstDismiss.args.open_facts, [{ fact_id: firstFact.fact_id, fact_revision: 1 }]);
@@ -99,6 +116,8 @@ try {
   assert.equal(shorebirds.count, 2);
   assert.deepEqual(shorebirds.open_facts.map(row => row.fact_id), [lateFact.fact_id]);
 
+  const previousToast = await page.locator('.wiki-proposal-notice').filter({ hasText: 'Set aside “Shorebirds”' })
+    .last().elementHandle();
   const readHeld = Promise.withResolvers();
   const releaseRead = Promise.withResolvers();
   let holdRefresh = true;
@@ -111,12 +130,23 @@ try {
   };
   await page.route('**/api/view', holdContents);
   try {
-    await press(later);
+    const [dismissed] = await Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/api/command') &&
+        response.request().postDataJSON().kind === 'knowledge.dismiss_wiki_suggestion'),
+      press(later),
+    ]);
+    assert.equal((await dismissed.json()).status, 'committed');
     await bounded(readHeld.promise, 'the held Contents refresh');
-    const undoSent = page.waitForRequest(request => request.url().endsWith('/api/command') &&
-      request.postDataJSON().kind === 'knowledge.undo_wiki_suggestion_dismiss');
-    await press(page.locator('.wiki-proposal-notice').getByRole('button', { name: 'Undo', exact: true }).last());
-    const undo = (await undoSent).postDataJSON();
+    const undoButton = page.locator('.wiki-proposal-notice').filter({ hasText: 'Set aside “Shorebirds”' })
+      .getByRole('button', { name: 'Undo', exact: true }).last();
+    await page.waitForFunction(previous => [...document.querySelectorAll('.wiki-proposal-notice')].some(
+      notice => notice !== previous && notice.textContent.includes('Set aside “Shorebirds”')), previousToast);
+    const [request] = await Promise.all([
+      page.waitForRequest(request => request.url().endsWith('/api/command') &&
+        request.postDataJSON().kind === 'knowledge.undo_wiki_suggestion_dismiss'),
+      press(undoButton),
+    ]);
+    const undo = request.postDataJSON();
     assert.equal(undo.target.operation_id, commands.filter(command =>
       command.kind === 'knowledge.dismiss_wiki_suggestion').at(-1).operation_id);
   } finally {
@@ -159,7 +189,7 @@ try {
   await press(proposed());
   await banner('Watersheds').waitFor();
   const lost = Promise.withResolvers();
-  await page.route('**/api/command', async route => {
+  const loseCreateReceipt = async route => {
     if (route.request().postDataJSON().kind !== 'wiki.create') return route.fallback();
     try {
       const headers = await route.request().allHeaders();
@@ -174,10 +204,15 @@ try {
       lost.reject(error);
       await route.abort();
     }
-  }, { times: 1 });
-  await press(start);
-  await press(dialog.getByRole('button', { name: 'Create wiki', exact: true }));
-  await bounded(lost.promise, 'the deliberately lost Create receipt');
+  };
+  await page.route('**/api/command', loseCreateReceipt);
+  try {
+    await press(start);
+    await press(dialog.getByRole('button', { name: 'Create wiki', exact: true }));
+    await bounded(lost.promise, 'the deliberately lost Create receipt');
+  } finally {
+    await page.unroute('**/api/command', loseCreateReceipt);
+  }
   await dialog.getByRole('button', { name: 'Try Create again', exact: true }).waitFor();
   assert.equal((await reading()).items.some(item => item.name === 'Watersheds'), false);
   await openKnowledge(managed.topic_id);
@@ -200,9 +235,12 @@ try {
   await suggestions.waitFor({ state: 'hidden' });
   assert.equal((await read('knowledge_wiki_suggestions', shared.wiki)).count, 0);
   assert.deepEqual(pageErrors, []);
+} catch (error) {
+  await page?.screenshot({ path: join(output, 'failure.png'), timeout: 3000 }).catch(() => {});
+  throw error;
 } finally {
   await browser?.close();
   fixture.kill();
   await exit;
-  await writeFile(join(output, 'report.json'), JSON.stringify({ engine, width, reads, commands, pageErrors, errors: errors() }, null, 2));
+  await writeFile(join(output, 'report.json'), JSON.stringify({ engine, width, reads, commands, pageErrors, navigationReadCancellations, errors: errors() }, null, 2));
 }
