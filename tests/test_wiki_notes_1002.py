@@ -60,7 +60,7 @@ class WikiNotesCase(ReaderCase):
                          [('source-note', 1, self.page), ('source-note', 2, self.page)])
         first = self.mentioned_in(limit=1)
         self.assertEqual(first['items'][0]['source'], self.memory_ref('source-note', 2))
-        self.assertEqual(first['items'][0]['owner_scope'], {'kind': 'workspace', 'id': 'w1'})
+        self.assertEqual(first['items'][0]['owner_scope'], {'kind': 'topic', 'id': 't1'})
         self.assertIsNone(first['next_cursor'])
         self.committed(self.memory('source-note', body=link, revision=2, actor='owner', draft=True))
         self.assertEqual(self.mentioned_in('agent-a')['items'], [])
