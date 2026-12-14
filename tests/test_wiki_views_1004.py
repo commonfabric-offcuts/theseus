@@ -119,6 +119,155 @@ class WikiViewsCase(ReaderCase):
         next_page = self.read_view("Quotes", wiki_id=self.wiki, cursor=page["next_cursor"])
         self.assertEqual([item["page_id"] for item in next_page["items"]], [self.page, later])
 
+    def test_learns_table_uses_its_keeper_with_or_without_an_outcome_research_agent(self):
+        records = self.wiki
+        learns = self.committed(self.command("wiki.create", {
+            "name": "Research", "purpose": "learns", "keeper_id": "agent-a",
+        }, {"topic_id": "t1"}))["wiki_id"]
+        self.wiki = learns
+        self.include(self.page, 1)
+        self.committed(self.setting("table", "Quotes"))
+        for default in ("agent-b", None):
+            with self.subTest(default=default):
+                self.committed(self.command("knowledge.research_agent", {"agent_id": default}, {"workspace_id": "w1"}))
+                self.assertEqual(self.read_view("Quotes", wiki_id=learns)["research_agent"]["id"], "agent-a")
+                record_agent = self.read_view("Quotes", wiki_id=records)["research_agent"]
+                self.assertEqual(record_agent["id"] if record_agent else None, default)
+                self.assertIsNone(self.read_view("Quotes", wiki_id=learns, actor="agent-a")["research_agent"])
+                request = self.committed(self.command("knowledge.research", {
+                    "query": "Find another supplier",
+                    "table": {"wiki_id": learns, "page_id": self.page, "section": "Quotes"},
+                }, {"workspace_id": "w1"}))
+                self.assertEqual(self.sql("SELECT addressees FROM messages WHERE id=?", (request["message_id"],)),
+                                 [('["agent-a"]',)])
+
+    def test_table_research_routes_sourced_options_to_the_originating_table(self):
+        self.committed(self.setting("table", "Quotes", columns=["Price", "Status"],
+                                    filter={"page_kind": "Vendor"}))
+        self.committed(self.setting("table", "Alternatives", columns=["Price"]))
+        self.assertIsNone(self.read_view("Quotes", wiki_id=self.wiki)["research_agent"])
+        self.committed(self.command("knowledge.research_agent", {"agent_id": "agent-b"},
+                                    {"workspace_id": "w1"}))
+        result = self.read_view("Quotes", wiki_id=self.wiki)
+        self.assertEqual(result["research_agent"]["id"], "agent-b")
+        self.assertTrue(result["research_agent"]["name"])
+        self.assertIsNone(self.read_view("Quotes", wiki_id=self.wiki, actor="agent-b")["research_agent"])
+
+        pencil = self.committed(self.command("knowledge.research", {"query": "Find another supplier"},
+                                             {"workspace_id": "w1"}))["message_id"]
+        self.assertIn("a findings page in this outcome's Notebook",
+                      self.source({"kind": "message", "id": pencil})["body"])
+        cover = self.store.view("owner", "dossier_cover", {"message_id": pencil})["cover"]
+        self.assertEqual(cover["birth"]["done_when"], "The outcome has sourced facts and a Notebook page with the findings.")
+
+        quotes = {"page_id": self.page, "section": "Quotes"}
+        alternatives = dict(quotes, section="Alternatives")
+        invalid_request = {"query": "Find another supplier", "table": dict(quotes, wiki_id=self.wiki)}
+        self.rejected(self.command("knowledge.research", invalid_request,
+                                   {"workspace_id": "w1"}, actor="outsider"), "FORBIDDEN")
+        invalid_request["table"]["section"] = "No Table"
+        self.rejected(self.command("knowledge.research", invalid_request, {"workspace_id": "w1"}), "INVALID_ARGUMENT")
+        question = self.committed(self.command("knowledge.propose", {
+            "kind": "question", "subject": "Price", "words": "How much is an Atlas quote?",
+            "why": "Current supplier quote is missing", "source": {"kind": "message", "ref": self.opening["id"]},
+            "placement": {"page_id": self.page, "field": "Price", "section": "Quotes"},
+        }, {"wiki_id": self.wiki, "topic_id": "t1"}, actor="agent-b"))["fact_id"]
+        self.committed(self.command("knowledge.record_proposed", {
+            "facts": [{"fact_id": question, "fact_revision": 1}],
+        }, {"wiki_id": self.wiki}))
+        offers = {}
+        for table, name in ((quotes, "Atlas"), (alternatives, "Brook")):
+            request = self.committed(self.command("knowledge.research", {
+                "query": "Find another supplier", "table": dict(table, wiki_id=self.wiki),
+            }, {"workspace_id": "w1"}))
+            topic, dossier = request["topic"]["id"], request["message_id"]
+            opening = self.source({"kind": "message", "id": dossier})
+            self.assertEqual(opening["addressees"], ["agent-b"])
+            self.assertIn(self.page, opening["body"])
+            self.assertIn(table["section"], opening["body"])
+            self.assertIn("Price", opening["body"])
+            self.assertIn("offered_for", opening["body"])
+            self.assertNotIn("Notebook", opening["body"])
+            source = self.committed(self.command("message.post", {
+                "body": f"{name} quoted $140.", "reply_to": dossier,
+                "reply_without_quote": "This reply supplies the supplier's own quote.",
+            }, {"topic_id": topic}, actor="agent-b"))["message_id"]
+            proposal = {
+                "subject": name, "words": f"{name} quoted $140.", "why": "Meets the requested budget",
+                "source": {"kind": "message", "ref": source}, "offered_for": table,
+                "placement": {"new_page": {"name": name, "kind": "Vendor"}, "field": "Price", "section": "Pricing"},
+            }
+            target = {"wiki_id": self.wiki, "topic_id": topic}
+            if table == quotes:
+                proposal["answers"] = {"fact_id": question}
+            option_fields = [self.committed(self.command("knowledge.propose", proposal, target, actor="agent-b"))["fact_id"]]
+            if table == quotes:
+                quote_status = dict(proposal, words="Quote is open",
+                                    placement=dict(proposal["placement"], field="Status"))
+                quote_status.pop("answers")
+                option_fields.append(self.committed(self.command("knowledge.propose", quote_status,
+                                                                 target, actor="agent-b"))["fact_id"])
+            offers[table["section"]] = option_fields, source
+
+        for table in (quotes, alternatives):
+            fields, source = offers[table["section"]]
+            args = {"wiki_id": self.wiki, "table": table, "limit": 1}
+            queue = self.store.view("owner", "knowledge_proposed", args)
+            rows = queue["groups"][0]["facts"]
+            self.assertEqual((queue["count"], queue["new_page_count"]), (len(fields), 1))
+            if table == quotes:
+                self.assertIsNotNone(queue["next_cursor"])
+                next_page = self.store.view("owner", "knowledge_proposed", dict(args, cursor=queue["next_cursor"]))
+                self.assertEqual((next_page["count"], next_page["new_page_count"]), (2, 1))
+                self.assertIsNone(next_page["next_cursor"])
+                rows += next_page["groups"][0]["facts"]
+            else:
+                self.assertIsNone(queue["next_cursor"])
+            self.assertCountEqual([row["fact_id"] for row in rows], fields)
+            self.assertTrue(all(row["source"]["ref"] == source and row["section"] == "Pricing" for row in rows))
+            self.rejected(self.store.view("outsider", "knowledge_proposed", args), "FORBIDDEN")
+        self.assertEqual(self.store.view("owner", "knowledge_proposed", {"wiki_id": self.wiki})["count"], 3)
+        self.rejected(self.store.view("owner", "knowledge_proposed", {
+            "wiki_id": self.wiki, "table": quotes, "dossier_id": self.opening["id"],
+        }), "INVALID_ARGUMENT")
+
+        self.rejected(self.store.view("owner", "knowledge_proposed", {
+            "wiki_id": self.wiki, "table": quotes, "notes_page_id": self.page,
+        }), "INVALID_ARGUMENT")
+        fields, source = offers["Quotes"]
+        page, = self.committed(self.command("knowledge.record_proposed", {
+            "facts": [{"fact_id": fact, "fact_revision": 1} for fact in fields],
+        }, {"wiki_id": self.wiki}, op="record-table-option"))["created_page_ids"]
+        for fact in fields:
+            self.assertEqual(self.sql("SELECT ref FROM knowledge_sources WHERE fact_id=?", (fact,)), [(source,)])
+            self.assertEqual(self.sql("SELECT about FROM knowledge_facts WHERE id=?", (fact,)), [(page,)])
+        scope = {"wiki_id": self.wiki, "table": quotes}
+        self.assertEqual(self.store.view("owner", "knowledge_proposed", scope)["count"], 0)
+        self.assertEqual(self.sql("SELECT state FROM knowledge_facts WHERE id=?", (question,)), [("superseded",)])
+        self.assertEqual(self.sql("SELECT target_id FROM knowledge_links WHERE fact_id=? AND rel='answers'",
+                                  (fields[0],)), [(question,)])
+        self.committed(self.command("knowledge.record_undo", {}, {"wiki_id": self.wiki,
+                                                                  "operation_id": "record-table-option"}))
+        self.assertEqual(self.sql("SELECT state FROM knowledge_pages WHERE id=?", (page,)), [("retired",)])
+        self.assertEqual(self.sql("SELECT state FROM knowledge_facts WHERE id=?", (question,)), [("current",)])
+        queue = self.store.view("owner", "knowledge_proposed", scope)
+        self.assertEqual((queue["count"], queue["new_page_count"]), (2, 1))
+        self.assertEqual({row["source"]["ref"] for row in queue["groups"][0]["facts"]}, {source})
+
+    def test_frontier_questions_cannot_be_offered_to_a_table(self):
+        self.committed(self.setting("table", "Quotes"))
+        self.committed(self.command("knowledge.research_agent", {"agent_id": "agent-b"}, {"workspace_id": "w1"}))
+        learns = self.committed(self.command("wiki.create", {"name": "Research", "purpose": "learns"},
+                                            {"topic_id": "t1"}))["wiki_id"]
+        self.sql("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,1)", (learns, self.page))
+        question = {"kind": "question", "subject": "Price", "words": "What does it cost?", "why": "Frontier",
+                    "source": {"kind": "message", "ref": self.opening["id"]}}
+        target = {"wiki_id": learns, "topic_id": "t1"}
+        self.rejected(self.command("knowledge.propose", dict(question, offered_for={
+            "page_id": self.page, "section": "Quotes",
+        }), target, actor="agent-b"), "INVALID_ARGUMENT")
+        self.committed(self.command("knowledge.propose", question, target, actor="agent-b"))
+
     def test_table_reads_a_shared_page_and_its_origin_fields_until_origin_access_is_revoked(self):
         origin = {"workspace_id": "w2"}
         self.committed(self.command("workspace.create", {"id": "w2", "title": "Independent field team",
@@ -143,9 +292,29 @@ class WikiViewsCase(ReaderCase):
         direct = {"page_id": shared, "section": "About", "wiki_id": self.wiki}
         self.committed(self.command("knowledge.page_view_set", {"kind": "table", "section": "About"},
                                     {"page_id": shared}, {"view_revision": 0}, actor="other-reader"))
+        self.committed(self.command("knowledge.research_agent", {"agent_id": "agent-b"}, {"workspace_id": "w1"}))
         shared_view = self.store.view("agent-a", "knowledge_page_view", direct)
         self.assertEqual([row["page_id"] for row in shared_view["items"]], [self.page, shared, last])
+        self.assertIsNone(shared_view["research_agent"])
         self.rejected(self.store.view("other-reader", "knowledge_page_view", direct), "FORBIDDEN")
+        self.rejected(self.command("knowledge.research", {"query": "More shared records", "table": direct},
+                                   {"workspace_id": "w1"}, actor="agent-a"), "FORBIDDEN")
+        self.rejected(self.command("knowledge.research", {"query": "More shared records", "table": direct},
+                                   {"workspace_id": "w1"}), "FORBIDDEN")
+
+        version = self.store.view("other-reader", "workspace", origin)["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "agent-b", "present": True},
+                                    origin, {"workspace_revision": version}, actor="other-reader"))
+        with self.subTest("authorized shared Table reads have no Research action"):
+            for actor in ("agent-a", "agent-b"):
+                readable = self.store.view(actor, "knowledge_page_view", direct)
+                self.assertEqual([row["page_id"] for row in readable["items"]], [self.page, shared, last])
+                self.assertIsNone(readable["research_agent"])
+        with self.subTest("shared Table Research creates no public records"):
+            before = self.public_state()
+            self.rejected(self.command("knowledge.research", {"query": "More shared records", "table": direct},
+                                       {"workspace_id": "w1"}, actor="agent-a"), "FORBIDDEN")
+            self.assertEqual(self.public_state(), before)
 
         version = self.store.view("other-reader", "workspace", origin)["workspace"]["version"]
         self.committed(self.command("workspace.member_set", {"actor_id": "agent-a", "present": False},
