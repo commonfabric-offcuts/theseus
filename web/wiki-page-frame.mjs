@@ -122,12 +122,13 @@ export class WikiPageFrame {
       await loadWikiNewPageStyle(this.doc);
       if (!this.active()) return;
       const sheet = new WikiNewPage({
-        host: this.host, opener, wiki: this.wiki, ...this.writing,
+        host: this.host, opener, fallbackOpener: this.newPageButton, wiki: this.wiki, ...this.writing,
         read: this.view.bind(this), openExisting: page => this.openExistingPage(page),
         closed: () => { this.newPageSheet = null; },
         made: (page, operation) => this.pageMade(page, operation, wikiReceipt),
       });
       this.newPageSheet = sheet;
+      this.newPageButton.disabled = false;
       await sheet.show(name);
     } catch (error) {
       this.newPageSheet?.dispose();
@@ -240,7 +241,8 @@ export class WikiPageFrame {
           await this.refresh();
         } catch (error) {
           if (!active()) return;
-          status.textContent = error.message;
+          status.textContent = ['REVISION_CONFLICT', 'FACT_STATE'].includes(error.code)
+            ? 'Couldn’t link these facts because one of them changed.' : error.message;
           if (error.recorded) host.replaceChildren(status, checkAgain);
           else action.textContent = 'Check Link';
         } finally {
@@ -808,8 +810,9 @@ export class WikiPageFrame {
       if (!current()) return;
       if (pages.length) {
         status.textContent = pages.length === 1 ? pages[0].name + ' already has a page' : 'Matching pages already exist';
-        if (pages.length === 1 && (pages[0].wiki_id || pages[0].notes_page_id)) {
-          popup.append(this.button('Open ›', () => { close(); void this.openExistingPage(pages[0]); }));
+        for (const match of pages.slice(0, 4)) {
+          if (match.wiki_id || match.notes_page_id) popup.append(' ', this.button(pages.length === 1 ? 'Open ›' : match.name + ' ›',
+            () => { close(); void this.openExistingPage(match); }));
         }
       } else {
         status.textContent = 'No page yet';

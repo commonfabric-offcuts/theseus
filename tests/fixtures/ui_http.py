@@ -1078,6 +1078,18 @@ def main():
                             extra = command("knowledge.add", "wiki-create-other-mention", {
                                 "subject": "Visit", "words": "Milo saw " + marked + ".", "sources": [],
                             }, topic)["result"]
+                            for family_name in ("North", "West"):
+                                command("knowledge.wiki_page_create", "wiki-create-taylor-" + family_name, {
+                                    "name": "Taylor " + family_name, "kind": "Person", "allow_duplicate": False,
+                                    "instructions": "", "attachments": [], "photo_ref": None,
+                                }, {"wiki_id": wiki})
+                            ambiguous = command("knowledge.add", "wiki-create-ambiguous-name", {
+                                "subject": "Visits", "words": "Taylor visited on Sunday.",
+                                "sources": [], "names": ["Taylor"],
+                            }, topic)["result"]
+                            command("knowledge.place", "wiki-create-ambiguous-place", {
+                                "page_id": pages["Pet"], "field": "Visits", "section": "About",
+                            }, {"fact_id": ambiguous["fact_id"]}, {"fact_revision": ambiguous["fact_revision"]})
                             answer.update(marked=marked, original=pages["Pet"], mention=fact["fact_id"], keeper=keeper,
                                           unplaced_mention=extra["fact_id"])
                         if request.get("notes"):
@@ -1107,6 +1119,9 @@ def main():
                             "source": source,
                             "placement": {"page_id": request["page"], "section": "About", "field": "Office hours"},
                         }, {"wiki_id": request["wiki"], "topic_id": "t1"}, sender=request["keeper"])
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_pin_match":
+                        answer = command("knowledge.pin", "wiki-create-pin-match", {"pinned": True},
+                                         {"fact_id": request["fact"]}, {"fact_revision": 1})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_correct":
                         answer = command("knowledge.supersede", "wiki-frame-correct", {
                             "subject": "Vet", "words": "Harbor health checked again", "sources": [],

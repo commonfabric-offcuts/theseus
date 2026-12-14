@@ -234,11 +234,30 @@ try {
   assert.equal(await frame.locator('.wiki-page-avatar').textContent(), 'PP');
   if (marked) {
     report.phase = 'create from an unlinked name and undo only the links';
-    await frame.getByRole('button', { name: /^Milo\b/ }).click();
-    await frame.getByRole('button', { name: marked, exact: true }).click();
+    const milo = frame.getByRole('button', { name: /^Milo\b/ });
+    await milo.click();
+    await frame.getByRole('button', { name: 'Taylor', exact: true }).click();
+    const matches = frame.getByRole('dialog', { name: 'Taylor', exact: true });
+    await matches.getByRole('button', { name: 'Taylor West ›' }).waitFor();
+    await matches.getByRole('button', { name: 'Taylor North ›' }).click();
+    await frame.getByRole('heading', { name: 'Taylor North', exact: true }).waitFor();
+    await milo.click();
+    const nameButton = frame.getByRole('button', { name: marked, exact: true });
+    await nameButton.click();
     const nameOffer = frame.getByRole('dialog', { name: marked, exact: true });
     await nameOffer.getByText('No page yet', { exact: true }).waitFor();
-    await nameOffer.getByRole('button', { name: 'Make a page for ' + marked }).click();
+    const make = nameOffer.getByRole('button', { name: 'Make a page for ' + marked });
+    const oldNameButton = await nameButton.elementHandle();
+    await make.click();
+    await sheet.waitFor();
+    committed(await control({ method: 'wiki_frame_rename', page: original, name: 'Milo the cat' }));
+    await page.waitForFunction(button => !button.isConnected, oldNameButton);
+    await oldNameButton.dispose();
+    await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await sheet.waitFor({ state: 'hidden' });
+    assert.equal(await open.evaluate(button => button === document.activeElement), true);
+    await nameButton.click();
+    await make.click();
     await sheet.waitFor();
     assert.equal(await name.inputValue(), marked);
     await note.fill('Office hours are Tuesday mornings.');
@@ -251,6 +270,13 @@ try {
     await frame.getByRole('heading', { name: marked, exact: true }).waitFor();
     await page.getByText('Made page “' + marked + '”', { exact: true }).waitFor();
     await frame.getByText('Archivist found 2 facts that mention ' + marked + '. Link them to this page?').waitFor();
+    committed(await control({ method: 'wiki_frame_pin_match', fact: unplaced }));
+    const [stale] = await Promise.all([
+      receipt('knowledge.page_link'), frame.getByRole('button', { name: 'Link 2', exact: true }).click(),
+    ]);
+    assert.equal(stale.error?.code, 'REVISION_CONFLICT');
+    await frame.getByText('Couldn’t link these facts because one of them changed.', { exact: true }).waitFor();
+    await frame.getByRole('button', { name: 'Check for mentions', exact: true }).click();
     const link = receipt('knowledge.page_link');
     await frame.getByRole('button', { name: 'Link 2', exact: true }).click();
     const linked = committed(await link);
@@ -279,6 +305,7 @@ try {
     assert.equal((await view('knowledge_fact', { fact_id: draft.fact_id })).fact.state, 'proposed');
     await page.keyboard.press('Escape');
     report.verified.push('The keeper receives the saved description and its facts stay proposed when the reader opens Review');
+    report.verified.push('Cancel restores focus after a refresh, matching pages open, and a stale Link can be checked again');
     report.verified.push('An unlinked marked name prefills Create, and Link Undo keeps the new page and original placement');
   }
   await finishReads(page);
