@@ -101,6 +101,10 @@ try {
           if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
           await chat.waitFor();
         };
+        const revealAfterNavigation = async () => {
+          if (phone) await page.locator('#rail-open[aria-expanded="false"]').waitFor();
+          await reveal();
+        };
         await reveal();
         await outcome.locator('.ol-topic-more:visible').waitFor();
         assert.equal(await outcome.locator('.ol-topic-more').textContent(), '＋ 1 more topic');
@@ -164,7 +168,7 @@ try {
         assert.equal(await chat.evaluate(el => document.activeElement === el), true);
         await page.keyboard.press('Enter');
         await page.waitForURL(url => url.searchParams.get('topic') === conversation.topic_id);
-        await reveal();
+        await revealAfterNavigation();
         await footer.locator('.ol-conversation-control[aria-current="page"]').waitFor();
 
         await done.click();
@@ -198,7 +202,7 @@ try {
 
         await outcome.locator(`a[data-topic-id="${topics.at(-1).id}"]`).click();
         await page.waitForURL(url => url.searchParams.get('topic') === topics.at(-1).id);
-        await reveal();
+        await revealAfterNavigation();
         const dossier = outcome.locator(`.ol-dossier[data-dossier-id="${dossierId}"]`);
         const starredPage = outcome.locator(`.ol-page[data-page-id="${pageId}"]`);
         await dossier.waitFor();
