@@ -511,7 +511,34 @@ body:has(.wiki-proposal-queue, .wiki-page-offer) .wiki-proposal-notice { bottom:
 .wiki-view-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .wiki-view-actions[hidden] { display: none; }
 .wiki-view-edit, .wiki-view-edit label { display: grid; gap: .35rem; }
-.wiki-view-edit input, .wiki-view-edit select { min-width: 0; }
+.wiki-view-edit { margin-block-start: .6rem; padding-block-start: .6rem; border-block-start: 1px solid var(--knowledge-line); }
+.wiki-view-edit label {
+  grid-template-columns: 4.6rem minmax(0, 1fr);
+  align-items: center;
+  color: var(--knowledge-muted);
+  font-size: .85rem;
+}
+.wiki-view-edit :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.1rem;
+  padding: .25rem .5rem;
+  border: 1px solid var(--knowledge-line);
+  border-radius: .4rem;
+  background: transparent;
+  color: var(--knowledge-ink);
+  font: inherit;
+  color-scheme: dark;
+}
+:root[data-look=paper] .wiki-view-edit :is(input, select) { color-scheme: light; }
+.wiki-view-edit :is(input, select):focus-visible { outline: 2px solid var(--knowledge-accent); outline-offset: 1px; }
+.wiki-view-edit option { color: CanvasText; background: Canvas; }
+.wiki-view-edit .wiki-view-actions { justify-content: flex-end; }
+@media (max-width: 760px), (pointer: coarse) {
+  .wiki-view-edit :is(input, select) { min-height: 44px; font-size: 16px; }
+}
+.wiki-view-edit .knowledge-status:empty { display: none; }
 
 .wiki-timeline {
   display: grid;

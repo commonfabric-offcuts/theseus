@@ -10,7 +10,7 @@ const dateInput = value => {
 };
 
 export class WikiSectionView {
-  constructor({ host, render, more, page, section, card, tellArchivist, canTellArchivist, tellUnavailable, refresh }) {
+  constructor({ host, render, more, page, section, card, tellArchivist, canTellArchivist, keeperName, tellUnavailable, refresh }) {
     Object.assign(this, { host, render, more, page, section, card, tellArchivist, refresh });
     const bar = this.node('div', 'wiki-view-bar');
     this.heading = this.node('h3', 'knowledge-small-caps', section);
@@ -23,11 +23,11 @@ export class WikiSectionView {
     this.title = this.node('p', 'wiki-view-popover-title');
     this.details = this.node('dl', 'wiki-view-details');
     this.edit = this.button('Edit view…', () => this.editSettings());
-    this.ask = this.button('Ask archivist to change it…', () => {
+    this.ask = this.button('', () => {
       this.setGearOpen(false);
       this.tellArchivist(this.page, { prefill: 'Change the ' + this.section + ' view: ', opener: this.gearButton });
     });
-    this.setTellAvailable(canTellArchivist);
+    this.setTellAvailable(canTellArchivist, keeperName);
     this.actions = this.node('div', 'wiki-view-actions');
     this.actions.append(this.edit, this.ask);
     this.popover.append(this.title, this.details, this.actions);
@@ -52,7 +52,9 @@ export class WikiSectionView {
     }, { signal: this.dismissal.signal });
   }
 
-  setTellAvailable(available) {
+  setTellAvailable(available, keeper) {
+    const label = 'Ask ' + (keeper ?? 'the keeper') + ' to change it…';
+    if (this.ask.textContent !== label) this.ask.textContent = label;
     this.ask.disabled = !available;
   }
 

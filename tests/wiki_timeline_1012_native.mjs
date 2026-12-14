@@ -17,6 +17,8 @@ try {
   const { origin, actor } = await control({ method: 'ready' });
   const day = Date.parse(new Date().toISOString().slice(0, 10));
   const { page: wikiPage, wiki, keeper } = await control({ method: 'wiki_timeline_setup', day });
+  const wikiInfo = await control({ method: 'agent_view', actor, name: 'knowledge_wiki', args: { wiki_id: wiki } });
+  const keeperName = wikiInfo.wiki.keeper.name;
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, hasTouch: engine === 'webkit', colorScheme: 'dark', timezoneId: 'UTC' });
   page.setDefaultTimeout(12000);
@@ -169,8 +171,13 @@ try {
   await gear.focus();
   await gear.press('Space');
   await frame.getByText('Earliest first', { exact: true }).waitFor();
-  await frame.getByRole('button', { name: 'Edit view…' }).click();
-  await frame.getByRole('combobox', { name: 'Order', exact: true }).selectOption('reverse_date');
+  const editView = frame.getByRole('button', { name: 'Edit view…', exact: true });
+  const viewForm = frame.locator('.wiki-view-edit');
+  await editView.click();
+  const order = frame.getByRole('combobox', { name: 'Order', exact: true });
+  assert.equal(await order.evaluate(select => getComputedStyle(select).borderTopWidth), '1px');
+  await page.screenshot({ path: join(output, 'timeline-edit-desktop.png') });
+  await order.selectOption('reverse_date');
   await frame.getByRole('button', { name: 'Save view' }).click();
   await timeline.getByRole('button', { name: 'Follow-up 19' }).waitFor();
   assert.equal(await facts.first().textContent(), 'Follow-up 19');
@@ -186,7 +193,12 @@ try {
   assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390, JSON.stringify(bounds));
   await page.screenshot({ path: join(output, 'timeline-phone.png') });
 
-  const ask = frame.getByRole('button', { name: 'Ask archivist to change it…', exact: true });
+  await editView.click();
+  assert.ok(await viewForm.locator('input, select').evaluateAll(fields => fields.every(field =>
+    field.getBoundingClientRect().height >= 44 && getComputedStyle(field).fontSize === '16px')));
+  await page.screenshot({ path: join(output, 'timeline-edit-phone.png') });
+  await viewForm.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const ask = frame.getByRole('button', { name: 'Ask ' + keeperName + ' to change it…', exact: true });
   const sheet = page.locator('#new-message-sheet[open]');
   const field = sheet.locator('#inline-writing-body');
   const subject = sheet.getByRole('button', { name: 'Remove subject: Pier redevelopment' });
@@ -261,8 +273,9 @@ try {
 
   await control({ method: 'wiki_timeline_remove_keeper', wiki });
   await frame.getByText('No one keeps this wiki yet', { exact: true }).waitFor();
-  if (!await ask.isVisible()) await press(gear);
-  assert.equal(await ask.isDisabled(), true);
+  const noKeeperAsk = frame.getByRole('button', { name: 'Ask the keeper to change it…', exact: true });
+  if (!await noKeeperAsk.isVisible()) await press(gear);
+  assert.equal(await noKeeperAsk.isDisabled(), true);
   report.checkedComposer.noKeeperDisabled = true;
 
   assert.deepEqual(report.pageErrors, []);

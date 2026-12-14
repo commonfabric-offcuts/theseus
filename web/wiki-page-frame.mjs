@@ -529,7 +529,7 @@ export class WikiPageFrame {
 
   paintTell() {
     const available = this.canTellArchivist();
-    this.sectionView?.setTellAvailable(available);
+    this.sectionView?.setTellAvailable(available, this.wiki.keeper?.name);
     if (!this.tellButton || !this.page) return;
     const keeper = this.wiki.keeper;
     const button = this.tellButton;
@@ -711,6 +711,7 @@ export class WikiPageFrame {
       this.sectionView = new WikiSectionView({
         host: list, render: renderView, page, section, card: this.card,
         tellArchivist: this.tellArchivist.bind(this), canTellArchivist: this.canTellArchivist(page),
+        keeperName: this.wiki.keeper?.name,
         tellUnavailable: page.topic_id !== this.wiki.topic_id ? sharedPageTellHint : null,
         more: next => this.loadSection(next),
         refresh: () => this.loadSection(null, this.view.bind(this)),
