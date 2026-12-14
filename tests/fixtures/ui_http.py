@@ -1364,8 +1364,10 @@ def main():
                             "page_id": request["other"], "field": "News", "section": "Other",
                         }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                     elif "--wiki-research-sections-fixture" in sys.argv and request["method"] == "wiki_research_sections_setup":
-                        from fixtures.research_home_sections_1153 import setup
+                        from fixtures.research_home_sections_1153 import list_sample, setup
                         answer = setup(command, store, path, actor, sources[0]["id"], records=request.get("records", False))
+                        if request.get("list_sample"):
+                            answer = list_sample(command, answer)
                     elif "--wiki-research-sections-fixture" in sys.argv and request["method"] == "wiki_research_sections_add":
                         from fixtures.research_home_sections_1153 import add_section_fact
                         answer = add_section_fact(command, request["page"], "agent", "Water levels",
