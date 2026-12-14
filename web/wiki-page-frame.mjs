@@ -188,12 +188,15 @@ export class WikiPageFrame {
     const current = () => this.active() && !controller.signal.aborted;
     const args = { wiki_id: this.wiki.id, ...(cursor ? { cursor } : {}) };
     this.moreContents.disabled = true;
-    this.contentsStatus.textContent = 'Loading Contents…';
+    if (!read) this.contentsStatus.textContent = 'Loading Contents…';
     try {
       const result = await (read ? read('knowledge_wiki_contents', args)
         : this.view('knowledge_wiki_contents', args, controller.signal, current));
       if (!current()) return;
       if (result.wiki.id !== this.wiki.id) throw Error('Contents belong to a different wiki.');
+      // In the stacked layout the rail can move a pressed row below it.
+      if (this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)').matches &&
+          !await this.waitForSectionPress(current)) return;
       const previousName = this.wiki.name;
       this.wiki = result.wiki;
       this.keeper.update(result.wiki, result.topic_revision, result.can_manage);
@@ -440,6 +443,7 @@ export class WikiPageFrame {
     this.sections = [];
     this.sectionCursor = null;
     this.sectionPages = 1;
+    this.sectionRowPages = 1;
     const controller = this.pageAbort = new AbortController();
     const current = () => this.active() && !controller.signal.aborted;
     if (!this.searchBox.value.trim()) this.paintContents();
@@ -682,23 +686,57 @@ export class WikiPageFrame {
     this.sectionView = null;
   }
 
-  async loadConfiguredSection({ page, section, list, cursor, read, current, status }) {
-    const args = { wiki_id: this.wiki.id, page_id: page.id, section, ...(cursor ? { cursor } : {}) };
-    const answer = await read('knowledge_page_view', args);
-    if (!current()) return true;
-    if (answer.page_id !== page.id || answer.section !== section) {
-      throw Error('The view belongs to a different section.');
+  async waitForSectionPress(current) {
+    const pressHold = this.proposals?.pressHold;
+    while (current() && this.sectionList && pressHold?.within(this.sectionList)) await pressHold.over();
+    return current();
+  }
+
+  async readMoreSectionRows(first, name, args, depth, read, current, check) {
+    if (depth === 1 || !first.next_cursor) return first;
+    const items = [...first.items];
+    let cursor = first.next_cursor;
+    const seen = new Set();
+    for (let page = 1; cursor && page < depth; page += 1) {
+      const key = JSON.stringify(cursor);
+      if (seen.has(key)) break;
+      seen.add(key);
+      const next = await read(name, { ...args, cursor });
+      if (!current()) return null;
+      check(next);
+      items.push(...next.items);
+      cursor = next.next_cursor;
     }
-    const renderer = viewRenderers[answer.view?.kind];
+    if (cursor && seen.has(JSON.stringify(cursor))) cursor = null;
+    return { ...first, items, next_cursor: cursor };
+  }
+
+  async loadConfiguredSection({ page, section, list, cursor, depth, read, current, status }) {
+    const args = { wiki_id: this.wiki.id, page_id: page.id, section, ...(cursor ? { cursor } : {}) };
+    const first = await read('knowledge_page_view', args);
+    if (!current()) return true;
+    const check = answer => {
+      if (answer.page_id !== page.id || answer.section !== section) throw Error('The view belongs to a different section.');
+      if (answer.view?.view_revision !== first.view?.view_revision) throw Error('The view settings changed while reading rows.');
+    };
+    check(first);
+    const renderer = viewRenderers[first.view?.kind];
     if (renderer) this.sectionsWithViews.add(section);
     else this.sectionsWithViews.delete(section);
     if (!renderer || this.fieldMode) {
       if (this.sectionView) {
+        if (!await this.waitForSectionPress(current)) return true;
         this.clearSectionView();
         this.sectionSnapshot = null;
       }
+      if (cursor) {
+        await this.loadSection();
+        return true;
+      }
       return false;
     }
+    const answer = await this.readMoreSectionRows(first, 'knowledge_page_view', args, depth, read, current, check);
+    if (!answer || !await this.waitForSectionPress(current)) return true;
     if (this.sectionView && (this.sectionView.page.id !== page.id ||
         this.sectionView.section !== section || this.sectionView.host !== list ||
         this.sectionView.view?.kind !== answer.view.kind)) {
@@ -706,7 +744,7 @@ export class WikiPageFrame {
     }
     if (!this.sectionView) {
       const [{ WikiSectionView }, { renderView }] = await Promise.all([import('./wiki-section-view.mjs'), renderer()]);
-      if (!current()) return true;
+      if (!await this.waitForSectionPress(current)) return true;
       this.sectionSnapshot = null;
       this.sectionView = new WikiSectionView({
         host: list, render: renderView, page, section, card: this.card,
@@ -720,6 +758,7 @@ export class WikiPageFrame {
     status.remove();
     this.sectionView.page = page;
     this.sectionView.update(answer, Boolean(cursor));
+    if (cursor) this.sectionRowPages += 1;
     return true;
   }
 
@@ -746,7 +785,7 @@ export class WikiPageFrame {
     if (!cursor && !refresh) {
       this.clearSectionView();
       this.sectionSnapshot = null;
-      this.sectionHasLaterPage = false;
+      this.sectionRowPages = 1;
       clear();
     }
     const page = this.page, section = this.section;
@@ -758,8 +797,9 @@ export class WikiPageFrame {
     }
     try {
       const readSection = read ?? ((name, args) => this.view(name, args, controller.signal, current));
+      const depth = refresh && !cursor ? this.sectionRowPages : 1;
       if ((!cursor || this.sectionView) &&
-          await this.loadConfiguredSection({ page, section, list, cursor, read: readSection, current, status })) {
+          await this.loadConfiguredSection({ page, section, list, cursor, depth, read: readSection, current, status })) {
         if (current()) {
           if (placed) placed.hidden = false;
           if (refresh && this.card.cardSnapshot) await this.card.rereadCard(read);
@@ -768,21 +808,27 @@ export class WikiPageFrame {
       }
       if (!current()) return;
       const args = { wiki_id: this.wiki.id, page_id: page.id, section, ...(cursor ? { cursor } : {}) };
-      const answer = await (read ? read('knowledge_page', args)
-        : this.view('knowledge_page', args, controller.signal, current));
+      const check = answer => {
+        if (answer.page.id !== page.id) throw Error('The facts belong to a different page.');
+      };
+      const first = await readSection('knowledge_page', args);
       if (!current()) return;
-      if (answer.page.id !== page.id) throw Error('The facts belong to a different page.');
+      check(first);
+      const answer = await this.readMoreSectionRows(first, 'knowledge_page', args, depth, readSection, current, check);
+      if (!answer || !await this.waitForSectionPress(current)) return;
       if (placed && !cursor) placed.hidden = !answer.items.length;
       if (!cursor) {
         const snapshot = JSON.stringify([answer.items, answer.next_cursor]);
-        if (refresh && !cancelledMore && !this.sectionHasLaterPage && snapshot === this.sectionSnapshot) {
+        if (refresh && !cancelledMore && snapshot === this.sectionSnapshot) {
           if (this.card.cardSnapshot) await this.card.rereadCard(read);
           return;
         }
         this.sectionSnapshot = snapshot;
-        this.sectionHasLaterPage = false;
         if (refresh) clear();
-      } else this.sectionHasLaterPage = true;
+      } else {
+        this.sectionRowPages += 1;
+        this.sectionSnapshot = null;
+      }
       status.remove();
       for (const fact of answer.items) {
         const item = this.node('div', 'wiki-section-fact');
@@ -883,22 +929,23 @@ export class WikiPageFrame {
       const changed = JSON.stringify(first.page) !== JSON.stringify(this.page);
       const tabsChanged = JSON.stringify(sections) !== JSON.stringify(this.sections)
         || Boolean(cursor) !== Boolean(this.sectionCursor);
+      if ((changed || tabsChanged || this.proposedCount || this.pageOffer) &&
+          !await this.waitForSectionPress(current)) return;
       this.page = first.page;
       this.sections = sections;
       this.sectionCursor = cursor;
       const selected = this.section;
       if (!sections.includes(this.section) && this.section !== 'Notes') {
         this.section = sections.find(name => name !== 'Notes') ?? 'Notes';
+        this.sectionRowPages = 1;
       }
       if (changed) this.paintPage();
       else if (tabsChanged) this.paintTabs(this.tabs.contains(this.doc.activeElement));
       await this.refreshOffer();
       if (!current()) return;
       if (changed || this.section !== selected || this.section === section) {
-        if (changed || this.section !== selected) {
-          this.sectionSnapshot = null;
-          this.closeFact();
-        }
+        if (changed || this.section !== selected) this.sectionSnapshot = null;
+        if (this.section !== selected) this.closeFact();
         await this.loadSection(null, read);
       }
     } catch (error) {
