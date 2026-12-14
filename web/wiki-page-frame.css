@@ -7,6 +7,7 @@
   --knowledge-amber: #e2b45f;
 }
 :root[data-look=paper] .topic-knowledge .wiki-page-frame { --knowledge-amber: #b27a17; }
+:root[data-look=paper] .wiki-page-frame input[type=checkbox]{color-scheme:light}
 
 [data-topic-wiki] :is(#things, #things-open, .things-backdrop) { display: none; }
 
