@@ -163,6 +163,8 @@ export class WikiProposed {
     return answer;
   }
 
+  pressing() { return this.pressHold?.within(this.pressRegion ?? this.host); }
+
   async load(queue, setAside = false, more = false) {
     queue.controller?.abort();
     const controller = queue.controller = new AbortController();
@@ -176,7 +178,7 @@ export class WikiProposed {
     queue.loading = true;
     if (this.table) queue.loadingMore ||= more;
     queue.error = null;
-    if (!this.pressHold?.within(this.host)) this.updateControls();
+    if (!this.pressing()) this.updateControls();
     let answer, failure;
     const groups = [];
     try {
@@ -198,7 +200,7 @@ export class WikiProposed {
     const apply = () => {
       if (!current()) return;
       // A second press may start before the first release callback runs.
-      if (this.pressHold?.within(this.host) && failure?.details?.error?.code !== 'FORBIDDEN') {
+      if (this.pressing() && failure?.details?.error?.code !== 'FORBIDDEN') {
         void this.pressHold.over().then(apply);
         return;
       }

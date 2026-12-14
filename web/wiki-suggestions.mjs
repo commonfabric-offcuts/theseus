@@ -19,7 +19,14 @@ export class WikiSuggestions {
     const cursor = more ? this.cursor : null;
     if (more && (!cursor || this.loading)) return;
     this.dispose();
+    const reading = this.reading = new AbortController();
+    const current = () => queue.current() && !reading.signal.aborted;
+    const unheld = async () => {
+      while (current() && queue.pressing()) await queue.pressHold.over();
+      return current();
+    };
     if (!queue.hasSuggestions) {
+      if (!await unheld()) return;
       this.items = [];
       this.count = 0;
       this.selected = this.cursor = null;
@@ -28,8 +35,6 @@ export class WikiSuggestions {
       this.paint();
       return;
     }
-    const reading = this.reading = new AbortController();
-    const current = () => queue.current() && !reading.signal.aborted;
     this.loading = true;
     try {
       const answer = await queue.read('knowledge_wiki_suggestions', {
@@ -50,7 +55,7 @@ export class WikiSuggestions {
     } catch (error) {
       if (current()) this.error = error.message || 'Couldn’t read possible wikis.';
     } finally {
-      if (current()) {
+      if (await unheld()) {
         this.loading = false;
         this.paint();
       }

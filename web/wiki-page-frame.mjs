@@ -744,11 +744,11 @@ export class WikiPageFrame {
     const current = () => this.active() && this.offerHost === host && !this.offerDismissed;
     try {
       const { WikiProposed } = await import('./wiki-proposed.mjs');
-      if (!current()) return;
+      if (!await this.canPaintWikiList(this.pageBody, current)) return;
       const keeper = this.wiki.keeper;
       const offer = new WikiProposed({
         ...this.proposals, host, wikiId: this.wiki.id, topicId: this.wiki.topic_id, current,
-        offerPage: pageId, keeperName: keeper?.name,
+        pressRegion: this.pageBody, offerPage: pageId, keeperName: keeper?.name,
         pendingKey,
         read: this.read, wikiCurrent: () => this.active(),
         countChanged: () => {},
@@ -1220,7 +1220,18 @@ export class WikiPageFrame {
   }
 
   async refresh(read = this.view.bind(this)) {
-    await this.loadContents(null, read);
+    const contents = this.loadContents(null, read);
+    if (this.sectionView?.view?.kind === 'table') {
+      // A press on a stacked Contents layout can defer its paint. The mounted
+      // Table still reads offers while held and protects its own paint.
+      await Promise.all([contents, this.refreshPage(read)]);
+      return;
+    }
+    await contents;
+    return this.refreshPage(read);
+  }
+
+  async refreshPage(read) {
     if (this.proposalQueue) return this.proposalQueue.refresh();
     if (!this.pageId) return this.researchHome?.load(read);
     if (!this.page || this.page.id !== this.pageId) return this.openPage(this.pageId, false, read);
@@ -1262,16 +1273,16 @@ export class WikiPageFrame {
         this.paintPage();
         if (oldList !== this.sectionList) this.discussions?.closeIn(oldList);
       } else if (tabsChanged) this.paintTabs(this.tabs.contains(this.doc.activeElement));
-      await this.refreshOffer();
       if (!current()) return;
-      const footer = this.footer.read(read);
+      const adjacent = [this.refreshOffer(), this.footer.read(read)];
       if (changed || this.section !== selected || this.section === section) {
         if (this.section !== selected) {
           this.sectionSnapshot = null;
           this.closeFact();
         }
-        await Promise.all([this.loadSection(null, read), footer]);
-      } else await footer;
+        adjacent.push(this.loadSection(null, read));
+      }
+      await Promise.all(adjacent);
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code !== 'FORBIDDEN') throw error;
