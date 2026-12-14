@@ -228,7 +228,14 @@ try {
       const pressThrough = async (target, place, words) => {
         await target.scrollIntoViewIfNeeded();
         const original = await target.elementHandle();
-        const { x, y, width, height } = await target.boundingBox();
+        const point = await target.evaluate(node => {
+          for (const rect of node.getClientRects()) {
+            const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+            if (node.contains(document.elementFromPoint(x, y))) return { x, y };
+          }
+          return null;
+        });
+        assert.ok(point, 'the held pointer must start on an actual fragment of ' + place);
         const completed = page.waitForResponse(async response => {
           if (new URL(response.url()).pathname !== '/api/view') return false;
           const { name, args } = response.request().postDataJSON();
@@ -237,7 +244,7 @@ try {
           if (!viewMatches) return false;
           return (await response.json().catch(() => ({}))).items?.some(item => item.words === words);
         });
-        await page.mouse.move(x + width / 2, y + height / 2);
+        await page.mouse.move(point.x, point.y);
         await page.mouse.down();
         try {
           const result = await control({ method: 'wiki_panels_neighbor', key: engine + '-' + place,
@@ -246,6 +253,8 @@ try {
           await completed;
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           assert.equal(await original.evaluate(node => node.isConnected), true, place + ' keeps the held control');
+          assert.equal(await original.evaluate((node, at) => node.contains(document.elementFromPoint(at.x, at.y)), point),
+            true, place + ' keeps the same target under the pointer');
         } finally {
           await page.mouse.up();
           await original.dispose();
@@ -255,6 +264,7 @@ try {
       await pressThrough(radio, 'pinned', 'A neighboring pin was added.');
       await factCard.getByText('The radio uses channel four.', { exact: true }).waitFor();
       await closeCard.click();
+      await factCard.waitFor({ state: 'hidden' });
       await operations.getByRole('button', { name: 'A neighboring pin was added.', exact: true }).waitFor();
       const pinDiscussion = operations.getByRole('button', { name: 'Discuss Radio', exact: true });
       await press(pinDiscussion);
@@ -272,16 +282,19 @@ try {
       await press(prose.getByRole('button', { name: 'View fact: Lena Grove arrives tomorrow.', exact: true }));
       await factCard.getByText('Lena Grove arrives tomorrow.', { exact: true }).waitFor();
       await closeCard.click();
+      await factCard.waitFor({ state: 'hidden' });
       await pressThrough(prose.getByRole('button', { name: 'The desk is upstairs.', exact: true }),
         'prose', 'A neighboring sentence joins the paragraph.');
       await factCard.getByText('The desk is upstairs.', { exact: true }).waitFor();
       await closeCard.click();
+      await factCard.waitFor({ state: 'hidden' });
 
       await press(frame.getByRole('button', { name: 'Fields', exact: true }));
       await pressThrough(fields.getByRole('button', { name: 'Upstairs', exact: true }),
         'fields', 'A neighboring field was added.');
       await factCard.getByText('The desk is upstairs.', { exact: true }).waitFor();
       await closeCard.click();
+      await factCard.waitFor({ state: 'hidden' });
       const deskRow = fields.locator('.wiki-field-row').filter({ hasText: 'Desk' });
       const deskDiscussion = deskRow.getByRole('button', { name: 'Discuss Desk', exact: true });
       await deskDiscussion.scrollIntoViewIfNeeded();
@@ -316,6 +329,7 @@ try {
         'footer', 'A newly linked fact joins the footer.');
       await factCard.getByText('Harbor reference 11.', { exact: true }).waitFor();
       await closeCard.click();
+      await factCard.waitFor({ state: 'hidden' });
     }
     await press(footer.getByText('Mentioned in', { exact: true }));
     await press(logMention);

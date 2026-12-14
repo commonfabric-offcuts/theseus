@@ -22,6 +22,7 @@ try {
   const frame = page.locator('.wiki-page-frame');
   await frame.getByRole('button', { name: name + ' New', exact: true }).click();
   await frame.getByRole('tab', { name: 'About', exact: true }).click();
+  await frame.getByRole('button', { name: 'Fields', exact: true }).click();
   const button = frame.getByRole('button', { name: 'Discuss Work', exact: true });
   await button.scrollIntoViewIfNeeded();
   await page.evaluate(async url => {
