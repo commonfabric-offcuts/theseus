@@ -722,6 +722,11 @@ export class WikiPageFrame {
     this.readMode.setAttribute('aria-pressed', String(!fields));
     this.fieldsMode.setAttribute('aria-pressed', String(fields));
     this.sectionList.toggleAttribute('data-fields', fields);
+    const mode = fields ? 'fields' : 'read';
+    for (const host of this.sectionList.querySelectorAll('[data-question-mode="' + mode + '"]')) {
+      const action = this.questionRows.get(host.dataset.questionFact)?.root;
+      if (action && !host.contains(action)) host.append(action);
+    }
   }
 
   async loadSection(cursor = null, read = null) {

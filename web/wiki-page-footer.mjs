@@ -21,9 +21,9 @@ export class WikiPageFooter {
     const status = frame.node('div', 'wiki-footer-status');
     status.setAttribute('role', 'status');
     details.append(summary, list, status);
-    const group = { label, view, noun, details, summary, list, status, loaded: false };
+    const group = { label, view, noun, details, summary, list, status, loaded: false, pages: 1, wantedPages: 1 };
     details.ontoggle = () => {
-      if (!details.open) { group.loaded = false; group.pages = 1; }
+      if (!details.open) { group.loaded = false; group.pages = group.wantedPages = 1; }
       else if (!group.loaded && !group.pending) this.load(group);
     };
     this.root.append(details);
@@ -41,6 +41,8 @@ export class WikiPageFooter {
     const current = () => this.current() && group.pending === request;
     const { frame, page } = this;
     const args = { page_id: page.id, limit, ...(cursor !== null && { cursor }) };
+    // A refresh can interrupt this read, so ask for the next page before waiting.
+    if (cursor !== null) group.wantedPages = group.pages + 1;
     if (!read) group.status.textContent = 'Loading ' + group.noun + '…';
     try {
       const readPage = async at => {
@@ -53,12 +55,13 @@ export class WikiPageFooter {
       };
       let result = await readPage(cursor);
       const items = [...result.items];
-      for (let pages = 1; cursor === null && pages < (group.pages ?? 1) && result.next_cursor && current(); pages += 1) {
+      let pages = cursor === null ? 1 : group.wantedPages;
+      for (; cursor === null && pages < group.wantedPages && result.next_cursor && current(); pages += 1) {
         result = { ...result, ...await readPage(result.next_cursor) };
         items.push(...result.items);
       }
       if (!current()) return;
-      if (cursor !== null) group.pages = (group.pages ?? 1) + 1;
+      group.pages = pages;
       if (group === this.dossiers && cursor === null) {
         const count = result.dossier_count;
         if (!Number.isSafeInteger(count) || count < 0) throw Error('The dossier count is not available.');

@@ -29,12 +29,24 @@ function addSentence(frame, fact, prose) {
   paragraph.append(sentence, ' ');
 }
 
+function mountQuestion(frame, fact, parent, mode) {
+  if (!fact.answer_options) return;
+  let host = parent.querySelector(':scope > .wiki-question-host');
+  if (!host) {
+    host = frame.node('div', 'wiki-question-host');
+    host.dataset.questionFact = fact.fact_id;
+    host.dataset.questionMode = mode;
+    parent.append(host);
+  }
+  const action = frame.questionAction(fact);
+  if (action && frame.fieldMode === (mode === 'fields') && !host.contains(action)) host.append(action);
+}
+
 function addFact(frame, fact, prose, fields) {
   if (!fact.pinned && fact.answer_options) {
     const sentence = frame.node('div', 'wiki-section-fact wiki-prose-fact');
     sentence.append(frame.card.factButton(fact));
-    const actions = frame.questionAction(fact);
-    if (actions) sentence.append(actions);
+    mountQuestion(frame, fact, sentence, 'read');
     prose.append(sentence);
   } else if (!fact.pinned) addSentence(frame, fact, prose);
 
@@ -42,6 +54,7 @@ function addFact(frame, fact, prose, fields) {
   const field = frame.node('dt', 'wiki-field-label knowledge-small-caps', fact.field ?? fact.subject);
   const entry = frame.node('dd');
   entry.append(frame.card.factButton({ ...fact, words: fact.value ?? fact.words }));
+  mountQuestion(frame, fact, entry, 'fields');
   row.append(field, entry);
   fields.append(row);
 }
@@ -94,6 +107,8 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
   const request = {};
   pinReads.set(panel, request);
   const values = panel.querySelector('.wiki-pinned-values');
+  // A refresh can interrupt this read, so ask for the next page before waiting.
+  if (cursor !== null) panel.wantedPages = (panel.pages ?? 1) + 1;
   const previous = panel.querySelector(':scope > button');
   if (previous && !read) previous.disabled = true;
   const signal = frame.pageAbort.signal;
@@ -112,12 +127,13 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     let answer = await readPage(cursor);
     const items = [...answer.items];
     // A refresh reads every page the person had open.
-    for (let page = 1; cursor === null && page < (panel.pages ?? 1) && answer.next_cursor && current(); page += 1) {
+    let pages = cursor === null ? 1 : panel.wantedPages;
+    for (; cursor === null && pages < (panel.wantedPages ?? 1) && answer.next_cursor && current(); pages += 1) {
       answer = await readPage(answer.next_cursor);
       items.push(...answer.items);
     }
     if (!current()) return;
-    if (cursor !== null) panel.pages = (panel.pages ?? 1) + 1;
+    panel.pages = pages;
     const oldQuestions = new Map([...values.children]
       .filter(row => row.dataset.questionKey)
       .map(row => [row.dataset.questionKey, row]));
@@ -147,8 +163,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     if (cursor !== null) values.append(...rows);
     else replaceChanged(values, rows);
     for (const [row, fact] of questions) {
-      const actions = frame.questionAction(fact);
-      if (actions && !row.contains(actions)) row.lastElementChild.append(actions);
+      mountQuestion(frame, fact, row.lastElementChild, 'read');
     }
     frame.recoverQuestionActions(list);
     panel.hidden = !values.childElementCount && answer.next_cursor === null;

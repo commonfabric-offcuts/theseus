@@ -80,12 +80,48 @@ try {
     await prose.getByRole('button', { name: 'Answer', exact: true }).waitFor();
     await prose.getByRole('button', { name: 'Ask ' + seeded.keeper_name, exact: true }).waitFor();
     assert.equal(await safety.locator('.wiki-pinned-row').count(), 1);
+    await press(prose.getByRole('button', { name: 'Answer', exact: true }));
+    const answer = 'The harbor master.';
+    await prose.getByRole('textbox', { name: 'Answer value' }).fill(answer);
+    await press(frame.getByRole('button', { name: 'Fields', exact: true }));
+    assert.equal(await fields.getByRole('textbox', { name: 'Answer value' }).inputValue(), answer);
+    await press(fields.getByRole('button', { name: 'Cancel', exact: true }));
+    await fields.getByRole('button', { name: 'Ask ' + seeded.keeper_name, exact: true }).waitFor();
+    await press(frame.getByRole('button', { name: 'Read', exact: true }));
 
     await press(footer.getByText('Linked from', { exact: true }));
     const more = footer.getByRole('button', { name: 'More linked facts', exact: true });
     await more.waitFor();
     assert.equal(await footer.getByRole('listitem').count(), 12);
-    await press(more);
+    const linksContinuation = request => {
+      if (new URL(request.url()).pathname !== '/api/view') return false;
+      const input = request.postDataJSON();
+      return input.name === 'knowledge_page_linked_from' && input.args.cursor != null;
+    };
+    let releaseMore;
+    const delayMore = new Promise(resolve => { releaseMore = resolve; });
+    let intercepted = false;
+    const holdMore = async route => {
+      if (intercepted || !linksContinuation(route.request())) return route.continue();
+      intercepted = true;
+      await delayMore;
+      return route.continue();
+    };
+    await page.route('**/api/view', holdMore);
+    try {
+      const moreReading = page.waitForRequest(linksContinuation);
+      await press(more);
+      await moreReading;
+      const resumed = page.waitForResponse(response => linksContinuation(response.request()));
+      const changed = await control({ method: 'wiki_panels_unrelated_fact', other: seeded.other,
+        operation_id: 'interrupt-more-panels-' + engine + '-' + look });
+      assert.equal(changed.status, 'committed', JSON.stringify(changed));
+      await resumed;
+      await footer.getByRole('listitem').nth(12).waitFor();
+    } finally {
+      releaseMore();
+      await page.unroute('**/api/view', holdMore);
+    }
     await footer.getByRole('listitem').nth(12).waitFor();
     await more.waitFor({ state: 'detached' });
     const linkedFact = footer.getByRole('button', { name: 'The pier lantern flashes twice.', exact: true });
@@ -96,15 +132,16 @@ try {
     await pinned.focus();
     await pinned.evaluate(button => { window.reviewedPin = button; });
     await linkedFact.evaluate(button => { window.reviewedLink = button; });
-    const refreshedLinks = page.waitForResponse(response => {
+    const refreshedLinks = page.waitForResponse(response => linksContinuation(response.request()));
+    const refreshedSafetyPins = page.waitForResponse(response => {
       if (new URL(response.url()).pathname !== '/api/view') return false;
       const input = response.request().postDataJSON();
-      return input.name === 'knowledge_page_linked_from' && input.args.cursor != null;
+      return input.name === 'knowledge_page' && input.args.pinned === true && input.args.section === 'Safety';
     });
     const changed = await control({ method: 'wiki_panels_unrelated_fact', other: seeded.other,
       operation_id: 'unrelated-panels-refresh-' + engine + '-' + look });
     assert.equal(changed.status, 'committed', JSON.stringify(changed));
-    await (await refreshedLinks).finished();
+    await Promise.all([refreshedLinks, refreshedSafetyPins].map(async read => (await read).finished()));
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await pinned.evaluate(button => button === window.reviewedPin && button === document.activeElement), true);
     assert.equal(await linkedFact.evaluate(button => button === window.reviewedLink), true);
