@@ -417,10 +417,18 @@ export class NewWikiSheet {
     const archive = await notebookStore({ ...this.binding, parked_operation_id: request.operation_id }, this.doc.defaultView);
     try {
       await archive.put({ ...this.row, readback: this.unresolved });
-      await this.clear();
-      const returnFocus = this.dialog?.open;
-      this.dispose();
-      if (returnFocus) this.opener.focus();
+      if (this.row.questions) {
+        this.row.questions = null;
+        this.row.error = 'The earlier question request is kept on this device. Try again to save these questions to this Wiki.';
+        this.unresolved = null;
+        await this.save();
+        if (this.active()) this.showStatus(this.row.error);
+      } else {
+        await this.clear();
+        const returnFocus = this.dialog?.open;
+        this.dispose();
+        if (returnFocus) this.opener.focus();
+      }
     } finally {
       await archive.close();
     }

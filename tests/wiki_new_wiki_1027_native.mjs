@@ -91,7 +91,7 @@ try {
   await page.screenshot({ path: join(output, 'learns-1280.png') });
 
   const creations = [], questionOps = [];
-  let rejectFirst = true, loseCreate = false, loseQuestions = false;
+  let rejectFirst = true, loseCreate = false, loseQuestions = false, interruptQuestions = false;
   const lostReceipt = async (route, command) => {
     const forwarded = await route.fetch();
     const answer = await forwarded.json();
@@ -115,6 +115,12 @@ try {
     if (loseQuestions) {
       loseQuestions = false;
       return lostReceipt(route, outgoing);
+    }
+    if (interruptQuestions) {
+      interruptQuestions = false;
+      await route.fulfill({ json: { instance_id: outgoing.instance_id, operation_id: outgoing.operation_id,
+        kind: outgoing.kind, status: 'unknown', recorded: false, error: { message: 'The questions did not reach Theseus.' } } });
+      return;
     }
     if (!rejectFirst) return route.continue();
     rejectFirst = false;
@@ -175,6 +181,33 @@ try {
   const seasonQuestions = await view('knowledge_research', { wiki_id: season[0].id, section: 'open_questions' });
   assert.deepEqual(seasonQuestions.open_questions.map(question => question.words), ['When do the plovers return?']);
   report.checks.push('Lost Create and question receipts replay the exact original IDs and write each record once');
+
+  await openList();
+  await open.click();
+  await dialog.getByRole('radio', { name: /Learns a subject/ }).check();
+  await dialog.getByLabel('Name').fill('Marsh crossings');
+  await dialog.getByLabel('Question 1', { exact: true }).fill('Which bridges flood first?');
+  interruptQuestions = true;
+  await create.click();
+  await retry.getByText('The questions did not reach Theseus.').waitFor();
+  await drain();
+  await control({ method: 'epoch', epoch: 'wiki-1027-restored', complete: false });
+  await site();
+  await open.click();
+  await retry.getByRole('button', { name: 'Try again' }).click();
+  await retry.getByRole('button', { name: 'Set aside saved questions' }).click();
+  const editable = retry.getByLabel('Question 1', { exact: true });
+  await editable.fill('Which footbridges flood during winter?');
+  await retry.getByRole('button', { name: 'Try again' }).click();
+  await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  assert.equal(creations.length, 4);
+  assert.equal(questionOps.length, 6);
+  assert.notEqual(questionOps[4], questionOps[5]);
+  const marsh = (await list()).filter(wiki => wiki.name === 'Marsh crossings');
+  assert.equal(marsh.length, 1);
+  const marshQuestions = await view('knowledge_research', { wiki_id: marsh[0].id, section: 'open_questions' });
+  assert.deepEqual(marshQuestions.open_questions.map(question => question.words), ['Which footbridges flood during winter?']);
+  report.checks.push('After an authority change, setting aside an unrecorded question request keeps the Wiki and editable questions');
 
   await drain();
   await page.close();
