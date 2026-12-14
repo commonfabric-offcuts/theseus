@@ -64,6 +64,16 @@ try {
     const sample = card(docs, 'Signed quote.pdf');
     const tile = await sample.locator('.wiki-document-kind').boundingBox();
     assert.deepEqual([tile.width, tile.height], [38, 44]);
+    const longName = docs.locator('.wiki-document-open[title^="City permit"]');
+    const title = await longName.getAttribute('title');
+    const clipped = await longName.locator('.wiki-document-name').evaluate(node => {
+      const style = getComputedStyle(node);
+      return { words: node.textContent, height: node.getBoundingClientRect().height,
+        lineHeight: parseFloat(style.lineHeight), limit: style.webkitLineClamp };
+    });
+    assert.equal(clipped.words, title);
+    assert.equal(clipped.limit, '2');
+    assert.ok(Math.abs(clipped.height - clipped.lineHeight * 2) < 1, JSON.stringify(clipped));
     if (mobile) {
       await verifyTouch(sample.getByRole('button', { name: 'Signed quote.pdf', exact: true }));
       await verifyTouch(sample.getByRole('button', { name: '2 facts', exact: true }));
