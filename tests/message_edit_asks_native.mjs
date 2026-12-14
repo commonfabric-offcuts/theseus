@@ -162,16 +162,19 @@ async function scenario(browser, origin, engine, look) {
     const extra = await open(page, original);
     await extra.field.fill(old + ' @aim-lead can you check too?');
     assert.deepEqual((await save(page, extra)).asks, ['aim-lead']);
-    const waiting = extra.card.getByRole('img', { name: 'Waiting for a reply' });
+    const dossier = page.locator(`.reply-stack[data-stack="${original}"]`);
+    const waiting = dossier.getByRole('img', { name: 'Waiting for a reply' }).filter({ visible: true });
     await waiting.waitFor();
     const reply = async sender => commit({ method: 'agent_message', sender, topic_id: topic,
       operation_id: topic + '-answered-' + sender, reply_to: original, reply_without_quote: 'Whole fixture question.',
       body: 'I checked it.', addressees: ['fixture-person'], intent: 'tell' });
     const addedReply = await reply('aim-lead');
     await page.locator(`.message-card[data-id="${addedReply.message_id}"]`).first().waitFor({ state: 'attached' });
-    assert.equal(await waiting.isVisible(), true);
+    await waiting.first().waitFor();
+    const pending = dossier.locator('.stack-pending-question .stack-pending-recipients');
+    assert.equal(await pending.textContent(), 'aim-ux');
     await reply('aim-ux');
-    await waiting.waitFor({ state: 'hidden' });
+    await waiting.first().waitFor({ state: 'hidden' });
     process.stdout.write(name + ' passed\n');
   } finally {
     await context.close();
