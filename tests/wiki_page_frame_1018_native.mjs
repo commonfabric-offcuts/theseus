@@ -444,7 +444,7 @@ try {
   assert.equal(await firstRow.evaluate((row, before) => row === before, firstNode), true);
   assert.equal(await laterRow.evaluate((row, before) => row === before, laterNode), true);
   assert.equal(await keptComposer.evaluate((box, before) => box === before &&
-    box.textContent === 'Keep this draft while a teammate posts.', composerNode), true);
+    box.value === 'Keep this draft while a teammate posts.', composerNode), true);
   await keptComposer.fill('');
   await keptComposer.press('Escape');
   await paper.getByRole('button', { name: name + ' New', exact: true }).click();
