@@ -138,3 +138,27 @@ test('an older discussion read cannot reset a newer fact badge', async () => {
   assert.equal(button.textContent, '💬 1');
   assert.equal(active.status.textContent, '');
 });
+
+test('a keeper change refreshes an Ask without replacing the discussion rows', async () => {
+  const fact = { fact_id: 'question-1', answer_options: { inline: true } };
+  const requests = [];
+  const frame = {
+    page: { id: 'page-1' }, section: 'About', wiki: { id: 'wiki-1', keeper: { id: 'keeper-2', name: 'New keeper' } },
+    sectionList: { replaceChildren: () => assert.fail('A keeper change must not replace fact rows') },
+    sectionSnapshot: JSON.stringify([[fact], null]),
+    active: () => true,
+    node: () => ({ setAttribute: () => {} }),
+    discussions: { nextCountRead: () => 1, close: () => assert.fail('The discussion stays open') },
+    updateFactDiscussion: (updated, countedAt) => requests.push([updated.fact_id, countedAt]),
+    questionRows: new Map([[fact.fact_id, {
+      update(updated, unlisted) {
+        requests.push([updated.fact_id, frame.wiki.keeper.name, unlisted]);
+      },
+    }]]),
+    card: {},
+  };
+  await WikiPageFrame.prototype.loadSection.call(frame, null, async () => ({
+    page: frame.page, items: [{ ...fact, thread_count: 2 }], next_cursor: null,
+  }));
+  assert.deepEqual(requests, [['question-1', 1], ['question-1', 'New keeper', false]]);
+});
