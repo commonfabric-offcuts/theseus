@@ -6,6 +6,7 @@ import { fileDigest } from './uploads.mjs';
 import { namedPastedImage, pasteImages } from './writing-helpers.mjs';
 import { routeHref } from './topic-navigation.mjs';
 import { wikiInitials, wikiPersonTitle } from './wiki-page-name.mjs';
+import { wikiReceipt } from './wiki-receipt.mjs';
 
 const basicKinds = ['Person', 'Pet', 'Place', 'Thing', 'Project', 'Organization', 'Money'];
 const clean = words => words.trim().replace(/\s+/gu, ' ');
@@ -40,30 +41,9 @@ export function loadWikiNewPageStyle(doc) {
   return ready;
 }
 
-export async function wikiReceipt(send, request) {
-  const receipt = await send(request);
-  if (receipt?.instance_id !== request.instance_id || receipt.operation_id !== request.operation_id ||
-      receipt.kind !== request.kind) {
-    throw Error(receipt?.error?.message ?? 'The change could not be confirmed. Retry to check the same change.');
-  }
-  if (receipt.status === 'committed' && receipt.recorded === true) return receipt.result;
-  const code = receipt.error?.code;
-  if (receipt.recorded === true || code === 'INVALID_ARGUMENT') {
-    let words = receipt.error?.message ?? 'The change was refused.';
-    if (receipt.status === 'rejected' && code === 'REVISION_CONFLICT' && request.kind === 'wiki.update') {
-      if (Object.hasOwn(request.args ?? {}, 'keeper_id')) words = 'The wiki changed. Choose again.';
-      else if (Object.hasOwn(request.args ?? {}, 'keeps')) {
-        words = 'The wiki changed while you were editing. Your words are still here; press Save again.';
-      }
-    }
-    throw Object.assign(Error(words), { recorded: true, code });
-  }
-  throw Error(receipt.error?.message ?? 'The change could not be confirmed. Retry to check the same change.');
-}
-
 export class WikiNewPage {
-  constructor({ host, opener, wiki, workspaceId, read, envelope, api, bootstrap, made, openExisting, closed }) {
-    Object.assign(this, { host, opener, wiki, workspaceId, read, envelope, api, bootstrap, made, openExisting, closed });
+  constructor({ host, opener, fallbackOpener, wiki, workspaceId, read, envelope, api, bootstrap, made, openExisting, closed }) {
+    Object.assign(this, { host, opener, fallbackOpener, wiki, workspaceId, read, envelope, api, bootstrap, made, openExisting, closed });
     this.doc = host.ownerDocument;
     this.abort = new AbortController();
     this.images = [];
@@ -156,7 +136,7 @@ export class WikiNewPage {
       event.preventDefault();
       if (this.parked && !this.pending) {
         this.dispose();
-        this.opener.focus();
+        this.focusOpener();
       } else {
         this.dismiss();
       }
@@ -199,13 +179,17 @@ export class WikiNewPage {
     return field;
   }
 
-  async show() {
+  async show(initialName = '') {
     const store = await notebookStore(this.binding, this.doc.defaultView);
     if (this.abort.signal.aborted) { await store.close(); return; }
     this.store = store;
     const saved = await store.get();
     if (this.abort.signal.aborted) return;
     this.restore(saved);
+    if (!saved && initialName) {
+      this.name.value = initialName;
+      this.nameChanged();
+    }
     this.host.append(this.dialog);
     this.dialog.showModal();
     (this.pending ? this.create : this.name).focus();
@@ -576,7 +560,7 @@ export class WikiNewPage {
       await archive.put({ ...saved, readback: this.unresolved });
       await this.store.delete();
       this.dispose();
-      this.opener.focus();
+      this.focusOpener();
     } catch (error) {
       this.status.textContent = error.message;
     } finally {
@@ -586,11 +570,16 @@ export class WikiNewPage {
     }
   }
 
+  // A refresh can replace the words this sheet was opened from.
+  focusOpener() {
+    (this.opener.isConnected ? this.opener : this.fallbackOpener)?.focus();
+  }
+
   async dismiss() {
     if (this.busy) return;
     if (this.pending) {
       this.dispose();
-      this.opener.focus();
+      this.focusOpener();
       return;
     }
     clearTimeout(this.saveTimer);
@@ -601,7 +590,7 @@ export class WikiNewPage {
       await this.writes.catch(() => {});
       await this.store.delete();
       this.dispose();
-      this.opener.focus();
+      this.focusOpener();
     } catch (error) {
       this.status.textContent = error.message;
       this.busy = false;

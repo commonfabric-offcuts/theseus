@@ -1,7 +1,12 @@
 import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { dismissPopoverOnPress } from './dismiss.mjs';
 import { WikiKeeper } from './wiki-keeper.mjs';
+import { WikiPageFooter } from './wiki-page-footer.mjs';
 import { wikiInitials } from './wiki-page-name.mjs';
 import { showWikiKeeps } from './wiki-keeps.mjs';
+import { WikiQuestionRow } from './wiki-question-row.mjs';
+import { wikiReceipt } from './wiki-receipt.mjs';
+import { appendWikiSectionFacts, loadWikiPinnedFacts, resetWikiSectionFacts, revealWikiFieldFact } from './wiki-section-facts.mjs';
 
 import { WikiFactCard } from './wiki-fact-card.mjs';
 import { WikiDiscussions } from './wiki-discussions.mjs';
@@ -17,6 +22,7 @@ const sharedPageTellHint = 'Tell is unavailable for pages from another topic.';
 const viewRenderers = {
   timeline: () => import('./wiki-timeline-view.mjs'),
 };
+const escapePattern = words => words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export function loadWikiFrameStyle(doc) {
   if (styles.has(doc)) return styles.get(doc);
@@ -46,6 +52,7 @@ export class WikiPageFrame {
     Object.assign(this, { host, wiki, read, current, back, writing, openWiki, proposals });
     this.doc = host.ownerDocument;
     this.contents = new Map();
+    this.questionRows = new Map();
     this.abort = new AbortController();
     if (proposals) {
       const binding = proposals.envelope({ expected: {} });
@@ -122,23 +129,24 @@ export class WikiPageFrame {
     return this.read(name, args, signal, current);
   }
 
-  async newPage() {
+  async newPage(name = '', opener = this.newPageButton) {
     if (this.newPageSheet || this.openingNewPage || !this.active()) return;
     this.openingNewPage = true;
     this.newPageButton.disabled = true;
     try {
-      const { WikiNewPage, loadWikiNewPageStyle, wikiReceipt } = await import('./wiki-new-page.mjs');
+      const { WikiNewPage, loadWikiNewPageStyle } = await import('./wiki-new-page.mjs');
       if (!this.active()) return;
       await loadWikiNewPageStyle(this.doc);
       if (!this.active()) return;
       const sheet = new WikiNewPage({
-        host: this.host, opener: this.newPageButton, wiki: this.wiki, ...this.writing,
+        host: this.host, opener, fallbackOpener: this.newPageButton, wiki: this.wiki, ...this.writing,
         read: this.view.bind(this), openExisting: page => this.openExistingPage(page),
         closed: () => { this.newPageSheet = null; },
         made: (page, operation) => this.pageMade(page, operation, wikiReceipt),
       });
       this.newPageSheet = sheet;
-      await sheet.show();
+      this.newPageButton.disabled = false;
+      await sheet.show(name);
     } catch (error) {
       this.newPageSheet?.dispose();
       if (this.active()) this.contentsStatus.textContent = error.message || 'Couldn’t open the New page sheet.';
@@ -163,18 +171,35 @@ export class WikiPageFrame {
 
   async pageMade(page, operation, confirm) {
     if (!this.active()) return;
-    this.undoOperation = operation;
-    const { api, envelope } = this.writing;
+    const { envelope } = this.writing;
     const request = envelope({ operation_id: crypto.randomUUID(), kind: 'knowledge.wiki_page_create_undo',
       target: { wiki_id: this.wiki.id, operation_id: operation }, expected: {}, args: {} });
+    this.offerUndo('Made page “' + page.name + '”', page, request, confirm, async () => {
+      if (this.pageId === page.page_id) this.openOverview();
+      await this.loadContents();
+    });
+    const links = this.node('section', 'wiki-create-links');
+    links.hidden = true;
+    this.createdPage = { id: page.page_id, links, draftRevision: page.description_requested ? page.notes_revision : null };
+    await Promise.all([this.openPage(page.page_id, true, null, 'Notes'), this.loadContents(),
+      this.showCreateLinks(page, links, confirm)]);
+  }
+
+  offerUndo(words, page, request, confirm, refresh) {
+    const operation = request.operation_id;
+    this.undoOperation = operation;
+    const { api } = this.writing;
     const undo = async () => {
       if (!this.active()) return;
       try {
         const result = await confirm(command => api.command(command), request);
-        if (result?.page_id !== page.page_id) throw Error('The undo could not be verified.');
+        if (result?.page_id !== page.page_id ||
+            (request.kind === 'knowledge.page_link_undo' &&
+              (result.undo_of !== request.target.operation_id || result.linked !== false))) {
+          throw Error('The undo could not be verified.');
+        }
         if (!this.active()) return;
-        if (this.pageId === page.page_id) this.openOverview();
-        await this.loadContents();
+        await refresh();
       } catch (error) {
         if (!this.active()) return;
         if (this.undoOperation !== operation) {
@@ -186,8 +211,69 @@ export class WikiPageFrame {
       }
     };
     this.undoNotice?.();
-    this.undoNotice = showDossierUndo(this.doc, 'Made page “' + page.name + '”', undo, page.name, 'Undo', { duration: 6000 });
-    await Promise.all([this.openPage(page.page_id, true, null, 'Notes'), this.loadContents()]);
+    this.undoNotice = showDossierUndo(this.doc, words, undo, page.name, 'Undo', { duration: 6000 });
+  }
+
+  async showCreateLinks(page, host, confirm) {
+    const { api, envelope, workspaceId } = this.writing;
+    const active = () => this.active() && this.createdPage?.id === page.page_id;
+    const status = this.node('p');
+    status.setAttribute('role', 'status');
+    const checkAgain = this.button('Check for mentions', () => this.showCreateLinks(page, host, confirm));
+    try {
+      const answer = await this.view('knowledge_page_duplicates', {
+        workspace_id: workspaceId, wiki_id: this.wiki.id, name: page.name,
+      }, this.abort.signal, active);
+      if (!active()) return;
+      const facts = answer.facts.map(({ fact_id, fact_revision }) => ({ fact_id, fact_revision }));
+      host.hidden = !facts.length && !answer.partial;
+      if (!facts.length) {
+        status.textContent = 'The search for mentions could not finish.';
+        host.replaceChildren(status, checkAgain);
+        return;
+      }
+      const count = facts.length;
+      const matches = count === 1 ? '1 fact that mentions ' : count + ' facts that mention ';
+      const offer = 'Found ' + (answer.partial ? 'at least ' : '') + matches + page.name + '. Link ' +
+        (count === 1 ? 'it' : 'them') + ' to this page?';
+      const request = envelope({ operation_id: crypto.randomUUID(), kind: 'knowledge.page_link',
+        target: { page_id: page.page_id }, expected: {}, args: { facts, linked: true } });
+      const action = this.button('Link ' + count, async () => {
+        if (!active()) return;
+        action.disabled = true;
+        status.textContent = 'Linking facts…';
+        try {
+          const result = await confirm(command => api.command(command), request);
+          if (result?.page_id !== page.page_id || result.linked !== true || !Array.isArray(result.facts)) {
+            throw Error('The links could not be verified.');
+          }
+          host.hidden = true;
+          if (!this.active()) return;
+          const changed = result.facts.length;
+          if (!changed) return;
+          const undo = envelope({ operation_id: crypto.randomUUID(), kind: 'knowledge.page_link_undo',
+            target: { page_id: page.page_id, operation_id: request.operation_id }, expected: {}, args: {} });
+          const label = 'Linked ' + changed + (changed === 1 ? ' fact to “' : ' facts to “') + page.name + '”';
+          this.offerUndo(label, page, undo, confirm, () => this.refresh());
+          await this.refresh();
+        } catch (error) {
+          if (!active()) return;
+          status.textContent = ['REVISION_CONFLICT', 'FACT_STATE'].includes(error.code)
+            ? 'Couldn’t link these facts because one of them changed.' : error.message;
+          if (error.recorded) host.replaceChildren(status, checkAgain);
+          else action.textContent = 'Check Link';
+        } finally {
+          action.disabled = false;
+        }
+      });
+      status.textContent = offer;
+      host.replaceChildren(status, action);
+    } catch (error) {
+      if (!active()) return;
+      status.textContent = error.message || 'Couldn’t look for mentions.';
+      host.hidden = false;
+      host.replaceChildren(status, checkAgain);
+    }
   }
 
   async loadContents(cursor = null, read = null) {
@@ -357,11 +443,18 @@ export class WikiPageFrame {
     this.pageAbort?.abort();
     this.sectionAbort?.abort();
     this.clearSectionView();
+    this.footer = null;
     this.notesTab?.dispose();
     this.notesTab = null;
     this.discussions?.close();
     this.closeFact();
+    this.clearQuestionRows();
     this.pageId = null;
+  }
+
+  clearQuestionRows() {
+    for (const row of this.questionRows.values()) row.dispose();
+    this.questionRows.clear();
   }
 
   setProposedCount(count, hasSetAside = this.hasSetAside) {
@@ -447,7 +540,13 @@ export class WikiPageFrame {
     }
   }
 
+  refreshQuestionChange() {
+    this.sectionSnapshot = null;
+    return this.refreshAfterProposalChange();
+  }
+
   closeFact() {
+    this.closeName?.();
     this.card.dialog?.close();
     this.card.factMenu?.close(false);
     if (this.card.cardId) this.card.closeCard(false);
@@ -516,7 +615,7 @@ export class WikiPageFrame {
       this.section = initialSection ?? this.sections.find(name => name !== 'Notes') ?? 'Notes';
       this.paintPage();
       if (focus) this.pageBody.querySelector('h2').focus({ preventScroll: true });
-      await Promise.all([this.loadSection(null, read), this.refreshOffer()]);
+      await Promise.all([this.loadSection(null, read), this.refreshOffer(), this.footer.read(read)]);
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code === 'FORBIDDEN') this.pageUnavailable();
@@ -530,9 +629,10 @@ export class WikiPageFrame {
 
   paintPage() {
     const page = this.page;
-    const keepNotes = this.section === 'Notes' && this.notesTab && this.notesTab.page.notes_page_id === page.notes_page_id;
-    // Keep the Notes renderer with its retained rows and paging control during refresh.
-    if (!keepNotes) this.clearSectionView();
+    const keepSection = this.sectionList?.parentElement === this.pageBody &&
+      (this.section !== 'Notes' || this.notesTab?.page.notes_page_id === page.notes_page_id);
+    // A renderer's rows and paging control stay with the section list during refresh.
+    if (!keepSection) this.clearSectionView();
     else if (this.sectionView) this.sectionView.page = page;
     const header = this.node('header', 'wiki-page-header');
     header.toggleAttribute('data-long-title', [...page.name].length > 48);
@@ -564,15 +664,19 @@ export class WikiPageFrame {
     this.tabs = this.node('div', 'wiki-section-tabs');
     this.tabs.setAttribute('role', 'tablist');
     this.tabs.setAttribute('aria-label', 'Page sections');
-    if (!keepNotes) this.sectionList = this.node('section', 'wiki-section-facts');
+    if (!keepSection) this.sectionList = this.node('section', 'wiki-section-facts');
     this.sectionList.id = 'wiki-section-facts';
     this.sectionList.setAttribute('role', 'tabpanel');
     this.offerHost ??= this.node('div', 'wiki-page-offers');
     if (!this.pageOffer) this.offerHost.hidden = true;
-    if (keepNotes) {
+    if (!this.footer) {
+      const signal = this.pageAbort.signal;
+      this.footer = new WikiPageFooter(this, page, () => this.active() && !signal.aborted, signal);
+    }
+    if (keepSection) {
       this.sectionList.previousElementSibling.replaceWith(this.tabs);
       this.pageBody.firstElementChild.replaceWith(header);
-    } else this.pageBody.replaceChildren(header, this.offerHost, this.tabs, this.sectionList);
+    } else this.pageBody.replaceChildren(header, this.offerHost, this.tabs, this.sectionList, this.footer.root);
     if (page.id === this.wiki.home_page_id) header.after(this.keeper.root);
     this.setFields(this.fieldMode);
     this.paintTabs();
@@ -729,14 +833,21 @@ export class WikiPageFrame {
   }
 
   setFields(fields) {
-    if (this.discussions?.canLeave() === false) return;
     const changed = this.fieldMode !== fields;
+    if (changed && this.discussions?.canLeave() === false) return;
     this.fieldMode = fields;
     this.readMode.setAttribute('aria-pressed', String(!fields));
     this.fieldsMode.setAttribute('aria-pressed', String(fields));
     this.sectionList.toggleAttribute('data-fields', fields);
+    if (!changed) return;
+    this.discussions?.closeIn(this.sectionList);
+    const mode = fields ? 'fields' : 'read';
+    for (const host of this.sectionList.querySelectorAll('[data-question-mode="' + mode + '"]')) {
+      const action = this.questionRows.get(host.dataset.questionFact)?.root;
+      if (action && !host.contains(action)) host.append(action);
+    }
     this.closeFact();
-    if (changed && this.sectionsWithViews.has(this.section)) this.loadSection();
+    if (this.sectionsWithViews.has(this.section)) return this.loadSection();
   }
 
   clearSectionView() {
@@ -756,19 +867,22 @@ export class WikiPageFrame {
     else this.sectionsWithViews.delete(section);
     if (!renderer || this.fieldMode) {
       if (this.sectionView) {
+        if (!await this.canPaintWikiList(list, current) || !current()) return true;
         this.clearSectionView();
         this.sectionSnapshot = null;
       }
       return false;
     }
-    if (this.sectionView && (this.sectionView.page.id !== page.id ||
-        this.sectionView.section !== section || this.sectionView.host !== list ||
-        this.sectionView.view?.kind !== answer.view.kind)) {
+    const existing = this.sectionView;
+    const needsRenderer = !existing || existing.page.id !== page.id || existing.section !== section ||
+      existing.host !== list || existing.view?.kind !== answer.view.kind;
+    const modules = needsRenderer ? await Promise.all([import('./wiki-section-view.mjs'), renderer()]) : null;
+    if (!await this.canPaintWikiList(list, current) || !current()) return true;
+    const opener = list.contains(this.card.cardOpener) ? this.card.cardOpener : null;
+    if (modules) {
+      if (this.discussions?.closeIn(list) === false) return true;
+      const [{ WikiSectionView }, { renderView }] = modules;
       this.clearSectionView();
-    }
-    if (!this.sectionView) {
-      const [{ WikiSectionView }, { renderView }] = await Promise.all([import('./wiki-section-view.mjs'), renderer()]);
-      if (!current() || this.discussions?.closeIn(list) === false) return true;
       this.sectionSnapshot = null;
       this.sectionView = new WikiSectionView({
         host: list, render: renderView, page, section, card: this.card,
@@ -780,9 +894,135 @@ export class WikiPageFrame {
       });
     }
     status.remove();
-    this.sectionView.page = page;
+    this.sectionView.page = this.page;
     this.sectionView.update(answer, Boolean(cursor));
+    this.restoreFactOpener(list, opener);
     return true;
+  }
+
+  async canPaintWikiList(list, current) {
+    const press = this.proposals?.pressHold;
+    while (current() && press?.within(list)) await press.over();
+    return current();
+  }
+
+  factWords(fact, className) {
+    const names = this.writing && fact.names?.filter(name => !name.page_id);
+    const button = this.card.factButton(fact);
+    button.classList.add(className);
+    if (!names?.length) return button;
+    const byName = new Map(names.map(({ name }) => [name.toLowerCase(), name]));
+    const pattern = [...byName.keys()].sort((a, b) => b.length - a.length).map(escapePattern).join('|');
+    const matches = [...fact.words.matchAll(new RegExp('(?<![\\p{L}\\p{M}\\p{N}])(?:' + pattern +
+      ')(?![\\p{L}\\p{M}\\p{N}])', 'giu'))];
+    if (!matches.length) return button;
+    const line = this.node('span', 'wiki-fact-words ' + className);
+    line.dataset.markedFact = fact.fact_id;
+    const parts = [];
+    let start = 0;
+    for (const match of matches) {
+      parts.push(fact.words.slice(start, match.index));
+      const name = byName.get(match[0].toLowerCase()) ?? match[0];
+      const anchor = this.node('span', 'wiki-fact-name-anchor');
+      const trigger = this.button(match[0], () => this.openName(name, anchor, trigger), 'wiki-fact-name');
+      trigger.setAttribute('aria-expanded', 'false');
+      trigger.setAttribute('aria-haspopup', 'dialog');
+      anchor.append(trigger);
+      parts.push(anchor);
+      start = match.index + match[0].length;
+    }
+    parts.push(fact.words.slice(start));
+    const factLabel = parts.findIndex(part => typeof part === 'string' && /[\p{L}\p{N}]/u.test(part));
+    button.textContent = factLabel < 0 ? 'View fact' : parts[factLabel];
+    button.setAttribute('aria-label', 'View fact: ' + fact.words);
+    if (factLabel >= 0) parts[factLabel] = button;
+    else parts.push(' ', button);
+    line.append(...parts);
+    line.onclick = event => {
+      if (event.target === line) button.click();
+    };
+    return line;
+  }
+
+  async openName(name, anchor, trigger) {
+    const wasOpen = trigger.getAttribute('aria-expanded') === 'true';
+    this.closeName?.();
+    if (wasOpen) return;
+    const popup = this.node('div', 'wiki-fact-name-popover');
+    popup.setAttribute('role', 'dialog');
+    popup.setAttribute('aria-label', name);
+    const status = this.node('span', '', 'Looking for a page…');
+    status.setAttribute('role', 'status');
+    popup.append(status);
+    anchor.append(popup);
+    trigger.setAttribute('aria-expanded', 'true');
+    const read = new AbortController();
+    this.nameOpener = { trigger, name };
+    const dismiss = dismissPopoverOnPress(this.doc, popup, target => anchor.contains(target), focus => close(focus));
+    const close = this.closeName = (focus = false) => {
+      read.abort();
+      dismiss();
+      popup.remove();
+      trigger.setAttribute('aria-expanded', 'false');
+      this.closeName = null;
+      this.nameOpener = null;
+      if (focus) trigger.focus({ preventScroll: true });
+    };
+    const current = () => this.active() && !read.signal.aborted && trigger.isConnected;
+    // A name near the right edge opens its offer leftwards.
+    const fit = () => {
+      const column = this.pageBody.getBoundingClientRect();
+      popup.style.setProperty('--wiki-name-offer-width', Math.max(0, column.width - 16) + 'px');
+      popup.style.insetInlineStart = '';
+      const box = popup.getBoundingClientRect();
+      const offset = Math.max(column.left + 8 - box.left, Math.min(0, column.right - 8 - box.right));
+      if (offset) popup.style.insetInlineStart = offset + 'px';
+    };
+    fit();
+    try {
+      const { pages } = await this.view('knowledge_page_duplicates', {
+        workspace_id: this.writing.workspaceId, wiki_id: this.wiki.id, name, prefix: true,
+      }, read.signal, current);
+      if (!current()) return;
+      if (pages.length) {
+        status.textContent = pages.length === 1 ? pages[0].name + ' already has a page' : 'Matching pages already exist';
+        for (const match of pages.slice(0, 4)) {
+          if (match.wiki_id || match.notes_page_id) popup.append(' ', this.button(pages.length === 1 ? 'Open ›' : match.name + ' ›',
+            () => { close(); void this.openExistingPage(match); }));
+        }
+      } else {
+        status.textContent = 'No page yet';
+        popup.append(' · ', this.button('Make a page for ' + name, () => { close(); void this.newPage(name, trigger); }));
+      }
+      if (this.doc.activeElement === trigger) popup.querySelector('button')?.focus({ preventScroll: true });
+    } catch (error) {
+      if (current()) status.textContent = error.message || 'Couldn’t look for a page.';
+    }
+    if (popup.isConnected) fit();
+  }
+
+  restoreNameOpener(list, focus) {
+    const state = this.nameOpener;
+    if (!state || state.trigger.isConnected) return;
+    const old = state.trigger.closest('[data-marked-fact]');
+    const index = [...old.querySelectorAll('.wiki-fact-name')].indexOf(state.trigger);
+    const ref = CSS.escape(old.dataset.markedFact);
+    const line = [...list.querySelectorAll(`[data-marked-fact="${ref}"]`)].find(row => row.getClientRects().length);
+    const trigger = line?.querySelectorAll('.wiki-fact-name')[index];
+    const restore = trigger?.textContent === state.trigger.textContent;
+    this.closeName?.();
+    if (restore) {
+      if (focus) trigger.focus({ preventScroll: true });
+      void this.openName(state.name, trigger.parentElement, trigger);
+    }
+  }
+
+  restoreFactOpener(list, opener) {
+    if (!opener || opener.isConnected || !list) return;
+    const ref = CSS.escape(opener.dataset.factId ?? '');
+    const replacement = [...list.querySelectorAll(`[data-fact-id="${ref}"]`)]
+      .find(button => button.getClientRects().length);
+    if (replacement) this.card.reanchorWikiFact(opener, replacement);
   }
 
   async loadSection(cursor = null, read = null) {
@@ -793,10 +1033,12 @@ export class WikiPageFrame {
     if (!refresh) this.closeFact();
     const controller = this.sectionAbort = new AbortController();
     this.sectionPaging = Boolean(cursor);
-    const current = () => this.active() && !controller.signal.aborted;
-    let list = this.sectionList;
+    const section = this.section, host = this.sectionList;
+    const current = () => this.active() && !controller.signal.aborted &&
+      this.section === section && this.sectionList === host;
+    let list = host;
     let placed = null;
-    if (this.section === 'Notes') {
+    if (section === 'Notes') {
       if (!cursor) await this.loadNotes(list, read, current);
       if (!current() || !this.notesTab) return;
       placed = this.notesTab.placed;
@@ -807,15 +1049,17 @@ export class WikiPageFrame {
     }
     const clear = () => {
       this.discussions?.close();
+      this.closeName?.();
       list.replaceChildren();
     };
     if (!cursor && !refresh) {
       this.clearSectionView();
       this.sectionSnapshot = null;
       this.sectionHasLaterPage = false;
+      this.clearQuestionRows();
       clear();
     }
-    const page = this.page, section = this.section;
+    const page = this.page;
     const discussionRefresh = this.discussionRefresh;
     const countedAt = this.discussions?.nextCountRead();
     const status = this.node('p', 'knowledge-status', 'Loading facts…');
@@ -841,30 +1085,51 @@ export class WikiPageFrame {
         : this.view('knowledge_page', args, controller.signal, current));
       if (!current()) return;
       if (answer.page.id !== page.id) throw Error('The facts belong to a different page.');
-      if (placed && !cursor) placed.hidden = !answer.items.length;
+      let questionFocus, opener, openerList, retained, nameFocus;
       if (!cursor) {
-        const snapshot = JSON.stringify([answer.items.map(({ thread_count, ...fact }) => fact), answer.next_cursor]);
+        if (refresh && !await this.canPaintWikiList(list, current)) return;
+        const snapshot = JSON.stringify([answer.items.map(({ thread_count, ...fact }) => fact),
+          answer.next_cursor]);
         if (refresh && !cancelledMore && !this.sectionHasLaterPage && snapshot === this.sectionSnapshot) {
-          for (const fact of answer.items) this.updateFactDiscussion(fact, countedAt);
+          for (const fact of answer.items) {
+            this.updateFactDiscussion(fact, countedAt);
+            if (fact.answer_options) this.questionRows.get(fact.fact_id)?.update(fact, false);
+          }
+          if (answer.items.length) await loadWikiPinnedFacts(this, list, args, read);
           if (this.card.cardSnapshot) await this.card.rereadCard(read);
           return;
         }
         if (refresh && this.discussions?.unprotected) return;
         this.sectionSnapshot = snapshot;
         this.sectionHasLaterPage = false;
-        if (refresh) clear();
+        if (refresh) {
+          const focus = this.doc.activeElement;
+          if (focus?.closest('.wiki-question-controls') && list.contains(focus)) questionFocus = focus;
+          nameFocus = this.nameOpener?.trigger.parentElement.contains(focus);
+          opener = this.card.cardOpener;
+          if (list.contains(opener)) openerList = opener.closest('.wiki-section-prose, .wiki-section-fields');
+          retained = resetWikiSectionFacts(this, list, section, answer.items);
+        }
       } else this.sectionHasLaterPage = true;
       status.remove();
-      for (const fact of answer.items) {
-        const duplicate = list.querySelector(`[data-fact-row="${CSS.escape(fact.fact_id)}"]`);
-        if (duplicate) this.updateFactDiscussion(fact, countedAt);
-        else list.append(this.paintFactRow(fact));
-      }
+      if (answer.items.length) appendWikiSectionFacts(this, list, section, answer.items, countedAt, retained);
+      this.recoverQuestionActions(list);
+      this.restoreNameOpener(list, nameFocus);
+      this.restoreFactOpener(openerList, opener);
+      if (placed && !cursor) placed.hidden = !list.childElementCount;
+      if (questionFocus?.isConnected) questionFocus.focus({ preventScroll: true });
       if (answer.next_cursor) {
         const more = this.button('More facts', () => { more.remove(); this.loadSection(answer.next_cursor); });
         list.append(more);
       } else if (!placed && !cursor && !answer.items.length && !list.childElementCount) {
         list.append(this.node('p', 'knowledge-status', 'No facts in this section.'));
+      }
+      if (!cursor && (answer.items.length || list.querySelector('.wiki-pinned-facts'))) {
+        await loadWikiPinnedFacts(this, list, args, read);
+        if (current() && !answer.items.length && !list.querySelector('.wiki-question-controls')) {
+          if (placed) placed.hidden = true;
+          else list.append(this.node('p', 'knowledge-status', 'No facts in this section.'));
+        }
       }
       if (this.discussions && discussionRefresh !== this.discussionRefresh && answer.items.length) {
         // A topic update can arrive before these rows are appended.
@@ -909,9 +1174,11 @@ export class WikiPageFrame {
       const { WikiNotesTab } = await import('./wiki-notes-tab.mjs');
       if (!current()) return;
       const active = () => this.active() && !pending.signal.aborted && this.section === 'Notes' && this.sectionList === list;
+      const created = this.createdPage?.id === page.id ? this.createdPage : null;
       const notes = new WikiNotesTab({
         host: list, page, wiki: this.wiki, writing: this.writing, current: active,
         read: (name, args) => this.view(name, args, pending.signal, active), refresh: () => this.refresh(),
+        createLinks: created?.links, draftRevision: created?.draftRevision,
       });
       this.notesTab = notes;
       await notes.open();
@@ -922,25 +1189,47 @@ export class WikiPageFrame {
     }
   }
 
-  paintFactRow(fact) {
-    const item = this.node('div', 'wiki-section-fact');
-    const label = this.node('span', 'wiki-field-label knowledge-small-caps', fact.field ?? fact.subject);
-    const button = this.card.factButton(fact);
-    button.classList.add('wiki-reading-fact');
-    const value = this.card.factButton({ ...fact, words: fact.value ?? fact.words });
-    value.classList.add('wiki-field-value');
-    item.dataset.factRow = fact.fact_id;
-    item.append(label, button, value);
-    this.discussions?.attach(item, {
+  questionAction(fact) {
+    if (!fact.answer_options || !this.proposals) return null;
+    let row = this.questionRows.get(fact.fact_id);
+    if (!row) {
+      row = new WikiQuestionRow(this, fact);
+      this.questionRows.set(fact.fact_id, row);
+    } else row.update(fact, false);
+    return row.root;
+  }
+
+  recoverQuestionActions(list) {
+    for (const { question, scope } of this.proposals?.pendingActions.values() ?? []) {
+      if (scope?.wiki !== this.wiki.id || scope.page !== this.pageId) continue;
+      if (!this.questionRows.has(question.fact_id)) {
+        this.questionRows.set(question.fact_id, new WikiQuestionRow(this, question));
+      }
+    }
+    for (const [id, row] of this.questionRows) {
+      if (list.contains(row.root)) continue;
+      if (row.hasWriting) {
+        row.update(row.question, true);
+        list.append(row.root);
+      } else {
+        row.dispose();
+        this.questionRows.delete(id);
+      }
+    }
+  }
+
+  attachFactDiscussion(row, fact) {
+    this.discussions?.attach(row, {
       kind: 'fact', ref: fact.fact_id, topicId: fact.topic_id, label: fact.field ?? fact.subject, count: fact.thread_count,
     });
-    return item;
   }
 
   updateFactDiscussion(fact, countedAt) {
     if (!this.discussions) return;
-    const button = this.factList().querySelector(`[data-subject="fact:${CSS.escape(fact.fact_id)}"]`);
-    if (button) this.discussions.paintCount(button, fact.thread_count, fact.field ?? fact.subject, countedAt);
+    const buttons = this.factList().querySelectorAll(`[data-subject="fact:${CSS.escape(fact.fact_id)}"]`);
+    for (const button of buttons) {
+      this.discussions.paintCount(button, fact.thread_count, fact.field ?? fact.subject, countedAt);
+    }
   }
 
   factList() {
@@ -956,21 +1245,28 @@ export class WikiPageFrame {
       (!cardRequest || (this.card.cardRequest === cardRequest && this.card.cardId === destination.fact_id));
     if (!current() || !this.page || !this.discussions) return false;
     const ref = CSS.escape(destination.fact_id);
-    const list = this.factList();
-    let row = list.querySelector(`[data-fact-row="${ref}"]`);
+    let list = this.factList();
+    const fieldRow = () => list.querySelector(`.wiki-field-row[data-fact-row="${ref}"]`);
+    let row = !this.fieldMode && list.querySelector(`.wiki-pinned-row[data-fact-row="${ref}"]`);
+    if (!row) {
+      await this.setFields(true);
+      if (!current() || !this.fieldMode) return false;
+      list = this.factList();
+      row = fieldRow();
+    }
     if (!row) {
       const { items } = await this.view('knowledge_page', {
         wiki_id: this.wiki.id, page_id: destination.page_id, section: destination.section,
         discussions: true, fact_id: destination.fact_id, limit: 1,
       }, pending.signal, current);
-      if (!current() || items[0]?.fact_id !== destination.fact_id) return false;
-      row = this.paintFactRow(items[0]);
+      if (!current() || !this.fieldMode || items[0]?.fact_id !== destination.fact_id) return false;
+      list = this.factList();
+      row = fieldRow() ?? revealWikiFieldFact(this, list, destination.section, items[0]);
       if (this.notesTab) this.notesTab.placed.hidden = false;
-      list.prepend(row);
     }
     const host = subject.kind === 'file' ? this.card.card : row;
     if (subject.kind === 'file') {
-      const value = row.querySelector(this.fieldMode ? '.wiki-field-value' : '.wiki-reading-fact');
+      const value = row.querySelector(`[data-fact-id="${ref}"]`);
       value.scrollIntoView({ block: 'nearest' });
       const opening = this.card.showCard(destination.fact_id, value);
       cardRequest = this.card.cardRequest;
@@ -1020,28 +1316,38 @@ export class WikiPageFrame {
         for (const item of next.items) if (!sections.includes(item.name)) sections.push(item.name);
         cursor = next.next_cursor;
       }
-      const selected = this.section;
-      if (cursor && selected !== 'Notes' && !sections.includes(selected)) sections.push(selected);
-      const changed = JSON.stringify(first.page) !== JSON.stringify(this.page);
-      const tabsChanged = JSON.stringify(sections) !== JSON.stringify(this.sections)
+      const visibleSections = name => cursor && name !== 'Notes' && !sections.includes(name)
+        ? [...sections, name] : sections;
+      const differentTabs = names => JSON.stringify(names) !== JSON.stringify(this.sections)
         || Boolean(cursor) !== Boolean(this.sectionCursor);
+      const changed = JSON.stringify(first.page) !== JSON.stringify(this.page);
+      if ((changed || differentTabs(visibleSections(this.section))) &&
+          !await this.canPaintWikiList(this.pageBody, current)) return;
+      if (this.discussions?.unprotected) return;
+      const selected = this.section;
+      const shown = visibleSections(selected);
+      const tabsChanged = differentTabs(shown);
       this.page = first.page;
-      this.sections = sections;
+      this.sections = shown;
       this.sectionCursor = cursor;
-      if (!sections.includes(this.section) && this.section !== 'Notes') {
-        this.section = sections.find(name => name !== 'Notes') ?? 'Notes';
+      if (!shown.includes(this.section) && this.section !== 'Notes') {
+        this.section = shown.find(name => name !== 'Notes') ?? 'Notes';
       }
-      if (changed) { this.discussions?.close(); this.paintPage(); }
-      else if (tabsChanged) this.paintTabs(this.tabs.contains(this.doc.activeElement));
+      if (changed) {
+        const oldList = this.sectionList;
+        this.paintPage();
+        if (oldList !== this.sectionList) this.discussions?.closeIn(oldList);
+      } else if (tabsChanged) this.paintTabs(this.tabs.contains(this.doc.activeElement));
       await this.refreshOffer();
       if (!current()) return;
+      const footer = this.footer.read(read);
       if (changed || this.section !== selected || this.section === section) {
-        if (changed || this.section !== selected) {
+        if (this.section !== selected) {
           this.sectionSnapshot = null;
           this.closeFact();
         }
-        await this.loadSection(null, read);
-      }
+        await Promise.all([this.loadSection(null, read), footer]);
+      } else await footer;
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code !== 'FORBIDDEN') throw error;
@@ -1056,7 +1362,12 @@ export class WikiPageFrame {
     const request = this.discussionRefresh = Symbol();
     const current = () => this.active() && this.page === page && this.section === section &&
       this.factList() === list && this.discussionRefresh === request;
-    const rows = new Map([...list.querySelectorAll('[data-fact-row]')].map(row => [row.dataset.factRow, row]));
+    const rows = new Map();
+    for (const row of list.querySelectorAll('[data-fact-row]')) {
+      const ref = row.dataset.factRow;
+      if (!rows.has(ref)) rows.set(ref, []);
+      rows.get(ref).push(row);
+    }
     const refs = [...rows.keys()];
     const batchSize = this.discussions.countBatchSize;
     try {
@@ -1065,14 +1376,15 @@ export class WikiPageFrame {
         const answer = await read('knowledge_page_discussion_counts', {
           wiki_id: this.wiki.id, page_id: page.id, refs: refs.slice(start, start + batchSize),
         });
-        if (!current() || answer.page_id !== page.id) return;
+        if (answer.page_id !== page.id || !await this.canPaintWikiList(list, current)) return;
         for (const [ref, count] of Object.entries(answer.counts)) {
-          const row = rows.get(ref);
-          if (!row || !list.contains(row)) continue;
-          const button = row.querySelector('.wiki-discussion-button');
-          if (button) this.discussions.paintCount(
-            button, count, row.querySelector('.wiki-field-label').textContent, countedAt,
-          );
+          for (const row of rows.get(ref) ?? []) {
+            if (!list.contains(row)) continue;
+            const button = row.querySelector('.wiki-discussion-button');
+            if (button) this.discussions.paintCount(
+              button, count, row.querySelector('.wiki-field-label').textContent, countedAt,
+            );
+          }
         }
       }
       await this.discussions.refreshFileCounts();
@@ -1096,7 +1408,6 @@ export class WikiPageFrame {
     clearTimeout(this.searchTimer);
     this.pageAbort?.abort();
     this.sectionAbort?.abort();
-    this.clearSectionView();
     this.discussions?.dispose();
     this.closeFact();
     this.card.dispose();
