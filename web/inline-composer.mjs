@@ -1131,7 +1131,8 @@ export class InlineComposer {
       if (!chip.hidden) {
         const page = this.wikiSubjectPage;
         const title = page?.id === subject.page_id ? page.name : 'this Wiki page';
-        chip.textContent = 'About ' + title + ': ×';
+        const label = 'About ' + title + ': ×';
+        if (chip.textContent !== label) chip.textContent = label;
         chip.setAttribute('aria-label', 'Remove subject: ' + title);
         chip.disabled = this.state().readOnly;
       }

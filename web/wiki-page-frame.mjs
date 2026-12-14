@@ -499,7 +499,9 @@ export class WikiPageFrame {
     if (!this.tellButton || !this.page) return;
     const keeper = this.wiki.keeper;
     const button = this.tellButton;
-    button.textContent = '✦ Tell ' + (keeper?.name ?? 'keeper') + ' about ' + this.page.name + '…';
+    const label = '✦ Tell ' + (keeper?.name ?? 'keeper') + ' about ' + this.page.name + '…';
+    // Rewriting the words under a held press loses it in Safari.
+    if (button.textContent !== label) button.textContent = label;
     button.disabled = !keeper || !this.writing?.tell || keeper.id === this.writing.bootstrap.actor;
     button.title = keeper ? button.textContent : this.tellHint.textContent;
     this.tellHint.hidden = Boolean(keeper);

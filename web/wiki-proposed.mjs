@@ -267,7 +267,8 @@ export class WikiProposed {
     const locked = Boolean(pending);
     if (this.offerPage) {
       this.host.hidden = !this.proposed.count && !this.proposed.error && !pending;
-      this.record.textContent = 'Record ' + selected;
+      const label = 'Record ' + selected;
+      if (this.record.textContent !== label) this.record.textContent = label;
       this.defer.disabled = locked;
     }
     this.filters.forEach((button, index) => {

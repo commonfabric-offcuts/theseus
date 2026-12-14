@@ -892,6 +892,11 @@ def main():
                             "page_id": pages["Sam Rivera"], "field": "Passport", "section": "About",
                         }, {"fact_id": passport["fact_id"]}, {"fact_revision": passport["fact_revision"]})
                         answer = {"wiki": wiki, "pages": pages, "keeper": keeper, "passport": passport["fact_id"]}
+                    elif "--wiki-archivist-fixture" in sys.argv and request["method"] == "wiki_archivist_refresh":
+                        answer = command("knowledge.wiki_page_create", request["operation_id"], {
+                            "name": request["name"], "kind": "Person", "allow_duplicate": False,
+                            "instructions": "", "attachments": [], "photo_ref": None,
+                        }, {"wiki_id": request["wiki"]})["result"]
                     elif "--wiki-archivist-fixture" in sys.argv and request["method"] == "wiki_archivist_offer":
                         source_ref = {"kind": "message", "ref": request["message_id"]}
                         wiki = {"wiki_id": request["wiki"], "topic_id": "t1"}

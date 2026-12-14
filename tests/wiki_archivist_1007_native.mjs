@@ -57,11 +57,41 @@ try {
   const goToSam = () => rail.getByRole('button', { name: /^Sam Rivera/ }).click();
   await goToSam();
   const tell = frame.getByRole('button', { name: '✦ Tell ' + contents.wiki.keeper.name + ' about Sam Rivera…', exact: true });
-  await tell.click();
+  const pressDuringRefresh = async (button, name) => {
+    await button.scrollIntoViewIfNeeded();
+    const words = await button.evaluateHandle(node => node.firstChild);
+    const label = await button.innerText();
+    const box = await button.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    let keptWords;
+    try {
+      const sectionRead = page.waitForResponse(response => {
+        if (!response.url().endsWith('/api/view')) return false;
+        const query = response.request().postDataJSON();
+        return query.name === 'knowledge_page' && query.args.page_id === pageArgs.page_id;
+      });
+      await control({ method: 'wiki_archivist_refresh', wiki, name, operation_id: 'new-during-' + name });
+      await rail.getByRole('button', { name: new RegExp('^' + name) }).waitFor();
+      await sectionRead;
+      keptWords = await button.evaluate((node, oldWords) => node.firstChild === oldWords, words);
+    } finally {
+      await page.mouse.up();
+      await words.dispose();
+    }
+    assert(keptWords, label + ' replaced its unchanged words during a press');
+  };
+  await frame.getByRole('button', { name: 'Passport ending 0123', exact: true }).waitFor();
+  await pressDuringRefresh(tell, 'Taylor Rivera');
   const sheet = page.locator('#new-message-sheet');
   const subject = sheet.getByRole('button', { name: 'Remove subject: Sam Rivera' });
   const field = sheet.locator('#inline-writing-body');
   await subject.waitFor();
+  const subjectWords = await subject.evaluateHandle(node => node.firstChild);
+  await field.fill('A draft about Sam');
+  assert(await subject.evaluate((node, oldWords) => node.firstChild === oldWords, subjectWords));
+  await subjectWords.dispose();
+  await field.fill('');
   await subject.click();
   await subject.waitFor({ state: 'hidden' });
   assert(await field.evaluate(node => node === document.activeElement));
@@ -144,8 +174,9 @@ try {
   }
   await card.screenshot({ path: join(output, 'offer-phone.png'), animations: 'disabled' });
   await page.setViewportSize({ width: 1280, height: 900 });
-  await record.click();
+  await pressDuringRefresh(record, 'Casey Rivera');
   await travel.waitFor();
+  report.checks.push('Tell and Record keep a held press when background refresh leaves their words unchanged');
   await travel.click();
   const travelPage = await view('knowledge_page', { ...pageArgs, section: 'Travel' });
   assert.deepEqual(travelPage.items.map(item => item.kind).sort(), ['fact', 'question', 'question']);
