@@ -952,10 +952,18 @@ def main():
                             'name': 'Shared records', 'purpose': 'keeps', 'keeper_id': keepers[0],
                         }, {'topic_id': reader_topic}, sender=owner)
                         answer = {'keeps': keeps, 'learns': learns, 'reader_topic': reader_topic}
+                        if request.get('fallback'):
+                            command('knowledge.research_agent', 'wiki-fallback-keeper',
+                                    {'agent_id': keepers[1]}, {'workspace_id': 'w1'})
+                            fallback = command('wiki.create', 'wiki-keeper-fallback', {
+                                'name': 'Fallback research', 'purpose': 'learns',
+                            }, {'topic_id': 't1'})['result']['wiki_id']
+                            answer['fallback'] = fallback
                     elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_touch_topic':
                         revision = store().view(actor, 'topic', {'topic_id': 't1'})['topic']['version']
-                        answer = command('participation.set', 'wiki-keeper-unrelated-participation',
-                                         {'actor_id': 'fixture-keeper-a', 'present': True},
+                        keeper = request.get('keeper', 'fixture-keeper-a')
+                        answer = command('participation.set', 'wiki-keeper-participation-' + keeper,
+                                         {'actor_id': keeper, 'present': True},
                                          {'topic_id': 't1'}, {'topic_revision': revision})
                     elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_long_name':
                         wiki_id = request['wiki_id']
@@ -1337,6 +1345,30 @@ def main():
                     elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_setup":
                         from wiki_research_home_1028 import research_home_fixture
                         answer = research_home_fixture(command, store, path, actor, sources[0]["id"])
+                    elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_questions":
+                        batch = request["batch"]
+                        answer = command("knowledge.wiki_questions", f"1142-questions-{batch}",
+                                         {"questions": [f"Survey question {batch}-{index}?"
+                                                        for index in range(request["count"])]},
+                                         {"wiki_id": request["wiki"]})
+                    elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_rename":
+                        target = {"wiki_id": request["wiki"]}
+                        revision = store().view(actor, "knowledge_wiki", target)["topic_revision"]
+                        answer = command("wiki.update", "1142-rename-wiki", {"name": request["name"]},
+                                         target, {"topic_revision": revision})
+                    elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_other_topic":
+                        origin = command("knowledge.research", "1142-origin-topic", {"query": "Survey the other inlet"},
+                                         {"workspace_id": "w1"})["result"]
+                        topic_id = origin["topic"]["id"]
+                        words = "Does the other inlet flood?"
+                        wiki = {"wiki_id": request["wiki"]}
+                        fact = command("knowledge.propose", "1142-remote-question", {
+                            "kind": "question", "subject": words, "words": words, "why": "Check the other inlet",
+                            "source": {"kind": "message", "ref": origin["message_id"]},
+                        }, dict(wiki, topic_id=topic_id), sender=request["keeper"])["result"]
+                        entry = {key: fact[key] for key in ("fact_id", "fact_revision")}
+                        command("knowledge.record_proposed", "1142-keep-remote-question", {"facts": [entry]}, wiki)
+                        answer = {"topic_id": topic_id, "ref": fact["fact_id"], "words": words}
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-frame-create", {

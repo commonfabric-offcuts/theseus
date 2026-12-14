@@ -8513,7 +8513,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       }
       return [
         ...(item.resource_kind === 'workspace' ? [{ key: 'workspace_members', version: item.version }] : []),
-        ...(item.resource_kind === 'topic' && topicKnowledge?.wikiFrame?.pageId
+        ...(item.resource_kind === 'topic' && (topicKnowledge?.wikiFrame?.pageId || topicKnowledge?.wikiFrame?.researchHome)
           ? [{ key: 'wiki_discussions', version: item.seq }] : []),
         ...views.keys(item),
       ];

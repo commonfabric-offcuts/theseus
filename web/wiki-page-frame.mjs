@@ -230,7 +230,11 @@ export class WikiPageFrame {
       if (!this.pageId && !this.proposalOpening && !this.pageBody.querySelector('.wiki-keeps[data-editing=true]') &&
           (!this.overviewDrawn || previous.name !== this.wiki.name ||
             this.overviewKeeps !== (this.wiki.keeps ?? ''))) {
-        this.showOverview();
+        if (this.researchOpening && this.wiki.purpose === 'learns') {
+          const heading = this.pageBody.querySelector('.wiki-page-title');
+          if (heading.textContent !== this.wiki.name) heading.textContent = this.wiki.name;
+          this.overviewKeeps = this.wiki.keeps ?? '';
+        } else this.showOverview();
       }
       if (!this.searchBox.value.trim()) {
         this.contentsStatus.textContent = pageCount ? '' : 'No pages in this wiki yet.';
@@ -519,6 +523,7 @@ export class WikiPageFrame {
   closeResearchHome() {
     delete this.pageBody.dataset.researchOverview;
     this.researchOpening = null;
+    if (this.researchHome) this.discussions?.closeIn(this.researchHome.host, true);
     this.researchHome?.dispose();
     this.researchHome = null;
   }
@@ -542,6 +547,8 @@ export class WikiPageFrame {
       if (!current()) return;
       this.researchHome = new ResearchHome({
         ...this.research, host, wikiId: this.wiki.id, read: this.read, current,
+        discussions: this.discussions,
+        canPaint: this.canPaintWikiList.bind(this),
         openPage: id => this.openPage(id, true),
         openHomePage: id => this.openPage(id, true, null, null, true),
         refreshContents: () => this.active() ? this.loadContents() : null,
@@ -1263,33 +1270,39 @@ export class WikiPageFrame {
   }
 
   async refreshDiscussions(read) {
-    if (!this.active() || !this.page || !this.discussions) return;
+    const home = this.researchHome;
+    if (home && !home.homePageId) await home.loading;
+    if (!this.active() || this.researchHome !== home) return;
     const { page, section } = this;
-    const list = this.factList();
+    const pageId = home ? home.homePageId : page?.id;
+    if (!pageId || !this.discussions) return;
+    const list = home ? home.discussionRows : this.factList();
     const request = this.discussionRefresh = Symbol();
     const current = () => this.active() && this.page === page && this.section === section &&
-      this.factList() === list && this.discussionRefresh === request;
+      this.researchHome === home && this.discussionRefresh === request &&
+      (home ? home.homePageId === pageId : this.factList() === list);
     const rows = new Map();
     for (const row of list.querySelectorAll('[data-fact-row]')) {
       const ref = row.dataset.factRow;
       if (!rows.has(ref)) rows.set(ref, []);
       rows.get(ref).push(row);
     }
+    const labelSelector = home ? '.research-home-question' : '.wiki-field-label';
     const refs = [...rows.keys()];
     const batchSize = this.discussions.countBatchSize;
     try {
       for (let start = 0; start < Math.max(1, refs.length); start += batchSize) {
         const countedAt = this.discussions.nextCountRead();
         const answer = await read('knowledge_page_discussion_counts', {
-          wiki_id: this.wiki.id, page_id: page.id, refs: refs.slice(start, start + batchSize),
+          wiki_id: this.wiki.id, page_id: pageId, refs: refs.slice(start, start + batchSize),
         });
-        if (answer.page_id !== page.id || !await this.canPaintWikiList(list, current)) return;
+        if (answer.page_id !== pageId || !await this.canPaintWikiList(list, current)) return;
         for (const [ref, count] of Object.entries(answer.counts)) {
           for (const row of rows.get(ref) ?? []) {
             if (!list.contains(row)) continue;
             const button = row.querySelector('.wiki-discussion-button');
             if (button) this.discussions.paintCount(
-              button, count, row.querySelector('.wiki-field-label').textContent, countedAt,
+              button, count, row.querySelector(labelSelector).textContent, countedAt,
             );
           }
         }

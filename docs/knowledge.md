@@ -175,6 +175,9 @@ first. The header gives the set keeper, cadence, approval setting, last
 run and the effective research agent's ID and name when available. The
 weekly count includes facts the set keeper recorded on the Wiki's pages,
 or the configured researcher for a keeperless Wiki.
+Each returned open question includes its `topic_id` and `thread_count`
+for the same discussion control used on Wiki pages. The count comes from
+the reader's visible discussion roots and is batched with the Home read.
 Open questions show the latest linked current or
 disputed answer, up to three numbered readable sources, and the latest
 readable linked Find out dossier. A disputed answer is contested, a current
@@ -460,6 +463,35 @@ and settings remain in place. Independently configured topic reading modes
 still apply to their topics. Restore makes the Wiki and its Contents available
 again if the archived version is still this Wiki’s latest change. Other
 topic activity does not invalidate Undo.
+
+`wiki.tell_keeper` takes `{wiki_id}` and optional `keeper_id` and
+`finish_setup` in its arguments.
+The topic manager can use `aim-next wiki tell WIKI` to send it to the Wiki's
+current keeper, including the effective research agent of a Learns Wiki.
+A caller can guard the expected keeper with `keeper_id`. When the New wiki
+sheet has starting questions, it passes `defer_keeper_tell: true` to
+`wiki.create` and calls `wiki.tell_keeper` with `finish_setup: true` after
+saving the questions. That call finishes setup and looks up the keeper who
+holds the assignment at send time. The CLI offers `wiki tell WIKI --finish-setup`
+to finish a setup left waiting for the browser. A keeper change during setup
+saves the new assignment for that final Tell. After setup, `wiki.update`
+publishes the Tell in the change transaction, including when Undo restores
+a Learns Wiki's available outcome research agent as its keeper. A Wiki
+without an available keeper receives no Tell.
+
+The Tell appears in the Wiki's topic from the writer, names the Wiki as
+its subject and directs a Learns Wiki's keeper to its Home questions.
+Use the Wiki ID from that subject with `aim-next wiki show WIKI` to read
+its instructions, `aim-next know research WIKI --section open_questions`
+to read its questions, and `aim-next wiki contents WIKI` to list its pages.
+Only the keeper receives pending delivery. Core remembers
+`keeper_tell: {keeper_id, told_ms, message_id}` for the current keeper.
+A repeat returns the existing receipt. `knowledge_wiki`,
+`knowledge_wiki_contents` and the `knowledge_research` header show
+`keeper_tell: null` when there is no Tell for the current keeper. Otherwise
+they add `read`, which is true once Core has handed the Tell's words to that
+keeper. Compare `last_run_ms` with `told_ms` to see whether the Wiki ran
+since that Tell.
 
 `knowledge_wiki_setup` takes a readable `topic_id` in an outcome the reader
 can access. It returns `instance_id`, `topic_id`, `can_create`,
