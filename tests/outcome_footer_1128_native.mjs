@@ -94,6 +94,12 @@ try {
         const outcome = page.locator(`.ol-outcome[data-workspace-id="${workspace}"]`);
         const chat = outcome.locator('.ol-conversation-control');
         const footer = outcome.locator('.ol-topic-foot > .ol-footer-glyphs');
+        const doneGroup = outcome.locator('details:has(> .topic-list[aria-label^="Done topics in "])');
+        const archivedGroup = outcome.locator('details:has(> .topic-list[aria-label^="Archived topics in "])');
+        const setGroupOpen = async (button, group, open) => {
+          if (await group.evaluate(details => details.open) !== open) await button.click();
+          await button.and(footer.locator(`[aria-expanded="${open}"]`)).waitFor();
+        };
         const reveal = async () => {
           if (phone && !await page.locator('#rail').evaluate(rail => rail.classList.contains('open')))
             await page.locator('#rail-open').click();
@@ -172,10 +178,8 @@ try {
         await revealAfterNavigation();
         await footer.locator('.ol-conversation-control[aria-current="page"]').waitFor();
 
-        await done.click();
-        await archived.click();
-        assert.equal(await done.getAttribute('aria-expanded'), 'false');
-        assert.equal(await archived.getAttribute('aria-expanded'), 'false');
+        await setGroupOpen(done, doneGroup, false);
+        await setGroupOpen(archived, archivedGroup, false);
         const spacing = await footer.evaluate(row => ({
           gap: row.parentElement.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom,
           children: [...row.parentElement.children].map(el => ({
@@ -208,13 +212,9 @@ try {
         const starredPage = outcome.locator(`.ol-page[data-page-id="${pageId}"]`);
         await dossier.waitFor();
         await starredPage.waitFor();
-        const doneGroup = outcome.locator('details:has(> .topic-list[aria-label^="Done topics in "])');
-        if (!await doneGroup.evaluate(group => group.open)) {
-          await done.click();
-        }
+        await setGroupOpen(done, doneGroup, true);
         const doneTopic = doneGroup.locator(`a[data-topic-id="${topics[0].id}"]`);
         await doneTopic.waitFor();
-        await footer.locator('[aria-label="Done, 1 topic"][aria-expanded="true"]').waitFor();
         const tops = await Promise.all([footer, dossier, starredPage, doneTopic]
           .map(row => row.evaluate(el => el.getBoundingClientRect().top)));
         assert.ok(tops.every((top, index) => index === 0 || top > tops[index - 1]));
