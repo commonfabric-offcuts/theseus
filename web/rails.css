@@ -108,7 +108,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
   .ol-folder:has(>.ol-folder-name:hover,>.ol-folder-actions:hover)>.ol-folder-actions .ol-pencil{opacity:1;pointer-events:auto}
 }
 /* Match the selected folder's ink as well as its fill, including an open pencil. */
-.ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions .ol-pencil{color:#f5fffc}
+#outline .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions .ol-pencil{color:#f5fffc}
 @media(hover:hover) and (pointer:fine) and (min-width:761px){
   .ol-folder-actions{inset-inline-end:.5rem}
   .ol-folder-action-marks:not(:empty){display:inline-flex;visibility:hidden;margin-inline-start:.25rem}
