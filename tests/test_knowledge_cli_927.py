@@ -10,6 +10,21 @@ from test_agent_verbs import AgentVerbCase
 
 
 class KnowledgeCLICase(AgentVerbCase):
+    def test_cli_sets_replaces_and_clears_the_outcome_research_agent(self):
+        [first] = self.cli_rows("research-agent", "w1", "agent-b")
+        self.assertEqual(self.committed(first), {
+            "workspace_id": "w1", "previous_agent_id": None, "agent_id": "agent-b",
+        })
+        [replacement] = self.cli_rows("research-agent", "w1", "agent-a")
+        self.assertEqual(self.committed(replacement)["previous_agent_id"], "agent-b")
+        [cleared] = self.cli_rows("research-agent", "w1", "--clear")
+        self.assertEqual(self.committed(cleared), {
+            "workspace_id": "w1", "previous_agent_id": "agent-a", "agent_id": None,
+        })
+        for args in ((), ("agent-b", "--clear")):
+            code, _, _ = self.run_cli("research-agent", "w1", *args)
+            self.assertEqual(code, 2)
+
     def cli_rows(self, *args, **kwargs):
         code, output, error = self.run_cli("--json", *args, **kwargs)
         self.assertEqual(code, 0, (output, error))
@@ -37,6 +52,42 @@ class KnowledgeCLICase(AgentVerbCase):
 
     def uses(self):
         return self.sql("SELECT fact_id,user_id,message_id,dossier_id FROM knowledge_uses ORDER BY rowid")
+
+    def test_cli_adds_research_questions_and_links_and_reads_them(self):
+        wiki = self.committed(self.command("wiki.create", {
+            "name": "Research", "purpose": "learns", "keeper_id": "agent-b",
+        }, {"topic_id": "t1"}))["wiki_id"]
+        [created] = self.cli_rows("know", "questions", wiki, "--question", "Why?", "--question", "When?")
+        questions = self.committed(created)["facts"]
+        self.assertEqual(len(questions), 2)
+        question = questions[0]["fact_id"]
+        answer = self.add("Why", "The sourced explanation.")
+        [linked] = self.cli_rows("know", "link", answer, "--answers", question)
+        self.assertEqual(self.committed(linked)["fact_revision"], 2)
+        [read] = self.cli_rows("know", "research", wiki)
+        self.assertEqual({row["id"]: row["status"] for row in read["open_questions"]}[question], "answered")
+        code, output, error = self.run_cli("know", "research", wiki)
+        self.assertEqual(code, 0, error)
+        self.assertIn("Open questions", output)
+        self.assertIn("The sourced explanation.", output)
+        [unlinked] = self.cli_rows("know", "link", answer, "--answers", question, "--off", "--expected", "2")
+        self.assertEqual(self.committed(unlinked)["fact_revision"], 3)
+        [read] = self.cli_rows("know", "research", wiki)
+        self.assertEqual({row["id"]: row["status"] for row in read["open_questions"]}[question], "open")
+
+    def test_cli_accepts_a_research_section_cursor_as_json(self):
+        wiki = self.committed(self.command("wiki.create", {"name": "Research", "purpose": "learns"},
+                                           {"topic_id": "t1"}))["wiki_id"]
+        [started] = self.cli_rows("know", "questions", wiki, "--question", "Why?", "--question", "When?")
+        self.committed(started)
+        with patch("aim_next.research_wikis.HOME_LIMIT", 1):
+            [first] = self.cli_rows("know", "research", wiki)
+            [second] = self.cli_rows("know", "research", wiki, "--section", "open_questions", "--cursor",
+                                     json.dumps(first["next_cursor"]["open_questions"]))
+        self.assertTrue(first["partial"]["open_questions"])
+        self.assertNotEqual(first["open_questions"][0]["id"], second["open_questions"][0]["id"])
+        self.assertFalse(second["partial"]["open_questions"])
+        self.assertNotIn("header", second)
 
     def test_cli_add_supersede_retire_and_reuse_the_search_projection(self):
         [added] = self.cli_rows("know", "add", "t1", "--subject", "Rotor",

@@ -253,21 +253,16 @@ class WikiSchemaCase(ReaderCase):
                 self.assertTrue(any(index in row[-1] for row in plan), plan)
                 self.assertFalse(any("TEMP B-TREE" in row[-1] for row in plan), plan)
 
-    def test_topic_open_reads_no_knowledge_tables(self):
+    def test_topic_open_has_no_standalone_knowledge_read(self):
         with self.db:
             self.page()
             self.fact()
         reads = []
         connect = store._connect
 
-        def authorize(action, table, *_):
-            if action == sqlite3.SQLITE_READ and table.startswith("knowledge_"):
-                reads.append(table)
-            return sqlite3.SQLITE_OK
-
         def tracked(*args, **kwargs):
             db, settings = connect(*args, **kwargs)
-            db.set_authorizer(authorize)
+            db.set_trace_callback(reads.append)
             return db, settings
 
         with patch.object(store, "_connect", side_effect=tracked):
@@ -275,4 +270,8 @@ class WikiSchemaCase(ReaderCase):
                 opening = self.store.view("agent-a", "topic_opening", {"topic_id": "t1"})
                 self.assertEqual(opening["header"]["topic"]["id"], "t1")
                 self.assertTrue(opening["feed"]["dossiers"])
-        self.assertEqual(reads, [])
+        knowledge = [sql for sql in reads if any(name in sql for name in
+                     ("knowledge_facts", "knowledge_wiki", "knowledge_pages", "page_links", "wiki_reads",
+                      "message_data_subjects"))]
+        self.assertTrue(knowledge)
+        self.assertTrue(all(" AS data_subjects" in sql for sql in knowledge), knowledge)

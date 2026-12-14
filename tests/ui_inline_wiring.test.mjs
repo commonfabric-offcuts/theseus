@@ -1860,7 +1860,7 @@ test('the Review list shows the replies its button counts, and keeps one checked
   f.get('version-review').showModal = function () { this.open = true; };
   const kept = (id, status) => ({ id, status, topicId: 't1', snapshot: { body: id, attachments: [] } });
   const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [kept('went', 'confirmed'), kept('held', 'prepared')] };
-  registered(f, modal); f.registry.current = { editors: { reply: modal } }; f.registry.pendingReason = () => null;
+  registered(f, modal); f.registry.current = { editors: { reply: modal } }; f.registry.pendingError = () => null;
   f.registry.pending = () => ({ items: [{ id: 'old', send_status: 'committed', topic_id: 't1' }, { id: 'lost', send_status: 'unknown', topic_id: 't1' }], next_cursor: null, through: 9 });
   f.registry.checkPending = async (editor, id) => { editor.submissions.find(item => item.id === id).status = 'confirmed'; f.changed(editor); };
   f.changed(modal);
@@ -1872,6 +1872,13 @@ test('the Review list shows the replies its button counts, and keeps one checked
   await f.get('review-content').children[0].children.find(child => child.textContent === 'Check confirmation').onclick(); await settle();
   assert.equal(control.textContent, 'Review 1 reply', 'checked as sent, it is no longer counted');
   assert.deepEqual(cards(), [['held', 'Sent to Theseus'], ['lost', 'Confirmation unknown']], 'but its card stays, and says so in place');
+  modal.submissions.push({ ...kept('retry', 'refused'), restoredWriting: true,
+    attemptedMs: TODAY, receipt: { error: { code: 'FORBIDDEN', message: 'No private draft for this actor' } } });
+  f.registry.pendingError = (_editor, item) => item.receipt?.error ?? null;
+  f.changed(modal);
+  const retry = f.get('review-content').children.find(card => card.dataset.id === 'retry');
+  assert.match(retry.querySelector('h3').textContent, /Not sent — your words are back in the box/);
+  assert.match(retry.querySelector('[data-refusal]').textContent, /couldn't open this draft/);
 });
 
 // The Review list belongs to the writing registered under its button's key:
@@ -1881,7 +1888,7 @@ test('the Review list acts on the writing registered under its key, even one rep
   f.get('version-review').showModal = function () { this.open = true; };
   const kept = (id, status) => ({ id, status, topicId: 't1', snapshot: { body: id, attachments: [] } });
   const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [kept('held', 'prepared')] };
-  registered(f, modal); f.registry.pendingReason = () => null; f.registry.pending = () => ({ items: [], next_cursor: null, through: 0 });
+  registered(f, modal); f.registry.pendingError = () => null; f.registry.pending = () => ({ items: [], next_cursor: null, through: 0 });
   const checked = []; f.registry.checkPending = async editor => { checked.push(editor); };
   f.changed(modal);
   await f.get('topic-pending').children[0].firstElementChild.onclick(); await settle();

@@ -221,3 +221,39 @@ test('1254 two registered editors keep first-handed submission order when the ol
   assert.deepEqual(f.host.querySelectorAll('[data-pending-send]').map(card=>card.dataset.pendingSend),['first-handed-B',f.item.id]);
   assert.equal(f.host.children[0],first);first.querySelector('a').focus();paint();assert.equal(f.doc.activeElement,first.querySelector('a'));
 });
+
+test('1041 repeated refusals fold only within the same composer and writing', async t => {
+  const f = fixture(t);
+  const failed = (id, { body = 'Same words', code = 'FORBIDDEN', minute = 41 } = {}) => ({
+    ...structuredClone(f.item), id, status: 'refused', restoredWriting: true,
+    attemptedMs: new Date(2026, 10, 5, 23, minute).getTime(),
+    snapshot: { body, attachments: [] }, receipt: { error: { code, message: code } },
+  });
+  const first = failed('first'), latest = failed('latest', { minute: 42 });
+  const otherWords = failed('different-words', { body: 'Other words' });
+  const otherReason = failed('different-reason', { body: 'Other words', code: 'OFFLINE' });
+  f.editor.submissions = [first, latest, otherWords, otherReason];
+  const secondEditor = { ...f.editor, key: 'another-composer', submissions: [failed('another-composer')] };
+  const opens = [], retargeted = [];
+  const paint = () => pending.paintPendingSends(f.host, [f.editor, secondEditor], {
+    topicId: 't', failureReason: (_item, error) => error?.code,
+    review: editor => opens.push(editor.key),
+    retargetReview: (old, replacement) => retargeted.push([old, replacement]),
+  });
+  const receipt = latest.receipt;
+  latest.status = 'prepared'; latest.receipt = null;
+  paint();
+  const originalAction = f.host.querySelector('.pending-send-check');
+  latest.status = 'refused'; latest.receipt = receipt;
+  paint();
+  const cards = f.host.querySelectorAll('[data-pending-send]');
+  assert.deepEqual(cards.map(card => card.dataset.pendingSend), ['latest', 'different-words', 'different-reason', 'another-composer']);
+  assert.match(cards[0].querySelector('.pending-send-state').textContent, /Not sent ×2.*11:42\u00a0PM/);
+  assert.equal(cards[0].querySelector('.pending-send-reason').textContent, 'FORBIDDEN');
+  const action = cards[0].querySelector('.pending-send-check');
+  assert.equal(action.textContent, 'Review replies ›');
+  assert.deepEqual(retargeted, [[originalAction, action]]);
+  action.onclick();
+  assert.deepEqual(opens, [f.editor.key]);
+  assert.deepEqual(f.editor.submissions.map(item => item.id), ['first', 'latest', 'different-words', 'different-reason']);
+});

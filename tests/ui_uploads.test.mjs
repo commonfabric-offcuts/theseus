@@ -331,11 +331,11 @@ test('unreadable image waiver is bound to exact row stamp and writing cycle', as
 });
 test('recorded pending refusal reason is bound to its editor, submission and original operation', async t => {
   const f = await fixture(t);
-  assert.equal(typeof f.registry.pendingReason, 'function');
+  assert.equal(typeof f.registry.pendingError, 'function');
   const local = { id: 'a', prepareOperationId: 'p', sendOperationId: 's', snapshot: {}, receipt: {
     instance_id: f.editor.context.instanceId, recorded: true, operation_id: 'p', kind: 'submission.prepare', status: 'rejected', error: { message: 'Add a participant before sending.' } } };
-  assert.equal(f.registry.pendingReason(f.editor, local), 'Add a participant before sending.');
-  local.receipt.operation_id = 'another'; assert.equal(f.registry.pendingReason(f.editor, local), null);
+  assert.equal(f.registry.pendingError(f.editor, local).message, 'Add a participant before sending.');
+  local.receipt.operation_id = 'another'; assert.equal(f.registry.pendingError(f.editor, local), null);
 });
 
 test('a ready image from another runtime blocks before A is created', async t => {

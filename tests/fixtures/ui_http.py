@@ -123,7 +123,7 @@ class FreshnessControls:
                 finally:
                     controls.event("callback-exit", self.name)
 
-            def command(self, actor, envelope):
+            def command(self, actor, envelope, **options):
                 with controls.lock:
                     controls.http_commands += 1
                     controls.http_delivery_acks += int(envelope.get("kind") == "delivery.ack")
@@ -132,7 +132,7 @@ class FreshnessControls:
                         controls.item715_refused_saves += 1
                 if refuse:
                     raise RequestError(503, "DATABASE_BUSY", "Item 715 isolated draft-save refusal")
-                return self.base.command(actor, envelope)
+                return self.base.command(actor, envelope, **options)
 
             def publish_media(self, *args, **kwargs):
                 with controls.lock:
@@ -300,13 +300,13 @@ class CommandGate:
         self.running = 0
         self.held = False
 
-    def command(self, store, actor, envelope):
+    def command(self, store, actor, envelope, **options):
         with self.changed:
             while self.held:
                 self.changed.wait()
             self.running += 1
         try:
-            return store.command(actor, envelope)
+            return store.command(actor, envelope, **options)
         finally:
             with self.changed:
                 self.running -= 1
@@ -337,8 +337,8 @@ class GatedStore:
     def __getattr__(self, name):
         return getattr(self.base, name)
 
-    def command(self, actor, envelope):
-        return self.gate.command(self.base, actor, envelope)
+    def command(self, actor, envelope, **options):
+        return self.gate.command(self.base, actor, envelope, **options)
 
 
 # Isolated wiring fixture. Actual Store and HTTP; stdin is a private fixture
@@ -866,9 +866,21 @@ def main():
                         answer = {"latest": latest["fact_id"], "facts": facts}
                     elif "--research-fixture" in sys.argv and request["method"] == "research_setup":
                         store().register_actor("researcher", "agent", "Fixture researcher")
-                        answer = command("workspace.create", "fixture-research-outcome", {
+                        command("workspace.create", "fixture-research-outcome", {
                             "id": "research-outcome", "title": "Estuary project", "team": ["researcher"],
                         })
+                        # The wiring outcome tests a configured agent who has since left its team.
+                        workspace = {"workspace_id": "w1"}
+                        version = store().view(actor, "workspace", workspace)["workspace"]["version"]
+                        added = command("workspace.member_set", "fixture-research-add", {
+                            "actor_id": "researcher", "present": True,
+                        }, workspace, {"workspace_revision": version})
+                        command("knowledge.research_agent", "fixture-research-stale", {"agent_id": "researcher"}, workspace)
+                        command("workspace.member_set", "fixture-research-remove", {
+                            "actor_id": "researcher", "present": False,
+                        }, workspace, {"workspace_revision": added["result"]["version"]})
+                        answer = command("knowledge.research_agent", "fixture-research-agent",
+                                         {"agent_id": "researcher"}, {"workspace_id": "research-outcome"})
                     elif "--knowledge-fixture" in sys.argv and request["method"] == "knowledge_cli":
                         from aim_next import cli
                         from aim_next.profile import write_profile
@@ -1074,6 +1086,38 @@ def main():
                                 {"topic_id": topic_id}, {"draft_revision": 1}, sender=sender)
                             created.append(command("topic.create_and_send", prefix + "-send", {"submission_id": prefix + "-submission"}, {"topic_id": topic_id}, sender=sender))
                         answer = created
+                    elif freshness and request["method"] == "wiki_filing_1024":
+                        topics = request["topics"]
+                        agent = on_team("wiki-filing")
+                        home = {"topic_id": request["home"]}
+                        command("workspace.create", "wiki-filing-no-wiki", {
+                            "id": "filing-no-wiki", "title": "Outcome without a wiki", "team": [],
+                        })
+                        wiki = command("wiki.create", "wiki-filing-wiki", {
+                            "name": "Field wiki", "purpose": "keeps", "keeper_id": agent,
+                        }, home)["result"]["wiki_id"]
+                        page = command("knowledge.page_create", "wiki-filing-page", {
+                            "name": "Field guide", "kind": "Guide",
+                        }, home)["result"]["page_id"]
+                        with sqlite3.connect(path) as db:
+                            db.execute("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,0)",
+                                       (wiki, page))
+                        for item in topics:
+                            topic = {"topic_id": item["id"]}
+                            revision = store().view(actor, "topic", topic)["topic"]["version"]
+                            command("wiki.reading_mode_set", item["id"] + "-mode",
+                                    {"keeper_id": agent, "mode": item["mode"]}, topic, {"topic_revision": revision})
+                            for index, (words, placed) in enumerate(item["facts"]):
+                                args = {"subject": "Field notes", "words": words, "why": "Fits Keeps",
+                                        "source": {"kind": "message", "ref": item["root"]}}
+                                if placed == "named":
+                                    args["placement"] = {"new_page": {"name": "Cliff trail", "kind": "Trail"},
+                                                         "field": "Detail", "section": "Observations"}
+                                elif placed:
+                                    args["placement"] = {"page_id": page, "field": "Detail", "section": "Observations"}
+                                command("knowledge.propose", item["id"] + "-proposal-" + str(index), args,
+                                        dict(topic, wiki_id=wiki), sender=agent)
+                        answer = {"wiki_id": wiki}
                     elif freshness and request["method"] == "dossier_deep":
                         # Item 613: a topic of the shape a person met (invented words): a dossier whose first message
                         # is far up the topic, the one message waiting for the person 19 replies down it, by name,

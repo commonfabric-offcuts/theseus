@@ -108,10 +108,15 @@ from .message_design import DESIGN_UP
 from .topic_folders import FOLDER_SCHEMA, TopicFolders
 from .knowledge import Knowledge, KNOWLEDGE_HISTORY_UP, KNOWLEDGE_UP
 from .knowledge_pages import WikiPages
+from .research_wikis import ResearchWikis
 from .wiki_proposals import WikiProposals
 from .knowledge_wiki import WIKI_UP
 from .wiki_records import WikiRecords
-SCHEMA_VERSION = "103"
+from .wiki_views import WikiViews
+from .wiki_dossiers import WikiDossiers
+from .knowledge_wiki_later import WIKI_LATER_UP
+from .data_subjects import DataSubjectMessages
+SCHEMA_VERSION = "104"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -219,7 +224,8 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
                               PROMPT_SCHEMA + RETIREMENT_UP + ROLE_SCHEMA + DELEGATION_UP + PASSKEY_RECORDS_UP +
                               DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP + OPERATE_UP +
                               WATCHER_UP + list(POST_ANSWER_UP) + IMAGE_EDIT_UP + MESSAGE_LINK_SCHEMA + list(EMOJI_UP) + list(DESIGN_UP) +
-                              DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA + KNOWLEDGE_UP + KNOWLEDGE_HISTORY_UP + WIKI_UP):
+                              DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA + KNOWLEDGE_UP + KNOWLEDGE_HISTORY_UP +
+                              WIKI_UP + WIKI_LATER_UP):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))
@@ -266,7 +272,7 @@ from .team import Team
 
 
 class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiProposals):
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiViews, DataSubjectMessages, ResearchWikis):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):
@@ -547,7 +553,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             error["current_versions"] = exc.current_versions
         return self._receipt(envelope, "rejected", recorded, error=error)
 
-    def command(self, actor, envelope):
+    def command(self, actor, envelope, *, defer_wiki_notice=False):
         if isinstance(envelope, dict) and envelope.get("kind") in ("people.register", "people.setup_link"):
             return self._people_link_command(actor, envelope)
         if isinstance(envelope, dict) and envelope.get('kind') == 'agent_prompt.save':
@@ -558,7 +564,11 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             args = envelope.get("args")
             if isinstance(args, dict) and args.get("chart") is True:
                 return self._refresh_day_cover_with_chart(actor, envelope)
-        return self._execute_command(actor, envelope)
+        receipt = self._execute_command(actor, envelope)
+        offer = (receipt.get("result") or {}).get("wiki_offer")
+        if offer is not None and not defer_wiki_notice:
+            self._publish_wiki_done_offer(offer)
+        return receipt
 
     def _execute_command(self, actor, envelope, preflight=None, effect=None):
         # Media streaming uses a short preflight and this same receipt path

@@ -95,6 +95,16 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "root": root, "notebook": NOTEBOOK}
+                elif request["method"] == "prepare_wiki_filing":
+                    wiki = case.committed(case.command("wiki.create", {
+                        "name": "Layout Wiki", "purpose": "keeps", "keeper_id": "agent-a",
+                    }, {"topic_id": "t1"}))["wiki_id"]
+                    case.committed(case.command("knowledge.propose", {
+                        "subject": "Long dossier filing line", "words": "LongUnbrokenProposedFact" * 12,
+                        "why": "Measure a filing sheet on a phone.",
+                        "source": {"kind": "message", "ref": root},
+                    }, {"wiki_id": wiki, "topic_id": "t1"}, actor="agent-a"))
+                    answer = {"ready": True}
                 elif request["method"] == "prepare_composer":
                     composer_root = case.topic(COMPOSER_TOPIC, "Writing at the station")["id"]
                     case.post(

@@ -19,6 +19,13 @@ only then, from one answer, `EditorRegistry.doubt(editor)` in
 is kept, in Core and on this device, through a reload and a move, and its
 button is there when the reader comes back.
 
+
+The feed explains a recorded refusal and shows the local time of the attempt
+when this device kept it. Consecutive attempts from the same composer fold
+when their writing and refusal match. The folded card shows the latest
+attempt and opens Review replies, which retains every attempt separately.
+Confirmation unknown still means the operation needs reconciliation.
+
 ## What Core answers
 
 - `submissions` and `editor_state` take `unsent: true`. The page then lists only

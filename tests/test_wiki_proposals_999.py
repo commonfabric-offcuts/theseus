@@ -6,7 +6,9 @@ from unittest.mock import patch
 from aim_next import store
 from aim_next.contract import LIMITS, _json
 
-from aim_next.wiki_proposals import PROPOSAL_AFTER, PROPOSAL_FROM, PROPOSAL_ORDER, SET_ASIDE_FROM
+from aim_next.wiki_proposals import (
+    PROPOSAL_AFTER, PROPOSAL_COUNTS, PROPOSAL_FROM, PROPOSAL_ORDER, RETIRE_EMPTY_RECORDED_PAGES, SET_ASIDE_FROM,
+)
 from reader_fixture import ReaderCase
 
 
@@ -34,6 +36,111 @@ class WikiProposalsCase(ReaderCase):
 
     def undo(self, forward, *, op=None):
         return self.command("knowledge.record_undo", {}, {"wiki_id": "wiki-main", "operation_id": forward}, op=op)
+
+    @staticmethod
+    def named_page(name, kind="Project", field="Observation"):
+        return {"new_page": {"name": name, "kind": kind}, "field": field, "section": "Research", "value": "Local"}
+
+    def test_record_groups_new_pages_and_undo_retires_them(self):
+        first, second, third = [
+            self.committed(self.propose(placement=placement, why="new page: Keep em Out!"))["fact_id"]
+            for placement in [self.named_page(" Keep em  Out! "), self.named_page("keep em out!"),
+                              self.named_page("Keep em Out!", kind="Campaign")]
+        ]
+        self.assertEqual(self.sql("SELECT id FROM knowledge_pages"), [])
+        queue = self.queue()
+        self.assertEqual((queue["count"], queue["new_page_count"], queue["groups"][0]["new_page_count"]),
+                         (3, 2, 2))
+        self.assertEqual(self.queue(limit=1)["new_page_count"], 2)
+        item = next(fact for fact in queue["groups"][0]["facts"] if fact["fact_id"] == first)
+        self.assertIsNone(item["page_id"])
+        self.assertEqual(item["new_page"], {"name": "Keep em Out!", "name_key": "keep em out!", "kind": "Project"})
+        self.assertEqual((item["field"], item["section"], item["value"]), ("Observation", "Research", "Local"))
+        self.rejected(self.record([(first, 1), (second, 2)]), "REVISION_CONFLICT")
+        self.assertEqual(self.sql("SELECT id FROM knowledge_pages"), [])
+
+        targets = [(first, 1), (second, 1), (third, 1)]
+        receipt = self.record(targets, op="new-page-record")
+        page, campaign = self.committed(receipt)["created_page_ids"]
+        self.assertEqual(self.record(targets, op="new-page-record"), receipt)
+        self.assertEqual(self.sql("SELECT page_id,position FROM knowledge_wiki_pages ORDER BY position"),
+                         [(page, 0), (campaign, 1)])
+        self.assertEqual(self.sql("SELECT about,field,state FROM knowledge_facts WHERE id IN (?,?) ORDER BY id",
+                                  (first, second)), [(page, "observation", "current")] * 2)
+        self.assertEqual(self.sql("SELECT about FROM knowledge_facts WHERE id=?", (third,)), [(campaign,)])
+        self.assertEqual(self.queue()["new_page_count"], 0)
+
+        undo = self.undo("new-page-record", op="new-page-undo")
+        self.committed(undo)
+        self.assertEqual(self.undo("new-page-record", op="new-page-undo"), undo)
+        self.assertEqual(self.sql("SELECT state FROM knowledge_pages"), [("retired",)] * 2)
+        self.assertEqual(self.sql("SELECT about,field,state,revision FROM knowledge_facts"),
+                         [(None, "Observation", "proposed", 3)] * 3)
+        self.assertEqual(self.sql("SELECT id FROM search_documents WHERE source='knowledge_page'"), [])
+        self.assertEqual(self.queue()["new_page_count"], 2)
+
+    def test_record_reuses_the_page_from_an_earlier_batch_in_the_same_wiki(self):
+        for wiki in ("wiki-other", "wiki-main"):
+            fact = self.committed(self.propose(wiki=wiki, placement=self.named_page("Birds")))["fact_id"]
+            receipt = self.command("knowledge.record_proposed", {"facts": [{"fact_id": fact, "fact_revision": 1}]},
+                                   {"wiki_id": wiki}, op=f"record-{wiki}")
+            page, = self.committed(receipt)["created_page_ids"]
+        later = self.committed(self.propose(placement=self.named_page("birds")))["fact_id"]
+        queue = self.queue()
+        self.assertEqual(queue["new_page_count"], 0)
+        self.assertEqual(queue["groups"][0]["facts"][0]["page_id"], page)
+        self.assertNotIn("created_page_ids", self.committed(self.record([(later, 1)])))
+        self.committed(self.undo("record-wiki-main"))
+        self.assertEqual(self.sql("SELECT state FROM knowledge_pages WHERE id=?", (page,)), [("current",)])
+        self.assertEqual(self.sql("SELECT about,state FROM knowledge_facts WHERE id=?", (later,)), [(page, "current")])
+
+    def test_undo_keeps_a_new_page_that_gained_notes(self):
+        fact = self.committed(self.propose(placement=self.named_page("Keep em Out!")))["fact_id"]
+        page, = self.committed(self.record([(fact, 1)], op="record-for-notes"))["created_page_ids"]
+        notes = self.committed(self.command("knowledge.page_notes_open", target={"page_id": page}))["item_id"]
+        self.committed(self.undo("record-for-notes"))
+        self.assertEqual(self.sql("SELECT state,notes_page_id FROM knowledge_pages WHERE id=?", (page,)),
+                         [("current", notes)])
+        self.assertEqual(self.sql("SELECT about,state FROM knowledge_facts WHERE id=?", (fact,)), [(None, "proposed")])
+        self.assertEqual(self.queue()["new_page_count"], 0)
+
+    def test_recorded_page_does_not_take_the_research_home_position(self):
+        wiki = self.committed(self.command("wiki.create", {
+            "name": "Research", "purpose": "learns", "keeper_id": "agent-a",
+        }, {"topic_id": "t1"}))["wiki_id"]
+        fact = self.committed(self.propose(wiki=wiki, placement=self.named_page("Field Observations", kind="home")))["fact_id"]
+        page, = self.committed(self.command("knowledge.record_proposed", {
+            "facts": [{"fact_id": fact, "fact_revision": 1}],
+        }, {"wiki_id": wiki}, op="record-before-research"))["created_page_ids"]
+        home = self.committed(self.command("knowledge.wiki_questions", {"questions": ["What changed?"]},
+                                           {"wiki_id": wiki}))["home_page_id"]
+        self.assertNotEqual(home, page)
+        self.assertEqual(self.sql("SELECT page_id,position FROM knowledge_wiki_pages WHERE wiki_id=? ORDER BY position",
+                                  (wiki,)), [(home, 0), (page, 1)])
+        self.committed(self.command("knowledge.record_undo", {}, {
+            "wiki_id": wiki, "operation_id": "record-before-research",
+        }))
+        self.assertEqual(self.sql("SELECT state FROM knowledge_pages WHERE id=?", (home,)), [("current",)])
+        self.assertEqual(self.sql("SELECT about FROM knowledge_facts WHERE kind='question'"), [(home,)])
+
+    def test_new_page_requires_a_single_destination_and_a_name_and_kind(self):
+        placement = self.named_page("Birds")
+        for invalid in ({**placement, "page_id": "some-page"}, {**placement, "new_page": {"name": "Birds"}},
+                        {**placement, "new_page": {"name": " ", "kind": "Bird"}}):
+            self.rejected(self.propose(placement=invalid), "INVALID_ARGUMENT")
+        self.rejected(self.propose(placement=placement, task={}), "INVALID_ARGUMENT")
+
+    def test_stale_undo_leaves_recorded_pages_and_facts_alone(self):
+        first, second = [
+            self.committed(self.propose(placement=self.named_page(name)))["fact_id"]
+            for name in ("Birds", "Trees")
+        ]
+        pages = self.committed(self.record([(first, 1), (second, 1)], op="record-before-edit"))["created_page_ids"]
+        self.committed(self.command("knowledge.pin", {"pinned": True}, {"fact_id": second}, {"fact_revision": 2}))
+        self.rejected(self.undo("record-before-edit"), "REVISION_CONFLICT")
+        for fact, page in zip((first, second), pages):
+            self.assertEqual(self.sql("SELECT about,state FROM knowledge_facts WHERE id=?", (fact,)), [(page, "current")])
+            self.assertEqual(self.sql("SELECT state FROM knowledge_pages WHERE id=?", (page,)), [("current",)])
 
     def test_proposals_are_scoped_and_grouped_with_their_source(self):
         answer = self.propose(op="proposal-replay")
@@ -204,6 +311,15 @@ class WikiProposalsCase(ReaderCase):
         self.assertIn("knowledge_workspace_recent", str(plan))
         self.assertIn("sqlite_autoindex_knowledge_links", str(plan))
         self.assertNotIn("TEMP B-TREE", str(plan))
+        counts = str(self.sql("EXPLAIN QUERY PLAN " + PROPOSAL_COUNTS + PROPOSAL_FROM, {
+            "wiki": "wiki-main", "workspace": "w1", "state": "proposed", "actor": "owner",
+        }))
+        self.assertIn("knowledge_page_name (workspace_id=? AND name_key=?)", counts)
+        self.assertIn("sqlite_autoindex_knowledge_wiki_pages", counts)
+        retirement = str(self.sql("EXPLAIN QUERY PLAN " + RETIRE_EMPTY_RECORDED_PAGES, {
+            "ids": _json(["fixture-page"]), "wiki": "wiki-main", "workspace": "w1",
+        }))
+        self.assertIn("knowledge_page_facts (about=?)", retirement)
         search = self.sql("EXPLAIN QUERY PLAN SELECT f.id" + SET_ASIDE_FROM,
                           {**params, "state": "set_aside", "expression": "Bend"})
         self.assertIn("search_fts VIRTUAL TABLE INDEX", str(search))

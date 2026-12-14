@@ -333,7 +333,7 @@ class NestedRunners(unittest.TestCase):
         lookup.assert_called_once()
         plan=json.loads(out.getvalue())
         jobs=[job for job in plan['shards'] if job.get('python_shard')]
-        self.assertEqual(len(jobs),4)
+        self.assertEqual(len(jobs),7)
         self.assertTrue(all(job['weight_source']['run_id']==9 for job in jobs))
         self.assertEqual(sorted(p for job in jobs for p in job['files']),sh.test_files(ROOT))
 
