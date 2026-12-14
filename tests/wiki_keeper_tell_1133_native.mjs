@@ -28,7 +28,7 @@ try {
     viewport: { width: phone ? 390 : 1280, height: 900 }, hasTouch: phone, isMobile: phone,
     colorScheme: phone ? 'light' : 'dark', reducedMotion: 'reduce',
   });
-  await page.addInitScript(() => localStorage.setItem('theseus-look', phone ? 'paper' : 'black'));
+  await page.addInitScript(look => localStorage.setItem('theseus-look', look), phone ? 'paper' : 'black');
   page.setDefaultTimeout(15000);
   page.on('pageerror', error => report.pageErrors.push(error.message));
 
