@@ -190,7 +190,7 @@ try {
   await open.click();
   assert.equal(await correctedQuestion.inputValue(), 'At which tide is the boardwalk covered?');
   await retry.getByRole('button', { name: 'Try again' }).click();
-  await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  await frame.getByRole('heading', { name: 'Tidal habitats', exact: true }).waitFor();
   assert.equal(creations.length, 1);
   assert.equal(questionOps.length, 2);
   assert.notEqual(questionOps[0], questionOps[1]);
@@ -226,7 +226,7 @@ try {
   await retry.getByText('The wiki is made. Check whether the questions saved.').waitFor();
   assert.equal(await retry.getByLabel('Question 1', { exact: true }).isDisabled(), true);
   await retry.getByRole('button', { name: 'Try again' }).click();
-  await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  await frame.getByRole('heading', { name: 'Estuary seasons', exact: true }).waitFor();
   assert.equal(creations.length, 3);
   assert.equal(creations[1], creations[2]);
   assert.equal(questionOps.length, 4);
@@ -253,7 +253,7 @@ try {
   const editable = retry.getByLabel('Question 1', { exact: true });
   await editable.fill('Which footbridges flood during winter?');
   await retry.getByRole('button', { name: 'Try again' }).click();
-  await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  await frame.getByRole('heading', { name: 'Marsh crossings', exact: true }).waitFor();
   assert.equal(creations.length, 4);
   assert.equal(questionOps.length, 6);
   assert.notEqual(questionOps[4], questionOps[5]);
