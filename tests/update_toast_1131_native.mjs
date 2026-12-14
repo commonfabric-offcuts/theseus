@@ -126,13 +126,19 @@ try {
       });
       else await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 150));
       const faultedPath = mode === 'unannounced' ? url => url.origin === origin : '**/api/**';
-      if (mode !== 'refused') await page.route(faultedPath, route => route.fulfill({ status: 502, body: '' }));
       down = true;
-      if (mode === 'unannounced') await routedSocket.close();
-      else await control({ method: 'server_stop' });
+      const proxyFailure = route => route.fulfill({ status: 502, body: '' });
+      if (mode === 'unannounced') {
+        await page.route(faultedPath, proxyFailure);
+        await routedSocket.close();
+      } else await control({ method: 'server_stop' });
       const stopped = performance.now();
       record('server stopped');
       await page.locator('html[data-reconnecting]').waitFor();
+      // This case describes a 502 after a known release stop. A proxy failure
+      // injected before the stop can cause Live to replace the socket before
+      // it receives the stopped frame, which is the unannounced case instead.
+      if (mode === '502') await page.route(faultedPath, proxyFailure);
       if (!real) await page.clock.runFor(2000);
       assert.equal(await notice.count(), 0, 'nothing shows at the start of the outage');
       if (seconds > 2) {
