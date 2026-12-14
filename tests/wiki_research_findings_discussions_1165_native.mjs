@@ -24,9 +24,8 @@ try {
     page: seeded.home, section: 'Findings', words, keeper: seeded.keeper });
   const earlyFinding = 'Sandpipers arrive in the early morning.';
   const early = await addFinding('seed-discussed-finding', earlyFinding);
-  const sectionQuestion = await control({ method: 'wiki_research_sections_add', key: 'seed-section-question',
-    page: seeded.home, section: 'Findings', words: 'Does this also happen on the west shore?',
-    kind: 'question', keeper: seeded.keeper });
+  const sectionQuestion = await control({ method: 'wiki_research_section_question', wiki: seeded.wiki,
+    page: seeded.home, words: 'Does this also happen on the west shore?' });
   assert.equal(sectionQuestion.changed, true);
   const post = (key, ref, body, replyTo) => control({ method: 'agent_message', operation_id: key,
     sender: seeded.keeper, whole_topic: true, body, post_args: { subjects: [{ kind: 'fact', ref }],

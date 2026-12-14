@@ -1351,8 +1351,16 @@ def main():
                             command, request["page"], request.get("key", "agent"),
                             request.get("section", "Water levels"),
                             request.get("words", "The marker reads 34 cm at ebb."), sender=request["keeper"],
-                            at=request.get("at"), kind=request.get("kind", "fact"),
+                            at=request.get("at"),
                         )
+                    elif "--wiki-research-sections-fixture" in sys.argv and request["method"] == "wiki_research_section_question":
+                        question = command(
+                            "knowledge.wiki_questions", "1165-section-question",
+                            {"questions": [request["words"]]}, {"wiki_id": request["wiki"]},
+                        )["result"]["facts"][0]
+                        answer = command("knowledge.place", "1165-place-section-question", {
+                            "page_id": request["page"], "field": "Question", "section": "Findings",
+                        }, {"fact_id": question["fact_id"]}, {"fact_revision": question["fact_revision"]})["result"]
                     elif "--wiki-research-sections-fixture" in sys.argv and request["method"] == "wiki_research_sections_note":
                         from fixtures.research_home_sections_1153 import save_note
                         answer = save_note(command, request["page"])
