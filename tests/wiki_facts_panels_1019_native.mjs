@@ -14,7 +14,7 @@ const report = {};
 let browser, page;
 try {
   const { origin } = await control({ method: 'ready' });
-  const seeded = await control({ method: 'wiki_panels_setup' });
+  const seeded = await control({ method: 'wiki_panels_setup', integrations: true });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const phone = engine === 'webkit';
   for (const look of phone ? ['paper'] : ['black', 'paper']) {
@@ -220,6 +220,98 @@ try {
       await page.unroute('**/api/view', refusePins);
     }
     await press(frame.getByRole('button', { name: /^Main Harbor/ }));
+    if (look === 'paper') {
+      await press(frame.getByRole('tab', { name: 'Operations' }));
+      const operations = frame.getByRole('region', { name: 'Operations pinned facts' });
+      const factCard = frame.getByRole('dialog', { name: 'Fact card' });
+      const closeCard = factCard.getByRole('button', { name: 'Close', exact: true });
+      const pressThrough = async (target, place, words) => {
+        await target.scrollIntoViewIfNeeded();
+        const original = await target.elementHandle();
+        const { x, y, width, height } = await target.boundingBox();
+        const completed = page.waitForResponse(async response => {
+          if (new URL(response.url()).pathname !== '/api/view') return false;
+          const { name, args } = response.request().postDataJSON();
+          const viewMatches = place === 'footer' ? name === 'knowledge_page_linked_from'
+            : name === 'knowledge_page' && args.section === 'Operations' && Boolean(args.pinned) === (place === 'pinned');
+          if (!viewMatches) return false;
+          return (await response.json().catch(() => ({}))).items?.some(item => item.words === words);
+        });
+        await page.mouse.move(x + width / 2, y + height / 2);
+        await page.mouse.down();
+        try {
+          const result = await control({ method: 'wiki_panels_neighbor', key: engine + '-' + place,
+            place, words, page: seeded.page });
+          assert.equal(result.status, 'committed', JSON.stringify(result));
+          await completed;
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.equal(await original.evaluate(node => node.isConnected), true, place + ' keeps the held control');
+        } finally {
+          await page.mouse.up();
+          await original.dispose();
+        }
+      };
+      const radio = operations.getByRole('button', { name: 'Channel four', exact: true });
+      await pressThrough(radio, 'pinned', 'A neighboring pin was added.');
+      await factCard.getByText('The radio uses channel four.', { exact: true }).waitFor();
+      await closeCard.click();
+      const pinDiscussion = operations.getByRole('button', { name: 'Discuss Radio', exact: true });
+      await press(pinDiscussion);
+      await frame.getByRole('textbox', { name: 'Reply about Radio…' }).waitFor();
+      await press(pinDiscussion);
+      await frame.getByRole('textbox', { name: 'Reply about Radio…' }).waitFor({ state: 'hidden' });
+      assert.equal(await prose.locator('.wiki-discussion-button').count(), 0);
+
+      const name = prose.getByRole('button', { name: 'Lena Grove', exact: true });
+      await press(name);
+      await frame.getByRole('dialog', { name: 'Lena Grove', exact: true }).waitFor();
+      await name.press('Escape');
+      await press(prose.getByRole('button', { name: 'View fact: Lena Grove arrives tomorrow.', exact: true }));
+      await factCard.getByText('Lena Grove arrives tomorrow.', { exact: true }).waitFor();
+      await closeCard.click();
+      await pressThrough(prose.getByRole('button', { name: 'The desk is upstairs.', exact: true }),
+        'prose', 'A neighboring sentence joins the paragraph.');
+      await factCard.getByText('The desk is upstairs.', { exact: true }).waitFor();
+      await closeCard.click();
+
+      await press(frame.getByRole('button', { name: 'Fields', exact: true }));
+      await pressThrough(fields.getByRole('button', { name: 'Upstairs', exact: true }),
+        'fields', 'A neighboring field was added.');
+      await factCard.getByText('The desk is upstairs.', { exact: true }).waitFor();
+      await closeCard.click();
+      const deskRow = fields.locator('.wiki-field-row').filter({ hasText: 'Desk' });
+      const deskDiscussion = deskRow.getByRole('button', { name: 'Discuss Desk', exact: true });
+      await deskDiscussion.scrollIntoViewIfNeeded();
+      const bubble = await deskDiscussion.elementHandle();
+      const { x, y, width, height } = await deskDiscussion.boundingBox();
+      const countRead = page.waitForResponse(response => {
+        if (new URL(response.url()).pathname !== '/api/view') return false;
+        return response.request().postDataJSON().name === 'knowledge_page_discussion_counts';
+      });
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await page.mouse.down();
+      try {
+        const result = await control({ method: 'wiki_panels_reply', key: engine + '-desk-discussion',
+          fact: await deskRow.getAttribute('data-fact-row') });
+        assert.equal(result.status, 'committed', JSON.stringify(result));
+        await countRead;
+        assert.equal(await bubble.textContent(), '💬');
+      } finally {
+        await page.mouse.up();
+        await bubble.dispose();
+      }
+      await frame.getByRole('textbox', { name: 'Reply about Desk…' }).waitFor();
+      await deskRow.getByText('The new response leaves the discussion control in place.').waitFor();
+      await press(deskDiscussion);
+      await frame.getByRole('textbox', { name: 'Reply about Desk…' }).waitFor({ state: 'hidden' });
+      await press(frame.getByRole('button', { name: 'Read', exact: true }));
+
+      await press(footer.getByText('Linked from', { exact: true }));
+      await pressThrough(footer.getByRole('button', { name: 'Harbor reference 11.', exact: true }),
+        'footer', 'A newly linked fact joins the footer.');
+      await factCard.getByText('Harbor reference 11.', { exact: true }).waitFor();
+      await closeCard.click();
+    }
     await press(footer.getByText('Mentioned in', { exact: true }));
     await press(logMention);
     const reader = page.getByRole('dialog');

@@ -16,6 +16,9 @@ function addSentence(frame, fact, prose) {
     ? frame.factWords(fact, 'wiki-prose-sentence') : null;
   if (marked?.matches('.wiki-fact-words')) {
     marked.toggleAttribute('data-open-end', hasOpenEnd(fact.words));
+    marked.addEventListener('click', event => {
+      if (event.detail && frame.doc.getSelection()?.isCollapsed === false) event.stopPropagation();
+    }, true);
     paragraph.append(marked, ' ');
     return;
   }

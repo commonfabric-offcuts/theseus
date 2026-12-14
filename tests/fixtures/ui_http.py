@@ -1199,10 +1199,10 @@ def main():
                         }, topic)["message_id"]
                         source = {"kind": "message", "ref": message}
 
-                        def placed(key, at, target, section, field, words, value, pin=False, sources=()):
+                        def placed(key, at, target, section, field, words, value, pin=False, sources=(), names=()):
                             with patch("aim_next.knowledge._now_ms", return_value=at):
                                 fact = committed("knowledge.add", key, {
-                                    "subject": field, "words": words, "sources": list(sources),
+                                    "subject": field, "words": words, "sources": list(sources), "names": list(names),
                                 }, topic)
                             fact_target = {"fact_id": fact["fact_id"]}
                             with patch("aim_next.knowledge_pages._now_ms", return_value=at):
@@ -1218,6 +1218,11 @@ def main():
                                pin=True, sources=[source])
                         placed("fuel", 11, page, "About", "Fuel", "Spare fuel is stored inland.", "Inland", sources=[source])
                         placed("clinic", 12, page, "Safety", "Clinic", "The clinic is open on weekdays.", "Weekdays", pin=True)
+                        if request.get("integrations"):
+                            placed("radio", 14, page, "Operations", "Radio", "The radio uses channel four.", "Channel four", pin=True)
+                            placed("desk", 15, page, "Operations", "Desk", "The desk is upstairs.", "Upstairs")
+                            placed("visitor", 16, page, "Operations", "Visitor", "Lena Grove arrives tomorrow.",
+                                   "Lena Grove", names=["Lena Grove"])
                         linked = [placed("lantern", 13, other, "About", "Light", "The pier lantern flashes twice.", "Two flashes",
                                          pin=True)]
                         for index in range(20):
@@ -1263,6 +1268,32 @@ def main():
                         }, {"item_id": log_note, "owner_scope": {"kind": "topic", "id": log}}, {"item_revision": 0})
                         answer = {"page": page, "other": other, "message": message, "note": item, "log": log, "log_note": log_note,
                                   "keeper_name": store().view(actor, "knowledge_wiki_contents", {"wiki_id": wiki})["wiki"]["keeper"]["name"]}
+                    elif "--wiki-panels-fixture" in sys.argv and request["method"] == "wiki_panels_neighbor":
+                        key, place, words = (request[field] for field in ("key", "place", "words"))
+                        added = command("knowledge.add", key + "-add", {
+                            "subject": "Neighbor", "words": words, "sources": [],
+                        }, {"topic_id": "t1"})
+                        assert added["status"] == "committed", added
+                        fact = added["result"]
+                        target = {"fact_id": fact["fact_id"]}
+                        if place == "footer":
+                            answer = command("knowledge.page_link", key + "-link", {
+                                "linked": True, "facts": [target | {"fact_revision": fact["fact_revision"]}],
+                            }, {"page_id": request["page"]})
+                        else:
+                            answer = command("knowledge.place", key + "-place", {
+                                "page_id": request["page"], "field": "Neighbor", "section": "Operations",
+                            }, target, {"fact_revision": fact["fact_revision"]})
+                            assert answer["status"] == "committed", answer
+                            if place == "pinned":
+                                answer = command("knowledge.pin", key + "-pin", {
+                                    "pinned": True,
+                                }, target, {"fact_revision": answer["result"]["fact_revision"]})
+                    elif "--wiki-panels-fixture" in sys.argv and request["method"] == "wiki_panels_reply":
+                        answer = command("message.post", request["key"], {
+                            "body": "The new response leaves the discussion control in place.",
+                            "subjects": [{"kind": "fact", "ref": request["fact"]}],
+                        }, {"topic_id": "t1"})
                     elif "--wiki-panels-fixture" in sys.argv and request["method"] == "wiki_panels_unrelated_fact":
                         key = request["operation_id"]
                         result = command("knowledge.add", key + "-add", {
