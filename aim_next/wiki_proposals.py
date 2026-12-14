@@ -4,11 +4,12 @@ import json
 import sqlite3
 import time
 
+from . import knowledge_pages
 from .contract import Refusal, _bounded_page, _identifier, _json, _page_size, _revision
 from .delivery import _now_ms
 from .invite import name_key
 from .knowledge import RECALL_SECONDS, _knowledge_text
-from .knowledge_pages import _label, _placement
+from .knowledge_pages import _label
 from .research_wikis import QUESTION_SECTION
 from .search_query import match_expression
 from .stacks import MEMBERS, StackRoots
@@ -282,24 +283,22 @@ class WikiProposals:
         return (source is not None and source["state"] == "current" and not source["frontier"]
                 and (source["about"], source["field"], source["section"]) != (page_id, field, section))
 
-    def _enrich_proposed_moves(self, db, wiki, rows, limit):
-        ids = [row["fact_id"] for row in rows[:limit] if row["kind"] == "move"]
-        if not ids:
-            return rows
-        sources = self._proposal_move_sources(db, wiki, ids)
+    def _enrich_proposed_rows(self, db, wiki, rows, limit):
+        sources = self._proposal_move_sources(db, wiki, [row["fact_id"] for row in rows[:limit] if row["kind"] == "move"])
         for index, row in enumerate(rows[:limit]):
-            if row["kind"] != "move":
+            kind = row["kind"]
+            if kind not in ("question", "move") or row["field"] is None:
                 continue
             source = sources.get(row["fact_id"])
             item = rows[index] = dict(row)
             page_id, field = row["page_id"], name_key(row["field"])
-            available = self._move_available(source, page_id, field, row["section"])
+            available = kind == "question" or self._move_available(source, page_id, field, row["section"])
             if available and page_id is not None:
                 target = self._proposal_field_target(db, page_id, field)
                 available = target is not None and target["state"] == "current"
-                if available and source["kind"] == "question" and target["cardinality"] == "one":
+                if available and target["cardinality"] == "one" and (kind == "question" or source["kind"] == "question"):
                     available = not self._occupied_proposal_field(db, page_id, field, wiki["workspace_id"],
-                                                                  other_than=source["id"])
+                                                                  other_than=source["id"] if source else "")
             item["available"] = available
             if source is not None:
                 item["move"] = {"fact_id": source["original_id"], "from": {
@@ -402,7 +401,7 @@ class WikiProposals:
         return moves
 
     def _apply_record_move(self, db, actor, operation, workspace, source, destination, now, *, undo_of=None):
-        detail = {"before": _placement(source), "after": {**destination, "value": source["value"]}}
+        detail = {"before": knowledge_pages._placement(source), "after": {**destination, "value": source["value"]}}
         if undo_of is not None:
             detail["undo_of"] = undo_of
         db.execute("UPDATE knowledge_facts SET about=?,field=?,section=?,revision=revision+1 WHERE id=?",
@@ -675,7 +674,7 @@ class WikiProposals:
                               f"f.words,{page_id} AS page_id,f.section,f.field,f.value,f.why,f.aside_reason,f.created_ms,"
                               "f.kind,f.date_ms,spec.target_id AS page_spec" + fields +
                               source + page_filter + PROPOSAL_ORDER, params).fetchall()
-            rows = self._enrich_proposed_moves(db, wiki, rows, limit)
+            rows = self._enrich_proposed_rows(db, wiki, rows, limit)
         except sqlite3.OperationalError as error:
             if not timed or str(error) != "interrupted":
                 raise
@@ -722,16 +721,6 @@ class WikiProposals:
             item["task"] = {"date_ms": date, "owner_id": task_owners.get(row["fact_id"])}
         elif kind in ("question", "move"):
             item["kind"] = kind
-            if kind == "question" and item["field"] is not None:
-                item["available"] = True
-                if item["page_id"] is not None:
-                    field = name_key(item["field"])
-                    target = self._proposal_field_target(db, item["page_id"], field)
-                    item["available"] = target is not None and target["state"] == "current"
-                    if item["available"] and target["cardinality"] == "one":
-                        item["available"] = not self._occupied_proposal_field(
-                            db, item["page_id"], field, target["workspace_id"],
-                        )
         if item["dossier_id"] is not None:
             try:
                 self._acted_message(db, actor, {"message_id": item["dossier_id"]})
