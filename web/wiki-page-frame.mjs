@@ -760,7 +760,7 @@ export class WikiPageFrame {
     this.sectionView = null;
   }
 
-  async loadConfiguredSection({ page, section, list, cursor, read, current, status }) {
+  async loadConfiguredSection({ page, section, list, cursor, read, backgroundRead, current, status }) {
     const args = { wiki_id: this.wiki.id, page_id: page.id, section, ...(cursor ? { cursor } : {}) };
     const answer = await read('knowledge_page_view', args);
     if (!current()) return true;
@@ -798,6 +798,7 @@ export class WikiPageFrame {
           host, page, section, wiki: this.wiki, pressHold: this.proposals?.pressHold,
           factButton: fact => this.card.factButton(fact, 'knowledge-fact-words wiki-table-sentence'),
           readPage: (args, current) => this.view('knowledge_page', args, this.pageAbort.signal, current),
+          unavailable: () => this.pageUnavailable(),
         })),
         controls: createControls && this.proposals && (slots => createControls({
           ...this.proposals, ...slots, wiki: this.wiki, page, section, writing: this.writing,
@@ -811,7 +812,7 @@ export class WikiPageFrame {
     }
     status.remove();
     this.sectionView.page = page;
-    this.sectionView.update(answer, Boolean(cursor), current);
+    await this.sectionView.update(answer, Boolean(cursor), current, backgroundRead);
     return true;
   }
 
@@ -859,7 +860,9 @@ export class WikiPageFrame {
       const readSection = read ?? ((name, args) => this.view(name, args, controller.signal, current));
       const canPaint = () => current() && !(refresh && this.discussions?.unprotected);
       if ((!cursor || this.sectionView) &&
-          await this.loadConfiguredSection({ page, section, list, cursor, read: readSection, current: canPaint, status })) {
+          await this.loadConfiguredSection({
+            page, section, list, cursor, read: readSection, backgroundRead: read, current: canPaint, status,
+          })) {
         if (canPaint()) {
           if (placed) placed.hidden = false;
           if (refresh && this.card.cardSnapshot) await this.card.rereadCard(read);

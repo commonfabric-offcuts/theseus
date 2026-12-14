@@ -48,17 +48,27 @@ test('Table follows configured field order and opens the existing sourced fact',
 
 test('Record Tables open fact cells and group offers by the Core subject key', () => {
   const { render, opened, pages } = fixture();
-  const view = render(['Status'], [{
+  const atlas = {
     name: 'Atlas Supply', subject_key: 'atlas supply', fact_id: 'atlas',
     cells: [{ column: 'Status', values: [{ fact_id: 'quote', value: 'Awaiting quote' }] }],
-  }], {}, 'records');
+  };
+  const view = render(['Status'], [atlas], {}, 'records');
   assert.deepEqual(view.querySelectorAll('th').map(cell => cell.text), ['Record', 'Status', 'Atlas Supply']);
   const record = view.querySelector('.wiki-table-link');
   assert.equal(record.dataset.recordSubject, 'atlas supply');
   record.onclick();
-  view.querySelector('.wiki-table-fact').onclick();
-  assert.deepEqual(opened.map(({ id }) => id), ['atlas', 'quote']);
+  const status = view.querySelector('.wiki-table-status');
+  assert.equal(status.dataset.status, 'quote-requested');
+  status.onclick();
+  assert.deepEqual(opened.map(({ id }) => id), ['quote', 'quote']);
   assert.deepEqual(pages, []);
+  const nextRows = [{ name: 'Birch', subject_key: 'birch', fact_id: 'birch', cells: [] }, atlas];
+  const changed = render(['Status'], nextRows, {}, 'records');
+  assert.equal(changed.querySelectorAll('.wiki-table-link')[1], record);
+  assert.equal(changed.querySelector('.wiki-table-status'), status);
+  const birch = changed.querySelector('.wiki-table-link');
+  birch.onclick();
+  assert.equal(opened.at(-1).id, 'birch');
 
   const placement = { page_id: 'project', section: 'Quotes', page_title: 'Supplier comparison' };
   const facts = [

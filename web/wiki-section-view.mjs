@@ -90,7 +90,7 @@ export class WikiSectionView {
     return button;
   }
 
-  update(answer, append, current) {
+  update(answer, append, current, backgroundRead) {
     const paint = () => {
       if (this.pendingPaint !== paint || this.dismissal.signal.aborted || !current()) return;
       if (this.pressHold?.within(this.host)) void this.pressHold.over().then(paint);
@@ -99,7 +99,7 @@ export class WikiSectionView {
     this.pendingPaint = paint;
     paint();
     this.controls?.update(answer, append);
-    this.sentences?.update(answer, append);
+    return this.sentences?.update(answer, append, backgroundRead);
   }
 
   paint(answer, append) {
@@ -115,14 +115,17 @@ export class WikiSectionView {
       this.items = rows;
       this.cursor = next_cursor;
       const active = this.host.ownerDocument.activeElement;
+      const cardOpener = this.card.cardOpener;
+      const recordCard = this.body.contains(cardOpener) && cardOpener.dataset.recordSubject;
       const { factId, pageId, recordSubject } = this.body.contains(active) ? active.dataset : {};
       this.render({
         host: this.body, view, items: rows, hasMore: Boolean(next_cursor), today,
-        openFact: (id, opener) => this.card.showCard(id, opener),
+        openFact: (id, opener, recordFields) => this.card.showCard(id, opener, false, null, { recordFields }),
         openPage: this.openPage,
         openSource: (source, opener) => this.card.openSource(source, opener),
         addSources: (host, sources) => this.card.addSources(host, sources),
       });
+      if (recordCard && !cardOpener.isConnected) this.card.closeCard();
       if (factId || pageId || recordSubject) {
         const controls = this.body.querySelectorAll('[data-fact-id], [data-page-id], [data-record-subject]');
         [...controls].find(({ dataset }) => dataset.factId === factId && dataset.pageId === pageId

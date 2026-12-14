@@ -133,3 +133,21 @@
     content: none;
   }
 }
+
+.topic-knowledge .wiki-records-table .wiki-table-status[data-status=record-status] {
+  color: var(--knowledge-muted);
+  border-color: var(--knowledge-line);
+}
+
+@media (max-width: 480px) {
+  .wiki-records-with-status :is(th, td):nth-child(n + 3):not(.wiki-record-status-column) { display: none; }
+  .wiki-records-with-status .wiki-record-status-column { border-inline-start: 1px solid var(--knowledge-line); }
+}
+
+.wiki-table-missing { color: var(--knowledge-muted); }
+
+.wiki-records-table, .wiki-table-prose { max-inline-size: 610px; }
+.wiki-record-from-label { display: none; }
+@media (max-width: 480px) {
+  .wiki-records-table td:nth-child(2) .wiki-record-from-label { display: inline; }
+}

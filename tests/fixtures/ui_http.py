@@ -1182,6 +1182,14 @@ def main():
                     elif "--wiki-table-fixture" in sys.argv and request["method"] == "wiki_table_setup":
                         from fixtures.wiki_table_1013 import setup
                         answer = setup(command, on_team("wiki-table"))
+                    elif "--wiki-table-fixture" in sys.argv and request["method"] == "wiki_records_table_setup":
+                        from fixtures.wiki_table_1013 import record_setup
+                        answer = record_setup(command, on_team("wiki-table"))
+                    elif "--wiki-table-fixture" in sys.argv and request["method"] == "wiki_record_update":
+                        answer = command("knowledge.supersede", "record-table-update", {
+                            "subject": "Final inspection letter", "words": "That the permit is signed",
+                            "sources": [{"kind": "message", "ref": request["source"]}],
+                        }, {"fact_id": request["fact_id"]}, {"fact_revision": 2})
                     elif "--wiki-table-fixture" in sys.argv and request["method"] == "wiki_table_offer":
                         from fixtures.wiki_table_1013 import offer
                         answer = offer(command, request["wiki"], request["table"], request["agent"],

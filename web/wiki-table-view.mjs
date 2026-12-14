@@ -5,6 +5,7 @@ const statusStyles = new Map([
 ]);
 export { createControls } from './wiki-table-controls.mjs';
 const styled = new WeakSet();
+const recordTables = new WeakMap();
 
 function loadStyle(doc) {
   if (styled.has(doc)) return;
@@ -23,19 +24,30 @@ function node(doc, tag, text = '', className = '') {
   return element;
 }
 
-function renderCell(doc, column, cell, openFact) {
+function renderCell(doc, column, cell, openFact, records) {
+  const statusColumn = column.toLowerCase() === 'status';
   const td = node(doc, 'td');
   td.setAttribute('role', 'cell');
+  if (records && statusColumn) td.classList.add('wiki-record-status-column');
   if (!cell?.values.length) {
+    td.classList.add('wiki-table-missing');
     td.textContent = '—';
     return td;
   }
   const values = node(doc, 'div', '', 'wiki-table-values');
   for (const { fact_id, value } of cell.values) {
-    const style = column.toLowerCase() === 'status' && statusStyles.get(value.trim().toLowerCase());
+    const key = value.trim().toLowerCase();
+    let style = statusColumn && statusStyles.get(key);
+    if (records && statusColumn && !style) {
+      style = /^(awaiting|asked|needs|not here)( |$)/.test(key) ? 'quote-requested' : 'record-status';
+    }
     const button = node(doc, 'button', value, style ? 'wiki-table-status' : 'wiki-table-fact');
     button.type = 'button';
     button.dataset.factId = fact_id;
+    if (records && column.toLowerCase() === 'from') {
+      button.textContent = '';
+      button.append(node(doc, 'span', 'From ', 'wiki-record-from-label'), value);
+    }
     if (style) button.dataset.status = style;
     button.onclick = () => openFact(fact_id, button);
     values.append(button);
@@ -45,14 +57,33 @@ function renderCell(doc, column, cell, openFact) {
   return td;
 }
 
-export function renderView({ host, view, items, hasMore, openFact, openPage }) {
-  const doc = host.ownerDocument;
-  loadStyle(doc);
-  const records = view.rows === 'records';
+function renderRow(doc, columns, item, records, openFact, openPage) {
+  const row = node(doc, 'tr');
+  row.setAttribute('role', 'row');
+  const name = node(doc, 'th', '', 'wiki-table-page');
+  name.scope = 'row';
+  name.setAttribute('role', 'rowheader');
+  const link = node(doc, 'button', item.name, 'wiki-table-link');
+  link.type = 'button';
+  if (records) {
+    link.dataset.recordSubject = item.subject_key;
+    const first = item.cells.find(cell => cell.values.length)?.values[0];
+    link.onclick = () => openFact(first?.fact_id ?? item.fact_id, link, item.cells);
+  } else {
+    link.dataset.pageId = item.page_id;
+    link.onclick = () => openPage(item.page_id);
+  }
+  name.append(link);
+  row.append(name);
+  const cells = new Map(item.cells.map(cell => [cell.column, cell]));
+  for (const column of columns) row.append(renderCell(doc, column, cells.get(column), openFact, records));
+  return row;
+}
+
+function createTable(doc, labels, records) {
   const section = node(doc, 'div', '', records ? 'wiki-table-view wiki-records-table' : 'wiki-table-view');
-  const noun = records ? 'record' : 'option';
-  const count = items.length.toLocaleString() + ' ' + noun + (items.length === 1 ? '' : 's') + (hasMore ? ' shown' : '');
-  section.append(node(doc, 'p', count, 'wiki-table-count'));
+  const count = node(doc, 'p', '', 'wiki-table-count');
+  section.append(count);
   const scroller = node(doc, 'div', '', 'wiki-table-scroll');
   scroller.tabIndex = 0;
   scroller.setAttribute('role', 'region');
@@ -62,55 +93,72 @@ export function renderView({ host, view, items, hasMore, openFact, openPage }) {
   table.setAttribute('role', 'table');
   head.setAttribute('role', 'rowgroup');
   headings.setAttribute('role', 'row');
-  for (const label of [records ? 'Record' : view.filter?.page_kind || 'Page', ...view.columns]) {
+  for (const [index, label] of labels.entries()) {
     const heading = node(doc, 'th', label);
     heading.scope = 'col';
     heading.setAttribute('role', 'columnheader');
+    if (records && index > 1 && label.toLowerCase() === 'status') {
+      heading.classList.add('wiki-record-status-column');
+      section.classList.add('wiki-records-with-status');
+    }
     headings.append(heading);
   }
   head.append(headings);
-
   const body = node(doc, 'tbody');
   body.setAttribute('role', 'rowgroup');
-  for (const item of items) {
-    const row = node(doc, 'tr');
-    row.setAttribute('role', 'row');
-    const name = node(doc, 'th', '', 'wiki-table-page');
-    name.scope = 'row';
-    name.setAttribute('role', 'rowheader');
-    const link = node(doc, 'button', item.name, 'wiki-table-link');
-    link.type = 'button';
-    if (records) {
-      link.dataset.recordSubject = item.subject_key;
-      link.onclick = () => openFact(item.fact_id, link);
-    } else {
-      link.dataset.pageId = item.page_id;
-      link.onclick = () => openPage(item.page_id);
-    }
-    name.append(link);
-    row.append(name);
-    const cells = new Map(item.cells.map(cell => [cell.column, cell]));
-    for (const column of view.columns) row.append(renderCell(doc, column, cells.get(column), openFact));
-    body.append(row);
-  }
-  if (!items.length) {
-    const empty = node(doc, 'td', records ? 'No records match this view.' : 'No pages match this view.', 'wiki-table-empty');
-    empty.colSpan = view.columns.length + 1;
-    empty.setAttribute('role', 'cell');
-    const row = node(doc, 'tr');
-    row.setAttribute('role', 'row');
-    row.append(empty);
-    body.append(row);
-  }
+  const empty = node(doc, 'td', records ? 'No records match this view.' : 'No pages match this view.', 'wiki-table-empty');
+  empty.colSpan = labels.length;
+  empty.setAttribute('role', 'cell');
+  const emptyRow = node(doc, 'tr');
+  emptyRow.setAttribute('role', 'row');
+  emptyRow.append(empty);
   table.append(head, body);
   scroller.append(table);
   section.append(scroller);
-  host.querySelector(':scope > .wiki-table-view')?.remove();
-  host.append(section);
+  return { section, count, body, emptyRow, rows: new Map() };
+}
+
+export function renderView({ host, view, items, hasMore, openFact, openPage }) {
+  const doc = host.ownerDocument;
+  loadStyle(doc);
+  const records = view.rows === 'records';
+  const labels = [records ? 'Record' : view.filter?.page_kind || 'Page', ...view.columns];
+  const shape = JSON.stringify(labels);
+  const prior = records && recordTables.get(host);
+  const reuse = prior?.shape === shape && prior.section.isConnected;
+  const table = reuse ? prior : createTable(doc, labels, records);
+  const { section, count, body, emptyRow, rows } = table;
+  const noun = records ? 'record' : 'option';
+  count.textContent = items.length.toLocaleString() + ' ' + noun + (items.length === 1 ? '' : 's') + (hasMore ? ' shown' : '');
+  const next = new Map();
+  const newRows = items.map(item => {
+    if (!records) return renderRow(doc, view.columns, item, records, openFact, openPage);
+    const signature = JSON.stringify([item.name, item.fact_id, item.cells]);
+    const previous = rows.get(item.subject_key);
+    const row = previous?.signature === signature ? previous : {
+      signature, element: renderRow(doc, view.columns, item, records, openFact, openPage),
+    };
+    next.set(item.subject_key, row);
+    return row.element;
+  });
+  if (!newRows.length) newRows.push(emptyRow);
+  const retained = new Set(newRows);
+  for (const row of [...body.children]) if (!retained.has(row)) row.remove();
+  newRows.forEach((row, index) => {
+    if (body.children[index] !== row) body.insertBefore(row, body.children[index] ?? null);
+  });
+  table.rows = next;
+  table.shape = shape;
+  if (records) recordTables.set(host, table);
+  else recordTables.delete(host);
+  if (!reuse) {
+    host.querySelector(':scope > .wiki-table-view')?.remove();
+    host.append(section);
+  }
   return section;
 }
 
-export function createSentences({ host, page, section, wiki, pressHold, factButton, readPage }) {
+export function createSentences({ host, page, section, wiki, pressHold, factButton, readPage, unavailable }) {
   const doc = host.ownerDocument;
   const prose = node(doc, 'p', '', 'wiki-table-sentences');
   const more = node(doc, 'button', 'More sentences', 'wiki-control');
@@ -121,28 +169,31 @@ export function createSentences({ host, page, section, wiki, pressHold, factButt
   host.append(prose, status, more);
   let request, cursor, signature;
   let facts = [];
-  let pages = 0;
+  let pages = 0, wanted = 1;
   let active = false;
   const scope = { wiki_id: wiki.id, page_id: page.id, section, page_subject: true };
 
-  async function load(append) {
+  async function load(append, read = readPage) {
     const ticket = request = {};
     const allowed = () => active && host.isConnected && request === ticket;
     if (!allowed()) return;
-    more.disabled = true;
+    if (append) {
+      wanted = pages + 1;
+      more.disabled = true;
+    }
     try {
       const items = append ? [...facts] : [];
-      const wanted = append ? 1 : Math.max(pages, 1);
+      const limit = append ? 1 : wanted;
       let next = append ? cursor : null;
       let loaded = 0;
       do {
-        const answer = await readPage({ ...scope, ...(next && { cursor: next }) }, allowed);
+        const answer = await read({ ...scope, ...(next && { cursor: next }) }, allowed);
         if (!allowed()) return;
         if (answer.page.id !== page.id) throw Error('The sentences belong to a different page.');
         items.push(...answer.items);
         next = answer.next_cursor;
         loaded += 1;
-      } while (next && loaded < wanted);
+      } while (next && loaded < limit);
       while (pressHold?.within(host)) {
         await pressHold.over();
         if (!allowed()) return;
@@ -159,12 +210,17 @@ export function createSentences({ host, page, section, wiki, pressHold, factButt
       cursor = next;
       facts = items;
       pages = append ? pages + loaded : loaded;
+      wanted = pages;
       status.textContent = '';
       more.textContent = 'More sentences';
       more.hidden = !cursor;
       more.onclick = () => load(true);
     } catch (error) {
       if (!allowed()) return;
+      if (error.details?.error?.code === 'FORBIDDEN') {
+        unavailable();
+        return;
+      }
       status.textContent = 'Couldn’t load the page sentences.';
       more.textContent = 'Retry';
       more.hidden = false;
@@ -175,19 +231,21 @@ export function createSentences({ host, page, section, wiki, pressHold, factButt
   }
 
   return {
-    update(answer, append) {
+    update(answer, append, backgroundRead) {
       active = answer.view.rows === 'records';
       host.hidden = !active;
       if (!active) {
         request = cursor = signature = null;
         facts = [];
         pages = 0;
+        wanted = 1;
         prose.replaceChildren();
         status.textContent = '';
         more.hidden = true;
       } else if (!append) {
         more.hidden = !cursor;
-        void load(false);
+        const read = backgroundRead && (args => backgroundRead('knowledge_page', args));
+        return load(false, read ?? readPage);
       }
     },
     dispose() { active = false; },
