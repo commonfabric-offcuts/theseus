@@ -17,7 +17,8 @@ try {
   const { origin, actor } = await control({ method: 'ready' });
   const view = (name, args) => control({ method: 'agent_view', actor, name, args });
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  const desktop = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  const page = await desktop.newPage();
   await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
   const reads = [], modules = [];
   let leaving = false;
@@ -161,7 +162,7 @@ try {
     return !(await navigator.locks.query()).held.some(entry => entry.name === lock);
   }, staleDraft.key);
 
-  const secondTab = await page.context().newPage();
+  const secondTab = await desktop.newPage();
   trackErrors(secondTab);
   await site(secondTab);
   await secondTab.getByRole('button', { name: '＋ New wiki…' }).click();
