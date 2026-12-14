@@ -112,9 +112,11 @@ try {
     const command = JSON.parse(route.request().headers()['x-aim-command']);
     uploads.push(command.operation_id);
     if (uploads.length > 1) return route.continue();
-    const forwarded = await route.fetch();
+    // WebKit's routing bridge can omit the intercepted Blob body on fetch.
+    // The two inputs in this fixture deliberately contain the same PNG bytes.
+    const forwarded = await route.fetch({ postData: Buffer.from(png, 'base64') });
     const answer = await forwarded.json();
-    report.interruptedUpload = answer.status;
+    report.interruptedUpload = { status: answer.status, error: answer.error };
     await route.fulfill({ response: forwarded, json: {
       instance_id: answer.instance_id, operation_id: answer.operation_id, kind: answer.kind,
       status: 'unknown', recorded: false, error: { message: 'Image confirmation was interrupted.' },
@@ -123,7 +125,7 @@ try {
   const shortcut = process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter';
   await name.press(shortcut);
   await sheet.getByText('Image confirmation was interrupted.', { exact: true }).waitFor();
-  assert.equal(report.interruptedUpload, 'committed');
+  assert.equal(report.interruptedUpload.status, 'committed', JSON.stringify(report.interruptedUpload));
   await site(page);
   await open.click();
   await sheet.waitFor();
