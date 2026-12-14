@@ -274,7 +274,7 @@ try {
   await phone.getByRole('textbox', { name: 'Reply about Work…' }).waitFor({ state: 'detached' });
   assert.equal(await opacity(touchDiscussion), .4, 'the empty bubble is faint after a touch fold');
   const pageNames = [
-    ['Milo New', 'Pet'], ['West Pier New', 'Place'], ['Restore the pier New ✓ done', 'Project'],
+    ['Milo New', 'Pet'], ['West Pier New', 'Place'], [projectName + ' New ✓ done', 'Project'],
   ];
   for (const [label, kind] of pageNames) {
     await page.getByRole('button', { name: label, exact: true }).click();
@@ -297,7 +297,8 @@ try {
   }
   await phone.goto(origin + '/?topic=wiki-origin-topic');
   await phone.locator('body[data-ready=true]').waitFor();
-  const touchChip = phone.getByRole('button', { name: 'About · Survey.txt ↗', exact: true });
+  const touchChip = phone.locator('.message-card').filter({ hasText: 'Follow-up about the survey file.' })
+    .getByRole('button', { name: 'About · Survey.txt ↗', exact: true });
   await touchChip.waitFor();
   assert.ok((await touchChip.boundingBox()).height >= 44);
   await phone.close();
