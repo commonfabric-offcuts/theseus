@@ -399,7 +399,7 @@ class WikiPages(WikiNotes, WikiFactLinks):
             replaced = self._replace_wiki_value(db, actor, envelope, page, field, fact["id"], now,
                                                 sections, slot, direct_placement=pages)
         else:
-            require_page_recording(db, actor, *pages)
+            require_page_recording(db, actor, *pages, fact_ids=(fact["id"],))
         db.execute("UPDATE knowledge_facts SET about=?,field=?,section=?,value=?,date_ms=?,revision=revision+1 WHERE id=?",
                    (page["id"], field, section, value, date, fact["id"]))
         result, affected = self._change_knowledge_fact(db, actor, envelope, fact, "placed",
@@ -442,7 +442,8 @@ class WikiPages(WikiNotes, WikiFactLinks):
             (page["id"], page["workspace_id"], field, fact_id, *params),
         ).fetchall()
         if direct_placement is not None:
-            require_page_recording(db, actor, *direct_placement, fact_id=rows[0]["id"] if rows else None)
+            affected_facts = (fact_id, rows[0]["id"]) if rows else (fact_id,)
+            require_page_recording(db, actor, *direct_placement, fact_ids=affected_facts)
         if not rows:
             return []
         if len(rows) != 1:

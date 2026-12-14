@@ -212,6 +212,34 @@ class WikiApprovalCase(ReaderCase):
                                    {"fact_revision": 2}, protected=True, removing=kind == "retire")
                 self.assertEqual(self.store.view("owner", "knowledge_page_linked_from", page)["items"], [])
 
+    def test_placement_preserves_approval_for_facts_in_linked_from(self):
+        protected = self.wiki("Protected", protected=True)
+        records = self.wiki("Open records")
+        protected_page = self.committed(self.command("knowledge.wiki_page_create", self.page_args("Review reference"),
+                                                      {"wiki_id": protected}))["page_id"]
+        page = self.committed(self.command("knowledge.wiki_page_create", self.page_args("Station"),
+                                           {"wiki_id": records}))["page_id"]
+        for cardinality in ("many", "one"):
+            with self.subTest(cardinality=cardinality):
+                args = dict(self.place_args(page), field=f"Hours {cardinality}", cardinality=cardinality)
+                if cardinality == "one":
+                    existing = {"fact_id": self.new_fact()}
+                    self.committed(self.command("knowledge.place", args, existing, {"fact_revision": 1}))
+                fact = {"fact_id": self.new_fact(), "fact_revision": 1}
+                target = {"page_id": protected_page}
+                self.committed(self.command("knowledge.page_link", {"facts": [fact], "linked": True}, target))
+                denied = self.command("knowledge.place", args, {"fact_id": fact["fact_id"]},
+                                      {"fact_revision": 2}, actor="agent-a")
+                self.rejected(denied, "FORBIDDEN")
+                self.assertIn("This wiki asks before recording", denied["error"]["message"])
+                listed = self.store.view("owner", "knowledge_page_linked_from", target)["items"]
+                self.assertIsNone(next(row for row in listed if row["fact_id"] == fact["fact_id"])["original_page"])
+                self.committed(self.command("knowledge.place", args, {"fact_id": fact["fact_id"]},
+                                            {"fact_revision": 2}))
+                listed = self.store.view("owner", "knowledge_page_linked_from", target)["items"]
+                linked = next(row for row in listed if row["fact_id"] == fact["fact_id"])
+                self.assertEqual(linked["original_page"]["page_id"], page)
+
     def test_replacing_a_one_value_field_cannot_remove_a_protected_answer(self):
         research = self.wiki("Protected questions", protected=True, mode="learns")
         started = self.committed(self.command("knowledge.wiki_questions", {"questions": ["When does it open?"]},
