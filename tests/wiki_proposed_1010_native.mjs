@@ -266,7 +266,9 @@ try {
   const contents = await control({ method: 'agent_view', actor, name: 'knowledge_wiki_contents', args: { wiki_id: wiki } });
   await control({ method: 'wiki_proposed_crowd', wiki, source, keeper, page: contents.items[0].id });
   await badge(14).waitFor();
-  await page.waitForFunction(() => document.querySelectorAll('.wiki-proposal-queue input[type=checkbox]').length === 14);
+  const proposalCheckboxes = queue.locator('input[type=checkbox]');
+  await proposalCheckboxes.nth(13).waitFor();
+  assert.equal(await proposalCheckboxes.count(), 14);
   await select('Recorded trip 1 in Sam’s travel log.').check();
   const buttons = queue.locator('.wiki-proposal-actions');
   const assertSticky = async height => {

@@ -160,18 +160,20 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await factCard.count(), 0);
   assert.equal(await factValue.evaluate(node => node === document.activeElement), true);
+  await frame.getByRole('button', { name: 'Fields', exact: true }).click();
+  const fieldValue = frame.getByRole('button', { name: 'Dr. Marlowe', exact: true });
   const discussion = frame.getByRole('button', { name: 'Discuss Vet' });
   const opacity = control => control.evaluate(button => Number(getComputedStyle(button).opacity));
   const healthTab = tabs.getByRole('tab', { name: 'Health', exact: true });
   await healthTab.focus();
   await page.mouse.move(0, 0);
   assert.equal(await opacity(discussion), 0, 'empty discussion stays quiet on an idle desktop row');
-  await factValue.hover();
+  await fieldValue.hover();
   assert.equal(await opacity(discussion), 1, 'hovering the fact reveals its discussion');
   await page.mouse.move(0, 0);
   await healthTab.press('Tab');
   // The macOS WebKit fixture may tab past buttons under the system keyboard setting.
-  if (engine === 'webkit') await factValue.focus();
+  if (engine === 'webkit') await fieldValue.focus();
   assert.equal(await opacity(discussion), 1, 'keyboard focus in the row reveals its discussion');
   await discussion.click();
   const replyBox = frame.getByRole('textbox', { name: 'Reply about Vet…' });
@@ -228,7 +230,7 @@ try {
   await page.mouse.move(0, 0);
   assert.equal(await opacity(discussion), 1, 'a discussion with replies stays visible');
 
-  await factValue.click();
+  await fieldValue.click();
   await factCard.getByRole('button', { name: 'Discuss Survey.txt', exact: true }).click();
   const fileReply = factCard.getByRole('textbox', { name: 'Reply about Survey.txt…' });
   await fileReply.fill('Follow-up about the survey file.');
@@ -244,7 +246,17 @@ try {
     .getByRole('button', { name: 'About · ' + name + ' · Vet ↗', exact: true });
   await about.click();
   const returned = originFeed.locator('.wiki-discussion');
-  await returned.getByText('This is a reply about the harbor fact.', { exact: true }).waitFor();
+  await returned.getByText('This is a reply about the harbor fact.', { exact: true }).waitFor({ timeout: 12000 })
+    .catch(async error => {
+      console.error(await originFeed.evaluate(() => ({
+        notice: document.getElementById('topic-navigation-status')?.textContent,
+        page: document.querySelector('.wiki-page-title')?.textContent,
+        fields: document.querySelector('.wiki-section-facts')?.hasAttribute('data-fields'),
+        discussion: document.querySelector('.wiki-discussion')?.textContent,
+      })));
+      await originFeed.screenshot({ path: join(output, 'discussion-destination.png') }).catch(() => {});
+      throw error;
+    });
   await originFeed.getByRole('tab', { name: /^Feed/ }).click();
   const aboutFile = originFeed.locator('.message-card').filter({ hasText: 'Follow-up about the survey file.' })
     .getByRole('button', { name: 'About · Survey.txt ↗', exact: true });
@@ -272,6 +284,7 @@ try {
   await sheet.getByRole('button', { name: 'Close', exact: true }).tap();
   await sheet.waitFor({ state: 'detached' });
   await phone.getByRole('tab', { name: 'About', exact: true }).tap();
+  await phone.getByRole('button', { name: 'Fields', exact: true }).tap();
   const touchDiscussion = phone.getByRole('button', { name: 'Discuss Work', exact: true });
   await touchDiscussion.waitFor();
   const touchTarget = await touchDiscussion.boundingBox();
@@ -290,8 +303,9 @@ try {
     await phone.getByRole('button', { name: label, exact: true }).tap();
     for (const index of [1, 2]) {
       const value = `${kind} observation ${index}`;
-      const desktopValue = frame.getByRole('button', { name: value, exact: true });
-      const phoneValue = phone.getByRole('button', { name: value, exact: true });
+      const sentence = new RegExp('^' + value + '\\.?' + '$');
+      const desktopValue = frame.getByRole('button', { name: sentence });
+      const phoneValue = phone.getByRole('button', { name: sentence });
       await desktopValue.click();
       await factCard.getByText('Who reads', { exact: true }).waitFor();
       await insideColumn(frame, desktopValue, factCard);
@@ -430,7 +444,8 @@ try {
   await reader.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
   const paper = reader.locator('.wiki-page-frame');
   await paper.getByRole('button', { name: 'Harbor grass New', exact: true }).click();
-  const factRows = paper.locator('[data-fact-row]');
+  await paper.getByRole('button', { name: 'Fields', exact: true }).click();
+  const factRows = paper.locator('.wiki-field-row[data-fact-row]');
   const moreFacts = paper.getByRole('button', { name: 'More facts', exact: true });
   await moreFacts.waitFor();
   assert.equal(await factRows.count(), 20);
@@ -479,9 +494,9 @@ try {
   await paper.getByRole('button', { name: 'Read', exact: true }).click();
   assert.equal((await control({ method: 'wiki_frame_correct', fact: health })).status, 'committed');
   await paper.getByRole('button', { name: 'Harbor health checked again' }).click();
-  const card = paper.getByRole('complementary', { name: 'Fact card' });
+  const card = paper.getByRole('dialog', { name: 'Fact card', exact: true });
   await card.getByRole('button', { name: 'Correct…', exact: true }).click();
-  const dialog = reader.getByRole('dialog');
+  const dialog = reader.getByRole('dialog').filter({ hasText: 'Correct fact' });
   await dialog.getByText('Correct fact', { exact: true }).waitFor();
   assert.equal((await sourceAccess(false)).status, 'committed');
   await paper.getByText('This page is no longer available.', { exact: true }).waitFor();
@@ -526,6 +541,7 @@ try {
   // only in memory. A failed move must leave the recovery controls available.
   assert.equal((await sourceAccess(true)).status, 'committed');
   await sourceRow.click();
+  await paper.getByRole('button', { name: 'Fields', exact: true }).click();
   await paper.getByRole('button', { name: 'Discuss Vet', exact: true }).click();
   const privateReply = paper.getByRole('textbox', { name: 'Reply about Vet…' });
   await privateReply.fill('Keep these words when the Wiki page closes.');
@@ -559,6 +575,7 @@ try {
   await retryDeviceSave.waitFor({ state: 'detached' });
   assert.equal((await sourceAccess(true)).status, 'committed');
   await sourceRow.click();
+  await paper.getByRole('button', { name: 'Fields', exact: true }).click();
   await paper.getByRole('button', { name: 'Discuss Vet', exact: true }).click();
   assert.equal(await privateReply.inputValue(), 'Keep these words when the Wiki page closes.');
 

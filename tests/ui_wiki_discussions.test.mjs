@@ -109,7 +109,9 @@ test('a refresh keeps the selected discussion section beyond the loaded section 
     pageAbort: new AbortController(), section: 'Later notes', sectionPages: 1,
     sections: ['About', 'Later notes'], sectionCursor: 'next',
     active: () => true, loadContents: async () => {},
+    canPaintWikiList: () => assert.fail('An unchanged section list does not need to repaint'),
     paintTabs: () => assert.fail('An incomplete page did not remove the selected section'),
+    footer: { read: async () => {} },
     refreshOffer: async () => {},
     loadSection: async () => {},
   };

@@ -26,8 +26,8 @@ function pathReference(words) {
 const messageReference = words => /^m-[a-zA-Z0-9_-]+$/.test(words) ? words : messageOf(words)?.messageId;
 
 export class TopicKnowledge {
-  constructor({ host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion }) {
-    Object.assign(this, { host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, wikiWriting });
+  constructor({ host, topic, pressHold, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion }) {
+    Object.assign(this, { host, topic, pressHold, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, wikiWriting });
     this.doc = host.ownerDocument;
     this.destinations = destinations ?? detail?.destinations;
     this.discussion = discussion;
@@ -298,8 +298,12 @@ export class TopicKnowledge {
           envelope: this.envelope, pendingActions: this.pendingActions },
         openWiki: (destination, id) => this.openWiki(destination, id),
         back: () => this.closeWiki(), discussion: this.discussion,
-        proposals: { envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions,
+        proposals: { pressHold: this.pressHold, envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions,
           startWiki: this.wikiWriting && (source => this.newWiki(source)) },
+        research: {
+          workspaceId: this.topic.workspace_id, envelope: this.envelope, send: this.send,
+          pendingActions: this.pendingActions, openSource: this.openSource,
+        },
         factCard: (host, current, layout) => new TopicKnowledge({
           host, current, read: this.read, envelope: this.envelope, send: this.send,
           openSource: this.openSource, actorName: this.actorName, pendingActions: this.pendingActions,
@@ -674,6 +678,12 @@ export class TopicKnowledge {
       else this.add.focus();
     }
     this.cardOpener = null;
+  }
+
+  reanchorWikiFact(opener, replacement) {
+    if (this.cardOpener !== opener || !this.cardId || opener.dataset.factId !== replacement.dataset.factId) return;
+    this.cardOpener = replacement;
+    this.detail?.layout?.reanchor(replacement);
   }
 
   restoreCardFocus() {
