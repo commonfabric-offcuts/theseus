@@ -694,6 +694,11 @@ set when the latest published note no longer includes the exact words.
 `cursor`. It returns current facts in that page's outcome that cite a
 saved passage from the associated Notebook. Each row contains `fact_id`,
 `subject`, `excerpt`, and `earlier`. The order and cursor use the fact ID.
+With `include_source: true`, a readable passage also returns its exact Notebook
+item, revision and line range in `source`. The Wiki Notes tab uses that location
+to underline the cited occurrence when the same words appear on multiple lines.
+The response names the current Notebook revision and its edit time when Core
+has the recorded operation.
 
 Both Notes reads seek the Notebook's sources first. They show up to
 1,024 characters from the cited revision and line range. `earlier` is

@@ -88,6 +88,12 @@ class WikiNotesSourcesCase(ReaderCase):
         first = self.marks(limit=1)
         second = self.marks(limit=1, cursor=first['next_cursor'])
         self.assertIsNone(second['next_cursor'])
+        sourced = self.marks(include_source=True)['items']
+        self.assertEqual({row['fact_id'] for row in sourced}, {fact, task})
+        for row in sourced:
+            self.assertEqual(row['source'], {
+                'kind': 'page', 'ref': self.note, 'revision': 2, 'line_start': 2, 'line_end': 2,
+            })
         self.assertEqual([row['fact_id'] for row in first['items'] + second['items']], sorted([fact, task]))
         self.assertEqual((self.queue()['count'], self.queue()['task_count']), (0, 0))
         self.committed(self.command('knowledge.record_undo', {},

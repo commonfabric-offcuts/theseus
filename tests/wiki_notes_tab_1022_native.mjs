@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { fixtureControl } from './fixture_control.mjs';
+
+const output = process.argv[2];
+const engine = process.env.AIM_ENGINE ?? 'chromium';
+const { chromium, webkit } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-frame-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+const report = { engine, checks: [], pageErrors: [] };
+let browser, activePage;
+try {
+  await mkdir(output, { recursive: true });
+  const { origin } = await control({ method: 'ready' });
+  const seed = await control({ method: 'wiki_frame_setup', notes: true });
+  browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  for (const [width, look] of [[1280, 'black'], [390, 'paper']]) {
+    const page = activePage = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: width === 390 });
+    await page.addInitScript(theme => localStorage.setItem('theseus-look', theme), look);
+    const reads = [], modules = [];
+    page.on('pageerror', error => report.pageErrors.push(error.message));
+    page.on('request', request => {
+      const { pathname } = new URL(request.url());
+      if (pathname === '/api/view') reads.push(request.postDataJSON().name);
+      if (pathname.endsWith('/wiki-notes-tab.mjs')) modules.push(pathname);
+    });
+    page.setDefaultTimeout(10000);
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    await page.getByRole('tab', { name: /^Knowledge/ }).click();
+    await page.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
+    const frame = page.locator('.wiki-page-frame');
+    assert.deepEqual(modules, []);
+    assert.ok(!reads.includes('knowledge_page_note_facts'));
+    await frame.getByRole('button', { name: seed.project_name + ' New ✓ done' }).click();
+    await frame.getByRole('tab', { name: 'Notes', exact: true }).waitFor();
+    const offer = frame.getByRole('button', { name: '✦ Offer records (1)', exact: true });
+    await offer.waitFor();
+    assert.equal(modules.length, 1);
+    assert.match(await frame.locator('.wiki-notes-meta').textContent(), /Notebook page · \d+ revisions · edited/);
+    const editor = frame.locator('.wiki-notes-editor');
+    assert.match(await editor.locator('.deck-opening').textContent(), /pier lantern/);
+    const sheet = page.getByRole('dialog', { name: 'Offer records' });
+    await offer.click();
+    const selected = sheet.getByRole('checkbox');
+    await selected.waitFor();
+    assert.equal(await selected.count(), 1);
+    assert.ok(await sheet.getByText('Archivist found 1 new fact in these notes.').isVisible());
+    await page.screenshot({ path: join(output, `checklist-${width}-${look}.png`) });
+    await sheet.getByRole('button', { name: 'from this line' }).click();
+    const lit = editor.locator('[data-wiki-source-line]');
+    await lit.waitFor();
+    assert.match(await lit.textContent(), /pier lantern/);
+    const isSecond = name => page.evaluate(key => {
+      if (!CSS.highlights) return true;
+      const range = [...(CSS.highlights.get(key) ?? [])][0];
+      if (!range) return false;
+      const prefix = document.createRange();
+      prefix.selectNodeContents(document.querySelector('.wiki-notes-editor .deck-opening'));
+      prefix.setEnd(range.startContainer, range.startOffset);
+      return prefix.toString().includes('A second observation.');
+    }, name);
+    assert.ok(await isSecond('wiki-notes-current-line'), 'the source is the second matching paragraph');
+    await lit.waitFor({ state: 'detached' });
+    await offer.click();
+    await selected.check();
+    await sheet.getByRole('button', { name: 'Record 1', exact: true }).click();
+    const marked = editor.locator('[data-wiki-recorded]');
+    await marked.waitFor();
+    assert.match(await marked.textContent(), /pier lantern/);
+    assert.equal(await marked.getAttribute('title'), 'Recorded as a fact');
+    assert.ok(await isSecond('wiki-notes-recorded'), 'the record marks the same exact paragraph');
+    await offer.waitFor({ state: 'hidden' });
+    await page.screenshot({ path: join(output, `recorded-${width}-${look}.png`) });
+    await page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true }).click();
+    await marked.waitFor({ state: 'detached' });
+    await offer.waitFor();
+    assert.equal(await frame.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+    if (width === 390) {
+      const file = frame.locator('.wiki-notes-editor input[type=file]').first();
+      await file.setInputFiles({ name: 'survey.txt', mimeType: 'text/plain', buffer: Buffer.from('Pier survey') });
+      await editor.getByRole('button', { name: 'Open survey.txt in a new tab', exact: true }).waitFor();
+      const saved = await control({ method: 'agent_view', actor: seed.owner, name: 'memory_current', args: { item_id: seed.note } });
+      assert.equal(saved.attachments[0].name, 'survey.txt');
+      assert.equal(saved.attachments[0].inline, false);
+      await editor.getByRole('button', { name: 'Text', exact: true }).click();
+      const boxes = editor.getByLabel('Notebook writing', { exact: true });
+      const pending = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+        response.request().postDataJSON().kind === 'memory.revise').then(response => response.json());
+      const words = saved.body + '\n\nThe harbor needs a new sign.';
+      await boxes.fill(words);
+      assert.equal((await pending).status, 'committed');
+      const readBack = await control({ method: 'agent_view', actor: seed.owner, name: 'memory_current', args: { item_id: seed.note } });
+      assert.equal(readBack.body, words);
+    } else {
+      await frame.getByRole('button', { name: seed.name + ' New', exact: true }).click();
+      await frame.getByRole('tab', { name: 'Notes', exact: true }).click();
+      await frame.getByText('The harbor notes were filed', { exact: true }).waitFor();
+      await frame.getByRole('button', { name: 'Start Notes', exact: true }).click();
+      await frame.getByText('Archivist will offer records as you write', { exact: true }).waitFor();
+      await frame.getByText('The harbor notes were filed', { exact: true }).waitFor();
+    }
+    report.checks.push({ width, look, offers: 1, recordAndUndo: true });
+    await page.close();
+  }
+  assert.deepEqual(report.pageErrors, []);
+} catch (error) {
+  report.failure = error.stack;
+  if (activePage && !activePage.isClosed()) {
+    report.text = await activePage.locator('#topic-knowledge').innerText().catch(() => null);
+    await activePage.screenshot({ path: join(output, 'failure.png') }).catch(() => {});
+  }
+  throw error;
+} finally {
+  await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+  await browser?.close();
+  fixture.stdin.end();
+  const ended = await exit;
+  assert.equal(ended.code, 0, errors());
+}

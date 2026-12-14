@@ -114,7 +114,7 @@ class WikiNotes:
 
     def _wiki_notes_revision(self, db, page):
         return db.execute(
-            'SELECT i.id,r.revision,r.author_id,r.body,r.draft,r.deleted FROM memory_items i '
+            'SELECT i.id,r.revision,r.author_id,r.operation_id,r.body,r.draft,r.deleted FROM memory_items i '
             'JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision '
             "WHERE i.id=? AND i.scope_kind='workspace' AND i.scope_id=?",
             (page['notes_page_id'], page['workspace_id']),
@@ -129,12 +129,19 @@ class WikiNotes:
     def _view_knowledge_page_note_facts(self, db, actor, args):
         page = self._wiki_page(db, actor, args.get('page_id'))
         limit = _page_size(args)
+        include_source = args.get('include_source', False)
+        if type(include_source) is not bool:
+            raise Refusal('INVALID_ARGUMENT', 'Choose whether to include the recorded source location')
         answer = {'instance_id': self.instance_id, 'page_id': page['id']}
         if page['state'] != 'current':
             return dict(answer, items=[], next_cursor=None)
         note = self._readable_wiki_note(db, page, self._actor_kind(db, actor))
         if note is None:
             return dict(answer, items=[], next_cursor=None)
+        if include_source:
+            saved = db.execute('SELECT recorded_ms FROM operations WHERE actor_id=? AND id=?',
+                               (note['author_id'], note['operation_id'])).fetchone()
+            answer.update(note_revision=note['revision'], note_edited_ms=saved[0] if saved else None)
         rows = db.execute(
             "SELECT f.id AS fact_id,f.subject," + NOTE_PASSAGE_FIELDS + NOTE_SOURCES +
             " WHERE " + NOTE_SCOPE + " AND f.state='current' AND note.revision IS NOT NULL"
@@ -146,7 +153,11 @@ class WikiNotes:
 
         def project(row):
             excerpt, earlier = excerpts.read(row)
-            return dict(fact_id=row['fact_id'], subject=row['subject'], excerpt=excerpt or '', earlier=earlier)
+            item = dict(fact_id=row['fact_id'], subject=row['subject'], excerpt=excerpt or '', earlier=earlier)
+            if include_source and excerpt is not None:
+                item['source'] = dict(kind='page', ref=note['id'], revision=row['note_revision'],
+                                      line_start=row['line_start'], line_end=row['line_end'])
+            return item
 
         return _bounded_page(answer, rows, limit, project, 'fact_id')
 

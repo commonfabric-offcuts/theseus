@@ -1,0 +1,329 @@
+import { NotebookPage } from './notebook-page.mjs';
+import { notebookSourceSpan } from './notebook-passages.mjs';
+import { drawnText, rangeOf } from './message-format.mjs';
+import { openWikiFiling } from './wiki-filing.mjs';
+import { wikiReceipt } from './wiki-new-page.mjs';
+
+const recorded = 'wiki-notes-recorded';
+const currentLine = 'wiki-notes-current-line';
+const proposalArgs = (wiki, page) => ({ wiki_id: wiki.id, notes_page_id: page.id, task: false });
+const textCount = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+function passageStart(body, fact, ref) {
+  if (fact.earlier || !fact.excerpt) return -1;
+  const source = fact.source;
+  if (source?.ref === ref.id && source.revision === ref.revision && source.line_start > 0) {
+    const line = [...body.matchAll(/\r\n|[\n\r\v\f\u001c-\u001e\u0085\u2028\u2029]/gu)][source.line_start - 2];
+    const start = source.line_start === 1 ? 0 : line && line.index + line[0].length;
+    return Number.isInteger(start) && body.startsWith(fact.excerpt, start) ? start : -1;
+  }
+  const first = body.indexOf(fact.excerpt);
+  // Never guess which copy is the cited line after an edit, or when the
+  // recorded-facts read supplies only an excerpt.
+  return first >= 0 && body.indexOf(fact.excerpt, first + 1) === -1 ? first : -1;
+}
+
+export class WikiNotesTab {
+  constructor({ host, page, wiki, writing, read, refresh, current }) {
+    Object.assign(this, { host, page, wiki, writing, read, refresh, current });
+    this.doc = host.ownerDocument;
+    this.abort = new AbortController();
+    this.passages = new WeakMap();
+    this.facts = [];
+    this.meta = this.node('p', 'wiki-notes-meta');
+    this.editor = this.node('div', 'deck-page wiki-notes-editor');
+    this.status = this.node('p', 'knowledge-status');
+    this.status.setAttribute('role', 'status');
+    this.offer = this.button('✦ Offer records', () => this.showOffers());
+    this.offer.hidden = true;
+    this.moreMarks = this.button('More recorded lines', () => this.moreRecorded());
+    this.moreMarks.hidden = true;
+    this.intro = this.node('p', 'wiki-notes-intro', 'Archivist will offer records as you write');
+    this.intro.hidden = true;
+    this.strip = this.button('Drop or paste images, links and files · they upload', () => this.note?.addImage.click());
+    this.strip.classList.add('wiki-notes-drop');
+    this.strip.hidden = true;
+    this.strip.addEventListener('dragover', event => {
+      if (!this.note?.readOnly) event.preventDefault();
+    });
+    this.strip.addEventListener('drop', event => {
+      event.preventDefault();
+      this.addDrop(event.dataTransfer);
+    });
+    this.strip.addEventListener('paste', event => {
+      event.preventDefault();
+      this.addDrop(event.clipboardData);
+    });
+    this.placed = this.node('section', 'wiki-notes-placed');
+    this.placed.hidden = true;
+    this.placed.append(this.node('h3', 'knowledge-small-caps', 'Facts in Notes'));
+    this.placedList = this.node('div', 'wiki-notes-placed-list');
+    this.placed.append(this.placedList);
+    host.replaceChildren(this.meta, this.intro, this.offer, this.strip, this.status, this.editor, this.moreMarks, this.placed);
+  }
+
+  node(tag, classes, words = '') {
+    const node = this.doc.createElement(tag);
+    node.className = classes;
+    node.textContent = words;
+    return node;
+  }
+
+  button(words, action) {
+    const button = this.node('button', 'wiki-control', words);
+    button.type = 'button';
+    button.onclick = action;
+    return button;
+  }
+
+  active() { return this.current() && !this.abort.signal.aborted; }
+
+  async open() {
+    if (!this.writing) {
+      this.status.textContent = 'Notes are unavailable.';
+      return;
+    }
+    if (!this.page.notes_page_id) {
+      this.meta.textContent = 'Notebook page';
+      this.status.replaceChildren(this.button('Start Notes', () => this.startNotes()));
+      return;
+    }
+    this.status.textContent = 'Opening Notes…';
+    const { api, bootstrap } = this.writing;
+    this.note = new NotebookPage({
+      host: this.editor, doc: this.doc, item: this.page.notes_page_id, api, bootstrap,
+      header: { eyebrow: this.node('span', ''), title: this.node('span', ''), description: this.node('span', '') },
+      read: this.read,
+      send: (kind, target, args, expected, operation_id) => api.command(
+        this.writing.envelope({ kind, target, args, expected, operation_id })),
+      place: async () => ({ href: '', title: '' }), askIn: async () => null,
+      idSuffix: '-wiki-notes', shortKeys: true, mode: 'cards', attachFiles: true,
+      viewPreference: { get: () => 'cards', set: () => {} },
+      passages: { bind: (entry, state) => this.passages.set(entry, state) },
+      revisionShown: () => this.paintNote(),
+    });
+    this.note.inNotebookSheet = true;
+    await this.update(null, true);
+  }
+
+  async startNotes() {
+    const start = this.status.querySelector('button');
+    start.disabled = true;
+    const request = this.openRequest ??= this.writing.envelope({
+      operation_id: this.doc.defaultView.crypto.randomUUID(), kind: 'knowledge.page_notes_open',
+      target: { page_id: this.page.id }, expected: {}, args: {},
+    });
+    try {
+      const note = await wikiReceipt(command => this.writing.api.command(command), request);
+      if (!this.active()) return;
+      if (note.page_id !== this.page.id || !note.item_id) throw Error('The Notebook does not belong to this Wiki page.');
+      await this.refresh();
+    } catch (error) {
+      if (error.recorded) this.openRequest = null;
+      if (this.active()) {
+        start.textContent = 'Retry starting Notes';
+        this.status.replaceChildren(this.node('span', '', error.message), start);
+      }
+    } finally {
+      start.disabled = false;
+    }
+  }
+
+  async update(read, first = false) {
+    if (!this.note) return;
+    const epoch = this.epoch = Symbol();
+    const current = () => this.active() && this.epoch === epoch;
+    const view = read ?? this.read;
+    try {
+      const [loaded, offers, facts] = await Promise.all([
+        this.note.load(),
+        view('knowledge_proposed', { ...proposalArgs(this.wiki, this.page), limit: 1 }),
+        view('knowledge_page_note_facts', { page_id: this.page.id, limit: 25, include_source: true }),
+      ]);
+      if (!current()) return;
+      if (!loaded || offers.notes_page_id !== this.page.id || offers.wiki_id !== this.wiki.id ||
+          offers.partial || facts.page_id !== this.page.id) throw Error('Notes could not be confirmed.');
+      this.renderOffers(offers.count - offers.task_count);
+      this.facts = facts.items;
+      this.noteRevision = facts.note_revision;
+      this.noteEdited = facts.note_edited_ms;
+      this.cursor = facts.next_cursor;
+      this.moreMarks.hidden = !this.cursor;
+      this.status.replaceChildren();
+      this.paintNote();
+    } catch (error) {
+      if (!current()) return;
+      if (first) this.status.replaceChildren(this.node('span', '', error.message), this.button('Retry Notes', () => this.update()));
+      else if (read) throw error;
+      else this.status.textContent = error.message;
+    }
+  }
+
+  renderOffers(count) {
+    const label = `✦ Offer records (${count})`;
+    if (this.offer.textContent !== label) this.offer.textContent = label;
+    this.offer.hidden = count === 0 || this.writing.bootstrap.actor_kind !== 'human';
+    this.intro.hidden = count !== 0 || Boolean(this.note?.source?.body?.trim());
+  }
+
+  showOffers() {
+    if (this.sheet?.open || !this.active()) return;
+    const { api, bootstrap } = this.writing;
+    this.sheet = openWikiFiling({
+      title: this.page.name, anchor: this.offer, doc: this.doc,
+      notes: { wikiId: this.wiki.id, pageId: this.page.id, highlight: fact => this.highlight(fact) },
+      binding: { instanceId: bootstrap.instance_id, actorId: bootstrap.actor, authority: bootstrap.authority },
+      current: () => this.active(), read: this.read, send: command => api.command(command),
+      changed: () => void this.refresh().catch(() => {}),
+    });
+  }
+
+  async moreRecorded() {
+    const cursor = this.cursor, epoch = this.epoch;
+    this.moreMarks.disabled = true;
+    try {
+      const facts = await this.read('knowledge_page_note_facts', { page_id: this.page.id, cursor, limit: 25, include_source: true });
+      if (!this.active() || this.epoch !== epoch || facts.page_id !== this.page.id) return;
+      this.facts.push(...facts.items);
+      this.cursor = facts.next_cursor;
+      this.moreMarks.hidden = !this.cursor;
+      this.paintMarks();
+    } catch (error) {
+      if (this.active()) this.status.textContent = error.message;
+    } finally {
+      this.moreMarks.disabled = false;
+    }
+  }
+
+  addDrop(data) {
+    const note = this.note;
+    if (!note?.images || note.readOnly || note.writing.reading) return;
+    const files = [...(data?.files ?? [])];
+    if (files.length) {
+      void this.addFiles(note, files);
+      return;
+    }
+    let url;
+    try { url = new URL(data.getData('text/uri-list').split(/\r?\n/).find(line => line && !line.startsWith('#')) || data.getData('text/plain')); }
+    catch { return; }
+    if (!['http:', 'https:'].includes(url.protocol)) return;
+    note.switchView('text');
+    note.text.focus();
+    const target = url.href.replaceAll('(', '%28').replaceAll(')', '%29');
+    note.text.setRangeText(`[${url.hostname}](${target})`, note.text.selectionStart, note.text.selectionEnd, 'end');
+    note.text.dispatchEvent(new this.doc.defaultView.Event('input', { bubbles: true }));
+  }
+
+  async addFiles(note, files) {
+    for (const file of files) {
+      if (!this.active() || note.readOnly) return;
+      await note.captureImage(file);
+    }
+  }
+
+  paintNote() {
+    const note = this.note, source = note?.source;
+    if (!this.active() || !source) return;
+    const revision = source.source_ref.revision;
+    if (this.seenRevision !== revision) {
+      if (this.seenRevision && this.seenBody !== source.body && note.writing.base?.own &&
+          !source.draft && this.writing.bootstrap.actor_kind === 'human') this.afterTyping(revision);
+      this.seenRevision = revision;
+      this.seenBody = source.body;
+    }
+    const edited = revision === this.noteRevision && this.noteEdited;
+    const minutes = edited && Math.max(0, Math.floor((Date.now() - edited) / 60000));
+    const when = !edited ? '' : minutes === 0 ? ' · edited just now'
+      : minutes < 60 ? ` · edited ${textCount(minutes, 'min')} ago`
+      : ` · edited ${new Date(edited).toLocaleString()}`;
+    const label = `Notebook page · ${textCount(revision, 'revision')}${when}`;
+    if (this.meta.textContent !== label) this.meta.textContent = label;
+    this.strip.hidden = note.readOnly || note.writing.reading;
+    if (source.body.trim()) this.intro.hidden = true;
+    this.paintMarks();
+  }
+
+  afterTyping(revision) {
+    const win = this.doc.defaultView;
+    win.clearTimeout(this.pauseTimer);
+    this.pauseTimer = win.setTimeout(() => {
+      const note = this.note.writing;
+      if (!this.active() || note.closed || note.dirty || note.pending || note.base.revision !== revision) return;
+      const request = this.writing.envelope({
+        operation_id: win.crypto.randomUUID(), kind: 'knowledge.page_notes_pause',
+        target: { page_id: this.page.id }, expected: { item_revision: revision }, args: {},
+      });
+      void this.writing.api.command(request).catch(() => {});
+    }, 1200);
+  }
+
+  range(fact) {
+    const source = this.note?.source;
+    if (!source || this.note.mode !== 'cards') return null;
+    const start = passageStart(source.body, fact, source.source_ref);
+    if (start < 0) return null;
+    const end = start + fact.excerpt.length;
+    const candidates = [this.note.opening, ...this.note.list.querySelectorAll('.deck-card')];
+    for (const node of candidates) {
+      const state = this.passages.get(node), text = drawnText(node);
+      if (!state?.current() || !text || start < state.bounds.start || end > state.bounds.end) continue;
+      for (let at = text.indexOf(fact.excerpt); at >= 0; at = text.indexOf(fact.excerpt, at + 1)) {
+        const excerpt = { text: fact.excerpt, start: at, end: at + fact.excerpt.length };
+        if (notebookSourceSpan(source.body, text, excerpt, state.bounds).start === start) {
+          const range = rangeOf(node, excerpt.start, excerpt.end, { includeDelimiters: false });
+          if (range?.getClientRects().length) return { node, range };
+        }
+      }
+    }
+    return null;
+  }
+
+  paintMarks() {
+    const win = this.doc.defaultView;
+    const ranges = [];
+    for (const node of this.editor.querySelectorAll('[data-wiki-recorded]')) {
+      node.removeAttribute('data-wiki-recorded');
+      node.removeAttribute('title');
+    }
+    for (const fact of this.facts) {
+      const match = this.range(fact);
+      if (!match) continue;
+      match.node.dataset.wikiRecorded = '';
+      match.node.title = 'Recorded as a fact';
+      ranges.push(match.range);
+    }
+    if (win.CSS?.highlights) win.CSS.highlights.set(recorded, new win.Highlight(...ranges));
+  }
+
+  highlight(fact) {
+    this.note?.switchView('cards');
+    const hit = this.range(fact), win = this.doc.defaultView;
+    if (!hit) {
+      this.status.textContent = 'This source line is no longer visible in the current Notes.';
+      return;
+    }
+    this.clearHighlight();
+    this.lit = hit.node;
+    hit.node.dataset.wikiSourceLine = '';
+    hit.node.scrollIntoView({ block: 'nearest' });
+    if (win.CSS?.highlights) win.CSS.highlights.set(currentLine, new win.Highlight(hit.range));
+    this.lightTimer = win.setTimeout(() => this.clearHighlight(), 2000);
+  }
+
+  clearHighlight() {
+    const win = this.doc.defaultView;
+    win.clearTimeout(this.lightTimer);
+    this.lit?.removeAttribute('data-wiki-source-line');
+    this.lit = null;
+    win.CSS?.highlights?.delete(currentLine);
+  }
+
+  dispose() {
+    this.abort.abort();
+    this.sheet?.close();
+    this.note?.close();
+    this.clearHighlight();
+    this.doc.defaultView.clearTimeout(this.pauseTimer);
+    this.doc.defaultView.CSS?.highlights?.delete(recorded);
+  }
+}
