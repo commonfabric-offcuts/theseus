@@ -333,6 +333,7 @@ export class ResearchHome {
         attempt.index += 1;
         continue;
       }
+      if (receipt && !['rejected', 'retryable'].includes(receipt.status)) receipt = null;
       const { kind, why } = notTaken({ error, receipt });
       const retry = ['unconfirmed', 'unreached', 'restarted', 'busy'].includes(kind);
       const prefix = attempt.index ? 'Question kept. ' : '';

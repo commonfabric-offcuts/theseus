@@ -312,14 +312,17 @@ export class WikiPageFrame {
   }
 
   isResearchHomePage(page) {
-    return this.wiki.purpose === 'learns' && page?.position === 0 && page.kind === 'home';
+    return this.research && this.wiki.purpose === 'learns' && page?.position === 0 && page.kind === 'home';
   }
 
   async openPage(id, focus = false, read = null) {
-    if (this.research && this.isResearchHomePage(this.contents.get(id))) {
+    if (this.isResearchHomePage(this.contents.get(id))) {
       if (!this.researchOpening) this.openOverview();
-      else if (this.researchHome?.snapshot && this.researchHome.homePageId !== id) await this.researchHome.load(read);
-      if (this.active() && focus) this.pageBody.querySelector('h2')?.focus({ preventScroll: true });
+      const opening = this.researchOpening;
+      if (this.researchHome?.snapshot && this.researchHome.homePageId !== id) await this.researchHome.load(read);
+      if (this.active() && this.researchOpening === opening && focus) {
+        this.pageBody.querySelector('h2')?.focus({ preventScroll: true });
+      }
       return;
     }
     this.closePage();

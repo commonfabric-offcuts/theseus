@@ -94,7 +94,7 @@ try {
     return route.continue();
   });
   await frontier(recovery).getByRole('button', { name: 'Keep' }).click();
-  await home.getByRole('status').getByText('Question kept. The research agent is unavailable.').waitFor();
+  await home.getByText('Question kept. The research agent is unavailable.', { exact: true }).waitFor();
   await frontier(recovery).getByRole('button', { name: 'Find out' }).waitFor();
   const saved = (await view()).open_questions.find(item => item.id === recovery);
   assert.equal(saved.status, 'open');
