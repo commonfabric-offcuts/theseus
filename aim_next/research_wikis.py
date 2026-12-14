@@ -355,6 +355,9 @@ class ResearchWikis:
         if section is None:
             answer["header"] = self._research_header(
                 db, wiki, dict(params, since=_now_ms() - WEEK_MS))
+            if params["home"] is not None:
+                home = {"id": params["home"], "workspace_id": wiki["workspace_id"], "state": "current"}
+                answer.update(self._page_picture(db, actor, home, wiki["id"]))
         # Count the real envelope before dividing space among its sections,
         # then account for each section's actual continuation as it grows.
         for key in sections:
