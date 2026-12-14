@@ -3068,6 +3068,15 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         self.config_path.write_text(json.dumps(dict(self.raw, outcome="building-theseus", reporter_profile="agent-b.profile.json")))
         self.config = deploy.load_config(self.config_path)
         self.summary.write_text(json.dumps(counted()))
+        self.playwright = Path(self.tmp.name) / "playwright-core"
+        self.playwright.mkdir()
+        (self.playwright / "package.json").write_text(json.dumps({"name": "playwright-core"}))
+        self.landing_settings = Path(self.tmp.name) / "landing.json"
+        self.landing_settings.write_text(json.dumps({"viewport_playwright": str(self.playwright)}))
+        env = mock.patch.dict(os.environ, {"THESEUS_LANDING_CONFIG": str(self.landing_settings)})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("AIM_PLAYWRIGHT_CORE", None)
 
     def checks_read(self, host):
         return [argv for argv in host.calls if "checks" in argv and "--live" in argv]
@@ -3103,6 +3112,8 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
                 mock.patch.object(deploy, "run", host):
             self.planned(host)
         self.assertEqual(measure.call_count, 2)
+        for call in measure.call_args_list:
+            self.assertEqual(call.kwargs["playwright"], str(self.playwright))
         first_dir, replay_dir = [call.args[3] for call in measure.call_args_list]
         self.assertEqual(replay_dir, first_dir / "confirmation")
         comparison = json.loads((self.evidence / "02-checks.json").read_text())
@@ -3134,6 +3145,34 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         self.assertEqual(evidence["archives"], self.ARCHIVES)
         reading = json.loads((self.evidence / "02-checks.json").read_text())["run"]["readings"][0]
         self.assertEqual(reading["detail"]["runs"], [150, 160, 170])
+
+    def test_release_speed_names_the_config_when_playwright_is_unavailable(self):
+        view = dict(live_view(), checks=[speed_checks.definitions()[0]])
+        self.evidence.mkdir()
+        self.landing_settings.unlink()
+        for settings in (None, {}, {"viewport_playwright": str(self.evidence)}):
+            with self.subTest(settings=settings):
+                if settings is not None:
+                    self.landing_settings.write_text(json.dumps(settings))
+                with mock.patch.object(deploy.release_speed, "measure") as measure:
+                    with self.assertRaisesRegex(deploy.Refused, r"landing config .*landing\.json: .*nothing was stopped"):
+                        deploy.outcome_summary(self.config, SHA, HEAD, self.evidence, None, view)
+                    measure.assert_not_called()
+                receipt = json.loads((self.evidence / "02-speed.json").read_text())
+                self.assertIn(str(self.landing_settings), receipt["refused"])
+
+    def test_release_speed_prefers_flag_then_environment_to_landing_config(self):
+        override = Path(self.tmp.name) / "other-playwright"
+        override.mkdir()
+        (override / "package.json").write_text(json.dumps({"name": "playwright-core"}))
+        self.landing_settings.unlink()
+        with mock.patch.dict(os.environ, {"AIM_PLAYWRIGHT_CORE": str(override)}):
+            self.assertEqual(deploy.speed_playwright(str(self.playwright)), str(self.playwright))
+            self.assertEqual(deploy.speed_playwright(), str(override))
+        with mock.patch.object(deploy, "deploy") as launch:
+            self.assertEqual(deploy.main(["--config", str(self.config_path), "--release-check", str(self.summary),
+                                          "--playwright", str(override), SHA, str(self.evidence), "--dry-run"]), 0)
+            self.assertEqual(launch.call_args.kwargs["playwright"], str(override))
 
     def test_release_speed_does_not_waive_equal_git_trees_with_different_archives(self):
         timing = speed_checks.definitions()[0]
@@ -3463,7 +3502,7 @@ class OutcomeChecksWithTheRelease(Restarting):
         detail = {"candidate_key": key, "boards": {"candidate": {"capture_ms": 4}}, "saved_ms": 48000}
         host = ChecksHost(self.config, checks=[(json.dumps(live_view()) + "\n", 0)])
 
-        def summary(config, sha, head, evidence, path, view, *, seeds):
+        def summary(config, sha, head, evidence, path, view, *, seeds, playwright):
             board = seeds.staging / "unmeasured"
             board.mkdir()
             for name in deploy.release_speed_seed.FILES:
