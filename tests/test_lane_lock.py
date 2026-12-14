@@ -44,7 +44,8 @@ class LaneLockTest(unittest.TestCase):
         # A held child outlives a wrapper killed with SIGKILL; end it by the pid it wrote.
         for marker in self.dir.glob('*.started'):
             try:
-                os.kill(int(marker.read_text()), signal.SIGKILL)
+                if (pid := int(marker.read_text())) > 0:
+                    os.kill(pid, signal.SIGKILL)
             except (ValueError, ProcessLookupError):
                 pass
         self.tmp.cleanup()
