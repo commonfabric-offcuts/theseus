@@ -68,7 +68,15 @@ export class TopicKnowledge {
     this.columns.append(this.list, this.card);
     section.append(head, this.status, this.columns, this.more);
     const eyebrow = this.node('p', 'knowledge-small-caps knowledge-eyebrow', 'Knowledge');
-    host.replaceChildren(eyebrow, this.summary, section);
+    this.home = this.node('div', 'topic-knowledge-home');
+    this.wikis = this.node('nav', 'topic-wikis');
+    this.wikis.setAttribute('aria-label', 'Wikis');
+    this.wikis.hidden = true;
+    this.wikiRows = this.node('div', 'topic-wiki-rows');
+    this.wikiMore = this.button('More wikis', () => this.loadWikis(this.wikiCursor), 'knowledge-more');
+    this.wikis.append(this.node('h2', 'knowledge-small-caps', 'Wikis'), this.wikiRows, this.wikiMore);
+    this.home.append(eyebrow, this.summary, this.wikis, section);
+    host.replaceChildren(this.home);
     this.phone = this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)');
     host.hidden = false;
   }
@@ -168,7 +176,109 @@ export class TopicKnowledge {
     }
   }
 
+  async loadWikis(cursor = null, read = null) {
+    if (this.loadingWikis) {
+      return read ? this.loadingWikis.then(() => this.active() && this.loadWikis(cursor, read)) : this.loadingWikis;
+    }
+    this.wikiMore.disabled = true;
+    const work = async () => {
+      try {
+        const args = { topic_id: this.topic.id, ...(cursor ? { cursor } : {}) };
+        const answer = await (read ? read('knowledge_wikis', args) : this.view('knowledge_wikis', args));
+        if (!this.active()) return;
+        if (answer.topic_id !== this.topic.id) throw Error('These wikis belong to a different topic.');
+        const focused = this.doc.activeElement?.dataset.wikiId;
+        if (!cursor) this.wikiRows.replaceChildren();
+        for (const wiki of answer.items) {
+          const open = this.button(wiki.name, () => this.openWiki(wiki), 'topic-wiki-choice');
+          open.dataset.wikiId = wiki.id;
+          if (wiki.purpose === 'learns') {
+            open.append(this.doc.createTextNode(' '), this.node('span', 'topic-wiki-purpose', 'Learns'));
+          }
+          this.wikiRows.append(open);
+          if (focused === wiki.id) open.focus({ preventScroll: true });
+        }
+        this.wikiCursor = answer.next_cursor;
+        this.wikiMore.hidden = !this.wikiCursor;
+        this.wikiMore.textContent = 'More wikis';
+        this.wikis.hidden = !this.wikiRows.childElementCount;
+      } catch (error) {
+        if (!this.active()) return;
+        if (error.details?.error?.code === 'FORBIDDEN') {
+          this.closeWiki(false);
+          this.wikiRows.replaceChildren();
+          this.wikis.hidden = true;
+        } else if (read) throw error;
+        else {
+          this.wikis.hidden = false;
+          this.wikiMore.hidden = false;
+          this.wikiMore.textContent = 'Retry wikis';
+        }
+      }
+    };
+    this.loadingWikis = work().finally(() => {
+      this.loadingWikis = null;
+      this.wikiMore.disabled = false;
+    });
+    return this.loadingWikis;
+  }
+
+  async openWiki(wiki) {
+    if (this.wikiOpening?.id === wiki.id || this.wikiFrame?.wiki.id === wiki.id) return;
+    const opening = this.wikiOpening = { id: wiki.id };
+    const current = () => this.active() && this.wikiOpening === opening;
+    const status = this.node('p', 'knowledge-status', 'Opening wiki…');
+    status.setAttribute('role', 'status');
+    this.wikis.querySelector('[role=status]')?.remove();
+    this.wikis.append(status);
+    try {
+      const { WikiPageFrame, loadWikiFrameStyle } = await import('./wiki-page-frame.mjs');
+      if (!current()) return;
+      await loadWikiFrameStyle(this.doc);
+      if (!current()) return;
+      this.closeWiki(false);
+      this.wikiOpening = opening;
+      const host = this.node('div', 'wiki-page-frame');
+      const frame = new WikiPageFrame({
+        host, wiki, read: this.read, current: () => this.active() && this.wikiFrame === frame,
+        back: () => this.closeWiki(),
+        factCard: (host, current) => new TopicKnowledge({
+          host, current, read: this.read, envelope: this.envelope, send: this.send,
+          openSource: this.openSource, actorName: this.actorName, pendingActions: this.pendingActions,
+          detail: { refresh: () => frame.refresh().catch(() => {}), focus: () => frame.pageBody.querySelector('h2')?.focus(),
+            destinations: this.destinations },
+        }),
+      });
+      this.wikiFrame = frame;
+      this.home.hidden = true;
+      this.host.append(host);
+      frame.pageBody.querySelector('h2')?.focus({ preventScroll: true });
+      status.remove();
+      await frame.loadContents();
+    } catch (error) {
+      if (current()) status.textContent = error.message || 'Couldn’t open this wiki.';
+      else status.remove();
+    } finally {
+      if (this.wikiOpening === opening) this.wikiOpening = null;
+      if (!this.active()) status.remove();
+    }
+  }
+
+  closeWiki(restore = true) {
+    this.wikiOpening = null;
+    const frame = this.wikiFrame;
+    if (!frame) return;
+    this.wikiFrame = null;
+    frame.dispose();
+    frame.host.remove();
+    this.home.hidden = false;
+    if (restore) [...this.wikiRows.children].find(button => button.dataset.wikiId === frame.wiki.id)
+      ?.focus({ preventScroll: true });
+  }
+
   async reread(read) {
+    await this.loadWikis(null, read);
+    await this.wikiFrame?.refresh(read);
     await this.load({ reset: true, read });
     this.invalidated = false;
     await this.rereadCard(read);
@@ -467,16 +577,18 @@ export class TopicKnowledge {
     host.append(field);
   }
 
-  closeCard() {
+  closeCard(restore = true) {
     this.cardRequest = null;
     this.cardId = this.cardTopicId = this.cardSnapshot = null;
     this.card.hidden = true;
     this.card.replaceChildren();
     if (this.detail) this.host.hidden = true;
     const opener = this.cardOpener;
-    if (opener?.isConnected) opener.focus();
-    else if (this.detail) this.detail.focus();
-    else this.add.focus();
+    if (restore) {
+      if (opener?.isConnected) opener.focus();
+      else if (this.detail) this.detail.focus();
+      else this.add.focus();
+    }
     this.cardOpener = null;
   }
 
@@ -881,6 +993,7 @@ export class TopicKnowledge {
   }
 
   dispose() {
+    this.closeWiki(false);
     this.abort.abort();
     this.factMenu?.close(false);
     this.dialog?.close();

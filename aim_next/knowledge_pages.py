@@ -72,6 +72,7 @@ class WikiPages(WikiNotes):
 
     def _wiki_page_change(self, db, workspace_id, page_id):
         self._change(db, "workspace", workspace_id, "knowledge_page", page_id, 1)
+        self._signal_wiki_page(db, page_id, workspace_id)
         return {"page_id": page_id, "changed": True}, [{"kind": "knowledge_page", "id": page_id, "version": 1}]
 
     @staticmethod
@@ -171,6 +172,8 @@ class WikiPages(WikiNotes):
                    (page["id"], field, section, value, date, fact["id"]))
         result, affected = self._change_knowledge_fact(db, actor, envelope, fact, "placed",
                                                        {"before": before, "after": after}, now=now)
+        if page["id"] != fact["about"]:
+            self._signal_wiki_page(db, page["id"], page["workspace_id"])
         return result, replaced + affected
 
     def _check_wiki_correction(self, db, fact):
@@ -185,7 +188,7 @@ class WikiPages(WikiNotes):
             raise Refusal("FIELD_OCCUPIED", "This one-value field already has a current fact. Correct that fact instead")
 
     def _replace_wiki_value(self, db, actor, envelope, page, field, fact_id, now):
-        rows = db.execute("SELECT id,workspace_id,topic_id,revision FROM knowledge_facts "
+        rows = db.execute("SELECT id,workspace_id,topic_id,revision,about FROM knowledge_facts "
                           "WHERE about=? AND state='current' AND field=? AND id<>? LIMIT 2",
                           (page["id"], field, fact_id)).fetchall()
         if not rows:
@@ -201,14 +204,25 @@ class WikiPages(WikiNotes):
         return affected
 
     def _view_knowledge_page(self, db, actor, args):
-        page = self._wiki_page(db, actor, args.get("page_id"))
+        if "wiki_id" in args:
+            page = self._wiki_frame_page(db, actor, args["wiki_id"], args.get("page_id"))
+        else:
+            page = self._wiki_page(db, actor, args.get("page_id"))
         history = args.get("history", False)
         if type(history) is not bool:
             raise Refusal("INVALID_ARGUMENT", "History must be true or false")
         limit = _page_size({"limit": 20, **args})
-        params = {"page": page["id"], "topic": page["topic_id"], "limit": limit + 1}
+        params = {"page": page["id"], "topic": page["topic_id"],
+                  "workspace": page["workspace_id"], "limit": limit + 1}
         state_filter = " AND f.state IN ('current','superseded','retired','wrong','set_aside')" if history else " AND f.state='current'"
         query = PAGE_VALUES + state_filter
+        if "wiki_id" in args:
+            query += " AND f.workspace_id=:workspace"
+        if "section" in args:
+            section = _knowledge_text(args["section"], "Wiki section", required=True)
+            params["section_name"] = section
+            query += (" AND (f.section=:section_name OR f.section IS NULL)" if section == "About"
+                      else " AND f.section=:section_name")
         cursor = args.get("cursor")
         if cursor is not None:
             params.update(state=cursor[0], section=cursor[1], created=cursor[2], id=cursor[3])

@@ -1,0 +1,196 @@
+from __future__ import annotations
+
+import sqlite3
+from unittest.mock import patch
+
+from aim_next.store import _connect
+from aim_next.wiki_frame import MEMBERSHIP, PROPOSED, SECTIONS
+from reader_fixture import ReaderCase
+
+
+class WikiPageFrameCase(ReaderCase):
+    def make_page(self, topic, name):
+        return self.committed(self.command('knowledge.page_create', {'name': name, 'kind': 'Place'},
+                                           {'topic_id': topic}))['page_id']
+
+    def make_wiki(self, name):
+        return self.committed(self.command('wiki.create', {'name': name, 'purpose': 'learns'},
+                                           {'topic_id': 't1'}))['wiki_id']
+
+    def put_pages(self, wiki, pages):
+        with sqlite3.connect(self.path) as db:
+            db.executemany('INSERT INTO knowledge_wiki_pages (wiki_id,page_id,position) VALUES (?,?,?)',
+                           [(wiki, page, position) for position, page in enumerate(pages)])
+
+    def add_fact(self, topic, page, section, created):
+        fact = self.committed(self.command('knowledge.add', {'subject': section, 'words': section, 'sources': []},
+                                           {'topic_id': topic}))
+        self.place_fact(fact['fact_id'], fact['fact_revision'], page, section, created)
+        return fact['fact_id']
+
+    def place_fact(self, fact, revision, page, section, at):
+        with patch('aim_next.knowledge_pages._now_ms', return_value=at):
+            return self.committed(self.command('knowledge.place', {
+                'page_id': page, 'field': section, 'section': section,
+            }, {'fact_id': fact}, {'fact_revision': revision}))
+
+    def test_contents_checks_each_origin_and_keeps_counts_and_page_limits(self):
+        wiki = self.make_wiki('Harbor Field Guide')
+        second = self.make_wiki('Tide tables')
+        self.committed(self.command('workspace.create', {'id': 'w2', 'title': 'Origin', 'team': ['agent-a']}))
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('t2','w2','River','owner',1)")
+        first = self.make_page('t1', 'Harbor')
+        shared = self.make_page('t2', 'River delta')
+        retired = self.make_page('t1', 'Old dock')
+        elsewhere = self.make_page('t1', 'West Pier')
+        proposal = self.add_fact('t1', first, 'About', 2)
+        unplaced = self.committed(self.command('knowledge.add', {'subject': 'Tide', 'words': 'Low tide', 'sources': []},
+                                               {'topic_id': 't1'}))['fact_id']
+        with sqlite3.connect(self.path) as db:
+            db.executemany("UPDATE knowledge_facts SET state='proposed' WHERE id=?", [(proposal,), (unplaced,)])
+            db.executemany("INSERT INTO knowledge_links VALUES (?,'proposed_for','wiki',?)",
+                           [(proposal, wiki), (unplaced, wiki)])
+            db.execute("UPDATE knowledge_pages SET state='retired' WHERE id=?", (retired,))
+        self.put_pages(wiki, [first, shared, retired])
+        self.put_pages(second, [first])
+        view = self.store.view
+        homes = view('agent-a', 'knowledge_wikis', {'topic_id': 't1', 'limit': 1})
+        other = view('agent-a', 'knowledge_wikis', {'topic_id': 't1', 'cursor': homes['next_cursor']})
+        self.assertEqual({row['id'] for row in homes['items'] + other['items']}, {wiki, second})
+        self.assertEqual({row['purpose'] for row in homes['items'] + other['items']}, {'learns'})
+        self.rejected(view('outsider', 'knowledge_wikis', {'topic_id': 't1'}), 'FORBIDDEN')
+        self.rejected(view('outsider', 'knowledge_wiki_contents', {'wiki_id': wiki}), 'FORBIDDEN')
+
+        reads = []
+        def trace(*args, **kwargs):
+            db, runtime = _connect(*args, **kwargs)
+            db.set_trace_callback(reads.append)
+            return db, runtime
+        args = {'wiki_id': wiki, 'limit': 1}
+        with patch('aim_next.store._connect', side_effect=trace):
+            result = view('agent-a', 'knowledge_wiki_contents', args)
+        self.assertEqual((result['page_count'], result['proposed_count']), (2, 2))
+        self.assertEqual(view('agent-a', 'knowledge_wiki_contents', {'wiki_id': second})['proposed_count'], 0)
+        self.assertEqual([item['id'] for item in result['items']], [first])
+        next_page = view('agent-a', 'knowledge_wiki_contents', dict(args, cursor=result['next_cursor']))
+        self.assertEqual([item['id'] for item in next_page['items']], [shared])
+        self.assertIsNone(next_page['next_cursor'])
+        self.assertEqual(sum('FROM knowledge_wiki_pages c' in sql for sql in reads), 2)
+        self.assertFalse(any('FROM knowledge_pages WHERE id=' in sql for sql in reads))
+        self.assertEqual(view('agent-a', 'knowledge_wiki_sections', dict(args, page_id=shared))['page']['topic_title'],
+                         'River')
+        self.rejected(view('agent-a', 'knowledge_page', {'wiki_id': wiki, 'page_id': elsewhere}), 'FORBIDDEN')
+
+        with sqlite3.connect(self.path) as db:
+            db.execute("DELETE FROM workspace_members WHERE workspace_id='w2' AND actor_id='agent-a'")
+        revoked = view('agent-a', 'knowledge_wiki_contents', args)
+        self.assertEqual((revoked['page_count'], revoked['proposed_count']), (1, 2))
+        self.assertEqual([item['id'] for item in revoked['items']], [first])
+        for name in ('knowledge_wiki_sections', 'knowledge_page'):
+            self.rejected(view('agent-a', name, dict(args, page_id=shared)), 'FORBIDDEN')
+
+    def test_sections_page_in_first_use_order_and_filter_current_facts(self):
+        wiki = self.make_wiki('Harbor Field Guide')
+        page = self.make_page('t1', 'Harbor')
+        self.put_pages(wiki, [page])
+        health = self.add_fact('t1', page, 'Health', 2)
+        about = self.add_fact('t1', page, 'About', 3)
+        newer_health = self.add_fact('t1', page, 'Health', 4)
+        notes = self.add_fact('t1', page, 'Notes', 1)
+        with sqlite3.connect(self.path) as db:
+            db.executemany('UPDATE knowledge_facts SET created_ms=? WHERE id=?',
+                           [(10, newer_health), (11, notes), (12, about), (13, health)])
+        view = self.store.view
+        args = {'wiki_id': wiki, 'page_id': page}
+        first = view('agent-a', 'knowledge_wiki_sections', dict(args, limit=2))
+        self.assertEqual([section['name'] for section in first['items']], ['Notes', 'Health'])
+        next_page = view('agent-a', 'knowledge_wiki_sections', dict(args, limit=2, cursor=first['next_cursor']))
+        self.assertEqual([section['name'] for section in next_page['items']], ['About'])
+        for section, ids in [('Health', [health, newer_health]), ('About', [about]), ('Notes', [notes]), ('Unknown', [])]:
+            result = view('agent-a', 'knowledge_page', dict(args, section=section))
+            self.assertEqual([fact['fact_id'] for fact in result['items']], ids)
+        self.assertEqual(len(view('agent-a', 'knowledge_page', {'page_id': page})['items']), 4)
+        self.committed(self.command('knowledge.retire', target={'fact_id': health}, expected={'fact_revision': 2}))
+        after = view('agent-a', 'knowledge_wiki_sections', args)
+        self.assertEqual([section['name'] for section in after['items']], ['Notes', 'Health', 'About'])
+        self.assertEqual([fact['fact_id'] for fact in view('agent-a', 'knowledge_page', dict(args, section='Health'))['items']],
+                         [newer_health])
+
+    def test_a_founder_moving_sections_or_pages_keeps_the_first_use_of_visible_sections(self):
+        wiki = self.make_wiki('Harbor Field Guide')
+        page = self.make_page('t1', 'Harbor')
+        other = self.make_page('t1', 'West Pier')
+        self.put_pages(wiki, [page, other])
+        founder = self.add_fact('t1', page, 'About', 1)
+        self.add_fact('t1', page, 'Health', 2)
+        remaining = self.add_fact('t1', page, 'About', 3)
+        args = {'wiki_id': wiki, 'page_id': page}
+
+        def sections(**pagination):
+            answer = self.store.view('agent-a', 'knowledge_wiki_sections', {**args, **pagination})
+            self.assertNotIn('error', answer)
+            return answer
+
+        def order(**pagination):
+            return [(row['name'], row['first_ms']) for row in sections(**pagination)['items']]
+
+        self.assertEqual(order(), [('About', 1), ('Health', 2)])
+        self.place_fact(founder, 2, page, 'Health', 4)
+        self.assertEqual(order(), [('About', 1), ('Health', 2)])
+        self.place_fact(founder, 3, other, 'About', 5)
+        self.assertEqual(order(), [('About', 1), ('Health', 2)])
+        self.assertEqual(order(cursor=sections(limit=1)['next_cursor']), [('Health', 2)])
+        self.place_fact(remaining, 2, other, 'About', 6)
+        self.assertEqual(order(), [('Health', 2)])
+        other_sections = self.store.view('agent-a', 'knowledge_wiki_sections', dict(args, page_id=other))
+        self.assertEqual(other_sections['items'], [{'name': 'About', 'first_ms': 5}])
+
+    def test_opening_sections_does_not_scan_another_pages_placements(self):
+        wiki = self.make_wiki('Harbor Field Guide')
+        page = self.make_page('t1', 'Harbor')
+        unrelated = self.make_page('t1', 'West Pier')
+        self.put_pages(wiki, [page, unrelated])
+        self.add_fact('t1', page, 'About', 30)
+        self.add_fact('t1', page, 'Health', 40)
+        args = {'wiki_id': wiki, 'page_id': page}
+
+        def measure():
+            steps = 0
+
+            def advance():
+                nonlocal steps
+                steps += 1
+                return 0
+
+            def trace(*args, **kwargs):
+                db, runtime = _connect(*args, **kwargs)
+                db.set_progress_handler(advance, 1)
+                return db, runtime
+
+            with patch('aim_next.store._connect', side_effect=trace):
+                result = self.store.view('agent-a', 'knowledge_wiki_sections', args)
+            self.assertNotIn('error', result)
+            return result['items'], steps
+
+        original, before = measure()
+        for at in range(10, 20):
+            self.add_fact('t1', unrelated, 'About', at)
+        revised, after = measure()
+        self.assertEqual(original, revised)
+        self.assertEqual(before, after, f'Unrelated placement history raised the VM step count from {before} to {after}')
+
+    def test_frame_queries_use_the_contents_and_facts_indexes(self):
+        params = {'wiki': 'wiki-fixture', 'actor': 'agent-a', 'page': 'page-fixture', 'workspace': 'w1'}
+        with sqlite3.connect(self.path) as db:
+            contents = db.execute('EXPLAIN QUERY PLAN SELECT p.id ' + MEMBERSHIP + ' ORDER BY c.position,c.page_id',
+                                  params).fetchall()
+            proposed = db.execute('EXPLAIN QUERY PLAN ' + PROPOSED, params).fetchall()
+            sections = db.execute('EXPLAIN QUERY PLAN ' + SECTIONS, params).fetchall()
+        self.assertIn('knowledge_wiki_contents', str(contents))
+        self.assertIn('workspace_members', str(contents))
+        self.assertIn('knowledge_workspace_recent', proposed[0][3])
+        self.assertIn('knowledge_page_facts', str(sections))
+        self.assertIn('knowledge_history_target', str(sections))
+        seek = 'knowledge_history_placement_page (workspace_id=? AND <expr>=? AND at_ms<?)'
+        self.assertTrue(any(seek in row[3] for row in sections), sections)

@@ -665,6 +665,8 @@ class Knowledge:
                                             "superseded", now, {"before": before, "after": after})
         self._signal_knowledge_topic(db, topic_id)
         self._signal_linked_knowledge(db, fact["id"], workspace)
+        if fact["about"] is not None:
+            self._signal_wiki_page(db, fact["about"], workspace)
         return dict(_knowledge_result(new_id, 1), superseded_fact_id=fact["id"],
                     superseded_fact_revision=revision), [replaced, added]
 
@@ -677,6 +679,8 @@ class Knowledge:
                                           fact["id"], revision, act, _now_ms() if now is None else now, detail)
         self._signal_knowledge_topic(db, fact["topic_id"])
         self._signal_linked_knowledge(db, fact["id"], fact["workspace_id"], unlinked=unlinked)
+        if fact["about"] is not None:
+            self._signal_wiki_page(db, fact["about"], fact["workspace_id"])
         return _knowledge_result(fact["id"], revision), [change]
 
     def _command_knowledge_retire(self, db, actor, envelope):
