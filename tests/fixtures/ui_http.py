@@ -1034,7 +1034,7 @@ def main():
                                 assert result["status"] == "committed", result
                             answer.update(note=note, notes_page=page, line=line)
                             if request.get("mentions"):
-                                person = "fixture-notes-reader"
+                                person = "p-00000000000000000000000000001023"
                                 store().register_actor(person, "human", "Notes reader")
                                 workspace = store().view(actor, "workspace", {"workspace_id": "w1"})["workspace"]
                                 joined = command("workspace.member_set", "wiki-notes-mentions-person",

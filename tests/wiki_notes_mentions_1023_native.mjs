@@ -60,8 +60,8 @@ try {
     await writing.press('Enter');
     const agentParagraph = `🌿 Please ask @${seed.mention_agent} about the pier.`;
     await writing.fill(before + '\n\n' + agentParagraph + '\n\nAlso ask ');
-    await writing.pressSequentially('@fixture-notes');
-    const personOption = editor.getByRole('option').filter({ hasText: seed.mention_person });
+    await writing.pressSequentially('@Notes');
+    const personOption = editor.getByRole('option', { name: '@Notes reader', exact: true });
     await personOption.waitFor();
     if (width === 390) await personOption.tap(); else await writing.press('Tab');
     assert.ok((await writing.inputValue()).endsWith(`@${seed.mention_person} `));
@@ -74,7 +74,8 @@ try {
     await row.getByText('working…', { exact: true }).waitFor();
     assert.equal(await row.count(), 1);
     assert.equal(await editor.locator('.wiki-notes-agent-pill').textContent(), '@' + seed.mention_agent);
-    const plain = editor.getByText(personParagraph, { exact: true });
+    const plain = editor.locator('.wiki-notes-person-name');
+    assert.equal(await plain.textContent(), 'Notes reader');
     assert.equal(await plain.locator('.wiki-notes-agent-pill').count(), 0);
     assert.equal(await frame.getByRole('link', { name: 'Open thread ›' }).count(), 1);
     const [paragraphBox, cardBox] = await Promise.all([
@@ -126,7 +127,7 @@ try {
     await earlier.locator(':scope > summary').click();
     await earlier.getByText('The pier opens at dawn.', { exact: true }).waitFor();
     assert.equal((await mentions()).items.find(item => item.message_id === agent.message_id).earlier, true);
-    report.checks.push({ width, firstClick: true, oneNoticePerMention: true, moved: true, earlier: true });
+    report.checks.push({ width, oneNoticePerMention: true, moved: true, earlier: true });
     await page.close();
     await stopFixture();
     stopFixture = null;

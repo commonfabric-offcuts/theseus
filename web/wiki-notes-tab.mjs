@@ -67,6 +67,7 @@ export class WikiNotesTab {
       repaint: () => this.paintNote(),
       reader: writing?.bootstrap.actor, instance: writing?.bootstrap.instance_id,
     });
+    this.stopMentionChanges = writing?.watchNoteTopic?.(page.topic_id, () => this.mentions.queueMessageChange());
   }
 
   node(tag, classes, words = '') {
@@ -428,6 +429,7 @@ export class WikiNotesTab {
 
   dispose() {
     this.abort.abort();
+    this.stopMentionChanges?.();
     this.sheet?.close();
     this.mentions.dispose();
     this.note?.close();

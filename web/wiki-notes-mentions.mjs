@@ -1,6 +1,6 @@
-import { actorId, actorName } from './actor-names.mjs';
+import { actorChoice, actorId, actorName } from './actor-names.mjs';
 import { MentionPick } from './mention-pick.mjs';
-import { formatWords, sliceFormattedText } from './message-format.mjs';
+import { formatWords, labelFormattedText, sliceFormattedText } from './message-format.mjs';
 import { NotebookPage } from './notebook-page.mjs';
 import { readMembers } from './people.mjs';
 import { routeHref } from './topic-navigation.mjs';
@@ -15,7 +15,7 @@ export class WikiNotesEditor extends NotebookPage {
 
   pickMentions(field, input) {
     const picker = new MentionPick({
-      field, members: this.mentionMembers,
+      field, members: this.mentionMembers, allowOpaqueId: true,
       admits: () => !this.detached && !this.readOnly && !input.readOnly(),
       insert: text => input.insertText(text),
     });
@@ -77,22 +77,22 @@ function paragraphOffsets(body, rows) {
   return offsets;
 }
 
-function markMention(range) {
+function markMention(range, name) {
   const node = range.startContainer;
   if (node !== range.endContainer || node.nodeType !== 3 ||
-      node.parentElement.closest('.wiki-notes-agent-pill, pre, code')) return null;
+      node.parentElement.closest('.wiki-notes-agent-pill, .wiki-notes-person-name, pre, code')) return null;
   const { startOffset, endOffset } = range;
-  const label = sliceFormattedText(node.ownerDocument, node, startOffset, endOffset);
-  if (!label) return null;
+  const original = sliceFormattedText(node.ownerDocument, node, startOffset, endOffset);
+  if (!original) return null;
   const pill = node.ownerDocument.createElement('span');
-  pill.className = 'wiki-notes-agent-pill';
-  pill.append(label);
+  pill.className = name ? 'wiki-notes-person-name' : 'wiki-notes-agent-pill';
+  pill.append(name ? labelFormattedText(node.ownerDocument, original, name) : original);
   node.replaceWith(...[
     sliceFormattedText(node.ownerDocument, node, 0, startOffset),
     pill,
     sliceFormattedText(node.ownerDocument, node, endOffset, node.length),
   ].filter(piece => piece?.nodeType === 1 || piece?.length));
-  return pill;
+  return { pill, original };
 }
 
 export class WikiNoteMentions {
@@ -100,6 +100,7 @@ export class WikiNoteMentions {
     Object.assign(this, { page, read, active, source, locate, anchored, updateChoices, repaint, reader, instance });
     this.doc = host.ownerDocument;
     this.rows = [];
+    this.pageCount = 1;
     this.people = new Map();
     this.groups = new Map();
     this.pills = [];
@@ -132,45 +133,54 @@ export class WikiNoteMentions {
       person.enabled !== false && !person.seat_ended);
   }
 
-  async loadTeam() {
+  async loadTeam(refresh = false) {
     const scope = this.source()?.owner_scope;
-    if (scope?.kind !== 'workspace' || this.teamScope === scope.id) return;
+    if (!this.active() || scope?.kind !== 'workspace' || !refresh && this.teamScope === scope.id) return;
     this.teamScope = scope.id;
+    const request = this.teamRequest = Symbol();
     try {
       const members = await readMembers({ view: (name, args) => this.read(name, args) }, this.instance, scope.id);
-      if (!this.active() || this.teamScope !== scope.id) return;
+      if (!this.active() || this.teamRequest !== request) return;
       this.people = new Map(members.map(person => {
         const id = actorId(person);
-        return [id, { ...person, id, preferName: person.kind === 'human' }];
+        const name = person.kind === 'human' ? actorChoice(person, members) : null;
+        return [id, { ...person, id, preferName: person.kind === 'human',
+          choiceLabel: name ? () => name : undefined }];
       }));
       this.updateChoices();
       this.repaint();
     } catch {
-      if (this.teamScope === scope.id) this.teamScope = null;
+      if (this.teamRequest === request) this.teamScope = null;
     }
   }
 
   async load(view = this.read, cursor = null) {
     const source = this.source();
-    if (!source || !this.active() || cursor && this.more.disabled) return;
-    const request = this.request = Symbol();
-    const current = () => this.active() && this.request === request &&
-      this.source()?.source_ref?.revision === source.source_ref.revision;
+    if (!source || !this.active()) return;
+    if (this.more.disabled) {
+      if (!cursor) this.followup = view;
+      return;
+    }
+    const current = () => this.active() && this.source()?.source_ref?.revision === source.source_ref.revision;
     this.more.disabled = true;
     try {
-      const answer = await view('knowledge_page_note_mentions', {
-        page_id: this.page.id, limit: 25, ...(cursor ? { cursor } : {}),
-      });
-      if (!current()) return;
-      if (answer.page_id !== this.page.id || answer.note_revision !== source.source_ref.revision) {
-        if (!source.draft) throw Error('Mentions could not be confirmed for this revision.');
-        return;
+      const rows = cursor ? [...this.rows] : [];
+      let next = cursor;
+      for (let page = 0; page < (cursor ? 1 : this.pageCount); page++) {
+        const answer = await view('knowledge_page_note_mentions', {
+          page_id: this.page.id, limit: 25, ...(next ? { cursor: next } : {}),
+        });
+        if (!current()) return;
+        if (answer.page_id !== this.page.id) throw Error('Mentions could not be confirmed for this page.');
+        if (answer.note_revision !== source.source_ref.revision) return;
+        rows.push(...answer.items);
+        next = answer.next_cursor;
+        if (!next) break;
       }
-      this.revision = answer.note_revision;
-      this.rows = [...new Map([
-        ...(cursor ? this.rows : []), ...answer.items.filter(row => row.recipient_kind === 'agent'),
-      ].map(row => [row.message_id, row])).values()];
-      this.cursor = answer.next_cursor;
+      if (cursor) this.pageCount++;
+      this.revision = source.source_ref.revision;
+      this.rows = [...new Map(rows.map(row => [row.message_id, row])).values()];
+      this.cursor = next;
       this.more.hidden = !this.cursor;
       this.status.replaceChildren();
       this.repaint();
@@ -181,8 +191,27 @@ export class WikiNoteMentions {
       retry.onclick = () => this.load(view, cursor);
       this.status.replaceChildren(this.doc.createTextNode('Couldn’t load mentions. '), retry);
     } finally {
-      if (this.request === request) this.more.disabled = false;
+      this.more.disabled = false;
+      const followup = this.followup;
+      this.followup = null;
+      if (followup) void this.load(followup);
     }
+  }
+
+  messageChanged(read, id) {
+    const cards = this.rows.filter(row => row.recipient_kind === 'agent');
+    if (id ? cards.some(row => row.message_id === id || row.answer?.message_id === id) : cards.length) {
+      return this.load(read);
+    }
+  }
+
+  queueMessageChange() {
+    if (this.messageTimer || this.doc.visibilityState === 'hidden' ||
+        !this.rows.some(row => row.recipient_kind === 'agent')) return;
+    this.messageTimer = this.doc.defaultView.setTimeout(() => {
+      this.messageTimer = null;
+      void this.messageChanged(this.read);
+    }, 250);
   }
 
   limited() { this.status.textContent = 'Use fewer mentions in one edit to notify everyone.'; }
@@ -231,18 +260,22 @@ export class WikiNoteMentions {
   pillsFor(row, body, start, end) {
     const person = this.people.get(row.recipient);
     const names = [row.recipient, person?.name].filter(Boolean).map(name => name.toLowerCase());
+    const plain = row.recipient_kind === 'human' ? actorName(person ?? { id: row.recipient }) : null;
     for (const match of body.slice(start, end).matchAll(/(?:^|[\s([{,:;!?])(@[A-Za-z0-9_.-]+)(?=$|[\s,;:!?)}\]])/g)) {
       const token = match[1].replace(/\.+$/, '');
       if (!names.includes(token.slice(1).toLowerCase())) continue;
       const at = start + match.index + match[0].length - match[1].length;
       const range = this.locate(at, at + token.length)?.range;
-      const pill = range && markMention(range);
-      if (pill) this.pills.push(pill);
+      const pill = range && markMention(range, plain);
+      if (pill) {
+        this.pills.push(pill);
+        return;
+      }
     }
   }
 
   clearAnchors() {
-    for (const pill of this.pills) pill.replaceWith(...pill.childNodes);
+    for (const { pill, original } of this.pills) pill.replaceWith(original);
     this.pills = [];
     for (const [block, { line }] of this.groups) {
       if (line.contains(block)) line.replaceWith(block);
@@ -256,7 +289,7 @@ export class WikiNoteMentions {
     if (before?.rows === rows && before.source === source && before.anchored === anchored &&
         before.people === this.people && (!anchored || !this.loose.childElementCount) &&
         [...this.groups.values()].every(({ line }) => line.isConnected) &&
-        this.pills.every(pill => pill.isConnected)) return;
+        this.pills.every(({ pill }) => pill.isConnected)) return;
     this.painted = { rows, source, anchored, people: this.people };
     const focused = this.doc.activeElement;
     let restore;
@@ -270,12 +303,16 @@ export class WikiNoteMentions {
     this.history.replaceChildren();
     const offsets = anchored && rows ? paragraphOffsets(source.body, rows) : new Map();
     for (const row of rows ?? []) {
+      const start = offsets.get(row.paragraph?.start), end = offsets.get(row.paragraph?.end);
+      if (row.recipient_kind !== 'agent') {
+        if (start < end) this.pillsFor(row, source.body, start, end);
+        continue;
+      }
       const card = this.card(row);
       if (row.earlier) {
         this.history.append(card);
         continue;
       }
-      const start = offsets.get(row.paragraph?.start), end = offsets.get(row.paragraph?.end);
       const block = start < end && this.locate(start, end)?.block;
       if (block) {
         this.place(block, card);
@@ -288,5 +325,8 @@ export class WikiNoteMentions {
     if (restore) this.cards.get(restore[0])?.querySelector(restore[1])?.focus({ preventScroll: true });
   }
 
-  dispose() { this.clearAnchors(); }
+  dispose() {
+    this.doc.defaultView.clearTimeout(this.messageTimer);
+    this.clearAnchors();
+  }
 }
