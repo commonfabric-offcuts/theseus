@@ -2,6 +2,8 @@ import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { WikiKeeper } from './wiki-keeper.mjs';
 import { wikiInitials } from './wiki-page-name.mjs';
 import { showWikiKeeps } from './wiki-keeps.mjs';
+import { WikiQuestionRow } from './wiki-question-row.mjs';
+import { wikiReceipt } from './wiki-receipt.mjs';
 
 import { WikiFactCard } from './wiki-fact-card.mjs';
 import { WikiDiscussions } from './wiki-discussions.mjs';
@@ -47,6 +49,7 @@ export class WikiPageFrame {
     Object.assign(this, { host, wiki, read, current, back, writing, openWiki, proposals });
     this.doc = host.ownerDocument;
     this.contents = new Map();
+    this.questionRows = new Map();
     this.abort = new AbortController();
     if (proposals) {
       const binding = proposals.envelope({ expected: {} });
@@ -128,7 +131,7 @@ export class WikiPageFrame {
     this.openingNewPage = true;
     this.newPageButton.disabled = true;
     try {
-      const { WikiNewPage, loadWikiNewPageStyle, wikiReceipt } = await import('./wiki-new-page.mjs');
+      const { WikiNewPage, loadWikiNewPageStyle } = await import('./wiki-new-page.mjs');
       if (!this.active()) return;
       await loadWikiNewPageStyle(this.doc);
       if (!this.active()) return;
@@ -362,7 +365,13 @@ export class WikiPageFrame {
     this.notesTab = null;
     this.discussions?.close();
     this.closeFact();
+    this.clearQuestionRows();
     this.pageId = null;
+  }
+
+  clearQuestionRows() {
+    for (const row of this.questionRows.values()) row.dispose();
+    this.questionRows.clear();
   }
 
   setProposedCount(count, hasSetAside = this.hasSetAside) {
@@ -446,6 +455,11 @@ export class WikiPageFrame {
         this.contentsStatus.replaceChildren(this.button('Retry Wiki update', () => this.refreshAfterProposalChange()));
       }
     }
+  }
+
+  refreshQuestionChange() {
+    this.sectionSnapshot = null;
+    return this.refreshAfterProposalChange();
   }
 
   closeFact() {
@@ -819,6 +833,7 @@ export class WikiPageFrame {
       this.clearSectionView();
       this.sectionSnapshot = null;
       this.sectionHasLaterPage = false;
+      this.clearQuestionRows();
       clear();
     }
     const page = this.page, section = this.section;
@@ -847,18 +862,25 @@ export class WikiPageFrame {
         : this.view('knowledge_page', args, controller.signal, current));
       if (!current()) return;
       if (answer.page.id !== page.id) throw Error('The facts belong to a different page.');
-      if (placed && !cursor) placed.hidden = !answer.items.length;
+      let questionFocus;
       if (!cursor) {
         const snapshot = JSON.stringify([answer.items.map(({ thread_count, ...fact }) => fact), answer.next_cursor]);
         if (refresh && !cancelledMore && !this.sectionHasLaterPage && snapshot === this.sectionSnapshot) {
-          for (const fact of answer.items) this.updateFactDiscussion(fact, countedAt);
+          for (const fact of answer.items) {
+            this.updateFactDiscussion(fact, countedAt);
+            if (fact.answer_options) this.questionRows.get(fact.fact_id)?.update(fact, false);
+          }
           if (this.card.cardSnapshot) await this.card.rereadCard(read);
           return;
         }
         if (refresh && this.discussions?.unprotected) return;
         this.sectionSnapshot = snapshot;
         this.sectionHasLaterPage = false;
-        if (refresh) clear();
+        if (refresh) {
+          const focus = this.doc.activeElement;
+          if (focus?.closest('.wiki-question-controls') && list.contains(focus)) questionFocus = focus;
+          clear();
+        }
       } else this.sectionHasLaterPage = true;
       status.remove();
       for (const fact of answer.items) {
@@ -866,6 +888,9 @@ export class WikiPageFrame {
         if (duplicate) this.updateFactDiscussion(fact, countedAt);
         else list.append(this.paintFactRow(fact));
       }
+      this.recoverQuestionActions(list);
+      if (placed && !cursor) placed.hidden = !list.childElementCount;
+      if (questionFocus?.isConnected) questionFocus.focus({ preventScroll: true });
       if (answer.next_cursor) {
         const more = this.button('More facts', () => { more.remove(); this.loadSection(answer.next_cursor); });
         list.append(more);
@@ -940,6 +965,14 @@ export class WikiPageFrame {
     this.discussions?.attach(item, {
       kind: 'fact', ref: fact.fact_id, topicId: fact.topic_id, label: fact.field ?? fact.subject, count: fact.thread_count,
     });
+    if (fact.answer_options && this.proposals) {
+      let row = this.questionRows.get(fact.fact_id);
+      if (!row) {
+        row = new WikiQuestionRow(this, fact);
+        this.questionRows.set(fact.fact_id, row);
+      } else row.update(fact, false);
+      item.append(row.root);
+    }
     return item;
   }
 
@@ -996,6 +1029,25 @@ export class WikiPageFrame {
     button.scrollIntoView({ block: 'nearest' });
     button.focus({ preventScroll: true });
     return true;
+  }
+
+  recoverQuestionActions(list) {
+    for (const { question, scope } of this.proposals?.pendingActions.values() ?? []) {
+      if (scope?.wiki !== this.wiki.id || scope.page !== this.pageId) continue;
+      if (!this.questionRows.has(question.fact_id)) {
+        this.questionRows.set(question.fact_id, new WikiQuestionRow(this, question));
+      }
+    }
+    for (const [id, row] of this.questionRows) {
+      if (list.contains(row.root)) continue;
+      if (row.hasWriting) {
+        row.update(row.question, true);
+        list.append(row.root);
+      } else {
+        row.dispose();
+        this.questionRows.delete(id);
+      }
+    }
   }
 
   pageUnavailable() {
@@ -1105,6 +1157,7 @@ export class WikiPageFrame {
     this.clearSectionView();
     this.discussions?.dispose();
     this.closeFact();
+    this.clearQuestionRows();
     this.card.dispose();
     delete this.doc.body.dataset.topicWiki;
     this.host.replaceChildren();

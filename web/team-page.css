@@ -1751,6 +1751,7 @@ dialog.wiki-filing {
   text-transform: uppercase;
 }
 .wiki-filing-value { display: block; font-family: var(--knowledge-serif); }
+.wiki-filing-answer { display: block; color: var(--knowledge-muted); font-size: .85em; }
 .wiki-filing-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: .5rem; margin-top: .7rem; }
 @media (max-width: 760px) {
   dialog.wiki-filing[open] { display: flex; flex-direction: column; }
