@@ -8,6 +8,7 @@ from aim_next.contract import LIMITS, _json
 
 from aim_next.wiki_proposals import (
     PROPOSAL_AFTER, PROPOSAL_COUNTS, PROPOSAL_FROM, PROPOSAL_ORDER, RETIRE_EMPTY_RECORDED_PAGES, SET_ASIDE_FROM,
+    TABLE_PROPOSALS,
 )
 from reader_fixture import ReaderCase
 
@@ -432,6 +433,16 @@ class WikiProposalsCase(ReaderCase):
                           {**params, "state": "set_aside", "expression": "Bend"})
         self.assertIn("search_fts VIRTUAL TABLE INDEX", str(search))
         self.assertIn("sqlite_autoindex_knowledge_links", str(search))
+
+        table = {**params, "table": _json(["fixture-page", "Quotes"]), "limit": 25,
+                 "created_ms": 2**63 - 1, "fact_id": "fixture-cursor"}
+        for sql in (PROPOSAL_COUNTS + PROPOSAL_FROM + TABLE_PROPOSALS,
+                    "SELECT f.id" + PROPOSAL_FROM + TABLE_PROPOSALS + PROPOSAL_AFTER + PROPOSAL_ORDER):
+            plan = str(self.sql("EXPLAIN QUERY PLAN " + sql, table))
+            self.assertIn("knowledge_workspace_recent", plan)
+            self.assertIn("SEARCH offer USING COVERING INDEX sqlite_autoindex_knowledge_links_1 "
+                          "(fact_id=? AND rel=? AND target_kind=? AND target_id=?)", plan)
+            self.assertNotIn("SCAN offer", plan)
 
     def test_a_stale_record_or_undo_leaves_every_other_fact_unchanged(self):
         first = self.committed(self.propose())["fact_id"]
