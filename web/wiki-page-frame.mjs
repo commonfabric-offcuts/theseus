@@ -590,7 +590,7 @@ export class WikiPageFrame {
       this.pageBody.firstElementChild.replaceWith(header);
     } else this.pageBody.replaceChildren(header, this.offerHost, this.tabs, this.sectionList);
     if (page.id === this.wiki.home_page_id) header.after(this.keeper.root);
-    this.setFields(this.fieldMode);
+    this.setFields(this.fieldMode, !keepTable);
     this.paintTabs();
     void this.paintPhoto(page, avatar);
   }
@@ -744,14 +744,14 @@ export class WikiPageFrame {
     }
   }
 
-  setFields(fields) {
-    if (this.discussions?.canLeave() === false) return;
+  setFields(fields, closeCard = true) {
+    if (closeCard && this.discussions?.canLeave() === false) return;
     const changed = this.fieldMode !== fields;
     this.fieldMode = fields;
     this.readMode.setAttribute('aria-pressed', String(!fields));
     this.fieldsMode.setAttribute('aria-pressed', String(fields));
     this.sectionList.toggleAttribute('data-fields', fields);
-    this.closeFact();
+    if (closeCard) this.closeFact();
     if (changed && this.sectionsWithViews.has(this.section)) this.loadSection();
   }
 
@@ -806,7 +806,7 @@ export class WikiPageFrame {
     }
     status.remove();
     this.sectionView.page = page;
-    this.sectionView.update(answer, Boolean(cursor));
+    this.sectionView.update(answer, Boolean(cursor), current);
     return true;
   }
 
@@ -1103,9 +1103,10 @@ export class WikiPageFrame {
       if (!sections.includes(this.section) && this.section !== 'Notes') {
         this.section = sections.find(name => name !== 'Notes') ?? 'Notes';
       }
+      const keepTable = Boolean(tableView && this.sectionView === tableView && this.section === selected);
       if (changed) {
         this.discussions?.close();
-        this.paintPage(Boolean(tableView && this.sectionView === tableView && this.section === selected));
+        this.paintPage(keepTable);
       }
       else if (tabsChanged) this.paintTabs(this.tabs.contains(this.doc.activeElement));
       await this.refreshOffer();
@@ -1113,7 +1114,7 @@ export class WikiPageFrame {
       if (changed || this.section !== selected || this.section === section) {
         if (changed || this.section !== selected) {
           this.sectionSnapshot = null;
-          this.closeFact();
+          if (!keepTable) this.closeFact();
         }
         await this.loadSection(null, read);
       }

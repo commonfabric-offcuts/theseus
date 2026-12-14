@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { renderView } from '../web/wiki-table-view.mjs';
 import { tableOptions } from '../web/wiki-table-controls.mjs';
+import { WikiSectionView } from '../web/wiki-section-view.mjs';
 
 function fixture() {
   const doc = miniDocument();
@@ -84,4 +85,24 @@ test('Refreshing replaces the Table and preserves the frame controls', () => {
   assert.deepEqual(host.children, [gear, empty]);
   assert.equal(doc.head.querySelectorAll('link').length, 1);
   assert.equal(empty.querySelector('td').colSpan, 2);
+});
+
+test('More rows cancels the held refresh without losing the displayed page prefix', async () => {
+  const released = Promise.withResolvers();
+  let held = true, current = true;
+  const view = Object.create(WikiSectionView.prototype);
+  const pages = ['page one', 'page two'];
+  Object.assign(view, {
+    host: {},
+    dismissal: new AbortController(),
+    pressHold: { within: () => held, over: () => released.promise },
+    paint: (items, append) => pages.splice(append ? pages.length : 0, append ? 0 : pages.length, ...items),
+  });
+  view.update(['fresh first page'], false, () => current);
+  // The click starts its request and aborts the refresh before its deferred paint.
+  current = held = false;
+  released.resolve();
+  await released.promise;
+  view.update(['page three'], true, () => true);
+  assert.deepEqual(pages, ['page one', 'page two', 'page three']);
 });

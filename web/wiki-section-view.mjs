@@ -85,9 +85,9 @@ export class WikiSectionView {
     return button;
   }
 
-  update(answer, append) {
+  update(answer, append, current) {
     const paint = () => {
-      if (this.pendingPaint !== paint || this.dismissal.signal.aborted) return;
+      if (this.pendingPaint !== paint || this.dismissal.signal.aborted || !current()) return;
       if (this.pressHold?.within(this.host)) void this.pressHold.over().then(paint);
       else this.paint(answer, append);
     };
