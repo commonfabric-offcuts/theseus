@@ -22,28 +22,31 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
     browser = await (phone ? webkit.launch() : chromium.launch({ executablePath: process.env.AIM_CHROME }));
     page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme,
       isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
-    page.setDefaultTimeout(8500);
-    page.on('pageerror', error => report.pageErrors.push(error.message));
-    page.on('request', request => {
-      if (!request.url().endsWith('/api/command')) return;
-      const { kind, args } = request.postDataJSON();
-      if (['participation.set', 'submission.prepare', 'message.send'].includes(kind)) report.commands.push({ kind, args });
-    });
+    const rosterReceipts = [];
+    const observe = watched => {
+      watched.setDefaultTimeout(8500);
+      watched.on('pageerror', error => report.pageErrors.push(error.message));
+      watched.on('request', request => {
+        if (!request.url().endsWith('/api/command')) return;
+        const { kind, args } = request.postDataJSON();
+        if (['participation.set', 'submission.prepare', 'message.send'].includes(kind)) report.commands.push({ kind, args });
+      });
+      watched.on('response', response => {
+        if (!response.url().endsWith('/api/command')) return;
+        const { kind, args } = response.request().postDataJSON();
+        if (kind !== 'participation.set') return;
+        rosterReceipts.push(response.json().then(receipt => {
+          if (receipt.status === 'committed') return args;
+          assert.equal(receipt.error?.code, 'REVISION_CONFLICT');
+          return null;
+        }));
+      });
+    };
+    observe(page);
     const closeForYou = async () => {
       const close = page.getByRole('button', { name: 'Close For you', exact: true });
       if (await close.isVisible()) await press(close);
     };
-    const rosterReceipts = [];
-    page.on('response', response => {
-      if (!response.url().endsWith('/api/command')) return;
-      const { kind, args } = response.request().postDataJSON();
-      if (kind !== 'participation.set') return;
-      rosterReceipts.push(response.json().then(receipt => {
-        if (receipt.status === 'committed') return args;
-        assert.equal(receipt.error?.code, 'REVISION_CONFLICT');
-        return null;
-      }));
-    });
     const press = locator => phone ? locator.tap() : locator.click();
     const send = async (button, activate = () => press(button)) => {
       const answered = page.waitForResponse(response => response.url().endsWith('/api/command') &&
@@ -185,26 +188,34 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
     report.committedRosterChanges = (await Promise.all(rosterReceipts)).filter(Boolean);
     assert.deepEqual(report.committedRosterChanges, (phone ? [true] : [true, false, true]).map(present => ({ actor_id: 'relay', present })));
     const original = await control({ method: 'topic-author-post' });
-    await page.goto(`${origin}/?topic=t1&message=${original.message}`);
-    const reader = page.locator('#reader[open]'), reply = reader.locator('#writing-body');
-    await reply.waitFor();
+    const openReply = async () => {
+      // Keep previous pages alive until browser teardown so WebKit can finish
+      // their background reads without a navigation cancelling their fetches.
+      page = await page.context().newPage();
+      observe(page);
+      await page.goto(`${origin}/?topic=t1&message=${original.message}`);
+      const reader = page.locator('#reader[open]');
+      await reader.locator('#writing-body').waitFor();
+      return reader;
+    };
+    const publicReader = await openReply(), reply = publicReader.locator('#writing-body');
     const publicWords = 'We can get started tonight @Relay';
     await reply.fill(publicWords);
-    const replyTo = reader.locator('#writing-to');
+    const replyTo = publicReader.locator('#writing-to');
     assert.equal(await replyTo.textContent(), 'To Builder and Relay');
-    assert.deepEqual(await send(reader.locator('#send-reply'), () => reply.press('Meta+Enter')), {
+    assert.deepEqual(await send(publicReader.locator('#send-reply'), () => reply.press('Meta+Enter')), {
       body: publicWords, addressees: ['agent-a', 'relay'], topic_id: 't1',
     });
-    await page.goto(`${origin}/?topic=t1&message=${original.message}`);
-    await reply.fill('The private reply stays with its author.');
+    const reader = await openReply(), privateReply = reader.locator('#writing-body');
+    await privateReply.fill('The private reply stays with its author.');
     await press(reader.locator('#who-chip'));
     await press(reader.getByRole('button', { name: 'Whisper', exact: true }));
     await press(reader.locator('#who-done'));
     const privateWords = 'Should we ask @Relay about it later?';
-    await reply.fill(privateWords);
-    assert.equal(await replyTo.textContent(), 'To Builder');
+    await privateReply.fill(privateWords);
+    assert.equal(await reader.locator('#writing-to').textContent(), 'To Builder');
     assert.match(await reader.locator('#send-reply').textContent(), /^Whisper/u);
-    assert.deepEqual(await send(reader.locator('#send-reply'), () => reply.press('Meta+Enter')), {
+    assert.deepEqual(await send(reader.locator('#send-reply'), () => privateReply.press('Meta+Enter')), {
       body: privateWords, addressees: ['agent-a'], topic_id: 't1',
     });
     const prepared = report.commands.filter(command => command.kind === 'submission.prepare').at(-1);
