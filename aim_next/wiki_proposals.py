@@ -185,7 +185,7 @@ class WikiProposals:
         now = _now_ms()
         affected = []
         page_spec = None
-        if fact_kind == "question" and wiki["mode"] == "learns":
+        if fact_kind == "question" and (wiki["mode"] == "learns" or "placement" not in args):
             if "placement" in args or "task" in args:
                 raise Refusal("INVALID_ARGUMENT", "A Frontier question belongs on the Wiki Home page")
             wiki = self._research_wiki(db, actor, wiki["id"])
@@ -255,6 +255,24 @@ class WikiProposals:
     def _move_available(source, page_id, field, section):
         return (source is not None and source["state"] == "current"
                 and (source["about"], source["field"], source["section"]) != (page_id, field, section))
+
+    def _enrich_proposed_moves(self, db, wiki, rows, limit):
+        ids = [row["fact_id"] for row in rows[:limit] if row["kind"] == "move"]
+        if not ids:
+            return rows
+        sources = self._proposal_move_sources(db, wiki, ids)
+        for index, row in enumerate(rows[:limit]):
+            if row["kind"] != "move":
+                continue
+            source = sources.get(row["fact_id"])
+            item = rows[index] = dict(row)
+            item["available"] = self._move_available(source, row["page_id"], name_key(row["field"]), row["section"])
+            if source is not None:
+                item["move"] = {"fact_id": source["original_id"], "from": {
+                    "page_id": source["about"], "page_title": source["page_title"],
+                    "field": source["field"], "section": source["section"],
+                }}
+        return rows
 
     def _proposal_fact(self, db, actor, wiki, fact_id):
         fact = self._knowledge_fact(db, actor, fact_id)
@@ -620,6 +638,7 @@ class WikiProposals:
                               f"f.words,{page_id} AS page_id,f.section,f.field,f.value,f.why,f.aside_reason,f.created_ms,"
                               "f.kind,f.date_ms,spec.target_id AS page_spec" + fields +
                               source + page_filter + PROPOSAL_ORDER, params).fetchall()
+            rows = self._enrich_proposed_moves(db, wiki, rows, limit)
         except sqlite3.OperationalError as error:
             if not timed or str(error) != "interrupted":
                 raise
@@ -630,10 +649,9 @@ class WikiProposals:
         actor_kind = self._actor(db, actor)["kind"]
         task_owners = self._visible_task_owners(db, wiki["workspace_id"],
                                                [row["fact_id"] for row in rows[:limit] if row["kind"] == "task"])
-        moves = self._proposal_move_sources(db, wiki, [row["fact_id"] for row in rows[:limit] if row["kind"] == "move"])
         return _bounded_page(
             answer,
-            rows, limit, lambda row: self._proposal_item(db, actor, actor_kind, row, task_owners, moves),
+            rows, limit, lambda row: self._proposal_item(db, actor, actor_kind, row, task_owners),
             lambda fact: [fact["created_ms"], fact["fact_id"]],
             pack=self._group_proposals,
         )
@@ -654,7 +672,7 @@ class WikiProposals:
         ]
         return page
 
-    def _proposal_item(self, db, actor, actor_kind, row, task_owners, moves):
+    def _proposal_item(self, db, actor, actor_kind, row, task_owners):
         source = db.execute("SELECT kind,ref,label,revision,line_start,line_end FROM knowledge_sources "
                             "WHERE fact_id=? ORDER BY kind,ref LIMIT 1", (row["fact_id"],)).fetchone()
         visible = self._knowledge_source(db, actor, actor_kind, source) if source else None
@@ -665,9 +683,9 @@ class WikiProposals:
             item["new_page"] = json.loads(page_spec)
         if kind == "task":
             item["task"] = {"date_ms": date, "owner_id": task_owners.get(row["fact_id"])}
-        elif kind == "question":
+        elif kind in ("question", "move"):
             item["kind"] = kind
-            if item["field"] is not None:
+            if kind == "question" and item["field"] is not None:
                 item["available"] = True
                 if item["page_id"] is not None:
                     field = name_key(item["field"])
@@ -680,15 +698,6 @@ class WikiProposals:
                         item["available"] = not self._occupied_proposal_field(
                             db, item["page_id"], field, one["workspace_id"],
                         )
-        elif kind == "move":
-            source = moves.get(row["fact_id"])
-            item["kind"] = kind
-            item["available"] = self._move_available(source, item["page_id"], name_key(item["field"]), item["section"])
-            if source is not None:
-                item["move"] = {"fact_id": source["original_id"], "from": {
-                    "page_id": source["about"], "page_title": source["page_title"],
-                    "field": source["field"], "section": source["section"],
-                }}
         if item["dossier_id"] is not None:
             try:
                 self._acted_message(db, actor, {"message_id": item["dossier_id"]})
