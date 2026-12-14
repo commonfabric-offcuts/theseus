@@ -21,8 +21,8 @@ function passageStart(body, fact, ref) {
 }
 
 export class WikiNotesTab {
-  constructor({ host, page, wiki, writing, read, refresh, current }) {
-    Object.assign(this, { host, page, wiki, writing, read, refresh, current });
+  constructor({ host, page, wiki, writing, read, refresh, current, createLinks, draftRevision }) {
+    Object.assign(this, { host, page, wiki, writing, read, refresh, current, draftRevision });
     this.doc = host.ownerDocument;
     this.abort = new AbortController();
     this.passages = new WeakMap();
@@ -59,6 +59,7 @@ export class WikiNotesTab {
     this.placed.append(this.placedList);
     host.replaceChildren(this.meta, this.intro, this.offer, this.strip, this.status, this.editor, this.moreMarks,
       this.savedMarks, this.placed);
+    if (createLinks) this.meta.after(createLinks);
   }
 
   node(tag, classes, words = '') {
@@ -175,7 +176,9 @@ export class WikiNotesTab {
   }
 
   renderOffers(count) {
-    const label = `✦ Offer records (${count})`;
+    const fromDescription = this.draftRevision != null && this.source?.source_ref.revision === this.draftRevision;
+    const label = fromDescription ? (this.wiki.keeper?.name ?? 'The keeper') + ' drafted ' + textCount(count, 'fact') + ' from your description · Review'
+      : `✦ Offer records (${count})`;
     if (this.offer.textContent !== label) this.offer.textContent = label;
     this.offer.hidden = count === 0 || this.writing.bootstrap.actor_kind !== 'human';
     this.intro.hidden = count !== 0 || Boolean(this.note?.source?.body?.trim());

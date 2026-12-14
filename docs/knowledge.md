@@ -335,6 +335,14 @@ the same placement and current revision changes nothing.
 Creating from Wiki Contents adds the page to that Wiki and makes its Notes in
 the same command. The Notes start with the optional instructions and their
 attachments. The photo, if present, must name an image in those attachments.
+A person's Create with text or an instruction attachment tells the Wiki's
+available keeper to propose facts from the saved Notes. This Tell records the
+Wiki and page as subjects and commits with the page. It uses the Notes pause
+identity for the saved revision, so a Live pause cannot tell the keeper twice.
+Create does not send Notebook mentions. A missing or unreachable keeper, an
+empty description, and an agent's Create leave out the Tell. The receipt
+reports whether the Tell was sent as `description_requested`. Review uses the
+existing Notes proposals for that description before the Notes change.
 An exact current name or a current name that begins with the same whole words
 requires `allow_duplicate: true`. Undo names the creator's recorded operation
 and retires both the page and its Notes together if they still match what was
@@ -487,6 +495,22 @@ frame uses the existing `knowledge_page`
 fact list with `wiki_id` and an optional section. Core checks active
 membership and both outcomes each time the frame reads. Each of these reads
 runs only after entering Knowledge or opening a wiki.
+
+The Read mode of each Wiki tab starts with its pinned values, followed by
+the section's fact sentences. Fields is the complete field/value list for
+that section, including unpinned facts. Pinned values appear in the panel
+and Fields. Other values read as continuous paragraphs with each fact
+available as a separate action. The panel reads `knowledge_page`
+with `pinned: true`, using an independent cursor so a pin remains visible
+even when its fact sentence is on a later page. This read searches one
+bounded window of the section's indexed facts per request, and a sparse
+window can continue even without a pin. Whether a question gets answer
+controls comes from `answer_options`. The page footer counts readable
+dossiers when the page opens. Linked from and Mentioned in read on expansion, and all
+three lists follow their own view cursors. Mention links name the returned
+Notebook revision and dossier links name the returned topic and dossier.
+Refreshes preserve unchanged pinned controls and open footer rows,
+including loaded continuation pages.
 
 ## Dossiers into the Wiki
 
@@ -963,7 +987,8 @@ A Notebook revision indexes exact Wiki-page Markdown links such as
 `[Species](?wiki_page=kp-…)` as it is written. A link names a page ID, so
 renaming the page preserves the link. `knowledge_page_mentions_in` takes
 `page_id` and optional `limit` and `cursor`. It pages through exact source
-revisions on the reverse index and returns readable current matches.
+revisions on the reverse index and returns readable current matches, with
+each Notebook item's `owner_scope` for opening its exact revision.
 
 `knowledge.page_notes_pause` takes `{page_id}`, no arguments, and an expected
 `item_revision` from the writer's latest successful save. A Notes editor

@@ -95,11 +95,31 @@ try {
     await releasePage.promise;
     await route.continue().catch(() => {});
   };
+  const card = frame.locator('.wiki-fact-card-host .knowledge-card');
   await page.route('**/api/view', holdPaging);
   try {
     await Promise.all([page.waitForRequest(pagingRead), more.click()]);
-    await control({ method: 'wiki_timeline_add', page: wikiPage, day });
+    const survey = timeline.getByRole('button', { name: 'Site survey', exact: true });
+    await survey.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await survey.boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    try {
+      const refresh = page.waitForResponse(response => {
+        if (!response.url().endsWith('/api/view')) return false;
+        const { name, args } = response.request().postDataJSON();
+        return name === 'knowledge_page_view' && args.section === 'Milestones' && !args.cursor;
+      });
+      await control({ method: 'wiki_timeline_add', page: wikiPage, day });
+      await (await refresh).finished();
+      assert.equal(await newFact.count(), 0, 'the Timeline waits for the held press before painting');
+    } finally {
+      await page.mouse.up();
+    }
     await newFact.waitFor();
+    await card.getByText('Site survey', { exact: true }).waitFor();
+    await card.getByRole('button', { name: 'Close' }).click();
+    report.heldFactOpenedAcrossRefresh = true;
     await frame.getByText('Loading facts…', { exact: true }).waitFor({ state: 'hidden' });
     await frame.getByText('Loading more rows…', { exact: true }).waitFor({ state: 'hidden' });
     assert.deepEqual((await facts.allTextContents()).slice(0, 5),
@@ -113,7 +133,6 @@ try {
     await page.unroute('**/api/view', holdPaging);
   }
   await newFact.click();
-  const card = frame.locator('.wiki-fact-card-host .knowledge-card');
   await card.getByRole('button', { name: 'Close' }).click();
   const renamePage = async (step, name) => {
     const result = await control({ method: 'wiki_timeline_rename', page: wikiPage, step, name });
@@ -156,6 +175,11 @@ try {
 
   const milestones = frame.getByRole('tab', { name: 'Milestones', exact: true });
   await milestones.click();
+  await newFact.waitFor();
+  await frame.getByRole('button', { name: 'Fields', exact: true }).click();
+  await frame.locator('.wiki-field-row').filter({ hasText: 'Site survey' }).waitFor();
+  assert.equal(await timeline.count(), 0, 'Fields shows the facts instead of the configured Timeline');
+  await frame.getByRole('button', { name: 'Read', exact: true }).click();
   await newFact.waitFor();
   await notes.click();
   const today = rows.filter({ has: page.getByRole('button', { name: 'Notebook milestone 00', exact: true }) });

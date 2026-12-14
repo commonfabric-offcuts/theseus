@@ -41,6 +41,13 @@ export class WikiFactCard {
     for (const node of [dialog, this.column, anchor]) this.resize.observe(node);
   }
 
+  reanchor(anchor) {
+    this.resize?.unobserve(this.anchor);
+    this.anchor = anchor;
+    this.resize?.observe(anchor);
+    this.place();
+  }
+
   place() {
     const { anchor, dialog, column, window } = this;
     if (!dialog.open || this.phone.matches) return;

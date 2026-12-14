@@ -42,8 +42,8 @@ export function loadWikiNewPageStyle(doc) {
 }
 
 export class WikiNewPage {
-  constructor({ host, opener, wiki, workspaceId, read, envelope, api, bootstrap, made, openExisting, closed }) {
-    Object.assign(this, { host, opener, wiki, workspaceId, read, envelope, api, bootstrap, made, openExisting, closed });
+  constructor({ host, opener, fallbackOpener, wiki, workspaceId, read, envelope, api, bootstrap, made, openExisting, closed }) {
+    Object.assign(this, { host, opener, fallbackOpener, wiki, workspaceId, read, envelope, api, bootstrap, made, openExisting, closed });
     this.doc = host.ownerDocument;
     this.abort = new AbortController();
     this.images = [];
@@ -136,7 +136,7 @@ export class WikiNewPage {
       event.preventDefault();
       if (this.parked && !this.pending) {
         this.dispose();
-        this.opener.focus();
+        this.focusOpener();
       } else {
         this.dismiss();
       }
@@ -179,13 +179,17 @@ export class WikiNewPage {
     return field;
   }
 
-  async show() {
+  async show(initialName = '') {
     const store = await notebookStore(this.binding, this.doc.defaultView);
     if (this.abort.signal.aborted) { await store.close(); return; }
     this.store = store;
     const saved = await store.get();
     if (this.abort.signal.aborted) return;
     this.restore(saved);
+    if (!saved && initialName) {
+      this.name.value = initialName;
+      this.nameChanged();
+    }
     this.host.append(this.dialog);
     this.dialog.showModal();
     (this.pending ? this.create : this.name).focus();
@@ -556,7 +560,7 @@ export class WikiNewPage {
       await archive.put({ ...saved, readback: this.unresolved });
       await this.store.delete();
       this.dispose();
-      this.opener.focus();
+      this.focusOpener();
     } catch (error) {
       this.status.textContent = error.message;
     } finally {
@@ -566,11 +570,16 @@ export class WikiNewPage {
     }
   }
 
+  // A refresh can replace the words this sheet was opened from.
+  focusOpener() {
+    (this.opener.isConnected ? this.opener : this.fallbackOpener)?.focus();
+  }
+
   async dismiss() {
     if (this.busy) return;
     if (this.pending) {
       this.dispose();
-      this.opener.focus();
+      this.focusOpener();
       return;
     }
     clearTimeout(this.saveTimer);
@@ -581,7 +590,7 @@ export class WikiNewPage {
       await this.writes.catch(() => {});
       await this.store.delete();
       this.dispose();
-      this.opener.focus();
+      this.focusOpener();
     } catch (error) {
       this.status.textContent = error.message;
       this.busy = false;
