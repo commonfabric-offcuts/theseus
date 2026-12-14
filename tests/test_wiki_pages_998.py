@@ -68,7 +68,8 @@ class WikiPageCase(ReaderCase):
         other = {"kind": "url", "ref": "https://example.test/zoology"}
         first = self.fact("First observation", sources=[private, public])
         self.committed(self.place(first, page))
-        self.committed(self.place(self.fact("Second observation", sources=[public, other]), page))
+        named_public = dict(public, label="Field guide")
+        self.committed(self.place(self.fact("Second observation", sources=[named_public, other]), page))
         hidden = self.fact("Only private evidence", sources=[private])
         self.committed(self.place(hidden, page))
         retired = self.fact("Former observation", sources=[public])
@@ -89,7 +90,8 @@ class WikiPageCase(ReaderCase):
             return answer
 
         first_page = sources("agent-b", limit=1)
-        self.assertEqual([(row["ref"], row["count"]) for row in first_page["items"]], [(public["ref"], 2)])
+        cited, = first_page["items"]
+        self.assertEqual((cited["ref"], cited["label"], cited["count"]), (public["ref"], "Field guide", 2))
         second_page = sources("agent-b", limit=1, cursor=first_page["next_cursor"])
         self.assertEqual([(row["ref"], row["count"]) for row in second_page["items"]], [(other["ref"], 1)])
         self.assertIsNone(second_page["next_cursor"])
@@ -103,18 +105,21 @@ class WikiPageCase(ReaderCase):
         note = "evidence-notebook"
         self.committed(self.memory(note, actor="owner", draft=True))
         self.committed(self.memory(note, actor="owner", revision=1, draft=False))
-        for revision in (1, 2):
-            fact = self.fact("From Notebook revision %d" % revision, sources=[{"kind": "page", "ref": note}])
+        self.committed(self.memory(note, actor="owner", revision=2, draft=False))
+        for revision, label in [(1, "Draft label"), (2, "Field notebook"), (3, "")]:
+            source = {"kind": "page", "ref": note, "label": label}
+            fact = self.fact("From Notebook revision %d" % revision, sources=[source])
             self.committed(self.place(fact, page))
             # Existing Notes citations can pin an exact revision of a Notebook.
             with sqlite3.connect(self.path) as db:
                 db.execute("UPDATE knowledge_sources SET revision=? WHERE fact_id=?", (revision, fact))
         result = self.store.view("agent-b", "knowledge_page_sources", {"page_id": page})
         item, = result["items"]
-        self.assertEqual((item["ref"], item["revision"], item["count"]), (note, 2, 1))
+        self.assertEqual((item["ref"], item["revision"], item["count"], item["label"]),
+                         (note, 3, 2, "Field notebook"))
         result = self.store.view("owner", "knowledge_page_sources", {"page_id": page})
         item, = result["items"]
-        self.assertEqual((item["ref"], item["count"]), (note, 2))
+        self.assertEqual((item["ref"], item["count"], item["label"]), (note, 3, "Field notebook"))
 
     def test_one_value_replacement_survives_page_retirement(self):
         page = self.committed(self.page())["page_id"]

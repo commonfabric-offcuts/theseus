@@ -28,7 +28,7 @@ AFTER_VALUE = """
             (f.section IS :section AND (f.created_ms<:created OR (f.created_ms=:created AND f.id>:id))))))
 """
 PAGE_SOURCES = """
-    SELECT s.kind,s.ref,s.revision,min(s.label) AS label,count(*) AS uses
+    SELECT s.kind,s.ref,s.revision,coalesce(min(nullif(s.label,'')),'') AS label,count(*) AS uses
     FROM knowledge_facts f INDEXED BY knowledge_page_facts
     CROSS JOIN knowledge_sources s ON s.fact_id=f.id
     WHERE f.about=:page AND f.state='current' AND f.workspace_id=:workspace
@@ -359,6 +359,8 @@ class WikiPages(WikiNotes):
                     count += uses
                     if source is None:
                         source = readable
+                    elif not source["label"] and readable["label"]:
+                        source["label"] = readable["label"]
             if source is not None:
                 sources.append(dict(source, count=count))
                 if len(sources) > limit:

@@ -266,7 +266,8 @@ order, or `null` if it has none. `knowledge_page_sources` takes `page_id` and
 optional `cursor` and `limit`. It returns each readable source once, ordered
 by kind and reference. The `count` is the number of current facts on the page
 that cite a readable revision of that source. A Notebook source with multiple
-readable revisions names the newest cited one.
+readable revisions names the newest cited one. The list uses a nonempty label
+from a readable citation when one is available.
 
 `knowledge_page_duplicates`
 takes `workspace_id` and `name` and returns matching `pages` and current
