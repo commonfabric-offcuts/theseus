@@ -35,6 +35,8 @@ COMMANDS = {
     "knowledge.research": "_command_knowledge_research",
     "knowledge.research_agent": "_command_knowledge_research_agent",
     "knowledge.page_create": "_command_knowledge_page_create",
+    "knowledge.wiki_page_create": "_command_knowledge_wiki_page_create",
+    "knowledge.wiki_page_create_undo": "_command_knowledge_wiki_page_create_undo",
     "knowledge.page_notes_open": "_command_knowledge_page_notes_open",
     "knowledge.page_notes_pause": "_command_knowledge_page_notes_pause",
     "knowledge.page_rename": "_command_knowledge_page_rename",
@@ -291,7 +293,8 @@ EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = EXPECTED["knowledge.r
 EXPECTED["knowledge.page_notes_open"] = set()
 EXPECTED["knowledge.page_notes_pause"] = {"item_revision"}
 REQUIRED_EXPECTED["knowledge.page_notes_pause"] = "item_revision"
-for kind in ("knowledge.page_create", "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done",
+for kind in ("knowledge.page_create", "knowledge.wiki_page_create", "knowledge.wiki_page_create_undo",
+             "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done",
              "knowledge.propose", "knowledge.record_proposed", "knowledge.record_undo",
              "knowledge.research_agent", "knowledge.task_add", "knowledge.wiki_questions"):
     EXPECTED[kind] = set()
@@ -323,25 +326,29 @@ VIEWS = {
     "knowledge_fact": {"fact_id", "source_offset"},
     "knowledge_research": {"wiki_id", "section", "cursor"},
     "knowledge_subject_messages": {"topic_id", "kind", "ref", "cursor", "limit"},
+    "knowledge_subject_counts": {"topic_id", "kind", "refs"},
     "knowledge_page": {"page_id", "wiki_id", "section", "history", "cursor", "limit"},
     "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit"},
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
     "knowledge_page_mentions_in": {"page_id", "cursor", "limit"},
     "knowledge_page_note_mentions": {"page_id", "cursor", "limit"},
+    "knowledge_page_note_facts": {"page_id", "cursor", "limit", "include_source"},
     "knowledge_page_dossiers": {"page_id", "cursor", "limit"},
-    "knowledge_page_duplicates": {"workspace_id", "name", "limit"},
+    "knowledge_page_duplicates": {"workspace_id", "name", "limit", "prefix", "wiki_id"},
     "knowledge_page_kinds": {"workspace_id", "cursor", "limit"},
-    "knowledge_proposed": {"wiki_id", "tonight", "set_aside", "query", "dossier_id", "table",
-                           "include_named_pages", "cursor", "limit"},
+    "knowledge_proposed": {"wiki_id", "tonight", "set_aside", "set_by", "query", "dossier_id", "table", "include_named_pages",
+                           "notes_page_id", "task", "include_labels", "cursor", "limit"},
     "wiki_dossier_offer": {"wiki_id", "message_id"},
     "wiki_dossier_wikis": {"message_id", "done_only", "include_named_pages", "cursor", "limit"},
     "knowledge_citation": {"fact_id", "dossier_id"},
     "knowledge_recall": {"operation_id"},
     "knowledge_wiki": {"wiki_id"},
+    "knowledge_wiki_setup": {"topic_id"},
     "knowledge_wikis": {"topic_id", "cursor", "limit"},
     "knowledge_wiki_contents": {"wiki_id", "cursor", "limit"},
     "knowledge_wiki_sections": {"wiki_id", "page_id", "cursor", "limit"},
     "knowledge_reading_mode": {"topic_id", "keeper_id"},
+    "knowledge_kept": {"section", "cursor", "limit"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
     "workspace_team_card_day": {"workspace_id", "actor_id", "date", "time_zone"},
     "agent_roles": {"actor_id", "before_version", "limit"},
@@ -654,6 +661,9 @@ def _view_arguments(name, args):
                 _identifier(cursor, "cursor")
             elif not isinstance(cursor, str):
                 raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
+        elif name == "knowledge_kept":
+            from .wiki_records import kept_cursor
+            kept_cursor(args.get("section"), cursor)
         elif name in ("knowledge_wikis", "knowledge_wiki_contents", "knowledge_wiki_sections"):
             from .wiki_frame import frame_cursor
             frame_cursor(name, cursor)
@@ -681,6 +691,8 @@ def _view_arguments(name, args):
                 raise Refusal("INVALID_ARGUMENT", "Invalid Knowledge cursor")
         elif name in ("knowledge_subject_messages", "knowledge_page_note_mentions", "knowledge_page_mentions_in"):
             _identifier(cursor, "message or Notebook cursor")
+        elif name == "knowledge_page_note_facts":
+            _identifier(cursor, "note fact cursor")
         elif type(cursor) is not int or not 0 <= cursor <= 9223372036854775807:
             raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
     return args
