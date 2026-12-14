@@ -76,6 +76,17 @@ function taskRow(doc, task, controls) {
     checkbox.checked = checked;
     row.toggleAttribute('data-done', checked);
   };
+  const showReceipt = receipt => {
+    if (receipt.fact_revision >= task.fact_revision) {
+      task = { ...task, done_ms: receipt.done_ms, fact_revision: receipt.fact_revision };
+    }
+    show(task.done_ms != null);
+    const label = dateLabel(doc, task, Date.now());
+    if (date && label) date.replaceWith(label);
+    else if (date) date.remove();
+    else if (label) metadata.append(label);
+    date = label;
+  };
   const updatePending = () => {
     const pending = controls.pendingTick?.(task.fact_id);
     retry.hidden = !pending || pending.sending;
@@ -102,14 +113,7 @@ function taskRow(doc, task, controls) {
     }, 800);
     try {
       const result = await controls.setDone(task, checked);
-      if (!row.isConnected) return;
-      task = { ...task, done_ms: result.done_ms, fact_revision: result.fact_revision };
-      show(task.done_ms != null);
-      const label = dateLabel(doc, task, Date.now());
-      if (date && label) date.replaceWith(label);
-      else if (date) date.remove();
-      else if (label) metadata.append(label);
-      date = label;
+      if (row.isConnected) showReceipt(result);
     } catch (error) {
       if (row.isConnected) {
         show(task.done_ms != null);
@@ -126,6 +130,22 @@ function taskRow(doc, task, controls) {
     }
   };
   checkbox.onchange = () => save(checkbox.checked);
+  const inFlight = controls.pendingTick?.(task.fact_id);
+  if (inFlight?.sending) {
+    void inFlight.flight.then(
+      receipt => {
+        if (!row.isConnected) return;
+        showReceipt(receipt);
+        updatePending();
+      },
+      error => {
+        if (!row.isConnected) return;
+        showReceipt(inFlight.task);
+        status.textContent = error.message || 'Couldn’t update the task.';
+        updatePending();
+      },
+    );
+  }
   updatePending();
   const hit = make(doc, 'label', 'wiki-task-hit');
   hit.append(checkbox);
@@ -266,16 +286,17 @@ export function createControls({ host, page, section, writing, envelope, send, p
       if (!saves && current()) void refresh();
     };
     try {
-      const result = await write(key, attempt, async () => {
+      attempt.flight = write(key, attempt, async () => {
         // The reader may already be on another tab when a receipt comes back.
         // Use that receipt's revision for the queued press against the same authority.
         for (;;) {
           const receipt = await wikiReceipt(command => writing.api.command(command), attempt.command);
-          if (attempt.desiredDone === (receipt.done_ms != null)) return receipt;
           attempt.task = { ...attempt.task, done_ms: receipt.done_ms, fact_revision: receipt.fact_revision };
+          if (attempt.desiredDone === (receipt.done_ms != null)) return receipt;
           attempt.command = tickCommand(attempt.task, attempt.desiredDone);
         }
       });
+      const result = await attempt.flight;
       // Done rows drop to the bottom. Wait for a pause, or the next tick lands on the row that moved up.
       doc.defaultView.setTimeout(settle, 2000);
       return result;

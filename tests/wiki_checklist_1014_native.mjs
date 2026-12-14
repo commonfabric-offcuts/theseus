@@ -246,6 +246,7 @@ try {
   }
 
   const leaving = await holdWrite(keysId, false);
+  let paused = false;
   try {
     const initial = await keys.elementHandle();
     await keys.press('Space');
@@ -255,13 +256,27 @@ try {
     await page.waitForFunction(node => !node.isConnected, initial);
     await tasks.press('Enter');
     await keys.waitFor();
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+    paused = true;
     const reversed = page.waitForResponse(response => taskRequest(response.request(), keysId, true));
     leaving.release();
     const receipt = await accepted(reversed);
     assert.equal(receipt.result.fact_id, keysId);
     assert.equal(await keys.isChecked(), true);
     assert.equal(await checklist.getByRole('button', { name: 'Retry task change' }).count(), 0);
+    const [checkedAgain] = await Promise.all([
+      page.waitForResponse(response => taskRequest(response.request(), keysId, false)),
+      keys.press('Space'),
+    ]);
+    assert.equal(checkedAgain.request().postDataJSON().expected.fact_revision, receipt.result.fact_revision);
+    await accepted(checkedAgain);
+    const [restoredAgain] = await Promise.all([
+      page.waitForResponse(response => taskRequest(response.request(), keysId, true)),
+      keys.press('Space'),
+    ]);
+    await accepted(restoredAgain);
   } finally {
+    if (paused) await page.clock.resume();
     leaving.release();
     await leaving.stop();
   }
