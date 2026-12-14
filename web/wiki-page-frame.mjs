@@ -546,6 +546,7 @@ export class WikiPageFrame {
       this.researchHome = new ResearchHome({
         ...this.research, host, wikiId: this.wiki.id, read: this.read, current,
         discussions: this.discussions,
+        canPaint: this.canPaintWikiList.bind(this),
         openPage: id => this.openPage(id, true),
         refreshContents: () => this.active() ? this.loadContents() : null,
       });
@@ -1252,9 +1253,11 @@ export class WikiPageFrame {
 
   async refreshDiscussions(read) {
     const home = this.researchHome;
+    if (home && !home.homePageId) await home.loading;
+    if (!this.active() || this.researchHome !== home) return;
     const { page, section } = this;
     const pageId = home ? home.homePageId : page?.id;
-    if (!this.active() || !pageId || !this.discussions) return;
+    if (!pageId || !this.discussions) return;
     const list = home ? home.discussionRows : this.factList();
     const request = this.discussionRefresh = Symbol();
     const current = () => this.active() && this.page === page && this.section === section &&

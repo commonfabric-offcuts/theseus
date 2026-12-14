@@ -31,9 +31,9 @@ export function loadResearchHomeStyle(doc) {
 
 export class ResearchHome {
   constructor({ host, wikiId, workspaceId, read, current, envelope, send, pendingActions,
-    openSource, openPage, refreshContents, discussions }) {
+    openSource, openPage, refreshContents, discussions, canPaint }) {
     Object.assign(this, { host, wikiId, workspaceId, read, current, envelope, send, pendingActions,
-      openSource, openPage, refreshContents, discussions });
+      openSource, openPage, refreshContents, discussions, canPaint });
     this.doc = host.ownerDocument;
     const binding = envelope({ expected: {} });
     this.pendingKey = JSON.stringify(['research-home', binding.instance_id, binding.expected.authority, wikiId]);
@@ -116,9 +116,11 @@ export class ResearchHome {
       const result = await this.view({ wiki_id: this.wikiId }, read);
       if (!current()) return;
       const questions = this.groups.get('open_questions');
-      const active = this.discussions?.active;
-      const openQuestion = active && questions.rows.contains(active.host) ? active.subject.ref : null;
-      const questionMissing = () => openQuestion && !result.open_questions.some(question => question.id === openQuestion);
+      const questionMissing = () => {
+        const active = this.discussions?.active;
+        return active && questions.rows.contains(active.host) &&
+          !result.open_questions.some(question => question.id === active.subject.ref);
+      };
       let pages = 1;
       while (result.next_cursor.open_questions && (pages < questions.pages ||
           (pages === questions.pages && questionMissing()))) {
@@ -130,11 +132,12 @@ export class ResearchHome {
         result.next_cursor.open_questions = JSON.stringify(returned) === JSON.stringify(cursor) ? null : returned;
         pages++;
       }
-      if (result.next_cursor.open_questions && questionMissing() && this.discussions.active === active) {
+      const snapshot = JSON.stringify(result);
+      if (snapshot !== this.snapshot && !await this.canPaint(this.host, current)) return;
+      while (result.next_cursor.open_questions && questionMissing()) {
         if (!await this.discussions.fold(false) || !current()) return;
       }
       questions.pages = pages;
-      const snapshot = JSON.stringify(result);
       this.loadStatus.textContent = '';
       if (snapshot === this.snapshot) return;
       this.snapshot = snapshot;

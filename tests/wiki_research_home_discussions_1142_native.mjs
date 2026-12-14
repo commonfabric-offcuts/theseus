@@ -22,8 +22,9 @@ try {
     for (const look of ['black', 'paper']) {
       const touch = width === 390;
       const paged = touch && look === 'paper';
+      const heldPress = width === 1280 && look === 'black';
       if (paged) {
-        for (const count of [100, 97]) {
+        for (const count of [100, 96]) {
           const added = await control({ method: 'wiki_research_home_questions', wiki: seeded.wiki, batch: count, count });
           assert.equal(added.status, 'committed');
         }
@@ -59,7 +60,30 @@ try {
       assert.equal(await button.textContent(), expectedCount ? '💬 ' + expectedCount : '💬');
       assert.equal(await home.locator('.research-home-frontier .wiki-discussion-button').count(), 0);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-      if (touch) {
+      if (heldPress) {
+        await button.scrollIntoViewIfNeeded();
+        const box = await button.boundingBox();
+        const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        const added = page.waitForResponse(async response => {
+          if (new URL(response.url()).pathname !== '/api/view' ||
+              response.request().postDataJSON().name !== 'knowledge_research') return false;
+          const data = await response.json().catch(() => ({}));
+          return data.open_questions?.some(item => item.words === 'Survey question 1-0?');
+        });
+        void added.catch(() => {});
+        await page.mouse.move(point.x, point.y);
+        await page.mouse.down();
+        try {
+          const result = await control({ method: 'wiki_research_home_questions', wiki: seeded.wiki, batch: 1, count: 1 });
+          assert.equal(result.status, 'committed');
+          await added;
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.ok(await button.evaluate((element, { x, y }) => element.contains(document.elementFromPoint(x, y)), point),
+            'A Research Home refresh must keep the held discussion button under the pointer');
+        } finally {
+          await page.mouse.up();
+        }
+      } else if (touch) {
         const box = await button.boundingBox();
         assert.ok(box.width >= 44 && box.height >= 44);
         await button.tap();
