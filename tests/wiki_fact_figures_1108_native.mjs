@@ -154,7 +154,7 @@ try {
     await card.waitFor({ state: 'hidden' });
     if (refreshCase) {
       await panel.getByRole('button', { name: 'Neighbor Eight', exact: true }).waitFor();
-      const demoted = rows.filter({ has: panel.getByRole('button', { name: '2036', exact: true }) });
+      const demoted = rows.filter({ has: page.getByRole('button', { name: '2036', exact: true }) });
       await demoted.getByRole('textbox', { name: 'Reply about Paid back…' }).waitFor();
       assert.equal(await discussionReply.evaluate((reply, old) => reply === old, previousReply), true);
       await previousReply.dispose();
