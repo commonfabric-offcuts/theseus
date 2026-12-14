@@ -51,6 +51,9 @@ NOTES_SET_ASIDE_SEARCH = """
 """
 PROPOSAL_ORDER = " ORDER BY f.created_ms DESC,f.id LIMIT :limit"
 PROPOSAL_AFTER = " AND f.created_ms<=:created_ms AND (f.created_ms<:created_ms OR f.id>:fact_id)"
+AGENT_SET_ASIDE = """EXISTS (SELECT 1 FROM knowledge_links marker
+    WHERE marker.fact_id=f.id AND marker.rel='set_aside_by' AND marker.target_kind='actor'
+    AND marker.target_id=f.author_id)"""
 DOSSIER_PROPOSALS = " AND f.dossier_id IN (SELECT id FROM members)"
 SET_ASIDE_FROM = """
     FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
@@ -155,7 +158,8 @@ class WikiProposals:
     def _command_knowledge_propose(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         required = {"subject", "words", "why", "source"}
-        if set(target) != {"wiki_id", "topic_id"} or required - args.keys() or args.keys() - required - {"placement", "task", "kind"}:
+        optional = {"placement", "task", "kind", "aside"}
+        if set(target) != {"wiki_id", "topic_id"} or required - args.keys() or args.keys() - required - optional:
             raise Refusal("INVALID_ARGUMENT", "Give a Wiki, origin topic, fact words, why, and source")
         wiki = self._proposal_wiki(db, actor, target["wiki_id"], writer_kind="agent")
         topic = self._topic(db, actor, target["topic_id"])
@@ -166,6 +170,8 @@ class WikiProposals:
             raise Refusal("INVALID_ARGUMENT", "Give a nonblank reason within 60 characters")
         subject = _knowledge_text(args["subject"], "Subject", required=True)
         words = _knowledge_text(args["words"], "Fact words", required=True)
+        aside_reason = _knowledge_text(args["aside"], "Set-aside reason", required=True) if "aside" in args else None
+        state = "set_aside" if aside_reason is not None else "proposed"
         kind, ref, dossier, passage = self._proposal_source(db, actor, topic, args["source"])
         fact_kind = args.get("kind", "fact")
         now = _now_ms()
@@ -194,7 +200,7 @@ class WikiProposals:
         fact_id, change = self._insert_knowledge_fact(
             db, actor, envelope["operation_id"], wiki["workspace_id"], topic["id"],
             (dossier, "task" if task_fields is not None else fact_kind, subject, words, ""), {(kind, ref): ""}, 0, now,
-            placement=placement, state="proposed", why=why,
+            placement=placement, state=state, why=why, aside_reason=aside_reason,
         )
         if task_fields is not None:
             self._set_wiki_task_fields(db, fact_id, *task_fields)
@@ -203,13 +209,16 @@ class WikiProposals:
                        (*passage, fact_id, kind, ref))
         db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'proposed_for','wiki',?)",
                    (fact_id, wiki["id"]))
+        if aside_reason is not None:
+            db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'set_aside_by','actor',?)",
+                       (fact_id, actor))
         if page_spec is not None:
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'proposed_page','page_spec',?)",
                        (fact_id, _json(page_spec)))
         self._signal_knowledge_topic(db, topic["id"])
         if wiki["topic_id"] != topic["id"]:
             self._signal_knowledge_topic(db, wiki["topic_id"])
-        return {"fact_id": fact_id, "fact_revision": 1, "state": "proposed"}, affected + [change]
+        return {"fact_id": fact_id, "fact_revision": 1, "state": state}, affected + [change]
 
     def _proposal_fact(self, db, actor, wiki, fact_id):
         fact = self._knowledge_fact(db, actor, fact_id)
@@ -408,6 +417,9 @@ class WikiProposals:
         reason = _knowledge_text(args["reason"], "Set-aside reason", required=True) if dismiss else None
         db.execute("UPDATE knowledge_facts SET state=?,aside_reason=?,revision=revision+1 WHERE id=?",
                    (after, reason, fact["id"]))
+        if not dismiss:
+            db.execute("DELETE FROM knowledge_links WHERE fact_id=? AND rel='set_aside_by' AND target_kind='actor'",
+                       (fact["id"],))
         if wiki["topic_id"] != fact["topic_id"]:
             self._signal_knowledge_topic(db, wiki["topic_id"])
         return self._change_knowledge_fact(
@@ -420,6 +432,9 @@ class WikiProposals:
         tonight, set_aside = args.get("tonight", False), args.get("set_aside", False)
         if type(tonight) is not bool or type(set_aside) is not bool or ("query" in args and not set_aside):
             raise Refusal("INVALID_ARGUMENT", "Choose a queue and search only with Set aside included")
+        set_by = args.get("set_by")
+        if "set_by" in args and (not set_aside or set_by not in ("agent", "person")):
+            raise Refusal("INVALID_ARGUMENT", "Filter the set-aside queue by agent or person")
         limit = _page_size({"limit": 25, **args})
         params = {"actor": actor, "wiki": wiki["id"], "workspace": wiki["workspace_id"], "limit": limit + 1,
                   "state": "set_aside" if set_aside else "proposed"}
@@ -441,6 +456,8 @@ class WikiProposals:
         page_id = PROPOSAL_PAGE_ID if include_named else "f.about"
         cte, fields = "", ""
         answer = {"instance_id": self.instance_id, "wiki_id": wiki["id"], "partial": False}
+        if set_aside:
+            answer["set_aside_counts"] = {"agent": 0, "person": 0}
         if dossier_scope:
             dossier, _ = self._public_wiki_dossier(db, actor, wiki, args["dossier_id"])
             answer["dossier_id"] = params["root"] = dossier["id"]
@@ -466,11 +483,20 @@ class WikiProposals:
         if "cursor" in args:
             params["created_ms"], params["fact_id"] = args["cursor"]
             page_filter += PROPOSAL_AFTER
-        timed = notes_scope or dossier_scope or "query" in args
+        timed = notes_scope or dossier_scope or set_aside
         if timed:
             deadline = time.monotonic() + RECALL_SECONDS
             db.set_progress_handler(lambda: time.monotonic() >= deadline, 250)
         try:
+            if set_aside:
+                count_scope = source if include_named else source + NO_NAMED_PAGES
+                agent_count, total_count = db.execute(
+                    cte + f" SELECT count(CASE WHEN {AGENT_SET_ASIDE} THEN 1 END),count(*)" + count_scope, params,
+                ).fetchone()
+                answer["set_aside_counts"] = {"agent": agent_count, "person": total_count - agent_count}
+                if set_by is not None:
+                    source += f" AND {AGENT_SET_ASIDE}=:by_agent"
+                    params["by_agent"] = set_by == "agent"
             counts = PROPOSAL_COUNTS if include_named else "SELECT count(*)-count(spec.target_id),0"
             if dossier_scope:
                 counts += f",count(DISTINCT {page_id}),count(CASE WHEN f.about IS NULL AND spec.target_id IS NULL THEN 1 END)"
@@ -496,6 +522,8 @@ class WikiProposals:
                 raise
             if notes_scope:
                 answer["task_count"] = None
+            if set_aside:
+                answer["set_aside_counts"] = {"agent": None, "person": None}
             return dict(answer, count=None, new_page_count=None, groups=[], next_cursor=None, partial=True)
         finally:
             if timed:

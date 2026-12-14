@@ -332,7 +332,7 @@ VIEWS = {
     "knowledge_page_dossiers": {"page_id", "cursor", "limit"},
     "knowledge_page_duplicates": {"workspace_id", "name", "limit"},
     "knowledge_page_kinds": {"workspace_id", "cursor", "limit"},
-    "knowledge_proposed": {"wiki_id", "tonight", "set_aside", "query", "dossier_id", "include_named_pages",
+    "knowledge_proposed": {"wiki_id", "tonight", "set_aside", "set_by", "query", "dossier_id", "include_named_pages",
                            "notes_page_id", "task", "cursor", "limit"},
     "wiki_dossier_offer": {"wiki_id", "message_id"},
     "wiki_dossier_wikis": {"message_id", "done_only", "include_named_pages", "cursor", "limit"},
