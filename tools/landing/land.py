@@ -25,7 +25,7 @@ OUT = Path(sys.argv[1]).resolve()
 REMOTE = SETTINGS['remote']; REPO = SETTINGS['repo']; BRANCH = SETTINGS['release_branch']; WORKSPACE = SETTINGS['workspace']
 SPEC = json.loads((OUT/'SPEC.json').read_text())
 WT = Path(SPEC['wt']); BASE = SPEC['base']; SOURCE = SPEC['source']; TREE = SPEC['tree']; PR = SPEC['pr']
-ITEMS = SPEC['items']; PIECE = SPEC['piece']; TOPIC = SPEC['topic']; RELEASE = SPEC['release']; REVIEW = SPEC['review']
+ITEMS = SPEC['items']; PIECE = SPEC['piece']; TOPIC = SPEC['topic']; RELEASE = SPEC['release']; REVIEW = SPEC.get('review')
 TITLE = SPEC['title']; FILES = SPEC['files']; KIND = SPEC.get('kind', 'ordinary'); JUDGMENT = SPEC.get('judgment')
 PREFLIGHT = '--preflight' in sys.argv
 RECONCILE_GROUP = '--reconcile-group' in sys.argv
@@ -134,6 +134,8 @@ phase='preflight'
 group_runner_hold = ExitStack()
 waited_before_merge = False
 try:
+    if PIECE and not RECONCILE_GROUP and (not isinstance(REVIEW, str) or not REVIEW.strip()):
+        raise RuntimeError('SPEC["review"] must be a non-empty string whenever SPEC["piece"] is set')
     merge_record = OUT / 'MERGED.json'
     assert GROUP_ORDINARY or not merge_record.exists(), 'Read the existing attempt before proceeding'
     if KIND == 'judged-first':
@@ -204,8 +206,15 @@ try:
         assert hashlib.sha256((Path(guard['checkout'])/relative).read_bytes()).hexdigest()==digest
     sys.path.insert(0,guard['checkout'])
     from tools import deploy as deployment, releases, train
-    if GROUP_ORDINARY and not callable(getattr(releases, 'shipped_group', None)):
-        raise RuntimeError('Install a release guard with approved group ordering before merging an ordinary group')
+    if GROUP_ORDINARY:
+        if not callable(getattr(releases, 'shipped_group', None)):
+            raise RuntimeError('Install a release guard with approved group ordering before merging an ordinary group')
+        guard_max = getattr(train, 'MAX_ORDINARY_GROUP_ITEMS', 2)
+        if len(ITEMS) > guard_max:
+            raise RuntimeError(
+                f'Install a release guard supporting {len(ITEMS)}-item ordinary groups '
+                f'(installed guard supports at most {guard_max}) before merging'
+            )
     admission_options = decisions.admission_options(KIND, deployment.admit, JUDGMENT, PR, SPEC.get('lookahead'))
     # LANDED ON READS (Tony, Nov 23 6:42), item 1182: the installed guard predates live's file classification, under which
     # live's PLANNING_PATHS (aim_next/judgment.py at BASE) are planning inputs, not deploy-tool files, and Core freezes a
