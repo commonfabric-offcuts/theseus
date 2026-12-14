@@ -186,6 +186,14 @@ numbered `answer.sources` preview shows at most three. The header’s
 `digest` is `{id, topic_id}` for the newest readable Ask by the effective
 keeper tagged with this Wiki, or null.
 
+In Knowledge, opening a Learns Wiki loads its Research Home and
+`knowledge_research` after the Wiki is selected. The Home keeps each
+section's continuation separate. Frontier Keep records the proposal
+through `knowledge.record_proposed`, then starts or reuses the Find out
+dossier with the recorded question's ID. If the dossier step is refused,
+the question stays on Home with a Find out action. An unconfirmed step can
+retry the same operation. Drop uses `knowledge.dismiss_proposed`.
+
 ### Keeper runbook
 
 1. Start each wake with `aim-next wiki mine`. Follow the cursors as
