@@ -22,6 +22,10 @@ export function keepPendingSendPlace(host, paint, { current = () => true,
   restore = null,
   scroll = delta => host.ownerDocument.defaultView.scrollBy({ top: delta, behavior: 'instant' }) } = {}) {
   const doc = host.ownerDocument, active = doc.activeElement;
+  const candidate = active?.closest?.('[data-pending-send]');
+  const card = candidate && host.contains(candidate) ? candidate : null;
+  const cards = host.querySelectorAll('[data-pending-send]');
+  if (!card && !cards.length) return paint();
   // During a feed repaint automatic focus belongs to the submission, but
   // the reading position stays with the page. A pending control can own it
   // while its card still represents the local submission.
@@ -31,10 +35,9 @@ export function keepPendingSendPlace(host, paint, { current = () => true,
     return selected?.isCollapsed === false &&
       !(node?.contains(selected.anchorNode) && node?.contains(selected.focusNode));
   };
-  const card = active?.closest?.('[data-pending-send]');
   // A browser reparent can blur a connected descendant to BODY. The captured
   // owner, rather than post-move focus, decides whether the hold still applies.
-  let held = card && host.contains(card) && current() && !selectionOutside(card) ? card : null;
+  let held = card && current() && !selectionOutside(card) ? card : null;
   let before = held ? top(held) : null;
   const edge = doc.defaultView.innerHeight ?? Infinity;
   if (held && (before >= edge || before < 0 && held.getBoundingClientRect().bottom <= 0)) before = null;
@@ -42,7 +45,7 @@ export function keepPendingSendPlace(host, paint, { current = () => true,
   // Active writing/selection elsewhere keeps the existing list hold instead.
   const writing = /^(INPUT|TEXTAREA|SELECT)$/.test(active?.tagName) || active?.isContentEditable;
   if (!held && current() && !writing && doc.getSelection?.()?.isCollapsed !== false) {
-    for (const candidate of host.querySelectorAll('[data-pending-send]')) {
+    for (const candidate of cards) {
       const value = top(candidate);
       if (candidate.getClientRects().length && value >= 0 && value < edge) { held = candidate; before = value; break; }
     }

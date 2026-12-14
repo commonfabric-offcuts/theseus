@@ -86,7 +86,7 @@ dialog.composer-home[open]:not(.notebook-mode){
       align-self: stretch;
       min-block-size: 0;
     }
-    .pencil-search:has(.pencil-search-detail:not([hidden])) > :not(.pencil-search-layout) {
+    .pencil-search:has(.pencil-search-detail:not([hidden])) > .pencil-search-control {
       flex: none;
     }
     .pencil-search-layout:has(.pencil-search-detail:not([hidden])) {

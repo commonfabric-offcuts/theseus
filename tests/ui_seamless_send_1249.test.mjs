@@ -170,6 +170,18 @@ test('1249 identical displayed images retain their host and focused picture at c
   assert.equal(card.querySelector('.card-image'),host);assert.equal(card.querySelector('img'),picture);assert.equal(picture.dataset.key,'m-real:image-A');assert.equal(f.doc.activeElement,picture);
 });
 
+test('1044 painting a feed without pending cards reads neither selection nor viewport', t => {
+  const { doc, host } = fixture(t);
+  let selectionReads = 0, viewportReads = 0, paints = 0;
+  doc.getSelection = () => { selectionReads++; return null; };
+  Object.defineProperty(doc.defaultView, 'innerHeight', {
+    get() { viewportReads++; return 800; },
+  });
+  const result = pending.keepPendingSendPlace(host, () => { paints++; return 'painted'; });
+  assert.deepEqual({ result, paints, selectionReads, viewportReads },
+    { result: 'painted', paints: 1, selectionReads: 0, viewportReads: 0 });
+});
+
 test('1249 a focused handoff holds one card; later writing and retired pages do not scroll',t=>{
   const f=fixture(t);f.paint();const card=f.card();card.focus();let y=100,reads=0,scrolls=[];
   assert.ok(pending.keepPendingSendPlace);pending.keepPendingSendPlace(f.host,()=>{y=150;},{top:()=>{reads++;return y;},scroll:delta=>scrolls.push(delta)});

@@ -167,9 +167,12 @@ def owner_asks(db, workspace_id):
         "AND recipient.kind='agent' AND recipient.enabled=1 "
         "CROSS JOIN message_addressees named "
         "ON named.topic_id=topic_waiting.topic_id AND named.actor_id=topic_waiting.actor_id "
-        "CROSS JOIN messages m ON m.seq=named.seq CROSS JOIN topics t ON t.id=m.topic_id "
+        # Check the public author in the index before fetching the message row.
+        "CROSS JOIN messages m INDEXED BY public_actor_writing "
+        "ON m.topic_id=named.topic_id AND m.author_id=? AND m.seq=named.seq AND m.private_to IS NULL "
+        "CROSS JOIN topics t ON t.id=m.topic_id "
         "CROSS JOIN health_watches ON health_watches.source_id=m.id AND health_watches.agent_id=named.actor_id "
-        "WHERE " + WAITS_FROM_AN_ASK + " AND m.author_id=? AND m.intent='ask' AND m.private_to IS NULL "
+        "WHERE " + WAITS_FROM_AN_ASK + " AND m.intent='ask' "
         "AND health_watches.kind='owner_post' AND NOT " + _LINKED_ANSWER_PRESENT +
         # A closed delivery can still have an open conversation Ask or a
         # held record. Skip the rest before consulting Core's Ask state.
