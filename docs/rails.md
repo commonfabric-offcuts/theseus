@@ -62,7 +62,10 @@ counted once. Opening it shows subfolders, then its own topics. Alias
 rows keep the topic's marks and destination and show where it lives. Done
 and Archived at the bottom of a folder count and list its home topics. The
 outcome's own Done and Archived lines are for unfiled topics. A person's
-folder disclosures are kept on their device.
+folder disclosures are kept on their device. A double-click on a folder name
+selects the name in the inline rename box. The two clicks toggle immediately,
+leaving the folder in the state where it began. Return saves a non-empty
+name. Escape or an empty name keeps the previous name.
 
 The left rail requests the root tree and unfiled topics in the same
 `workspace_topics` read. It uses the flat list if Core says the tree was

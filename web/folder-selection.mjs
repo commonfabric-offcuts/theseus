@@ -438,7 +438,7 @@ export class FolderSelection {
   changeFolder(mode, outcome, row) {
     const handles = this.outline.handles, { folder } = row;
     if (!this.ready(handles) || outcome.folders.rows.get(folder.id) !== row) return;
-    if (mode === 'rename') return this.startRename({ handles, outcome, folder });
+    if (mode === 'rename') return this.startRename({ handles, outcome, folder, inlineButton: row.button });
     const workspace_id = outcome.id;
     const envelope = mode === 'inside'
       ? this.envelope(handles, 'folder.create', { workspace_id }, { name: 'New folder', parent_id: folder.id })
@@ -678,13 +678,13 @@ export class FolderSelection {
     void this.submit({ outcome, envelope, mode: edit ? 'edit-undo' : 'undo', parentId: change.folder?.parent_id });
   }
 
-  startRename({ handles, outcome, folder, operationId: creationId }) {
-    const row = outcome.folders.rows.get(folder.id);
-    const button = !this.surface && row?.button.getClientRects().length ? row.button : null;
+  startRename({ handles, outcome, folder, operationId: creationId,
+    inlineButton = this.surface ? null : outcome.folders.rows.get(folder.id)?.button }) {
+    const button = inlineButton?.getClientRects().length ? inlineButton : null;
     this.cancelRename?.();
     const form = this.doc.createElement('form'), input = this.doc.createElement('input');
     form.className = 'ol-folder-rename';
-    input.type = 'text'; input.value = folder.name; input.required = true;
+    input.type = 'text'; input.value = folder.name;
     input.setAttribute('aria-label', 'Folder name');
     form.append(input);
     if (button) {
@@ -727,10 +727,11 @@ export class FolderSelection {
       event.preventDefault();
       if (this.outline.handles !== handles || !this.admits(handles) || this.busy ||
           this.pending && this.pending !== action) return;
-      if (!action && input.value.trim() === folder.name) { close(); return; }
       if (!action) {
+        const name = input.value.trim();
+        if (!name || name === folder.name) { close(); return; }
         const envelope = this.envelope(handles, 'folder.rename', { workspace_id: outcome.id, folder_id: folder.id },
-          { name: input.value.trim() }, { folder_revision: folder.revision });
+          { name }, { folder_revision: folder.revision });
         action = { outcome, envelope, mode: 'rename', creationId, settleRename };
       }
       input.disabled = true;
