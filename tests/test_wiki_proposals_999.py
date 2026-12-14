@@ -345,6 +345,16 @@ class WikiProposalsCase(ReaderCase):
             self.rejected(self.store.view("owner", "knowledge_proposed", {"wiki_id": "wiki-main", **args}),
                           "INVALID_ARGUMENT")
 
+    def test_unsearched_set_aside_read_completes_without_search_deadline(self):
+        for _ in range(30):
+            self.committed(self.propose(aside="Repeated fact"))
+        with patch("aim_next.wiki_proposals.RECALL_SECONDS", -1):
+            unsearched = self.queue(set_aside=True, set_by="agent")
+            searched = self.queue(set_aside=True, set_by="agent", query="Bend")
+        self.assertEqual(unsearched["set_aside_counts"], {"agent": 30, "person": 0})
+        self.assertFalse(unsearched["partial"])
+        self.assertTrue(searched["partial"])
+
     def test_grouped_proposals_bound_the_final_response_with_a_cursor(self):
         fact_ids = [self.committed(self.propose(words="🧭" * 100 + str(index)))["fact_id"] for index in range(3)]
         full = self.queue()
