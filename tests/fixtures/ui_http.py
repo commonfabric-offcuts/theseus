@@ -1081,7 +1081,30 @@ def main():
                             fixture_db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) "
                                                "VALUES ('wiki-long-subtitle','w1',?,?,1)",
                                                ("West Pier source " + "with extensive provenance " * 12, actor))
+                            fixture_db.executemany("INSERT INTO topic_summaries(topic_id,message_count) VALUES (?,0)",
+                                                   [("wiki-origin-topic",), ("wiki-long-subtitle",)])
                         source = {"topic_id": "wiki-origin-topic"}
+                        survey_file = published("wiki-frame-survey-file", [{"name": "Survey.txt", "text": "A survey observation."}], actor)
+                        command("message.post", "wiki-origin-opening", {
+                            "body": "Harbor survey field notes.", "attachments": survey_file,
+                        }, source)
+                        file_sources = [{"kind": "file", "ref": survey_file[0]["id"], "label": "Survey.txt"}]
+                        file_refs = [survey_file[0]["id"]]
+                        if request.get("discussions"):
+                            command("message.post", "wiki-origin-discussion", {
+                                "body": "A discussion about the survey.",
+                                "subjects": [{"kind": "file", "ref": survey_file[0]["id"]}],
+                            }, source)
+                            extra_files = published("wiki-frame-more-files", [
+                                {"name": "Quiet.txt", "text": "A file awaiting discussion."},
+                                {"name": "Unfiled.txt", "text": "A file without a carrier."},
+                            ], actor)
+                            command("message.post", "wiki-origin-other-file", {
+                                "body": "One more public file.", "attachments": extra_files[:1],
+                            }, source)
+                            for upload, title in zip(extra_files, ("Quiet.txt", "Unfiled.txt")):
+                                file_sources.append({"kind": "file", "ref": upload["id"], "label": title})
+                                file_refs.append(upload["id"])
                         page_topics = {"Person": source, "Place": {"topic_id": "wiki-long-subtitle"}}
                         pages = {}
                         for index, (kind, label) in enumerate([
@@ -1098,7 +1121,7 @@ def main():
                             ("Notes", "Date", "The harbor notes were filed", "December"),
                         ]):
                             fact = command("knowledge.add", "wiki-frame-fact-%d" % index, {
-                                "subject": field, "words": words, "sources": [],
+                                "subject": field, "words": words, "sources": file_sources if section == "Health" else [],
                             }, source)["result"]
                             facts[section] = fact["fact_id"]
                             # Make the fixture's placement order independent of machine speed.
@@ -1112,8 +1135,29 @@ def main():
                                 "INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,?)",
                                 [(wiki, page, index) for index, page in enumerate(pages.values())])
                             fixture_db.execute("UPDATE knowledge_pages SET done_ms=1 WHERE id=?", (pages["Project"],))
+                        if request.get("discussions"):
+                            for kind in ("Pet", "Place", "Project"):
+                                origin = page_topics.get(kind, topic)
+                                for index in range(2):
+                                    words = "%s observation %d" % (kind, index + 1)
+                                    value = command("knowledge.add", "wiki-frame-extra-%s-%d" % (kind, index), {
+                                        "subject": words, "words": words, "sources": [],
+                                    }, origin)["result"]
+                                    command("knowledge.place", "wiki-frame-place-extra-%s-%d" % (kind, index), {
+                                        "page_id": pages[kind], "field": words, "section": "About",
+                                    }, {"fact_id": value["fact_id"]},
+                                        {"fact_revision": value["fact_revision"]})
+                        if request.get("paged_discussions"):
+                            for index in range(51):
+                                label = f"Grass observation {index + 1}"
+                                fact = command("knowledge.add", f"wiki-paged-fact-{index}", {
+                                    "subject": label, "words": label, "sources": [],
+                                }, topic)["result"]
+                                command("knowledge.place", f"wiki-paged-place-{index}", {
+                                    "page_id": pages["Plant"], "field": label, "section": "About",
+                                }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                         answer = {"wiki": wiki, "page": pages["Person"], "name": name, "project_name": project_name,
-                                  "owner": actor, "health": facts["Health"]}
+                                  "owner": actor, "health": facts["Health"], "file_refs": file_refs}
                         if request.get("notes"):
                             agent = on_team("wiki-notes-tab")
                             page = pages["Project"]
@@ -1133,6 +1177,11 @@ def main():
                                 }, {"wiki_id": wiki, "topic_id": "t1"}, sender=agent)
                                 assert result["status"] == "committed", result
                             answer.update(note=note, notes_page=page, line=line)
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_discuss":
+                        answer = command("message.post", "wiki-paged-reply-" + request["fact_id"], {
+                            "body": "Another participant added a discussion.",
+                            "subjects": [{"kind": "fact", "ref": request["fact_id"]}],
+                        }, {"topic_id": "t1"})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_correct":
                         answer = command("knowledge.supersede", "wiki-frame-correct", {
                             "subject": "Vet", "words": "Harbor health checked again", "sources": [],

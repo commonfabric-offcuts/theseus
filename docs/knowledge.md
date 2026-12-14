@@ -1081,8 +1081,11 @@ array of up to 50 media IDs from the visible file cards. Its `counts`
 object maps each currently readable ID to the same dossier count as
 `knowledge_subject_messages`, including zero. Duplicate IDs have one entry,
 and unknown or unreadable files have no entry. Counts are computed on demand
-through the subject index. The file panel requests them after its cards
-paint and when their discussions change.
+through the subject index. The fact card groups file badges by discussion
+topic and requests counts after the files appear. A fact's origin topic is
+the discussion scope for its file sources. A readable file with zero
+discussions keeps its quiet reply control. A source file needs a readable
+message carrier in that topic to have a reply control.
 
 Feed messages with visible subjects carry a `subjects` array. Each entry
 has `kind` and `ref`. Data subjects also have the current `title` for the
@@ -1090,3 +1093,27 @@ chip. Facts placed on a Wiki page can also give its `page` name and the
 fact's `field`. A reader who cannot open the subject sees no chip for it.
 Moving a dossier preserves the stored reference. The chip and discussion
 lookup include the message only while it is in the subject's topic.
+
+The Wiki discussion composer keeps a private draft with source reference
+`{kind: "fact" | "file", id}` and the subject's topic as its destination.
+Core checks readability when opening or preparing the draft. The existing
+prepared-send transaction publishes the message and its subject together
+and rechecks access. The source key keeps ordinary topic drafts and each
+data draft independent.
+
+`knowledge_page_discussion_counts` takes `wiki_id`, `page_id`, and up to
+50 requested fact IDs in `refs`. It returns `page_id` and a `counts` map for
+the current facts placed on the readable page. A readable fact with no
+threads returns zero. Unplaced, retired, and unrelated facts are omitted.
+The Wiki uses this view to refresh visible badges after a topic change,
+including rows loaded through More facts. The refresh leaves the existing
+fact rows and composer in place.
+
+The Wiki can request `discussions: true` on `knowledge_page` for visible
+dossier counts on the returned page of facts. A named `fact_id` can land
+an exact row beyond the first section page. Discussion messages are read
+on demand, one bounded page at a time. A Feed chip resolves its current
+Wiki destination only on activation through `knowledge_subject_destination`
+with `topic_id`, `kind` and `ref`. Core resolves the current fact placement
+or the indexed facts sourced to a file, and returns only a readable Wiki,
+page, and section. An unavailable placement has no Wiki destination.

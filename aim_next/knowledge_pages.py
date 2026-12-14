@@ -6,8 +6,9 @@ import time
 import uuid
 from itertools import groupby
 
-from .contract import Refusal, _bounded_page, _identifier, _json, _page_size
+from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size
 from .delivery import _now_ms
+from .data_subjects import fact_thread_counts
 from .invite import name_key
 from .knowledge import RECALL_SECONDS, SOURCE_KINDS, SOURCE_REF_BYTES, _knowledge_result, _knowledge_text
 from .search_query import _words
@@ -325,6 +326,9 @@ class WikiPages(WikiNotes, WikiFactLinks):
                   "workspace": page["workspace_id"], "limit": limit + 1}
         state_filter = " AND f.state IN ('current','superseded','retired','wrong','set_aside')" if history else " AND f.state='current'"
         query = PAGE_VALUES + state_filter + " AND f.workspace_id=:workspace"
+        if "fact_id" in args:
+            params["fact"] = _identifier(args["fact_id"], "fact_id")
+            query += " AND f.id=:fact"
         if "section" in args:
             section = _knowledge_text(args["section"], "Wiki section", required=True)
             params["section_name"] = section
@@ -335,6 +339,11 @@ class WikiPages(WikiNotes, WikiFactLinks):
             params.update(state=cursor[0], section=cursor[1], created=cursor[2], id=cursor[3])
             query += AFTER_VALUE
         rows = db.execute(query + " ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit", params).fetchall()
+        discussions = args.get("discussions", False)
+        if type(discussions) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Wiki discussions is true or false")
+        counts = fact_thread_counts(db, actor, page["workspace_id"], [row["fact_id"] for row in rows[:limit]]) if discussions else {}
+
         names = resolve_fact_names(db, page["workspace_id"], rows[:limit])
         actor_kind = self._actor_kind(db, actor) if sources else None
 
@@ -344,6 +353,8 @@ class WikiPages(WikiNotes, WikiFactLinks):
             if sources:
                 readable = self._knowledge_read_sources(db, actor, actor_kind, row["fact_id"], 1)
                 item["source"] = readable[0] if readable else None
+            if discussions:
+                item["thread_count"] = counts.get(row["fact_id"], 0)
             return item
 
         return _bounded_page({"instance_id": self.instance_id, "page": dict(page)}, rows, limit, project,
@@ -375,6 +386,22 @@ class WikiPages(WikiNotes, WikiFactLinks):
                     break
         return _bounded_page({"instance_id": self.instance_id, "page_id": page["id"]}, sources, limit, dict,
                              lambda row: [row["kind"], row["ref"]])
+
+    def _view_knowledge_page_discussion_counts(self, db, actor, args):
+        page = self._wiki_frame_page(db, actor, args.get("wiki_id"), args.get("page_id"))
+        refs = args.get("refs")
+        limit = LIMITS["knowledge_subject_refs"]
+        if not isinstance(refs, list) or len(refs) > limit:
+            raise Refusal("INVALID_ARGUMENT", f"Discussion counts take up to {limit} fact refs")
+        refs = list(dict.fromkeys(_identifier(ref, "fact ref") for ref in refs))
+        readable = [row[0] for row in db.execute(
+            "SELECT f.id FROM json_each(?) requested CROSS JOIN knowledge_facts f ON f.id=requested.value "
+            "WHERE f.about=? AND f.workspace_id=? AND f.state='current'",
+            (json.dumps(refs), page["id"], page["workspace_id"]),
+        )] if refs else []
+        threads = fact_thread_counts(db, actor, page["workspace_id"], readable)
+        return {"instance_id": self.instance_id, "page_id": page["id"],
+                "counts": {ref: threads.get(ref, 0) for ref in readable}}
 
     def _view_knowledge_page_kinds(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))

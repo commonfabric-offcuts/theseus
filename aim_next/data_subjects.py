@@ -10,6 +10,7 @@ from .stacks import _LATEST_STACK_JOIN
 
 
 DATA_KINDS = ("fact", "page", "file", "wiki")
+DATA_DRAFT_KINDS = ("fact", "file")
 UNREADABLE = "No readable data subject in this topic"
 
 # The topic has already been admitted. Facts, Wiki pages and Wikis also
@@ -144,6 +145,21 @@ _MESSAGE_PAGE = (
 )
 
 
+_WIKI_DESTINATION = """
+SELECT f.id AS fact_id,p.id AS page_id,coalesce(f.section,'About') AS section,
+       k.id AS wiki_id,k.topic_id,k.name,k.mode AS purpose
+FROM {facts}
+CROSS JOIN knowledge_pages p ON p.id=f.about AND p.state='current' AND p.workspace_id=f.workspace_id
+CROSS JOIN knowledge_wiki_pages member INDEXED BY knowledge_wiki_pages_page ON member.page_id=p.id
+CROSS JOIN knowledge_wikis k ON k.id=member.wiki_id AND k.state='current'
+CROSS JOIN workspaces w ON w.id=k.workspace_id
+WHERE {subject} AND f.workspace_id=:workspace AND f.topic_id=:topic AND f.state='current'
+  AND (w.owner_id=:actor OR EXISTS (SELECT 1 FROM workspace_members member
+                                    WHERE member.workspace_id=w.id AND member.actor_id=:actor))
+ORDER BY (k.topic_id=:topic) DESC,k.id,f.id LIMIT 1
+"""
+
+
 def _held_after():
     reading = message_edit.reading.get()
     return reading.now - LIMITS["edit_hold_ms"] if reading is not None and reading.agent else None
@@ -175,6 +191,26 @@ class DataSubjectMessages:
             params["refs"] = json.dumps(readable)
             counts.update(db.execute(_FILE_THREAD_COUNTS, params))
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "kind": "file", "counts": counts}
+
+    def _view_knowledge_subject_destination(self, db, actor, args):
+        topic = self._topic(db, actor, args.get("topic_id"))
+        kind = args.get("kind")
+        if kind not in DATA_DRAFT_KINDS:
+            raise Refusal("INVALID_ARGUMENT", "A Wiki discussion names a fact or file")
+        ref = check_subject(db, actor, topic, kind, args.get("ref"))
+        if kind == "fact":
+            query = _WIKI_DESTINATION.format(facts="knowledge_facts f", subject="f.id=:ref")
+        else:
+            query = _WIKI_DESTINATION.format(
+                facts="knowledge_sources src INDEXED BY knowledge_source_ref"
+                      " CROSS JOIN knowledge_facts f ON f.id=src.fact_id",
+                subject="src.kind='file' AND src.ref=:ref")
+        row = db.execute(query, dict(actor=actor, ref=ref, topic=topic["id"], workspace=topic["workspace_id"])).fetchone()
+        destination = None
+        if row is not None:
+            destination = {key: row[key] for key in ("topic_id", "page_id", "section", "fact_id")}
+            destination["wiki"] = {"id": row["wiki_id"], "name": row["name"], "purpose": row["purpose"]}
+        return {"instance_id": self.instance_id, "destination": destination}
 
     def _view_knowledge_subject_messages(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))
