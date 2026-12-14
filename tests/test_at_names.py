@@ -77,6 +77,12 @@ class AtNamesCase(test_conversation.ConversationCase):
         self.sql_write("UPDATE actors SET enabled=0 WHERE id='agent-b'")
         self.assertEqual(self.recorded(self.page_reply(None, "Hello @agent-b", addressees=["agent-a"]))[1], ["agent-a"])
 
+    def test_prose_after_pasted_code_adds_its_recipient_on_send(self):
+        words = "```text\nKeep @owner out of the code audience```\nCan you look @agent-b?"
+        reply = self.page_reply(None, words, addressees=["agent-a"])
+        self.assertEqual(self.recorded(reply), (words, ["agent-a", "agent-b"], "tell"))
+        self.assertEqual(self.addressed_deliveries(reply), ["agent-a", "agent-b"])
+
     def test_visiting_agent_receives_the_ask_without_joining_the_topic(self):
         words = "When will you start on this @agent-b?"
         participants = "SELECT actor_id FROM topic_participants WHERE topic_id='t1' AND active=1 ORDER BY actor_id"

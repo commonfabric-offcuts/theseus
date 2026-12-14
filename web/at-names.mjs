@@ -2,6 +2,8 @@
 // members. Keep the prose and token rules in step with aim_next/addressing.py.
 // The initial run also serves saved legacy whispers and the name picker.
 
+import { fenceEnd, fenceOpen } from './fences.mjs';
+
 // The spaces both copies agree on (JavaScript's \s and Python's differ).
 const SPACE = ' \\t\\n\\r\\f\\v\\u00a0';
 const LEAD = new RegExp(`[${SPACE}]*`, 'y');
@@ -58,7 +60,6 @@ export function leadingNames(body, members, report, onMention) {
   return named;
 }
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
 const QUOTE = /^ {0,3}>/u;
 const BLANK = new RegExp(`^[${SPACE}]*$`, 'u');
 const PROSE_NAME = new RegExp(`(?<![\\p{L}\\p{N}_.@/=\\\\-])@([A-Za-z0-9_.-]+)(?=[${SPACE},:;!?)\\]}>*]|$)`, 'gu');
@@ -92,14 +93,15 @@ function* outsideCode(prose) {
 function* proseParts(body) {
   let fence = null;
   const lines = [];
-  for (const line of body.split(/\r\n|[\r\n]/u)) {
-    const marker = FENCE.exec(line);
+  const source = body.split(/\r\n|[\r\n]/u);
+  for (const [index, line] of source.entries()) {
     if (fence !== null) {
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && /^[ \t]*$/u.test(marker[2])) fence = null;
+      if (fenceEnd(line, fence) >= 0) fence = null;
       continue;
     }
-    if (marker && (marker[1][0] === '~' || !marker[2].includes('`'))) {
-      fence = marker[1];
+    const marker = fenceOpen(line, source[index + 1]);
+    if (marker) {
+      fence = marker.end >= 0 ? null : marker;
     } else if (!QUOTE.test(line) && !BLANK.test(line)) {
       lines.push(line);
       continue;

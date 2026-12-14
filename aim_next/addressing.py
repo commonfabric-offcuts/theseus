@@ -9,6 +9,8 @@ leading-name rule.
 
 import re
 
+from .cover_echo import _fence_end, _fence_open
+
 # The spaces both copies of the rule agree on (JavaScript's \s and Python's differ).
 _SPACE = " \t\n\r\f\v "
 _LEAD = re.compile("[" + _SPACE + "]*")
@@ -67,7 +69,6 @@ def topic_members(db, topic_id, writer):
 
 
 # Match the same Markdown and token boundaries as web/at-names.mjs.
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _QUOTE = re.compile(r"^ {0,3}>")
 _TICKS = re.compile(r"`+")
 _PROSE_NAME = re.compile(r"(?<![\w.@/=\\-])@([A-Za-z0-9_.-]+)(?=[" + _SPACE + r",:;!?)\]}>*]|\Z)")
@@ -100,14 +101,16 @@ def _outside_code(prose):
 
 def _prose(body):
     fence, lines = None, []
-    for line in re.split(r"\r\n|[\r\n]", body):
-        marker = _FENCE.match(line)
+    source = re.split(r"\r\n|[\r\n]", body)
+    for index, line in enumerate(source):
         if fence is not None:
-            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip(" \t"):
+            if _fence_end(line, fence) >= 0:
                 fence = None
             continue
-        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
-            fence = marker[1]
+        following = source[index + 1] if index + 1 < len(source) else ""
+        marker = _fence_open(line, following)
+        if marker is not None:
+            fence = marker or None
         elif not _QUOTE.match(line) and line.strip(_SPACE):
             lines.append(line)
             continue

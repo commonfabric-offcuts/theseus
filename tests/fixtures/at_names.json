@@ -43,6 +43,11 @@
     ["Start `@auditor\n@fable` with @aim-ux.", ["aim-ux"]],
     ["Before @auditor\r\n~~~python\r\n@fable\r\n~~~~\r\n> @ux\r\nAfter @aim-ux.", ["auditor", "aim-ux"]],
     ["````\n```\n@auditor\n````\n@fable.", ["fable"]],
+    ["```text\nKeep @auditor here```\nCan you look @fable?", ["fable"]],
+    ["~~~text\r\nKeep @auditor here~~~~  \r\nCan you look @fable?", ["fable"]],
+    ["```\nKeep ```@auditor```\n@ux\nfollowed by the closer```\nCan you look @fable?", ["fable"]],
+    ["````\nKeep @auditor here```\n@ux\nend````\nCan you look @fable?", ["fable"]],
+    ["```Keep @auditor here```\nCan you look @fable?", ["fable"]],
     ["An open fence\n```\n@auditor", []],
     ["Escaped \\@auditor and earlier @fable", ["fable"]]
   ]

@@ -203,14 +203,15 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
       await reader.locator('#writing-body').waitFor();
       return reader;
     };
-    const publicReader = await openReply(), reply = publicReader.locator('#writing-body');
-    const publicWords = 'We can get started tonight @Relay';
-    await reply.fill(publicWords);
-    const replyTo = publicReader.locator('#writing-to');
-    assert.equal(await replyTo.textContent(), 'To Builder and Relay');
-    assert.deepEqual(await send(publicReader.locator('#send-reply'), () => reply.press('Meta+Enter')), {
-      body: publicWords, addressees: ['agent-a', 'relay'], topic_id: 't1',
-    });
+    for (const publicWords of ['We can get started tonight @Relay',
+      '```text\n@owner is text in the pasted block```\nCan you look @Relay?']) {
+      const publicReader = await openReply(), reply = publicReader.locator('#writing-body');
+      await reply.fill(publicWords);
+      assert.equal(await publicReader.locator('#writing-to').textContent(), 'To Builder and Relay');
+      assert.deepEqual(await send(publicReader.locator('#send-reply'), () => reply.press('Meta+Enter')), {
+        body: publicWords, addressees: ['agent-a', 'relay'], topic_id: 't1',
+      });
+    }
     const reader = await openReply(), privateReply = reader.locator('#writing-body');
     await privateReply.fill('The private reply stays with its author.');
     await press(reader.locator('#who-chip'));
