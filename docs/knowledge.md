@@ -326,6 +326,14 @@ current Contents by position and page ID. Each member is checked against its
 own outcome in the same query. The proposed count includes open proposals
 linked to this wiki, including unplaced proposals. Keeps text is a description.
 
+Wiki Home displays the assigned keeper’s name (`keeper_name`, paired with
+`keeper_id`). The Contents response includes the owning `topic_revision`
+and `can_manage`. A manager can open a picker using the same eligible agents
+as New wiki, or choose No one. The picker reads setup on demand and saves
+only `keeper_id` through `wiki.update`. Undo restores the previous keeper
+using the revision returned by that save. A competing write causes a
+revision refusal so Undo cannot overwrite a newer setting.
+
 `knowledge_wiki_sections` takes a wiki and page ID and pages the current
 sections in first-use order from the facts’ placement history, with creation
 time for facts that have no placement act. A section stays visible while it

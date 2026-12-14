@@ -215,3 +215,22 @@
   }
   .wiki-page-frame button, .topic-knowledge .wiki-page-actions button { min-height: 44px; }
 }
+
+.wiki-keeper {
+  margin-block: .35rem 1rem;
+  color: var(--knowledge-muted);
+}
+
+.wiki-keeper-control {
+  min-block-size: 2.25rem;
+  max-inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--knowledge-accent);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.wiki-keeper-status { font-size: .875rem; }

@@ -122,9 +122,14 @@ class WikiFrameViews:
             params.update(position=position, page=page)
             query += ' AND (c.position,c.page_id) > (:position,:page)'
         rows = db.execute(query + ' ORDER BY c.position,c.page_id LIMIT :limit', params).fetchall()
-        info = {key: wiki[key] for key in ('id', 'name', 'topic_id')}
-        info.update(purpose=wiki['mode'], keeps=wiki['purpose'])
+        info = {key: wiki[key] for key in ('id', 'name', 'topic_id', 'keeper_id')}
+        keeper = None
+        if wiki['keeper_id'] is not None:
+            keeper = db.execute("SELECT substr(name,1,128) FROM actors WHERE id=?", (wiki['keeper_id'],)).fetchone()
+        topic = self._topic(db, actor, wiki['topic_id'])
+        info.update(purpose=wiki['mode'], keeps=wiki['purpose'], keeper_name=keeper[0] if keeper else None)
         return _bounded_page({'instance_id': self.instance_id, 'wiki': info,
+                              'topic_revision': topic['version'], 'can_manage': self._wiki_may_create(db, topic, actor),
                               'page_count': page_count, 'proposed_count': proposed_count},
                              rows, limit, dict, lambda row: [row['position'], row['id']])
 

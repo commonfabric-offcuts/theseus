@@ -368,6 +368,9 @@ def main():
         if "--other-person" in sys.argv:
             # A second person, whose messages are neither the person's own nor an agent's.
             actors.append({"id": "fixture-other-person", "kind": "human"})
+        if '--wiki-keeper-fixture' in sys.argv:
+            actors.extend({'id': key, 'kind': 'agent', 'name': name}
+                          for key, name in [('fixture-keeper-a', 'Avery'), ('fixture-keeper-b', 'Robin')])
         if '--opaque-people-637' in sys.argv:
             actors.extend({'id': 'p-' + digit * 32, 'kind': 'human', 'name': name}
                           for digit, name in [('0', 'Avery'), ('1', 'Cynthia'), ('2', 'Morgan')])
@@ -870,6 +873,31 @@ def main():
                         command("knowledge.research_agent", "wiki-new-researcher", {"agent_id": agent},
                                 {"workspace_id": "w1"})
                         answer = store().view(actor, "knowledge_wiki_setup", {"topic_id": "t1"})
+                    elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_setup':
+                        keepers = ['fixture-keeper-a', 'fixture-keeper-b']
+                        for keeper in keepers:
+                            revision = store().view(actor, 'workspace', {'workspace_id': 'w1'})['workspace']['version']
+                            command('workspace.member_set', 'wiki-keeper-' + keeper, {'actor_id': keeper, 'present': True},
+                                    {'workspace_id': 'w1'}, {'workspace_revision': revision})
+                        keeps = command('wiki.create', 'wiki-keeper-keeps', {
+                            'name': 'Family records', 'purpose': 'keeps', 'keeps': 'Care and service dates',
+                        }, {'topic_id': 't1'})['result']['wiki_id']
+                        learns = command('wiki.create', 'wiki-keeper-learns', {
+                            'name': 'Coastal research', 'purpose': 'learns', 'keeper_id': keepers[1],
+                        }, {'topic_id': 't1'})['result']['wiki_id']
+                        owner = 'fixture-other-person'
+                        reader_topic = command('workspace.create', 'wiki-keeper-reader-outcome', {
+                            'id': 'keeper-reader-outcome', 'title': 'Shared reference', 'team': [actor, *keepers],
+                        }, sender=owner)['result']['conversation_id']
+                        command('wiki.create', 'wiki-keeper-reader', {
+                            'name': 'Shared records', 'purpose': 'keeps', 'keeper_id': keepers[0],
+                        }, {'topic_id': reader_topic}, sender=owner)
+                        answer = {'keeps': keeps, 'learns': learns, 'reader_topic': reader_topic}
+                    elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_change':
+                        wiki_id = request['wiki_id']
+                        revision = store().view(actor, 'knowledge_wiki', {'wiki_id': wiki_id})['topic_revision']
+                        answer = command('wiki.update', 'wiki-keeper-other-editor', {'keeper_id': request['keeper_id']},
+                                         {'wiki_id': wiki_id}, {'topic_revision': revision})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-frame-create", {

@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, width = '1280'] = process.argv.slice(2);
+const engine = process.env.AIM_ENGINE ?? 'chromium';
+const { chromium, webkit } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
+await mkdir(output, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py',
+  '--freshness', '--live', '--other-person', '--wiki-keeper-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), engine,
+  width, writes: [], pageErrors: [], failure: null };
+let browser, failure;
+try {
+  const { origin, actor } = await control({ method: 'ready' });
+  const fixtures = await control({ method: 'wiki_keeper_setup' });
+  const phone = width === '390';
+  browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  const page = await browser.newPage({ viewport: { width: Number(width), height: 900 }, reducedMotion: 'reduce',
+    ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+  page.setDefaultTimeout(12000);
+  const reads = [];
+  page.on('pageerror', error => report.pageErrors.push(error.message));
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/view') reads.push(request.postDataJSON().name);
+  });
+  let loseReceipt = false;
+  await page.route('**/api/command', async route => {
+    const write = route.request().postDataJSON();
+    if (write.kind !== 'wiki.update') return route.continue();
+    report.writes.push(write);
+    if (!loseReceipt) return route.continue();
+    loseReceipt = false;
+    const response = await route.fetch();
+    assert.equal((await response.json()).status, 'committed');
+    await route.fulfill({ response, json: {
+      instance_id: write.instance_id, operation_id: write.operation_id, kind: write.kind, recorded: false,
+      status: 'unknown', error: { message: 'The keeper confirmation was interrupted.' },
+    } });
+  });
+
+  const wiki = page.locator('.wiki-page-frame');
+  const line = wiki.locator('.wiki-keeper');
+  const picker = page.getByRole('menu', { name: 'Choose Wiki keeper' });
+  const row = name => picker.getByRole('menuitemcheckbox', { name, exact: true });
+  const trigger = label => line.getByRole('button', { name: label, exact: true });
+  const notice = page.locator('.kept-dossier-toast');
+  const undo = () => notice.getByRole('button', { name: 'Undo', exact: true }).click();
+  const blank = 'No one keeps this wiki yet · Choose';
+  const keeps = name => 'Kept by ' + name;
+  const readKeeper = async wikiId => (await control({ method: 'agent_view', actor, name: 'knowledge_wiki',
+    args: { wiki_id: wikiId } })).wiki.keeper_id;
+  const atTopic = async topic => {
+    await page.goto(origin + '/?topic=' + topic);
+    await page.locator('body[data-ready=true]').waitFor();
+    await page.getByRole('tab', { name: /^Knowledge/ }).click();
+  };
+  const openWiki = name => page.getByRole('button', { name, exact: true }).click();
+  const choose = async (label, option) => {
+    await trigger(label).click();
+    await row(option).click();
+  };
+  await atTopic('t1');
+  await openWiki('Family records');
+  await trigger(blank).waitFor();
+  assert.equal(reads.filter(name => name === 'knowledge_wiki_setup').length, 0);
+  await trigger(blank).press('Enter');
+  await picker.waitFor();
+  assert.deepEqual(await picker.getByRole('menuitemcheckbox').allTextContents(), ['Avery', 'Robin', 'No one']);
+  assert.equal(await row('No one').getAttribute('aria-checked'), 'true');
+  await page.screenshot({ path: join(output, 'picker.png') });
+  await row('Avery').click();
+  await trigger(keeps('Avery')).waitFor();
+  await notice.getByRole('status').filter({ hasText: 'Avery keeps this wiki now' }).waitFor();
+  assert.equal(await readKeeper(fixtures.keeps), 'fixture-keeper-a');
+  await undo();
+  await trigger(blank).waitFor();
+  assert.equal(await readKeeper(fixtures.keeps), null);
+
+  await choose(blank, 'Avery');
+  await trigger(keeps('Avery')).click();
+  assert.equal(await row('Avery').getAttribute('aria-checked'), 'true');
+  await row('Robin').click();
+  await trigger(keeps('Robin')).waitFor();
+  assert.equal(await readKeeper(fixtures.keeps), 'fixture-keeper-b');
+  await choose(keeps('Robin'), 'No one');
+  await trigger(blank).waitFor();
+  await undo();
+  await trigger(keeps('Robin')).waitFor();
+  assert.equal(await readKeeper(fixtures.keeps), 'fixture-keeper-b');
+
+  loseReceipt = true;
+  await choose(keeps('Robin'), 'Avery');
+  await line.getByRole('button', { name: 'Retry keeper change' }).click();
+  await notice.getByRole('status').filter({ hasText: 'Avery keeps this wiki now' }).waitFor();
+  assert.deepEqual(report.writes.at(-2), report.writes.at(-1));
+  assert.equal(await readKeeper(fixtures.keeps), 'fixture-keeper-a');
+  await control({ method: 'wiki_keeper_change', wiki_id: fixtures.keeps, keeper_id: null });
+  await undo();
+  await line.getByRole('status').filter({ hasText: /revision|changed/i }).waitFor();
+  assert.equal(await readKeeper(fixtures.keeps), null);
+  await trigger(blank).waitFor();
+
+  await wiki.getByRole('button', { name: '‹ Wikis' }).click();
+  await page.getByRole('button', { name: 'Coastal research Learns' }).click();
+  await trigger('Researched by Robin').waitFor();
+  await page.screenshot({ path: join(output, 'learns.png') });
+  assert.equal(await readKeeper(fixtures.learns), 'fixture-keeper-b');
+  const setupReads = reads.filter(name => name === 'knowledge_wiki_setup').length;
+  await atTopic(fixtures.reader_topic);
+  await openWiki('Shared records');
+  await line.getByText('Avery').waitFor();
+  assert.match(await line.innerText(), /Kept by Avery/);
+  assert.equal(await line.getByRole('button').count(), 0);
+  assert.equal(reads.filter(name => name === 'knowledge_wiki_setup').length, setupReads);
+  assert.ok(report.writes.every(write => write.target.wiki_id === fixtures.keeps &&
+    Object.keys(write.args).join(',') === 'keeper_id'));
+  assert.deepEqual(report.pageErrors, []);
+} catch (error) {
+  failure = error;
+  report.failure = error.stack;
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  const result = await exit;
+  await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+  assert.equal(result.code, 0, errors());
+}
+if (failure) throw failure;
