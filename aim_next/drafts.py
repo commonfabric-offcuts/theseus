@@ -8,6 +8,7 @@ from .authority import AuthorityError
 
 from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _revision
 from .conversation import INTENT_REQUIRED
+from .data_subjects import DATA_DRAFT_KINDS, check_subject
 from . import addressing, message_design, reply_draft_history, reply_passages, whispers
 from .root_posts import reason
 from .topic_reading import DISCARDED_COUNT, DISCARDED_OPS, DISCARDED_SAVED, SENT_MESSAGE, writing_version
@@ -48,7 +49,8 @@ DISCARDED_DOSSIER = "json_type(o.outcome,'$.result.discarded_dossier_draft')='ob
 
 def _distinct_reply(writing, *versions):
     def contents(value):
-        return (value.get("body", ""), value.get("attachments", []), value.get("quotes", []))
+        return (value.get("body", ""), value.get("attachments", []), value.get("quotes", []),
+                value.get("wiki_subject"))
     current = contents(writing)
     return any(current) and all(current != contents(version) for version in versions if version is not None)
 
@@ -60,13 +62,13 @@ def _reply_attachment_ids(writing):
 def _source_key(ref):
     if not isinstance(ref, dict):
         raise Refusal("INVALID_ARGUMENT", "A source reference is required")
-    if ref.get("kind") == "topic" and set(ref) != {"kind", "id"}:
-        raise Refusal("INVALID_ARGUMENT", "A topic composer reference contains only kind and id")
+    if ref.get("kind") in ("topic", *DATA_DRAFT_KINDS) and set(ref) != {"kind", "id"}:
+        raise Refusal("INVALID_ARGUMENT", "A composer reference contains only kind and id")
     return _json([_identifier(ref.get("kind")), _identifier(ref.get("id"))])
 
 
 def _holds_writing(payload):
-    return bool(payload.get("body") or payload.get("attachments") or payload.get("quotes") or payload.get("addressees") or
+    return bool(payload.get("body") or payload.get("attachments") or payload.get("quotes") or payload.get("addressees") or payload.get("wiki_subject") or
                 any(payload.get(name) is not None for name in ("reply_to", "exchange_id", "opening", "divergence_reason")))
 
 
@@ -126,12 +128,16 @@ class Drafts:
         if row:
             delegation.check_prepared_send(db, actor, row, operation, delegated)
 
-    def _validate_source_ref(self, db, actor, ref):
+    def _validate_source_ref(self, db, actor, ref, topic_id=None):
         key = _source_key(ref)
         if ref["kind"] == "new_topic":
             self._workspace(db, actor, ref.get("workspace_id"))
         elif ref["kind"] == "topic":
             self._topic(db, actor, ref["id"])
+        elif ref["kind"] in DATA_DRAFT_KINDS:
+            if topic_id is None:
+                raise Refusal("INVALID_SOURCE", "A data draft needs its subject’s topic")
+            check_subject(db, actor, self._topic(db, actor, topic_id), ref["kind"], ref["id"])
         elif ref["kind"] == "message":
             self._message_access(db, actor, ref.get("id"))
         else:
@@ -166,6 +172,11 @@ class Drafts:
         for name in ("reply_to", "exchange_id", "caret", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr"):
             if name in args:
                 result[name] = args[name]
+        wiki_subject = args.get("wiki_subject")
+        if wiki_subject is not None:
+            if not isinstance(wiki_subject, dict) or set(wiki_subject) != {"wiki_id", "page_id"}:
+                raise Refusal("INVALID_ARGUMENT", "Give the Wiki and page for this message")
+            result["wiki_subject"] = {key: _identifier(value, key) for key, value in wiki_subject.items()}
         if "divergence_reason" in args:
             result["divergence_reason"] = reason(args["divergence_reason"])
         whispers.whispering(result)
@@ -183,9 +194,9 @@ class Drafts:
         topic_composition = _topic_composition(ref, topic_id)
         generation = _identifier(args.get("generation"), "generation")
         row = db.execute("SELECT * FROM drafts WHERE actor_id=? AND id=?", (actor, draft_id)).fetchone()
-        if row is None:
-            self._validate_source_ref(db, actor, ref)
-            if ref["kind"] not in ("new_topic", "topic"):
+        if row is None or ref["kind"] in DATA_DRAFT_KINDS:
+            self._validate_source_ref(db, actor, ref, topic_id)
+            if ref["kind"] not in ("new_topic", "topic", *DATA_DRAFT_KINDS):
                 self._topic(db, actor, topic_id)
         revision = row["revision"] if row else 0
         _revision(envelope.get("expected", {}), "draft_revision", revision)
@@ -197,7 +208,9 @@ class Drafts:
                     not self._keeps_source(db, actor, json.loads(row["payload"]), ref)):
             raise Refusal("REVISION_CONFLICT", "The draft source or generation has changed")
         payload = self._writing(args)
-        if topic_composition:
+        if "wiki_subject" in payload and not topic_composition:
+            raise Refusal("INVALID_ARGUMENT", "Open the topic composer to write about a Wiki page")
+        if topic_composition or ref["kind"] in DATA_DRAFT_KINDS:
             _check_topic_composition(payload)
         # Writing that opens a topic is never a whisper, whatever its source.
         if ref["kind"] == "new_topic" or payload.get("opening") is not None:
@@ -267,13 +280,16 @@ class Drafts:
                 latest = self._latest_dossier_submission(db, writer, row["source_key"], row["topic_id"])
                 if latest and latest["status"] is None and not latest["aside"] and latest["visible"]:
                     raise Refusal("REPLY_ALREADY_PREPARED", "Another device is already sending this open draft")
+        source = snapshot["source_ref"]
+        if source["kind"] in DATA_DRAFT_KINDS:
+            self._validate_source_ref(db, writer, source, row["topic_id"])
         if act is not None:
             self._refuse_if_closed(db, actor, act.workspace)
             self._resolve_reply(db, snapshot, row["topic_id"])
             delegation.check_writing(self, db, actor, self._topic(db, writer, row["topic_id"]), snapshot)
         # The already selected snapshot is the act. A legacy caller can echo
         # the saved version but cannot override it with top-level fields.
-        for name in ("body", "attachments", "quotes", "addressees", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr", "divergence_reason"):
+        for name in ("body", "attachments", "quotes", "addressees", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr", "divergence_reason", "wiki_subject"):
             if name in args and args[name] != snapshot.get(name):
                 raise Refusal("REVISION_CONFLICT", "Save this exact writing before preparing it")
         kept = None
@@ -440,6 +456,8 @@ class Drafts:
         snapshot["source_ref"] = ref
         if topic_composition:
             _check_topic_composition(snapshot)
+        elif "wiki_subject" in snapshot:
+            raise Refusal("INVALID_ARGUMENT", "Open the topic composer to write about a Wiki page")
         elif snapshot.get("reply_to") not in (None, ref["id"]):
             raise Refusal("INVALID_REPLY", "The reply must name its source message")
         if not (snapshot["body"].strip() or snapshot["attachments"]):
@@ -782,17 +800,17 @@ class Drafts:
         row = None if note_only else db.execute("SELECT * FROM drafts WHERE actor_id=? AND source_key=? AND topic_id=?", (actor, key, args.get("topic_id"))).fetchone()
         draft = dict(self._as_shown(db, actor, row["topic_id"], json.loads(row["payload"])), id=row["id"], revision=row["revision"],
                      generation=row["generation"]) if row else None
-        row = None if topic_composition else db.execute("SELECT * FROM notes WHERE actor_id=? AND source_key=?", (actor, key)).fetchone()
+        row = None if topic_composition or args["source_ref"]["kind"] in DATA_DRAFT_KINDS else db.execute("SELECT * FROM notes WHERE actor_id=? AND source_key=?", (actor, key)).fetchone()
         note = dict(json.loads(row["payload"]), id=row["id"], revision=row["revision"]) if row else None
         source_available = True
         try:
-            self._validate_source_ref(db, actor, args["source_ref"])
+            self._validate_source_ref(db, actor, args["source_ref"], args.get("topic_id"))
         except Refusal as exc:
             if exc.code not in ("FORBIDDEN", "PAGE_DELETED") or (draft is None and note is None):
                 raise
             source_available = False
         destination_available = source_available and not note_only
-        if not note_only and args["source_ref"]["kind"] not in ("new_topic", "topic"):
+        if not note_only and args["source_ref"]["kind"] not in ("new_topic", "topic", *DATA_DRAFT_KINDS):
             try:
                 self._topic(db, actor, args.get("topic_id"))
             except Refusal as exc:

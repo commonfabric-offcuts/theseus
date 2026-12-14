@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
+import { newPageSuffix } from '../web/wiki-proposal-count.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
@@ -14,12 +15,16 @@ try {
   const { origin, actor } = await control({ method: 'ready' });
   const topics = [
     { id: 'filing-live', title: 'Live field notes', mode: 'live',
-      facts: [['The gauge was steady.', true], ['The trail was wet.', false], ['A cliff path needs a new page.', 'named']] },
+      facts: [['The gauge was steady.', true], ['The trail was wet.', false], ['A cliff path needs a new page.', 'Cliff trail']] },
     { id: 'filing-off', title: 'Private reading mode', mode: 'off', facts: [['The cairn was rebuilt.', false]] },
     { id: 'filing-empty', title: 'Empty filing queue', mode: 'off', facts: [] },
     { id: 'filing-many', title: 'Full filing queue', mode: 'off',
       facts: Array.from({ length: 25 }, (_, n) => [`Rain gauge reading ${n + 1}.`, false]) },
-    { id: 'filing-named', title: 'A named page', mode: 'off', facts: [['This belongs in the proposed trail page.', 'named']] },
+    { id: 'filing-named', title: 'Named pages', mode: 'off', facts: [
+      ['The cliff trail starts at the bridge.', 'Cliff trail'],
+      ['The cliff trail has a south entrance.', 'CLIFF TRAIL'],
+      ['The ridge trail starts by the trees.', 'Ridge trail'],
+    ] },
   ];
   const home = 'filing-wiki';
   const opened = await control({ method: 'navigation_topics', topics: [...topics, { id: home, title: 'Field wiki' }] });
@@ -61,12 +66,12 @@ try {
     return answer;
   });
   const before = await count();
-  assert.equal(before, 30);
+  assert.equal(before, 32);
   await open(topics[0]);
   assert.equal(reads.some(wikiRead), false, 'opening the topic reads no filing data');
   assert.equal(modules.some(path => path.endsWith('/wiki-filing.mjs')), false, 'the filing sheet is lazy');
   await menuChoice(topics[0], 'File to wiki…');
-  await sheet.getByText(/2 facts for 1 page · 1 without a page · others need new pages/).waitFor();
+  await sheet.getByText(/3 facts for 2 pages · 1 without a page/).waitFor();
   assert.equal(await sheet.getByRole('checkbox', { checked: true }).count(), 0);
   await sheet.getByText('Field guide › Observations', { exact: true }).waitFor();
   await sheet.getByText('NO PAGE YET', { exact: true }).waitFor();
@@ -168,7 +173,7 @@ try {
 
   const [marked] = await Promise.all([receipt('stack.aside'), menuChoice(topics[0], 'Mark done')]);
   assert.ok(marked.result.wiki_offer, JSON.stringify(marked.result));
-  const offer = page.getByRole('button', { name: 'File to wiki (2)', exact: true });
+  const offer = page.getByRole('button', { name: 'File to wiki (3)', exact: true });
   await offer.waitFor();
   if (phone) {
     const message = page.locator('.wiki-filing-done-notice .dossier-notice-line');
@@ -177,7 +182,7 @@ try {
   }
   await page.screenshot({ path: join(out, engine + '-mark-done.png'), animations: 'disabled' });
   await press(offer);
-  await sheet.getByText(/2 facts for 1 page · 1 without a page · others need new pages/).waitFor();
+  await sheet.getByText(/3 facts for 2 pages · 1 without a page/).waitFor();
   await press(sheet.getByRole('button', { name: 'Close', exact: true }));
 
   await open(topics[1]);
@@ -198,11 +203,16 @@ try {
   await sheet.getByText('Nothing from Fixture conversation filing-empty is waiting in Field wiki.', { exact: true }).waitFor();
   assert.equal(await sheet.getByRole('checkbox').count(), 0);
   assert.equal(commands.filter(command => command.kind === 'wiki.file_dossier').length, 0);
+  const eligible = await control({ method: 'agent_view', actor, name: 'wiki_dossier_wikis',
+    args: { message_id: topics[2].root } });
+  const keeper = eligible.items.find(item => item.id === wiki_id).keeper_name;
+  assert.ok(keeper);
   const [asked] = await Promise.all([
-    receipt('wiki.file_dossier'), press(sheet.getByRole('button', { name: 'Ask archivist to read it', exact: true })),
+    receipt('wiki.file_dossier'), press(sheet.getByRole('button', { name: 'Ask ' + keeper + ' to read it', exact: true })),
   ]);
+  assert.equal(asked.result.keeper_name, keeper);
   await sheet.waitFor({ state: 'hidden' });
-  await page.getByText(/Asked archivist to read .* its facts will wait in Proposed/).waitFor();
+  await page.getByText('Asked ' + keeper + ' to read', { exact: false }).waitFor();
   const requests = commands.filter(command => command.kind === 'wiki.file_dossier');
   assert.equal(requests.length, 1);
   assert.deepEqual(requests[0].target, { wiki_id, message_id: topics[2].root });
@@ -226,14 +236,48 @@ try {
   await press(sheet.getByRole('button', { name: 'Close', exact: true }));
   await open(topics[4]);
   await menuChoice(topics[4], 'File to wiki…');
-  await sheet.getByText("The facts archivist found here need new pages, which File to wiki can't make yet.", { exact: true }).waitFor();
-  assert.equal(await sheet.getByRole('checkbox').count(), 0);
-  assert.equal(await sheet.getByRole('button', { name: 'Ask archivist to read it', exact: true }).count(), 0);
-  await press(sheet.getByRole('button', { name: 'Close', exact: true }));
+  await sheet.getByText(/3 facts for 2 pages/).waitFor();
+  assert.equal(await sheet.getByText('NEW PAGE › Observations', { exact: true }).count(), 3);
+  assert.equal(await sheet.locator('.wiki-filing-page-name').getByText('Cliff trail', { exact: true }).count(), 1);
+  assert.equal(await sheet.locator('.wiki-filing-page-name').getByText('Ridge trail', { exact: true }).count(), 1);
+  assert.doesNotMatch(await sheet.innerText(), /others need new pages|can’t make yet|can't make yet/);
+  assert.equal(await sheet.getByRole('checkbox').count(), 3);
+  assert.equal(await sheet.getByRole('button', { name: /^Ask / }).count(), 0);
+  const [cliff, sameCliff, ridge] = topics[4].facts.map(([name]) => sheet.getByRole('checkbox', { name, exact: false }));
+  await press(cliff);
+  await sheet.getByRole('button', { name: 'Record 1 · 1 new page', exact: true }).waitFor();
+  await press(sameCliff);
+  await sheet.getByRole('button', { name: 'Record 2 · 1 new page', exact: true }).waitFor();
+  await press(ridge);
+  const recordPages = sheet.getByRole('button', { name: 'Record 3 · 2 new pages', exact: true });
+  await recordPages.waitFor();
+  const tonight = await control({ method: 'agent_view', actor, name: 'knowledge_proposed', args: { wiki_id, tonight: true } });
+  assert.equal(tonight.new_page_count, 2);
+  assert.ok((await recordPages.textContent()).endsWith(newPageSuffix(tonight.new_page_count)));
+  await page.screenshot({ path: join(out, engine + '-filing-new-pages.png'), animations: 'disabled' });
+  const [recordedPages] = await Promise.all([receipt('knowledge.record_proposed'), press(recordPages)]);
+  assert.equal(recordedPages.result.created_page_ids.length, 2);
+  const filedPages = page.locator('.kept-dossier-toast').filter({ hasText: 'Filed 3 facts from' });
+  await Promise.all([receipt('knowledge.record_undo'), press(filedPages.getByRole('button', { name: 'Undo', exact: true }))]);
+  assert.equal(await count(), before);
+
+  await open({ id: home });
+  await press(page.getByRole('tab', { name: /^Knowledge/ }));
+  await press(page.getByRole('button', { name: 'Field wiki', exact: true }));
+  await press(page.getByRole('button', { name: `✦ Proposed · ${before}`, exact: true }));
+  const groupHeading = page.locator('.wiki-proposal-queue').getByRole('heading', { name: /· 3 · 2 new pages$/ });
+  const group = page.locator('.wiki-proposal-list').getByRole('heading', { name: /filing-named/ });
+  // The newest facts fit the first Proposed page, and the group matches the filing selection and Tonight count.
+  await groupHeading.waitFor();
+  assert.equal(await group.count(), 1);
+  assert.ok((await group.textContent()).endsWith(newPageSuffix(tonight.new_page_count)));
+  await page.locator('.wiki-proposal-list').getByText('New page · Cliff trail › Observations', { exact: true }).waitFor();
+  await page.locator('.wiki-proposal-list').getByText('New page · Ridge trail › Observations', { exact: true }).waitFor();
+  await page.screenshot({ path: join(out, engine + '-proposed-new-pages.png'), animations: 'disabled' });
   await open(noWiki);
   await menuChoice(noWiki, 'File to wiki…');
   await sheet.getByText('No wiki in this outcome yet.', { exact: true }).waitFor();
-  assert.equal(await sheet.getByRole('button', { name: 'Ask archivist to read it', exact: true }).count(), 0);
+  assert.equal(await sheet.getByRole('button', { name: /^Ask / }).count(), 0);
   console.log(`${engine}: lazy filing, Record recovery after Close and topic switches, Undo, Live and Off, keeper Ask, and long list passed`);
 } finally {
   await browser?.close();

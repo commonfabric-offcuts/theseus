@@ -2,27 +2,107 @@ from __future__ import annotations
 
 import uuid
 
-from .contract import Refusal, _identifier, _revision
-from .knowledge import _knowledge_text
+from .changes import latest_workspace_resource_change
+from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size, _revision, organises
+from .knowledge import RESEARCH_AGENT_KEY, _knowledge_text
 from .delivery import _now_ms
+from .operation_records import committed_result
 
 
 PURPOSES = ('keeps', 'learns')
 CADENCES = ('nightly', 'weekly', 'on_request', 'paused')
 READING_MODES = ('off', 'nightly', 'live')
 SETTINGS = {'name', 'keeps', 'keeper_id', 'cadence', 'approve_first'}
+SETUP_KEEPER_LIMIT = 10
 
 READY_AGENT = """a.kind='agent' AND a.enabled=1
     AND (s.id IS NULL OR (s.state='ready' AND s.end_state IS NULL))"""
 
+SETUP_KEEPERS = """
+    SELECT a.id,substr(a.name,1,128) AS name
+    FROM topics t INDEXED BY workspace_topics
+    CROSS JOIN knowledge_wikis wiki INDEXED BY knowledge_wiki_topic ON wiki.topic_id=t.id
+    CROSS JOIN actors a ON a.id=wiki.keeper_id
+    LEFT JOIN hosted_seats s ON s.agent_id=a.id
+    WHERE t.workspace_id=:workspace AND wiki.workspace_id=:workspace
+      AND wiki.mode='keeps' AND wiki.state='current'
+      AND (a.id=:owner OR EXISTS (
+          SELECT 1 FROM workspace_members m WHERE m.workspace_id=:workspace AND m.actor_id=a.id))
+      AND """ + READY_AGENT + """
+    GROUP BY a.id
+    ORDER BY MIN(CASE WHEN t.id=:topic THEN 0 ELSE 1 END),a.id
+    LIMIT :limit
+"""
+
+
+SETUP_RESEARCHERS = """
+    SELECT a.id,substr(a.name,1,128) AS name
+    FROM (SELECT actor_id FROM workspace_members WHERE workspace_id=:workspace
+          UNION SELECT :owner) team
+    CROSS JOIN actors a ON a.id=team.actor_id
+    LEFT JOIN hosted_seats s ON s.agent_id=a.id
+    WHERE """ + READY_AGENT + """
+    ORDER BY a.id LIMIT :limit
+"""
+
+
+# Owners are in the same indexed membership set. Reading one outcome
+# at a time lets SQLite stream the topic order and stop at the page limit.
+KEEPER_OUTCOMES = """
+    SELECT m.workspace_id,r.value AS researcher
+    FROM workspace_members m INDEXED BY actor_workspaces
+    LEFT JOIN metadata r ON r.key=:research_key || m.workspace_id
+    WHERE m.actor_id=:actor AND m.workspace_id>=:workspace
+      AND EXISTS (
+          SELECT 1 FROM actors a LEFT JOIN hosted_seats s ON s.agent_id=a.id
+          WHERE a.id=:actor AND a.kind='agent' AND a.enabled=1
+            AND (s.id IS NULL OR (s.state='ready' AND s.end_state IS NULL))
+      )
+    ORDER BY m.workspace_id
+"""
+
+KEPT_WIKIS = """
+    SELECT k.id,k.workspace_id,k.topic_id,k.name,k.mode AS purpose,k.purpose AS keeps,k.cadence,k.last_run_ms
+    FROM topics t INDEXED BY workspace_topics
+    CROSS JOIN knowledge_wikis k INDEXED BY knowledge_wiki_topic ON k.topic_id=t.id AND k.workspace_id=:workspace
+      AND k.id>=CASE WHEN t.id=:topic THEN :wiki ELSE '' END
+    WHERE t.workspace_id=:workspace AND t.id>=:topic AND (t.id,k.id)>(:topic,:wiki)
+      AND k.state='current'
+      AND CASE WHEN k.mode='learns' THEN coalesce(k.keeper_id,:researcher) ELSE k.keeper_id END=:actor
+    ORDER BY t.id,k.id LIMIT :limit
+"""
+
+KEPT_TOPICS = """
+    SELECT p.topic_id,t.workspace_id,substr(t.title,1,:title_limit) AS title,r.mode
+    FROM topic_participants p INDEXED BY participant_topics
+    CROSS JOIN topics t ON t.id=p.topic_id
+    CROSS JOIN knowledge_reading_modes r ON r.topic_id=p.topic_id AND r.keeper_id=p.actor_id
+    WHERE p.actor_id=:actor AND p.active=1 AND p.topic_id>:topic AND r.mode IN ('nightly','live')
+      AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id=t.workspace_id AND m.actor_id=:actor)
+    ORDER BY p.topic_id LIMIT :limit
+"""
+
+
+def kept_cursor(section, cursor):
+    if section == 'topics':
+        _identifier(cursor, 'reading topic cursor')
+        return
+    if section != 'wikis' or not isinstance(cursor, list) or len(cursor) != 3:
+        raise Refusal('INVALID_ARGUMENT', 'Use a cursor from the preceding page and its section')
+    for key, value in zip(('outcome', 'topic', 'Wiki'), cursor):
+        _identifier(value, key + ' cursor')
+
 
 class WikiRecords:
-    def _wiki(self, db, actor, wiki_id):
+    def _wiki_may_create(self, db, topic, actor):
+        return (topic['creator_id'] == actor or organises(topic, actor)) and not self._closed(db, topic['workspace_id'])
+
+    def _wiki(self, db, actor, wiki_id, *, include_archived=False):
         wiki = db.execute(
-            "SELECT * FROM knowledge_wikis WHERE id=? AND state='current'",
+            "SELECT * FROM knowledge_wikis WHERE id=?",
             (_identifier(wiki_id, 'wiki_id'),),
         ).fetchone()
-        if wiki is None:
+        if wiki is None or (wiki['state'] != 'current' and not (include_archived and wiki['state'] == 'archived')):
             raise Refusal('FORBIDDEN', 'No permission for this wiki')
         self._workspace(db, actor, wiki['workspace_id'])
         return wiki
@@ -45,6 +125,13 @@ class WikiRecords:
         self._workspace(db, keeper, workspace_id)
         return available
 
+    @staticmethod
+    def _wiki_keeper_name(db, keeper):
+        if keeper is None:
+            return None
+        name = db.execute("SELECT substr(name,1,128) FROM actors WHERE id=?", (keeper,)).fetchone()
+        return name[0] if name else None
+
     def _available_wiki_keeper(self, db, keeper, workspace_id):
         if keeper is None:
             return None
@@ -60,6 +147,11 @@ class WikiRecords:
         if keeper is None:
             keeper = self._research_agent(db, wiki['workspace_id'])
         return self._available_wiki_keeper(db, keeper, wiki['workspace_id'])
+
+    def _wiki_message_keeper(self, db, wiki):
+        if wiki["mode"] == "learns":
+            return self._wiki_researcher(db, wiki)
+        return self._available_wiki_keeper(db, wiki["keeper_id"], wiki["workspace_id"])
 
     def _wiki_settings(self, db, topic, args, wiki=None):
         values = {
@@ -85,10 +177,13 @@ class WikiRecords:
 
     def _command_wiki_create(self, db, actor, envelope):
         args, target = envelope['args'], envelope['target']
-        if set(target) != {'topic_id'} or set(args) - SETTINGS - {'purpose'} or args.get('purpose') not in PURPOSES:
+        if set(target) != {'topic_id'} or set(args) - SETTINGS - {'purpose', 'from_suggestion'} or args.get('purpose') not in PURPOSES:
             raise Refusal('INVALID_ARGUMENT', 'Give the Wiki topic, name and purpose')
         topic = self._wiki_topic(db, actor, target['topic_id'], manage=True)
         values = self._wiki_settings(db, topic, args)
+        suggestion = None
+        if 'from_suggestion' in args:
+            suggestion = self._wiki_suggestion_create_source(db, actor, topic, args['from_suggestion'])
         wiki_id = 'wiki-' + uuid.uuid4().hex
         db.execute(
             "INSERT INTO knowledge_wikis (id,workspace_id,topic_id,name,mode,purpose,keeper_id,cadence,approve_first) "
@@ -96,7 +191,14 @@ class WikiRecords:
             dict(values, id=wiki_id, workspace=topic['workspace_id'], topic=topic['id'], mode=args['purpose']),
         )
         version, affected = self._wiki_changed(db, topic, wiki_id)
-        return {'wiki_id': wiki_id, 'topic_revision': version}, affected
+        result = {'wiki_id': wiki_id, 'topic_revision': version}
+        if suggestion is not None:
+            source_wiki, rows = suggestion
+            result['moved_facts'], changes = self._move_wiki_suggestion(
+                db, actor, envelope['operation_id'], source_wiki, rows, wiki_id,
+            )
+            affected.extend(changes)
+        return result, affected
 
     def _command_wiki_update(self, db, actor, envelope):
         args, target = envelope['args'], envelope['target']
@@ -115,6 +217,37 @@ class WikiRecords:
         )
         version, affected = self._wiki_changed(db, topic, wiki['id'])
         return {'wiki_id': wiki['id'], 'topic_revision': version}, affected
+
+    def _set_wiki_state(self, db, topic, wiki_id, state):
+        db.execute("UPDATE knowledge_wikis SET state=? WHERE id=?", (state, wiki_id))
+        revision, affected = self._wiki_changed(db, topic, wiki_id)
+        return {'wiki_id': wiki_id, 'state': state, 'topic_revision': revision}, affected
+
+    def _command_wiki_archive(self, db, actor, envelope):
+        target = envelope['target']
+        if set(target) != {'wiki_id'} or envelope['args']:
+            raise Refusal('INVALID_ARGUMENT', 'Name the Wiki to archive')
+        wiki = self._wiki(db, actor, target['wiki_id'])
+        topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
+        _revision(envelope['expected'], 'topic_revision', topic['version'])
+        return self._set_wiki_state(db, topic, wiki['id'], 'archived')
+
+    def _command_wiki_restore(self, db, actor, envelope):
+        target = envelope['target']
+        if set(target) != {'wiki_id', 'operation_id'} or envelope['args']:
+            raise Refusal('INVALID_ARGUMENT', 'Name the Wiki and Archive operation to undo')
+        wiki = self._wiki(db, actor, target['wiki_id'], include_archived=True)
+        topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
+        archived = committed_result(db, actor, target['operation_id'], 'wiki.archive')
+        if archived.get('wiki_id') != wiki['id'] or archived.get('state') != 'archived':
+            raise Refusal('FORBIDDEN', 'No committed Archive of yours to undo for this Wiki')
+        # A new message or another Wiki can advance the topic independently.
+        change = latest_workspace_resource_change(db, wiki['workspace_id'], 'knowledge_wiki', wiki['id'])
+        revision = change['version'] if change else 0
+        _revision(envelope['expected'], 'topic_revision', revision)
+        if wiki['state'] != 'archived' or archived['topic_revision'] != revision:
+            raise Refusal('REVISION_CONFLICT', 'The Wiki changed after this Archive')
+        return self._set_wiki_state(db, topic, wiki['id'], 'current')
 
     def _command_wiki_ran(self, db, actor, envelope):
         if set(envelope['target']) != {'wiki_id'} or envelope['args']:
@@ -178,16 +311,72 @@ class WikiRecords:
     def _view_knowledge_wiki(self, db, actor, args):
         wiki = self._wiki(db, actor, args.get('wiki_id'))
         topic = self._wiki_topic(db, actor, wiki['topic_id'])
+        keeper = self._available_wiki_keeper(db, wiki['keeper_id'], wiki['workspace_id'])
         return {
             'instance_id': self.instance_id,
             'wiki': {
                 'id': wiki['id'], 'workspace_id': wiki['workspace_id'], 'topic_id': wiki['topic_id'],
                 'name': wiki['name'], 'purpose': wiki['mode'], 'keeps': wiki['purpose'],
-                'keeper_id': wiki['keeper_id'], 'cadence': wiki['cadence'], 'last_run_ms': wiki['last_run_ms'],
+                'keeper_id': wiki['keeper_id'], 'keeper_name': self._wiki_keeper_name(db, wiki['keeper_id']),
+                'cadence': wiki['cadence'], 'last_run_ms': wiki['last_run_ms'],
                 'approve_first': bool(wiki['approve_first']),
             },
             'topic_revision': topic['version'],
+            'can_update': self._wiki_may_create(db, topic, actor),
+            'reachable_keeper_name': keeper['name'] if keeper else None,
         }
+
+    def _view_knowledge_wiki_setup(self, db, actor, args):
+        topic = self._wiki_topic(db, actor, args.get('topic_id'))
+        workspace = topic['workspace_id']
+        can_create = self._wiki_may_create(db, topic, actor)
+        researcher = self._available_wiki_keeper(db, self._research_agent(db, workspace), workspace)
+        keepers = db.execute(SETUP_KEEPERS, {
+            'workspace': workspace, 'owner': topic['owner_id'],
+            'topic': topic['id'], 'limit': SETUP_KEEPER_LIMIT,
+        })
+        researchers = db.execute(SETUP_RESEARCHERS, {
+            'workspace': workspace, 'owner': topic['owner_id'], 'limit': LIMITS['workspace_members'],
+        }).fetchall() if can_create else []
+        return {
+            'instance_id': self.instance_id, 'topic_id': topic['id'], 'can_create': can_create,
+            'research_agent': dict(researcher) if researcher is not None else None,
+            'keepers': [dict(keeper) for keeper in keepers],
+            'researchers': [dict(agent) for agent in researchers],
+        }
+
+    def _view_knowledge_kept(self, db, actor, args):
+        section = args.get('section')
+        if section not in (None, 'wikis', 'topics'):
+            raise Refusal('INVALID_ARGUMENT', 'Choose the wikis or topics section')
+        limit = _page_size(args)
+        # Reserve the outer JSON framing, then share its remaining budget
+        # across the sections being returned.
+        sections = (section,) if section is not None else ('wikis', 'topics')
+        result = dict(instance_id=self.instance_id, **{name: {} for name in sections})
+        framing_bytes = len(_json(result).encode('utf-8')) - 2 * len(sections)
+        byte_limit = (LIMITS['summary_utf8_bytes'] - framing_bytes) // len(sections)
+        if section in (None, 'wikis'):
+            workspace, topic, wiki = args.get('cursor', ['', '', ''])
+            rows = []
+            outcomes = db.execute(KEEPER_OUTCOMES,
+                                  dict(actor=actor, workspace=workspace, research_key=RESEARCH_AGENT_KEY))
+            for outcome in outcomes:
+                outcome_id = outcome['workspace_id']
+                after_topic, after_wiki = (topic, wiki) if outcome_id == workspace else ('', '')
+                rows.extend(db.execute(KEPT_WIKIS, dict(actor=actor, workspace=outcome_id,
+                                                        researcher=outcome['researcher'], topic=after_topic,
+                                                        wiki=after_wiki, limit=limit + 1 - len(rows))).fetchall())
+                if len(rows) > limit:
+                    break
+            result['wikis'] = _bounded_page({}, rows, limit, dict,
+                                            lambda row: [row['workspace_id'], row['topic_id'], row['id']],
+                                            byte_limit=byte_limit)
+        if section in (None, 'topics'):
+            rows = db.execute(KEPT_TOPICS, dict(actor=actor, topic=args.get('cursor', ''), limit=limit + 1,
+                                                title_limit=LIMITS['topic_list_title_chars'])).fetchall()
+            result['topics'] = _bounded_page({}, rows, limit, dict, 'topic_id', byte_limit=byte_limit)
+        return result
 
     def _view_knowledge_reading_mode(self, db, actor, args):
         topic = self._wiki_topic(db, actor, args.get('topic_id'))
