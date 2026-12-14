@@ -15,10 +15,12 @@ export class WikiProposed {
     this.selected = new Map();
     this.proposed = queueState();
     this.aside = queueState();
-    this.tonight = !options.showSetAside;
+    this.tonight = !options.showSetAside && !options.offerPage;
     this.asideOpen = Boolean(options.showSetAside);
 
-    const heading = this.node('h2', 'wiki-page-title', 'Proposed');
+    const heading = this.offerPage
+      ? this.node('h3', 'knowledge-small-caps', this.keeperName ? this.keeperName + '’s offer' : 'Wiki offer')
+      : this.node('h2', 'wiki-page-title', 'Proposed');
     heading.tabIndex = -1;
     this.filters = [this.button('Tonight', () => this.filter(true)), this.button('All', () => this.filter(false))];
     const filter = this.node('div', 'wiki-proposal-filters');
@@ -34,7 +36,12 @@ export class WikiProposed {
     this.dismiss = this.button('Dismiss', () => this.start('dismiss'));
     this.retry = this.button('Retry same change', () => this.save());
     const actions = this.node('div', 'wiki-proposal-actions');
-    actions.append(this.record, this.dismiss, this.retry);
+    if (this.offerPage) {
+      this.defer = this.button('Not now', this.notNow);
+      this.record.classList.add('wiki-offer-record');
+      this.offered = new Set();
+      actions.append(this.defer, this.record, this.retry);
+    } else actions.append(this.record, this.dismiss, this.retry);
 
     this.asideToggle = this.button('', () => this.toggleAside(), 'wiki-proposal-aside-toggle');
     this.asideToggle.setAttribute('aria-expanded', 'false');
@@ -46,14 +53,16 @@ export class WikiProposed {
     this.moreAside = this.button('More set-aside facts', () => this.load(this.aside, true, true));
     this.retryAside = this.button('Retry set-aside facts', () => this.load(this.aside, true));
     this.asidePanel.append(this.asideStatus, this.asideList, this.moreAside, this.retryAside);
-    const root = this.node('section', 'wiki-proposal-queue');
-    root.append(this.node('p', 'knowledge-small-caps', 'Wiki'), heading,
+    const root = this.node('section', this.offerPage ? 'wiki-page-offer' : 'wiki-proposal-queue');
+    if (this.offerPage) root.append(heading, this.status, this.list, this.more, this.retryRead, actions);
+    else root.append(this.node('p', 'knowledge-small-caps', 'Wiki'), heading,
       this.node('p', 'wiki-proposal-intro',
-        'Facts archivist found in dossiers and in topics it follows. Nothing joins a page until you tick it.'),
+        (this.keeperName ? this.keeperName + ' finds facts in dossiers and in topics they follow.'
+          : 'Facts found in dossiers and followed topics.') + ' Nothing joins a page until you tick it.'),
       filter, this.status, this.list, this.more, this.retryRead, this.asideToggle, this.asidePanel, actions);
     this.host.replaceChildren(root);
     this.updateControls();
-    heading.focus({ preventScroll: true });
+    if (!this.offerPage) heading.focus({ preventScroll: true });
   }
 
   node(tag, classes = '', text = '') {
@@ -82,7 +91,7 @@ export class WikiProposed {
   }
 
   refresh() {
-    return Promise.all([this.load(this.proposed), this.load(this.aside, true)]);
+    return this.offerPage ? this.load(this.proposed) : Promise.all([this.load(this.proposed), this.load(this.aside, true)]);
   }
 
   filter(tonight) {
@@ -105,11 +114,14 @@ export class WikiProposed {
     try {
       const answer = await this.read('knowledge_proposed', {
         wiki_id: this.wikiId, include_labels: true, limit: LIMIT,
-        ...(setAside ? { set_aside: true } : { tonight: this.tonight }),
+        ...(this.offerPage ? { request_page_id: this.offerPage } :
+          setAside ? { set_aside: true } : { tonight: this.tonight }),
         ...(cursor ? { cursor } : {}),
       }, controller.signal, current);
       if (!current()) return;
-      if (answer.wiki_id !== this.wikiId || answer.partial) throw Error('Couldn’t read the Wiki proposals.');
+      if (answer.wiki_id !== this.wikiId || answer.partial || this.offerPage && answer.request_page_id !== this.offerPage) {
+        throw Error('Couldn’t read the Wiki proposals.');
+      }
       if (!cursor) queue.groups.clear();
       for (const group of answer.groups) {
         const key = group.notebook ? JSON.stringify([group.notebook.ref, group.notebook.revision]) : group.dossier_id;
@@ -127,6 +139,12 @@ export class WikiProposed {
           if (visible.get(id)?.fact_revision !== kept.fact_revision || visible.get(id)?.available === false) this.selected.delete(id);
         }
         if (!this.tonight) this.countChanged(queue.count);
+      }
+      // The person asked for these, so each row starts ticked. A row they untick stays that way.
+      if (this.offerPage) for (const group of queue.groups.values()) for (const fact of group.facts) {
+        if (this.offered.has(fact.fact_id) || fact.available === false || this.selected.size >= LIMIT) continue;
+        this.offered.add(fact.fact_id);
+        this.selected.set(fact.fact_id, selection(fact));
       }
       this.paint(setAside);
     } catch (error) {
@@ -159,7 +177,10 @@ export class WikiProposed {
       const label = group.dossier_title || group.notebook?.title;
       const title = label ? 'From ' + label : 'Proposals';
       const counts = ' · ' + group.facts.length.toLocaleString() + newPageSuffix(newPageCount(group.facts));
-      header.append(this.node('h3', 'knowledge-small-caps', title + counts));
+      const heading = this.node('h3', this.offerPage ? 'wiki-offer-source' : 'knowledge-small-caps',
+        this.offerPage ? title : title + counts);
+      if (this.offerPage) heading.title = title;
+      header.append(heading);
       if (group.dossier_id && group.topic_id) {
         const link = this.node('a', 'knowledge-link', 'open dossier ↗');
         link.href = routeHref({ kind: 'topic', id: group.topic_id, message: group.dossier_id });
@@ -185,7 +206,14 @@ export class WikiProposed {
       const from = [fact.move?.from?.page_title, fact.move?.from?.section].filter(Boolean).join(' › ');
       words.prepend(from ? 'Move from ' + from + ' · ' : 'Move · ');
     }
-    copy.append(this.node('span', 'knowledge-small-caps wiki-proposal-destination', destination), ' ', words);
+    if (this.offerPage) {
+      const page = fact.page_title || fact.new_page?.name || 'No page yet';
+      const place = [page, fact.field].filter(Boolean).join(' · ');
+      const value = fact.kind === 'fact' ? fact.value ?? words.textContent : words.textContent;
+      words.textContent = value + (fact.section ? ' → ' + fact.section : '');
+      copy.append(this.node('span', 'knowledge-small-caps wiki-proposal-destination', place), ' ', words);
+      if (!fact.page_id && fact.new_page) copy.append(this.node('span', 'knowledge-small-caps', ' · new page'));
+    } else copy.append(this.node('span', 'knowledge-small-caps wiki-proposal-destination', destination), ' ', words);
     const evidence = this.node('div', 'wiki-proposal-evidence');
     const why = setAside ? fact.aside_reason : fact.why;
     if (why) evidence.append(this.node('span', 'wiki-proposal-why', why));
@@ -237,6 +265,12 @@ export class WikiProposed {
     const selected = this.selected.size;
     const pending = this.pendingActions.get(this.pendingKey);
     const locked = Boolean(pending);
+    if (this.offerPage) {
+      this.host.hidden = !this.proposed.count && !this.proposed.error && !pending;
+      const label = 'Record ' + selected;
+      if (this.record.textContent !== label) this.record.textContent = label;
+      this.defer.disabled = locked;
+    }
     this.filters.forEach((button, index) => {
       button.setAttribute('aria-pressed', String((index === 0) === this.tonight));
       button.disabled = locked;
@@ -372,6 +406,7 @@ export class WikiProposed {
 
   notice(words, undo, label = 'Undo') {
     showDossierUndo(this.doc, words, undo, undefined, label, {
+      ...(this.offerPage ? { duration: 6000 } : {}),
       onNotice: notice => notice.classList.add('wiki-proposal-notice'),
     });
   }

@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import io
+from pathlib import Path
 from unittest.mock import patch
 
+from aim_next import cli
 from aim_next import store as core
+from aim_next.profile import write_profile
 from reader_fixture import ReaderCase
 
 
@@ -58,6 +61,36 @@ class DataSubjectCase(ReaderCase):
         self.assertNotIn("error", messages, messages)
         return {message["id"]: message for message in messages["items"]}
 
+    def test_wiki_subject_is_frozen_and_rechecks_the_keeper_before_sending(self):
+        wiki = self.committed(self.command("wiki.create", {
+            "name": "Household", "purpose": "keeps", "keeper_id": "agent-a",
+        }, {"topic_id": "t1"}))["wiki_id"]
+        page = self.committed(self.command("knowledge.wiki_page_create", {
+            "name": "Sam Rivera", "kind": "Person", "allow_duplicate": False, "instructions": "",
+            "attachments": [], "photo_ref": None,
+        }, {"wiki_id": wiki}))["page_id"]
+        subject = {"wiki_id": wiki, "page_id": page}
+        saved = self.committed(self.command("draft.save", {
+            "source_ref": {"kind": "topic", "id": "t1"}, "topic_id": "t1", "generation": "wiki-draft",
+            "body": "Start a travel section.", "addressees": ["agent-a"], "intent": "tell",
+            "wiki_subject": subject,
+        }, {"draft_id": "wiki-draft"}, {"draft_revision": 0}))
+        self.committed(self.prepare("wiki-draft", "t1", revision=saved["draft_revision"],
+                                    submission="wiki-submission", send_op="wiki-send"))
+        version = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
+        self.committed(self.command("wiki.update", {"keeper_id": "agent-b"}, {"wiki_id": wiki},
+                                    {"topic_revision": version}))
+        before = self.public_state()
+        self.rejected(self.command("message.send", {"submission_id": "wiki-submission"},
+                                   {"topic_id": "t1"}, op="wiki-send"), "INVALID_RECIPIENT")
+        self.assertEqual(self.public_state(), before)
+        self.assertEqual(self.sql("SELECT * FROM message_data_subjects"), [])
+        self.rejected(self.store.view("outsider", "knowledge_proposed",
+                                     {"wiki_id": wiki, "request_page_id": page}), "FORBIDDEN")
+        self.rejected(self.store.view("owner", "knowledge_proposed", {
+            "wiki_id": wiki, "request_page_id": page, "table": {"page_id": page, "section": "Travel"},
+        }), "INVALID_ARGUMENT")
+
     def test_paginated_messages_and_count_follow_visible_dossiers(self):
         subject = {"kind": "fact", "ref": self.add_fact()}
         root = self.committed(self.post([subject]))["message_id"]
@@ -80,6 +113,30 @@ class DataSubjectCase(ReaderCase):
         self.committed(self.command("message.retract", target={"message_id": one}))
         self.assertEqual([item["message_id"] for item in self.about(subject, actor="agent-a")["items"]], [root])
         self.assertNotIn("subjects", self.feed()[one])
+
+    def test_keeper_reads_the_page_and_wiki_names_and_ids_in_the_cli(self):
+        wiki = self.committed(self.command("wiki.create", {
+            "name": "Household", "purpose": "keeps", "keeper_id": "agent-a",
+        }, {"topic_id": "t1"}))["wiki_id"]
+        page = self.committed(self.command("knowledge.wiki_page_create", {
+            "name": "Sam Rivera", "kind": "Person", "allow_duplicate": False, "instructions": "",
+            "attachments": [], "photo_ref": None,
+        }, {"wiki_id": wiki}))["page_id"]
+        message = self.committed(self.post([{"kind": "page", "ref": page}, {"kind": "wiki", "ref": wiki}],
+                                           intent="tell", addressees=["agent-a"]))["message_id"]
+        self.participation("other-reader", True)
+        printed = "  (about page Sam Rivera %s, in wiki Household %s)\n" % (page, wiki)
+        for actor in ("agent-a", "other-reader"):
+            profile = Path(self.temp.name) / (actor + ".json")
+            write_profile(profile, self.path, "test-instance", actor, binding=self.binding)
+            out, err = io.StringIO(), io.StringIO()
+            self.assertEqual(cli.main(["--profile", str(profile), "read", "t1"], stdout=out, stderr=err),
+                             0, err.getvalue())
+            self.assertIn(message, out.getvalue())
+            self.assertEqual(printed in out.getvalue(), actor == "agent-a")
+            if actor == "other-reader":
+                self.assertNotIn(page, out.getvalue())
+                self.assertNotIn(wiki, out.getvalue())
 
     def test_topic_participant_without_workspace_access_cannot_post_or_see_fact_subject(self):
         subject = {"kind": "fact", "ref": self.add_fact()}
