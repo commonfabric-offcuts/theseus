@@ -33,13 +33,27 @@ PHASES="evidence dossier card"
 EXTRA=$(/usr/bin/python3 -I -c '
 import json, sys
 spec = json.load(open(sys.argv[1]))
-items = spec["items"]
-if not items or any(type(item) is not int or item < 1 for item in items) or str(items[0]) != sys.argv[2]:
+items = spec.get("items")
+if (
+    not isinstance(items, list)
+    or not items
+    or any(type(item) is not int or item < 1 for item in items)
+    or len(set(items)) != len(items)
+    or str(items[0]) != sys.argv[2]
+):
     sys.exit("STOP: the landing specification names different items")
-if "source_piece_ids" in spec or sys.argv[3] == "--judged":
+if "source_piece_ids" in spec:
+    if not (2 <= len(items) <= 8):
+        sys.exit("STOP: the landing specification names too many group items")
+    print(" ".join(map(str, items[1:])))
+elif sys.argv[3] == "--judged":
     print(" ".join(map(str, items[1:])))
 ' "$F/SPEC.json" "$ITEM" "$MODE") || exit 2
-for other in $EXTRA; do PHASES="$PHASES card-$other"; done
+EXTRA_ITEMS=()
+if [ -n "$EXTRA" ]; then
+  IFS=' ' read -r -a EXTRA_ITEMS <<< "$EXTRA"
+  for other in "${EXTRA_ITEMS[@]}"; do PHASES="$PHASES card-$other"; done
+fi
 PHASES="$PHASES on-live verify cleanup"
 finish() { phases "$P" $PHASES; seal "$P"; echo "$1"; exit "$2"; }
 PUBLISHED=no
@@ -55,10 +69,12 @@ if [ "$PUBLISHED" = no ]; then
   step "$P" evidence "Evidence:" "${EVIDENCE[@]}" || finish "NOT PUBLISHED $ITEM: evidence; see $P" 3
   step "$P" dossier "posted" bash "$K/post_dossier.sh" "$REL" "$ITEM" || finish "NOT PUBLISHED $ITEM: dossier; see $P" 3
   step "$P" card "on the page:" /usr/bin/python3 -I "$K/cards_add.py" "$ITEM" "$REL" || finish "NOT PUBLISHED $ITEM: card; see $P" 3
-  for other in $EXTRA; do
-    step "$P" "card-$other" "on the page:" /usr/bin/python3 -I "$K/cards_add.py" "$other" "$REL" ||
-      finish "NOT PUBLISHED $other: card; see $P" 3
-  done
+  if [ -n "$EXTRA" ]; then
+    for other in "${EXTRA_ITEMS[@]}"; do
+      step "$P" "card-$other" "on the page:" /usr/bin/python3 -I "$K/cards_add.py" "$other" "$REL" ||
+        finish "NOT PUBLISHED $other: card; see $P" 3
+    done
+  fi
   ON_LIVE=$(cfg on_live)
   if [ -n "$ON_LIVE" ]; then step "$P" on-live "" bash -c "$ON_LIVE \"\$1\" \"live \$2\"" on-live "$ITEM" "$REL" || finish "NOT PUBLISHED $ITEM: on_live; see $P" 3; fi
   printf '%s\n' "$REL" > "$P/published-release" || finish "PUBLISHED $ITEM. Could not record publication in $P." 3
