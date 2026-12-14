@@ -58,6 +58,9 @@ AGENT_SET_ASIDE = """EXISTS (SELECT 1 FROM knowledge_links marker
     WHERE marker.fact_id=f.id AND marker.rel='set_aside_by' AND marker.target_kind='actor'
     AND marker.target_id=f.author_id)"""
 DOSSIER_PROPOSALS = " AND f.dossier_id IN (SELECT id FROM members)"
+TABLE_PROPOSALS = """ AND EXISTS (SELECT 1 FROM knowledge_links offer
+    WHERE offer.fact_id=f.id AND offer.rel='offered_for' AND offer.target_kind='page_view'
+    AND offer.target_id=:table)"""
 SET_ASIDE_FROM = """
     FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
     CROSS JOIN knowledge_facts f ON f.id=d.source_id AND f.topic_id=d.scope_id
@@ -188,13 +191,17 @@ class WikiProposals:
         target, args = envelope["target"], envelope["args"]
         fact_kind = args.get("kind", "fact")
         required = {"why", "source"} | ({"move"} if fact_kind == "move" else {"subject", "words"})
-        optional = {"placement", "task", "kind", "aside", "answers"}
+        optional = {"placement", "task", "kind", "aside", "answers", "offered_for"}
         if set(target) != {"wiki_id", "topic_id"} or required - args.keys() or args.keys() - required - optional:
             raise Refusal("INVALID_ARGUMENT", "Give a Wiki, origin topic, fact words, why, and source")
         wiki = self._proposal_wiki(db, actor, target["wiki_id"], writer_kind="agent")
         topic = self._topic(db, actor, target["topic_id"])
         if topic["workspace_id"] != wiki["workspace_id"]:
             raise Refusal("INVALID_ARGUMENT", "Choose an origin topic in the Wiki outcome")
+        table_key = None
+        if "offered_for" in args:
+            page, section, _ = self._wiki_table_scope(db, actor, wiki, args["offered_for"])
+            table_key = _json([page["id"], section])
         why = args["why"]
         if not isinstance(why, str) or not why.strip() or len(why) > 60:
             raise Refusal("INVALID_ARGUMENT", "Give a nonblank reason within 60 characters")
@@ -238,7 +245,7 @@ class WikiProposals:
         affected = []
         page_spec = None
         if fact_kind == "question" and (wiki["mode"] == "learns" or "placement" not in args):
-            if "placement" in args or "task" in args:
+            if args.keys() & {"placement", "task", "offered_for"}:
                 raise Refusal("INVALID_ARGUMENT", "A Frontier question belongs on the Wiki Home page")
             wiki = self._research_wiki(db, actor, wiki["id"])
             researcher = self._wiki_researcher(db, wiki)
@@ -283,6 +290,9 @@ class WikiProposals:
         if page_spec is not None:
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'proposed_page','page_spec',?)",
                        (fact_id, _json(page_spec)))
+        if table_key is not None:
+            db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'offered_for','page_view',?)",
+                       (fact_id, table_key))
         self._signal_knowledge_topic(db, topic["id"])
         if wiki["topic_id"] != topic["id"]:
             self._signal_knowledge_topic(db, wiki["topic_id"])
@@ -749,8 +759,8 @@ class WikiProposals:
         limit = _page_size({"limit": 25, **args})
         params = {"actor": actor, "wiki": wiki["id"], "workspace": wiki["workspace_id"], "limit": limit + 1,
                   "state": "set_aside" if set_aside else "proposed"}
-        notes_scope, dossier_scope = "notes_page_id" in args, "dossier_id" in args
-        if notes_scope and (dossier_scope or "table" in args):
+        notes_scope, dossier_scope, table_scope = ("notes_page_id" in args, "dossier_id" in args, "table" in args)
+        if sum((notes_scope, dossier_scope, table_scope)) > 1:
             raise Refusal("INVALID_ARGUMENT", "Choose a Notes, dossier or Table proposal scope")
         if "task" in args and (not notes_scope or type(args["task"]) is not bool):
             raise Refusal("INVALID_ARGUMENT", "Use a boolean task filter with a Notes proposal scope")
@@ -776,6 +786,11 @@ class WikiProposals:
             answer["dossier_id"] = params["root"] = dossier["id"]
             cte = MEMBERS
             source += DOSSIER_PROPOSALS
+        if table_scope:
+            page, section, _ = self._wiki_table_scope(db, actor, wiki, args["table"])
+            answer["table"] = {"page_id": page["id"], "section": section}
+            params["table"] = _json([page["id"], section])
+            source += TABLE_PROPOSALS
         page_filter = "" if include_named else NO_NAMED_PAGES
         note = actor_kind = None
         if notes_scope:
@@ -795,7 +810,7 @@ class WikiProposals:
         if "cursor" in args:
             params["created_ms"], params["fact_id"] = args["cursor"]
             page_filter += PROPOSAL_AFTER
-        timed = notes_scope or dossier_scope or "query" in args
+        timed = notes_scope or dossier_scope or table_scope or "query" in args
         if timed:
             deadline = time.monotonic() + RECALL_SECONDS
             db.set_progress_handler(lambda: time.monotonic() >= deadline, 250)
@@ -886,14 +901,15 @@ class WikiProposals:
                                 "WHERE fact_id=? ORDER BY kind,ref LIMIT 1", (row["fact_id"],)).fetchone()
             item["source"] = self._knowledge_source(db, actor, actor_kind, source) if source else None
         else:
-            excerpt, earlier = excerpts.read(row)
+            excerpt, earlier, line = excerpts.read(row)
             revision = item.pop("note_revision")
             label = item.pop("note_label")
             start, end = item.pop("line_start"), item.pop("line_end")
             item.update(excerpt=excerpt or "", earlier=earlier, source=None)
             if excerpt is not None:
                 item["source"] = dict(kind="page", ref=excerpts.note_id, label=label,
-                                      revision=revision, line_start=start, line_end=end)
+                                      revision=revision, line_start=start, line_end=end,
+                                      now=dict(revision=excerpts.current['revision'], line_start=line) if line else None)
         visible = item["source"]
         kind, date = item.pop("kind"), item.pop("date_ms")
         page_spec = item.pop("page_spec")

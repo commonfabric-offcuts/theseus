@@ -72,6 +72,7 @@ export function notebookMenuItems(page,{rail=false,say=rail?null:page.more}={}) 
 export class NotebookPage extends DeckPage {
   constructor(options) {
     super({ ...options, interactiveHTML: true });
+    this.attachFiles = options.attachFiles === true;
     this.passages = options.passages;
     this.deleteUI=options.deleteUI;this.closeDeleted=options.closeDeleted;this.startNotebook=options.startNotebook;
     this.viewPreference = options.viewPreference ?? new NotebookViews(options.bootstrap ?? {});
@@ -113,8 +114,10 @@ export class NotebookPage extends DeckPage {
     this.textPanel.append(label,this.text);
     this.conflictPanel=this.node('section','notebook-conflict'); this.conflictPanel.hidden=true;
     this.imagePanel=this.node('div','notebook-images'); this.imageRows=this.node('div','notebook-image-rows'); this.imageNodes=new Map();
-    this.addImage=this.node('button','','Add image');this.addImage.type='button';
-    this.imageFile=this.node('input');this.imageFile.type='file';this.imageFile.accept='image/png,image/jpeg,image/gif,image/webp';this.imageFile.hidden=true;
+    this.addImage=this.node('button','',this.attachFiles?'Attach file':'Add image');this.addImage.type='button';
+    this.imageFile=this.node('input');this.imageFile.type='file';
+    if(!this.attachFiles)this.imageFile.accept='image/png,image/jpeg,image/gif,image/webp';
+    this.imageFile.hidden=true;
     this.addImage.onclick=()=>{if(this.readOnly||this.writing?.reading)return;this.imageFile.value='';this.imageFile.click();};
     this.imageFile.onchange=()=>{if(this.imageFile.files?.[0])this.captureImage(this.imageFile.files[0]);};
     this.cardImageFile=this.node('input');this.cardImageFile.type='file';this.cardImageFile.accept=this.imageFile.accept;this.cardImageFile.hidden=true;
@@ -417,7 +420,7 @@ export class NotebookPage extends DeckPage {
     if(!this.images){
       this.sync(true); await this.paintHeader();
       if(this.detached)return false;
-      this.images=new NotebookImages(this.writing);this.images.resume();
+      this.images=new NotebookImages(this.writing, {files:this.attachFiles});this.images.resume();
       this.textImages=this.imagePicker(this.text,this.textInput,this.textPanel);
     } else if(this.headerOutdated()){
       await this.paintHeader();
@@ -1300,7 +1303,7 @@ export class NotebookPage extends DeckPage {
       row.openButton.hidden = !published || descriptor.inline !== false;
       row.words.hidden=!row.openButton.hidden;
       if (!row.openButton.hidden) sentFileTile(row.openButton, this.attachmentOptions(row, descriptor, w));
-      if(item.own?.bytes||descriptor?.inline)paintThumb(row,item.id,async()=>(item.own?.bytes?new Blob([item.own.bytes],{type:item.own.type}):null)??(await this.api.media(this.bootstrap.instance_id,descriptor,item.own?undefined:w.base.source.source_ref)).blob);
+      if((item.own?.bytes && item.own.type.startsWith('image/')) || descriptor?.inline)paintThumb(row,item.id,async()=>(item.own?.bytes?new Blob([item.own.bytes],{type:item.own.type}):null)??(await this.api.media(this.bootstrap.instance_id,descriptor,item.own?undefined:w.base.source.source_ref)).blob);
       if (published && descriptor.inline) this.attachmentMenu(row, descriptor, w, true);
       rows.push(row);
     }
