@@ -22,6 +22,7 @@ from .for_you_checks import check_confirmations, checking_key, checking_records,
 from .for_you_releases import acknowledge_release, release_notice_words, release_notices
 from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
 from .message_edit import edited, mark, plain, revision, withheld, words
+from .outcome_asks import record_asks_read
 from .outcome_end import ENDED
 from .removal import ACTIVE, VISIBLE
 from .route_pins import RoutePinError
@@ -1303,6 +1304,10 @@ class Team(TeamOutputs):
         return waits
 
     def _view_workspace_team(self, db, actor, args):
+        with record_asks_read(db):
+            return self._workspace_team(db, actor, args)
+
+    def _workspace_team(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))
         topic = self._topic(db, actor, args["topic_id"]) if "topic_id" in args else None
         if topic is not None and topic["workspace_id"] != workspace["id"]:

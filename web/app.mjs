@@ -9227,6 +9227,8 @@ async function initialize() {
       topicAgents?.day?.paintComposer();
       topicAgents?.page?.topicRoster?.paintFirst();
     },
+    starBehindComposerBackdrop: event => panes.outline?.dossiers.starBehindBackdrop(event),
+    composerBackdropClicked: (event, star) => panes.outline?.dossiers.openWindowFromBackdrop(event, star),
     recipientsPainted: names => { if (here?.conversation || answering.size) answeredBy(inline, $('inline-composer').querySelector('.audience'), names, Boolean(here?.conversation)); },
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
@@ -12708,17 +12710,29 @@ function floatStarredPage(id, opener) {
 const openingStarredDossiers = new Set();
 function floatStarredDossier({ id: topicId, message: root }, opener) {
   const windows = messageWindows;
-  if (!windows?.current() || !windows.desktop.matches) return false;
+  if (!windows) return false;
+  if (!windows.desktop.matches) {
+    panes.outline?.menus.notice('Widen this page to open dossier windows.', opener);
+    return true;
+  }
+  if (!windows.current()) return false;
   if (topicId !== topic?.id) return windows.openRemote(topicId, root, { opener });
+  const open = () => {
+    if (!windows.openDossierWindow(root, { opener }) && windows.canOpen()) {
+      status('The dossier window could not be opened here.');
+    }
+  };
   if (feedMessages().has(root)) {
-    windows.openDossierWindow(root, { opener });
+    open();
   } else if (!openingStarredDossiers.has(root) && windows.canOpen()) {
     const current = () => windows === messageWindows && windows.current() && opener.isConnected;
     openingStarredDossiers.add(root);
     void run(async () => {
       try {
         const loaded = await loadDossierMembers(root, null, null, current, { background: true, pin: root });
-        if (loaded && current()) windows.openDossierWindow(root, { opener });
+        if (!current()) return;
+        if (loaded) open();
+        else status('The dossier window could not be opened here.');
       } finally {
         openingStarredDossiers.delete(root);
       }

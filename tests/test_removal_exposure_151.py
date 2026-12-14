@@ -40,9 +40,16 @@ class ExposureCase(fixtures.ReaderCase):
         self.ready('raw-image', 'one.png')
         message = self.post(body='', attachments=[{'id': 'raw-image'}])
         args = {'media_id': 'raw-image', 'source_ref': {'kind': 'message', 'id': message}}
-        with self.store.open_media('other-reader', args) as resource:
-            self.assertEqual(resource.descriptor['name'], 'one.png')
-            self.assertEqual(self.first(message), [('other-reader',)])
+        with mock.patch.object(self.store, '_source_dossier',
+                               side_effect=AssertionError("Attachment reads do not project the dossier")):
+            with self.store.open_media('other-reader', args) as resource:
+                self.assertEqual(resource.descriptor['name'], 'one.png')
+                self.assertEqual(self.first(message), [('other-reader',)])
+            descriptor = self.store.view('agent-a', 'media', args)
+            self.assertEqual(descriptor['state'], 'ready')
+            self.assertEqual(descriptor['name'], 'one.png')
+            self.assertEqual(self.sql('SELECT revision FROM message_exposures WHERE message_id=? AND actor_id=?',
+                                      (message, 'agent-a')), [(1,)])
         self.rejected(self.remove(message), 'MESSAGE_SEEN')
         self.ready('raw-unsent', 'one.png')
         unseen = self.post(body='', attachments=[{'id': 'raw-unsent'}])
