@@ -10,6 +10,8 @@ const width = Number(process.env.W ?? 1280);
 const look = process.env.LOOK ?? 'black';
 const engine = process.env.AIM_ENGINE ?? 'chromium';
 const full = process.env.AIM_1153_FULL === '1';
+const records = process.env.AIM_1153_RECORDS === '1';
+const tables = records || full || process.env.AIM_1153_TABLE === '1';
 const accessEnabled = full || process.env.AIM_1153_ACCESS === '1';
 const { [engine]: browserType } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
 await mkdir(output, { recursive: true });
@@ -55,7 +57,7 @@ async function checkAppearance(button) {
 let browser, page, releaseFindings, releaseExpansion;
 try {
   const { origin } = await control({ method: 'ready' });
-  const seeded = await control({ method: 'wiki_research_sections_setup' });
+  const seeded = await control({ method: 'wiki_research_sections_setup', records });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const context = await browser.newContext({
     viewport: { width, height: 900 }, hasTouch: width < 600, isMobile: width < 600,
@@ -117,9 +119,46 @@ try {
   assert.equal(await notes.isVisible(), false);
   const initial = reads.filter(call => call.args?.page_id === seeded.home);
   assert.equal(initial.filter(call => call.name === 'knowledge_wiki_sections' && call.args.overview).length, 1);
-  assert.deepEqual(initial.filter(call => call.args.section).map(call => call.args.section).sort(), [...first].sort());
+  assert.deepEqual(initial.filter(call => call.args.section && !call.args.page_subject)
+    .map(call => call.args.section).sort(), [...first].sort());
+  if (!records) assert.equal(initial.filter(call => call.args.page_subject).length, 0);
+  let checkRecordCard;
+  if (records) {
+    const sites = list.locator('[data-section="Sites"]');
+    const sentence = sites.locator('.wiki-table-sentences').getByText('The outer flats are sandy.', { exact: true });
+    const table = sites.getByRole('table');
+    const pier = table.getByRole('rowheader', { name: /^North Pier/ }).getByRole('button');
+    await pier.waitFor();
+    await table.getByRole('button', { name: 'Waiting for sample', exact: true }).waitFor();
+    await sentence.waitFor();
+    assert.equal(await table.getByRole('rowheader', { name: /^Home/ }).count(), 0);
+    const prose = reads.filter(call => call.name === 'knowledge_page' && call.args.page_subject);
+    assert.deepEqual(prose.map(call => call.args), [
+      { wiki_id: seeded.wiki, page_id: seeded.home, section: 'Sites', page_subject: true },
+    ]);
+    checkRecordCard = async () => {
+      const card = panel.locator('.wiki-fact-card-host .knowledge-card');
+      if (width === 390) {
+        assert.equal(await table.getByRole('button', { name: 'Sheltered', exact: true }).isVisible(), false);
+        await pier.tap();
+      } else {
+        await pier.click();
+      }
+      await card.getByRole('button', { name: 'Finding: Sheltered', exact: true }).waitFor();
+      const updated = await control({ method: 'wiki_research_sections_update_site', site: seeded.site_status });
+      assert.equal(updated.status, 'committed');
+      await table.getByRole('button', { name: 'Ready for survey', exact: true }).waitFor();
+      await card.waitFor({ state: 'hidden' });
+      await sentence.waitFor();
+    };
+  }
   let taskInput;
-  await list.locator('.wiki-table-view table').getByRole('columnheader', { name: 'Page' }).waitFor();
+  if (tables) {
+    await list.locator('.wiki-table-view table').getByRole('columnheader', { name: records ? 'Record' : 'Page' }).waitFor();
+  } else {
+    await list.getByRole('button', { name: 'The outer flats are sandy.', exact: true }).waitFor();
+    assert.equal(await list.locator('.wiki-table-view').count(), 0);
+  }
   if (full) {
     await list.locator('.wiki-checklist').getByRole('button', { name: 'Check the pier marker' }).waitFor();
   } else {
@@ -154,6 +193,7 @@ try {
   releaseExpansion();
   await list.getByRole('button', { name: 'Compare the two public surveys.', exact: true }).waitFor();
   assert.deepEqual(await headings.allTextContents(), [...first, 'Methods', 'Sources']);
+  await checkRecordCard?.();
 
   const refresh = page.waitForResponse(response => {
     if (!response.url().endsWith('/api/view')) return false;

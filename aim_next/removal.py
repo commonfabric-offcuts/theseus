@@ -172,6 +172,10 @@ class Removal:
         if kind == 'unsent':
             affected_waits = self._cover_wait_roots(db, [message['id']])
         db.execute('INSERT INTO message_removals VALUES (?,?,?,?,?)', (message['id'], kind, actor, now, operation_id))
+        from .health_watchers import edit_watch_removed
+        for source_id in edit_watch_removed(db, message["id"]):
+            author = db.execute("SELECT author_id FROM messages WHERE id=?", (source_id,)).fetchone()[0]
+            self._change(db, "actor", author, "answered_in", source_id, 1)
         for source in db.execute(
                 "SELECT DISTINCT m.id,m.topic_id,m.author_id,m.private_to FROM health_post_answers l "
                 "JOIN messages m ON m.id=l.source_id WHERE l.answer_id=?", (message["id"],)):

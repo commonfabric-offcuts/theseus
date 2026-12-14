@@ -195,9 +195,21 @@ try {
   await dialog.waitFor({ state: 'detached' });
   assert.equal(createCommands().length, 0);
   await banner('Shorebirds').waitFor();
+  const discard = page.locator('.release-toast').filter({ hasText: 'Wiki draft discarded' });
+  assert.equal(await discard.count(), 0, 'Cancel left an untouched suggestion ready to start');
+  assert.equal(await start.evaluate(button => button === document.activeElement), true);
 
   await press(start);
   await name.fill('Coastal birds');
+  await dialog.getByLabel('Keeps', { exact: true }).fill('Keep the bird counts');
+  await press(dialog.getByRole('button', { name: 'Cancel', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+  await press(discard.getByRole('button', { name: 'Undo', exact: true }));
+  await name.waitFor();
+  assert.equal(await name.inputValue(), 'Coastal birds');
+  assert.equal(await dialog.getByLabel('Keeps', { exact: true }).inputValue(), 'Keep the bird counts');
+  assert.equal(await dialog.getByRole('radio', { name: /Learns a subject/ }).isDisabled(), true);
+  assert.equal(createCommands().length, 0);
   await press(dialog.getByRole('button', { name: 'Create wiki', exact: true }));
   await banner('Watersheds').waitFor();
   assert.deepEqual(createCommands()[0].args.from_suggestion, { wiki_id: managed.wiki, suggestion_id: firstFact.suggestion_id });

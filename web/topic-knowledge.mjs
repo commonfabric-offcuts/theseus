@@ -248,10 +248,15 @@ export class TopicKnowledge {
         current: () => this.active() && this.newWikiSheet === sheet && (!from || from.current()),
         openWiki: (wiki, pageId, source) => from && source?.wiki_id === from.wikiId && source.suggestion_id === from.suggestion.id
           ? from.created(wiki) : this.openWiki(wiki, pageId, Boolean(pageId)),
+        reopen: async () => {
+          const reopened = await this.newWiki(from?.current() ? from : null);
+          return Boolean(reopened?.dialog?.open);
+        },
         closed: () => { if (this.newWikiSheet === sheet) this.newWikiSheet = null; },
       });
       this.newWikiSheet = sheet;
       await sheet.show();
+      return sheet;
     } catch (error) {
       this.newWikiSheet?.dispose();
       if (from) {
@@ -269,6 +274,7 @@ export class TopicKnowledge {
   }
 
   async openWiki(wiki, pageId = null, refreshContents = false) {
+    if (!this.active()) return;
     const existing = this.wikiFrame;
     if (existing?.wiki.id === wiki.id && existing.active()) {
       if (pageId) {
@@ -312,6 +318,7 @@ export class TopicKnowledge {
             sourceDiscussion: (row, source, topicId) => frame.discussions?.attach(row, {
               kind: 'file', ref: source.ref, topicId: source.topic_id ?? topicId, label: source.label || source.ref,
             }),
+            factDiscussion: (row, fact) => frame.attachCardDiscussion(row, fact),
             refreshFileDiscussions: () => frame.discussions?.refreshFileCounts(),
             closeDiscussion: force => frame.discussions?.closeIn(host, force),
           },
@@ -524,7 +531,7 @@ export class TopicKnowledge {
     return fact;
   }
 
-  async showCard(id, opener, actions = false, read = null, { searchHit = null, requireCurrent = false } = {}) {
+  async showCard(id, opener, actions = false, read = null, { searchHit = null, requireCurrent = false, recordFields } = {}) {
     let request = this.cardRequest;
     const close = this.button('Close', () => this.closeCard(), 'knowledge-outline');
     const status = this.node('p', 'knowledge-status', 'Opening fact…');
@@ -533,6 +540,7 @@ export class TopicKnowledge {
       if (this.detail?.closeDiscussion?.() === false) return;
       request = this.cardRequest = Symbol();
       this.cardId = id;
+      this.cardRecordFields = recordFields;
       this.cardTopicId = null;
       this.cardSnapshot = null;
       if (!this.card.contains(opener)) this.cardOpener = opener;
@@ -601,6 +609,19 @@ export class TopicKnowledge {
         for (const other of fact.related) related.append(this.factButton(other));
         this.cardField(content, 'Related', related);
       }
+      if (this.cardRecordFields) {
+        const fields = this.node('div', 'knowledge-related');
+        for (const { column, values } of this.cardRecordFields) {
+          for (const value of values) {
+            if (value.fact_id === fact.fact_id) continue;
+            const button = this.button(column + ': ' + value.value, () => {
+              this.showCard(value.fact_id, button, false, null, { recordFields: this.cardRecordFields });
+            }, 'knowledge-fact-words');
+            fields.append(button);
+          }
+        }
+        if (fields.childElementCount) this.cardField(content, 'Record fields', fields);
+      }
       this.cardField(content, 'Who reads', fact.who_reads);
       if (fact.unchecked) this.cardField(content, 'Unchecked', fact.unchecked);
       const isLinkedRow = this.cardOpener?.dataset.linkedFact === fact.fact_id;
@@ -613,7 +634,14 @@ export class TopicKnowledge {
           button.dataset.factAction = key;
           bar.append(button);
         }
+        const talk = this.node('div', 'knowledge-card-thread');
+        const discuss = this.detail?.factDiscussion?.(talk, fact);
         this.card.append(bar);
+        if (discuss) {
+          discuss.classList.add('knowledge-outline');
+          bar.prepend(discuss);
+          this.card.append(talk);
+        }
         if (actions) bar.firstElementChild.focus({ preventScroll: true });
       }
       if (this.detail?.layout) this.detail.layout.place();

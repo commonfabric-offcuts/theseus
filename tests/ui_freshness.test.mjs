@@ -235,6 +235,10 @@ test('read failure classification retains typed errors including bootstrap and c
   assert.equal(fresh.readFailure({ error: { code: 'FUTURE_NONRETRYABLE' } }).kind, 'diagnostic');
   assert.equal(fresh.readFailure(new AttemptError('unreadable', 200)).kind, 'diagnostic');
   assert.equal(fresh.readFailure(new AttemptError('offline')).kind, 'retry');
+  for (const words of ['signal is aborted without reason', 'The operation was aborted.']) {
+    const cancelled = fresh.readFailure(new DOMException(words, 'AbortError'));
+    assert.deepEqual([cancelled.kind, cancelled.message], ['retry', ''], 'a cancelled read is asked again quietly');
+  }
 });
 
 test('partial feed never advances checkpoint and resource reads alternate with draining', async () => {
