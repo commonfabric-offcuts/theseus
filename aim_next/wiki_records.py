@@ -254,6 +254,14 @@ class WikiRecords:
         receipt = self._wiki_tell_record(db, wiki_id) if keeper_id else {}
         return receipt if receipt and receipt.get('keeper_id') == keeper_id else None
 
+    def _wiki_keeper_tell_projection(self, db, wiki):
+        receipt = self._wiki_keeper_tell(db, wiki['id'], self._wiki_keeper_id(db, wiki))
+        if receipt is None:
+            return None
+        handed = db.execute("SELECT 1 FROM message_exposures WHERE actor_id=? AND message_id=?",
+                            (receipt['keeper_id'], receipt['message_id'])).fetchone()
+        return dict(receipt, read=handed is not None)
+
     def _tell_wiki_keeper(self, db, actor, operation, topic, wiki, keeper_id):
         wiki_id = wiki['id']
         receipt = self._wiki_keeper_tell(db, wiki_id, keeper_id)
@@ -362,7 +370,6 @@ class WikiRecords:
         wiki = self._wiki(db, actor, args.get('wiki_id'))
         topic = self._wiki_topic(db, actor, wiki['topic_id'])
         keeper = self._available_wiki_keeper(db, wiki['keeper_id'], wiki['workspace_id'])
-        keeper_id = self._wiki_keeper_id(db, wiki)
         return {
             'instance_id': self.instance_id,
             'wiki': {
@@ -371,7 +378,7 @@ class WikiRecords:
                 'keeper_id': wiki['keeper_id'], 'keeper_name': self._wiki_keeper_name(db, wiki['keeper_id']),
                 'cadence': wiki['cadence'], 'last_run_ms': wiki['last_run_ms'],
                 'approve_first': bool(wiki['approve_first']),
-                'keeper_tell': self._wiki_keeper_tell(db, wiki['id'], keeper_id),
+                'keeper_tell': self._wiki_keeper_tell_projection(db, wiki),
             },
             'topic_revision': topic['version'],
             'can_update': self._wiki_may_create(db, topic, actor),

@@ -41,9 +41,10 @@ class WikiKeeperTellCase(AgentVerbCase):
                          [("wiki", self.target["wiki_id"])])
         self.assertEqual(self.sql("SELECT recipient_id,state FROM deliveries WHERE message_id=?", (message,)),
                          [(keeper, "pending")])
-        self.assertEqual(self.read()["wiki"]["keeper_tell"], receipt)
+        projected = dict(receipt, read=False)
+        self.assertEqual(self.read()["wiki"]["keeper_tell"], projected)
         contents = self.store.view("owner", "knowledge_wiki_contents", self.target)
-        self.assertEqual(contents["wiki"]["keeper_tell"], receipt)
+        self.assertEqual(contents["wiki"]["keeper_tell"], projected)
 
     def test_cli_tells_only_keeper_and_retries_after_starting_questions(self):
         self.assertIsNone(self.read()["wiki"]["keeper_tell"])
@@ -125,7 +126,8 @@ class WikiKeeperTellCase(AgentVerbCase):
                            [(actor,) for actor, _ in bystanders])
         self.committed(self.command("wiki.update", {"keeper_id": "agent-b"}, self.target,
                                     {"topic_revision": self.read()["topic_revision"]}))
-        self.assert_tell(self.read()["wiki"]["keeper_tell"], "agent-b")
+        receipt = self.read()["wiki"]["keeper_tell"]
+        self.assert_tell(receipt, "agent-b")
 
     def test_assigning_the_fallback_keeper_sends_once_if_they_were_never_told(self):
         self.committed(self.command("knowledge.research_agent", {"agent_id": "agent-b"}, {"workspace_id": "w1"}))
@@ -148,3 +150,18 @@ class WikiKeeperTellCase(AgentVerbCase):
         self.assertEqual(self.read()["wiki"]["keeper_tell"], receipt)
         self.assertEqual(self.sql("SELECT count(*) FROM message_data_subjects WHERE kind='wiki' AND ref=?",
                                   (self.target["wiki_id"],)), [(1,)])
+
+    def test_wiki_reads_report_that_the_keeper_read_the_tell(self):
+        receipt = self.committed(self.tell())["keeper_tell"]
+        self.assert_tell(receipt, "agent-a")
+        ref = {"kind": "message", "id": receipt["message_id"]}
+        self.source(ref, actor="agent-b")
+        self.assertFalse(self.read()["wiki"]["keeper_tell"]["read"])
+        self.source(ref, actor="agent-a")
+        self.assertTrue(self.read()["wiki"]["keeper_tell"]["read"])
+        contents = self.store.view("owner", "knowledge_wiki_contents", self.target)
+        self.assertEqual(contents["wiki"]["keeper_tell"], dict(receipt, read=True))
+        research = self.store.view("owner", "knowledge_research", self.target)
+        self.assertEqual(research["header"]["keeper_tell"], dict(receipt, read=True))
+        self.assertNotIn("read", json.loads(self.sql("SELECT value FROM metadata WHERE key=?", (
+            "wiki-keeper-tell:" + self.target["wiki_id"],))[0][0]))

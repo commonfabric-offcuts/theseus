@@ -133,7 +133,7 @@ class WikiFrameViews:
         keeper = self._wiki_message_keeper(db, wiki)
         info.update(purpose=wiki['mode'], keeps=wiki['purpose'],
                     keeper=dict(keeper) if keeper else None,
-                    keeper_tell=self._wiki_keeper_tell(db, wiki['id'], self._wiki_keeper_id(db, wiki)),
+                    keeper_tell=self._wiki_keeper_tell_projection(db, wiki),
                     keeper_name=self._wiki_keeper_name(db, wiki['keeper_id']),
                     home_page_id=self._research_home(db, wiki) if wiki['mode'] == 'learns' else None)
         return _bounded_page({'instance_id': self.instance_id, 'wiki': info,

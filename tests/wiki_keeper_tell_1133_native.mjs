@@ -83,7 +83,7 @@ try {
   const wikiId = report.writes.at(-1).wiki;
   const readWiki = async () => (await view(actor, 'knowledge_wiki_contents', { wiki_id: wikiId })).wiki;
   assert.deepEqual((await readWiki()).keeper_tell, {
-    keeper_id: first, told_ms: (await readWiki()).keeper_tell.told_ms, message_id: report.message,
+    keeper_id: first, told_ms: (await readWiki()).keeper_tell.told_ms, message_id: report.message, read: true,
   });
   assert.equal((await inbox(first)).filter(message => message === report.message).length, 1);
   const senders = await view(actor, 'topic_messages', { topic_id: 't1', message_ids: [report.message] });

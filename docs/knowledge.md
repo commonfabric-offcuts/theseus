@@ -446,9 +446,12 @@ The Tell appears in the Wiki's topic from the writer, names the Wiki as
 its subject and directs a Learns Wiki's keeper to its open questions.
 Only the keeper receives pending delivery. Core remembers
 `keeper_tell: {keeper_id, told_ms, message_id}` for the current keeper.
-A repeat returns the existing receipt. `knowledge_wiki` and
-`knowledge_wiki_contents` show `keeper_tell: null` when there is no Tell
-for the current keeper and include `last_run_ms` for comparing when work ran.
+A repeat returns the existing receipt. `knowledge_wiki`,
+`knowledge_wiki_contents` and the `knowledge_research` header show
+`keeper_tell: null` when there is no Tell for the current keeper. Otherwise
+they add `read`, which is true once Core has handed the Tell's words to that
+keeper. Compare `last_run_ms` with `told_ms` to see whether the Wiki ran
+since that Tell.
 
 `knowledge_wiki_setup` takes a readable `topic_id` in an outcome the reader
 can access. It returns `instance_id`, `topic_id`, `can_create`,
