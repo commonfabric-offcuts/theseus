@@ -45,7 +45,8 @@
    Release-train comparisons and local judged replays use `run --priority`.
    They get the next available test slots ahead of ordinary waiters. The
    three-slot limit stays in place, active runs finish, and landings take
-   precedence over both kinds of waiter.
+   precedence over both kinds of waiter. A waiting comparison keeps its
+   priority across a landing and gives back any slot it tried to claim.
    Immediately before a deploy that restarts the runner, the kit waits up
    to 120 seconds for other hosted seats' turns to finish. It uses the
    configured landing seat and the turn identities in the runner log.
