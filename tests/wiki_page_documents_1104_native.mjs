@@ -87,16 +87,21 @@ try {
     const sample = card(docs, 'Signed quote.pdf');
     const discuss = sample.getByRole('button', { name: 'Discuss Signed quote.pdf', exact: true });
     const grouped = card(docs, 'Power bills').getByRole('button', { name: 'Discuss files in Power bills', exact: true });
-    assert.equal(await grouped.getAttribute('data-quiet'), '');
     await discuss.click();
     await sample.getByRole('textbox', { name: 'Reply about Signed quote.pdf…' }).waitFor();
     const audience = sample.locator('.wiki-data-reply .who-chip');
     await audience.waitFor();
-    const dimensions = await audience.evaluate(button => ({
-      words: button.textContent, visibleWidth: button.clientWidth, contentWidth: button.scrollWidth,
-    }));
+    const dimensions = await audience.evaluate(button => {
+      // Measure the label itself. The hit area's ::after extends past the button.
+      const style = getComputedStyle(button);
+      const label = document.createRange();
+      label.selectNodeContents(button);
+      return { words: button.textContent, labelEnd: label.getBoundingClientRect().right,
+        availableEnd: button.getBoundingClientRect().right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth) };
+    });
     assert.match(dimensions.words, /Everyone here/);
-    assert.ok(dimensions.contentWidth <= dimensions.visibleWidth + 1, JSON.stringify(dimensions));
+    assert.ok(dimensions.labelEnd <= dimensions.availableEnd + 1, JSON.stringify(dimensions));
+    assert.equal(await grouped.getAttribute('data-quiet'), '');
     await sample.screenshot({ path: join(output, screenshot) });
     await discuss.click();
   }
