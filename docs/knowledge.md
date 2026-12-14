@@ -501,7 +501,8 @@ page in the outcome, its exact published `revision`, and a one-based
 inclusive `line_start` and `line_end`. Earlier published revisions remain
 readable after a restore. A deletion revision cannot source a proposal. The optional `names`
 list annotates up to eight nonblank names, with the same length limit
-as fact text. The proposal keeps these marks on its fact when recorded.
+as fact text. A newly recorded fact keeps these marks. A recorded move
+preserves the original fact's own marks.
 Optional placement gives `field`, `section`, an optional short `value`,
 and either `page_id` or `new_page: {name, kind}`. Use a reason such as
 “new page: Keep em Out!” when proposing a new page. The destination page
