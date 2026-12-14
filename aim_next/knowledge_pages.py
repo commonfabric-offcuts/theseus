@@ -1,15 +1,16 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 import uuid
 
-from .contract import Refusal, _bounded_page, _identifier, _page_size
+from .contract import Refusal, _bounded_page, _identifier, _json, _page_size
 from .delivery import _now_ms
 from .invite import name_key
 from .knowledge import RECALL_SECONDS, _knowledge_result, _knowledge_text
 from .search_query import _words
-from .wiki_notes import WikiNotes
+from .wiki_notes import NOTES_PREFIX, WikiNotes
 
 
 PAGE_COLUMNS = "id,workspace_id,topic_id,name,kind,state,notes_page_id,photo_ref,done_ms,created_ms"
@@ -91,6 +92,89 @@ class WikiPages(WikiNotes):
         name, kind = _label(args["name"], "Name"), _label(args["kind"], "Kind")
         page_id = self._insert_wiki_page(db, workspace_id, topic["id"], name, kind, _now_ms())
         return self._wiki_page_change(db, workspace_id, page_id)
+
+    @staticmethod
+    def _current_page_name_matches(db, workspace, name, limit):
+        key = name_key(name)
+        # Canonical names separate words with a space. This range includes
+        # the exact name and longer names that begin with those whole words.
+        return db.execute(
+            "SELECT " + PAGE_COLUMNS + " FROM knowledge_pages "
+            "WHERE workspace_id=? AND name_key>=? AND name_key<? AND state='current' "
+            "ORDER BY name_key,id LIMIT ?", (workspace, key, key + "!", limit)).fetchall()
+
+    def _command_knowledge_wiki_page_create(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        if (set(target) != {"wiki_id"} or
+                set(args) != {"name", "kind", "allow_duplicate", "instructions", "attachments", "photo_ref"} or
+                type(args["allow_duplicate"]) is not bool):
+            raise Refusal("INVALID_ARGUMENT", "Give the Wiki, page name, kind and Notes")
+        wiki = self._wiki(db, actor, target["wiki_id"])
+        topic = self._wiki_topic(db, actor, wiki["topic_id"])
+        workspace = wiki["workspace_id"]
+        self._refuse_if_closed(db, actor, workspace)
+        name, kind = _label(args["name"], "Name"), _label(args["kind"], "Kind")
+        if not args["allow_duplicate"] and self._current_page_name_matches(db, workspace, name, 1):
+            raise Refusal("DUPLICATE_PAGE", "A matching page already exists. Choose Make another anyway to keep this name.")
+        photo = args["photo_ref"]
+        if photo is not None:
+            _identifier(photo, "photo_ref")
+            if not isinstance(args["attachments"], list) or not any(
+                    isinstance(image, dict) and image.get("id") == photo for image in args["attachments"]):
+                raise Refusal("INVALID_ARGUMENT", "The photo must be attached to the new page")
+            media = db.execute("SELECT content_type FROM media_intents WHERE id=? AND actor_id=?", (photo, actor)).fetchone()
+            if not media or media["content_type"] not in ("image/png", "image/jpeg", "image/gif", "image/webp"):
+                raise Refusal("INVALID_ARGUMENT", "Use one of your images as the page photo")
+        page_id = self._insert_wiki_page(db, workspace, topic["id"], name, kind, _now_ms())
+        notes_id = NOTES_PREFIX + page_id
+        notes, changed = self._write_memory(db, actor, {
+            "target": {"item_id": notes_id, "owner_scope": {"kind": "workspace", "id": workspace}},
+            "args": {"title": name, "body": args["instructions"], "attachments": args["attachments"], "references": []},
+            "expected": {"item_revision": 0},
+            "operation_id": envelope["operation_id"],
+        }, creating=True)
+        db.execute("UPDATE knowledge_pages SET notes_page_id=?,photo_ref=? WHERE id=?", (notes_id, photo, page_id))
+        # In a Learns Wiki, leave position zero for Home even before it exists.
+        db.execute("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) "
+                   "SELECT ?,?,max(?,coalesce((SELECT position FROM knowledge_wiki_pages WHERE wiki_id=? "
+                   "ORDER BY position DESC LIMIT 1),-1)+1)",
+                   (wiki["id"], page_id, int(wiki["mode"] == "learns"), wiki["id"]))
+        page, affected = self._wiki_page_change(db, workspace, page_id)
+        return dict(page, wiki_id=wiki["id"], name=name, kind=kind, notes_page_id=notes_id,
+                    notes_revision=notes["revision"], photo_ref=photo), changed + affected
+
+    def _command_knowledge_wiki_page_create_undo(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        if set(target) != {"wiki_id", "operation_id"} or args:
+            raise Refusal("INVALID_ARGUMENT", "Name the Wiki and creation to undo")
+        wiki = self._wiki(db, actor, target["wiki_id"])
+        previous = _identifier(target["operation_id"], "operation_id")
+        row = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=? AND kind='knowledge.wiki_page_create'",
+                         (actor, previous)).fetchone()
+        receipt = json.loads(row["outcome"]) if row else {}
+        created = receipt.get("result") or {}
+        if receipt.get("status") != "committed" or created.get("wiki_id") != wiki["id"]:
+            raise Refusal("FORBIDDEN", "No committed creation of yours in this Wiki")
+        page = self._wiki_frame_page(db, actor, wiki["id"], created["page_id"])
+        notes = self._memory_identity(db, actor, created["notes_page_id"], write=True)
+        if (any(page[key] != created[key] for key in ("name", "kind", "notes_page_id", "photo_ref")) or
+                page["done_ms"] is not None or notes["current_revision"] != created["notes_revision"] or
+                db.execute("SELECT 1 FROM knowledge_facts WHERE about=? LIMIT 1", (page["id"],)).fetchone() or
+                db.execute("SELECT 1 FROM knowledge_sources INDEXED BY knowledge_source_ref "
+                           "WHERE kind='page' AND ref=? LIMIT 1", (created["notes_page_id"],)).fetchone() or
+                db.execute("SELECT 1 FROM knowledge_page_views WHERE page_id=? LIMIT 1", (page["id"],)).fetchone() or
+                db.execute("SELECT 1 FROM knowledge_wiki_pages WHERE page_id=? AND wiki_id<>? LIMIT 1",
+                           (page["id"], wiki["id"])).fetchone() or
+                db.execute("SELECT 1 FROM page_links l INDEXED BY page_links_page "
+                           "CROSS JOIN memory_items i ON i.id=l.item_id AND i.current_revision=l.revision "
+                           "CROSS JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision "
+                           "WHERE l.page_id=? AND r.deleted=0 LIMIT 1", (page["id"],)).fetchone()):
+            raise Refusal("REVISION_CONFLICT", "The new page or its Notes changed. The page was kept.")
+        self._refuse_if_closed(db, actor, wiki["workspace_id"])
+        _, changed = self._write_memory_delete(db, actor, envelope["operation_id"], notes, True)
+        db.execute("UPDATE knowledge_pages SET state='retired' WHERE id=?", (page["id"],))
+        result, affected = self._wiki_page_change(db, wiki["workspace_id"], page["id"])
+        return result, changed + affected
 
     def _wiki_edit_page(self, db, actor, envelope, arguments, *, allow_retired=False):
         if set(envelope["target"]) != {"page_id"} or set(envelope["args"]) != arguments:
@@ -249,9 +333,15 @@ class WikiPages(WikiNotes):
         limit = args.get("limit", 10)
         if type(limit) is not int or not 1 <= limit <= 10:
             raise Refusal("INVALID_ARGUMENT", "Use a duplicate lookup limit from 1 to 10")
-        pages = db.execute("SELECT " + PAGE_COLUMNS + " FROM knowledge_pages "
-                           "WHERE workspace_id=? AND name_key=? ORDER BY id LIMIT ?",
-                           (workspace["id"], name_key(name), limit + 1)).fetchall()
+        prefix = args.get("prefix", False)
+        if type(prefix) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Prefix must be true or false")
+        if prefix:
+            pages = self._current_page_name_matches(db, workspace["id"], name, limit + 1)
+        else:
+            pages = db.execute("SELECT " + PAGE_COLUMNS + " FROM knowledge_pages "
+                               "WHERE workspace_id=? AND name_key=? ORDER BY id LIMIT ?",
+                               (workspace["id"], name_key(name), limit + 1)).fetchall()
         words = " ".join(_words(name))
         facts, timed_out = [], False
         if words:
@@ -271,5 +361,19 @@ class WikiPages(WikiNotes):
                     raise
             finally:
                 db.set_progress_handler(None, 0)
-        return {"instance_id": self.instance_id, "pages": [dict(page) for page in pages[:limit]],
+        result_pages = [dict(page) for page in pages[:limit]]
+        if "wiki_id" in args:
+            wiki = self._wiki(db, actor, args["wiki_id"])
+            if wiki["workspace_id"] != workspace["id"]:
+                raise Refusal("INVALID_ARGUMENT", "Choose a Wiki in this outcome")
+            memberships = db.execute(
+                "SELECT m.page_id, coalesce(max(CASE WHEN m.wiki_id=:wiki THEN m.wiki_id END), min(m.wiki_id)) AS wiki_id "
+                "FROM json_each(:pages) wanted CROSS JOIN knowledge_wiki_pages m ON m.page_id=wanted.value "
+                "JOIN knowledge_wikis w ON w.id=m.wiki_id WHERE w.workspace_id=:workspace AND w.state='current' "
+                "GROUP BY m.page_id", {"pages": _json([page["id"] for page in result_pages]),
+                                      "wiki": wiki["id"], "workspace": workspace["id"]}).fetchall()
+            by_page = {row["page_id"]: row["wiki_id"] for row in memberships}
+            for page in result_pages:
+                page["wiki_id"] = by_page.get(page["id"])
+        return {"instance_id": self.instance_id, "pages": result_pages,
                 "facts": facts[:limit], "partial": timed_out or len(pages) > limit or len(facts) > limit}

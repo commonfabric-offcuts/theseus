@@ -1,3 +1,6 @@
+import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { wikiInitials } from './wiki-page-name.mjs';
+
 const firstKinds = ['people', 'pets', 'places', 'things', 'projects', 'organizations', 'money'];
 const kinds = {
   person: 'people', pet: 'pets', place: 'places', thing: 'things', project: 'projects',
@@ -29,12 +32,9 @@ const categoryOf = kind => {
   return Object.hasOwn(kinds, key) ? kinds[key] : key || 'pages';
 };
 
-const initialsOf = name => name.trim().split(/\s+/u).slice(0, 2)
-  .map(part => Array.from(part)[0]).join('').toLocaleUpperCase();
-
 export class WikiPageFrame {
-  constructor({ host, wiki, read, current, back, factCard }) {
-    Object.assign(this, { host, wiki, read, current, back });
+  constructor({ host, wiki, read, current, back, factCard, writing, openWiki }) {
+    Object.assign(this, { host, wiki, read, current, back, writing, openWiki });
     this.doc = host.ownerDocument;
     this.contents = new Map();
     this.abort = new AbortController();
@@ -55,7 +55,8 @@ export class WikiPageFrame {
     this.searchBox.addEventListener('input', () => this.search());
     this.proposed = this.button('✦ Proposed', null, 'wiki-proposed');
     this.proposed.hidden = true;
-    const newPage = this.button('＋ New page');
+    const newPage = this.button('＋ New page', writing && (() => this.newPage()));
+    this.newPageButton = newPage;
     const search = this.button('', () => this.toggleSearch(), 'wiki-search');
     search.setAttribute('aria-label', 'Search this wiki');
     search.setAttribute('aria-expanded', 'false');
@@ -96,6 +97,74 @@ export class WikiPageFrame {
 
   view(name, args, signal = this.abort.signal, current = () => this.active()) {
     return this.read(name, args, signal, current);
+  }
+
+  async newPage() {
+    if (this.newPageSheet || this.openingNewPage || !this.active()) return;
+    this.openingNewPage = true;
+    this.newPageButton.disabled = true;
+    try {
+      const { WikiNewPage, loadWikiNewPageStyle, wikiReceipt } = await import('./wiki-new-page.mjs');
+      if (!this.active()) return;
+      await loadWikiNewPageStyle(this.doc);
+      if (!this.active()) return;
+      const sheet = new WikiNewPage({
+        host: this.host, opener: this.newPageButton, wiki: this.wiki, ...this.writing,
+        read: this.view.bind(this), openExisting: page => this.openExistingPage(page),
+        closed: () => { this.newPageSheet = null; },
+        made: (page, operation) => this.pageMade(page, operation, wikiReceipt),
+      });
+      this.newPageSheet = sheet;
+      await sheet.show();
+    } catch (error) {
+      this.newPageSheet?.dispose();
+      if (this.active()) this.contentsStatus.textContent = error.message || 'Couldn’t open the New page sheet.';
+    } finally {
+      this.openingNewPage = false;
+      if (this.active()) this.newPageButton.disabled = false;
+    }
+  }
+
+  async openExistingPage(page) {
+    if (page.wiki_id === this.wiki.id) return this.openPage(page.id, true);
+    if (!page.wiki_id && page.notes_page_id) {
+      return this.card.openSource({ kind: 'page', ref: page.notes_page_id }, this.newPageButton);
+    }
+    try {
+      const result = await this.view('knowledge_wiki', { wiki_id: page.wiki_id });
+      if (this.active()) await this.openWiki(result.wiki, page.id);
+    } catch (error) {
+      if (this.active()) this.contentsStatus.textContent = error.message || 'Couldn’t open the existing page.';
+    }
+  }
+
+  async pageMade(page, operation, confirm) {
+    if (!this.active()) return;
+    this.undoOperation = operation;
+    const { api, envelope } = this.writing;
+    const request = envelope({ operation_id: crypto.randomUUID(), kind: 'knowledge.wiki_page_create_undo',
+      target: { wiki_id: this.wiki.id, operation_id: operation }, expected: {}, args: {} });
+    const undo = async () => {
+      if (!this.active()) return;
+      try {
+        const result = await confirm(command => api.command(command), request);
+        if (result?.page_id !== page.page_id) throw Error('The undo could not be verified.');
+        if (!this.active()) return;
+        if (this.pageId === page.page_id) this.openOverview();
+        await this.loadContents();
+      } catch (error) {
+        if (!this.active()) return;
+        if (this.undoOperation !== operation) {
+          this.contentsStatus.textContent = 'Undo for “' + page.name + '” could not be confirmed. ' + error.message;
+          return;
+        }
+        this.undoNotice = showDossierUndo(this.doc, error.message, error.recorded ? null : undo,
+          undefined, 'Check Undo', { duration: 6000 });
+      }
+    };
+    this.undoNotice?.();
+    this.undoNotice = showDossierUndo(this.doc, 'Made page “' + page.name + '”', undo, page.name, 'Undo', { duration: 6000 });
+    await Promise.all([this.openPage(page.page_id, true, null, 'Notes'), this.loadContents()]);
   }
 
   async loadContents(cursor = null, read = null) {
@@ -156,7 +225,7 @@ export class WikiPageFrame {
     const active = this.pageId === (page?.id ?? null);
     const button = this.button('', () => page ? this.openPage(page.id, true) : this.openOverview(), 'wiki-contents-row');
     const name = page?.name ?? this.wiki.name;
-    const icon = this.node('span', 'wiki-avatar', initialsOf(name));
+    const icon = this.node('span', 'wiki-avatar', wikiInitials(name));
     icon.setAttribute('aria-hidden', 'true');
     const label = this.node('span', 'wiki-contents-name', name);
     button.title = name;
@@ -272,7 +341,7 @@ export class WikiPageFrame {
     if (this.wiki.keeps) this.pageBody.append(this.node('p', 'wiki-page-subtitle', this.wiki.keeps));
   }
 
-  async openPage(id, focus = false, read = null) {
+  async openPage(id, focus = false, read = null, initialSection = null) {
     this.closePage();
     this.page = null;
     this.pageId = id;
@@ -295,7 +364,7 @@ export class WikiPageFrame {
       this.page = answer.page;
       this.sections = answer.items.map(section => section.name);
       this.sectionCursor = answer.next_cursor;
-      this.section = this.sections.find(name => name !== 'Notes') ?? 'Notes';
+      this.section = initialSection ?? this.sections.find(name => name !== 'Notes') ?? 'Notes';
       this.paintPage();
       if (focus) this.pageBody.querySelector('h2').focus({ preventScroll: true });
       await this.loadSection(null, read);
@@ -314,7 +383,7 @@ export class WikiPageFrame {
     const page = this.page;
     const header = this.node('header', 'wiki-page-header');
     header.toggleAttribute('data-long-title', [...page.name].length > 48);
-    const avatar = this.node('span', 'wiki-avatar wiki-page-avatar', initialsOf(page.name));
+    const avatar = this.node('span', 'wiki-avatar wiki-page-avatar', wikiInitials(page.name));
     avatar.setAttribute('aria-hidden', 'true');
     const title = this.node('h2', 'wiki-page-title', page.name);
     title.tabIndex = -1;
@@ -344,6 +413,29 @@ export class WikiPageFrame {
     this.pageBody.replaceChildren(header, this.tabs, this.sectionList);
     this.setFields(this.fieldMode);
     this.paintTabs();
+    void this.paintPhoto(page, avatar);
+  }
+
+  async paintPhoto(page, avatar) {
+    if (!page.photo_ref || !page.notes_page_id || !this.writing) return;
+    const signal = this.pageAbort.signal;
+    const current = () => this.active() && !signal.aborted && avatar.isConnected;
+    try {
+      const source_ref = { kind: 'memory', id: page.notes_page_id, revision: 1 };
+      const note = await this.view('source', { source_ref }, signal, current);
+      const attachment = note.attachments?.find(entry => entry.id === page.photo_ref && entry.inline && !entry.removal);
+      if (!current() || !attachment || note.source_ref?.id !== page.notes_page_id) return;
+      const media = await this.writing.api.media(this.writing.bootstrap.instance_id, attachment, source_ref, { signal });
+      if (!current()) return;
+      if (this.photoUrl) URL.revokeObjectURL(this.photoUrl);
+      this.photoUrl = URL.createObjectURL(media.blob);
+      const picture = this.node('img');
+      picture.src = this.photoUrl;
+      picture.alt = '';
+      avatar.replaceChildren(picture);
+    } catch {
+      // A removed or unavailable photo leaves the page's initials visible.
+    }
   }
 
   paintTabs(focus = false) {
@@ -542,6 +634,9 @@ export class WikiPageFrame {
 
   dispose() {
     this.abort.abort();
+    this.newPageSheet?.dispose();
+    this.undoNotice?.();
+    if (this.photoUrl) URL.revokeObjectURL(this.photoUrl);
     this.contentsAbort?.abort();
     this.searchAbort?.abort();
     clearTimeout(this.searchTimer);
