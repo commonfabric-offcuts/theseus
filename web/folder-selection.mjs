@@ -512,14 +512,22 @@ export class FolderSelection {
     return !this.busy && !this.pending && this.admits(handles);
   }
 
+  createFolder(outcome, row = null) {
+    const handles = this.outline.handles, folder = row?.folder;
+    if (!outcome || !this.ready(handles) || (folder && outcome.folders.rows.get(folder.id) !== row)) return;
+    const envelope = this.envelope(handles, 'folder.create', { workspace_id: outcome.id },
+      { name: 'New folder', parent_id: folder?.id ?? null });
+    void this.submit({ outcome, envelope, mode: 'inside', name: folder?.name ?? outcome.item.title });
+  }
+
   changeFolder(mode, outcome, row) {
+    if (mode === 'inside') return this.createFolder(outcome, row);
     const handles = this.outline.handles, { folder } = row;
     if (!this.ready(handles) || outcome.folders.rows.get(folder.id) !== row) return;
     if (mode === 'rename') return this.startRename({ handles, outcome, folder, inlineButton: row.button });
     const workspace_id = outcome.id;
-    const envelope = mode === 'inside'
-      ? this.envelope(handles, 'folder.create', { workspace_id }, { name: 'New folder', parent_id: folder.id })
-      : this.envelope(handles, 'folder.delete', { workspace_id, folder_id: folder.id }, {}, { folder_revision: folder.revision });
+    const envelope = this.envelope(handles, 'folder.delete', { workspace_id, folder_id: folder.id },
+      {}, { folder_revision: folder.revision });
     void this.submit({ outcome, envelope, mode, name: folder.name });
   }
 
@@ -737,6 +745,10 @@ export class FolderSelection {
     this.undoNotice = { words, change, expires: Date.now() + UNDO_MS };
     this.keep();
     this.presentUndo();
+    if (inside && sameRun && handles === this.outline.handles && !this.outline.isOpen(outcome.id)) {
+      this.outline.setOpen(outcome, true, { load: false });
+      this.outline.ownRail(outcome);
+    }
     await this.refresh(outcome, result);
     const current = this.outline.outcomes.get(outcome.id);
     if ((mode === 'create' || inside) && current && !change.undone && handles === this.outline.handles) {
