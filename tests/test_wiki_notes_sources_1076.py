@@ -183,17 +183,18 @@ class WikiNotesSourcesCase(ReaderCase):
         self.assertIsNone(rows[first]['now'])
         self.assertIsNone(rows[second]['now'])
 
-    def test_replacing_a_passage_and_appending_a_copy_does_not_move_its_citation(self):
+    def test_appending_a_copy_preserves_only_citations_in_the_unchanged_start(self):
         lamp, green = 'The lantern is amber.', 'The lantern is green.'
         cases = [
-            (['North', lamp, 'South', lamp], ['North', lamp], 4),
-            (['South', lamp], ['South', green, 'North', lamp], 2),
-            (['North', lamp, 'South', lamp], ['North', lamp, 'South', green, 'West', lamp], 4),
-            (['South', 'Status', lamp], ['South', 'Status', green, '', 'North', 'Status', lamp], 3),
+            (['North', lamp, 'South', lamp], ['North', lamp, 'South', lamp, 'West', lamp], 4, True),
+            (['North', lamp, 'South', lamp], ['North', lamp], 4, False),
+            (['South', lamp], ['South', green, 'North', lamp], 2, False),
+            (['North', lamp, 'South', lamp], ['North', lamp, 'South', green, 'West', lamp], 4, False),
+            (['South', 'Status', lamp], ['South', 'Status', green, '', 'North', 'Status', lamp], 3, False),
             (['South', 'Status', lamp, 'End'],
-             ['South', 'Status', green, 'End', 'North', 'Status', lamp, 'End'], 3),
+             ['South', 'Status', green, 'End', 'North', 'Status', lamp, 'End'], 3, False),
         ]
-        for case, (saved, edited, line) in enumerate(cases):
+        for case, (saved, edited, line, kept) in enumerate(cases):
             with self.subTest(edited=edited):
                 revision = 2 + case * 2
                 self.committed(self.memory(self.note, body='\n'.join(saved), revision=revision, actor='owner'))
@@ -205,7 +206,7 @@ class WikiNotesSourcesCase(ReaderCase):
                 facts = {row['fact_id']: row['source'] for row in self.marks(include_source=True)['items']}
                 for citation in (queues[offered], facts[recorded]):
                     self.assertEqual((citation['revision'], citation['line_start']), (revision + 1, line))
-                    self.assertIsNone(citation['now'])
+                    self.assertEqual(citation['now'], {'revision': revision + 2, 'line_start': line} if kept else None)
 
     def test_notes_inputs_and_access_fail_closed(self):
         self.participation('other-reader', True)

@@ -99,12 +99,11 @@ class WikiNoteExcerpts:
 
     def _line_now(self, lines, start, end, prefix, suffix):
         shift = len(self.current_lines) - len(lines)
-        old_suffix = len(lines) - suffix
-        new_suffix = old_suffix + shift
+        new_suffix = len(self.current_lines) - suffix
 
         # A citation keeps its line only in the unchanged beginning of the
         # note. Overlapping ends can assign one current copy to two saved lines.
-        if end <= prefix and (not shift or end <= min(old_suffix, new_suffix)):
+        if end <= prefix and (shift >= 0 or end <= new_suffix):
             return start + 1
         return None
 
