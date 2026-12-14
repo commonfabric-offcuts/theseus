@@ -1695,9 +1695,10 @@ export class ForYouWindow {
     const footer = node(doc, 'footer', 'for-you-footer');
     const link = node(doc, 'a', 'for-you-dossier');
     link.title = title;
+    link.setAttribute('aria-label', `in ${title}`);
     const cue = node(doc, 'span', 'for-you-dossier-cue', '›');
     cue.setAttribute('aria-hidden', 'true');
-    link.append('in', node(doc, 'span', 'for-you-dossier-name', title), cue);
+    link.append(glyph('dossier', doc, 15), node(doc, 'span', 'for-you-dossier-name', title), cue);
     link.href = href;
     const followDossier = async opener => {
       if (!context.current()) return;
