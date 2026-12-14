@@ -3,6 +3,7 @@ import { notebookSourceSpan } from './notebook-passages.mjs';
 import { drawnText, rangeOf } from './message-format.mjs';
 import { openWikiFiling } from './wiki-filing.mjs';
 import { wikiReceipt } from './wiki-new-page.mjs';
+import { routeHref } from './topic-navigation.mjs';
 
 const recorded = 'wiki-notes-recorded';
 const currentLine = 'wiki-notes-current-line';
@@ -10,17 +11,14 @@ const proposalArgs = (wiki, page) => ({ wiki_id: wiki.id, notes_page_id: page.id
 const textCount = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 function passageStart(body, fact, ref) {
-  if (fact.earlier || !fact.excerpt) return -1;
+  if (!ref || fact.earlier || !fact.excerpt) return -1;
   const source = fact.source;
-  if (source?.ref === ref.id && source.revision === ref.revision && source.line_start > 0) {
-    const line = [...body.matchAll(/\r\n|[\n\r\v\f\u001c-\u001e\u0085\u2028\u2029]/gu)][source.line_start - 2];
-    const start = source.line_start === 1 ? 0 : line && line.index + line[0].length;
-    return Number.isInteger(start) && body.startsWith(fact.excerpt, start) ? start : -1;
-  }
-  const first = body.indexOf(fact.excerpt);
-  // Never guess which copy is the cited line after an edit, or when the
-  // recorded-facts read supplies only an excerpt.
-  return first >= 0 && body.indexOf(fact.excerpt, first + 1) === -1 ? first : -1;
+  if (source?.kind !== 'page' || source.ref !== ref.id || source.revision !== ref.revision ||
+      !Number.isSafeInteger(source.line_start) ||
+      source.line_start < 1) return -1;
+  const line = [...body.matchAll(/\r\n|[\n\r\v\f\u001c-\u001e\u0085\u2028\u2029]/gu)][source.line_start - 2];
+  const start = source.line_start === 1 ? 0 : line && line.index + line[0].length;
+  return Number.isInteger(start) && body.startsWith(fact.excerpt, start) ? start : -1;
 }
 
 export class WikiNotesTab {
@@ -176,7 +174,12 @@ export class WikiNotesTab {
     const { api, bootstrap } = this.writing;
     this.sheet = openWikiFiling({
       title: this.page.name, anchor: this.offer, doc: this.doc,
-      notes: { wikiId: this.wiki.id, pageId: this.page.id, highlight: fact => this.highlight(fact) },
+      notes: {
+        wikiId: this.wiki.id, pageId: this.page.id,
+        currentSource: fact => this.currentSource(fact),
+        savedSource: fact => this.savedSource(fact),
+        highlight: fact => this.highlight(fact),
+      },
       binding: { instanceId: bootstrap.instance_id, actorId: bootstrap.actor, authority: bootstrap.authority },
       current: () => this.active(), read: this.read, send: command => api.command(command),
       changed: () => void this.refresh().catch(() => {}),
@@ -262,10 +265,24 @@ export class WikiNotesTab {
     }, 1200);
   }
 
+  currentSource(fact) {
+    const source = this.note?.source;
+    return source ? passageStart(source.body, fact, source.source_ref) : -1;
+  }
+
+  savedSource(fact) {
+    const source = fact.source;
+    if (source?.kind !== 'page' || source.ref !== this.page.notes_page_id ||
+        !Number.isSafeInteger(source.revision) || source.revision < 1) return null;
+    const link = this.node('a', 'wiki-notes-source-link', `Notebook revision ${source.revision}`);
+    link.href = routeHref({ kind: 'topic', id: this.page.topic_id, page: source.ref, revision: String(source.revision) });
+    return link;
+  }
+
   range(fact) {
     const source = this.note?.source;
     if (!source || this.note.mode !== 'cards') return null;
-    const start = passageStart(source.body, fact, source.source_ref);
+    const start = this.currentSource(fact);
     if (start < 0) return null;
     const end = start + fact.excerpt.length;
     const candidates = [this.note.opening, ...this.note.list.querySelectorAll('.deck-card')];
@@ -291,28 +308,43 @@ export class WikiNotesTab {
   paintMarks() {
     const win = this.doc.defaultView;
     const ranges = [];
+    const saved = this.doc.createDocumentFragment();
     for (const node of this.editor.querySelectorAll('[data-wiki-recorded]')) {
       node.removeAttribute('data-wiki-recorded');
       node.removeAttribute('title');
     }
     for (const fact of this.facts) {
       const match = this.range(fact);
-      if (!match) continue;
+      if (!match) {
+        if (this.currentSource(fact) < 0) {
+          const link = this.savedSource(fact);
+          if (link) {
+            const row = this.node('p', '', fact.subject + ' · ');
+            row.append(link);
+            saved.append(row);
+          }
+        }
+        continue;
+      }
       match.node.dataset.wikiRecorded = '';
       match.node.title = 'Recorded as a fact';
       ranges.push(match.range);
     }
+    this.placed.hidden = !saved.childNodes.length;
+    this.placedList.replaceChildren(saved);
     if (win.CSS?.highlights) win.CSS.highlights.set(recorded, new win.Highlight(...ranges));
   }
 
   highlight(fact) {
     this.note?.switchView('cards');
     const hit = this.range(fact), win = this.doc.defaultView;
+    this.clearHighlight();
     if (!hit) {
-      this.status.textContent = 'This source line is no longer visible in the current Notes.';
+      const saved = this.savedSource(fact);
+      this.status.textContent = 'This source line is from a saved revision.';
+      if (saved) this.status.append(' ', saved);
       return;
     }
-    this.clearHighlight();
     this.lit = hit.node;
     hit.node.dataset.wikiSourceLine = '';
     hit.node.scrollIntoView({ block: 'nearest' });

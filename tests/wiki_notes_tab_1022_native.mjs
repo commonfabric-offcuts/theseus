@@ -100,6 +100,32 @@ try {
       const readBack = await control({ method: 'agent_view', actor: seed.owner, name: 'memory_current', args: { item_id: seed.note } });
       assert.equal(readBack.body, words);
     } else {
+      await editor.getByRole('button', { name: 'Text', exact: true }).click();
+      const writing = editor.getByLabel('Notebook writing', { exact: true });
+      const before = await writing.inputValue();
+      const citedAt = before.lastIndexOf(seed.line);
+      assert.ok(citedAt > before.indexOf(seed.line), 'the cited occurrence follows the duplicate');
+      const revised = before.slice(0, citedAt) + 'The pier lantern glows green.' + before.slice(citedAt + seed.line.length);
+      const savedEdit = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+        response.request().postDataJSON().kind === 'memory.revise').then(response => response.json());
+      await writing.fill(revised);
+      assert.equal((await savedEdit).status, 'committed');
+      await editor.getByRole('button', { name: 'Cards', exact: true }).click();
+      await editor.getByText('The pier lantern glows green.', { exact: true }).waitFor();
+      await offer.click();
+      const oldSource = sheet.getByRole('link', { name: 'Notebook revision 2', exact: true });
+      await oldSource.waitFor();
+      const source = new URL(await oldSource.getAttribute('href'), page.url());
+      assert.equal(source.searchParams.get('page'), seed.note);
+      assert.equal(source.searchParams.get('revision'), '2');
+      assert.equal(await sheet.getByRole('button', { name: 'from this line' }).count(), 0);
+      await selected.check();
+      await sheet.getByRole('button', { name: 'Record 1', exact: true }).click();
+      const archived = frame.getByRole('link', { name: 'Notebook revision 2', exact: true });
+      await archived.waitFor();
+      assert.equal(await marked.count(), 0);
+      await page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true }).click();
+      await archived.waitFor({ state: 'detached' });
       await frame.getByRole('button', { name: seed.name + ' New', exact: true }).click();
       await frame.getByRole('tab', { name: 'Notes', exact: true }).click();
       await frame.getByText('The harbor notes were filed', { exact: true }).waitFor();

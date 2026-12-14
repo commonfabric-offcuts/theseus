@@ -75,13 +75,16 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
     if (notes) {
       const entry = el('div', { className: 'wiki-notes-offer' });
       entry.append(row);
-      if (fact.excerpt && !fact.earlier) {
+      if (notes.currentSource(fact) >= 0) {
         const jump = el('button', { type: 'button', textContent: 'from this line' });
         jump.onclick = () => {
           close();
           notes.highlight(fact);
         };
         entry.append(jump);
+      } else {
+        const source = notes.savedSource(fact);
+        if (source) entry.append(source);
       }
       list.append(entry);
     } else list.append(row);
