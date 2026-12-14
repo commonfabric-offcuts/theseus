@@ -96,6 +96,12 @@ try {
     const mentionURL = new URL(await mention.getAttribute('href'), origin);
     assert.equal(mentionURL.searchParams.get('page'), seeded.note);
     assert.equal(mentionURL.searchParams.get('revision'), '1');
+    assert.equal(mentionURL.searchParams.get('workspace'), 'w1');
+    const logMention = footer.getByRole('link', { name: 'Harbor log excerpt', exact: true });
+    const logURL = new URL(await logMention.getAttribute('href'), origin);
+    assert.equal(logURL.searchParams.get('page'), seeded.log_note);
+    assert.equal(logURL.searchParams.get('topic'), seeded.log);
+    assert.equal(logURL.searchParams.get('revision'), '1');
     await press(dossiers);
     const dossier = footer.getByRole('link', { name: 'Read here', exact: true });
     assert.equal(new URL(await dossier.getAttribute('href'), origin).searchParams.get('message'), seeded.message);
@@ -110,6 +116,15 @@ try {
     await frame.getByRole('heading', { name: 'Outer Pier', exact: true }).waitFor();
     assert.equal(await frame.locator('.wiki-page-footer').getByText('Notebook harbor survey', { exact: true }).count(), 0);
     await frame.locator('.wiki-page-footer').getByText('Work on this (0 dossiers ↗)', { exact: true }).waitFor();
+    await press(frame.getByRole('button', { name: /^Main Harbor/ }));
+    await press(footer.getByText('Mentioned in', { exact: true }));
+    const sourceRead = page.waitForRequest(request => {
+      if (new URL(request.url()).pathname !== '/api/view') return false;
+      const { name, args } = request.postDataJSON();
+      return name === 'source' && args.source_ref?.id === seeded.log_note && args.source_ref.revision === 1;
+    });
+    await press(logMention);
+    await sourceRead;
     assert.deepEqual(pageErrors, []);
     await page.close();
   }

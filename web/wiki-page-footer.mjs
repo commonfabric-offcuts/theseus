@@ -75,7 +75,7 @@ export class WikiPageFooter {
   }
 
   row(group, entry) {
-    const { frame, page } = this;
+    const { frame } = this;
     const row = frame.node('li');
     if (group === this.links) {
       row.append(frame.card.factButton(entry));
@@ -85,7 +85,7 @@ export class WikiPageFooter {
     const mention = group === this.mentions;
     const link = frame.node('a', 'knowledge-link', mention ? entry.title : entry.dossier_name || entry.topic_title);
     link.href = routeHref(mention
-      ? { kind: 'topic', id: page.topic_id, page: entry.source.id, revision: String(entry.source.revision) }
+      ? { ...entry.owner_scope, page: entry.source.id, revision: String(entry.source.revision) }
       : { kind: 'topic', id: entry.topic_id, message: entry.message_id, land: 'dossier' });
     row.append(link);
     return row;

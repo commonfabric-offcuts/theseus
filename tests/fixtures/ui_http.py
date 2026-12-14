@@ -1026,7 +1026,16 @@ def main():
                             "title": "Notebook harbor survey", "body": f"See [Main Harbor](?wiki_page={page}).",
                             "attachments": [], "references": [],
                         }, {"item_id": item, "owner_scope": {"kind": "workspace", "id": "w1"}}, {"item_revision": 0})
-                        answer = {"page": page, "message": message, "note": item, "original": other}
+                        log = "wiki-panels-log"
+                        with sqlite3.connect(str(path)) as fixture_db:
+                            fixture_db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) "
+                                               "VALUES (?,'w1','Harbor log',?,1)", (log, actor))
+                        log_note = "wiki-panels-log-note"
+                        committed("memory.create", "log-mention", {
+                            "title": "Harbor log excerpt", "body": f"Compare [Main Harbor](?wiki_page={page}).",
+                            "attachments": [], "references": [],
+                        }, {"item_id": log_note, "owner_scope": {"kind": "topic", "id": log}}, {"item_revision": 0})
+                        answer = {"page": page, "message": message, "note": item, "log": log, "log_note": log_note}
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-frame-create", {

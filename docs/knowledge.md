@@ -915,7 +915,8 @@ A Notebook revision indexes exact Wiki-page Markdown links such as
 `[Species](?wiki_page=kp-…)` as it is written. A link names a page ID, so
 renaming the page preserves the link. `knowledge_page_mentions_in` takes
 `page_id` and optional `limit` and `cursor`. It pages through exact source
-revisions on the reverse index and returns readable current matches.
+revisions on the reverse index and returns readable current matches, with
+each Notebook item's `owner_scope` for opening its exact revision.
 
 `knowledge.page_notes_pause` takes `{page_id}`, no arguments, and an expected
 `item_revision` from the writer's latest successful save. A Notes editor
