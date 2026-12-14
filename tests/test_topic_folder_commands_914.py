@@ -234,6 +234,79 @@ class TopicFolderCommandsCase(PipelineCase):
         return self.command("folder.place_undo", {}, target={"workspace_id": workspace, "operation_id": forward_id},
                             actor=actor, op=op)
 
+    def prepare_folder_opening(self, topic, folder, *, prepared):
+        if prepared:
+            self.committed(self.command("draft.save", {
+                "source_ref": {"kind": "new_topic", "id": topic, "workspace_id": "w1"},
+                "topic_id": topic, "generation": topic, "body": "First words",
+                "opening": {"workspace_id": "w1", "title": "Field notes", "folder_id": folder},
+            }, {"draft_id": topic}, {"draft_revision": 0}))
+            self.committed(self.command("submission.prepare", {
+                "draft_id": topic, "submission_id": topic, "send_operation_id": "publish-" + topic,
+            }, {"topic_id": topic}, {"draft_revision": 1}))
+            return lambda: self.command("topic.create_and_send", {"submission_id": topic},
+                                        {"topic_id": topic}, op="publish-" + topic)
+        self.committed(self.command("opening.save", {
+            "workspace_id": "w1", "topic_id": topic, "title": "Field notes",
+            "participants": [], "body": "", "attachments": [], "folder_id": folder,
+        }, {"opening_id": topic}, {"opening_revision": 0}))
+        saved = self.store.view("owner", "opening", {"opening_id": topic})
+        self.assertEqual(saved["opening"]["folder_id"], folder)
+        return lambda: self.command("opening.publish", {}, {"opening_id": topic},
+                                    {"opening_revision": 1}, op="publish-" + topic)
+
+    def test_new_topic_appears_in_its_folder_at_publication_and_undo_keeps_the_topic(self):
+        folder = self.folder("Fieldwork")["id"]
+        for prepared in (True, False):
+            topic = "t-folder-" + str(prepared)
+            with self.subTest(prepared=prepared):
+                publish = self.prepare_folder_opening(topic, folder, prepared=prepared)
+                signals = self.changes()
+                receipt = publish()
+                result = self.committed(receipt)
+                self.assertEqual(publish(), receipt)
+                folder_items = self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "folder_id": folder})
+                self.assertEqual(next(row for row in folder_items["items"] if row["id"] == topic)["home"], folder)
+                root_items = self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "scope": "root"})
+                self.assertNotIn(topic, [row["id"] for row in root_items["items"]])
+                placement = result["placement"]
+                self.assertEqual(placement["changes"], [{
+                    "topic_id": topic, "revision": 1, "before": {"home": None, "alias": False},
+                    "after": {"home": folder, "alias": False},
+                }])
+                added = self.changes()[len(signals):]
+                self.assertEqual([row[:4] for row in added], [("workspace", "w1", "folder", "placements")])
+                self.assertIn({"kind": "folder", "id": "placements", "version": added[0][4]}, receipt["affected"])
+                operation = placement["undo"]["operation_id"]
+                self.rejected(self.undo_place(operation, actor="agent-b"), "FORBIDDEN")
+                self.committed(self.undo_place(operation))
+                self.rejected(self.undo_place(operation), "REVISION_CONFLICT")
+                root_items = self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "scope": "root"})
+                self.assertIn(topic, [row["id"] for row in root_items["items"]])
+                self.assertEqual(self.sql("SELECT id FROM messages WHERE topic_id=?", (topic,)),
+                                 [(result["message_id"],)] if prepared else [])
+
+    def test_opening_refuses_a_folder_that_is_gone_or_in_another_outcome(self):
+        self.committed(self.command("workspace.create", {"id": "w2", "title": "Outside"}))
+        outside = self.committed(self.create_in("w2", "Other outcome"))["folder"]["id"]
+        for prepared in (True, False):
+            local = self.folder("Soon gone")
+            cases = [("elsewhere", outside), ("removed", local["id"])]
+            publications = [(name, self.prepare_folder_opening("t-" + name + str(prepared), folder, prepared=prepared))
+                            for name, folder in cases]
+            self.committed(self.change_folder("delete", local))
+            signals = self.changes()
+            for name, publish in publications:
+                with self.subTest(prepared=prepared, folder=name):
+                    self.rejected(publish(), "FOLDER_NOT_FOUND")
+                    topic = "t-" + name + str(prepared)
+                    self.assertEqual(self.sql("SELECT id FROM topics WHERE id=?", (topic,)), [])
+                    self.assertEqual(self.sql("SELECT id FROM messages WHERE topic_id=?", (topic,)), [])
+                    if not prepared:
+                        opening = self.store.view("owner", "opening", {"opening_id": topic})
+                        self.assertEqual(opening["opening"]["state"], "open")
+            self.assertEqual(self.changes(), signals)
+
     def undo_move(self, forward_id, *, actor="owner", workspace="w1", op=None):
         return self.command("folder.move_undo", {}, target={"workspace_id": workspace, "operation_id": forward_id},
                             actor=actor, op=op)

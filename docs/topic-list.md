@@ -148,6 +148,11 @@ The result contains `workspace_id`, `dest`, `changes`, `unchanged`, and
 (whether the destination held an alias). The lists retain request order.
 An unchanged batch has no change signal and a null `undo`.
 
+Opening a topic into a chosen folder uses the same placement write. Its
+publication receipt holds this result under `placement`. Undo removes that
+placement and keeps the new topic at the outcome's top level. See
+[openings.md](openings.md#openingpublish).
+
 In the rail, Command-click (Control-click on other platforms) toggles a
 topic. Shift-click selects the range of drawn topics from the last anchor.
 Each topic has one selection even when several aliases are visible.

@@ -30,6 +30,7 @@ CREATE INDEX open_openings ON openings(actor_id,workspace_id,id) WHERE state='op
 ```
 
 `payload` is canonical JSON `{title, participants, body, attachments}`.
+It also holds the destination `folder_id` when a folder was chosen.
 Attachments are stored as `{id}` references while drafting. An opening is
 private to its actor; nobody else can read it, list it or receive a
 delivery for it.
@@ -45,9 +46,10 @@ Refusals are recorded unless the code is `INVALID_ARGUMENT`.
 
 - `target`: `{opening_id}`. `expected`: `{opening_revision}` (required).
 - `args`: exactly `{workspace_id, topic_id, title, participants, body, attachments}`,
-  and optionally the `source_message_id` the topic answers (see
-  [sources.md](sources.md)). Every save carries the whole writing; nothing is
-  merged.
+  plus an optional destination `folder_id` and the optional `source_message_id`
+  the topic answers (see [sources.md](sources.md)). A null or omitted
+  `folder_id` leaves the destination unspecified. Every save carries the
+  whole writing; nothing is merged.
 - Creation is `opening_revision: 0` for an ID this actor has not used. It
   checks that the actor can access `workspace_id` and that `topic_id` names
   no existing topic and no other opening (`REVISION_CONFLICT` otherwise).
@@ -79,8 +81,14 @@ Refusals are recorded unless the code is `INVALID_ARGUMENT`.
   and marks the opening `published` with `publish_operation_id` and
   `message_id`.
 - An agent opening from a message takes the source topic's home in that
-  outcome at publish time, in the same transaction. See
+  outcome at publish time when the opening has no explicit folder. See
   [topic-list.md](topic-list.md#start-a-topic-from-a-message).
+- When a folder is chosen, publication checks it belongs to the opening's
+  outcome and places the new topic there in the same transaction. A missing
+  or out-of-outcome folder returns `FOLDER_NOT_FOUND` and leaves the opening
+  unpublished. The receipt adds a `placement` result with the shape of a
+  `folder.place` result. Undo restores the topic to the outcome's top level
+  and leaves its writing intact.
 - The opening message is the saved body and attachments, published with its
   deliveries exactly as an ordinary publication is. With no body and no
   attachment, an opening that answers a message opens with that message's
@@ -234,9 +242,11 @@ offers no remove for, is the owner.
 
 ## Earlier prepared openings
 
-`submission.prepare` and `topic.create_and_send` with a submission stay
-unchanged for existing records and their exact retries. New clients start
-topics only through `opening.save` and `opening.publish`.
+`topic.create_and_send` also accepts a destination `folder_id` in the
+submission's frozen `opening` object. The send envelope still takes only
+the `submission_id`. Placement and its receipt follow the same rules as
+`opening.publish`. Existing records and their exact retries keep their
+previous shape. New clients use `opening.save` and `opening.publish`.
 
 ## Operator tools
 
