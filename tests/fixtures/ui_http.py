@@ -968,6 +968,25 @@ def main():
                             fixture_db.execute("UPDATE knowledge_pages SET done_ms=1 WHERE id=?", (pages["Project"],))
                         answer = {"wiki": wiki, "page": pages["Person"], "name": name, "project_name": project_name,
                                   "owner": actor, "health": facts["Health"]}
+                        if request.get("notes"):
+                            agent = on_team("wiki-notes-tab")
+                            page = pages["Project"]
+                            note = command("knowledge.page_notes_open", "wiki-notes-tab-open", {}, {"page_id": page})["result"]["item_id"]
+                            line = "The pier lantern glows amber."
+                            command("memory.revise", "wiki-notes-tab-revise", {
+                                "title": project_name, "body": f"{line}\n\nA second observation.\n\n{line}\n\nThe survey ends here.",
+                                "attachments": [], "references": [],
+                            }, {"item_id": note}, {"item_revision": 1})
+                            saved = {"kind": "page", "ref": note, "revision": 2, "line_start": 5, "line_end": 5}
+                            for subject, extra in [("Lantern", {}), ("Check later", {"task": {"owner_id": agent}})]:
+                                result = command("knowledge.propose", "wiki-notes-tab-" + subject, {
+                                    "subject": subject, "words": line if not extra else "Check the west pier tomorrow.",
+                                    "why": "From the harbor notes", "source": saved,
+                                    "placement": {"page_id": page, "field": subject, "section": "About"},
+                                    **extra,
+                                }, {"wiki_id": wiki, "topic_id": "t1"}, sender=agent)
+                                assert result["status"] == "committed", result
+                            answer.update(note=note, notes_page=page, line=line)
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_correct":
                         answer = command("knowledge.supersede", "wiki-frame-correct", {
                             "subject": "Vet", "words": "Harbor health checked again", "sources": [],

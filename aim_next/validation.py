@@ -331,7 +331,7 @@ VIEWS = {
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
     "knowledge_page_mentions_in": {"page_id", "cursor", "limit"},
     "knowledge_page_note_mentions": {"page_id", "cursor", "limit"},
-    "knowledge_page_note_facts": {"page_id", "cursor", "limit"},
+    "knowledge_page_note_facts": {"page_id", "cursor", "limit", "include_source"},
     "knowledge_page_dossiers": {"page_id", "cursor", "limit"},
     "knowledge_page_duplicates": {"workspace_id", "name", "limit", "prefix", "wiki_id"},
     "knowledge_page_kinds": {"workspace_id", "cursor", "limit"},
