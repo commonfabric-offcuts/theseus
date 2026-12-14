@@ -26,7 +26,7 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
   const instruction = el('p', { className: 'wiki-filing-instruction', textContent: 'Nothing is filed until you tick it.', hidden: true });
   const more = el('button', { type: 'button', textContent: 'More facts', hidden: true });
   const record = el('button', { type: 'button', textContent: 'Record 0', hidden: true, disabled: true });
-  const ask = el('button', { type: 'button', textContent: 'Ask archivist to read it', hidden: true, disabled: true });
+  const ask = el('button', { type: 'button', textContent: 'Ask the keeper to read it', hidden: true, disabled: true });
   const retry = el('button', { type: 'button', textContent: 'Retry', hidden: true });
   const cancel = el('button', { type: 'button', textContent: 'Close' });
   const actions = el('div', { className: 'wiki-filing-actions' });
@@ -109,6 +109,8 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
     if (!active()) return;
     if (page.wiki_id !== wiki_id) throw Error('The proposals belong to another Wiki.');
     const wiki = wikis.get(wiki_id);
+    const keeper = wiki?.keeper_name;
+    ask.textContent = keeper ? 'Ask ' + keeper + ' to read it' : 'Ask the keeper to read it';
     const available = notes ? page.count - page.task_count : page.count;
     if (notes) {
       status.textContent = available ? `Archivist found ${amount(available, 'new fact')} in these notes.` : 'No records offered from these notes yet.';
@@ -117,12 +119,12 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
       const destinations = pageCount
         ? ` for ${amount(pageCount, 'page')}${page.unplaced_count ? ` · ${page.unplaced_count} without a page` : ''}`
         : ', none on a page yet';
-      status.textContent = `Archivist read ${title}: ${amount(page.count, 'fact')}${destinations}.`;
+      status.textContent = `${keeper ? keeper + ' read ' : 'Facts waiting from '}${title}: ${amount(page.count, 'fact')}${destinations}.`;
     } else {
-      status.textContent = `Nothing from ${title} is waiting in ${wiki.name}.${wiki.can_ask ? '' : ' This wiki has no available archivist.'}`;
+      status.textContent = `Nothing from ${title} is waiting in ${wiki.name}.${wiki.can_ask ? '' : ' This wiki has no available keeper.'}`;
     }
     instruction.hidden = record.hidden = available === 0;
-    ask.hidden = Boolean(notes) || page.count !== 0;
+    ask.hidden = Boolean(notes) || page.count !== 0 || !wiki.can_ask;
     for (const group of page.groups) for (const fact of group.facts) addFact(fact);
     factsCursor = page.next_cursor;
     more.hidden = factsCursor === null;
@@ -210,7 +212,7 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
     const { request } = attempt, filing = request.kind === 'knowledge.record_proposed';
     busy = true;
     retry.hidden = true;
-    status.textContent = filing ? 'Recording facts…' : 'Asking archivist…';
+    status.textContent = filing ? 'Recording facts…' : 'Asking the keeper…';
     controls();
     if (!attempt.receipt) {
       attempt.flight ??= sendExact(request).then(receipt => {
@@ -233,7 +235,7 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
       if (filing) filed(request, receipt);
       else {
         changed();
-        showDossierUndo(doc, `Asked archivist to read “${title}” · its facts will wait in Proposed`);
+        showDossierUndo(doc, `Asked ${receipt.result?.keeper_name || 'the keeper'} to read “${title}” · its facts will wait in Proposed`);
       }
       return;
     }

@@ -5756,12 +5756,50 @@ function thumbFromReader(closeOnGive = true, expected = null) {
 // presentation and reading gesture captured at the press.
 function readerAnswerCompletion(presentation) {
   const gesture = readingGesture;
-  return receipt => {
+  return (receipt, { followUp = false } = {}) => {
     if (receipt?.status !== 'committed' || gesture !== readingGesture) return;
     const messageId = ['message.choose', 'message.answer'].includes(receipt.kind) ? receipt.result?.message_id : null;
-    return closeReaderAfterAction(presentation, { messageId, topicId: receipt.result?.topic_id,
+    return closeReaderAfterAction(presentation, { messageId: followUp ? null : messageId, topicId: receipt.result?.topic_id,
       current: () => gesture === readingGesture });
   };
+}
+
+function wikiTonightFollowUp(row, ordinal) {
+  if (row.default !== 'Review' || row.options?.length !== 3 || row.options[ordinal] !== 'Review' ||
+      !row.options.includes('Record all') || !row.options.includes('Skip tonight')) return;
+  const landing = landingSerial, gesture = readingGesture;
+  const current = () => landingSerial === landing && readingGesture === gesture && !retired && !topicUnavailable &&
+    !shell.peopleFenced && !authorityReviewPending();
+  return async receipt => {
+    if (!current()) return;
+    const { topic_id: topicId, message_id: messageId } = receipt.result;
+    try {
+      const { read } = knowledgeControls(current);
+      const feed = await read('topic_messages', { topic_id: topicId, message_ids: [messageId] });
+      if (!current()) return;
+      const ask = feed.items.find(item => item.id === messageId);
+      const subject = ask?.subjects?.find(item => item.kind === 'wiki');
+      if (!subject || ask.revision !== row.revision || ask.author_kind !== 'agent' || ask.withdrawal || ask.removal) return;
+      const { wiki } = await read('knowledge_wiki', { wiki_id: subject.ref });
+      if (!current() || wiki.id !== subject.ref || wiki.topic_id !== topicId || wiki.purpose !== 'keeps' || wiki.keeper_id !== ask.author_id) return;
+      return async () => {
+        if (!current() || reader?.dialog.open) return;
+        if (topic?.id === topicId) await openWikiTonight(wiki);
+        else await openDestination({ ...topicTarget(topicId), act: 'wiki-tonight', choice: wiki.id }, wiki.name);
+      };
+    } catch (error) {
+      if (current()) stayedWhy(error.message || 'Couldn’t open the Wiki’s Tonight queue.');
+    }
+  };
+}
+
+async function openWikiTonight(wiki) {
+  const current = () => topic?.id === wiki.topic_id && !retired && !topicUnavailable && !shell.peopleFenced;
+  if (!current()) return;
+  await showTopicKnowledge();
+  if (!current() || !topicKnowledge) return;
+  const frame = await topicKnowledge.openWiki(wiki);
+  if (current() && frame?.active()) await frame.openProposed({ tonight: true });
 }
 async function closeReaderAfterAction(presentation, answer) {
   if (!registry.isCurrent(presentation) ||
@@ -9118,6 +9156,7 @@ async function initialize() {
   // One for the topic being read: a topic reached in place replaces the one before, so its chips never paint here.
   settings ??= new TopicSettings({ dialog: $('topic-settings'), menu: $('topic-menu'), heading: $('settings-title'), close: $('settings-close'),
     opened: () => { topicState?.restoreTitleSurface(); const tools = topicTools; if (tools) run(() => tools.load()); } });
+  $('topic-settings').querySelector('[data-wiki-reading]')?.remove();
   $('topic-tools').hidden = true; $('topic-tools').replaceChildren();
   topicTools = here.conversation ? null : new TopicTools({ host: $('topic-tools'), topicId: topic.id, instanceId: bootstrap.instance_id, read: pipelineView, send: pipelineSend });
   // Every independent read starts in this turn after the confirmed topic.
@@ -9591,6 +9630,7 @@ async function initialize() {
   const askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority: () => reactionRegistry.runtime.current,
     removed: id => questionStates.removed.has(id),
     doneFiling: addDoneFiling,
+    choiceFollowUp: wikiTonightFollowUp,
     prepareArchive: (row, group, current) => stackFeed?.prepareDoneChoice(row.ask_id, group, current),
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed && !authorityReviewPending(),
     refresh: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); freshness?.invalidate('acts', 0, true); freshness?.request(); attention?.refresh(); if (commitReload) run(commitReload); },
@@ -10308,6 +10348,11 @@ async function initialize() {
   if (pageAnchor && !pageAnchor.revision && !showNoteFirst) showArrivingNote();
   if (openingMessageLink || !holdCardReplyRestores) finishWritingArrival();
   if (['topic-rename', 'topic-settings'].includes(route.act) && consumeMenuRoute(route)) run(() => runTopicMenuAction(topic, route.act.slice(6)));
+  if (route.act === 'wiki-tonight' && consumeMenuRoute(route)) run(async () => {
+    const { wiki } = await knowledgeControls(() => topic?.id === route.id && !retired)
+      .read('knowledge_wiki', { wiki_id: route.choice });
+    if (wiki.id === route.choice && wiki.topic_id === route.id && wiki.purpose === 'keeps') await openWikiTonight(wiki);
+  });
 }
 // One handoff to the shell-owned outline, things rail and phone drawers for
 // both topic and outcome pages. The shell owns their lifetime and read queue.
@@ -10325,7 +10370,26 @@ function runTopicMenuAction(current, key, opener) {
     if (key === 'rename' && !topicState.controls?.managed) throw Error('You can no longer rename this topic.');
     settings.open(opener); if (key === 'rename') topicState.renaming(true); return true;
   }
+  if (key === 'wiki-reading') {
+    if (!topicState.controls?.managed) throw Error('You can no longer change how this topic is read.');
+    return openWikiReadingMode(current, opener);
+  }
   return false;
+}
+
+async function openWikiReadingMode(record, opener) {
+  const active = () => !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending() &&
+    topic?.id === record.id && !topic.archived;
+  const { showWikiReadingMode } = await import('./wiki-reading-mode.mjs');
+  if (!active()) return;
+  const dialog = $('topic-settings');
+  dialog.querySelector('[data-wiki-reading]')?.remove();
+  settings.open(opener);
+  const host = node('section', undefined, 'settings-section');
+  host.dataset.wikiReading = '';
+  $('settings-title').parentElement.after(host);
+  await showWikiReadingMode(host, record.id, knowledgeControls(() => active() && dialog.open && host.isConnected),
+    () => freshness?.request({ refresh: true }));
 }
 const railReadCurrent = () => !retired && (!registry || !registry.disposed);
 
@@ -11413,7 +11477,11 @@ function closeTopicKnowledge(force = false) {
 function knowledgeControls(current) {
   return {
     current, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
-    wikiWriting: { api, bootstrap },
+    wikiWriting: { api, bootstrap, tell: (wiki, page, options) => {
+      if (current() && topic?.id === wiki.topic_id && !outcomeReached && !authorityReviewPending()) {
+        inline?.popWikiMessage(wiki, page, options);
+      }
+    } },
     read: async (name, args, signal, whileBusy) => checkedView(
       await api.view(name, args, { readClass: 'foreground', signal, whileBusy }), bootstrap.instance_id),
     envelope: command => {

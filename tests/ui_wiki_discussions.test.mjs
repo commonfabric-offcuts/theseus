@@ -108,6 +108,7 @@ test('a refresh keeps the selected discussion section beyond the loaded section 
     sections: ['About', 'Later notes'], sectionCursor: 'next',
     active: () => true, loadContents: async () => {},
     paintTabs: () => assert.fail('An incomplete page did not remove the selected section'),
+    refreshOffer: async () => {},
     loadSection: async () => {},
   };
   await WikiPageFrame.prototype.refresh.call(frame, async () => ({
