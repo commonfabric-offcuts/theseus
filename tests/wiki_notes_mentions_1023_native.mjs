@@ -189,6 +189,23 @@ try {
     await earlier.locator(':scope > summary').click();
     await earlier.getByText('The pier opens at dawn.', { exact: true }).waitFor();
     assert.equal((await mentions()).items.find(item => item.message_id === agent.message_id).earlier, true);
+    if (width === 1280) {
+      await frame.evaluate(host => {
+        const sentence = document.createElement('span');
+        sentence.tabIndex = 0;
+        sentence.setAttribute('role', 'button');
+        sentence.style.outline = 'none';
+        sentence.textContent = 'Open fact';
+        sentence.addEventListener('keydown', event => {
+          if (event.key === 'Enter') sentence.textContent = 'Fact opened';
+        });
+        host.append(sentence);
+      });
+      const sentence = frame.getByRole('button', { name: 'Open fact', exact: true });
+      await sentence.press('Enter');
+      await frame.getByRole('button', { name: 'Fact opened', exact: true }).waitFor();
+      assert.equal(await page.locator('#new-message-sheet').isVisible(), false);
+    }
     report.checks.push({ width, oneNoticePerMention: true, moved: true, earlier: true });
     await page.close();
     await stopFixture();
