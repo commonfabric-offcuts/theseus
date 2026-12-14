@@ -177,7 +177,7 @@ export class WikiNotesTab {
 
   renderOffers(count) {
     const fromDescription = this.draftRevision != null && this.source?.source_ref.revision === this.draftRevision;
-    const label = fromDescription ? 'Archivist drafted ' + textCount(count, 'fact') + ' from your description · Review'
+    const label = fromDescription ? (this.wiki.keeper?.name ?? 'The keeper') + ' drafted ' + textCount(count, 'fact') + ' from your description · Review'
       : `✦ Offer records (${count})`;
     if (this.offer.textContent !== label) this.offer.textContent = label;
     this.offer.hidden = count === 0 || this.writing.bootstrap.actor_kind !== 'human';

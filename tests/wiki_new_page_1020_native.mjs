@@ -253,10 +253,24 @@ try {
     await frame.getByRole('heading', { name: 'Taylor North', exact: true }).waitFor();
     await milo.press('Enter');
     const nameButton = frame.getByRole('button', { name: marked, exact: true });
+    await page.setViewportSize({ width: 390, height: 844 });
     await nameButton.click();
     const nameOffer = frame.getByRole('dialog', { name: marked, exact: true });
     await nameOffer.getByText('No page yet', { exact: true }).waitFor();
     const make = nameOffer.getByRole('button', { name: 'Make a page for ' + marked });
+    await make.waitFor();
+    assert.deepEqual(await nameButton.evaluate(button => {
+      const style = getComputedStyle(button);
+      return [style.textDecorationLine, style.textDecorationStyle];
+    }), ['underline', 'dotted']);
+    const mobileOffer = await nameOffer.boundingBox();
+    assert.ok(mobileOffer.x >= 0 && mobileOffer.x + mobileOffer.width <= 390, 'name offer fits on the phone');
+    assert.ok((await make.boundingBox()).height >= 44, 'phone name offer has a full-height action');
+    await nameOffer.screenshot({ path: join(output, 'name-offer-phone.png'), animations: 'disabled' });
+    await page.keyboard.press('Escape');
+    await nameOffer.waitFor({ state: 'hidden' });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await nameButton.click();
     const oldNameButton = await nameButton.elementHandle();
     await make.click();
     await sheet.waitFor();
@@ -279,7 +293,7 @@ try {
     assert.ok(delivery.some(row => row.message.body.includes('Please offer facts from its Notes.')));
     await frame.getByRole('heading', { name: marked, exact: true }).waitFor();
     await page.getByText('Made page “' + marked + '”', { exact: true }).waitFor();
-    await frame.getByText('Archivist found 2 facts that mention ' + marked + '. Link them to this page?').waitFor();
+    await frame.getByText('Found 2 facts that mention ' + marked + '. Link them to this page?').waitFor();
     committed(await control({ method: 'wiki_frame_pin_match', fact: unplaced }));
     const [stale] = await Promise.all([
       receipt('knowledge.page_link'), frame.getByRole('button', { name: 'Link 2', exact: true }).click(),
@@ -307,7 +321,10 @@ try {
     assert.equal((await view('knowledge_page', { page_id: original })).items.some(fact => fact.fact_id === mention), true);
     const draft = committed(await control({ method: 'wiki_frame_description_offer', wiki, keeper, page: created.page_id,
       note: created.notes_page_id, revision: created.notes_revision }));
-    const review = frame.getByRole('button', { name: 'Archivist drafted 1 fact from your description · Review', exact: true });
+    const liveWiki = await view('knowledge_wiki_contents', { wiki_id: wiki });
+    const review = frame.getByRole('button', {
+      name: liveWiki.wiki.keeper.name + ' drafted 1 fact from your description · Review', exact: true,
+    });
     await review.waitFor();
     await page.screenshot({ path: join(output, 'draft-review.png'), animations: 'disabled' });
     await review.click();

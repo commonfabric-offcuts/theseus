@@ -238,7 +238,8 @@
 .topic-knowledge .wiki-fact-name {
   background: transparent;
   color: var(--knowledge-accent);
-  text-decoration: underline dotted;
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
   text-underline-offset: .2em;
 }
 .wiki-fact-name-anchor { position: relative; }
@@ -248,7 +249,7 @@
   inset-inline-start: 0;
   inset-block-start: 100%;
   width: max-content;
-  max-inline-size: min(17rem, 70vw);
+  max-inline-size: min(22rem, 80vw);
   padding: .5rem .65rem;
   border: 1px solid var(--knowledge-line);
   border-radius: 8px;
@@ -256,6 +257,20 @@
   color: var(--knowledge-ink);
   font: .875rem/1.4 system-ui, sans-serif;
   white-space: normal;
+}
+.topic-knowledge .wiki-fact-name-popover button {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--knowledge-accent);
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+}
+.topic-knowledge .wiki-fact-name-popover button:hover { text-decoration: underline; text-underline-offset: .2em; }
+@media (max-width: 760px), (pointer: coarse) {
+  .topic-knowledge .wiki-fact-name-popover button { display: block; min-height: 44px; }
 }
 .wiki-create-links {
   margin-block: .75rem;

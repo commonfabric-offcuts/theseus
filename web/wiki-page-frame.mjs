@@ -217,7 +217,7 @@ export class WikiPageFrame {
       }
       const count = facts.length;
       const matches = count === 1 ? '1 fact that mentions ' : count + ' facts that mention ';
-      const offer = 'Archivist found ' + (answer.partial ? 'at least ' : '') + matches + page.name + '. Link ' +
+      const offer = 'Found ' + (answer.partial ? 'at least ' : '') + matches + page.name + '. Link ' +
         (count === 1 ? 'it' : 'them') + ' to this page?';
       const request = envelope({ operation_id: crypto.randomUUID(), kind: 'knowledge.page_link',
         target: { page_id: page.page_id }, expected: {}, args: { facts, linked: true } });
@@ -803,6 +803,13 @@ export class WikiPageFrame {
       if (focus) trigger.focus({ preventScroll: true });
     };
     const current = () => this.active() && !read.signal.aborted && trigger.isConnected;
+    // A name near the right edge opens its offer leftwards.
+    const fit = () => {
+      popup.style.insetInlineStart = '';
+      const past = popup.getBoundingClientRect().right - this.pageBody.getBoundingClientRect().right + 8;
+      if (past > 0) popup.style.insetInlineStart = -past + 'px';
+    };
+    fit();
     try {
       const { pages } = await this.view('knowledge_page_duplicates', {
         workspace_id: this.writing.workspaceId, wiki_id: this.wiki.id, name, prefix: true,
@@ -822,6 +829,7 @@ export class WikiPageFrame {
     } catch (error) {
       if (current()) status.textContent = error.message || 'Couldn’t look for a page.';
     }
+    if (popup.isConnected) fit();
   }
 
   async loadSection(cursor = null, read = null) {
