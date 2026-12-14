@@ -632,7 +632,11 @@ The Read mode of each Wiki tab starts with its pinned values, followed by
 the section's fact sentences. Fields is the complete field/value list for
 that section, including unpinned facts. Pinned values appear in the panel
 and Fields. Other values read as continuous paragraphs with each fact
-available as a separate action. The panel reads `knowledge_page`
+available as a separate action. A question opens its discussion under its
+row. A fact with a discussion shows its count after the sentence and opens
+the thread under the paragraph. Opening a fact card loads the count with one
+scoped subject read. Its Discuss action still opens the thread if the count
+read fails or there are no messages. The panel reads `knowledge_page`
 with `pinned: true`, using an independent cursor so a pin remains visible
 even when its fact sentence is on a later page. This read searches one
 bounded window of the section's indexed facts per request, and a sparse
@@ -1199,9 +1203,11 @@ Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
 
 A section records Table returns `name`, `subject_key`, `sort_key`, and
-the usual `cells` for each subject. Subject keys case-fold and collapse
-whitespace. A fact whose subject matches the page name stays in the page's
-sentences. In a records section, one-value fields occupy a slot within one
+the usual `cells` for each subject. The row's `fact_id` opens a current fact
+for that subject even when none of its fields is shown as a column. Subject
+keys case-fold and collapse whitespace. The Table reads page sentences with
+`knowledge_page`, `page_subject: true`, and the Table's section. This limits
+the paged response to facts whose normalized subject matches the page name. In a records section, one-value fields occupy a slot within one
 subject and section. A page-subject sentence keeps the ordinary page field
 slot. A section configured for record rows keeps these separate slots if
 its display changes. A page Table uses the page's own values and leaves
@@ -1329,7 +1335,8 @@ threads returns zero. Unplaced, retired, and unrelated facts are omitted.
 The Wiki uses this view to refresh visible badges after a topic change,
 including rows loaded through More facts. An open discussion refreshes
 through its oldest loaded message. More messages opens the older history.
-The fact rows and composer stay in place.
+The composer and its draft stay in place when the surrounding paragraph
+refreshes. A failed reply box shows Retry while the discussion stays readable.
 
 The Wiki can request `discussions: true` on `knowledge_page` for visible
 dossier counts on the returned page of facts. A named `fact_id` can land

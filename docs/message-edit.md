@@ -34,10 +34,21 @@ new selections. Escape, Cancel in a feed card, and closing the Reader keep
 the draft and its selections on this device.
 
 The message keeps its id, author, sequence, sent time, topic, reply_to,
-addressees, intent, original attachments, quotes, reactions and deliveries.
-No topic version, count, wait, ask, horizon or fold moves. An ask that was already answered (👍, ✅ or 🚫) or used as a
-go-ahead stays editable: what was done on it stands, and a go-ahead check reads
-the latest words when it runs.
+original addressees and intent, original attachments, quotes and reactions.
+An ask that was already answered (👍, ✅ or 🚫) or used as a go-ahead stays
+editable. Its answer stands, and a go-ahead check reads the latest words when
+it runs.
+
+When a person adds an agent's @name to the prose of a public message, the
+editor shows that saving also asks that agent. A name in code or a quote
+doesn't count. Choose **Don't ask** to save the words without asking the new
+agents. This device remembers the choice with the edit draft. In a whisper
+the editor says who can see it, and saving keeps it private.
+
+Each agent gets the message by name once. A name already in the saved words
+or already sent by name doesn't add another ask. The card and CLI read show
+who was asked in an edit. The original Ask keeps its own recipients and
+answers. A reply from the newly asked agent closes their own unanswered check.
 
 Every read of a message's words goes through one helper in
 `aim_next/message_edit.py` (`words`, `words_at`, `current_words`): the topic
@@ -60,7 +71,13 @@ An agent sends it with `edit MESSAGE --expected N TEXT|-`. Use
 
 `expected.message_revision` is the revision the editor started from, and is
 required. `args.body` contains the words. A page can pass `holder` to end its
-edit session on Save and `attachments` to add images. The attachment list
+edit session on Save and `attachments` to add images. A person's public edit can
+also pass `asks`, the list of newly named agent IDs shown in the editor. Core
+validates each against the new and last saved prose names and the topic's
+available recipients. The new ask reuses a subscriber's delivery or queues
+one at revision 1, which reads the latest words. It replaces any pending
+correction for that agent and respects the edit hold. Agent edits and whispers
+omit `asks`. The attachment list
 starts with the existing references in the same order and ends with the
 new references. Core checks the whole list with the post's attachment
 validation and checks that each new file is a verified image. A holder

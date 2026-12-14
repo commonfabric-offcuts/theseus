@@ -72,3 +72,73 @@ def offer(command, wiki, table, agent, topic, dossier, name, *, notebook=None):
         for field, words in (("Price", "$740"), ("Status", "Quote requested"))
     ]
     return {"source": source["ref"], "facts": facts}
+
+
+def record_setup(command, agent):
+    topic = {"topic_id": "t1"}
+    wiki = command("wiki.create", "records-table-wiki", {
+        "name": "Pier project", "purpose": "keeps",
+    }, topic)["result"]["wiki_id"]
+    page = command("knowledge.wiki_page_create", "records-table-page", {
+        "name": "Supplier comparison", "kind": "Project", "allow_duplicate": False,
+        "instructions": "", "attachments": [], "photo_ref": None,
+    }, {"wiki_id": wiki})["result"]["page_id"]
+    section = "What we still need"
+    table = {"page_id": page, "section": section}
+    source = command("message.post", "record-table-source", {
+        "body": "The city will send the inspection letter. The installer has the warranty.",
+        "divergence_reason": "Source for the records table fixture.",
+    }, topic)["result"]["message_id"]
+    command("knowledge.page_view_set", "record-table-view", {
+        "section": section, "kind": "table", "rows": "records", "order": "name",
+        "columns": ["From", "It settles", "Status"],
+    }, {"page_id": page}, {"view_revision": 0})
+
+    def place(key, subject, field, words, cardinality="many"):
+        result = command("knowledge.add", "records-fact-" + key, {
+            "subject": subject, "words": words, "sources": [{"kind": "message", "ref": source}],
+        }, topic)["result"]
+        placed = command("knowledge.place", "records-place-" + key, {
+            "page_id": page, "section": section, "field": field, "cardinality": cardinality, "value": words,
+        }, {"fact_id": result["fact_id"]}, {"fact_revision": result["fact_revision"]})
+        if placed["status"] != "committed":
+            raise ValueError(placed)
+        return result["fact_id"]
+
+    place("city", "Final inspection letter", "From", "City")
+    settles = place("approved", "Final inspection letter", "It settles", "That the work is approved")
+    place("missing", "Final inspection letter", "Status", "Not here yet", "one")
+    place("installer", "Panel warranty", "From", "Installer")
+    place("asked", "Panel warranty", "Status", "Asked Jun 15", "one")
+    place("prose", " SUPPLIER comparison ", "Context", "The project is waiting for two records.")
+    for key, subject, words in (
+        ("replace", " FINAL Inspection letter ", "Shortlisted"),
+        ("new", "Payback estimate", "Needs the rest"),
+    ):
+        offered = command("knowledge.propose", "record-table-offer-" + key, {
+            "subject": subject, "words": words, "why": "Updates the project records",
+            "source": {"kind": "message", "ref": source},
+            "placement": dict(table, field="Status"), "offered_for": table,
+        }, dict(topic, wiki_id=wiki), sender=agent)
+        if offered["status"] != "committed":
+            raise ValueError(offered)
+    return {"page": page, "wiki": wiki, "section": section, "settles": settles, "source": source}
+
+
+def record_touch_setup(command, page, section, source):
+    reordered = command("knowledge.page_view_set", "record-table-status-first", {
+        "section": section, "kind": "table", "rows": "records", "order": "name",
+        "columns": ["Status", "From", "It settles"],
+    }, {"page_id": page}, {"view_revision": 1})
+    if reordered["status"] != "committed":
+        raise ValueError(reordered)
+    for key, words in (("no", "No"), ("yes", "Yes")):
+        added = command("knowledge.add", "record-touch-" + key, {
+            "subject": "Site plan", "words": words, "sources": [{"kind": "message", "ref": source}],
+        }, {"topic_id": "t1"})["result"]
+        placed = command("knowledge.place", "record-touch-place-" + key, {
+            "page_id": page, "section": section, "field": "Status", "cardinality": "many", "value": words,
+        }, {"fact_id": added["fact_id"]}, {"fact_revision": added["fact_revision"]})
+        if placed["status"] != "committed":
+            raise ValueError(placed)
+    return {"ready": True}

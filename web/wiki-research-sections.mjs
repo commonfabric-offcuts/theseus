@@ -27,9 +27,14 @@ export class ResearchHomeSections {
     return this.home.active() && this.request === request;
   }
 
-  clear() {
+  clear(unavailable = false) {
     this.request = null;
     this.page = null;
+    if (this.list.contains(this.frame.card.cardOpener)) {
+      if (unavailable) this.frame.card.detail?.closeDiscussion?.(true);
+      this.frame.card.closeCard(false);
+    }
+    for (const panel of this.panels.values()) panel.sentences?.dispose();
     this.panels.clear();
     this.requested = firstSections;
     this.expansionFocus = null;
@@ -90,7 +95,7 @@ export class ResearchHomeSections {
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
-        this.clear();
+        this.clear(true);
         return;
       }
       this.host.hidden = false;
@@ -112,6 +117,8 @@ export class ResearchHomeSections {
     const restoreFocus = this.list.contains(focused);
     for (const [name, panel] of this.panels) {
       if (items.get(name)?.kind !== panel.kind) {
+        if (panel.root.contains(this.frame.card.cardOpener)) this.frame.card.closeCard(false);
+        panel.sentences?.dispose();
         panel.root.remove();
         this.panels.delete(name);
       }
@@ -141,6 +148,21 @@ export class ResearchHomeSections {
     if (restoreFocus && focused.isConnected && this.home.doc.activeElement !== focused) {
       focused.focus({ preventScroll: true });
     }
+  }
+
+  tableSentences(panel, createSentences, current) {
+    if (panel.sentences) return panel.sentences;
+    const host = this.home.node('div', 'wiki-table-prose');
+    panel.root.insertBefore(host, panel.body);
+    panel.sentences = createSentences({
+      host, page: this.page, section: panel.name, wiki: { id: this.home.wikiId },
+      pressHold: this.frame.proposals?.pressHold,
+      renderSentences: (prose, facts) => appendWikiSentences(this.frame, prose, facts),
+      readPage: (args, allowed) => this.frame.view('knowledge_page', args, this.home.abort.signal,
+        () => current() && allowed()),
+      unavailable: () => this.clear(true),
+    });
+    return panel.sentences;
   }
 
   checklistControls(panel, renderer) {
@@ -215,11 +237,11 @@ export class ResearchHomeSections {
       if (snapshot !== panel.snapshot) {
         const opener = panel.root.contains(this.frame.card.cardOpener) ? this.frame.card.cardOpener : null;
         const focused = this.home.doc.activeElement;
-        const { factId, pageId } = panel.body.contains(focused) ? focused.dataset : {};
+        const { factId, pageId, recordSubject } = panel.body.contains(focused) ? focused.dataset : {};
         if (renderer) renderer.renderView({
           host: panel.body, view, items, today, hasMore: Boolean(panel.cursor),
           ...controls?.renderProps,
-          openFact: (id, button) => this.frame.card.showCard(id, button),
+          openFact: (id, button, fields) => this.frame.card.showCard(id, button, false, null, { recordFields: fields }),
           openSource: (source, button) => this.frame.card.openSource(source, button),
           openPage: id => this.home.openPage(id),
           actorName: id => this.frame.card.actorName(id),
@@ -231,19 +253,28 @@ export class ResearchHomeSections {
           appendWikiSentences(this.frame, panel.body, items);
         }
         panel.snapshot = snapshot;
-        if (factId || pageId) [...panel.body.querySelectorAll('[data-fact-id], [data-page-id]')]
-          .find(control => control.dataset.factId === factId && control.dataset.pageId === pageId &&
-            control.tagName === focused.tagName)?.focus({ preventScroll: true });
+        if (opener?.dataset.recordSubject && !opener.isConnected) this.frame.card.closeCard(false);
+        if (factId || pageId || recordSubject) {
+          const candidates = panel.body.querySelectorAll('[data-fact-id], [data-page-id], [data-record-subject]');
+          [...candidates].find(control => control.dataset.factId === factId && control.dataset.pageId === pageId &&
+            control.dataset.recordSubject === recordSubject && control.tagName === focused.tagName)
+            ?.focus({ preventScroll: true });
+        }
         this.frame.restoreFactOpener(panel.root, opener);
       }
       panel.status.textContent = '';
       panel.more.hidden = !panel.cursor;
       panel.more.disabled = false;
       panel.more.textContent = sentences ? 'More facts' : 'More rows';
+      if (renderer?.createSentences) {
+        const opener = panel.root.contains(this.frame.card.cardOpener) ? this.frame.card.cardOpener : null;
+        await this.tableSentences(panel, renderer.createSentences, mounted).update(response, Boolean(cursor), read);
+        if (current()) this.frame.restoreFactOpener(panel.root, opener);
+      }
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
-        this.clear();
+        this.clear(true);
         return;
       }
       if (cursor && error.details?.error?.code === 'REVISION_CONFLICT') {

@@ -394,6 +394,7 @@ class WikiViews:
         position = "0" if setting["order"] == "name" else "min(f.created_ms)"
         query = (
             "WITH records AS (SELECT wiki_record_key(f.subject) AS subject_key,min(f.subject) AS name,"
+            "min(f.id) AS fact_id,"
             + position + " AS position" + RECORD_FACTS + " GROUP BY subject_key)"
             " SELECT * FROM records WHERE 1=1"
         )
@@ -421,6 +422,6 @@ class WikiViews:
                 values = cells.get((row["subject_key"], field), [])
                 record_cells.append({"column": column, "values": values[:CELL_VALUES], "more": len(values) > CELL_VALUES})
             return {"name": " ".join(row["name"].split()), "subject_key": row["subject_key"],
-                    "sort_key": row["position"], "cells": record_cells}
+                    "fact_id": row["fact_id"], "sort_key": row["position"], "cells": record_cells}
 
         return rows, project, lambda item: [item["sort_key"], item["subject_key"], "records"]
