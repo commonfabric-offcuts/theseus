@@ -4,6 +4,8 @@ import json
 import unittest
 from unittest.mock import patch
 
+from aim_next import store as storage
+
 import test_build_topics as build_fixture
 import test_pipeline_steering as pipeline_fixture
 import test_workspace_team_278 as fixture
@@ -72,6 +74,52 @@ class TeamHoldsCase(unittest.TestCase):
             "reply_to": one, "reply_without_quote": "This answers the whole synthetic check"}, {"topic_id": "t1"}, actor="agent-a"))
         self.assertEqual(self.member()["holds"]["asks"]["count"], 1)
         self.assertEqual([row["message_id"] for row in self.links("asks")["items"]], [two])
+
+    def test_team_batches_record_asks_per_read_and_falls_back_at_the_bound(self):
+        self.create_topic()
+        for text in ("Check the date", "Check the title", "Check the link"):
+            self.post(text, intent="ask", addressees=["agent-a"])
+
+        statements = []
+        connect = storage._connect
+
+        def traced_connect(*args, **kwargs):
+            db, settings = connect(*args, **kwargs)
+            db.set_trace_callback(statements.append)
+            return db, settings
+
+        def read():
+            statements.clear()
+            result = self.store.view("owner", "workspace_team", {"workspace_id": "w1"})
+            receipts = [sql for sql in statements
+                        if sql.startswith("SELECT 1 FROM outcome_target_revisions WHERE workspace_id=")]
+            batches = [sql for sql in statements
+                       if sql.startswith(("SELECT e.ask_message_id FROM pipeline_pieces",
+                                          "SELECT ask_message_id FROM outcome_target_revisions"))]
+            return result, len(batches), len(receipts)
+
+        with patch.object(storage, "_connect", traced_connect), patch("aim_next.team._now_ms", return_value=200):
+            first, batches, lookups = read()
+            second = read()
+            self.assertEqual((batches, lookups), (2, 0))
+            self.assertEqual(second, (first, 2, 0))
+            member = next(row for row in first["items"] if row["actor_id"] == "agent-a")
+            self.assertEqual(member["holds"]["asks"]["count"], 3)
+
+            # Even a NULL stage answer counts toward the bounded working set.
+            self.committed(self.on())
+            self.stages({"stage_id": "build", "name": "Build"})
+            self.topic("builder-topic")
+            number = self.add("A piece with an entry", section="now")
+            self.committed(self.command("pipeline.piece_start",
+                {"numbers": [number], "topic_id": "builder-topic", "stage_id": "build", "size": "small"},
+                {"workspace_id": "w1"}, actor="agent-a"))
+            expected = read()[0]
+            for bound, expected_batches in (("_RECORD_STAGE_LIMIT", 2), ("_RECORD_PIECE_LIMIT", 0)):
+                with self.subTest(bound=bound), patch("aim_next.outcome_asks." + bound, 0):
+                    fallback, batches, lookups = read()
+                    self.assertEqual((batches, lookups), (expected_batches, 3))
+                    self.assertEqual(fallback, expected)
 
     def clear_inbox(self):
         self.create_topic()

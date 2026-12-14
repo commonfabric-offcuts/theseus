@@ -1660,7 +1660,9 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   display: none;
 }
 [data-topic-knowledge] #messages:has(> #new-message-sheet[open]) { display: contents; }
-[data-topic-knowledge] #messages > :not(#new-message-sheet[open]) { display: none; }
+[data-topic-knowledge] #messages > :is(.feed-filter, .reply-stack, .message-card, .message-fold,
+  .exchange-placeholder, .new-line, .stack-controls, .stack-more, .topic-window-gaps, .topic-dossier-gap,
+  .dossier-source-status, .moved-dossiers) { display: none; }
 
 .topic-knowledge-count {
   color: var(--muted);
@@ -1980,4 +1982,4 @@ dialog.wiki-filing {
   }
   .topic-knowledge .knowledge-fact-actions { min-inline-size: 44px; text-align: center; }
 }
-.topic-knowledge [hidden] { display: none; }
+.topic-knowledge :is(.knowledge-card, .knowledge-more, .knowledge-outline)[hidden] { display: none; }

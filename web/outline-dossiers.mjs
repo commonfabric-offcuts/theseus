@@ -17,6 +17,10 @@ export function dossierRows(stars) {
   });
 }
 const plain = e => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+const option = e => !e.defaultPrevented && e.button === 0 && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
+const starredDossier = 'a.ol-dossier[data-dossier-id]';
+const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
+  left <= clientX && clientX < right && top <= clientY && clientY < bottom;
 
 // The two projections of a newly visible topic share one request. Batch
 // before reaching the document's foreground queue, and send one slice at a
@@ -432,6 +436,29 @@ export class OutlineDossiers {
     handles.api?.openingTiming?.trackStarWork(reading);
     return state.busy;
   }
+  openWindow(link) {
+    link.focus({ preventScroll: true });
+    if (!this.outline.handles?.floatStarredDossier?.(link.pageTarget, link)) {
+      this.outline.menus?.notice('The dossier window could not be opened here.', link);
+    }
+  }
+
+  starBehindBackdrop(event) {
+    if (!option(event)) return null;
+    const { doc, host } = this.outline;
+    const rail = doc.getElementById('rail');
+    if (!rail || !containsPoint(rail.getBoundingClientRect(), event)) return null;
+    // The modal makes the rail inert. Remember the drawn row before a
+    // scroll or refresh can move a different star under this press.
+    return [...host.querySelectorAll(starredDossier)].find(link => containsPoint(link.getBoundingClientRect(), event)) ?? null;
+  }
+
+  openWindowFromBackdrop(event, pressed) {
+    if (!option(event) || !pressed) return;
+    const link = this.outline.doc.elementFromPoint(event.clientX, event.clientY)?.closest(starredDossier);
+    if (link === pressed) this.openWindow(link);
+  }
+
   paint(state) {
     const doc = this.outline.doc, nodes = [], alive = new Set();
     const focusedRetry = state.box.querySelector?.('[data-retry]') === doc.activeElement;
@@ -442,14 +469,14 @@ export class OutlineDossiers {
       if (!link) {
         link = doc.createElement('a'); link.className = 'ol-dossier'; if(this.pageStars){link.classList.add('ol-page');link.dataset.pageId=id;}else link.dataset.dossierId = id; link.tabIndex = -1;
         link.onclick = event => {
-          if (!event.defaultPrevented && event.button === 0 && event.altKey &&
-              !event.metaKey && !event.ctrlKey && !event.shiftKey) {
-            const handles = this.outline.handles;
-            const opened = this.pageStars
-              ? handles?.floatStarredPage?.(link.pageTarget.page, link)
-              : handles?.floatStarredDossier?.(link.pageTarget, link);
-            if (opened) { event.preventDefault(); return; }
-            if (this.pageStars) return;
+          if (option(event)) {
+            if (this.pageStars) {
+              if (this.outline.handles?.floatStarredPage?.(link.pageTarget.page, link)) event.preventDefault();
+            } else {
+              event.preventDefault();
+              this.openWindow(link);
+            }
+            return;
           } else if (!plain(event)) return;
           event.preventDefault();
           const target = landsOnUnread(event.target, event) && link.unreadTarget ? link.unreadTarget : link.pageTarget;

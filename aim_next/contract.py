@@ -19,8 +19,8 @@ LIMITS = {
     "rail_dim_choices": 2048,
     "workspace_links": 500, "link_url_utf8_bytes": 4096, "link_title_utf8_bytes": 1024,
     "media_file_bytes": 67108864, "media_name_utf8_bytes": 1024,
-    # The most places one outline order holds, and its most bytes, so every
-    # outcome list and topic list that carries it keeps room for its items (outline_order.py).
+    # Bound the number of places and the bytes of their ids so lists carrying
+    # an order keep room for their items. Each mixed place also has a fixed kind tag.
     "order_ids": 500, "order_utf8_bytes": 32768,
     # How long an open Edit holds its message from agents after its last renewal (docs/message-edit.md): about two
     # REWAKE_MS periods for an abandoned Edit; a person working in the field renews it with every save.

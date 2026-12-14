@@ -4,7 +4,7 @@ const choices = {
   'theseus-look': 'paper',
   'theseus-type': 'editorial',
   'theseus-agent-colors': 'vivid',
-  'theseus-rail-roomy': '0',
+  'theseus-rail-spacing': 'regular',
 };
 
 export function saveNewPersonAppearance(win, reader) {
@@ -12,6 +12,7 @@ export function saveNewPersonAppearance(win, reader) {
   try {
     const storage = win.localStorage;
     for (const [key, value] of Object.entries(choices)) {
+      if (key === 'theseus-rail-spacing' && storage.getItem('theseus-rail-roomy') === '1') continue;
       if (storage.getItem(key) === null) storage.setItem(key, value);
     }
     storage.setItem(newPersonAppearanceKey(reader), '1');

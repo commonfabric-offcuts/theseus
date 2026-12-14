@@ -23,6 +23,7 @@ try {
   const folder = (name, parent_id) => control({ method: 'folder', kind: 'folder.create',
     args: parent_id ? { name, parent_id } : { name }, target: { workspace_id: 'w1' },
     operation_id: 'selection1052-' + ++operation }).then(committed).then(result => result.folder);
+  const earlier = await folder('Earlier folder');
   const selectedFolder = await folder('Selected folder');
   const child = await folder('Child folder', selectedFolder.id);
   const destination = await folder('Destination');
@@ -30,7 +31,11 @@ try {
   const topicId = selectedFolder.id;
   for (const answer of await control({ method: 'navigation_topics', topics: [
     { id: topicId, title: 'Selected topic' }, { id: 'current-1052', title: 'Current topic' },
+    { id: 'earlier-1052', title: 'Earlier topic' },
   ] })) committed(answer);
+  committed(await control({ method: 'folder', kind: 'folder.place', target: { workspace_id: 'w1' },
+    args: { mode: 'move', dest: earlier.id, topic_ids: ['current-1052', 'earlier-1052'] },
+    operation_id: 'selection1052-' + ++operation }));
 
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
@@ -99,6 +104,25 @@ try {
     assert.equal(await selected.locator('.ol-folder-marks').evaluate(node => getComputedStyle(node).visibility), 'hidden');
   }
   const original = await positions();
+
+  // An ordinary folder click supplies the range anchor even with another topic open.
+  if (await heading(earlier.id).getAttribute('aria-expanded') === 'false') await heading(earlier.id).click();
+  const openTopic = page.locator('#outline a[data-topic-id="current-1052"]');
+  const earlierTopic = page.locator('#outline a[data-topic-id="earlier-1052"]');
+  await openTopic.waitFor();
+  await earlierTopic.waitFor();
+  await heading(destination.id).click();
+  await bar.waitFor({ state: 'hidden' });
+  await topic.click({ modifiers: ['Shift'] });
+  assert.equal(await bar.locator('strong').textContent(), '2 selected');
+  assert.equal(await heading(destination.id).getAttribute('aria-selected'), 'true');
+  assert.equal(await topic.getAttribute('aria-selected'), 'true');
+  assert.equal(await openTopic.getAttribute('aria-selected'), null);
+  assert.equal(await earlierTopic.getAttribute('aria-selected'), null);
+  await bar.getByRole('button', { name: 'Clear selection' }).click();
+  await bar.waitFor({ state: 'hidden' });
+  await heading(destination.id).click();
+
   await selectMixed();
   await page.screenshot({ path: out + '/mixed-selection.png' });
 
@@ -116,7 +140,7 @@ try {
   await bar.getByRole('button', { name: 'Move to…' }).click();
   const chooser = page.getByRole('dialog', { name: 'Move to' });
   assert.deepEqual(await chooser.locator('option').evaluateAll(options => options.map(option => option.value)),
-    [destination.id, '']);
+    [earlier.id, destination.id, '']);
   await chooser.locator('select').selectOption(destination.id);
   await run('folder.place', () => chooser.getByRole('button', { name: 'Move', exact: true }).click());
   assert.deepEqual(await positions(), { ...original, topic: destination.id, folder: destination.id });

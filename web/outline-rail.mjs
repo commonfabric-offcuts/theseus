@@ -452,6 +452,7 @@ export class OutlineRail {
       // The first lists can reveal the topic rows that supply the star loads.
       if (handles.deferOutlineStars) handles.api?.openingTiming?.trackStarWork(projection);
     }
+    this.refreshCreatedLists();
   }
   startStars(handles) {
     if (this.handles !== handles || !this.starsPaused) return;
@@ -503,7 +504,10 @@ export class OutlineRail {
   }
   clearRows() {
     this.clearCardRail();
+    this.createdLists?.clear();
+    this.closeOutcomeLine?.(false);
     for (const outcome of this.outcomes.values()) {
+      outcome.closeTopicLine?.(false);
       outcome.rail?.invalidate();
       outcome.folders?.dispose();
       outcome.fold.dispose();
@@ -778,6 +782,7 @@ export class OutlineRail {
     outcome.folders = new OutlineFolders({ host: foldersHost, opened: this.folderOpened,
       selectFolder: (row, event) => this.folderSelection?.click(outcome, row.folder, row.button, event, { folder: true }),
       makeRail: row => this.folderRail(outcome, row),
+      rename: row => this.folderSelection.changeFolder('rename', outcome, row),
       changed: row => {
         this.tree.soon();
         const run = this.run;
@@ -786,7 +791,7 @@ export class OutlineRail {
       outcomeTitle: () => outcome.item.title, dragEnabled: () => !this.phone });
     outcome.fold = new RailTopicFold({ area: own, host, footer, button: foldButton, workspaceId: id,
       scope: () => this.bootstrap ? JSON.stringify([this.bootstrap.instance_id, this.bootstrap.actor]) : null,
-      storage: this.storage, doc, listen: this.listen });
+      storage: this.storage, doc, listen: this.listen, afterMeasure: () => this.finishPendingTopicName(outcome) });
     disclosure.onclick = event => {
       if (!plainClick(event)) return;
       event.preventDefault(); event.stopPropagation();
@@ -1228,9 +1233,20 @@ export class OutlineRail {
   }
   makeRail(outcome, { pages, ...parts }, area, cards = false) {
     const folderId = pages.folderId, cardRun = cards ? this.run : null;
+    const readOwner = () => {
+      const run = cardRun ?? this.run;
+      let handles = this.handles;
+      return () => {
+        if (run !== this.run) return false;
+        // The first topic list can wait for readiness. Keep that run's
+        // handles once available, since the shell retires them before begin().
+        handles ??= this.handles;
+        return handles?.current?.() !== false;
+      };
+    };
     return new TopicRail({ reader: this.bootstrap.actor, nameOf: id => this.handles?.displayPerson?.(id) ?? nameForId(id), pageMax: this.pageMax,
       pages, ...parts, titleLimit: this.bootstrap.limits?.topic_list_title_chars, storage: this.storage, area, outline: !cards,
-      rootScope: !folderId,
+      rootScope: !folderId, readOwner,
       orderHost: cards ? null : parts.host,
       aliasOf: folderId ? item => outcome.folders.aliasOf(item, folderId) : null,
       selectTopic: cards ? null : (item, link, event) => this.folderSelection?.click(outcome, item, link, event),
@@ -1242,9 +1258,13 @@ export class OutlineRail {
       painted: () => {
         if (cards) { this.publishTopics(); return; }
         if (!folderId) {
-          outcome.fold.soon();
           const pages = outcome.rail?.pages;
-          if (outcome.rail?.denied) outcome.folders.dispose();
+          if (outcome.pendingTopic && this.pendingTopicRow(outcome)?.isConnected) outcome.fold.measure();
+          else outcome.fold.soon();
+          if (outcome.rail?.denied) {
+            if (outcome.pendingTopic?.confirmed) outcome.pendingTopic.done();
+            outcome.folders.dispose();
+          }
           else if (outcome.folders.project(pages?.folders ?? null)) {
             if (Array.isArray(pages?.folders)) this.folderSelection?.foldersChanged(outcome);
             this.refreshFolders(outcome);
@@ -1254,16 +1274,16 @@ export class OutlineRail {
         this.tree.soon();
         this.scheduleSnapshot();
       },
-      read: async (args, openingTrigger) => {
-        const run = cardRun ?? this.run;
+      read: async (args, openingTrigger, current) => {
         let conversation;
         const view = async (name, query) => {
-          if (run !== this.run) throw new Superseded();
-          if (this.handles?.topicRail === outcome.rail && this.handles.topicReadAllowed?.() === false) throw Error('The runtime changed. Review saved writing before reloading.');
+          if (!current()) throw new Superseded();
+          const handles = this.handles;
+          if (handles?.topicRail === outcome.rail && handles?.topicReadAllowed?.() === false) throw Error('The runtime changed. Review saved writing before reloading.');
           const background = openingTrigger === 'folder-sync';
           const answer = await this.read(name, query, background ? 'background' : 'foreground',
-            () => run === this.run, background ? undefined : openingTrigger);
-          if (run !== this.run) throw new Superseded();
+            current, background ? undefined : openingTrigger);
+          if (!current()) throw new Superseded();
           return answer;
         };
         const read = query => readTopicList(view, query, value => { conversation = value; });
@@ -1279,7 +1299,7 @@ export class OutlineRail {
             throw Error('The folder tree could not be confirmed. Retry topics.');
           }
         }
-        if (run !== this.run) throw new Superseded();
+        if (!current()) throw new Superseded();
         if (conversation !== undefined) { outcome.conversation = conversation; outcome.conversationRead = true; }
         return answer;
       }, open: (topicId, topicTitle, message, at) => this.open(topicTarget(topicId, message, at), topicTitle) });
@@ -1328,16 +1348,16 @@ export class OutlineRail {
     }
     const pending = this.folderRefresh = new Map([[outcome, asked]]);
     const handles = this.handles, run = this.run;
+    const current = () => run === this.run && handles.current?.() !== false;
     this.doc.defaultView.requestAnimationFrame(() => setTimeout(async () => {
       if (this.folderRefresh !== pending) return;
       this.folderRefresh = null;
-      if (run !== this.run) return;
+      if (!current()) return;
       const visible = [...pending.keys()].filter(each => this.isOpen(each.id) && !each.li.hidden && each.folders.rows.size);
       const countable = visible.filter(each => this.pages.loaded.has(each.id));
       const reading = this.folderRefreshReading ??= new Set();
       reading.add(pending);
       for (const each of visible) each.folderRefreshToken = pending;
-      const current = () => run === this.run;
       const owns = each => current() && each.folderRefreshToken === pending;
       const counted = new Set();
       const max = handles.bootstrap.limits?.page_max ?? PAGE;
@@ -1439,45 +1459,117 @@ export class OutlineRail {
   nameTarget(outcome) {
     return { kind: 'workspace', id: outcome.id };
   }
+  // A quiet creation can complete while another topic is taking over the
+  // outline. Keep the refresh owed until the current run has read the list.
+  refreshAfterCreation(workspace, id) {
+    this.createdLists ??= new Map();
+    this.createdLists.set(workspace, id);
+    this.refreshCreatedLists();
+  }
+  refreshCreatedLists() {
+    const handles = this.handles;
+    if (!handles || !this.createdLists?.size) return;
+    for (const [id, marker] of this.createdLists) {
+      const outcome = this.outcomes.get(id);
+      const rail = outcome && this.ownRail(outcome), readAt = rail?.pages.readAt, epoch = rail?.epoch;
+      const refresh = id === null ? this.reload(new Set(['outcomes'])) : rail?.load(false, true);
+      void Promise.resolve(refresh).then(ok => {
+        if (ok === false || this.handles !== handles || this.createdLists.get(id) !== marker) return;
+        // An older queued read may advance readAt even if this load was superseded.
+        if (rail && rail.epoch !== epoch) {
+          this.refreshCreatedLists();
+          return;
+        }
+        if (rail && rail.pages.readAt === readAt) return;
+        this.createdLists.delete(id);
+        // The confirmed topic may already have been moved out of this list.
+        const pending = outcome?.pendingTopic;
+        if (pending?.id === marker && !this.pendingTopicRow(outcome)?.isConnected) pending.done();
+      });
+    }
+  }
+  pendingTopicRow(outcome) {
+    return outcome.rail?.links.get(outcome.pendingTopic.id);
+  }
+  finishPendingTopicName(outcome) {
+    if (!outcome.pendingTopic) return;
+    const link = this.pendingTopicRow(outcome);
+    if (!link?.isConnected) return;
+    const fold = outcome.fold;
+    if (link.getClientRects().length || outcome.topics.hidden || !(fold.pointed || fold.focusInside())) outcome.pendingTopic.done();
+    else fold.owed = true;
+  }
   // The outcome's pencil: one title line under its row, whether it is open or
   // folded; Return starts the topic and opens its writing (item 1165).
   topicLine(outcome) {
     let starter = null, choice = 0;
-    const line = new OneLine({ id: `ol-new-topic-${outcome.id}`, label: `Title of the new topic in ${outcome.item.title}`, placeholder: 'New topic title', className: 'rail-line',
-      submit: async title => {
+    const line = new OneLine({ id: `ol-new-topic-${outcome.id}`, label: `Title of the new topic in ${outcome.item.title}`, placeholder: 'New topic title', className: 'rail-line', listen: this.listen,
+      submit: async (title, inBackground) => {
         const handles = this.handles, run = this.run, selected = choice;
         const navigationCurrent = handles?.navigationCurrent?.() ?? (() => false);
-        const current = () => selected === choice && this.handles === handles && this.run === run && line.root.isConnected && navigationCurrent();
-        starter ??= new TopicStart({ api: this.handles.api, bootstrap: this.handles.bootstrap, workspace: outcome.id });
+        const sameLine = () => selected === choice && line.root.isConnected;
+        const current = () => sameLine() && this.handles === handles && this.run === run && navigationCurrent();
+        if (this.sessionFenced()) return;
+        if (this.handles) starter ??= new TopicStart({ api: this.handles.api, bootstrap: this.handles.bootstrap, workspace: outcome.id });
+        else starter ??= new TopicStart({ ...this.sender, workspace: outcome.id });
+        if (inBackground) {
+          outcome.pendingTopic = { id: starter.topic, done: () => {
+            line.input.value = '';
+            close(false);
+          } };
+          line.showPendingTopic(title);
+          outcome.newTopic.setAttribute('aria-expanded', 'false');
+        }
         let id;
         try { id = await starter.start(title); }
-        catch (error) { if (current()) throw error; return; }
+        catch (error) {
+          if (inBackground && sameLine()) {
+            outcome.pendingTopic = null;
+            line.clearPendingTopic();
+            outcome.newTopic.setAttribute('aria-expanded', 'true');
+            throw error;
+          }
+          if (current()) throw error;
+          return;
+        }
         starter = null;
-        if (!current()) {
-          if (selected === choice) {
-            line.input.value = ''; line.root.remove(); outcome.newTopic.setAttribute('aria-expanded', 'false');
+        if (selected !== choice) return;
+        if (inBackground) {
+          if (outcome.pendingTopic && this.outcomes.get(outcome.id) === outcome) {
+            outcome.pendingTopic.confirmed = true;
+            this.refreshAfterCreation(outcome.id, id);
           }
           return;
         }
-        line.input.value = ''; close();
-        await this.open({ kind: 'topic', id, act: 'topic-write' }, title);
+        const open = current();
+        line.input.value = ''; close(open);
+        if (open) await this.open({ kind: 'topic', id, act: 'topic-write' }, title);
       } });
-    const close = lineFromButton({ button: outcome.newTopic, after: outcome.row, line });
-    const toggle = outcome.newTopic.onclick;
-    outcome.newTopic.onclick = () => { choice++; toggle(); };
+    const closeLine = lineFromButton({ button: outcome.newTopic, after: outcome.row, line });
+    const close = restoreFocus => { outcome.pendingTopic = null; closeLine(restoreFocus); };
+    outcome.closeTopicLine = close;
     line.cancel = () => { choice++; close(); };
   }
   // New outcome, the heading's pencil: one title line under the heading; Return creates it and opens its page.
   newOutcomeLine() {
     let start = null;
-    const line = new OneLine({ id: 'outline-new-outcome-title', label: 'Title of the new outcome', placeholder: 'New outcome title', className: 'rail-line',
-      submit: async title => {
-        start ??= new OutcomeStart({ api: this.handles.api, bootstrap: this.handles.bootstrap });
+    const line = new OneLine({ id: 'outline-new-outcome-title', label: 'Title of the new outcome', placeholder: 'New outcome title', className: 'rail-line', listen: this.listen,
+      submit: async (title, inBackground) => {
+        if (this.sessionFenced()) return;
+        start ??= new OutcomeStart(this.sender);
+        if (inBackground) {
+          const id = await start.create(title);
+          start = null; line.input.value = ''; close(false);
+          if (line === this.outcomeNameLine) this.refreshAfterCreation(null, id);
+          return;
+        }
         const id = await start.create(title);
         start = null; line.input.value = ''; close();
         await this.open({ kind: 'workspace', id }, title);
       } });
     const close = lineFromButton({ button: this.newOutcome, after: this.newOutcome.closest('.ol-heading'), line });
+    this.outcomeNameLine = line;
+    this.closeOutcomeLine = close;
   }
   restoreSnapshotScroll(settled = false) {
     const saved = this.savedScrollTop;
@@ -1551,6 +1643,7 @@ export class OutlineRail {
       }
     });
     for (const [id, outcome] of this.outcomes) if (!shown.has(id)) {
+      outcome.closeTopicLine?.(false);
       outcome.folders.dispose(); outcome.fold.dispose(); outcome.li.remove(); this.outcomes.delete(id);
     }
     arrange(this.list, items.map(item => this.outcomes.get(item.id).li), focused);
