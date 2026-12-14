@@ -138,6 +138,9 @@ try {
     };
 
     await link(home.id, ids[0]).click({ modifiers: ['Meta'] });
+    const second = link(home.id, ids[1]);
+    if (await second.getAttribute('aria-selected') !== 'true') await second.click({ modifiers: ['Meta'] });
+    await page.getByText('2 selected', { exact: true }).waitFor();
     await flushFoot();
     await startDrag(link(home.id, ids[0]), head(dest.id));
     assert.match(await tag.textContent(), /2 topics/u);
@@ -172,7 +175,10 @@ try {
     await samePlacements();
 
     const order = () => rows(home.id).evaluateAll(nodes => nodes.map(node => node.dataset.topicId));
+    const placedOrder = () => view('workspace_topics', { workspace_id: 'w1', folder_id: home.id, order_scope: 'level', limit: 20 })
+      .then(answer => answer.order);
     const beforeOrder = await order();
+    const beforePlaced = await placedOrder();
     await page.getByRole('button', { name: 'Roomy', exact: true }).click();
     await page.locator('html[data-rail-roomy]').waitFor();
     const stars = box(home.id).locator(`.ol-dossiers[data-parent-topic-id="${ids[2]}"]:not(.ol-pages)`);
@@ -214,7 +220,7 @@ try {
     assert.deepEqual(await order(), [beforeOrder[0], ...beforeOrder.slice(2), beforeOrder[1]]);
     await samePlacements();
     await undoSaved('outline.order_set');
-    assert.deepEqual((await topics()).order.ids, prior.order.ids);
+    assert.deepEqual((await placedOrder()).entries, beforePlaced.entries);
     assert.deepEqual(await order(), beforeOrder);
     assert.equal(new URL(page.url()).searchParams.get('topic'), ids[2]);
     await link(home.id, ids[1]).click();
@@ -231,7 +237,7 @@ try {
     await link(home.id, b).focus();
     let moveReceipt = orderSaved();
     await page.keyboard.press(modifier + '+ArrowUp');
-    const keyboardOrder = committed(await (await moveReceipt).json()).ids;
+    const keyboardOrder = committed(await (await moveReceipt).json()).entries;
     assert.deepEqual(await order(), [b, a, c, d]);
 
     await head(home.id).scrollIntoViewIfNeeded();
@@ -240,7 +246,7 @@ try {
     assert.deepEqual(await order(), [a, c, b, d]);
     moveReceipt = orderSaved();
     await page.keyboard.press(modifier + '+z');
-    assert.deepEqual(committed(await (await moveReceipt).json()).ids, keyboardOrder,
+    assert.deepEqual(committed(await (await moveReceipt).json()).entries, keyboardOrder,
       'keyboard Undo restores the order immediately before the drop');
     assert.deepEqual(await order(), [b, a, c, d]);
     assert.equal(await undo.count(), 0, 'keyboard Undo consumes the drop toast');
@@ -253,7 +259,7 @@ try {
     await head(home.id).scrollIntoViewIfNeeded();
     await startDrag(link(home.id, b), link(home.id, c), { after: true });
     await drop();
-    const dragOrder = (await topics()).order.ids;
+    const dragOrder = (await placedOrder()).entries;
     await link(home.id, c).focus();
     let keyboardCommitted, releaseKeyboard;
     const keyboardWritten = new Promise(resolve => { keyboardCommitted = resolve; });
@@ -277,17 +283,17 @@ try {
     } finally {
       releaseKeyboard();
     }
-    const laterOrder = committed(await (await moveReceipt).json()).ids;
+    const laterOrder = committed(await (await moveReceipt).json()).entries;
     await page.unroute('**/api/command', holdKeyboard);
     assert.deepEqual(await order(), [c, a, b, d]);
     const commandCount = report.commands.length;
     await undo.click();
     assert.equal(report.commands.length, commandCount, 'the older toast cannot undo the newer keyboard move');
-    assert.deepEqual((await topics()).order.ids, laterOrder);
+    assert.deepEqual((await placedOrder()).entries, laterOrder);
 
     moveReceipt = orderSaved();
     await page.keyboard.press(modifier + '+z');
-    assert.deepEqual(committed(await (await moveReceipt).json()).ids, dragOrder);
+    assert.deepEqual(committed(await (await moveReceipt).json()).entries, dragOrder);
     assert.deepEqual(await order(), [a, c, b, d]);
     moveReceipt = orderSaved();
     await page.keyboard.press(modifier + '+z');
@@ -298,15 +304,16 @@ try {
     await head(home.id).scrollIntoViewIfNeeded();
     await startDrag(link(home.id, b), link(home.id, c), { after: true });
     await drop();
-    const dropBeforeOtherDevice = (await topics()).order;
-    await control({ method: 'order_as', workspace_id: 'w1', ids: [d, c, b, a],
+    const dropBeforeOtherDevice = await placedOrder();
+    await control({ method: 'order_as', workspace_id: 'w1', folder_id: home.id,
+      entries: [d, c, b, a].map(id => ({ kind: 'topic', id })),
       operation_id: 'drag920-other-device-out' });
-    const writtenElsewhere = await control({ method: 'order_as', workspace_id: 'w1', ids: dropBeforeOtherDevice.ids,
+    const writtenElsewhere = await control({ method: 'order_as', workspace_id: 'w1', folder_id: home.id, entries: dropBeforeOtherDevice.entries,
       operation_id: 'drag920-other-device-back' });
     assert.equal(writtenElsewhere.revision, dropBeforeOtherDevice.revision + 2);
     await undo.click();
     await page.getByText(/Your order changed (after this drop|on another device)/u).waitFor({ state: 'attached' });
-    assert.deepEqual((await topics()).order, writtenElsewhere, 'a newer revision stays even when its IDs match the drop');
+    assert.deepEqual(await placedOrder(), writtenElsewhere, 'a newer revision stays even when its entries match the drop');
     report.sameIdsHigherRevisionPreserved = true;
   }
   assert.deepEqual(report.errors, []);

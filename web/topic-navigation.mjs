@@ -5,7 +5,7 @@ import { currentImages, imageBarrier, uploadWork } from './upload-state.mjs';
 import { holdsWriting } from './editor.mjs';
 import { equalWritingValue, writingValue } from './writing-comparison.mjs';
 import { activeAskFor, paintState, paintWork, stateTitle, waitingQuestion, waitsOn } from './topic-state.mjs';
-import { book, scopeOf, arrangeItems, orderOf } from './outline-order.mjs';
+import { arrangeItems, book, levelScope, orderOf, placeIn, rowKey, scopeOf } from './outline-order.mjs';
 import { menuRouteHash, menuRouteRead, menuRouteValid } from './menu-route.mjs';
 import { oldestFirst, presses } from './waiting-questions.mjs';
 import { reportScriptFault } from './page-notices.mjs';
@@ -253,7 +253,7 @@ export class TopicPages {
     }
     if (answer.next_cursor !== null && (!answer.items.length || answer.next_cursor !== topicPosition(answer.items.at(-1)))) fail();
     // The person's own order of the outcome's topics, which every page carries (outline-order.mjs).
-    const order = orderOf(answer);
+    const order = orderOf(answer, true);
     if (cursor === null) {
       const item = answer.conversation_topic;
       if (item != null && (typeof item.id !== 'string' || !item.id || item.workspace_id !== this.workspaceId || typeof item.title !== 'string' || !Number.isSafeInteger(item.list_position) || item.list_position < 0)) fail();
@@ -468,8 +468,8 @@ export function revealTopicGroup(group) {
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, orderHost = host }) {
-    Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic });
+  constructor({ pages, host, more, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
+    Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, levelOrder, foldersAtLevel });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
@@ -527,10 +527,14 @@ export class TopicRail {
     // The person's own order of these topics (outline-order.mjs): a move, here
     // or on another device, shows wherever the list is drawn. It is asked for,
     // so it shows under the pointer too.
-    this.scope = scopeOf(pages.workspaceId);
     this.stopOrder = book.listen(scope => { if (scope === this.scope) this.paint(true); }, orderHost);
     this.paint();
   }
+  orderScope(order = this.pages.order) {
+    const { workspaceId, folderId } = this.pages;
+    return order?.level ? levelScope(workspaceId, folderId) : scopeOf(workspaceId);
+  }
+  get scope() { return this.orderScope(); }
   // An intentional kept act, distinct from a background read publication.
   closingChanged(change) {
     if (change.instanceId !== this.pages.instanceId || change.workspaceId !== this.pages.workspaceId) return;
@@ -727,8 +731,14 @@ export class TopicRail {
       if (!held || list.pages.readAt > held.pages.readAt) owner.set(item.id, list);
     }
     // Each list in the person's own order; what they never placed where the list puts it.
-    const saved = book.ids(this.scope);
-    const rows = this.lists.map(list => arrangeItems(list.pages.items.filter(item => owner.get(item.id) === list), saved).map(item => this.row(item)));
+    const saved = book.ids(this.scope), mixed = this.pages.order?.level;
+    const rows = this.lists.map(list => {
+      const items = list.pages.items.filter(item => owner.get(item.id) === list);
+      return (mixed ? items : arrangeItems(items, saved)).map(item => this.row(item));
+    });
+    // Folder labels and disclosure facts update even while the pointer
+    // holds the current arrangement of topic rows.
+    const folderRows = this.denied ? [] : this.foldersAtLevel?.(this.pages, asked) ?? [];
     const hold = this.pointed && !asked, focused = document.activeElement;
     this.owed = hold;
     if (!hold) {
@@ -740,12 +750,20 @@ export class TopicRail {
         if (kept && list !== kept) nodes = nodes.filter(node => node !== focused);
         if (list === kept && !nodes.includes(focused)) {
           this.owed = true;
-          nodes = [...nodes]; nodes.splice(Math.min([...list.host.children].indexOf(focused), nodes.length), 0, focused);
+          const links = this.rows(list).map(({ link }) => link);
+          nodes = [...nodes]; nodes.splice(Math.min(links.indexOf(focused), nodes.length), 0, focused);
         }
+        const folders = index === 0 ? folderRows : [];
+        if (mixed) {
+          const byKey = new Map(folders.map(({ folder, box }) => [rowKey('folder', folder.id), box]));
+          for (const node of nodes) byKey.set(rowKey('topic', node.dataset.topicId), node);
+          nodes = placeIn([...byKey.keys()], saved).map(id => byKey.get(id));
+        } else if (folders.length) nodes = [...folders.map(({ box }) => box), ...nodes];
         // The outline's star rows belong to their topic. Keep their elements
         // in place when the refreshed topic page confirms the same parent.
         const children = nodes.flatMap(node => {
           const group = [node];
+          if (!node.dataset.topicId) return group;
           for (let child = node.nextElementSibling; child && child.dataset.parentTopicId === node.dataset.topicId;
             child = child.nextElementSibling) {
             if (child.children.length) group.push(child);
@@ -753,7 +771,10 @@ export class TopicRail {
           return group;
         });
         const focusedStars = focused?.closest?.('.ol-dossiers');
-        arrange(list.host, children, children.includes(focusedStars) ? focusedStars : focused);
+        const fixedFolder = focused && folders.find(({ box }) => box.contains(focused))?.box;
+        let fixed = focusedStars && children.includes(focusedStars) ? focusedStars : focused;
+        if (fixedFolder) fixed = fixedFolder;
+        arrange(list.host, children, fixed);
       });
       for (const [id, link] of this.links) if (!owner.has(id) && link !== focused) { link.remove(); this.links.delete(id); }
     }
@@ -824,7 +845,8 @@ export class TopicRail {
       const folder = this.pages.folderId;
       const scoped = folder ? { folder_id: folder } : this.rootScope &&
         (mode === 'root' || list === this.lists[0] && !args.cursor) ? { scope: 'root' } : {};
-      const answer = await this.read({ workspace_id: this.pages.workspaceId, ...listArgs(list.name, this.pages.apart), ...scoped, ...args }, openingTrigger, current);
+      const order = this.levelOrder && (folder || scoped.scope) ? { order_scope: 'level' } : {};
+      const answer = await this.read({ workspace_id: this.pages.workspaceId, ...listArgs(list.name, this.pages.apart), ...scoped, ...order, ...args }, openingTrigger, current);
       if (!this.rootScope || folder) return answer;
       const outlineScope = answer.outline_scope ?? (scoped.scope ? 'root' : 'flat');
       if (list === this.lists[0] && !args.cursor) mode = outlineScope;
@@ -870,7 +892,7 @@ export class TopicRail {
           list.pages.readAt = ++this.serial;
         }
         this.matchOutlineScope(lists);
-        for (const list of lists) book.learn(this.scope, list.pages.order);
+        for (const list of lists) book.learn(this.orderScope(list.pages.order), list.pages.order);
         for (const list of lists) if (this.extents) {
           list.pages.extent = { last: list.pages.last(), count: list.pages.loaded.size };
           this.extents.set(list.extentKey, list.pages.extent);
@@ -881,7 +903,7 @@ export class TopicRail {
         this.message.hidden = true; this.retry.hidden = true;
         const pressed = this.lists.find(list => list.more === focused);
         if ((pressed || focused === this.retry) && focused.hidden) {
-          const links = [...(pressed ?? this.lists[0]).host.children];
+          const links = this.rows(pressed ?? this.lists[0]).map(({ link }) => link);
           (links.find(link => !previousIds.has(link.dataset.topicId)) ?? links.find(link => link.dataset.topicId === this.pages.current?.id) ?? links[0])?.focus();
         }
         return true;

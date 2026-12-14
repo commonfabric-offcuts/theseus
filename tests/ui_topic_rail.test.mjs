@@ -117,6 +117,19 @@ test('rail paging deduplicates current and hands final More focus to newly avail
   assert.equal(f.more.hidden,true);assert.equal(document.activeElement.dataset.topicId,'c','final-page keyboard focus continues on the first newly added link');
   assert.deepEqual(f.calls,[{workspace_id:'w1',limit:20},{workspace_id:'w1',limit:20,cursor:f.pos('b')}]);
 });
+test('rail hands final More focus to a topic when the list also holds a folder', async t => {
+  const f = fixture(t);
+  const box = document.createElement('div');
+  f.rail.foldersAtLevel = () => [{ folder: { id: 'folder' }, box }];
+  f.queue.push(f.page(['a', 'b'], 'b'));
+  await f.rail.load();
+  assert.equal(f.host.children[0], box);
+  f.more.focus();
+  f.queue.push(f.page(['c', 'z']));
+  await f.more.onclick();
+  assert.equal(f.more.hidden, true);
+  assert.equal(document.activeElement.dataset.topicId, 'c');
+});
 test('rail keeps previous links after errors, hides only on workspace denial and Retry restores access', async t => {
   const f=fixture(t);f.queue.push(f.page(['a','z']));await f.rail.load();
   const first=f.host.children[1];f.queue.push(()=>Promise.reject(Error('Offline')));await f.rail.load();

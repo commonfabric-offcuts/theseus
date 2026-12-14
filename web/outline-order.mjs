@@ -62,13 +62,31 @@ export function toSave(previous, shown, max = 500) {
 // The order Core sent, or null when it sent none (an older Core). A shape
 // with more than it knows is read for what it knows; one it cannot read is
 // refused, as the rest of the list would be.
-export function orderOf(answer) {
+export function orderOf(answer, allowLevel = false) {
   if (!answer || !Object.hasOwn(answer, 'order')) return null;
   const order = answer.order;
-  if (!order || typeof order !== 'object' || !Array.isArray(order.ids) || !order.ids.every(id => typeof id === 'string' && id) ||
-      !Number.isSafeInteger(order.revision) || order.revision < 0) throw Error('The saved order could not be confirmed.');
+  const invalid = () => { throw Error('The saved order could not be confirmed.'); };
+  if (!order || !Number.isSafeInteger(order.revision) || order.revision < 0) invalid();
+  if (allowLevel && Object.hasOwn(order, 'entries')) {
+    if (!Array.isArray(order.entries) || !order.entries.every(entry => ['folder', 'topic'].includes(entry?.kind) &&
+        typeof entry.id === 'string' && entry.id)) invalid();
+    const ids = order.entries.map(({ kind, id }) => rowKey(kind, id));
+    if (new Set(ids).size !== ids.length) invalid();
+    return { ids, revision: order.revision, level: true };
+  }
+  if (!Array.isArray(order.ids) || !order.ids.every(id => typeof id === 'string' && id)) invalid();
   return { ids: [...order.ids], revision: order.revision };
 }
+
+export const rowKey = (kind, id) => `${kind}:${id}`;
+export const levelScope = (workspaceId, folderId) => 'level:' + JSON.stringify([workspaceId, folderId]);
+export const levelArgs = (workspaceId, folderId) => ({
+  workspace_id: workspaceId, ...(folderId === null ? { scope: 'root' } : { folder_id: folderId }),
+});
+export const entriesOf = ids => ids.map(key => {
+  const split = key.indexOf(':');
+  return { kind: key.slice(0, split), id: key.slice(split + 1) };
+});
 
 // Where a row went, in words a screen reader says.
 export const movedWords = (title, at, of) => `${title} moved to ${at} of ${of}`;

@@ -3,6 +3,7 @@
 import { bindingOf } from './freshness.mjs';
 import { TopicPages, WorkspacePages, TOPIC_LISTS } from './topic-navigation.mjs';
 import { validFolderTree } from './outline-folders.mjs';
+import { entriesOf } from './outline-order.mjs';
 
 const storageKey = 'aim-next.outline-snapshot.v1';
 const maxUnits = 1024 * 1024;
@@ -34,9 +35,12 @@ export function snapshotPage(pages) {
     delete copy.latest_message;
     return copy;
   };
+  const order = pages.order?.level
+    ? { entries: entriesOf(pages.order.ids), revision: pages.order.revision }
+    : pages.order;
   return {
     instance_id: pages.instanceId, items: [...pages.loaded.values()].map(row), next_cursor: pages.next,
-    ...(pages.order ? { order: pages.order } : {}),
+    ...(order ? { order } : {}),
     ...(pages.groups ? { groups: pages.groups } : {}),
     ...(pages.outlineScope ? { outline_scope: pages.outlineScope } : {}),
     ...(pages.outlineScope === 'root' && pages.list === 'active' && pages.folders ? { folders: pages.folders } : {}),

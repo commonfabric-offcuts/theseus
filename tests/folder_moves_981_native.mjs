@@ -100,7 +100,7 @@ try {
     page.on('request', request => {
       if (request.url().endsWith('/api/command')) {
         const body = request.postDataJSON();
-        if (body.kind.startsWith('folder.')) report.commands.push(body.kind);
+        if (body.kind?.startsWith('folder.') || body.kind === 'outline.order_set') report.commands.push(body.kind);
       }
     });
     await page.goto(`${origin}/?topic=${topic}`);
@@ -154,10 +154,25 @@ try {
 
   await drag(page, heading(page, moving), heading(page, destination), true);
   await line(page).waitFor();
-  await commit(page, 'folder.move', () => page.mouse.up());
+  await commit(page, 'outline.order_set', () => page.mouse.up());
   await expectRoot(page, [moving, destination, sibling]);
   await heading(page, moving).focus();
   const mod = await page.evaluate(() => /Mac/.test(navigator.platform) ? 'Meta' : 'Control');
+  await commit(page, 'outline.order_set', () => page.keyboard.press(mod + '+ArrowDown'));
+  await expectRoot(page, [destination, moving, sibling]);
+  assert.equal(await heading(page, moving).evaluate(el => document.activeElement === el), true);
+  await commit(page, 'outline.order_set', () => page.keyboard.press(mod + '+ArrowUp'));
+  await expectRoot(page, [moving, destination, sibling]);
+  const first = report.commands.length;
+  await page.keyboard.press(mod + '+ArrowUp');
+  await page.waitForTimeout(120);
+  assert.equal(report.commands.length, first);
+
+  await page.keyboard.press('Shift+F10');
+  await menu(page, 'This folder').getByRole('menuitem', { name: /Move to/ }).press('Enter');
+  await destinations(page).waitFor();
+  await expectMenuLayout(page);
+  await page.screenshot({ path: out + '/folder-move-menu-desktop.png' });
   let pauseRootRead = true, releaseRootRead;
   const projection = new Promise(resolve => { releaseRootRead = resolve; });
   const rootRead = page.waitForRequest(request => {
@@ -171,9 +186,10 @@ try {
     await route.continue();
   });
   try {
-    await commit(page, 'folder.move', () => page.keyboard.press(mod + '+ArrowDown'));
+    await commit(page, 'folder.move', () => destinations(page).getByRole('menuitem', { name: 'Destination', exact: true }).press('Enter'));
     await rootRead;
     const requests = report.commands.length;
+    await heading(page, moving).focus();
     await page.keyboard.press(mod + '+ArrowDown');
     await page.getByText('Wait for the folder move to finish.', { exact: true }).waitFor({ state: 'attached' });
     assert.equal(report.commands.length, requests);
@@ -181,24 +197,9 @@ try {
     pauseRootRead = false;
     releaseRootRead();
   }
-  await expectRoot(page, [destination, moving, sibling]);
-  assert.equal(await heading(page, moving).evaluate(el => document.activeElement === el), true);
-  await commit(page, 'folder.move', () => page.keyboard.press(mod + '+ArrowUp'));
-  await expectRoot(page, [moving, destination, sibling]);
-  const first = report.commands.length;
-  await page.keyboard.press(mod + '+ArrowUp');
-  await page.waitForTimeout(120);
-  assert.equal(report.commands.length, first);
-
-  await page.keyboard.press('Shift+F10');
-  await menu(page, 'This folder').getByRole('menuitem', { name: /Move to/ }).press('Enter');
-  await destinations(page).waitFor();
-  await expectMenuLayout(page);
-  await page.screenshot({ path: out + '/folder-move-menu-desktop.png' });
-  await commit(page, 'folder.move', () => destinations(page).getByRole('menuitem', { name: 'Destination', exact: true }).press('Enter'));
   await expectParent(page, moving, destination);
   await commit(page, 'folder.move_undo', () => undo(page).click());
-  await expectRoot(page, [moving, destination, sibling]);
+  await expectParent(page, moving, null);
 
   const phoneContext = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: 'light' });
   const phone = await phoneContext.newPage();
