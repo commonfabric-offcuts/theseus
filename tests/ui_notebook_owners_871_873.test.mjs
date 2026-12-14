@@ -75,7 +75,9 @@ test('871 actual composer pop, close and confirmed send preserve docked page, sc
   const edit=f.doc.createElement('textarea');edit.value='Notebook draft';f.page.host.append(edit);f.page.editing={field:edit};f.page.host.scrollTop=312;
   // This prototype-only adapter supplies the constructor's Message mode and queued dialog close.
   const close=f.dialog.close;f.dialog.close=()=>{close();queueMicrotask(()=>f.dialog.listeners.close?.());};
-  const composer={kind:'message',finishSend:InlineComposer.prototype.finishSend,sheet:f.dialog,root:f.doc.getElementById('inline-composer'),field,bar:{fit(){},fold(){},holdSend:()=>false},naming:{sheet:{open:false}},
+  const composer={kind:'message',finishSend:InlineComposer.prototype.finishSend,
+    discardEmptyWikiMessage:InlineComposer.prototype.discardEmptyWikiMessage,
+    sheet:f.dialog,root:f.doc.getElementById('inline-composer'),field,bar:{fit(){},fold(){},holdSend:()=>false},naming:{sheet:{open:false}},
     resetSheetHeight(){},trackSheetHeight(){}, // Native pencil tests cover the layout observer.
     editor:{draft:{body:'Message',addressees:[],attachments:[],whisper:false},context:{kind:'new'},localVersion:1,clientCycleId:'cycle',edit(){}},
     admits:()=>true,state:()=>({sendDisabled:false}),names:()=>[],kindOf:()=>null,callbacks:{send:async()=>({status:'confirmed'})},notice(error){throw error;}};

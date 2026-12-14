@@ -296,7 +296,7 @@ class WikiViews:
 
         def project(row):
             item = dict(row, owner_id=owners.get(row["id"]),
-                        sources=self._knowledge_read_sources(db, actor, actor_kind, row, 1))
+                        sources=self._knowledge_read_sources(db, actor, actor_kind, row["id"], 1))
             item["fact_id"] = item.pop("id")
             return item
 

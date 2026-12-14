@@ -5,7 +5,8 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const engine = process.env.AIM_ENGINE ?? 'chromium';
 const output = process.argv[2];
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-frame-fixture']);
@@ -13,8 +14,8 @@ const { control, exit, errors } = fixtureControl(fixture);
 let browser;
 try {
   const { origin } = await control({ method: 'ready' });
-  const { name, owner, health, page: pageId } = await control({ method: 'wiki_frame_setup' });
-  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  const { name, project_name: projectName, owner, health, page: pageId } = await control({ method: 'wiki_frame_setup' });
+  browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
   page.setDefaultTimeout(10000);
   const reads = [], resources = [], pageErrors = [];
@@ -66,11 +67,18 @@ try {
   await things.waitFor();
   await knowledge.click();
   await wiki.click();
-  await rail.getByRole('button', { name: 'Restore the pier New ✓ done' }).waitFor();
-  assert.equal(resources.filter(path => path.endsWith('/wiki-page-frame.mjs')).length, 1);
+  await rail.getByRole('button', { name: projectName + ' New ✓ done' }).waitFor();
+  const frameRequests = resources.filter(path => path.endsWith('/wiki-page-frame.mjs'));
+  const modulePath = frameRequests[0];
+  assert.ok(modulePath);
+  if (engine === 'webkit') {
+    // WebKit can fetch the same module again after the first Wiki navigation is abandoned.
+    assert.ok(frameRequests.length <= 2 && frameRequests.every(path => path === modulePath), JSON.stringify(frameRequests));
+  } else {
+    assert.equal(frameRequests.length, 1);
+  }
   assert.equal(reads.filter(read => read === 'knowledge_wiki_contents').length, 1);
   assert.equal(await frame.count(), 1);
-  const modulePath = resources.find(path => path.endsWith('/wiki-page-frame.mjs'));
   assert.ok(resources.includes(modulePath.replace(/\.mjs$/, '.css')));
   assert.equal(await frame.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(23, 29, 32)');
   assert.equal(await things.isVisible(), false);
@@ -112,7 +120,7 @@ try {
   assert.equal(layout.long, true);
   assert.ok(layout.title.height > 90 && layout.title.bottom < layout.actions.top &&
     layout.actions.right <= layout.available + 1 && layout.titleWidth <= Math.ceil(layout.title.width), JSON.stringify(layout));
-  assert.equal(await frame.getByRole('button', { name: /Tell archivist/ }).isDisabled(), true);
+  assert.equal(await frame.getByRole('button', { name: /Tell keeper/ }).isDisabled(), true);
   const tabs = frame.getByRole('tablist', { name: 'Page sections' });
   assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['Health', 'About', 'Notes']);
   await frame.getByRole('button', { name: 'Harbor health facts' }).waitFor();
@@ -139,7 +147,7 @@ try {
     return { line: style.borderBottomWidth, color: style.borderBottomColor, ring: style.outlineStyle };
   });
   assert.deepEqual(selectedStyle, { line: '2px', color: 'rgb(108, 195, 176)', ring: 'none' });
-  assert.ok((await frame.getByRole('button', { name: /Tell archivist/ }).boundingBox()).height < 50);
+  assert.ok((await frame.getByRole('button', { name: /Tell keeper/ }).boundingBox()).height < 50);
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await page.screenshot({ path: join(output, 'wiki-long-title-black.png'), fullPage: true });
 
@@ -172,9 +180,42 @@ try {
   await beside.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
   const dockedContents = beside.getByRole('complementary', { name: 'Wiki Contents' });
   await dockedContents.waitFor();
-  const overlap = await dockedContents.evaluate(node => node.getBoundingClientRect().right -
-    document.getElementById('notebook-sheet-dialog').getBoundingClientRect().left);
-  assert.ok(overlap <= 1, `the docked Notebook leaves Wiki Contents visible, overlap ${overlap} px`);
+  await dockedContents.getByRole('button', { name: projectName + ' New ✓ done', exact: true }).click();
+  await beside.getByRole('heading', { name: projectName, exact: true }).waitFor();
+  const measureContents = () => dockedContents.evaluate(contents => {
+    const frame = contents.closest('.wiki-page-frame');
+    const body = frame.querySelector('.wiki-page');
+    const title = body.querySelector('.wiki-page-title');
+    return {
+      contents: contents.getBoundingClientRect().width,
+      body: body.getBoundingClientRect().width,
+      titleFits: title.scrollWidth <= title.clientWidth + 1,
+      overlap: frame.getBoundingClientRect().right -
+        document.getElementById('notebook-sheet-dialog').getBoundingClientRect().left,
+      rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+    };
+  });
+  const narrowDocked = await measureContents();
+  assert.ok(narrowDocked.overlap <= 1, JSON.stringify(narrowDocked));
+  assert.ok(narrowDocked.contents >= narrowDocked.rem * 13 - 1 &&
+    narrowDocked.contents <= narrowDocked.rem * 14 &&
+    narrowDocked.titleFits, JSON.stringify(narrowDocked));
+  await beside.screenshot({ path: join(output, 'wiki-docked-1280.png') });
+  await beside.setViewportSize({ width: 1440, height: 900 });
+  const wideDocked = await measureContents();
+  assert.ok(Math.abs(wideDocked.contents - wideDocked.rem * 18) <= 1 &&
+    wideDocked.body >= narrowDocked.body - 1 && wideDocked.overlap <= 1 &&
+    wideDocked.titleFits, JSON.stringify(wideDocked));
+  await beside.screenshot({ path: join(output, 'wiki-docked-1440.png') });
+  await beside.setViewportSize({ width: 1280, height: 900 });
+  await dock.click();
+  await beside.locator('body:not(.notebook-docked)').waitFor();
+  await beside.keyboard.press('Escape');
+  await notebook.waitFor({ state: 'hidden' });
+  const undocked = await measureContents();
+  assert.ok(Math.abs(undocked.contents - undocked.rem * 18) <= 1 &&
+    undocked.body > narrowDocked.body && undocked.titleFits, JSON.stringify(undocked));
+  await beside.screenshot({ path: join(output, 'wiki-undocked-1280.png') });
   await beside.close();
   const readerActor = 'fixture-new-person';
   await control({ method: 'people_directory_register_398' });
@@ -247,7 +288,9 @@ try {
   assert.equal(await paper.getByText('Tidal survey lead', { exact: true }).count(), 0);
   assert.equal(await paper.getByText('Harbor health checked again', { exact: true }).count(), 0);
 
-  await writeFile(join(output, 'browser.json'), JSON.stringify({ reads, resources, overview, layout }, null, 2));
+  await writeFile(join(output, 'browser.json'), JSON.stringify({
+    reads, resources, overview, layout, narrowDocked, wideDocked, undocked,
+  }, null, 2));
   console.log('Wiki frame: lazy navigation, 1280 header, grouped Contents, long title, fact sections and fields, scoped search, restored rails, live rename and fact edit, and access revocation passed.');
 } finally {
   await browser?.close();
