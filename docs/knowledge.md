@@ -365,6 +365,14 @@ for ordinary fact proposals. Unplaced proposals can still be recorded.
 The proposal's Wiki relation and proposed page are stored separately
 from page membership.
 
+A Keeps Wiki can also propose an open question or a move. For
+`kind: "question"`, supply the subject, question words, source, reason and
+placement with no `value` or `task`. A Learns Wiki still proposes questions
+through its Frontier. For `kind: "move"`, give `move: {fact_id}`, source,
+reason and placement with no `value` or `task`. Core copies the subject
+and words from the current fact in the Wiki's outcome. The proposal keeps
+its own identity and leaves the original untouched until Record.
+
 Each Record batch commits in one transaction. Record 50 as two batches of
 25. Record and Undo read their batches together and check the Wiki's outcome
 access once. Record also reuses each page membership and field cardinality
@@ -382,6 +390,19 @@ or Notes and still belongs to that Wiki alone. Undo checks recorded
 revisions before committing. Dismiss and Keep use
 `expected.fact_revision`. Dismiss moves the fact to Set aside with its
 reason. Keep returns it to Proposed and clears the reason.
+
+Record applies moves first. The original fact changes placement and
+retains its sources, pin, confirmation and date. Its proposal becomes
+`applied`, which removes it from the open queue. A batch cannot move the
+same fact twice or both move and replace it. A question cannot displace a
+value in a one-value field. A Record receipt with moves includes `moved`
+items with `proposal_id`, `proposal_revision`, `fact_id`, `fact_revision`,
+and `before` and `after` placements with `page_id`, `field` and `section`.
+`facts` and `displaced` keep their existing shapes. Undo restores the move
+and its proposal in the same transaction as the rest of the batch. It
+refuses if the original fact changed, its old page retired or a new
+occupant prevents restoring its old one-value field. Record and Undo
+signal both affected pages of a move.
 
 The `knowledge_proposed` view accepts `wiki_id`, optional `tonight` and
 `set_aside` booleans, a page cursor, and a limit. It returns the count,
@@ -407,6 +428,11 @@ The optional `include_named_pages: false` filters the count and rows before
 pagination and reports `has_named_pages` when it excludes proposals for
 named pages. Those proposals stay in the general queue, including ones
 that currently match an existing page.
+A move row includes `kind: "move"` and `move: {fact_id, from}`, with the
+current page ID, page title, field and section in `from`. Move and question
+rows include `available`. A move becomes unavailable if its source is
+no longer current or its placement already matches. A question becomes
+unavailable when its one-value field already holds a current value.
 The standard `search` view with `wiki_id` searches member pages and their
 current facts. `include_set_aside: true` adds the
 `knowledge_set_aside` group, which searches proposals set aside for that
@@ -657,7 +683,8 @@ the actor who set it and advances its revision when its options change.
 `knowledge_page_view` takes `page_id`, `section`, and optional `limit` and
 `cursor`. For a Table give its `wiki_id`; the source page must belong to
 that Wiki. Table columns are ordered field names. Their cells use current
-facts for those fields and return a fact ID for reading the source. The
+facts for those fields and return a fact ID for reading the source. An open
+question is visible in its own section and supplies no Table cell value. The
 view returns an explicit `more` flag when a cell has additional values.
 Setting and reading a view authorise the page's outcome. A Table also
 authorises its Wiki and checks each member's origin outcome before paging.
