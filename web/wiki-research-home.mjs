@@ -1,5 +1,6 @@
 import { NOT_TAKEN, notTaken } from './api.mjs';
 import { linkNode } from './links.mjs';
+import { ResearchHomeSections } from './wiki-research-sections.mjs';
 
 const sections = [
   ['open_questions', 'Open questions', 'No open questions yet.'],
@@ -31,7 +32,7 @@ export function loadResearchHomeStyle(doc) {
 
 export class ResearchHome {
   constructor({ host, wikiId, workspaceId, read, current, envelope, send, pendingActions,
-    openSource, openPage, openHomePage, refreshContents, discussions, canPaint }) {
+    openSource, openPage, openHomePage, refreshContents, discussions, canPaint, frame, renderers }) {
     Object.assign(this, { host, wikiId, workspaceId, read, current, envelope, send, pendingActions,
       openSource, openPage, openHomePage, refreshContents, discussions, canPaint });
     this.doc = host.ownerDocument;
@@ -52,9 +53,10 @@ export class ResearchHome {
     this.feedback = this.node('div', 'research-home-feedback');
     this.feedback.append(this.status, this.retry);
     this.groups = new Map();
+    this.homeSections = new ResearchHomeSections(this, frame, renderers);
     this.host.replaceChildren(this.node('p', 'research-home-intro',
       'Learns a subject: it starts from questions, and every answer carries its sources'),
-      this.header, this.homePage, this.feedback, this.loadStatus);
+      this.header, this.feedback, this.loadStatus, this.homeSections.host, this.homePage);
     for (const [key, name, empty] of sections) {
       const panel = this.node('section', 'research-home-section');
       const heading = this.node('h3', 'knowledge-small-caps', name);
@@ -65,6 +67,7 @@ export class ResearchHome {
       this.host.append(panel);
       this.groups.set(key, { panel, rows, more, empty, items: new Map(), cursor: null, pages: 1 });
     }
+    this.host.append(this.homeSections.notes);
     const attempt = this.pendingActions.get(this.pendingKey);
     if (attempt?.promise) {
       this.status.textContent = attempt.action === 'drop' ? 'Dropping question…' : 'Starting research…';
@@ -143,7 +146,7 @@ export class ResearchHome {
       }
       questions.pages = pages;
       this.loadStatus.textContent = '';
-      if (snapshot === this.snapshot) return;
+      if (snapshot === this.snapshot) return this.homeSections.load(result.home_page_id, read);
       this.snapshot = snapshot;
       this.homePageId = result.home_page_id;
       this.homePage.hidden = !this.homePageId;
@@ -157,10 +160,12 @@ export class ResearchHome {
         }
       });
       this.paintAction();
+      await this.homeSections.load(result.home_page_id, read);
     } catch (error) {
       if (!this.active() || request !== this.request) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
         this.discussions?.closeIn(this.host, true);
+        this.homeSections.clear();
         this.header.replaceChildren();
         this.headerDrawn = null;
         this.snapshot = null;
@@ -465,5 +470,6 @@ export class ResearchHome {
 
   dispose() {
     this.abort.abort();
+    this.homeSections.clear();
   }
 }
