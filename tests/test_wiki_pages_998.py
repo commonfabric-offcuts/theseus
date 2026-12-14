@@ -230,6 +230,8 @@ class WikiPageCase(ReaderCase):
                     db.set_progress_handler(None, 0)
                 return answer["items"], steps
 
+            # Warm the fresh connection so schema initialization is outside the comparison.
+            read_continuation()
             statements = []
             db.set_trace_callback(statements.append)
             before = read_continuation()
