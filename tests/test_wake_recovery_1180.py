@@ -29,12 +29,14 @@ class WakeReadCase(reader_fixture.ReaderCase):
         self.loop = object.__new__(effects_runner.EffectsLoop)
         self.loop.store, self.loop.guard, self.loop.token = self.store, self.guard, self.token
         self.loop.profile = types.SimpleNamespace(instance_id='test-instance')
-        self.loop.cleanup_uncertain = False
+        self.loop.cleanup_uncertain = self.loop.running = False
         self.loop.outstanding = self.claim
         self.loop.emit = self.events.append
         self.loop.storage_clock = lambda: 0
         self.loop.storage_sleep = lambda seconds: None
         self.loop.host = mock.Mock()
+        self.loop.watch = types.SimpleNamespace(stopped=False)
+        self.loop.clock = types.SimpleNamespace(wall_ms=lambda: self.now)
         self.loop.routes = {'agent-a': 'fixture-route'}
 
     def config(self, pages):
@@ -62,7 +64,7 @@ class WakeReadCase(reader_fixture.ReaderCase):
     def dispatch(self, pages):
         config, read = self.config(pages)
         with mock.patch('aim_next.broker_routes.preflight_hosted', return_value=config):
-            self.loop._dispatch_hosted(self.claim, 'fixture-route')
+            self.loop._dispatch_hosted_once(self.claim, 'fixture-route')
         return read
 
     def test_busy_refusal_is_on_real_attempt_and_no_delivery_was_accepted(self):
@@ -138,7 +140,7 @@ class WakeReadCase(reader_fixture.ReaderCase):
         self.assertEqual(self.sql("SELECT failed_reason FROM wake_facts WHERE recipient_id='agent-a'"), [('deliveries_unavailable',)])
         self.loop.host.dispatch.assert_not_called()
 
-    def test_binding_refusal_stops_without_host_or_settlement(self):
+    def test_binding_refusal_leaves_host_and_settlement_to_outer_dispatch(self):
         with mock.patch.object(self.store, 'record_wake_read', wraps=self.store.record_wake_read) as recorded:
             with self.assertRaises(effects_runner.LoopFault) as caught:
                 self.dispatch([{'instance_id': 'test-instance', 'error': {'code': 'INVALID_BINDING', 'message': 'binding refused', 'retryable': False}}])
