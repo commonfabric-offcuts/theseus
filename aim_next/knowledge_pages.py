@@ -73,14 +73,33 @@ ANSWER_VALUES = """
     FROM knowledge_facts f INDEXED BY knowledge_page_facts
     WHERE f.about=? AND f.state='current' AND f.workspace_id=? AND f.kind<>'question'
 """
-ANSWERED_QUESTIONS = """
-    SELECT DISTINCT wanted.value
-    FROM json_each(:questions) wanted
-    CROSS JOIN knowledge_links link INDEXED BY knowledge_link_target
+LINKED_ANSWERS = """
+    knowledge_links link INDEXED BY knowledge_link_target
     CROSS JOIN knowledge_facts answer ON answer.id=link.fact_id
-    WHERE link.target_kind='fact' AND link.target_id=wanted.value AND link.rel='answers'
+    WHERE link.target_kind='fact' AND link.target_id={question} AND link.rel='answers'
       AND answer.workspace_id=:workspace AND answer.kind<>'question' AND answer.state IN ('current','wrong')
 """
+ANSWER_FIELDS = "answer.id AS fact_id,answer.revision AS fact_revision,answer.created_ms,answer.words,answer.value"
+ANSWER_STATUS = "answer.state,answer.confirmed_by,answer.wrong_by"
+ANSWER_ORDER = "answer.created_ms DESC,answer.id"
+ANSWERED_QUESTIONS = f"""
+    SELECT ranked.question_id,ranked.answer_count,{ANSWER_FIELDS},{ANSWER_STATUS}
+    FROM (
+        SELECT wanted.value AS question_id,answer.id AS fact_id,count(*) OVER full_answers AS answer_count,
+               row_number() OVER newest_first AS position
+        FROM json_each(:questions) wanted
+        CROSS JOIN {LINKED_ANSWERS.format(question="wanted.value")}
+        WINDOW newest_first AS (PARTITION BY wanted.value ORDER BY {ANSWER_ORDER}),
+               full_answers AS (newest_first ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+    ) ranked
+    CROSS JOIN knowledge_facts answer ON answer.id=ranked.fact_id
+    WHERE ranked.position=1
+"""
+
+
+def _linked_answer(row):
+    summary = {key: row[key] for key in ("fact_id", "fact_revision", "created_ms", "words", "value")}
+    return dict(summary, validation_status=_validation_status(row))
 
 
 def _label(value, title):
@@ -389,13 +408,16 @@ class WikiPages(WikiNotes, WikiFactLinks):
         if cardinality == "one" and fact["kind"] != "question":
             sections = wiki_record_sections(db, page["id"])
             slot = wiki_value_slot(sections, page["name"], section, fact["subject"])
-            replaced = self._replace_wiki_value(db, actor, envelope, page, field, fact["id"], now, sections, slot)
+            replaced = self._replace_wiki_value(db, actor, envelope, page, field, fact["id"], now, sections, slot,
+                                                notify_linked_questions=True)
         db.execute("UPDATE knowledge_facts SET about=?,field=?,section=?,value=?,date_ms=?,revision=revision+1 WHERE id=?",
                    (page["id"], field, section, value, date, fact["id"]))
         result, affected = self._change_knowledge_fact(db, actor, envelope, fact, "placed",
                                                        {"before": before, "after": after}, now=now)
         if page["id"] != fact["about"]:
             self._signal_wiki_page(db, page["id"], page["workspace_id"])
+        if fact["kind"] != "question" and value != before["value"]:
+            self._signal_linked_question_pages(db, fact, also_signaled_page=page["id"])
         return result, replaced + affected
 
     def _check_wiki_correction(self, db, fact, subject, *, renamed=False):
@@ -421,7 +443,8 @@ class WikiPages(WikiNotes, WikiFactLinks):
         ).fetchone():
             raise Refusal("FIELD_OCCUPIED", "This one-value field already has a current fact. Correct that fact instead")
 
-    def _replace_wiki_value(self, db, actor, envelope, page, field, fact_id, now, sections, slot):
+    def _replace_wiki_value(self, db, actor, envelope, page, field, fact_id, now, sections, slot, *,
+                            notify_linked_questions=False):
         # Questions can stay open beside a value until someone answers them.
         condition, params = wiki_value_condition(sections, page["name"], slot)
         rows = db.execute(
@@ -440,6 +463,8 @@ class WikiPages(WikiNotes, WikiFactLinks):
         detail = {"before": {"state": "current", "superseded_by": None},
                   "after": {"state": "superseded", "superseded_by": fact_id}}
         _, affected = self._change_knowledge_fact(db, actor, envelope, old, "superseded", detail, now=now)
+        if notify_linked_questions:
+            self._signal_linked_question_pages(db, old)
         return affected
 
     def _questions_with_existing_answers(self, db, page, questions):
@@ -524,17 +549,22 @@ class WikiPages(WikiNotes, WikiFactLinks):
         wiki_page = "wiki_id" in args
         questions = [row for row in rows[:limit] if row["kind"] == "question" and row["state"] == "current"] if wiki_page else []
         fieldless = [row["fact_id"] for row in questions if not row["field_key"]]
-        answered = {row[0] for row in db.execute(ANSWERED_QUESTIONS, dict(params, questions=json.dumps(fieldless)))} if fieldless else set()
+        answered = {}
+        if fieldless:
+            for row in db.execute(ANSWERED_QUESTIONS, dict(params, questions=json.dumps(fieldless))):
+                answered[row["question_id"]] = dict(_linked_answer(row), count=row["answer_count"])
         with_existing_answers = self._questions_with_existing_answers(db, page, questions)
         actor_kind = self._actor_kind(db, actor) if sources else None
         def project(row):
             item = dict(row, names=names.get(row["fact_id"], []), validation_status=_validation_status(row))
             del item["marked_names"], item["confirmed_by"], item["wrong_by"], item["field_key"]
             cardinality = item.pop("field_cardinality")
-            if (wiki_page and item["kind"] == "question" and item["state"] == "current"
-                    and item["fact_id"] not in answered):
-                existing = item["fact_id"] in with_existing_answers
-                item["answer_options"] = {"inline": cardinality != "one" or not existing, "existing": existing}
+            if wiki_page and item["kind"] == "question" and item["state"] == "current":
+                if item["fact_id"] in answered:
+                    item["answer"] = answered[item["fact_id"]]
+                else:
+                    existing = item["fact_id"] in with_existing_answers
+                    item["answer_options"] = {"inline": cardinality != "one" or not existing, "existing": existing}
             if sources:
                 readable = self._knowledge_read_sources(db, actor, actor_kind, item["fact_id"], 1)
                 item["source"] = readable[0] if readable else None
@@ -657,6 +687,16 @@ class WikiPages(WikiNotes, WikiFactLinks):
         if question["kind"] != "question" or question["state"] != "current":
             raise Refusal("FACT_STATE", "Choose an open Wiki question")
         limit = _page_size({"limit": 20, **args})
+        if question["field"] is None:
+            query = f"SELECT {ANSWER_FIELDS},{ANSWER_STATUS} FROM " + LINKED_ANSWERS.format(question=":question")
+            params = {"question": question["id"], "workspace": page["workspace_id"], "limit": limit + 1}
+            cursor = args.get("cursor")
+            if cursor is not None:
+                query += " AND (answer.created_ms<:after OR (answer.created_ms=:after AND answer.id>:after_id))"
+                params.update(after=cursor[0], after_id=cursor[1])
+            rows = db.execute(query + f" ORDER BY {ANSWER_ORDER} LIMIT :limit", params).fetchall()
+            return _bounded_page({"instance_id": self.instance_id, "fact_id": question["id"]}, rows, limit,
+                                 _linked_answer, lambda row: [row["created_ms"], row["fact_id"]])
         sections = wiki_record_sections(db, page["id"])
         slot = wiki_value_slot(sections, page["name"], question["section"], question["subject"])
         condition, bindings = wiki_value_condition(sections, page["name"], slot)

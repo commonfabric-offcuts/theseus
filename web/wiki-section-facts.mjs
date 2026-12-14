@@ -1,5 +1,6 @@
 const pinReads = new WeakMap();
-const factKey = ({ thread_count, ...fact }) => JSON.stringify(fact);
+// A linked answer can change while the question and its discussion stay in place.
+const factKey = ({ thread_count, answer, ...fact }) => JSON.stringify(fact);
 const hasOpenEnd = words => !/[.!?…:;]["”’)]*$/.test(words.trim());
 
 // A button is a solid box in a line: it drops the spaces at its edges and can't wrap. Pressable text keeps both.
@@ -36,7 +37,7 @@ function addSentence(frame, fact, prose) {
 }
 
 function mountQuestion(frame, fact, parent, mode) {
-  if (!fact.answer_options) return;
+  if (!fact.answer && !fact.answer_options) return;
   let host = parent.querySelector(':scope > .wiki-question-host');
   if (!host) {
     host = frame.node('div', 'wiki-question-host');
@@ -97,14 +98,17 @@ export function appendWikiSectionFacts(frame, list, section, facts, countedAt, r
   const present = new Set([...fields.children].map(row => row.dataset.factRow));
   let before = retained ?? null;
   for (const fact of facts) {
-    if (!fact.pinned && fact.answer_options) {
+    if (!fact.pinned && (fact.answer || fact.answer_options)) {
       const sentence = frame.node('div', 'wiki-section-fact wiki-prose-fact');
       sentence.append(frame.factWords(fact, 'wiki-question-words'));
       mountQuestion(frame, fact, sentence, 'read');
       prose.append(sentence);
     } else if (!fact.pinned) addSentence(frame, fact, prose);
     if (present.has(fact.fact_id)) {
-      if (fact.fact_id === retained?.dataset.factRow) before = null;
+      if (fact.fact_id === retained?.dataset.factRow) {
+        before = null;
+        mountQuestion(frame, fact, retained.lastElementChild, 'fields');
+      }
       frame.updateFactDiscussion(fact, countedAt);
     } else fields.insertBefore(fieldRow(frame, fact), before);
   }
@@ -186,7 +190,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       entry.append(frame.factWords({ ...fact, words: fact.value ?? fact.words }, 'wiki-value-words'));
       frame.attachFactDiscussion(entry, fact);
       row.append(key, entry);
-      if (fact.answer_options) row.classList.add('wiki-section-fact');
+      if (fact.answer || fact.answer_options) row.classList.add('wiki-section-fact');
       return row;
     });
     if (cursor !== null) values.append(...rows);

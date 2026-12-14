@@ -1016,6 +1016,79 @@ def main():
                             "why": "Outside Keeps", "source": {"kind": "message", "ref": request["source"]},
                             "new_wiki": {"name": "Shorebirds"},
                         }, {"wiki_id": request["wiki"], "topic_id": "t1"}, sender="fixture-notebook-agent")["result"]
+                    elif "--wiki-questions-fixture" in sys.argv and request["method"] == "wiki_answered_setup":
+                        topic = {"topic_id": "t1"}
+
+                        def recorded(kind, suffix, args, target, expected=None):
+                            receipt = command(kind, "answered-1141-" + suffix, args, target, expected or {})
+                            assert receipt["status"] == "committed", receipt
+                            return receipt["result"]
+
+                        wiki = recorded("wiki.create", "wiki", {
+                            "name": "Pier Survey", "purpose": "learns",
+                        }, topic)["wiki_id"]
+                        starting = recorded("knowledge.wiki_questions", "questions", {"questions": [
+                            "Which gate is open?", "Who checked the pier?", "What is still unknown?",
+                        ]}, {"wiki_id": wiki})
+                        single, multiple, pending = (fact["fact_id"] for fact in starting["facts"])
+                        question_page = recorded("knowledge.page_create", "question-page", {
+                            "name": "Pier Questions", "kind": "Record",
+                        }, topic)["page_id"]
+                        with sqlite3.connect(str(path)) as fixture_db:
+                            # Exercise the ordinary Wiki page renderer even when a
+                            # Learns Wiki has a dedicated research Home renderer.
+                            fixture_db.execute(
+                                "INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,1)",
+                                (wiki, question_page),
+                            )
+                            fixture_db.execute(
+                                "UPDATE knowledge_facts SET about=? WHERE id IN (?,?,?)",
+                                (question_page, single, multiple, pending),
+                            )
+
+                            fixture_db.execute(
+                                "INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES (?,'w1',?,?,1)",
+                                ("answered-survey", "Survey observations", actor),
+                            )
+                        survey = {"topic_id": "answered-survey"}
+
+                        def write_answer(key, words, question, source_topic=topic):
+                            fact = recorded("knowledge.add", key, {"subject": key, "words": words, "sources": []}, source_topic)
+                            return recorded("knowledge.link", key + "-link", {
+                                "rel": "answers", "target_kind": "fact", "target_id": question,
+                            }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+
+                        east = write_answer("east", (
+                            "The east gate is open. Follow the waterfront footpath from the ferry landing, "
+                            "and turn toward the pier at the first public noticeboard. The wider path "
+                            "continues past the storehouse and stays clear of the loading area. The gate "
+                            "opens toward the shore, so leave room for people arriving from the other "
+                            "direction. A harbor keeper checks the route on each morning round and "
+                            "updates the noticeboard when the tide or dock work interrupts access. "
+                            "The next check is on Thursday after the first ferry arrives."
+                        ), single)
+                        old = write_answer("older", "The keeper checked on Monday.", multiple, survey)
+                        other_page = recorded("knowledge.page_create", "other-page", {
+                            "name": "Observations", "kind": "Record",
+                        }, survey)["page_id"]
+                        placed = recorded("knowledge.place", "blank-value", {
+                            "page_id": other_page, "field": "Survey", "section": "About", "value": " ",
+                        }, {"fact_id": old["fact_id"]}, {"fact_revision": old["fact_revision"]})
+                        newest = write_answer("newest", "The survey team checked on Tuesday.", multiple)
+                        recorded("knowledge.mark_wrong", "contest", {}, {"fact_id": newest["fact_id"]},
+                                 {"fact_revision": newest["fact_revision"]})
+                        recorded("message.post", "discussion", {
+                            "body": "Yesterday’s survey is in the log.", "subjects": [{"kind": "fact", "ref": single}],
+                            "divergence_reason": "An isolated Wiki question discussion.",
+                        }, topic)
+                        answer = {"wiki": wiki, "page": question_page, "single": single, "multiple": multiple,
+                                  "pending": pending, "east": east["fact_id"], "old": old["fact_id"],
+                                  "newest": newest["fact_id"], "old_revision": placed["fact_revision"],
+                                  "east_revision": east["fact_revision"]}
+                    elif "--wiki-questions-fixture" in sys.argv and request["method"] == "wiki_answered_dispute":
+                        fact_id = request["fact_id"]
+                        answer = command("knowledge.mark_wrong", "answered-1141-contest-" + fact_id, {},
+                                         {"fact_id": fact_id}, {"fact_revision": request["revision"]})
                     elif "--wiki-questions-fixture" in sys.argv and request["method"] == "wiki_questions_setup":
                         agent = on_team("wiki-questions")
                         topic = {"topic_id": "t1"}

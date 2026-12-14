@@ -730,6 +730,7 @@ class Knowledge:
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
                        "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
                        "AND rel='task_owner' AND target_kind='actor'", (new_id, fact["id"]))
+        linked_answers = False
         if fact["kind"] == fields[1] == "question":
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
                        "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
@@ -740,9 +741,10 @@ class Knowledge:
         elif fact["kind"] == "question" and fields[1] == "fact":
             self._insert_answer_link(db, new_id, fact["id"])
         elif fact["kind"] != "question" and fields[1] != "question":
-            db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
-                       "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
-                       "AND rel='answers' AND target_kind='fact'", (new_id, fact["id"]))
+            linked_answers = db.execute(
+                "INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
+                "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
+                "AND rel='answers' AND target_kind='fact'", (new_id, fact["id"])).rowcount > 0
         revision = fact["revision"] + 1
         db.execute("UPDATE knowledge_facts SET state='superseded',superseded_by=?,revision=? WHERE id=?",
                    (new_id, revision, fact["id"]))
@@ -754,6 +756,8 @@ class Knowledge:
         self._signal_linked_knowledge(db, fact["id"], workspace)
         if fact["about"] is not None:
             self._signal_wiki_page(db, fact["about"], workspace)
+        if linked_answers:
+            self._signal_linked_question_pages(db, fact)
         return dict(_knowledge_result(new_id, 1), superseded_fact_id=fact["id"],
                     superseded_fact_revision=revision), [replaced, added]
 
@@ -826,6 +830,23 @@ class Knowledge:
         self._signal_knowledge_topic(db, question["topic_id"])
         if question["about"] is not None:
             self._signal_wiki_page(db, question["about"], question["workspace_id"])
+
+    def _signal_linked_question_pages(self, db, answer, *, also_signaled_page=None):
+        # The answering fact can be in a different topic or page. Notify the
+        # current questions that display its summary using the existing keys.
+        workspace = answer["workspace_id"]
+        scopes = db.execute(
+            "SELECT DISTINCT question.topic_id,question.about FROM knowledge_links link "
+            "CROSS JOIN knowledge_facts question ON question.id=link.target_id "
+            "WHERE link.fact_id=? AND link.rel='answers' AND link.target_kind='fact' "
+            "AND question.workspace_id=? AND question.kind='question' AND question.state='current' "
+            "AND question.field IS NULL AND question.about IS NOT NULL",
+            (answer["id"], workspace),
+        ).fetchall()
+        for topic in sorted({row["topic_id"] for row in scopes} - {answer["topic_id"]}):
+            self._signal_knowledge_topic(db, topic)
+        for page in sorted({row["about"] for row in scopes} - {answer["about"], also_signaled_page}):
+            self._signal_wiki_page(db, page, workspace)
 
     def _set_question_answer(self, db, actor, envelope, question, answer_id, *, now=None):
         state = "superseded" if answer_id is not None else "current"
@@ -1009,6 +1030,8 @@ class Knowledge:
                    (actor, now, fact["id"]))
         result, changes = self._change_knowledge_fact(db, actor, envelope, fact, "marked_wrong",
                                                      {"before": before, "after": after}, now=now)
+        if fact["kind"] != "question":
+            self._signal_linked_question_pages(db, fact)
         # Only the reader's own scope receives citation keys. The members of
         # either outcome alone must not learn about the other end of a use.
         db.execute(DISPUTED_DOSSIERS, {"fact": fact["id"], "workspace": fact["workspace_id"],
