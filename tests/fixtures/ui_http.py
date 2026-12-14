@@ -1176,6 +1176,103 @@ def main():
                             if result["status"] != "committed":
                                 raise ValueError(result)
                         answer = {"count": 13}
+                    elif "--wiki-panels-fixture" in sys.argv and request["method"] == "wiki_panels_setup":
+                        from unittest.mock import patch
+                        topic = {"topic_id": "t1"}
+                        keeper = on_team("wiki-panels")
+
+                        def committed(kind, key, args, target, expected=None, sender=None):
+                            result = command(kind, "wiki-panels-" + key, args, target, expected or {}, sender=sender)
+                            assert result["status"] == "committed", result
+                            return result["result"]
+
+                        wiki = committed("wiki.create", "wiki", {
+                            "name": "Harbor records", "purpose": "keeps", "keeper_id": keeper,
+                        }, topic)["wiki_id"]
+                        page, other = (committed("knowledge.page_create", key, {"name": name, "kind": "Place"}, topic)["page_id"]
+                                       for key, name in (("harbor", "Main Harbor"), ("pier", "Outer Pier")))
+                        with sqlite3.connect(str(path)) as fixture_db:
+                            fixture_db.executemany("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,?)",
+                                                   [(wiki, page, 0), (wiki, other, 1)])
+                        message = committed("message.post", "sources", {
+                            "body": "Harbor service and safety notes.", "divergence_reason": "A separate source for the fixture.",
+                        }, topic)["message_id"]
+                        source = {"kind": "message", "ref": message}
+
+                        def placed(key, at, target, section, field, words, value, pin=False, sources=()):
+                            with patch("aim_next.knowledge._now_ms", return_value=at):
+                                fact = committed("knowledge.add", key, {
+                                    "subject": field, "words": words, "sources": list(sources),
+                                }, topic)
+                            fact_target = {"fact_id": fact["fact_id"]}
+                            with patch("aim_next.knowledge_pages._now_ms", return_value=at):
+                                row = committed("knowledge.place", "place-" + key, {
+                                    "page_id": target, "section": section, "field": field, "value": value,
+                                }, fact_target, {"fact_revision": fact["fact_revision"]})
+                            if pin:
+                                row = committed("knowledge.pin", "pin-" + key, {"pinned": True}, fact_target,
+                                                {"fact_revision": row["fact_revision"]})
+                            return fact_target | {"fact_revision": row["fact_revision"]}
+
+                        placed("ferry", 10, page, "About", "Ferries", "Harbor ferries cross every hour.", "Every hour",
+                               pin=True, sources=[source])
+                        placed("fuel", 11, page, "About", "Fuel", "Spare fuel is stored inland.", "Inland", sources=[source])
+                        placed("clinic", 12, page, "Safety", "Clinic", "The clinic is open on weekdays.", "Weekdays", pin=True)
+                        linked = [placed("lantern", 13, other, "About", "Light", "The pier lantern flashes twice.", "Two flashes",
+                                         pin=True)]
+                        for index in range(20):
+                            field = "Survey marker %02d" % index
+                            placed("marker-%d" % index, 30 + index, other, "About", field,
+                                   field + " is in place.", "In place")
+                        for index in range(12):
+                            fact = committed("knowledge.add", "linked-%d" % index, {
+                                "subject": "Harbor references", "words": "Harbor reference %02d." % index, "sources": [],
+                            }, topic)
+                            linked.append({"fact_id": fact["fact_id"], "fact_revision": fact["fact_revision"]})
+                        committed("knowledge.page_link", "link", {"linked": True, "facts": linked}, {"page_id": page})
+                        proposal = committed("knowledge.propose", "question", {
+                            "subject": "Storms", "words": "Who issues the storm warnings?", "why": "Open question",
+                            "source": source, "kind": "question",
+                            "placement": {"page_id": page, "section": "Safety", "field": "Storms"},
+                        }, {"wiki_id": wiki, "topic_id": "t1"}, sender=keeper)
+                        committed("knowledge.record_proposed", "record", {
+                            "facts": [{"fact_id": proposal["fact_id"], "fact_revision": 1}],
+                        }, {"wiki_id": wiki})
+                        item = "wiki-panels-mention"
+                        committed("memory.create", "mention", {
+                            "title": "Notebook harbor survey", "body": f"See [Main Harbor](?wiki_page={page}).",
+                            "attachments": [], "references": [],
+                        }, {"item_id": item, "owner_scope": {"kind": "workspace", "id": "w1"}}, {"item_revision": 0})
+                        log = "wiki-panels-log"
+                        log_topic = {"topic_id": log}
+                        log_draft = {"draft_id": "wiki-panels-log-draft"}
+                        committed("draft.save", "log-save", {
+                            "source_ref": {"kind": "new_topic", "id": log, "workspace_id": "w1"},
+                            "generation": "wiki-panels-log-generation", "topic_id": log, "body": "Harbor log.",
+                            "opening": {"workspace_id": "w1", "title": "Harbor log", "participants": []},
+                        }, log_draft, {"draft_revision": 0})
+                        submission = "wiki-panels-log-submission"
+                        committed("submission.prepare", "log-prepare", {
+                            **log_draft, "submission_id": submission, "send_operation_id": "wiki-panels-log-send",
+                        }, log_topic, {"draft_revision": 1})
+                        committed("topic.create_and_send", "log-send", {"submission_id": submission}, log_topic)
+                        log_note = "wiki-panels-log-note"
+                        committed("memory.create", "log-mention", {
+                            "title": "Harbor log excerpt", "body": f"Compare [Main Harbor](?wiki_page={page}).",
+                            "attachments": [], "references": [],
+                        }, {"item_id": log_note, "owner_scope": {"kind": "topic", "id": log}}, {"item_revision": 0})
+                        answer = {"page": page, "other": other, "message": message, "note": item, "log": log, "log_note": log_note,
+                                  "keeper_name": store().view(actor, "knowledge_wiki_contents", {"wiki_id": wiki})["wiki"]["keeper"]["name"]}
+                    elif "--wiki-panels-fixture" in sys.argv and request["method"] == "wiki_panels_unrelated_fact":
+                        key = request["operation_id"]
+                        result = command("knowledge.add", key + "-add", {
+                            "subject": "Other page news", "words": "A new marker was placed on the pier.", "sources": [],
+                        }, {"topic_id": "t1"})
+                        assert result["status"] == "committed", result
+                        fact = result["result"]
+                        answer = command("knowledge.place", key + "-place", {
+                            "page_id": request["other"], "field": "News", "section": "Other",
+                        }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-frame-create", {
