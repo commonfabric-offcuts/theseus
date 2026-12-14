@@ -91,9 +91,9 @@ Opening a topic adds no Research read.
 
 Table Research uses the same command with
 `args.table: {wiki_id, page_id, section}`. Its Wiki belongs to the named
-outcome, the page belongs to that Wiki, and the section has a Table view.
-Both the requester and the configured researcher must be able to read
-the Wiki and source page. The question includes the Table columns and
+outcome, the page belongs to that Wiki and its outcome, and the section
+has a Table view. The requester and configured researcher must both have
+access to the Wiki outcome. The question includes the Table columns and
 page-kind filter, and asks the researcher to publish the sources in the
 new dossier and propose the option's fields from that message.
 
@@ -715,7 +715,9 @@ authorises its Wiki and checks each member's origin outcome before paging.
 Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
 Table responses include `research_agent: {id, name}` when the configured
-researcher can be addressed and can read the source page, and null otherwise.
+researcher can be addressed and the Table's page is in the Wiki outcome.
+Tables on shared-origin pages remain readable with their existing access
+checks and return a null `research_agent`.
 Date and completion order sort the indexed range of facts in the selected
 section. Table position uses the Wiki's membership order directly, and
 name order sorts that Wiki's readable members.

@@ -263,6 +263,20 @@ class WikiViewsCase(ReaderCase):
                                    {"workspace_id": "w1"}), "FORBIDDEN")
 
         version = self.store.view("other-reader", "workspace", origin)["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "agent-b", "present": True},
+                                    origin, {"workspace_revision": version}, actor="other-reader"))
+        with self.subTest("authorized shared Table reads have no Research action"):
+            for actor in ("agent-a", "agent-b"):
+                readable = self.store.view(actor, "knowledge_page_view", direct)
+                self.assertEqual([row["page_id"] for row in readable["items"]], [self.page, shared, last])
+                self.assertIsNone(readable["research_agent"])
+        with self.subTest("shared Table Research creates no public records"):
+            before = self.public_state()
+            self.rejected(self.command("knowledge.research", {"query": "More shared records", "table": direct},
+                                       {"workspace_id": "w1"}, actor="agent-a"), "FORBIDDEN")
+            self.assertEqual(self.public_state(), before)
+
+        version = self.store.view("other-reader", "workspace", origin)["workspace"]["version"]
         self.committed(self.command("workspace.member_set", {"actor_id": "agent-a", "present": False},
                                     origin, {"workspace_revision": version}, actor="other-reader"))
         rest = self.read_view("About", actor="agent-a", cursor=front["next_cursor"], **request)

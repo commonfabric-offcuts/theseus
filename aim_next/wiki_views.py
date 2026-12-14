@@ -116,16 +116,11 @@ class WikiViews:
 
     def _table_research_agent(self, db, actor, wiki, page):
         workspace = wiki["workspace_id"]
+        if page["workspace_id"] != workspace:
+            return None
         researcher = self._eligible_research_agent(db, workspace)
         if researcher is None or researcher["id"] == actor or self._closed(db, workspace) is not None:
             return None
-        if page["workspace_id"] != workspace:
-            try:
-                self._workspace(db, researcher["id"], page["workspace_id"])
-            except Refusal as error:
-                if error.code != "FORBIDDEN":
-                    raise
-                return None
         return dict(researcher)
 
     def _command_knowledge_page_view_set(self, db, actor, envelope):

@@ -553,7 +553,8 @@ class Knowledge:
                 db, actor, wiki, {"page_id": table["page_id"], "section": table["section"]},
             )
             if page["workspace_id"] != workspace:
-                self._workspace(db, researcher, page["workspace_id"])
+                # The Find out dossier is readable by the whole Wiki outcome.
+                raise Refusal("FORBIDDEN", "Table Research needs a page in the Wiki's outcome")
             origin = {"page_id": page["id"], "section": section}
             context = {"wiki_id": wiki["id"], **origin, "columns": setting["columns"],
                        "page_kind": setting["filter"].get("page_kind")}
