@@ -783,7 +783,7 @@ export class WikiPageFrame {
       this.clearSectionView();
     }
     if (!this.sectionView) {
-      const [{ WikiSectionView }, { renderView, createControls }] = await Promise.all([import('./wiki-section-view.mjs'), renderer()]);
+      const [{ WikiSectionView }, { renderView, createControls, createSentences }] = await Promise.all([import('./wiki-section-view.mjs'), renderer()]);
       if (!current() || this.discussions?.closeIn(list) === false) return true;
       this.sectionSnapshot = null;
       this.sectionView = new WikiSectionView({
@@ -794,6 +794,11 @@ export class WikiPageFrame {
         more: next => this.loadSection(next), openPage: id => this.openPage(id, true),
         refresh: () => this.loadSection(null, this.view.bind(this)),
         pressHold: answer.view.kind === 'table' ? this.proposals?.pressHold : null,
+        sentences: createSentences && (host => createSentences({
+          host, page, section, wiki: this.wiki, pressHold: this.proposals?.pressHold,
+          factButton: fact => this.card.factButton(fact, 'knowledge-fact-words wiki-table-sentence'),
+          readPage: (args, current) => this.view('knowledge_page', args, this.pageAbort.signal, current),
+        })),
         controls: createControls && this.proposals && (slots => createControls({
           ...this.proposals, ...slots, wiki: this.wiki, page, section, writing: this.writing,
           read: this.read,

@@ -1071,9 +1071,11 @@ Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
 
 A section records Table returns `name`, `subject_key`, `sort_key`, and
-the usual `cells` for each subject. Subject keys case-fold and collapse
-whitespace. A fact whose subject matches the page name stays in the page's
-sentences. In a records section, one-value fields occupy a slot within one
+the usual `cells` for each subject. The row's `fact_id` opens a current fact
+for that subject even when none of its fields is shown as a column. Subject
+keys case-fold and collapse whitespace. The Table reads page sentences with
+`knowledge_page`, `page_subject: true`, and the Table's section. This limits
+the paged response to facts whose normalized subject matches the page name. In a records section, one-value fields occupy a slot within one
 subject and section. A page-subject sentence keeps the ordinary page field
 slot. A section configured for record rows keeps these separate slots if
 its display changes. A page Table uses the page's own values and leaves

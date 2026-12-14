@@ -161,8 +161,14 @@ class WikiViewsCase(ReaderCase):
             {"column": "Lead", "values": [], "more": False},
         ])
         self.assertEqual(rows[1]["cells"][0]["values"], [{"fact_id": birch, "value": "Ready"}])
-        page = self.store.view("owner", "knowledge_page", {"page_id": self.page, "section": "Quotes"})
-        self.assertIn(sentence, [item["fact_id"] for item in page["items"]])
+        self.assertIn(rows[0]["fact_id"], {acme, price})
+        self.assertEqual(rows[1]["fact_id"], birch)
+        prose_args = {"wiki_id": self.wiki, "page_id": self.page, "section": "Quotes",
+                      "page_subject": True, "limit": 1}
+        page = self.store.view("owner", "knowledge_page", prose_args)
+        self.assertEqual([item["fact_id"] for item in page["items"]], [sentence])
+        self.assertIsNone(page["next_cursor"])
+        self.rejected(self.store.view("outsider", "knowledge_page", prose_args), "FORBIDDEN")
         self.rejected(self.read_view("Quotes", wiki_id=self.wiki, actor="outsider"), "FORBIDDEN")
 
         db, _ = _connect(self.path)

@@ -49,13 +49,15 @@ test('Table follows configured field order and opens the existing sourced fact',
 test('Record Tables open fact cells and group offers by the Core subject key', () => {
   const { render, opened, pages } = fixture();
   const view = render(['Status'], [{
-    name: 'Atlas Supply', subject_key: 'atlas supply',
+    name: 'Atlas Supply', subject_key: 'atlas supply', fact_id: 'atlas',
     cells: [{ column: 'Status', values: [{ fact_id: 'quote', value: 'Awaiting quote' }] }],
   }], {}, 'records');
   assert.deepEqual(view.querySelectorAll('th').map(cell => cell.text), ['Record', 'Status', 'Atlas Supply']);
-  assert.equal(view.querySelector('.wiki-table-link'), null);
+  const record = view.querySelector('.wiki-table-link');
+  assert.equal(record.dataset.recordSubject, 'atlas supply');
+  record.onclick();
   view.querySelector('.wiki-table-fact').onclick();
-  assert.equal(opened[0].id, 'quote');
+  assert.deepEqual(opened.map(({ id }) => id), ['atlas', 'quote']);
   assert.deepEqual(pages, []);
 
   const placement = { page_id: 'project', section: 'Quotes', page_title: 'Supplier comparison' };
