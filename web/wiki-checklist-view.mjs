@@ -55,7 +55,7 @@ function taskRow(doc, task, controls) {
   row.toggleAttribute('data-done', checkbox.checked);
   const metadata = make(doc, 'div', 'wiki-task-metadata');
   const owner = task.owner_id && controls.actorName(task.owner_id);
-  if (owner) metadata.append(make(doc, 'span', 'wiki-task-owner', owner));
+  metadata.append(owner ? make(doc, 'span', 'wiki-task-owner', owner) : make(doc, 'span', 'wiki-task-unowned', 'no owner'));
   let date = dateLabel(doc, task, controls.now);
   if (date) metadata.append(date);
   for (const source of task.sources ?? []) {
@@ -67,41 +67,69 @@ function taskRow(doc, task, controls) {
   }
   const status = make(doc, 'p', 'knowledge-status wiki-task-status');
   status.setAttribute('role', 'status');
-  const retry = button(doc, 'wiki-control', 'Retry task change', () => save(controls.pendingDone(task.fact_id)));
+  const retry = button(doc, 'wiki-control', 'Retry task change',
+    () => save(controls.pendingDone(task.fact_id), true));
   retry.hidden = controls.pendingDone?.(task.fact_id) === undefined;
-  const save = async checked => {
+  // Keep a held row in place, and let readers change their mind before Core replies.
+  const saving = make(doc, 'span', 'wiki-task-saving');
+  saving.setAttribute('role', 'status');
+  let busy = false;
+  let requested;
+  const show = checked => {
+    checkbox.checked = checked;
+    row.toggleAttribute('data-done', checked);
+  };
+  const save = async (checked, retrying = false) => {
     if (!controls.setDone || checked === undefined) return;
+    if (!retrying || requested === undefined) requested = checked;
+    show(requested);
+    if (busy) return;
     const focused = doc.activeElement === checkbox;
-    const before = row.getAttribute('data-done') !== null;
-    checkbox.disabled = retry.disabled = true;
-    checkbox.checked = before;
-    status.textContent = 'Saving…';
+    busy = retry.disabled = true;
+    status.textContent = '';
+    const slow = setTimeout(() => {
+      saving.textContent = 'Saving…';
+      metadata.append(saving);
+    }, 800);
     try {
-      const result = await controls.setDone(task, checked);
-      if (!row.isConnected) return;
-      checkbox.checked = result.done_ms != null;
-      row.toggleAttribute('data-done', checkbox.checked);
-      const label = dateLabel(doc, { ...task, done_ms: result.done_ms }, Date.now());
+      let next = checked;
+      while (true) {
+        const result = await controls.setDone(task, next);
+        task = { ...task, done_ms: result.done_ms, fact_revision: result.fact_revision };
+        if (!row.isConnected) return;
+        if (requested === (task.done_ms != null)) break;
+        next = requested;
+      }
+      requested = undefined;
+      show(task.done_ms != null);
+      const label = dateLabel(doc, task, Date.now());
       if (date && label) date.replaceWith(label);
       else if (date) date.remove();
       else if (label) metadata.append(label);
       date = label;
-      status.textContent = '';
     } catch (error) {
-      if (row.isConnected) status.textContent = error.message || 'Couldn’t update the task.';
-    } finally {
       if (row.isConnected) {
-        retry.disabled = false;
+        show(task.done_ms != null);
+        status.textContent = error.message || 'Couldn’t update the task.';
+      }
+    } finally {
+      clearTimeout(slow);
+      saving.remove();
+      busy = retry.disabled = false;
+      if (row.isConnected) {
         retry.hidden = controls.pendingDone?.(task.fact_id) === undefined;
         checkbox.disabled = !retry.hidden;
+        if (retry.hidden) requested = undefined;
         if (focused && doc.activeElement === doc.body) (retry.hidden ? checkbox : retry).focus({ preventScroll: true });
       }
     }
   };
   checkbox.onchange = () => save(checkbox.checked);
   if (!retry.hidden) checkbox.disabled = true;
+  const hit = make(doc, 'label', 'wiki-task-hit');
+  hit.append(checkbox);
   content.append(open, metadata, status, retry);
-  row.append(checkbox, content);
+  row.append(hit, content);
   return row;
 }
 
@@ -111,7 +139,8 @@ function taskEntry(doc, addTask, initialWords = '') {
   input.type = 'text';
   input.required = true;
   input.setAttribute('aria-label', 'New task');
-  const add = button(doc, 'wiki-control', '＋ Add task', () => {
+  input.placeholder = 'What needs doing?';
+  const add = button(doc, 'wiki-task-add', '＋ Add task', () => {
     input.hidden = false;
     add.hidden = true;
     input.focus();
@@ -171,8 +200,10 @@ export function renderView({ host, items, hasMore, openFact, openSource, actorNa
 
 export function createControls({ host, page, section, writing, envelope, send, pendingActions, current, refresh, actorName }) {
   const renderProps = { actorName, showHeading: false };
-  let hold = false;
-  if (!writing || !envelope || !pendingActions) return { heading, holding: () => hold, renderProps };
+  // Ticks can come quickly. The list is drawn again once the last one has settled.
+  let saves = 0;
+  const holding = () => saves > 0;
+  if (!writing || !envelope || !pendingActions) return { heading, holding, renderProps };
   const doc = host.ownerDocument;
   const scope = envelope({ expected: {} });
   const keyOf = name => JSON.stringify(['wiki-task', scope.instance_id, scope.expected.authority, page.id, section, name]);
@@ -201,19 +232,19 @@ export function createControls({ host, page, section, writing, envelope, send, p
   }
 
   renderProps.setDone = async (task, done) => {
-    if (hold || !current()) throw Error('The task list is updating. Try again.');
-    hold = true;
+    if (!current()) throw Error('This list has closed. Open it again to change a task.');
+    saves += 1;
+    const settle = () => {
+      saves -= 1;
+      if (!saves && current()) void refresh();
+    };
     try {
       const result = await write(keyOf(task.fact_id), 'knowledge.task_done_set', { fact_id: task.fact_id },
         { done }, { fact_revision: task.fact_revision });
-      doc.defaultView.setTimeout(() => {
-        hold = false;
-        if (current()) void refresh();
-      }, 250);
+      doc.defaultView.setTimeout(settle, 600);
       return result;
     } catch (error) {
-      hold = false;
-      if ((error.code ?? error.details?.error?.code) === 'REVISION_CONFLICT' && current()) void refresh();
+      settle();
       throw error;
     }
   };
@@ -227,5 +258,5 @@ export function createControls({ host, page, section, writing, envelope, send, p
     return result;
   }, pending?.command.args.words);
   host.append(add);
-  return { heading, holding: () => hold, renderProps };
+  return { heading, holding, renderProps };
 }

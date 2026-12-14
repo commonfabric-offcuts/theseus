@@ -59,7 +59,12 @@ try {
   assert.equal(await permit.isChecked(), false);
   assert.equal(await permitRow.locator('.wiki-task-owner').textContent(), agent);
   assert.equal(await permitRow.locator('time').getAttribute('datetime'), '2026-12-20');
-  await permitRow.getByRole('button', { name: 'from this message ↗' }).waitFor();
+  const source = permitRow.getByRole('button', { name: 'from this message ↗' });
+  await source.waitFor();
+  assert.equal(await source.evaluate(link => getComputedStyle(link).textDecorationStyle), 'dotted');
+  assert.equal(Math.round((await permit.boundingBox()).width), 16);
+  assert.ok((await permitRow.boundingBox()).height <= 49, 'desktop rows fit on one line');
+  await checklist.getByText('no owner', { exact: true }).waitFor();
   assert.equal(report.reads.some(read => read.name === 'knowledge_task_history'), false);
 
   const [ticking] = await Promise.all([command('task_done_set'), permit.press('Space')]);
@@ -110,9 +115,88 @@ try {
   await tasks.press('Enter');
   await checklist.getByRole('checkbox', { name: 'Send the application', exact: true }).waitFor();
   assert.ok(added.fact_id);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: join(output, 'checklist-phone.png') });
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  const keys = checklist.getByRole('checkbox', { name: 'Find backup keys', exact: true });
+  const sent = checklist.getByRole('checkbox', { name: 'Send the application', exact: true });
+  const checkboxes = await view('knowledge_page_view', { page_id: data.page, section: 'Tasks' });
+  const keysId = checkboxes.items.find(task => task.words === 'Find backup keys').fact_id;
+  const taskRequest = (request, id, done) => {
+    if (!request.url().endsWith('/api/command')) return false;
+    const input = request.postDataJSON();
+    return input.kind === 'knowledge.task_done_set' && input.target.fact_id === id && input.args.done === done;
+  };
+  const holdWrite = async (id, done) => {
+    const reached = Promise.withResolvers(), release = Promise.withResolvers();
+    const handler = async route => {
+      if (taskRequest(route.request(), id, done)) {
+        reached.resolve();
+        await release.promise;
+      }
+      await route.continue().catch(() => {});
+    };
+    await page.route('**/api/command', handler);
+    return { reached: reached.promise, release: release.resolve,
+      stop: () => page.unroute('**/api/command', handler) };
+  };
+  // Leave the first tick on the wire so a reordering or shared save lock cannot hide the race.
+  const firstTick = await holdWrite(keysId, true);
+  try {
+    await keys.click();
+    assert.equal(await keys.isChecked(), true, 'the tick shows immediately');
+    await firstTick.reached;
+    const [second] = await Promise.all([
+      page.waitForResponse(response => taskRequest(response.request(), added.fact_id, true)),
+      sent.click(),
+    ]);
+    await accepted(second);
+    assert.deepEqual([await keys.isChecked(), await sent.isChecked()], [true, true]);
+  } finally {
+    firstTick.release();
+    await firstTick.stop();
+  }
+  await frame.getByRole('heading', { name: 'Tasks · 0 open' }).waitFor();
+
+  const turningOff = await holdWrite(keysId, false);
+  try {
+    await keys.press('Space');
+    assert.equal(await keys.isChecked(), false);
+    await turningOff.reached;
+    await keys.press('Space');
+    assert.equal(await keys.isChecked(), true, 'a second press changes the intended state while the first saves');
+    const reversed = page.waitForResponse(response => taskRequest(response.request(), keysId, true));
+    turningOff.release();
+    const receipt = await accepted(reversed);
+    const outgoing = report.writes.filter(write => write.target.fact_id === keysId);
+    assert.deepEqual(outgoing.map(write => write.args.done), [true, false, true]);
+    assert.deepEqual(outgoing.slice(1).map(write => write.expected.fact_revision),
+      [receipt.result.fact_revision - 2, receipt.result.fact_revision - 1]);
+  } finally {
+    turningOff.release();
+    await turningOff.stop();
+  }
+
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, timezoneId: 'UTC' });
+  try {
+    phone.on('pageerror', error => report.pageErrors.push(error.message));
+    await phone.goto(origin + '/?topic=t1');
+    await phone.locator('body[data-ready=true]').waitFor();
+    await phone.getByRole('tab', { name: /^Knowledge/ }).click();
+    await phone.getByRole('button', { name: 'Project log', exact: true }).click();
+    await phone.getByRole('button', { name: /^Harbor project/ }).click();
+    await phone.getByRole('tab', { name: 'Tasks', exact: true }).press('Enter');
+    const box = phone.getByRole('checkbox', { name: 'Find backup keys', exact: true });
+    const hit = box.locator('..');
+    await hit.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await hit.boundingBox();
+    assert.ok(width >= 44 && height >= 44, 'the phone checkbox has a 44 px press target');
+    assert.equal(Math.round((await box.boundingBox()).width), 20);
+    await phone.touchscreen.tap(x + 4, y + height / 2);
+    await phone.getByRole('heading', { name: 'Tasks · 1 open' }).waitFor();
+    assert.equal(await box.isChecked(), false);
+    assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth), 390);
+    await phone.getByRole('tabpanel', { name: 'Tasks', exact: true }).screenshot({ path: join(output, 'checklist-phone.png') });
+  } finally {
+    await phone.close();
+  }
 
   const changedView = await control({ method: 'wiki_checklist_timeline', page: data.page });
   assert.equal(changedView.status, 'committed');
