@@ -38,12 +38,20 @@ try {
     page.on('request', request => {
       const path = new URL(request.url()).pathname;
       if (opening && path.startsWith('/api/')) report.opening.push(request.postDataJSON()?.name ?? path);
-      if (down && path === '/api/command') report.commandsInGap.push(request.postDataJSON()?.kind);
+      if (path === '/api/command') {
+        const envelope = request.postDataJSON();
+        if (down) report.commandsInGap.push(envelope?.kind);
+        if (seconds === 70 && envelope?.kind.startsWith('draft.')) record('draft request', envelope.kind);
+      }
       if (!opening && (path === '/' || path === '/api/bootstrap')) record('request', path);
     });
     page.on('response', response => {
       const path = new URL(response.url()).pathname;
       if (!opening && (path === '/' || path === '/api/bootstrap')) record('response', response.status() + ' ' + path);
+      if (seconds === 70 && path === '/api/command' && response.request().postDataJSON()?.kind.startsWith('draft.')) {
+        response.json().then(receipt => record('draft response', receipt.status + ' ' + (receipt.error?.code ?? '')),
+          () => record('draft response', response.status()));
+      }
     });
     page.on('requestfailed', request => {
       if (!opening) record('failed', new URL(request.url()).pathname);
@@ -221,6 +229,20 @@ try {
         await page.locator('body[data-ready=true]').waitFor();
         await page.waitForFunction(() => !globalThis.keptDocument);
         assert.notEqual(await page.locator('script[type=module][src]').first().getAttribute('src'), oldBuild);
+        const review = page.locator('#inline-review-versions');
+        await page.waitForFunction(words =>
+          document.querySelector('#inline-writing-body').value === words ||
+          !document.querySelector('#inline-review-versions').hidden, words);
+        if (await writing.inputValue() !== words) {
+          // Reload can see an earlier Core save while the newer text is still
+          // kept on this device. Verify that the existing recovery guard
+          // preserved those exact words and can put them back in the composer.
+          await press(review);
+          const saved = page.locator('#review-content section').filter({ has: page.getByText(words, { exact: true }) });
+          const restore = saved.getByRole('button', { name: 'Recover this version' });
+          await press(restore);
+          report.restoredFromDevice = true;
+        }
         await page.waitForFunction(words => document.querySelector('#inline-writing-body').value === words, words);
       } else await notice.waitFor({ state: 'detached' });
       report.passed = true;
