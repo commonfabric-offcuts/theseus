@@ -36,24 +36,39 @@ def setup(command, agent):
     other = command("knowledge.research", "table-alternative-research", {
         "query": "Find an alternate supplier", "table": {"wiki_id": wiki, **alternatives},
     }, workspace)["result"]
-    offer(command, wiki, alternatives, agent, other["topic"]["id"], other["message_id"], "Brook Supply")
-    return {"wiki": wiki, "page": page, "vendor": vendor, "agent": agent, "topic": "t1", "workspace": "w1"}
+    source_topic = other["topic"]["id"]
+    notebook = {"item_id": "brook-quote-notebook"}
+    note = {"title": "Brook Supply quote", "body": "Brook originally quoted $740.",
+            "attachments": [], "references": []}
+    command("memory.create", "brook-create-quote", note,
+            dict(notebook, owner_scope={"kind": "topic", "id": source_topic}),
+            {"item_revision": 0}, sender=agent)
+    offer(command, wiki, alternatives, agent, source_topic, other["message_id"], "Brook Supply",
+          notebook=notebook["item_id"])
+    command("memory.revise", "brook-update-quote", dict(note, body="Brook now quotes $880."),
+            notebook, {"item_revision": 1}, sender=agent)
+    return {"wiki": wiki, "page": page, "vendor": vendor, "agent": agent, "topic": "t1", "workspace": "w1",
+            "notebook": {"id": notebook["item_id"], "topic": source_topic}}
 
 
-def offer(command, wiki, table, agent, topic, dossier, name):
+def offer(command, wiki, table, agent, topic, dossier, name, *, notebook=None):
     key = "table-answer-" + table["section"].lower() + "-" + name.lower().replace(" ", "-")
-    source = command("message.post", key, {
-        "body": name + " quoted $740 for the requested work.",
-        "reply_to": dossier,
-        "reply_without_quote": "The reply provides the supplier's quote.",
-    }, {"topic_id": topic}, sender=agent)["result"]["message_id"]
+    if notebook:
+        source = {"kind": "page", "ref": notebook, "revision": 1, "line_start": 1, "line_end": 1}
+    else:
+        message = command("message.post", key, {
+            "body": name + " quoted $740 for the requested work.",
+            "reply_to": dossier,
+            "reply_without_quote": "The reply provides the supplier's quote.",
+        }, {"topic_id": topic}, sender=agent)["result"]["message_id"]
+        source = {"kind": "message", "ref": message}
     facts = [
         command("knowledge.propose", key + "-" + field.lower(), {
             "subject": name, "words": words, "why": "Fits the project",
-            "source": {"kind": "message", "ref": source},
+            "source": source,
             "placement": {"new_page": {"name": name, "kind": "Vendor"}, "section": "Quote", "field": field},
             "offered_for": table,
         }, {"wiki_id": wiki, "topic_id": topic}, sender=agent)["result"]
         for field, words in (("Price", "$740"), ("Status", "Quote requested"))
     ]
-    return {"source": source, "facts": facts}
+    return {"source": source["ref"], "facts": facts}

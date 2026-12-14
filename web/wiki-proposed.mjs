@@ -19,6 +19,11 @@ export function proposalWords(fact, value = fact.words) {
   return value;
 }
 
+export function proposalNotebookHref({ source, topic_id: topicId }) {
+  if (source?.kind !== 'page' || !source.revision) return null;
+  return routeHref({ kind: 'topic', id: topicId, page: source.ref, revision: String(source.revision) });
+}
+
 export class WikiProposed {
   constructor(options) {
     Object.assign(this, options);
@@ -280,9 +285,10 @@ export class WikiProposed {
     const evidence = this.node('div', 'wiki-proposal-evidence');
     const why = setAside ? fact.aside_reason : fact.why;
     if (why) evidence.append(this.node('span', 'wiki-proposal-why', why));
-    if (fact.source?.kind === 'page' && fact.source.revision) {
+    const notebookHref = proposalNotebookHref(fact);
+    if (notebookHref) {
       const source = this.node('a', 'knowledge-link', 'from this page ↗');
-      source.href = routeHref({ kind: 'topic', id: fact.topic_id, page: fact.source.ref, revision: String(fact.source.revision) });
+      source.href = notebookHref;
       evidence.append(source);
     } else if (fact.source?.kind === 'message') {
       if (fact.topic_id === this.topicId) {

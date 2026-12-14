@@ -1,6 +1,6 @@
 import { PencilResearch } from './pencil-research.mjs';
 import { routeHref } from './topic-navigation.mjs';
-import { WikiProposed, proposalWords } from './wiki-proposed.mjs';
+import { WikiProposed, proposalNotebookHref, proposalWords } from './wiki-proposed.mjs';
 
 function node(doc, tag, className = '', text = '') {
   const element = doc.createElement(tag);
@@ -129,6 +129,12 @@ export function tableOptions(groups) {
 function sourceLink(doc, fact, topicId, openSource) {
   const source = fact.source;
   if (!source) return null;
+  const notebookHref = proposalNotebookHref(fact);
+  if (notebookHref) {
+    const link = node(doc, 'a', 'knowledge-link', 'from this page ↗');
+    link.href = notebookHref;
+    return link;
+  }
   if (source.kind === 'message' && fact.topic_id !== topicId) {
     const link = node(doc, 'a', 'knowledge-link', 'from this message ↗');
     link.href = routeHref({ kind: 'topic', id: fact.topic_id, message: source.ref });

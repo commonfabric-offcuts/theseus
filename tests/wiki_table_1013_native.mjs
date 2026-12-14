@@ -287,6 +287,14 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: join(output, 'table-phone.png') });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  const brook = offer.locator('.wiki-table-offer-option').filter({ hasText: 'Brook Supply' });
+  const citation = brook.getByRole('link', { name: 'from this page ↗', exact: true }).first();
+  assert.equal(await citation.getAttribute('href', { timeout: 4000 }),
+    '?topic=' + setup.notebook.topic + '&page=' + setup.notebook.id + '&revision=1');
+  await citation.tap();
+  const notebookBody = page.locator('#reader[open] #source-body');
+  await notebookBody.getByText('Brook originally quoted $740.', { exact: true }).waitFor();
+  assert.equal(await notebookBody.getByText('Brook now quotes $880.', { exact: true }).count(), 0);
   assert.deepEqual(report.pageErrors, []);
   report.passed = true;
 } catch (error) {
