@@ -1741,6 +1741,7 @@ dialog.wiki-filing {
   border-block-start: 1px solid var(--knowledge-line);
   min-height: 44px;
 }
+.wiki-filing-page-name { display: block; color: var(--knowledge-muted); font-size: .82rem; overflow-wrap: anywhere; }
 .wiki-filing-fact input { accent-color: var(--knowledge-accent); margin-top: .2rem; }
 .wiki-filing-destination {
   display: block;
