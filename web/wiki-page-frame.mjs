@@ -543,11 +543,12 @@ export class WikiPageFrame {
     }
   }
 
-  paintPage() {
+  paintPage(keepTable = false) {
     const page = this.page;
     const keepNotes = this.section === 'Notes' && this.notesTab && this.notesTab.page.notes_page_id === page.notes_page_id;
-    // Keep the Notes renderer with its retained rows and paging control during refresh.
-    if (!keepNotes) this.clearSectionView();
+    // Keep the selected Notes or Table controls mounted when page metadata changes.
+    const keepSection = keepNotes || keepTable;
+    if (!keepSection) this.clearSectionView();
     else if (this.sectionView) this.sectionView.page = page;
     const header = this.node('header', 'wiki-page-header');
     header.toggleAttribute('data-long-title', [...page.name].length > 48);
@@ -579,12 +580,12 @@ export class WikiPageFrame {
     this.tabs = this.node('div', 'wiki-section-tabs');
     this.tabs.setAttribute('role', 'tablist');
     this.tabs.setAttribute('aria-label', 'Page sections');
-    if (!keepNotes) this.sectionList = this.node('section', 'wiki-section-facts');
+    if (!keepSection) this.sectionList = this.node('section', 'wiki-section-facts');
     this.sectionList.id = 'wiki-section-facts';
     this.sectionList.setAttribute('role', 'tabpanel');
     this.offerHost ??= this.node('div', 'wiki-page-offers');
     if (!this.pageOffer) this.offerHost.hidden = true;
-    if (keepNotes) {
+    if (keepSection) {
       this.sectionList.previousElementSibling.replaceWith(this.tabs);
       this.pageBody.firstElementChild.replaceWith(header);
     } else this.pageBody.replaceChildren(header, this.offerHost, this.tabs, this.sectionList);
@@ -792,6 +793,7 @@ export class WikiPageFrame {
         tellUnavailable: page.topic_id !== this.wiki.topic_id ? sharedPageTellHint : null,
         more: next => this.loadSection(next), openPage: id => this.openPage(id, true),
         refresh: () => this.loadSection(null, this.view.bind(this)),
+        pressHold: answer.view.kind === 'table' ? this.proposals?.pressHold : null,
         controls: createControls && this.proposals && (slots => createControls({
           ...this.proposals, ...slots, wiki: this.wiki, page, section, writing: this.writing,
           read: this.read,
@@ -1086,13 +1088,25 @@ export class WikiPageFrame {
       const changed = JSON.stringify(first.page) !== JSON.stringify(this.page);
       const tabsChanged = JSON.stringify(sections) !== JSON.stringify(this.sections)
         || Boolean(cursor) !== Boolean(this.sectionCursor);
+      const tableView = this.sectionView?.view?.kind === 'table' && this.sectionView.section === selected
+        ? this.sectionView : null;
+      if (tableView && (changed || tabsChanged)) {
+        const press = this.proposals?.pressHold;
+        while (press?.within(this.pageBody)) {
+          await press.over();
+          if (!current() || selected !== this.section || this.discussions?.unprotected) return;
+        }
+      }
       this.page = first.page;
       this.sections = sections;
       this.sectionCursor = cursor;
       if (!sections.includes(this.section) && this.section !== 'Notes') {
         this.section = sections.find(name => name !== 'Notes') ?? 'Notes';
       }
-      if (changed) { this.discussions?.close(); this.paintPage(); }
+      if (changed) {
+        this.discussions?.close();
+        this.paintPage(Boolean(tableView && this.sectionView === tableView && this.section === selected));
+      }
       else if (tabsChanged) this.paintTabs(this.tabs.contains(this.doc.activeElement));
       await this.refreshOffer();
       if (!current()) return;

@@ -139,6 +139,7 @@ try {
   await page.mouse.move(x + width / 2, y + height / 2);
   await page.mouse.down();
   const refresh = heldRefresh = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+  let releasedAt;
   try {
     const rename = await control({ method: 'wiki_table_rename', step: 'held-more', page_id: setup.vendor,
       name: 'Cedar Tools Co.' });
@@ -148,15 +149,38 @@ try {
       deadline.addEventListener('abort', () => reject(deadline.reason), { once: true });
     })]);
     assert.equal(await more.isDisabled(), false, 'More proposals stays enabled when a refresh crosses its press');
+    releasedAt = report.reads.length;
   } finally {
     await page.mouse.up();
     refresh.release.resolve();
   }
   await offer.locator('dd').nth(1).waitFor();
-  for (let index = 1; index < 3; index += 1) {
-    await more.click();
-    await offer.locator('dd').nth(index + 1).waitFor();
+  const firstReplay = report.reads.slice(releasedAt).find(read => read.name === 'knowledge_proposed');
+  assert.ok(firstReplay && !firstReplay.args.cursor, 'a held More replays the pending first-page refresh');
+
+  await more.scrollIntoViewIfNeeded();
+  const nextPress = await more.boundingBox();
+  await page.mouse.move(nextPress.x + nextPress.width / 2, nextPress.y + nextPress.height / 2);
+  await page.mouse.down();
+  const pressed = await more.elementHandle();
+  try {
+    const pageRead = page.waitForResponse(response => {
+      if (!response.url().endsWith('/api/view')) return false;
+      const request = response.request().postDataJSON();
+      return request?.name === 'knowledge_wiki_sections' && request.args.page_id === setup.page;
+    });
+    const rename = await control({ method: 'wiki_table_rename', step: 'table-page', page_id: setup.page,
+      name: 'Supplier comparison updated' });
+    assert.equal(rename.status, 'committed');
+    await (await pageRead).finished();
+  } finally {
+    await page.mouse.up();
   }
+  await frame.getByRole('heading', { name: 'Supplier comparison updated', exact: true }).waitFor();
+  assert.equal(await pressed.evaluate(element => element.isConnected), true, 'renaming the Table page keeps the offer controls');
+  await offer.locator('dd').nth(2).waitFor();
+  await more.click();
+  await offer.locator('dd').nth(3).waitFor();
   await add.and(page.locator(':enabled')).waitFor();
   const addDelta = offer.getByRole('button', { name: 'Add option: Delta Supply', exact: true });
   await addDelta.and(page.locator(':enabled')).waitFor();
@@ -174,7 +198,15 @@ try {
   const quoted = grid.getByRole('button', { name: 'Quote requested' });
   assert.equal(await quoted.getAttribute('data-status'), 'quote-requested');
   await page.locator('html').evaluate(html => { html.dataset.look = 'paper'; });
-  assert.equal(await quoted.evaluate(button => getComputedStyle(button).color), 'rgb(142, 89, 9)');
+  const [quoteColor, amber] = await quoted.evaluate(button => {
+    const sample = document.createElement('span');
+    sample.style.color = 'var(--knowledge-amber)';
+    button.append(sample);
+    const colors = [getComputedStyle(button).color, getComputedStyle(sample).color];
+    sample.remove();
+    return colors;
+  });
+  assert.equal(quoteColor, amber);
   await page.locator('html').evaluate(html => { html.dataset.look = 'black'; });
   await offer.getByText(agent.name + ' found 1 more option · Review', { exact: true }).waitFor();
   await addDelta.and(page.locator(':enabled')).waitFor();
@@ -182,12 +214,27 @@ try {
     const fact = await view('knowledge_fact', { fact_id: proposedFact.fact_id });
     assert.equal(fact.fact.sources[0].ref, proposed.source);
   }
+  const recordingDelta = command('record_proposed');
+  await addDelta.click();
+  const delta = await (await recordingDelta).json();
+  assert.equal(delta.status, 'committed');
+  await grid.getByRole('rowheader', { name: 'Delta Supply' }).waitFor();
+  const notice = name => page.locator('.kept-dossier-toast').filter({ hasText: 'for “' + name + '”' });
+  const atlasUndo = notice('Atlas Supply').getByRole('button', { name: 'Undo', exact: true });
+  const deltaUndo = notice('Delta Supply').getByRole('button', { name: 'Undo', exact: true });
+  assert.notEqual((await atlasUndo.boundingBox()).y, (await deltaUndo.boundingBox()).y);
   const undoing = command('record_undo');
-  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await atlasUndo.click();
   const undone = await (await undoing).json();
   assert.equal(undone.status, 'committed');
   assert.equal(report.writes.find(write => write.kind === 'knowledge.record_undo').target.operation_id, recorded.operation_id);
   await grid.getByRole('rowheader', { name: 'Atlas Supply' }).waitFor({ state: 'detached' });
+  await grid.getByRole('rowheader', { name: 'Delta Supply' }).waitFor();
+  const undoingDelta = command('record_undo');
+  await deltaUndo.click();
+  assert.equal((await (await undoingDelta).json()).status, 'committed');
+  assert.equal(report.writes.filter(write => write.kind === 'knowledge.record_undo').at(-1).target.operation_id,
+    delta.operation_id);
   await offer.getByText(agent.name + ' found 2 more options · Review', { exact: true }).waitFor();
   await add.and(page.locator(':enabled')).waitFor();
 

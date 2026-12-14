@@ -11,8 +11,8 @@ const dateInput = value => {
 
 export class WikiSectionView {
   constructor({ host, render, more, page, section, card, tellArchivist, canTellArchivist, keeperName, tellUnavailable, refresh,
-    controls, openPage }) {
-    Object.assign(this, { host, render, more, page, section, card, tellArchivist, refresh, openPage });
+    controls, openPage, pressHold }) {
+    Object.assign(this, { host, render, more, page, section, card, tellArchivist, refresh, openPage, pressHold });
     const bar = this.node('div', 'wiki-view-bar');
     this.heading = this.node('h3', 'knowledge-small-caps', section);
     this.gear = this.node('div', 'wiki-view-gear');
@@ -86,6 +86,17 @@ export class WikiSectionView {
   }
 
   update(answer, append) {
+    const paint = () => {
+      if (this.pendingPaint !== paint || this.dismissal.signal.aborted) return;
+      if (this.pressHold?.within(this.host)) void this.pressHold.over().then(paint);
+      else this.paint(answer, append);
+    };
+    this.pendingPaint = paint;
+    paint();
+    this.controls?.update(answer, append);
+  }
+
+  paint(answer, append) {
     const { view, items, next_cursor } = answer;
     const changed = this.view?.view_revision !== view.view_revision;
     const rows = append ? [...this.items, ...items] : items;
@@ -113,7 +124,6 @@ export class WikiSectionView {
     this.moreButton.hidden = !next_cursor;
     this.moreButton.disabled = false;
     this.status.textContent = '';
-    this.controls?.update(answer, append);
   }
 
   showSettings() {

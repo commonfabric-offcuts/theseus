@@ -1,6 +1,6 @@
 import { PencilResearch } from './pencil-research.mjs';
 import { routeHref } from './topic-navigation.mjs';
-import { WikiProposed } from './wiki-proposed.mjs';
+import { WikiProposed, proposalWords } from './wiki-proposed.mjs';
 
 function node(doc, tag, className = '', text = '') {
   const element = doc.createElement(tag);
@@ -159,12 +159,13 @@ function tableOfferPanel({ host, status, list, more, retryRead, retry, limit, ad
         const values = node(doc, 'dl');
         for (const fact of option.facts) {
           const name = node(doc, 'dt', '', fact.field || fact.section || 'Fact');
-          const value = node(doc, 'dd', '', fact.value ?? fact.words);
+          const value = node(doc, 'dd', '', proposalWords(fact, fact.value ?? fact.words));
+          if (fact.answers?.words) value.append(node(doc, 'span', 'wiki-proposal-answer', 'Answers: ' + fact.answers.words));
           const source = sourceLink(doc, fact, topicId, openSource);
           if (source) value.append(' ', source);
           values.append(name, value);
         }
-        const accept = button(doc, option.isNew ? 'Add option' : 'Record changes', () => add(option.facts));
+        const accept = button(doc, option.isNew ? 'Add option' : 'Record changes', () => add(option.facts, option.title));
         accept.dataset.offerOption = key;
         accept.setAttribute('aria-label', accept.textContent + ': ' + option.title);
         controls.push({ accept, option });

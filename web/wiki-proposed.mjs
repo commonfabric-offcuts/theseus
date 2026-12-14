@@ -9,6 +9,15 @@ const amount = (count, word) => count.toLocaleString() + ' ' + word + (count ===
 const selection = fact => ({ fact_id: fact.fact_id, fact_revision: fact.fact_revision });
 const queueState = () => ({ groups: new Map(), count: null, cursor: null, loadedPages: 0, requestedPages: 1 });
 
+export function proposalWords(fact, value = fact.words) {
+  if (fact.kind === 'question') return 'Question · ' + value;
+  if (fact.kind === 'move') {
+    const from = [fact.move?.from?.page_title, fact.move?.from?.section].filter(Boolean).join(' › ');
+    return (from ? 'Move from ' + from + ' · ' : 'Move · ') + value;
+  }
+  return value;
+}
+
 export class WikiProposed {
   constructor(options) {
     Object.assign(this, options);
@@ -29,7 +38,7 @@ export class WikiProposed {
       this.tablePanel = options.tablePanel({
         host: this.host, status: this.status, list: this.list, more: this.more,
         retryRead: this.retryRead, retry: this.retry, limit: LIMIT,
-        add: facts => this.start('record', facts.map(selection)),
+        add: (facts, title) => this.start('record', facts.map(selection), title),
       });
       this.updateControls();
       return;
@@ -140,9 +149,12 @@ export class WikiProposed {
     queue.controller?.abort();
     const controller = queue.controller = new AbortController();
     const current = () => this.current() && !controller.signal.aborted;
-    const cursor = more ? queue.cursor : null;
+    const requested = more ? queue.cursor : null;
+    // A held More press can reach us during a refresh. Keep its requested depth
+    // and replay from the first page so a replaced proposal cannot leave a gap.
+    const cursor = this.table && queue.loading ? null : requested;
     let pages = cursor ? queue.loadedPages + 1 : 1;
-    if (this.table && cursor) queue.requestedPages = Math.max(queue.requestedPages, pages);
+    if (this.table && requested) queue.requestedPages = Math.max(queue.requestedPages, queue.loadedPages + 1);
     queue.loading = true;
     queue.error = null;
     if (!this.table || !this.pressHold?.within(this.host)) this.updateControls();
@@ -150,7 +162,7 @@ export class WikiProposed {
       let answer = await this.readPage(cursor, setAside, controller.signal, current);
       if (!current()) return;
       const groups = [...answer.groups];
-      if (this.table && !more) {
+      if (this.table && !cursor) {
         // Retain any More press that a refresh interrupted before its read finished.
         while (pages < queue.requestedPages && answer.next_cursor) {
           answer = await this.readPage(answer.next_cursor, setAside, controller.signal, current);
@@ -247,12 +259,7 @@ export class WikiProposed {
     const newPage = fact.page_id == null ? fact.new_page : null;
     const pageName = newPage ? 'New page · ' + newPage.name : fact.page_title || 'No page yet';
     const destination = [pageName, fact.section].filter(Boolean).join(' › ');
-    const words = this.node('span', 'wiki-proposal-words', fact.words);
-    if (fact.kind === 'question') words.prepend('Question · ');
-    if (fact.kind === 'move') {
-      const from = [fact.move?.from?.page_title, fact.move?.from?.section].filter(Boolean).join(' › ');
-      words.prepend(from ? 'Move from ' + from + ' · ' : 'Move · ');
-    }
+    const words = this.node('span', 'wiki-proposal-words', proposalWords(fact));
     if (this.offerPage) {
       const page = fact.page_title || fact.new_page?.name || 'No page yet';
       const place = [page, fact.field].filter(Boolean).join(' · ');
@@ -373,12 +380,12 @@ export class WikiProposed {
     });
   }
 
-  start(kind, facts = [...this.selected.values()]) {
+  start(kind, facts = [...this.selected.values()], title) {
     if (!this.current() || !facts.length || this.pendingActions.has(this.pendingKey)) return;
     const requests = kind === 'record' ? [this.command('record_proposed', { facts })] :
       facts.map(fact => kind === 'dismiss' ? this.command('dismiss_proposed', { reason: 'dismissed' }, fact)
         : this.command('keep_set_aside', {}, fact));
-    this.pendingActions.set(this.pendingKey, { requests, kind, completed: 0, results: [] });
+    this.pendingActions.set(this.pendingKey, { requests, kind, title, completed: 0, results: [] });
     void this.save();
   }
 
@@ -432,7 +439,8 @@ export class WikiProposed {
         if (attempt.kind === 'record') {
           const result = attempt.results[0];
           const count = (result?.facts?.length ?? 0) + (result?.moved?.length ?? 0);
-          this.undoNotice('Recorded', count, [this.command('record_undo', {}, null, attempt.requests[0].operation_id)]);
+          this.undoNotice('Recorded', count, [this.command('record_undo', {}, null, attempt.requests[0].operation_id)],
+            attempt.title);
         } else if (attempt.kind === 'dismiss') {
           const requests = attempt.results.map(result => this.command('keep_set_aside', {}, result));
           this.undoNotice('Dismissed', attempt.completed, requests);
@@ -445,7 +453,7 @@ export class WikiProposed {
     if (this.current()) this.updateControls();
   }
 
-  undoNotice(verb, count, requests) {
+  undoNotice(verb, count, requests, title) {
     const attempt = { requests, completed: 0, results: [] };
     const undo = async () => {
       const receipt = await this.run(attempt);
@@ -462,12 +470,13 @@ export class WikiProposed {
         }
       }
     };
-    this.notice(verb + ' ' + amount(count, 'fact'), undo);
+    this.notice(verb + ' ' + amount(count, 'fact') + (title ? ' for “' + title + '”' : ''), undo, 'Undo', title);
   }
 
-  notice(words, undo, label = 'Undo') {
-    showDossierUndo(this.doc, words, undo, undefined, label, {
+  notice(words, undo, label = 'Undo', title) {
+    showDossierUndo(this.doc, words, undo, title, label, {
       ...(this.offerPage || this.table ? { duration: 6000 } : {}),
+      ...(this.table ? { stack: 'card-reply-undo-tray' } : {}),
       onNotice: notice => notice.classList.add('wiki-proposal-notice'),
     });
   }
