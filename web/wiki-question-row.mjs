@@ -18,7 +18,7 @@ export class WikiQuestionRow {
     this.status = frame.node('p', 'knowledge-status');
     this.status.setAttribute('role', 'status');
     this.root.append(this.bar, this.status);
-    this.update(question);
+    this.update(question, false);
   }
 
   get hasWriting() { return Boolean(this.editor?.value || this.pending.has(this.key)); }
