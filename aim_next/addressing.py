@@ -34,8 +34,7 @@ def _name_index(members):
     return by_id, by_name
 
 
-def _resolve(word, by_id, by_name):
-    key = word.rstrip(".").lower()
+def _resolve(key, by_id, by_name):
     shared = by_name.get(key, ())
     return by_id.get(key) or (next(iter(shared)) if len(shared) == 1 else None)
 
@@ -48,7 +47,8 @@ def leading_names(body, members):
         word = _WORD.match(body, at)
         if word is None:
             return named
-        member = _resolve(word.group(1), by_id, by_name)
+        key = word.group(1).rstrip(".").lower()
+        member = _resolve(key, by_id, by_name)
         if member is None:
             return named
         if member not in named:
@@ -126,7 +126,7 @@ def prose_names(body, members):
     named = {}
     for text in _prose(body):
         for word in _PROSE_NAME.finditer(text):
-            member = _resolve(word[1], by_id, by_name)
+            member = _resolve(word[1].rstrip(".").lower(), by_id, by_name)
             if member is not None:
                 named[member] = None
     return list(named)

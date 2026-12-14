@@ -2013,9 +2013,10 @@ export async function readingChecks({ check, page, until, view, control, shot, f
   // A topic with aim-core and aim-ux in it, and two messages of aim-core's to the person.
   const atSeed = topic => seed(topic, [['ux', { sender: 'aim-ux', join: true, body: 'aim-ux is here too.' }],
     ['a', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'Message A from aim-core.' }],
-    ['b', { sender: 'aim-core', addressees: [facts.actor], body: 'Message B from aim-core.' }]]);
+    ['b', { sender: 'aim-core', addressees: [facts.actor], body: 'Message B from aim-core.' }]]
+    .map(([key, args]) => [key, { ...args, divergence_reason: 'Seed independent recipient checks in this fixture.' }]));
 
-  await check('reading a prose @name says who the writing goes to as it is typed, "To aim-ux", in the topic\'s composer and the Reader, and with none the default', async () => {
+  await check('reading a leading @name says who the writing goes to as it is typed, "To aim-ux", in the topic\'s composer and the Reader, and with none the default', async () => {
     for (const device of Object.keys(DEVICES)) {
       const topic = 'reading-at-hint-' + device;
       const ids = await atSeed(topic);
@@ -2056,7 +2057,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     }
   });
 
-  await check('reading a reply with a prose @name is recorded to the author and that member', async () => {
+  await check('reading a reply with a prose @name is recorded to that member and the author', async () => {
     for (const device of Object.keys(DEVICES)) {
       const topic = 'reading-at-send-' + device;
       const ids = await atSeed(topic);
@@ -2123,7 +2124,9 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await control({ method: 'navigation_workspaces', workspaces: [{ id: outcome, title: 'At names ' + device, team: ['fable', 'aim-spec'], coordinator: 'fable' }] });
       const conversation = (await view('conversation', { workspace_id: outcome })).conversation.topic_id;
       await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'At names ' + device, workspace_id: outcome }] });
-      const say = async (n, topicId, more) => (await control({ method: 'agent_message', operation_id: `${outcome}-${n}`, topic_id: topicId, source: 'topic', ...more })).result.message_id;
+      const say = async (n, topicId, more) => (await control({ method: 'agent_message', operation_id: `${outcome}-${n}`, topic_id: topicId, source: 'topic', ...more,
+        ...(more.reply_to ? { reply_without_quote: 'The synthetic reply addresses the whole question.' }
+          : { divergence_reason: 'Seed independent audience checks in this fixture.' }) })).result.message_id;
       const status = await say(0, conversation, { sender: 'fable', addressees: [facts.actor], body: 'The wake check is in.' });
       const fable = await say(1, topic, { sender: 'fable', join: true, addressees: [facts.actor], body: 'Fable in the topic.' });
       await say(2, topic, { sender: 'warp', join: true, body: 'Warp is here too.' });

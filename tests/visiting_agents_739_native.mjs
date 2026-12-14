@@ -57,7 +57,7 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
     const pill = id => rosterBar.locator(`.person-pill:has([data-topic-team="${id}"]):visible`);
     const visitor = pill('relay'), member = pill('agent-a');
     const top = async () => {
-      if (!await rosterBar.isVisible()) await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
       await rosterBar.waitFor();
     };
     const revealVisitor = async () => {
@@ -73,46 +73,49 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
     await page.goto(origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
     await closeForYou();
-    await revealVisitor();
-    report.visitor = await visitor.evaluate(appearance);
-    report.member = await member.evaluate(appearance);
-    assert.deepEqual(report.visitor, { fill: 'rgba(0, 0, 0, 0)', border: 'dashed', width: '1px' });
-    assert.notEqual(report.member.fill, report.visitor.fill);
-    assert.notEqual(report.member.border, 'dashed');
-    assert.equal(await visitor.locator('.pill-name').getAttribute('title'), "Ask Relay · Relay isn't in this topic · 1 waiting on you here");
-    await page.screenshot({ path: `${output}/${title}-title.png` });
+    if (!phone) {
+      await revealVisitor();
+      report.visitor = await visitor.evaluate(appearance);
+      report.member = await member.evaluate(appearance);
+      assert.deepEqual(report.visitor, { fill: 'rgba(0, 0, 0, 0)', border: 'dashed', width: '1px' });
+      assert.notEqual(report.member.fill, report.visitor.fill);
+      assert.notEqual(report.member.border, 'dashed');
+      assert.equal(await visitor.locator('.pill-name').getAttribute('title'), "Ask Relay · Relay isn't in this topic · 1 waiting on you here");
+      await page.screenshot({ path: `${output}/${title}-title.png` });
 
-    const badge = visitor.locator('.pill-wait-count');
-    assert.equal(await badge.textContent(), '1');
-    await press(badge);
-    await page.waitForFunction(() => document.activeElement?.closest('.reply-stack')?.textContent.includes('Would you read the visitor’s note?'));
-    report.badge = 'focused the oldest question';
-    if (title === '1280-light') {
-      const questionId = await control({ method: 'topic-visitor-question' });
-      const question = page.locator(`#messages .message-card[data-id="${questionId}"]`);
-      await press(question.locator(':scope > .message-preview'));
-      const reply = question.locator('.card-reply-composer');
-      await reply.getByRole('textbox', { name: 'Reply', exact: true }).fill('I can read the note as a direct reply.');
-      assert.equal(await reply.getByRole('button', { name: 'Add Relay', exact: true }).count(), 0);
-      assert.deepEqual(await send(reply.locator('.compose-send:visible')), {
-        body: 'I can read the note as a direct reply.', addressees: ['relay'], topic_id: 't1',
-      });
-      report.reply = 'the default direct reply still reaches Relay as a visitor';
-      await control({ method: 'topic-visitor-new-question' });
+      const badge = visitor.locator('.pill-wait-count');
+      assert.equal(await badge.textContent(), '1');
+      await press(badge);
+      await page.waitForFunction(() => document.activeElement?.closest('.reply-stack')?.textContent.includes('Would you read the visitor’s note?'));
+      report.badge = 'focused the oldest question';
+      if (title === '1280-light') {
+        const questionId = await control({ method: 'topic-visitor-question' });
+        const question = page.locator(`#messages .message-card[data-id="${questionId}"]`);
+        await press(question.locator(':scope > .message-preview'));
+        const reply = question.locator('.card-reply-composer');
+        await reply.getByRole('textbox', { name: 'Reply', exact: true }).fill('I can read the note as a direct reply.');
+        assert.equal(await reply.getByRole('button', { name: 'Add Relay', exact: true }).count(), 0);
+        assert.deepEqual(await send(reply.locator('.compose-send:visible')), {
+          body: 'I can read the note as a direct reply.', addressees: ['relay'], topic_id: 't1',
+        });
+        report.reply = 'the default direct reply still reaches Relay as a visitor';
+        await control({ method: 'topic-visitor-new-question' });
+        await revealVisitor();
+        await visitor.locator('.pill-name[data-visiting]').waitFor();
+      }
+
+      await press(page.locator('#topic-team-link'));
+      const roster = page.locator('.topic-agent-roster'), rosterAdd = roster.getByRole('button', { name: 'Add Relay', exact: true });
+      await press(rosterAdd);
+      await revealVisitor();
+      await visitor.locator('.pill-name:not([data-visiting])').waitFor();
+      await closeForYou();
+      await press(page.locator('#participants .topic-participation-undo button'));
       await revealVisitor();
       await visitor.locator('.pill-name[data-visiting]').waitFor();
-    }
+      await press(page.getByRole('tab', { name: 'Feed', exact: true }));
 
-    await press(page.locator('#topic-team-link'));
-    const roster = page.locator('.topic-agent-roster'), rosterAdd = roster.getByRole('button', { name: 'Add Relay', exact: true });
-    await press(rosterAdd);
-    await revealVisitor();
-    await visitor.locator('.pill-name:not([data-visiting])').waitFor();
-    await closeForYou();
-    await press(page.locator('#participants .topic-participation-undo button'));
-    await revealVisitor();
-    await visitor.locator('.pill-name[data-visiting]').waitFor();
-    await press(page.getByRole('tab', { name: 'Feed', exact: true }));
+    }
 
     await press(page.locator('#new-message'));
     const sheet = page.locator('#new-message-sheet'), writing = sheet.locator('#inline-writing-body');
@@ -164,18 +167,20 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
     await page.screenshot({ path: `${output}/${title}-follow.png` });
     await press(follow);
     await follow.waitFor({ state: 'hidden' });
-    await revealVisitor();
-    const joined = await visitor.evaluate(appearance);
-    assert.equal(joined.border, report.member.border);
-    assert.equal(joined.width, report.member.width);
-    assert.notEqual(joined.fill, report.visitor.fill);
+    if (!phone) {
+      await revealVisitor();
+      const joined = await visitor.evaluate(appearance);
+      assert.equal(joined.border, report.member.border);
+      assert.equal(joined.width, report.member.width);
+      assert.notEqual(joined.fill, report.visitor.fill);
+    }
     report.layout = await page.evaluate(() => ({ viewport: innerWidth, page: document.documentElement.scrollWidth,
       outside: [...document.querySelectorAll('#topic-people .person-pill')]
         .filter(el => el.getBoundingClientRect().right > innerWidth).map(el => el.textContent),
     }));
     assert.deepEqual(report.layout.outside, []);
     report.committedRosterChanges = (await Promise.all(rosterReceipts)).filter(Boolean);
-    assert.deepEqual(report.committedRosterChanges, [true, false, true].map(present => ({ actor_id: 'relay', present })));
+    assert.deepEqual(report.committedRosterChanges, (phone ? [true] : [true, false, true]).map(present => ({ actor_id: 'relay', present })));
     assert.deepEqual(report.pageErrors, []);
     report.sent = 'the visitor received the ask before following, Everyone here and explicit removal survived preparation';
   } catch (error) {

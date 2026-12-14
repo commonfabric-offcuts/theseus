@@ -979,8 +979,11 @@ export class InlineComposer {
   members(editor = this.editor) { return this.callbacks.people?.().members?.(editor?.context?.topicId) ?? []; }
   names(editor = this.editor, report) {
     const kept = this.agentDay?.editor === editor ? this.agentDay?.id : undefined;
-    return editor ? addressedTo(editor.draft.body, this.members(editor), draftNames(editor, this.firstOfferEditor),
-      report, kept, editor.draft.mention_exclusions ?? []) : [];
+    const exclusions = editor?.draft.mention_exclusions;
+    if (editor && (exclusions || kept || report || this.firstOfferEditor === editor)) {
+      return addressedTo(editor.draft.body, this.members(editor), draftNames(editor, this.firstOfferEditor), report, kept, exclusions ?? []);
+    }
+    return editor ? addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees) : [];
   }
   designRecipients(names, draft = this.editor?.draft) {
     const { editor } = this;

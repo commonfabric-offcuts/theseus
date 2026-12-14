@@ -1271,8 +1271,11 @@ export class Reader {
   // Start with the reply's offered author and the names chosen in To.
   own(editor = this.sessions?.reply) { return editor ? [...(editor.offeredAddressees ?? []), ...editor.draft.addressees] : []; }
   names(editor = this.sessions?.reply, report) {
-    return editor ? addressedTo(editor.draft.body, this.members(editor), this.own(editor), report,
-      undefined, editor.draft.mention_exclusions ?? []) : [];
+    const exclusions = editor?.draft.mention_exclusions;
+    if (editor && (report || exclusions)) {
+      return addressedTo(editor.draft.body, this.members(editor), this.own(editor), report, undefined, exclusions ?? []);
+    }
+    return editor ? addressedTo(editor.draft.body, this.members(editor), this.own(editor)) : [];
   }
   // Who the writing's destination can be sent to by name (app.mjs whisperPeople).
   members(editor = this.sessions?.reply) { return this.callbacks.people?.().members?.(editor?.context?.topicId) ?? []; }
