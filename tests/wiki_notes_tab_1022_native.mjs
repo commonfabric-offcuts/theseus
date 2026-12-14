@@ -8,16 +8,20 @@ import { fixtureControl } from './fixture_control.mjs';
 const output = process.argv[2];
 const engine = process.env.AIM_ENGINE ?? 'chromium';
 const { chromium, webkit } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-frame-fixture']);
-const { control, exit, errors } = fixtureControl(fixture);
 const report = { engine, checks: [], pageErrors: [] };
-let browser, activePage;
+let browser, activePage, stopFixture;
 try {
   await mkdir(output, { recursive: true });
-  const { origin } = await control({ method: 'ready' });
-  const seed = await control({ method: 'wiki_frame_setup', notes: true });
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   for (const [width, look] of [[1280, 'black'], [390, 'paper']]) {
+    const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-frame-fixture']);
+    const { control, exit, errors } = fixtureControl(fixture);
+    stopFixture = async () => {
+      fixture.stdin.end();
+      assert.equal((await exit).code, 0, errors());
+    };
+    const { origin } = await control({ method: 'ready' });
+    const seed = await control({ method: 'wiki_frame_setup', notes: true });
     const page = activePage = await browser.newPage({
       viewport: { width, height: 900 },
       hasTouch: width === 390,
@@ -120,7 +124,13 @@ try {
       assert.equal(source.searchParams.get('revision'), '2');
       assert.equal(await sheet.getByRole('button', { name: 'from this line' }).count(), 0);
       await selected.check();
+      const record = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+        response.request().postDataJSON().kind === 'knowledge.record_proposed').then(response => response.json());
       await sheet.getByRole('button', { name: 'Record 1', exact: true }).click();
+      assert.equal((await record).status, 'committed');
+      const recorded = await control({ method: 'agent_view', actor: seed.owner, name: 'knowledge_page_note_facts',
+        args: { page_id: seed.notes_page, include_source: true } });
+      assert.deepEqual(recorded.items.map(fact => fact.source.revision), [2]);
       const archived = frame.getByRole('link', { name: 'Notebook revision 2', exact: true });
       await archived.waitFor();
       assert.equal(await marked.count(), 0);
@@ -136,6 +146,8 @@ try {
     }
     report.checks.push({ width, look, offers: 1, recordAndUndo: true });
     await page.close();
+    await stopFixture();
+    stopFixture = null;
   }
   assert.deepEqual(report.pageErrors, []);
 } catch (error) {
@@ -148,7 +160,5 @@ try {
 } finally {
   await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
   await browser?.close();
-  fixture.stdin.end();
-  const ended = await exit;
-  assert.equal(ended.code, 0, errors());
+  await stopFixture?.();
 }

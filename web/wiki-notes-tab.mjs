@@ -267,7 +267,8 @@ export class WikiNotesTab {
 
   currentSource(fact) {
     const source = this.note?.source;
-    return source ? passageStart(source.body, fact, source.source_ref) : -1;
+    if (!source || (this.noteRevision != null && source.source_ref.revision !== this.noteRevision)) return -1;
+    return passageStart(source.body, fact, source.source_ref);
   }
 
   savedSource(fact) {
@@ -316,7 +317,7 @@ export class WikiNotesTab {
     for (const fact of this.facts) {
       const match = this.range(fact);
       if (!match) {
-        if (this.currentSource(fact) < 0) {
+        if (this.note.mode === 'cards' || this.currentSource(fact) < 0) {
           const link = this.savedSource(fact);
           if (link) {
             const row = this.node('p', '', fact.subject + ' · ');
