@@ -134,9 +134,11 @@ class WikiPages(WikiNotes):
             "operation_id": envelope["operation_id"],
         }, creating=True)
         db.execute("UPDATE knowledge_pages SET notes_page_id=?,photo_ref=? WHERE id=?", (notes_id, photo, page_id))
+        # In a Learns Wiki, leave position zero for Home even before it exists.
         db.execute("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) "
-                   "SELECT ?,?,coalesce((SELECT position FROM knowledge_wiki_pages WHERE wiki_id=? "
-                   "ORDER BY position DESC LIMIT 1),-1)+1", (wiki["id"], page_id, wiki["id"]))
+                   "SELECT ?,?,max(?,coalesce((SELECT position FROM knowledge_wiki_pages WHERE wiki_id=? "
+                   "ORDER BY position DESC LIMIT 1),-1)+1)",
+                   (wiki["id"], page_id, int(wiki["mode"] == "learns"), wiki["id"]))
         page, affected = self._wiki_page_change(db, workspace, page_id)
         return dict(page, wiki_id=wiki["id"], name=name, kind=kind, notes_page_id=notes_id,
                     notes_revision=notes["revision"], photo_ref=photo), changed + affected

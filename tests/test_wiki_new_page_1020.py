@@ -71,6 +71,15 @@ class WikiNewPageCase(ReaderCase):
         notes = self.store.view('owner', 'memory_current', {'item_id': made['notes_page_id']})
         self.assertEqual(notes['body'], 'A reading added later')
 
+    def test_new_pages_leave_position_zero_for_home_in_an_empty_learns_wiki(self):
+        self.wiki = self.committed(self.command('wiki.create', {
+            'name': 'Field Guide', 'purpose': 'learns',
+        }, {'topic_id': 't1'}))['wiki_id']
+        self.committed(self.create('Orange poppy', 'wiki-first-research-page'))
+        self.committed(self.create('Harbor sand', 'wiki-second-research-page'))
+        self.assertEqual(self.sql('SELECT position FROM knowledge_wiki_pages WHERE wiki_id=? ORDER BY position',
+                                  (self.wiki,)), [(1,), (2,)])
+
     def test_current_link_keeps_the_page_and_an_old_link_does_not(self):
         made = self.committed(self.create('Field notebook', 'wiki-create-linked'))
         target = {'item_id': 'other-notebook', 'owner_scope': {'kind': 'workspace', 'id': 'w1'}}
