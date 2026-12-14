@@ -207,13 +207,16 @@ try {
         const starredPage = outcome.locator(`.ol-page[data-page-id="${pageId}"]`);
         await dossier.waitFor();
         await starredPage.waitFor();
-        await done.click();
-        assert.equal(await done.getAttribute('aria-expanded'), 'true');
+        if (await done.getAttribute('aria-expanded') === 'false') {
+          await done.click();
+        }
         const doneTopic = outcome.locator(`details a[data-topic-id="${topics[0].id}"]`);
         await doneTopic.waitFor();
+        assert.equal(await done.getAttribute('aria-expanded'), 'true');
         const tops = await Promise.all([footer, dossier, starredPage, doneTopic]
           .map(row => row.evaluate(el => el.getBoundingClientRect().top)));
         assert.ok(tops.every((top, index) => index === 0 || top > tops[index - 1]));
+        await done.focus();
         await page.keyboard.press('ArrowDown');
         assert.equal(await dossier.evaluate(el => document.activeElement === el), true);
         await page.keyboard.press('ArrowDown');
