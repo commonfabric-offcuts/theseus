@@ -180,7 +180,7 @@ try {
   const priorStatus = await offerStatus.textContent();
   await holdMore(8);
   const refresh = heldRefresh = { started: Promise.withResolvers(), release: Promise.withResolvers(), fail: true };
-  let releasedAt;
+  let replay;
   try {
     const rename = await control({ method: 'wiki_table_rename', step: 'held-more', page_id: setup.vendor,
       name: 'Cedar Tools Co.' });
@@ -196,15 +196,20 @@ try {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await offerStatus.textContent(), priorStatus, 'a read error leaves the status steady during the press');
     assert.equal(await more.isDisabled(), false, 'More proposals stays enabled when a refresh crosses its press');
-    releasedAt = report.reads.length;
+    // More can request its next page before the deferred refresh requests the first page.
+    replay = page.waitForResponse(response => {
+      if (!response.ok() || !response.url().endsWith('/api/view')) return false;
+      const read = response.request().postDataJSON();
+      return read?.name === 'knowledge_proposed' && read.args.table?.section === 'Quotes' && !read.args.cursor;
+    });
+    void replay.catch(() => {});
   } finally {
     await page.mouse.up();
     refresh.release.resolve();
   }
+  await (await replay).finished();
   await offer.locator('dd').nth(2).waitFor();
   await page.setViewportSize({ width: 1280, height: 900 });
-  const firstReplay = report.reads.slice(releasedAt).find(read => read.name === 'knowledge_proposed');
-  assert.ok(firstReplay && !firstReplay.args.cursor, 'a held More replays the pending first-page refresh');
 
   const pressed = await holdMore(Infinity);
   try {
