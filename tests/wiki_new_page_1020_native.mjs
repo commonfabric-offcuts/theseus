@@ -30,7 +30,8 @@ try {
   const view = (name, args) => control({ method: 'agent_view', actor: owner, name, args });
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const wikiUI = async (width, height) => {
-    const page = await browser.newPage({ viewport: { width, height }, hasTouch: width < 500, colorScheme: 'dark' });
+    const context = await browser.newContext({ viewport: { width, height }, hasTouch: width < 500, colorScheme: 'dark' });
+    const page = await context.newPage();
     activePage = page;
     await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
     page.setDefaultTimeout(9000);
