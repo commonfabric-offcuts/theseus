@@ -66,6 +66,8 @@ try {
   const desktopOverflow = await tableFrame.locator('.wiki-table-scroll').evaluate(element =>
     element.scrollWidth - element.clientWidth);
   assert.ok(desktopOverflow <= 1, 'the sample records need ' + desktopOverflow + 'px of horizontal scrolling');
+  const desktopStatus = warranty.getByRole('button', { name: 'Asked Jun 15', exact: true });
+  assert.ok((await desktopStatus.boundingBox()).height <= 26, 'the short status fits on one line');
   await page.screenshot({ path: join(output, 'desktop-black.png') });
   const look = name => page.getByRole('button', { name, exact: true });
   await look('Paper').click();
@@ -104,17 +106,30 @@ try {
   await inspection.getByText('Shortlisted', { exact: true }).waitFor();
 
   await page.setViewportSize({ width: 390, height: 844 });
-  const rowName = inspection.getByRole('button', { name: /^Final inspection letter$/i });
-  const city = inspection.getByRole('button', { name: 'From City', exact: true });
-  const status = inspection.getByRole('button', { name: 'Shortlisted' });
-  const [nameBox, cityBox, statusBox] = await Promise.all([rowName.boundingBox(), city.boundingBox(), status.boundingBox()]);
-  assert.ok(cityBox.y >= nameBox.y + nameBox.height, 'the From value sits beneath the record name');
+  const phoneInspection = row(/^Final inspection letter/i);
+  const rowName = phoneInspection.getByRole('button', { name: /Final inspection letter From City/i });
+  const city = rowName.locator('.wiki-record-mobile-detail');
+  const status = phoneInspection.getByRole('button', { name: 'Shortlisted' });
+  await rowName.scrollIntoViewIfNeeded();
+  const [nameBox, labelBox, cityBox, statusBox] = await Promise.all([
+    rowName.boundingBox(), rowName.locator('.wiki-record-name').boundingBox(), city.boundingBox(), status.boundingBox(),
+  ]);
+  assert.ok(cityBox.y >= labelBox.y + labelBox.height, 'the From value sits beneath the record name');
   assert.ok(Math.abs(cityBox.x - nameBox.x) < 3 && statusBox.x > cityBox.x, 'the status stays at the right');
-  assert.ok([nameBox, cityBox, statusBox].every(box => box.width >= 44 && box.height >= 44));
-  assert.equal(await inspection.getByText('That the work is approved').isVisible(), false);
+  const reach = button => button.evaluate(node => {
+    const box = node.getBoundingClientRect(), area = getComputedStyle(node, '::after');
+    return { width: box.width - parseFloat(area.left) - parseFloat(area.right),
+      height: box.height - parseFloat(area.top) - parseFloat(area.bottom) };
+  });
+  for (const button of [rowName, status]) {
+    const area = await reach(button);
+    assert.ok(area.width >= 44 && area.height >= 44, JSON.stringify(area));
+  }
+  assert.ok((await phoneInspection.boundingBox()).height <= 74, 'a short record stays short');
+  assert.equal(await phoneInspection.getByRole('button').count(), 2);
+  assert.equal(await phoneInspection.getByText('That the work is approved').isVisible(), false);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
-  await table.scrollIntoViewIfNeeded();
-  await rowName.tap();
+  await page.touchscreen.tap(cityBox.x + cityBox.width / 2, cityBox.y + cityBox.height / 2);
   await card.getByText('City', { exact: true }).waitFor();
   await card.getByRole('button', { name: 'It settles: That the work is approved' }).tap();
   await card.getByText('That the work is approved', { exact: true }).waitFor();

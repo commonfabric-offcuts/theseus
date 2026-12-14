@@ -44,10 +44,6 @@ function renderCell(doc, column, cell, openFact, records) {
     const button = node(doc, 'button', value, style ? 'wiki-table-status' : 'wiki-table-fact');
     button.type = 'button';
     button.dataset.factId = fact_id;
-    if (records && column.toLowerCase() === 'from') {
-      button.textContent = '';
-      button.append(node(doc, 'span', 'From ', 'wiki-record-from-label'), value);
-    }
     if (style) button.dataset.status = style;
     button.onclick = () => openFact(fact_id, button);
     values.append(button);
@@ -63,9 +59,17 @@ function renderRow(doc, columns, item, records, openFact, openPage) {
   const name = node(doc, 'th', '', 'wiki-table-page');
   name.scope = 'row';
   name.setAttribute('role', 'rowheader');
-  const link = node(doc, 'button', item.name, 'wiki-table-link');
+  const link = node(doc, 'button', records ? '' : item.name, 'wiki-table-link');
   link.type = 'button';
+  const cells = new Map(item.cells.map(cell => [cell.column, cell]));
   if (records) {
+    link.append(node(doc, 'span', item.name, 'wiki-record-name'));
+    const detailColumn = columns[0];
+    if (detailColumn && detailColumn.toLowerCase() !== 'status') {
+      const detail = cells.get(detailColumn)?.values.map(({ value }) => value).join(' · ');
+      const words = detail && detailColumn.toLowerCase() === 'from' ? 'From ' + detail : detail || '—';
+      link.append(node(doc, 'span', words, 'wiki-record-mobile-detail'));
+    }
     link.dataset.recordSubject = item.subject_key;
     const first = item.cells.find(cell => cell.values.length)?.values[0];
     link.onclick = () => openFact(first?.fact_id ?? item.fact_id, link, item.cells);
@@ -75,13 +79,15 @@ function renderRow(doc, columns, item, records, openFact, openPage) {
   }
   name.append(link);
   row.append(name);
-  const cells = new Map(item.cells.map(cell => [cell.column, cell]));
   for (const column of columns) row.append(renderCell(doc, column, cells.get(column), openFact, records));
   return row;
 }
 
 function createTable(doc, labels, records) {
   const section = node(doc, 'div', '', records ? 'wiki-table-view wiki-records-table' : 'wiki-table-view');
+  if (records && labels[1] && labels[1].toLowerCase() !== 'status') {
+    section.classList.add('wiki-records-with-detail');
+  }
   const count = node(doc, 'p', '', 'wiki-table-count');
   section.append(count);
   const scroller = node(doc, 'div', '', 'wiki-table-scroll');
@@ -97,7 +103,7 @@ function createTable(doc, labels, records) {
     const heading = node(doc, 'th', label);
     heading.scope = 'col';
     heading.setAttribute('role', 'columnheader');
-    if (records && index > 1 && label.toLowerCase() === 'status') {
+    if (records && index > 0 && label.toLowerCase() === 'status') {
       heading.classList.add('wiki-record-status-column');
       section.classList.add('wiki-records-with-status');
     }
