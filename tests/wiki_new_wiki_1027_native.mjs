@@ -67,7 +67,14 @@ try {
   assert.equal(await dialog.getByLabel('Who keeps it').inputValue(), '');
   await dialog.getByRole('radio', { name: /Learns a subject/ }).check();
   assert.equal(await dialog.getByLabel('Who researches').inputValue(), '');
-  await dialog.getByRole('radio', { name: /Keeps records/ }).check();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const setup = await control({ method: 'wiki_new_researcher' });
+  assert.ok(setup.research_agent?.id);
+  assert.deepEqual(setup.keepers, []);
+  await open.click();
+  const keeper = dialog.getByLabel('Who keeps it');
+  assert.equal(await keeper.locator('option:checked').textContent(), 'No one yet');
+  assert.deepEqual(await keeper.selectOption(setup.research_agent.id), [setup.research_agent.id]);
   await dialog.getByLabel('Name').fill('Household records');
   await dialog.getByLabel('Keeps', { exact: true }).fill('Service dates and repair notes');
   await page.screenshot({ path: join(output, 'keeps-1280.png') });
@@ -76,17 +83,18 @@ try {
   const keeps = (await list()).find(wiki => wiki.name === 'Household records');
   assert.equal(keeps.purpose, 'keeps');
   const settings = (await view('knowledge_wiki', { wiki_id: keeps.id })).wiki;
-  assert.equal(settings.keeper_id, null);
+  assert.equal(settings.keeper_id, setup.research_agent.id);
   assert.equal(settings.keeps, 'Service dates and repair notes');
-  report.checks.push('First Keeps Wiki creates from the lazily loaded sheet with no keeper');
+  report.checks.push('The first Keeps Wiki starts with No one yet and can save a ready teammate as keeper');
 
-  const setup = await control({ method: 'wiki_new_researcher' });
-  assert.ok(setup.research_agent?.id);
   await openList();
   await open.click();
+  assert.equal(await keeper.inputValue(), setup.research_agent.id);
   await dialog.getByRole('radio', { name: /Learns a subject/ }).check();
   assert.equal(await dialog.getByLabel('Who researches').inputValue(), setup.research_agent.id);
   assert.equal(await dialog.getByLabel('Who researches').locator('option:checked').textContent(), setup.research_agent.name);
+  assert.equal(await dialog.getByLabel('Who researches').locator('option[value=""]').count(), 0);
+  assert.equal(await dialog.getByLabel('Question 1', { exact: true }).getAttribute('placeholder'), 'Ask a question');
   await dialog.getByLabel('Name').fill('Tidal habitats');
   await dialog.getByLabel('Question 1', { exact: true }).fill('Which grasses survive the spring tide?');
   await dialog.getByRole('button', { name: '＋ Add', exact: true }).click();
@@ -205,7 +213,12 @@ try {
   loseCreate = true;
   loseQuestions = true;
   await create.click();
-  await dialog.getByText('The confirmation was interrupted.', { exact: true }).waitFor();
+  const createFailure = dialog.getByRole('status').filter({ hasText: 'The confirmation was interrupted.' });
+  await createFailure.waitFor();
+  const failureBounds = await createFailure.boundingBox();
+  const retryActionBounds = await dialog.getByRole('button', { name: 'Try Create again' }).boundingBox();
+  assert.ok(failureBounds.y + failureBounds.height <= retryActionBounds.y);
+  assert.ok(failureBounds.y >= (await dialog.locator('footer').boundingBox()).y - 48);
   await site();
   await open.click();
   await dialog.getByRole('button', { name: 'Try Create again' }).click();
@@ -270,6 +283,15 @@ try {
   await phoneDialog.getByLabel('Name').press('Escape');
   await phoneDialog.waitFor({ state: 'hidden' });
   report.checks.push('The phone sheet fills the viewport with sticky actions and closes with Escape');
+  const paper = await browser.newPage({ viewport: { width: 900, height: 700 }, colorScheme: 'dark' });
+  await paper.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
+  trackErrors(paper);
+  await site(paper);
+  await paper.getByRole('button', { name: '＋ New wiki…' }).click();
+  const paperDialog = paper.getByRole('dialog', { name: 'New wiki' });
+  assert.equal(await paperDialog.evaluate(el => getComputedStyle(el).colorScheme), 'light');
+  await paper.screenshot({ path: join(output, 'keeps-paper-900.png') });
+  report.checks.push('The Paper sheet keeps its light controls with a dark system appearance');
   assert.deepEqual(report.pageErrors, []);
   report.passed = true;
 } catch (error) {

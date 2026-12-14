@@ -129,14 +129,14 @@ export class NewWikiSheet {
     this.dialogStatus = this.node('p', 'new-wiki-status');
     this.dialogStatus.setAttribute('role', 'status');
     this.dialogStatus.textContent = this.row.error ?? (this.row.create ? 'The original Create is saved. Try again to check it.' : '');
-    content.append(this.node('h2', 'new-wiki-title', 'New wiki'), name.host, modes, this.modeFields, this.dialogStatus);
+    content.append(this.node('h2', 'new-wiki-title', 'New wiki'), name.host, modes, this.modeFields);
     const footer = this.node('footer', 'new-wiki-actions');
     this.closeButton = this.button(this.row.create ? 'Close' : 'Cancel', () => this.closeDialog());
     this.setAsideCreate = this.button('Set aside saved Create', () => this.run(() => this.setAside()));
     this.createButton = this.node('button', 'new-wiki-primary', this.row.create ? 'Try Create again' : 'Create wiki');
     this.createButton.type = 'submit';
     footer.append(this.closeButton, this.setAsideCreate, this.createButton);
-    sheet.append(content, footer);
+    sheet.append(content, this.dialogStatus, footer);
     dialog.append(sheet);
     dialog.oncancel = event => { event.preventDefault(); this.closeDialog(); };
     this.paintMode();
@@ -150,17 +150,24 @@ export class NewWikiSheet {
     const { form } = this.row;
     const learns = form.purpose === 'learns';
     this.modeFields.replaceChildren();
-    const agents = (learns ? this.setup.researchers : this.setup.keepers) ?? [];
+    const keepers = this.setup.keepers ?? [];
+    const team = this.setup.researchers ?? [];
+    const researcher = this.setup.research_agent;
     const key = learns ? 'researcher' : 'keeper';
-    const preferred = learns ? this.setup.research_agent?.id ?? (agents.length === 1 ? agents[0].id : null) : agents[0]?.id;
+    const preferred = learns ? researcher?.id ?? (team.length === 1 ? team[0].id : null) : keepers[0]?.id;
     const choices = this.field('select', learns ? 'Who researches' : 'Who keeps it');
-    const none = Object.assign(this.node('option', '',
-      learns && this.setup.research_agent ? 'Use outcome researcher' : 'No one yet'), { value: '' });
-    const options = new Map(agents.map(agent => [agent.id, agent.name]));
-    if (learns && this.setup.research_agent) options.set(this.setup.research_agent.id, this.setup.research_agent.name);
-    choices.element.append(none, ...[...options].map(([id, name]) => Object.assign(this.node('option', '', name), { value: id })));
+    const mayBeEmpty = !learns || !researcher;
+    const options = new Map();
+    for (const agent of learns ? team : [...keepers, ...team]) {
+      if (!options.has(agent.id)) options.set(agent.id, agent.name);
+    }
+    if (learns && researcher) options.set(researcher.id, researcher.name);
+    if (mayBeEmpty) choices.element.append(Object.assign(this.node('option', '', 'No one yet'), { value: '' }));
+    for (const [id, name] of options) {
+      choices.element.append(Object.assign(this.node('option', '', name), { value: id }));
+    }
     form[key] ??= preferred ?? '';
-    if (form[key] && !options.has(form[key])) form[key] = '';
+    if (!options.has(form[key])) form[key] = mayBeEmpty ? '' : preferred;
     choices.element.value = form[key];
     choices.element.onchange = () => {
       form[key] = choices.element.value;
@@ -169,6 +176,7 @@ export class NewWikiSheet {
     };
     if (!learns) {
       const keeps = this.field('textarea', 'Keeps', form.keeps);
+      keeps.element.placeholder = 'people, health, home, cars…';
       keeps.element.oninput = () => { form.keeps = keeps.element.value; this.edited(); };
       this.modeFields.append(keeps.host, choices.host);
       return;
@@ -205,8 +213,10 @@ export class NewWikiSheet {
       fields.replaceChildren(...values.map((value, index) => {
         const question = this.field('input', 'Question ' + (index + 1), value);
         question.element.oninput = () => { values[index] = question.element.value; this.edited(); };
+        question.host.firstElementChild.className = 'new-wiki-hidden-label';
+        question.element.placeholder = 'Ask a question';
         const row = this.node('div', 'new-wiki-question');
-        row.append(question.host, this.button('Remove', () => {
+        row.append(question.host, this.button('✕', () => {
           values.splice(index, 1);
           paint();
           this.edited();
