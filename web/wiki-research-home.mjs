@@ -31,14 +31,18 @@ export function loadResearchHomeStyle(doc) {
 
 export class ResearchHome {
   constructor({ host, wikiId, workspaceId, read, current, envelope, send, pendingActions,
-    openSource, openPage, refreshContents }) {
+    openSource, openPage, openHomePage, refreshContents }) {
     Object.assign(this, { host, wikiId, workspaceId, read, current, envelope, send, pendingActions,
-      openSource, openPage, refreshContents });
+      openSource, openPage, openHomePage, refreshContents });
     this.doc = host.ownerDocument;
     const binding = envelope({ expected: {} });
     this.pendingKey = JSON.stringify(['research-home', binding.instance_id, binding.expected.authority, wikiId]);
     this.abort = new AbortController();
     this.header = this.node('div', 'research-home-meta');
+    this.homePage = this.button('All facts and notes on this page ›', () => {
+      if (this.active() && this.homePageId) this.openHomePage(this.homePageId);
+    }, 'home-page');
+    this.homePage.hidden = true;
     this.status = this.node('p', 'knowledge-status');
     this.status.setAttribute('role', 'status');
     this.loadStatus = this.node('p', 'knowledge-status research-home-load');
@@ -50,7 +54,7 @@ export class ResearchHome {
     this.groups = new Map();
     this.host.replaceChildren(this.node('p', 'research-home-intro',
       'Learns a subject: it starts from questions, and every answer carries its sources'),
-      this.header, this.feedback, this.loadStatus);
+      this.header, this.homePage, this.feedback, this.loadStatus);
     for (const [key, name, empty] of sections) {
       const panel = this.node('section', 'research-home-section');
       const heading = this.node('h3', 'knowledge-small-caps', name);
@@ -118,6 +122,7 @@ export class ResearchHome {
       if (snapshot === this.snapshot) return;
       this.snapshot = snapshot;
       this.homePageId = result.home_page_id;
+      this.homePage.hidden = !this.homePageId;
       this.hasResearcher = Boolean(result.header?.research_agent_id);
       this.preserveFocus(() => {
         this.paintHeader(result.header);
@@ -134,6 +139,8 @@ export class ResearchHome {
         this.header.replaceChildren();
         this.headerDrawn = null;
         this.snapshot = null;
+        this.homePageId = null;
+        this.homePage.hidden = true;
         for (const group of this.groups.values()) {
           group.items.clear();
           group.drawn = null;
