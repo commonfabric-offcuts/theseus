@@ -77,8 +77,10 @@ try {
   const disclosure = page.locator('#outline .ol-outcome[data-workspace-id=w1] .ol-disclosure');
   if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
   await head(home.id).click();
-  await head(dest.id).click();
+  // Opening a folder moves the one below it.
   await rows(home.id).nth(2).waitFor();
+  await head(dest.id).click();
+  await link(dest.id, 'range-middle').waitFor();
 
   const open = link(home.id, 'range-start');
   const clicked = link(home.id, 'range-end');
