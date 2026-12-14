@@ -39,6 +39,21 @@ export class WikiDiscussions {
     return button;
   }
 
+  async readCount(button, fact) {
+    const countedAt = this.nextCountRead();
+    try {
+      const answer = await this.frame.view('knowledge_subject_messages', {
+        topic_id: fact.topic_id, kind: 'fact', ref: fact.fact_id, limit: 1,
+      });
+      if (this.frame.active() && button.isConnected && answer.topic_id === fact.topic_id &&
+          answer.kind === 'fact' && answer.ref === fact.fact_id && Number.isSafeInteger(answer.thread_count)) {
+        this.paintCount(button, answer.thread_count, fact.field ?? fact.subject, countedAt);
+      }
+    } catch {
+      // The card still opens the thread, which reads the count again.
+    }
+  }
+
   refreshFileCounts() {
     return this.fileCountsQueued ??= Promise.resolve().then(() => {
       this.fileCountsQueued = null;
@@ -200,16 +215,30 @@ export class WikiDiscussions {
     });
     this.controls.watchTopic?.(subject.topicId, active.abort.signal, active.current, () => this.refresh());
     await this.load(active);
-    if (!active.current()) return;
+    if (active.current()) await this.openComposer(active);
+  }
+
+  async openComposer(active) {
+    const { frame } = this;
+    const { subject, current, abort, write } = active;
     try {
-      const topic = await frame.view('topic', { topic_id: subject.topicId }, active.abort.signal, active.current);
-      if (!active.current() || topic.topic.id !== subject.topicId || topic.topic.archived || topic.topic.replaced_by) return;
-      const controls = await this.controls.writing(topic, active.current);
-      if (!active.current() || !controls) return;
+      const topic = await frame.view('topic', { topic_id: subject.topicId }, abort.signal, current);
+      if (!current() || topic.topic.id !== subject.topicId || topic.topic.archived || topic.topic.replaced_by) return;
+      const controls = await this.controls.writing(topic, current);
+      if (!current() || !controls) return;
       active.writer = this.composer(active, topic.topic, controls);
       await active.writer.ready;
     } catch (error) {
-      if (active.current()) status.textContent = error.message || 'Couldn’t open the reply box.';
+      if (!current()) return;
+      active.writer?.dispose();
+      active.writer = null;
+      const status = frame.node('p', 'knowledge-status', error.message || 'Couldn’t open the reply box.');
+      status.setAttribute('role', 'status');
+      const retry = frame.button('Retry', () => {
+        write.replaceChildren();
+        void this.openComposer(active);
+      }, 'wiki-control');
+      write.replaceChildren(status, retry);
     }
   }
 
@@ -242,7 +271,7 @@ export class WikiDiscussions {
 
   async readMessages(active, cursor) {
     const { frame } = this;
-    const { subject, abort, current, list, status, button } = active;
+    const { subject, abort, current, list, status } = active;
     const request = active.request = Symbol();
     const countedAt = this.nextCountRead();
     const matches = () => current() && active.request === request;
@@ -282,7 +311,7 @@ export class WikiDiscussions {
       }
       active.next = next;
       active.messages = messages;
-      if (!cursor) this.paintCount(button, count, subject.label, countedAt);
+      if (!cursor) this.paintCount(active.button, count, subject.label, countedAt);
       const ordered = [...messages.values()].sort((a, b) => a.seq - b.seq);
       const display = JSON.stringify([ordered, next]);
       if (active.display !== display) {
@@ -313,7 +342,7 @@ export class WikiDiscussions {
     } catch (error) {
       if (!matches()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
-        if (subject.kind === 'file') button.hidden = true;
+        if (subject.kind === 'file') active.button.hidden = true;
         this.close();
         return;
       }

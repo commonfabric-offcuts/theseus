@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 from itertools import accumulate
 from shlex import quote
 
-from .contract import _json
+from .contract import StoreError, _json
+from .wiki_authoring import GUIDE, iso_day, shown_day
 
 
 def register(verb):
@@ -76,11 +77,23 @@ def register(verb):
         propose.add_argument(flag)
     propose.add_argument("--why", required=True)
     propose.add_argument("--task", action="store_true")
-    propose.add_argument("--date-ms", type=int)
+    proposal_date = propose.add_mutually_exclusive_group()
+    proposal_date.add_argument("--date", dest="date_ms", type=iso_day, metavar="YYYY-MM-DD")
+    proposal_date.add_argument("--date-ms", type=int)
     propose.add_argument("--words", dest="text", metavar="TEXT|-")
 
     wiki = verb("wiki").add_subparsers(dest="wiki_action", required=True)
     wiki.add_parser("show").add_argument("wiki_id")
+    wiki.add_parser("guide")
+    create = wiki.add_parser("create")
+    create.add_argument("topic_id")
+    create.add_argument("--name", required=True)
+    create.add_argument("--purpose", choices=("keeps", "learns"), required=True)
+    create.add_argument("--keeps")
+    create.add_argument("--keeper", dest="keeper_id")
+    create.add_argument("--asked-in", metavar="MESSAGE")
+    create.add_argument("--approve-first", action="store_true")
+    create.add_argument("--operation")
     for action in ("ran", "tell"):
         command = wiki.add_parser(action)
         command.add_argument("wiki_id")
@@ -100,7 +113,9 @@ def register(verb):
 
     pages = verb("page").add_subparsers(dest="wiki_page_action", required=True)
     new = pages.add_parser("new")
-    new.add_argument("topic_id")
+    destination = new.add_mutually_exclusive_group(required=True)
+    destination.add_argument("topic_id", nargs="?")
+    destination.add_argument("--wiki", dest="wiki_id")
     new.add_argument("--name", required=True)
     new.add_argument("--kind", required=True)
     new.add_argument("--operation")
@@ -132,6 +147,17 @@ def register(verb):
     picture.add_argument("--remove", action="store_true")
     picture.add_argument("--expected", type=int)
     picture.add_argument("--operation")
+    view = pages.add_parser("view")
+    view.add_argument("page_id")
+    view.add_argument("--section", required=True)
+    view.add_argument("--kind", choices=("timeline", "table", "checklist"))
+    view.add_argument("--expected", type=int, default=0)
+    view.add_argument("--rows", choices=("pages", "records"))
+    view.add_argument("--column", action="append", dest="columns")
+    view.add_argument("--wiki", dest="wiki_id")
+    view.add_argument("--cursor", type=json.loads)
+    view.add_argument("--limit", type=int)
+    view.add_argument("--operation")
     duplicates = pages.add_parser("duplicates")
     duplicates.add_argument("workspace_id")
     duplicates.add_argument("name")
@@ -151,8 +177,21 @@ def register(verb):
     value.add_argument("--value")
     value.add_argument("--clear-value", action="store_true")
     place.add_argument("--cardinality", choices=("one", "many"))
+    place.add_argument("--date", dest="date_ms", type=iso_day, metavar="YYYY-MM-DD")
     place.add_argument("--expected", type=int, required=True)
     place.add_argument("--operation")
+
+    tasks = verb("task").add_subparsers(dest="wiki_task_action", required=True)
+    add = tasks.add_parser("add")
+    add.add_argument("page_id")
+    add.add_argument("--section", required=True)
+    add.add_argument("--subject", required=True)
+    add.add_argument("--date", dest="date_ms", type=iso_day, metavar="YYYY-MM-DD")
+    add.add_argument("--from", dest="from_name")
+    add.add_argument("--owner", dest="owner_id")
+    add.add_argument("--sources", default="[]", type=json.loads)
+    add.add_argument("--operation")
+    add.add_argument("text")
 
 
 class KnowledgeVerbs:
@@ -166,6 +205,21 @@ class KnowledgeVerbs:
             self.out.plain(f"Research agent for {workspace} is {result['agent_id']}")
 
     def do_wiki(self):
+        options = self.options
+        if options.wiki_action == "guide":
+            self.out.raw({"guide": GUIDE})
+            for line in GUIDE.splitlines():
+                self.out.plain(line)
+            return
+        if options.wiki_action == "create":
+            args = {"name": options.name, "purpose": options.purpose, "approve_first": options.approve_first}
+            for key in ("keeper_id", "keeps", "asked_in"):
+                value = getattr(options, key)
+                if value is not None:
+                    args[key] = value
+            result = self.command("wiki.create", {"topic_id": options.topic_id}, args, operation=self.operation_of())
+            self.out.plain(f"Created Wiki {result['wiki_id']}")
+            return
         if self.options.wiki_action in ("mine", "contents", "proposed"):
             return self._read_keeper_wiki()
         target = {"wiki_id": self.options.wiki_id}
@@ -426,8 +480,10 @@ class KnowledgeVerbs:
         action = options.wiki_page_action
         if action == "picture":
             return self._write_page_picture()
+        if action == "view":
+            return self._wiki_page_view()
         if action == "show":
-            args = {"page_id": options.page_id, "history": options.history}
+            args = {"page_id": options.page_id, "history": options.history, "sources": True}
             for key in ("cursor", "limit"):
                 if getattr(options, key) is not None:
                     args[key] = getattr(options, key)
@@ -438,8 +494,19 @@ class KnowledgeVerbs:
                 picture = answer["picture"]
                 self.out.plain(f"{picture['noun'].capitalize()} · {picture['alt']}")
             for fact in answer["items"]:
-                self.out.plain("%s · %s · %s" % (fact["fact_id"], fact["field"],
-                                                fact["words"] if fact["value"] is None else fact["value"]))
+                section = fact["section"] or "About"
+                field = fact["field"] or ("Task" if fact["kind"] == "task" else "Fact")
+                value = fact["words"] if fact["value"] is None else fact["value"]
+                source = fact["source"]
+                attribution = f"{source['kind']} {source['ref']}" if source else "No readable source"
+                if source and source.get("label"):
+                    attribution += f" ({source['label']})"
+                if source and "revision" in source:
+                    attribution += f" revision {source['revision']}"
+                if source and "line_start" in source:
+                    attribution += f" lines {source['line_start']}–{source['line_end']}"
+                self.out.plain(f"{fact['fact_id']} · {field} · {value}")
+                self.out.plain(f"  {section} · {shown_day(fact['date_ms'])} · {attribution}")
             if answer["next_cursor"] is not None:
                 self.out.plain("More values with --cursor " + _json(answer["next_cursor"]))
             return
@@ -467,6 +534,13 @@ class KnowledgeVerbs:
                 self.out.plain("More kinds with --cursor " + _json(answer["next_cursor"]))
             return
         if action == "new":
+            if options.wiki_id is not None:
+                args = {"name": options.name, "kind": options.kind, "allow_duplicate": False,
+                        "instructions": "", "attachments": [], "photo_ref": None}
+                result = self.command("knowledge.wiki_page_create", {"wiki_id": options.wiki_id}, args,
+                                      operation=self.operation_of())
+                self.out.plain(f"Added {result['page_id']} to Wiki {result['wiki_id']} Contents")
+                return
             target = {"topic_id": options.topic_id}
             args = {"name": options.name, "kind": options.kind}
         else:
@@ -479,6 +553,59 @@ class KnowledgeVerbs:
         kind = "knowledge.page_" + ("create" if action == "new" else action)
         result = self.command(kind, target, args, operation=self.operation_of())
         self.out.plain("%s %s" % ("Saved" if result["changed"] else "Already current", result["page_id"]))
+        if action == "new" and not self.out.as_json:
+            try:
+                wikis = self.store.view(self.actor, "knowledge_wikis", {"topic_id": options.topic_id, "limit": 1})
+            except (StoreError, OSError):
+                return
+            if wikis.get("items"):
+                self.out.warning("This topic has a Wiki. The saved page is topic-only. "
+                                 "Use page new --wiki WIKI to put a page in Wiki Contents.")
+
+    def _wiki_page_view(self):
+        options = self.options
+        target = {"page_id": options.page_id}
+        read = dict(target, section=options.section, settings_only=True)
+        if options.kind is None:
+            if any(getattr(options, key) is not None for key in ("rows", "columns")):
+                self.refuse("INVALID_ARGUMENT", "Use --kind when setting view options")
+            if options.wiki_id is not None:
+                read = dict(target, section=options.section, wiki_id=options.wiki_id)
+                for key in ("cursor", "limit"):
+                    value = getattr(options, key)
+                    if value is not None:
+                        read[key] = value
+            elif options.cursor is not None or options.limit is not None:
+                self.refuse("INVALID_ARGUMENT", "Use --wiki when reading view rows")
+            answer = self.view("knowledge_page_view", read)
+        else:
+            if any(getattr(options, key) is not None for key in ("wiki_id", "cursor", "limit")):
+                self.refuse("INVALID_ARGUMENT", "Use --wiki, --cursor and --limit when reading view rows")
+            args = {"section": options.section, "kind": options.kind}
+            if options.rows is not None or options.columns is not None:
+                if options.kind != "table":
+                    self.refuse("INVALID_ARGUMENT", "Use --rows and --column with --kind table")
+                if options.rows is not None:
+                    args["rows"] = options.rows
+                if options.columns is not None:
+                    args["columns"] = options.columns
+            result = self.command("knowledge.page_view_set", target, args,
+                                  {"view_revision": options.expected}, operation=self.operation_of())
+            recorded = {"what": f"Saved {result['section']}", "kind": "knowledge.page_view_set", "it": "the view"}
+            command = f"read page view {quote(options.page_id)} --section {quote(options.section)}"
+            answer = self.read_back("knowledge_page_view", read, recorded, command)
+            saved = result["view"]["view_revision"]
+            observed = answer["view"]["view_revision"] if answer["view"] else 0
+            if saved != observed:
+                self.out.plain(f"The saved operation returned revision {saved}. The setting has changed since then.")
+        setting = answer["view"]
+        if setting is None:
+            self.out.plain(f"{answer['section']} · No saved view · revision 0")
+        else:
+            self.out.plain(f"{answer['section']} · {setting['kind']} · revision {setting['view_revision']}")
+        for fact in answer["items"]:
+            self.out.plain(_json(fact))
+        self._wiki_more(answer["next_cursor"])
 
     def _write_page_picture(self):
         options = self.options
@@ -515,7 +642,22 @@ class KnowledgeVerbs:
             args["cardinality"] = options.cardinality
         if options.value is not None or options.clear_value:
             args["value"] = options.value
+        if options.date_ms is not None:
+            args["date_ms"] = options.date_ms
         result = self.command("knowledge.place", {"fact_id": options.fact_id}, args,
                               {"fact_revision": options.expected}, operation=self.operation_of())
         self.out.plain("%s %s revision %d" % ("Placed" if result["changed"] else "Already placed",
                                               result["fact_id"], result["fact_revision"]))
+
+    def do_task(self):
+        options = self.options
+        args = dict(section=options.section, subject=options.subject, words=self.text(), sources=options.sources)
+        for name in ("date_ms", "from_name", "owner_id"):
+            value = getattr(options, name)
+            if value is not None:
+                args[name] = value
+        result = self.command("knowledge.task_add", {"page_id": options.page_id}, args,
+                              operation=self.operation_of())
+        self.out.plain(f"Added {result['fact_id']} revision {result['fact_revision']}")
+        if result.get("from_name"):
+            self.out.plain(f"  From · {result['from_name']}")

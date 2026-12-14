@@ -5,7 +5,9 @@ import { wikiInitials } from './wiki-page-name.mjs';
 import { showWikiKeeps } from './wiki-keeps.mjs';
 import { WikiQuestionRow } from './wiki-question-row.mjs';
 import { wikiReceipt } from './wiki-receipt.mjs';
-import { appendWikiSectionFacts, loadWikiPinnedFacts, resetWikiSectionFacts, revealWikiFieldFact } from './wiki-section-facts.mjs';
+import {
+  appendWikiSectionFacts, appendWikiSentences, loadWikiPinnedFacts, resetWikiSectionFacts, revealWikiFieldFact,
+} from './wiki-section-facts.mjs';
 
 import { WikiFactCard } from './wiki-fact-card.mjs';
 import { WikiDiscussions } from './wiki-discussions.mjs';
@@ -125,6 +127,8 @@ export class WikiPageFrame {
 
   active() { return !this.abort.signal.aborted && this.current(); }
 
+  get keeperName() { return this.wiki.keeper?.name ?? this.wiki.keeper_name; }
+
   view(name, args, signal = this.abort.signal, current = () => this.active()) {
     return this.read(name, args, signal, current);
   }
@@ -140,6 +144,7 @@ export class WikiPageFrame {
       if (!this.active()) return;
       const sheet = new WikiNewPage({
         host: this.host, opener: this.newPageButton, wiki: this.wiki, ...this.writing,
+        keeperName: this.keeperName,
         read: this.view.bind(this), openExisting: page => this.openExistingPage(page),
         reopen: async () => {
           const frame = this.active() ? this : await this.openWiki?.(this.wiki);
@@ -222,6 +227,8 @@ export class WikiPageFrame {
       const previous = this.wiki;
       this.wiki = result.wiki;
       this.keeper.update(result.wiki, result.topic_revision, result.can_manage);
+      this.newPageSheet?.setKeeperName(this.keeperName);
+      this.notesTab?.setKeeperName(this.keeperName);
       this.paintTell();
       if (!cursor) this.contents.clear();
       for (const page of result.items) this.contents.set(page.id, page);
@@ -895,7 +902,7 @@ export class WikiPageFrame {
     this.sectionView = null;
   }
 
-  async loadConfiguredSection({ page, section, list, cursor, read, current, status }) {
+  async loadConfiguredSection({ page, section, list, cursor, read, backgroundRead, current, status }) {
     const args = { wiki_id: this.wiki.id, page_id: page.id, section, ...(cursor ? { cursor } : {}) };
     const answer = await read('knowledge_page_view', args);
     if (!current()) return true;
@@ -924,7 +931,7 @@ export class WikiPageFrame {
     const opener = list.contains(this.card.cardOpener) ? this.card.cardOpener : null;
     if (modules) {
       if (this.discussions?.closeIn(list) === false) return true;
-      const [{ WikiSectionView }, { renderView, createControls }] = modules;
+      const [{ WikiSectionView }, { renderView, createControls, createSentences }] = modules;
       this.clearSectionView();
       this.sectionSnapshot = null;
       this.sectionView = new WikiSectionView({
@@ -935,6 +942,12 @@ export class WikiPageFrame {
         more: next => this.loadSection(next), openPage: id => this.openPage(id, true),
         refresh: () => this.loadSection(null, this.view.bind(this)),
         pressHold: answer.view.kind === 'table' ? this.proposals?.pressHold : null,
+        sentences: createSentences && (host => createSentences({
+          host, page, section, wiki: this.wiki, pressHold: this.proposals?.pressHold,
+          renderSentences: (prose, facts) => appendWikiSentences(this, prose, facts),
+          readPage: (args, current) => this.view('knowledge_page', args, this.pageAbort.signal, current),
+          unavailable: () => this.pageUnavailable(),
+        })),
         controls: createControls && this.proposals && (slots => createControls({
           ...this.proposals, ...slots, wiki: this.wiki, page, section, writing: this.writing,
           read: this.read,
@@ -947,8 +960,8 @@ export class WikiPageFrame {
     }
     status.remove();
     this.sectionView.page = this.page;
-    this.sectionView.update(answer, Boolean(cursor), current);
-    this.restoreFactOpener(list, opener);
+    await this.sectionView.update(answer, Boolean(cursor), current, backgroundRead);
+    if (current()) this.restoreFactOpener(list, opener);
     return true;
   }
 
@@ -1023,7 +1036,9 @@ export class WikiPageFrame {
         return;
       }
       if ((!cursor || this.sectionView) &&
-          await this.loadConfiguredSection({ page, section, list, cursor, read: readSection, current: canPaint, status })) {
+          await this.loadConfiguredSection({
+            page, section, list, cursor, read: readSection, backgroundRead: read, current: canPaint, status,
+          })) {
         if (canPaint()) {
           if (placed) placed.hidden = false;
           if (refresh && this.card.cardSnapshot) await this.card.rereadCard(read);
@@ -1059,7 +1074,7 @@ export class WikiPageFrame {
           if (focus?.closest('.wiki-question-controls') && list.contains(focus)) questionFocus = focus;
           opener = this.card.cardOpener;
           if (list.contains(opener)) openerList = opener.closest('.wiki-section-prose, .wiki-section-fields');
-          retained = resetWikiSectionFacts(this, list, section, answer.items);
+          retained = resetWikiSectionFacts(this, list, section, answer.items, answer.next_cursor);
         }
       } else this.sectionHasLaterPage = true;
       status.remove();
@@ -1126,6 +1141,7 @@ export class WikiPageFrame {
       const active = () => this.active() && !pending.signal.aborted && this.section === 'Notes' && this.sectionList === list;
       const notes = new WikiNotesTab({
         host: list, page, wiki: this.wiki, writing: this.writing, current: active,
+        keeperName: this.keeperName,
         read: (name, args) => this.view(name, args, pending.signal, active), refresh: () => this.refresh(),
       });
       this.notesTab = notes;
@@ -1166,8 +1182,15 @@ export class WikiPageFrame {
     }
   }
 
+  // A fact's card doesn't carry its count, and in a Timeline the card is the only way to its messages.
+  attachCardDiscussion(row, fact) {
+    const button = this.attachFactDiscussion(row, fact);
+    if (button) void this.discussions.readCount(button, fact);
+    return button;
+  }
+
   attachFactDiscussion(row, fact) {
-    this.discussions?.attach(row, {
+    return this.discussions?.attach(row, {
       kind: 'fact', ref: fact.fact_id, topicId: fact.topic_id, label: fact.field ?? fact.subject, count: fact.thread_count,
     });
   }
@@ -1319,14 +1342,20 @@ export class WikiPageFrame {
     const current = () => this.active() && this.page === page && this.section === section &&
       this.researchHome === home && this.discussionRefresh === request &&
       (home ? home.homePageId === pageId : this.factList() === list);
-    const rows = new Map();
+    const labelSelector = home ? '.research-home-question' : '.wiki-field-label';
+    const labels = new Map();
     for (const row of list.querySelectorAll('[data-fact-row]')) {
       const ref = row.dataset.factRow;
-      if (!rows.has(ref)) rows.set(ref, []);
-      rows.get(ref).push(row);
+      labels.set(ref, row.querySelector(labelSelector).textContent);
     }
-    const labelSelector = home ? '.research-home-question' : '.wiki-field-label';
-    const refs = [...rows.keys()];
+    const buttonsByRef = new Map();
+    for (const button of list.querySelectorAll('.wiki-discussion-button[data-subject^="fact:"]')) {
+      const ref = button.dataset.subject.slice('fact:'.length);
+      if (!labels.has(ref)) continue;
+      if (!buttonsByRef.has(ref)) buttonsByRef.set(ref, []);
+      buttonsByRef.get(ref).push(button);
+    }
+    const refs = [...labels.keys()];
     const batchSize = this.discussions.countBatchSize;
     try {
       for (let start = 0; start < Math.max(1, refs.length); start += batchSize) {
@@ -1336,12 +1365,8 @@ export class WikiPageFrame {
         });
         if (answer.page_id !== pageId || !await this.canPaintWikiList(list, current)) return;
         for (const [ref, count] of Object.entries(answer.counts)) {
-          for (const row of rows.get(ref) ?? []) {
-            if (!list.contains(row)) continue;
-            const button = row.querySelector('.wiki-discussion-button');
-            if (button) this.discussions.paintCount(
-              button, count, row.querySelector(labelSelector).textContent, countedAt,
-            );
+          for (const button of buttonsByRef.get(ref) ?? []) {
+            if (list.contains(button)) this.discussions.paintCount(button, count, labels.get(ref), countedAt);
           }
         }
       }

@@ -266,7 +266,7 @@ class ResearchWikis:
             raise Refusal("INVALID_ARGUMENT", "Give between one and 100 questions")
         questions = [_knowledge_text(question, "Question", required=True).strip() for question in questions]
         wiki = self._research_wiki(db, actor, target["wiki_id"])
-        self._wiki_topic(db, actor, wiki["topic_id"])
+        topic = self._wiki_topic(db, actor, wiki["topic_id"])
         now = _now_ms()
         home, affected = self._ensure_research_home(db, wiki, now)
         facts = []
@@ -279,7 +279,13 @@ class ResearchWikis:
             facts.append({"fact_id": fact, "fact_revision": 1})
             affected.append(change)
         self._signal_knowledge_topic(db, wiki["topic_id"])
-        return {"wiki_id": wiki["id"], "home_page_id": home, "facts": facts}, affected
+        receipt, changes = self._tell_keeper_when_questions_are_saved(
+            db, actor, envelope["operation_id"], topic, wiki,
+        )
+        result = {"wiki_id": wiki["id"], "home_page_id": home, "facts": facts}
+        if receipt is not None:
+            result["keeper_tell"] = receipt
+        return result, affected + changes
 
     def _research_question(self, db, actor, workspace, envelope):
         question = self._knowledge_fact(db, actor, envelope["args"]["question_id"])
