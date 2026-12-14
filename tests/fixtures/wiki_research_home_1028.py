@@ -107,7 +107,7 @@ def seed_concept(command, topic, wiki, pages, keeper, person, question):
             "sources": [{"kind": "url", "ref": "https://example.org/tides", "label": "Tide survey"}],
         }, topic)["result"]
         placed = command("knowledge.place", "1029-place-" + section, {
-            "page_id": page, "section": section,
+            "page_id": page, "section": section, "field": section,
         }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})["result"]
         if section == "Evidence":
             command("knowledge.confirm", "1029-checked", {}, {"fact_id": fact["fact_id"]},
