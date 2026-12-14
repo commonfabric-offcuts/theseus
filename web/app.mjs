@@ -8898,9 +8898,15 @@ async function initialize() {
   window.addEventListener('pagehide', () => releaseToasts.dispose());
   if (liveOffered(bootstrap) && !live) {
     shell.connectionGate = api.connectionGate = () => releaseToasts.gap?.proven && releaseToasts.gap.ready;
-    api.connectionMissed = () => releaseToasts.start(false, true, true);
-    api.connectionAnswered = answer => {
-      if (releaseToasts.gap?.down && answer?.instance_id === bootstrap.instance_id && !shell.reloadHiddenBuild()) recoverToast();
+    const connectionDown = (stopped, proven = stopped) => {
+      if (stopped || proven && !releaseToasts.gap?.proven) api.connectionFence = {};
+      releaseToasts.start(stopped, true, proven);
+    };
+    api.connectionMissed = () => connectionDown(false, true);
+    api.connectionAnswered = (answer, connection) => {
+      // A response buffered before a stop cannot reopen the gate.
+      if (releaseToasts.gap?.down && connection === api.connectionFence &&
+          answer?.instance_id === bootstrap.instance_id && !shell.reloadHiddenBuild()) recoverToast();
     };
     live = new Live({ token, initialSeq: bootstrap.transport.live.seq });
     live.listen(event => {
@@ -8909,7 +8915,7 @@ async function initialize() {
         if (asked.kind === 'people' && bootstrap.people_admin === true && bootstrap.person) return;
         run(reconnect);
       } else if (event.state === 'down') {
-        releaseToasts.start(event.stopped === true, true, event.stopped === true);
+        connectionDown(event.stopped === true);
       } else if (event.state === 'live') {
         reached();
         if (releaseToasts.gap?.down && !shell.reloadHiddenBuild()) recoverToast();
@@ -8971,6 +8977,7 @@ async function initialize() {
   });
   guide.offer($('instance-label'));
   document.addEventListener('focusin', event => {
+    if (releaseToasts.host) releaseToasts.place();
     const list = event.target?.getAttribute?.('list');
     if (list === 'directory-names') refreshDirectory();
     if (list === 'addressable-names') refreshMembers();

@@ -238,12 +238,12 @@ async function attempted(api, attempt, signal, read = null) {
   if (away) await stayed();
   if (read && api.peopleChecking) return PEOPLE_CHECKING;
   if (api.signedOut || api.peopleChecking) throw signInNeeded();
-  const began = clock, entry = { began };
+  const began = clock, entry = { began }, connection = api.connectionFence;
   if (signal) { if (!out.has(signal)) out.set(signal, new Set()); out.get(signal).add(entry); }
   try {
     const result = await attempt();
     if (result !== PEOPLE_CHECKING) {
-      doubted = false; answered(); api.connectionAnswered?.(result);
+      doubted = false; answered(); api.connectionAnswered?.(result, connection);
     }
     return result;
   }

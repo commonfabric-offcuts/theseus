@@ -8,6 +8,7 @@ const phases = new Set(['starting', 'live', 'failed']);
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const identity = r => `${r.number}:${r.commit}`;
 const owners = new WeakMap();
+const clock = { setTimeout: (run, wait) => setTimeout(run, wait), clearTimeout: timer => clearTimeout(timer) };
 
 export function releaseObservation(value) {
   if (!value || !phases.has(value.phase) || !positive(value.number) ||
@@ -15,14 +16,12 @@ export function releaseObservation(value) {
   if (value.phase === 'live' && (!positive(value.live_ms) || value.live_ms < value.started_ms) ||
       value.phase === 'failed' && (!positive(value.failed_ms) || value.failed_ms < value.started_ms)) return null;
   if (value.dossier != null && !/^m-[0-9a-f]{32}$/.test(value.dossier)) return null;
-  return { phase: value.phase, number: value.number, commit: value.commit, started_ms: value.started_ms,
-    ...(value.phase === 'live' ? { live_ms: value.live_ms } : {}),
-    ...(value.phase === 'failed' ? { failed_ms: value.failed_ms } : {}),
-    ...(value.dossier ? { dossier: value.dossier } : {}) };
+  const { phase, number, commit, started_ms, dossier } = value;
+  return { phase, number, commit, started_ms, dossier };
 }
 
 export class ReleaseToasts {
-  constructor({ doc, instanceId, actor, retry, now = Date.now, timers = globalThis }) {
+  constructor({ doc, instanceId, actor, retry, now = Date.now, timers = clock }) {
     Object.assign(this, { doc, instanceId, actor, retry, now, timers });
     this.seq = -1;
   }
@@ -140,8 +139,9 @@ export class ReleaseToasts {
       this.host.setAttribute('popover', 'manual');
       this.words = this.doc.createElement('span'); this.words.className = 'connection-copy';
       this.words.setAttribute('aria-hidden', 'true');
-      this.host.append(this.words); this.place();
+      this.host.append(this.words);
     }
+    this.place();
     this.host.classList.remove('connection-toast-fade');
     this.host.toggleAttribute('data-connecting', Boolean(this.gap));
     const title = this.doc.createElement('strong'); title.textContent = words;

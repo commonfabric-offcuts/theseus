@@ -229,9 +229,9 @@ test('1131 the previous fade cannot dismiss a new-build offer', () => {
 test('1135 a read failure and a read from before the live-feed floor deliver no release observation', async () => {
   const f = fixture(); let feed = 'live', served = answer(starting(), 5), failure = false;
   const health = new HealthLight({ link: f.doc.createElement('a'), feed: () => feed, observe: a => f.owner.observe(a), read: async () => { if (failure) throw Error('offline'); return served; } });
-  await health.heard({ kind: 'state', state: 'live', seq: 8, health: { red: [], seq: 8 } }); assert.equal(f.notices().length, 0);
-  failure = true; await health.load(); assert.equal(f.notices().length, 0);
-  failure = false; served = answer(starting(), 9); feed = 'down'; await health.load(); assert.equal(f.notices().length, 0);
+  await health.heard({ kind: 'state', state: 'live', seq: 8, health: { red: [], seq: 8 } }); assert.equal(f.toast(), null);
+  failure = true; await health.load(); assert.equal(f.toast(), null);
+  failure = false; served = answer(starting(), 9); feed = 'down'; await health.load(); assert.equal(f.toast(), null);
 });
 
 test('1135 shared reads coalesce same-commit reconnect and preserve a later commit without a second poller', async () => {
@@ -254,4 +254,26 @@ test('1135 dismissal and disposal do not resurrect on dossier enrichment or a la
   const running = health.load(); f.owner.dispose();
   wait.resolve(answer(starting({ number: 365, started_ms: 3000 }), 12)); await running;
   assert.equal(f.toast(), null);
+});
+
+
+test('1131 only a read begun on the current side of the recovery fence can release waiting actions', async () => {
+  const f = fixture(), earlier = deferred();
+  let reads = 0;
+  const api = new Api('fixture', async () => ++reads === 1 ? earlier.promise : Response.json(answer(undefined)));
+  api.connectionGate = () => f.owner.gap?.ready;
+  api.connectionAnswered = (_, connection) => { if (connection === api.connectionFence) f.owner.recovered(); };
+  const buffered = api.view('health_light', {}, { readClass: 'background' });
+  await tick();
+  f.owner.start(true, true, true);
+  api.connectionFence = {};
+  const command = api.command({ operation_id: 'wait-for-proof' });
+  earlier.resolve(Response.json(answer(undefined)));
+  await buffered;
+  assert.equal(reads, 1);
+  assert.ok(f.owner.gap);
+  await api.view('changes', {}, { readClass: 'background' });
+  await command;
+  assert.equal(reads, 3);
+  assert.equal(f.owner.gap, null);
 });

@@ -82,7 +82,8 @@ try {
       let words = 'Writing kept during ' + name;
       await writing.fill(words);
       await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 150));
-      if (mode !== 'refused') await page.route('**/api/**', route => route.fulfill({ status: 502, body: '' }));
+      const faultedPath = mode === 'unannounced' ? url => url.origin === origin : '**/api/**';
+      if (mode !== 'refused') await page.route(faultedPath, route => route.fulfill({ status: 502, body: '' }));
       down = true;
       if (mode === 'unannounced') await routedSocket.close();
       else await control({ method: 'server_stop' });
@@ -124,7 +125,7 @@ try {
         const attempts = report.commandsInGap.filter(kind => kind === 'message.send').length;
         assert.ok(attempts <= (mode === 'unannounced' ? 1 : 0));
       }
-      if (mode !== 'refused') await page.unroute('**/api/**');
+      if (mode !== 'refused') await page.unroute(faultedPath);
       if (mode !== 'unannounced') await control({ method: 'server_start', ...(seconds === 70 ? { web: alternate } : {}) });
       down = false;
       await page.evaluate(() => window.dispatchEvent(new Event('online')));
