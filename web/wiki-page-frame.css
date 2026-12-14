@@ -11,7 +11,8 @@
 [data-topic-wiki] :is(#things, #things-open, .things-backdrop) { display: none; }
 
 @media (min-width: 1181px) {
-  :root[data-rails] body[data-topic-wiki] .workspace-layout:has(> .rail:not([hidden])) {
+  :root[data-rails] body[data-topic-wiki]:where(:not(.notebook-docked, :has(> .notebook-draft-sheet.notebook-docked[open])))
+    .workspace-layout:has(> .rail:not([hidden])) {
     grid-template-columns: var(--rail-w, var(--wiki-rail-width, 18rem)) minmax(0, 1fr);
   }
   [data-topic-wiki] main#main { max-width: none; margin-inline-end: 0; }

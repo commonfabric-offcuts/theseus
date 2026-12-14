@@ -13,9 +13,9 @@ class WikiPageFrameCase(ReaderCase):
         return self.committed(self.command('knowledge.page_create', {'name': name, 'kind': 'Place'},
                                            {'topic_id': topic}))['page_id']
 
-    def make_wiki(self, name):
+    def make_wiki(self, name, topic='t1'):
         return self.committed(self.command('wiki.create', {'name': name, 'purpose': 'learns'},
-                                           {'topic_id': 't1'}))['wiki_id']
+                                           {'topic_id': topic}))['wiki_id']
 
     def put_pages(self, wiki, pages):
         with sqlite3.connect(self.path) as db:
@@ -179,6 +179,56 @@ class WikiPageFrameCase(ReaderCase):
         revised, after = measure()
         self.assertEqual(original, revised)
         self.assertEqual(before, after, f'Unrelated placement history raised the VM step count from {before} to {after}')
+
+    def test_task_record_and_undo_refresh_a_wiki_sharing_the_page(self):
+        self.committed(self.command('workspace.create', {'id': 'w2', 'title': 'Shared Wiki', 'team': ['agent-a']}))
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('t2','w2','River','owner',1)")
+        origin = self.make_wiki('Harbor Field Guide')
+        shared = self.make_wiki('Tide tables', 't2')
+        page = self.make_page('t1', 'Harbor')
+        for wiki in (origin, shared):
+            self.put_pages(wiki, [page])
+        scope = {'kind': 'actor', 'id': 'agent-a'}
+
+        def checkpoint():
+            return self.store.view('agent-a', 'changes', {'scope': scope})['checkpoint']
+
+        def check_refresh(cursor):
+            changes = self.store.view('agent-a', 'changes', {'scope': scope, 'cursor': cursor})
+            destinations = [item['resource_id'] for item in changes['items']
+                            if item['resource_kind'] == 'linked_knowledge']
+            self.assertIn('w2', destinations)
+
+        def check_sections(expected):
+            result = self.store.view('agent-a', 'knowledge_wiki_sections', {'wiki_id': shared, 'page_id': page})
+            self.assertEqual({item['name'] for item in result['items']}, expected)
+
+        cursor = checkpoint()
+        self.committed(self.command('knowledge.task_add', {
+            'section': 'Tasks', 'subject': 'Repair the rescue buoy', 'words': 'Replace the chipped ring.', 'sources': [],
+        }, {'page_id': page}))
+        check_sections({'Tasks'})
+        with self.subTest(action='task_add'):
+            check_refresh(cursor)
+        fact = self.committed(self.command('knowledge.propose', {
+            'subject': 'Marker', 'words': 'The marker is red.', 'why': 'Observed from the dock',
+            'source': {'kind': 'message', 'ref': self.opening['id']},
+            'placement': {'page_id': page, 'field': 'Marker', 'section': 'Equipment'},
+        }, {'wiki_id': origin, 'topic_id': 't1'}, actor='agent-a'))
+        cursor = checkpoint()
+        self.committed(self.command('knowledge.record_proposed', {
+            'facts': [{'fact_id': fact['fact_id'], 'fact_revision': 1}],
+        }, {'wiki_id': origin}, op='record-shared-marker'))
+        check_sections({'Tasks', 'Equipment'})
+        with self.subTest(action='record'):
+            check_refresh(cursor)
+        cursor = checkpoint()
+        self.committed(self.command('knowledge.record_undo', {},
+                                    {'wiki_id': origin, 'operation_id': 'record-shared-marker'}))
+        check_sections({'Tasks'})
+        with self.subTest(action='undo'):
+            check_refresh(cursor)
 
     def test_frame_queries_use_the_contents_and_facts_indexes(self):
         params = {'wiki': 'wiki-fixture', 'actor': 'agent-a', 'page': 'page-fixture', 'workspace': 'w1'}

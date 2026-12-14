@@ -157,6 +157,25 @@ try {
   await things.waitFor();
   assert.equal(await frame.count(), 0);
   assert.deepEqual(pageErrors, []);
+  const notebookId = 'wiki-frame-side-notebook';
+  const made = await control({ method: 'agent_page', operation_id: notebookId, item_id: notebookId,
+    topic_id: 't1', title: 'Side notebook', body: 'Notes beside the harbor Wiki.' });
+  assert.equal(made.status, 'committed');
+  const beside = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await beside.goto(origin + '/?topic=t1&page=' + notebookId);
+  const notebook = beside.locator('#notebook-sheet-dialog[open]');
+  const dock = notebook.getByRole('button', { name: 'Side by side', exact: true });
+  await notebook.waitFor();
+  if (await dock.getAttribute('aria-pressed') !== 'true') await dock.click();
+  await beside.locator('body.notebook-docked').waitFor();
+  await beside.getByRole('tab', { name: /^Knowledge/ }).click();
+  await beside.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
+  const dockedContents = beside.getByRole('complementary', { name: 'Wiki Contents' });
+  await dockedContents.waitFor();
+  const overlap = await dockedContents.evaluate(node => node.getBoundingClientRect().right -
+    document.getElementById('notebook-sheet-dialog').getBoundingClientRect().left);
+  assert.ok(overlap <= 1, `the docked Notebook leaves Wiki Contents visible, overlap ${overlap} px`);
+  await beside.close();
   const readerActor = 'fixture-new-person';
   await control({ method: 'people_directory_register_398' });
   const { origin: readerOrigin } = await control({ method: 'second_reader', actor_id: readerActor, workspace_id: 'w1' });
