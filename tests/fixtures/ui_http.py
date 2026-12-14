@@ -1620,6 +1620,23 @@ def main():
                         answer = tools_seed(request)
                     elif freshness and request["method"] == "agent_message":
                         answer = agent_message(request)
+                    elif freshness and request["method"] == "facts_citing_files":
+                        sent = agent_message({"operation_id": "cited-files", "source": "topic", "sender": "person", "body": "Harbor papers.",
+                                              "attachments": request["attachments"]})
+                        notebook_file = request["notebook_file"]
+                        attached = published("cited-notebook", [notebook_file], actor)
+                        command("memory.create", "cited-notebook", {
+                            "title": "Harbor archive", "body": "Filed in the Notebook.", "attachments": attached, "references": [],
+                        }, {"item_id": "cited-notebook", "owner_scope": {"kind": "workspace", "id": "w1"}}, {"item_revision": 0})
+                        refs = [("cited-files-media-%d" % number, item["name"]) for number, item in enumerate(request["attachments"])]
+                        refs.append((attached[0]["id"], notebook_file["name"]))
+                        answer = {"message": sent["result"]["message_id"], "facts": []}
+                        for number, (ref, name) in enumerate(refs):
+                            added = command("knowledge.add", "cited-file-%d" % number, {
+                                "subject": "Harbor paper %d" % number, "words": "Harbor paper %d is on file." % number,
+                                "sources": [{"kind": "file", "ref": ref, "label": name}],
+                            }, {"topic_id": "t1"})
+                            answer["facts"].append(added["result"]["fact_id"])
                     elif freshness and request["method"] == "health_answer_link":
                         answer = command("message.answered_in", request["operation_id"],
                                          {"answer_id": request["answer_id"]}, {"message_id": request["post_id"]},

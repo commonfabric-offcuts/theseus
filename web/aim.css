@@ -1364,6 +1364,10 @@ dialog.naming-sheet[open] input.name-filter{flex:none;width:100%;max-width:none;
 .plus-path-hint kbd{font-family:monospace}
 @media (pointer:coarse){.plus-path-hint{display:none}.plus-panel .tile{min-width:44px;min-height:44px}}
 .attachment-file-page{margin:12vh auto 2rem;max-width:36rem;padding:1.5rem;color:var(--ink);overflow-wrap:anywhere}
+.attachment-file-page[data-picture]{max-width:min(100%,72rem);margin-block:0;padding:1rem}
+.attachment-file-picture{display:block;max-width:100%;height:auto;margin:0 auto 1rem;border-radius:.4rem}
+.attachment-file-page[data-picture] h1{font-size:1rem;margin:0}
+@media(max-width:760px),(pointer:coarse){.attachment-file-page a{display:inline-flex;align-items:center;min-height:44px}}
 .attachment-file-page p{color:var(--muted)}
 :root{--sent-file-bg:#101010;--sent-file-line:#242525;--sent-file-ink:#e5e5e5}
 :root[data-look=paper]{--sent-file-bg:#1b1f20;--sent-file-line:#2e3333;--sent-file-ink:#e0e8e5}
