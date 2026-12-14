@@ -212,6 +212,13 @@ try {
       await page.getByRole('menuitem', { name: 'File to wiki…', exact: true }).tap();
       await page.locator('.wiki-filing[open] .wiki-filing-fact').waitFor();
     }],
+    ['New wiki sheet', today, '#topic-title', async page => {
+      await page.getByRole('tab', { name: /^Knowledge/ }).tap();
+      await page.getByRole('button', { name: '＋ New wiki…', exact: true }).tap();
+      const sheet = page.getByRole('dialog', { name: 'New wiki' });
+      await sheet.getByRole('radio', { name: /Learns a subject/ }).check();
+      await sheet.getByLabel('Question 1', { exact: true }).fill('What do we already know about the subject?');
+    }],
     ['Agents grid', today, '#topic-team-link', agentCards],
     ['Agent Day', today, '#topic-team-link', async page => {
       await agentCards(page);

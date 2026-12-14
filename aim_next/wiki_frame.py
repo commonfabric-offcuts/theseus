@@ -98,7 +98,8 @@ class WikiFrameViews:
             "WHERE topic_id=? AND id>? AND state='current' ORDER BY id LIMIT ?",
             (topic_id, cursor, limit + 1),
         ).fetchall()
-        return _bounded_page({'instance_id': self.instance_id, 'topic_id': topic_id},
+        return _bounded_page({'instance_id': self.instance_id, 'topic_id': topic_id,
+                              'can_create': self._wiki_may_create(db, topic, actor)},
                              rows, limit, dict, 'id')
 
     def _wiki_frame_page(self, db, actor, wiki_id, page_id):
