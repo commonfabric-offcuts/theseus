@@ -82,11 +82,21 @@ try {
   await concept.scrollIntoViewIfNeeded();
   const pressed = await concept.elementHandle();
   const bounds = await pressed.boundingBox();
+  const refreshed = page.waitForResponse(async response => {
+    if (new URL(response.url()).pathname !== '/api/view' ||
+        response.request().postDataJSON().name !== 'knowledge_research') return false;
+    const result = await response.json().catch(() => ({}));
+    return result.wiki_id === seeded.wiki && Array.isArray(result.frontier) &&
+      !result.frontier.some(item => item.id === dropped);
+  });
+  void refreshed.catch(() => {});
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   await page.mouse.down();
   try {
     await otherTab.locator(`li[data-question-id="${dropped}"]`).getByRole('button', { name: 'Drop' }).click();
-    await frontier(dropped).waitFor({ state: 'detached' });
+    await refreshed;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await frontier(dropped).count(), 1, 'Home waits for the press before painting the live refresh');
     assert.equal(await pressed.evaluate(button => button.isConnected), true);
   } finally {
     await page.mouse.up();
@@ -94,6 +104,7 @@ try {
   }
   await panel.getByRole('heading', { name: 'Tidal flow', exact: true }).waitFor();
   await panel.locator('.wiki-contents-name').getByText('Tidal ecology', { exact: true }).click();
+  await frontier(dropped).waitFor({ state: 'detached' });
   const afterDrop = await view();
   assert.ok(!afterDrop.frontier.some(row => row.id === dropped));
   assert.ok(!afterDrop.open_questions.some(row => row.id === dropped));
