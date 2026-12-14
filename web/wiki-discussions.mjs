@@ -1,6 +1,7 @@
 import { EditorRegistry } from './app-session.mjs';
 import { InlineComposer } from './inline-composer.mjs';
 import { cloneInlineReply } from './card-replies.mjs';
+import { holdsWriting } from './editor.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
 
 const pageSize = 16;
@@ -13,6 +14,7 @@ export class WikiDiscussions {
     this.fileSubjects = new WeakMap();
     this.countVersions = new WeakMap();
     this.countReadVersion = 0;
+    this.chosenRecipients = new Set();
   }
 
   get countBatchSize() {
@@ -139,6 +141,8 @@ export class WikiDiscussions {
 
   get unprotected() { return Boolean(this.active?.writer?.registry.hasUnprotectedWriting); }
   resume() { return this.active?.writer?.registry.resumeHeld(); }
+
+  updateRecipient() { this.active?.writer?.updateRecipient(); }
 
   toggle(row, button, subject) {
     if (this.active?.button === button) return this.fold();
@@ -339,6 +343,7 @@ export class WikiDiscussions {
         active.display = display;
       }
       status.textContent = '';
+      active.writer?.updateRecipient();
     } catch (error) {
       if (!matches()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
@@ -350,16 +355,47 @@ export class WikiDiscussions {
     }
   }
 
+  startingRecipient(active, topic, bootstrap, callbacks) {
+    const { wiki } = this.frame;
+    if (bootstrap.actor_kind !== 'human' || active.subject.kind === 'file' || !wiki.keeper ||
+        active.subject.workspaceId != null && active.subject.workspaceId !== wiki.workspace_id ||
+        topic.workspace_id !== wiki.workspace_id) return null;
+    const reachable = id => id && id !== bootstrap.actor && callbacks.reach?.(id, topic.id)?.reachable !== false &&
+      !callbacks.seatEnded?.(id);
+    let latest = null;
+    for (const item of active.messages?.values() ?? []) {
+      if (item.author_kind === 'agent' && item.reply_to && !item.whisper &&
+          (!latest || item.seq > latest.seq) && reachable(item.author_id)) latest = item;
+    }
+    return latest?.author_id ?? (reachable(wiki.keeper.id) ? wiki.keeper.id : null);
+  }
+
   composer(active, topic, { api, bootstrap, journal, template, callbacks, review }) {
     const prefix = 'data-' + crypto.randomUUID() + '-';
     const root = cloneInlineReply(template, prefix);
     root.classList.add('wiki-data-reply');
     active.write.append(root);
     const replyLabel = 'Reply about ' + active.subject.label + '…';
+    let offered = null;
+    const updateRecipient = editor => {
+      if (!editor || editor.unavailable || holdsWriting(editor.draft) ||
+          editor.draft.intent != null || editor.draft.whisper != null ||
+          this.chosenRecipients.has(editor.key)) return false;
+      const recipient = this.startingRecipient(active, topic, bootstrap, callbacks);
+      if (recipient === offered) return false;
+      if (ui.firstOfferEditor === editor) ui.clearFirstOffer();
+      offered = recipient;
+      if (recipient) {
+        editor.offerAddressing([recipient], 'ask');
+        ui.firstOfferEditor = editor;
+      }
+      return true;
+    };
     const writer = new EditorRegistry({
       api, bootstrap, journal,
       present: presentation => {
         if (!active.current()) return;
+        updateRecipient(presentation.editors.reply);
         ui.show(presentation);
         ui.field.placeholder = replyLabel;
         ui.bar.expand();
@@ -382,7 +418,10 @@ export class WikiDiscussions {
       ...callbacks,
       instanceId: bootstrap.instance_id, replyLabel,
       admits: (presentation, editor) => active.current() && writer.isCurrent(presentation, editor),
-      edit: editor => writer.edited(editor),
+      edit: editor => {
+        if (offered && !editor.addressingOffer) this.chosenRecipients.add(editor.key);
+        return writer.edited(editor);
+      },
       uploads: editor => writer.sessionFor(editor).uploads,
       status: editor => writer.status(editor),
       sign: editor => writer.saveSign(editor).state,
@@ -410,6 +449,12 @@ export class WikiDiscussions {
     return {
       registry: writer,
       ready: writer.initializeInline(topic, null, null, { sourceRef }),
+      updateRecipient: () => {
+        if (active.current() && updateRecipient(writer.inline?.editors.reply)) {
+          ui.paintRecipients();
+          ui.paintChoice();
+        }
+      },
       keep: () => writer.keepLocal(writer.inline),
       dispose: () => {
         if (ui.imagePicker) ui.cancelPicker();
