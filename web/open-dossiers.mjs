@@ -571,16 +571,17 @@ export class OpenDossiers {
     page.queued = true;
     afterPaint(this.win, () => {
       page.queued = false;
-      if (!needsRead() || !this.seen(page)) return;
+      if (!needsRead() || page.loading || !this.seen(page)) return;
       const rail = page === this.unfiltered && this.popup.open ? null : this.rail;
-      return () => { if (needsRead()) this.load(page, rail); };
+      const loadingHold = this.holdLoading(page, rail);
+      return () => { if (needsRead()) this.load(page, rail, loadingHold); };
     });
   }
 
-  load(page, measuredRail = null) {
+  load(page, measuredRail = null, loadingHold) {
     if (!this.seen(page, measuredRail)) return;
     if (page.loading) return page.loading;
-    const pending = this.readRows(page).finally(() => {
+    const pending = this.readRows(page, loadingHold).finally(() => {
       if (page.loading === pending) page.loading = null;
     });
     page.loading = pending;
@@ -621,7 +622,17 @@ export class OpenDossiers {
     if (current()) this.focusHeading();
   }
 
-  async readRows(page) {
+  holdLoading(page, measuredRail = null) {
+    // Only the loading note or pager changes before the request resolves.
+    // If it will change, take the scroll hold before the batch writes.
+    const { words, hideMore, moreWords } = this.listStatus(page, { busy: true, error: null });
+    const changes = [this.popList, this.rail?.list].some(view => view && this.pageFor(view.list) === page &&
+      (view.words !== words || view.more.hidden !== hideMore || (!hideMore && view.more.textContent !== moreWords)));
+    if (changes) return this.holdScroll(measuredRail ? { includeRail: true } : undefined);
+    return null;
+  }
+
+  async readRows(page, loadingHold = this.holdLoading(page)) {
     const requestId = page.request = Symbol();
     const ownsRequest = () => page.request === requestId && (page === this.unfiltered || page === this.narrowed);
     const current = () => ownsRequest() && this.readCurrent();
@@ -634,13 +645,7 @@ export class OpenDossiers {
     page.error = null;
     page.dirty = false;
     page.busy = true;
-    // Only the loading note or pager can change until the read comes back.
-    // A repaint with no visible change would take and immediately restore
-    // fresh scroll anchors just to draw the same rows again.
-    const { words, hideMore, moreWords } = this.listStatus(page);
-    const changes = [this.popList, this.rail?.list].some(view => view && this.pageFor(view.list) === page &&
-      (view.words !== words || view.more.hidden !== hideMore || (!hideMore && view.more.textContent !== moreWords)));
-    if (changes) this.paint();
+    if (loadingHold) this.paint(loadingHold);
     try {
       let answer;
       do {
@@ -1042,8 +1047,8 @@ export class OpenDossiers {
     for (const id of ids) if (this.rail?.list.rows.has(id)) this.archivedFromRail.add(id);
   }
 
-  holdScroll({ includeRail = true } = {}) {
-    const list = includeRail && this.rail?.visible() ? this.rail.list.box : null;
+  holdScroll({ includeRail = this.rail?.visible() } = {}) {
+    const list = includeRail ? this.rail.list.box : null;
     const rail = list?.closest('#things');
     const popup = holdScroll(this.popup?.open ? this.popList.box : null, ROW);
     const rows = holdScroll(list, ROW, rail);
@@ -1166,16 +1171,16 @@ export class OpenDossiers {
     view.below?.schedule();
   }
 
-  listStatus(page) {
+  listStatus(page, { busy = page.busy, error = page.error } = {}) {
     const count = page.tag ? page.listCount : this.count;
     const remaining = unloadedCount(page);
-    const loadingMore = Boolean(page.moreRequest) && !page.error;
-    const loadingFirst = !page.items.size && count !== 0 && (page.busy || count === undefined);
+    const loadingMore = Boolean(page.moreRequest) && !error;
+    const loadingFirst = !page.items.size && count !== 0 && (busy || count === undefined);
     const empty = page.tag ? noTagMatches(page.tag) : 'No dossiers in the Dock.';
-    const words = page.error ? 'Could not load the Dock.' : loadingMore ? `Loading ${remaining} more…` :
+    const words = error ? 'Could not load the Dock.' : loadingMore ? `Loading ${remaining} more…` :
       loadingFirst ? 'Loading the Dock…' : !page.items.size && count === 0 ? empty : '';
-    const hideMore = loadingMore || !page.error && page.cursor === null;
-    const moreWords = page.error ? 'Try again' : `Show ${remaining} more`;
+    const hideMore = loadingMore || !error && page.cursor === null;
+    const moreWords = error ? 'Try again' : `Show ${remaining} more`;
     return { words, hideMore, moreWords };
   }
 

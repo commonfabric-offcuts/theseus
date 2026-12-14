@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { afterPaint } from '../web/after-paint.mjs';
 import { KeyTree } from '../web/key-tree.mjs';
+import { OpenDossiers } from '../web/open-dossiers.mjs';
 
 function clock() {
   const frames = new Map(), tasks = new Map();
@@ -103,4 +104,47 @@ test('1044 work queued after the frame waits for its own paint', () => {
   time.paint();
   time.runTasks();
   assert.deepEqual(calls, ['read the later frame']);
+});
+
+test('1044 takes the Dock loading hold before batch writes and a fresh hold for the response', async () => {
+  const time = clock(), calls = [];
+  const reply = Promise.withResolvers();
+  const list = {};
+  const dock = Object.assign(Object.create(OpenDossiers.prototype), {
+    win: time.win,
+    doc: { visibilityState: 'visible' },
+    popup: { open: false },
+    rail: {
+      visible() { calls.push('visibility'); return true; },
+      part: { details: { open: true } },
+      list: { list, box: { contains: node => node === list }, words: '', more: { hidden: true } },
+    },
+    unfiltered: { dirty: true, items: new Map(), cursor: null },
+    archiveFolds: new Map(),
+    count: 1,
+    countAt: 1,
+    readCurrent: () => true,
+    read() { calls.push('request'); return reply.promise; },
+    holdScroll({ includeRail = this.rail.visible() } = {}) {
+      assert.equal(includeRail, true);
+      const hold = {};
+      calls.push(hold);
+      return hold;
+    },
+    paint(hold = this.holdScroll()) { calls.push(['paint', hold]); },
+    setCount(_count, _at, hold) { this.paint(hold); },
+  });
+  afterPaint(time.win, () => () => calls.push('earlier write'));
+  dock.shown({ deferVisibility: true });
+  time.paint();
+  time.runTasks();
+  const loadingHold = calls[1];
+  assert.deepEqual(calls, ['visibility', loadingHold, 'earlier write', ['paint', loadingHold], 'request']);
+
+  const loading = dock.unfiltered.loading;
+  reply.resolve({ counts: { open: 1 }, items: [{ root_id: 'one' }], next_cursor: null, commit_seq: 2 });
+  await loading;
+  assert.equal(calls[5], 'visibility');
+  assert.notEqual(calls[6], loadingHold);
+  assert.deepEqual(calls[7], ['paint', calls[6]]);
 });
