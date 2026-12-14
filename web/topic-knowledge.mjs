@@ -26,10 +26,11 @@ function pathReference(words) {
 const messageReference = words => /^m-[a-zA-Z0-9_-]+$/.test(words) ? words : messageOf(words)?.messageId;
 
 export class TopicKnowledge {
-  constructor({ host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting }) {
+  constructor({ host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion }) {
     Object.assign(this, { host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, wikiWriting });
     this.doc = host.ownerDocument;
     this.destinations = destinations ?? detail?.destinations;
+    this.discussion = discussion;
     this.groups = new Map();
     this.cursors = new Set();
     this.abort = new AbortController();
@@ -210,7 +211,7 @@ export class TopicKnowledge {
       } catch (error) {
         if (!this.active()) return;
         if (error.details?.error?.code === 'FORBIDDEN') {
-          this.closeWiki(false);
+          this.closeWiki(false, true);
           this.wikiRows.replaceChildren();
           this.newWikiButton.hidden = true;
           this.wikis.hidden = true;
@@ -288,7 +289,7 @@ export class TopicKnowledge {
       if (!current()) return;
       await loadWikiFrameStyle(this.doc);
       if (!current()) return;
-      this.closeWiki(false);
+      if (!this.closeWiki(false)) { status.remove(); return; }
       this.wikiOpening = opening;
       const host = this.node('div', 'wiki-page-frame');
       const frame = new WikiPageFrame({
@@ -296,14 +297,20 @@ export class TopicKnowledge {
         writing: this.wikiWriting && { ...this.wikiWriting, workspaceId: this.topic.workspace_id,
           envelope: this.envelope, pendingActions: this.pendingActions },
         openWiki: (destination, id) => this.openWiki(destination, id),
-        back: () => this.closeWiki(),
+        back: () => this.closeWiki(), discussion: this.discussion,
         proposals: { envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions,
           startWiki: this.wikiWriting && (source => this.newWiki(source)) },
-        factCard: (host, current) => new TopicKnowledge({
+        factCard: (host, current, layout) => new TopicKnowledge({
           host, current, read: this.read, envelope: this.envelope, send: this.send,
           openSource: this.openSource, actorName: this.actorName, pendingActions: this.pendingActions,
           detail: { refresh: () => frame.refresh().catch(() => {}), focus: () => frame.pageBody.querySelector('h2')?.focus(),
-            destinations: this.destinations },
+            destinations: this.destinations, layout,
+            sourceDiscussion: (row, source, topicId) => frame.discussions?.attach(row, {
+              kind: 'file', ref: source.ref, topicId: source.topic_id ?? topicId, label: source.label || source.ref,
+            }),
+            refreshFileDiscussions: () => frame.discussions?.refreshFileCounts(),
+            closeDiscussion: force => frame.discussions?.closeIn(host, force),
+          },
         }),
       });
       this.wikiFrame = frame;
@@ -313,7 +320,7 @@ export class TopicKnowledge {
       status.remove();
       await frame.loadContents();
       if (pageId && frame.active()) await frame.openPage(pageId, true);
-      return frame;
+      if (current()) return frame;
     } catch (error) {
       if (current()) status.textContent = error.message || 'Couldn’t open this wiki.';
       else status.remove();
@@ -323,10 +330,11 @@ export class TopicKnowledge {
     }
   }
 
-  closeWiki(restore = true) {
-    this.wikiOpening = null;
+  closeWiki(restore = true, force = false) {
     const frame = this.wikiFrame;
-    if (!frame) return;
+    if (!force && frame?.discussions?.canLeave() === false) return false;
+    this.wikiOpening = null;
+    if (!frame) return true;
     this.wikiFrame = null;
     if (this.newWikiSheet?.frame === frame) this.newWikiSheet.dispose();
     frame.dispose();
@@ -334,6 +342,7 @@ export class TopicKnowledge {
     this.home.hidden = false;
     if (restore) [...this.wikiRows.children].find(button => button.dataset.wikiId === frame.wiki.id)
       ?.focus({ preventScroll: true });
+    return true;
   }
 
   async reread(read) {
@@ -478,7 +487,7 @@ export class TopicKnowledge {
     host.append(separator);
   }
 
-  addSources(host, sources = [], inline = false) {
+  addSources(host, sources = [], inline = false, topicId = null) {
     for (const source of sources) {
       if (inline && host.childElementCount) this.addSourceSeparator(host);
       const label = source.label || source.ref;
@@ -495,7 +504,12 @@ export class TopicKnowledge {
         chip = this.node('span', 'knowledge-source', label);
       }
       chip.title = label;
-      host.append(chip);
+      if (source.kind === 'file' && this.detail?.sourceDiscussion) {
+        const row = this.node('div', 'wiki-source-file');
+        row.append(chip);
+        this.detail.sourceDiscussion(row, source, topicId);
+        host.append(row);
+      } else host.append(chip);
     }
   }
 
@@ -512,6 +526,7 @@ export class TopicKnowledge {
     const status = this.node('p', 'knowledge-status', 'Opening fact…');
     status.setAttribute('role', 'status');
     if (!read) {
+      if (this.detail?.closeDiscussion?.() === false) return;
       request = this.cardRequest = Symbol();
       this.cardId = id;
       this.cardTopicId = null;
@@ -520,8 +535,9 @@ export class TopicKnowledge {
       this.card.hidden = false;
       this.card.replaceChildren(close, status);
       if (this.detail) this.host.hidden = false;
+      if (this.detail?.layout) this.detail.layout.show(this.cardOpener);
+      else this.card.scrollIntoView({ block: 'nearest' });
       close.focus({ preventScroll: true });
-      this.card.scrollIntoView({ block: 'nearest' });
     }
     const current = () => this.active() && this.cardRequest === request;
     try {
@@ -544,15 +560,19 @@ export class TopicKnowledge {
         return;
       }
       const snapshot = JSON.stringify(fact);
-      if (read && this.cardSnapshot === snapshot) return;
-      this.cardSnapshot = snapshot;
-      this.cardTopicId = fact.topic_id;
+      if (read && this.cardSnapshot === snapshot) {
+        await this.detail?.refreshFileDiscussions?.();
+        return;
+      }
       if (read) {
         const focused = this.card.contains(this.doc.activeElement);
+        if (this.detail?.closeDiscussion?.() === false) return;
         request = this.cardRequest = Symbol();
         this.card.replaceChildren(close, status);
         if (focused) close.focus({ preventScroll: true });
       }
+      this.cardSnapshot = snapshot;
+      this.cardTopicId = fact.topic_id;
       status.textContent = '';
       const meta = this.node('div', 'knowledge-card-meta');
       const outcome = this.node('span', 'knowledge-outcome', fact.outcome.title);
@@ -562,7 +582,7 @@ export class TopicKnowledge {
       meta.append(outcome, state);
       if (fact.in_context) meta.append(this.contextMark());
       const sourceList = this.node('div', 'knowledge-source-list');
-      this.addSources(sourceList, fact.sources);
+      this.addSources(sourceList, fact.sources, false, fact.topic_id);
       this.moreSources(sourceList, fact, current, status);
       const content = this.detail ? this.node('div', 'knowledge-card-content') : this.card;
       if (this.detail) this.card.append(content);
@@ -592,7 +612,8 @@ export class TopicKnowledge {
         this.card.append(bar);
         if (actions) bar.firstElementChild.focus({ preventScroll: true });
       }
-      if (this.detail && !read) this.card.scrollIntoView({ block: 'nearest' });
+      if (this.detail?.layout) this.detail.layout.place();
+      else if (this.detail && !read) this.card.scrollIntoView({ block: 'nearest' });
       return fact;
     } catch (error) {
       if (!current()) return;
@@ -602,6 +623,7 @@ export class TopicKnowledge {
         this.cardRequest = this.searchRecheck = null;
         this.dialog?.close();
         if (this.detail && read) {
+          this.detail.closeDiscussion?.(true);
           this.closeCard();
           return;
         }
@@ -621,7 +643,7 @@ export class TopicKnowledge {
         const page = await this.readFact(fact.fact_id, fact.next_source_offset);
         if (!current()) return;
         more.remove();
-        this.addSources(host, page.sources);
+        this.addSources(host, page.sources, false, page.topic_id);
         if (page.next_source_offset > fact.next_source_offset) this.moreSources(host, page, current, status);
       } catch (error) {
         if (current()) status.textContent = error.message;
@@ -638,11 +660,13 @@ export class TopicKnowledge {
   }
 
   closeCard(restore = true) {
+    if (this.detail?.closeDiscussion?.() === false) return;
     this.cardRequest = null;
     this.cardId = this.cardTopicId = this.cardSnapshot = null;
     this.card.hidden = true;
     this.card.replaceChildren();
     if (this.detail) this.host.hidden = true;
+    this.detail?.layout?.hide();
     const opener = this.cardOpener;
     if (restore) {
       if (opener?.isConnected) opener.focus();
@@ -1054,7 +1078,7 @@ export class TopicKnowledge {
 
   dispose() {
     this.newWikiSheet?.dispose();
-    this.closeWiki(false);
+    this.closeWiki(false, true);
     this.abort.abort();
     this.factMenu?.close(false);
     this.dialog?.close();
