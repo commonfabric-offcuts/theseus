@@ -1363,5 +1363,5 @@ they can read its source. The deciding person receives
 
 The picture uses the reserved empty-section key in
 `knowledge_page_views` with kind `picture`. The initial reads look it up
-by that key and check the exact carrier, each page target by Wiki membership, and each row target
-in its indexed page section.
+by that key and check the exact carrier. Each page target uses Wiki
+membership and each row target uses its indexed page section.

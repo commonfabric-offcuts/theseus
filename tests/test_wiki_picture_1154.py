@@ -268,7 +268,7 @@ class WikiPictureCase(test_agent_verbs.AgentVerbCase):
                  "--file", self.media, "--alt", "A proposed map", "--operation", "offer-map")
         code, output, error = self.run_cli(*offer)
         self.assertEqual(code, 2, (output, error))
-        self.assertIn("INVALID_ARGUMENT", error)
+        self.assertEqual(json.loads(output)["error"]["code"], "INVALID_ARGUMENT")
         exact = self.run_cli(*offer, "--expected", "1")
         self.assertEqual(exact[0], 0, exact)
         self.assertEqual(exact, self.run_cli(*offer, "--expected", "1"))
