@@ -131,7 +131,7 @@ test('an older discussion read cannot reset a newer fact badge', async () => {
   const active = {
     subject: { ref: 'fact-1', kind: 'fact', topicId: 't1', label: 'Survey' },
     button, abort: new AbortController(), current: () => true, status: {},
-    list: { replaceChildren: () => {}, prepend: () => {}, querySelector: () => null },
+    list: { children: [], insertBefore: () => {}, replaceChildren: () => {}, prepend: () => {}, querySelector: () => null },
   };
   const loading = discussion.load(active);
   discussion.paintCount(button, 1, 'Survey');

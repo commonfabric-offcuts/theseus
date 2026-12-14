@@ -58,6 +58,27 @@ try {
     const nested = 'Nested CLI reply without a subject.';
     await control({ method: 'wiki_frame_cli_reply', parent: first.message_id, body: nested });
     await list.getByText(nested, { exact: true }).waitFor();
+    // A reply arriving keeps a held link's press, and the words being selected.
+    const sourced = await control({ method: 'wiki_frame_cli_reply', parent: first.message_id,
+      body: 'See the [staff report](https://example.test/report).' });
+    const link = list.getByRole('link', { name: /staff report/ }).last();
+    await link.waitFor();
+    await link.scrollIntoViewIfNeeded();
+    await page.evaluate(() => {
+      window.linkPresses = 0;
+      window.keepPress = event => { if (event.target.closest('a')) { window.linkPresses += 1; event.preventDefault(); } };
+      document.addEventListener('click', window.keepPress, true);
+    });
+    const held = await link.boundingBox();
+    await page.mouse.move(held.x + held.width / 2, held.y + held.height / 2);
+    await page.mouse.down();
+    const late = 'A reply that lands during a press.';
+    try {
+      await control({ method: 'wiki_frame_cli_reply', parent: sourced.message_id, body: late });
+      await list.getByText(late, { exact: true }).waitFor();
+    } finally { await page.mouse.up(); }
+    assert.equal(await page.evaluate(() => window.linkPresses), 1, 'a held link keeps its press when a reply arrives');
+    await page.evaluate(() => document.removeEventListener('click', window.keepPress, true));
     const words = await list.innerText();
     assert.ok(words.indexOf(reply) < words.indexOf(nested));
     assert.equal(await button.textContent(), '💬 1');

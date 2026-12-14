@@ -280,15 +280,27 @@ export class WikiDiscussions {
       const ordered = [...messages.values()].sort((a, b) => a.seq - b.seq);
       const display = JSON.stringify([ordered, next]);
       if (active.display !== display) {
-        const cards = ordered.map(item => this.controls.message(item));
-        if (next) {
-          const more = frame.button('More messages', () => {
-            more.disabled = true;
-            void this.more(active).finally(() => { more.disabled = false; });
-          }, 'wiki-control wiki-discussion-more');
-          cards.unshift(more);
+        // A message that hasn't changed keeps its own element, so a link held under the pointer
+        // and words being selected survive a reply arriving.
+        const kept = active.cards ?? new Map(), drawn = new Map();
+        for (const item of ordered) {
+          // Its place in the thread changes with every reply, and isn't drawn here.
+          const { stack_position, awaiting_reply, removal_action, ...shown } = item;
+          const words = JSON.stringify(shown), was = kept.get(item.id);
+          drawn.set(item.id, was?.words === words ? was : { words, node: this.controls.message(item) });
         }
-        list.replaceChildren(...cards);
+        active.cards = drawn;
+        const cards = [...drawn.values()].map(card => card.node);
+        if (next) {
+          active.more ??= frame.button('More messages', () => {
+            active.more.disabled = true;
+            void this.more(active).finally(() => { active.more.disabled = false; });
+          }, 'wiki-control wiki-discussion-more');
+          cards.unshift(active.more);
+        }
+        const wanted = new Set(cards);
+        for (const node of [...list.children]) if (!wanted.has(node)) node.remove();
+        cards.forEach((node, index) => { if (list.children[index] !== node) list.insertBefore(node, list.children[index] ?? null); });
         active.display = display;
       }
       status.textContent = '';
