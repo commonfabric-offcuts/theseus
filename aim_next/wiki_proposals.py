@@ -9,12 +9,13 @@ from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_
 from .delivery import _now_ms
 from .dossier_feed import dossier_title
 from .invite import name_key
-from .knowledge import RECALL_SECONDS, _knowledge_text
+from .knowledge import RECALL_SECONDS, _knowledge_names, _knowledge_text
 from .knowledge_pages import _label
 from .message_edit import reading, revision, withheld, words
 from .research_wikis import QUESTION_SECTION
 from .search_query import match_expression
 from .stacks import MEMBERS, StackRoots
+from .wiki_fact_links import PAGE_HAS_FACT_LINK
 from .wiki_notes import NOTE_PASSAGE_FIELDS, NOTE_SCOPE, NOTE_SOURCES, WikiNoteExcerpts
 
 
@@ -128,6 +129,7 @@ RETIRE_EMPTY_RECORDED_PAGES = """
     AND EXISTS (SELECT 1 FROM knowledge_wiki_pages WHERE page_id=p.id AND wiki_id=:wiki)
     AND NOT EXISTS (SELECT 1 FROM knowledge_wiki_pages WHERE page_id=p.id AND wiki_id!=:wiki)
     AND NOT EXISTS (SELECT 1 FROM knowledge_facts WHERE about=p.id)
+    AND NOT EXISTS (""" + PAGE_HAS_FACT_LINK.format(page="p.id") + """)
     RETURNING id
 """
 
@@ -206,13 +208,18 @@ class WikiProposals:
         target, args = envelope["target"], envelope["args"]
         fact_kind = args.get("kind", "fact")
         required = {"why", "source"} | ({"move"} if fact_kind == "move" else {"subject", "words"})
-        optional = {"placement", "task", "kind", "aside", "answers", "offered_for"}
+        optional = {"placement", "task", "kind", "aside", "answers", "offered_for", "names", "new_wiki"}
         if set(target) != {"wiki_id", "topic_id"} or required - args.keys() or args.keys() - required - optional:
             raise Refusal("INVALID_ARGUMENT", "Give a Wiki, origin topic, fact words, why, and source")
         wiki = self._proposal_wiki(db, actor, target["wiki_id"], writer_kind="agent")
         topic = self._topic(db, actor, target["topic_id"])
         if topic["workspace_id"] != wiki["workspace_id"]:
             raise Refusal("INVALID_ARGUMENT", "Choose an origin topic in the Wiki outcome")
+        if "new_wiki" in args and (
+            fact_kind != "fact" or args.keys() & {"placement", "task", "aside", "answers", "offered_for"}
+        ):
+            raise Refusal("INVALID_ARGUMENT", "A new Wiki suggestion needs a plain fact without a placement,"
+                         " task, set-aside reason, answer or Table offer")
         table_key = None
         if "offered_for" in args:
             page, section, _ = self._wiki_table_scope(db, actor, wiki, args["offered_for"])
@@ -254,12 +261,17 @@ class WikiProposals:
                 raise Refusal("FACT_STATE", "An answer needs a current question")
             answer_id = question["id"]
         aside_reason = _knowledge_text(args["aside"], "Set-aside reason", required=True) if "aside" in args else None
+        names = _knowledge_names(args.get("names", []))
         state = "set_aside" if aside_reason is not None else "proposed"
         kind, ref, dossier, passage = self._proposal_source(db, actor, topic, args["source"])
         now = _now_ms()
         affected = []
-        page_spec = None
-        if fact_kind == "question" and (wiki["mode"] == "learns" or "placement" not in args):
+        page_spec = suggestion = None
+        if "new_wiki" in args:
+            suggestion = self._wiki_suggestion_for_proposal(db, wiki, args["new_wiki"])
+            state = "suggested"
+            placement = (None, None, None, None)
+        elif fact_kind == "question" and (wiki["mode"] == "learns" or "placement" not in args):
             if args.keys() & {"placement", "task", "offered_for"}:
                 raise Refusal("INVALID_ARGUMENT", "A Frontier question belongs on the Wiki Home page")
             wiki = self._research_wiki(db, actor, wiki["id"])
@@ -284,15 +296,18 @@ class WikiProposals:
         fact_id, change = self._insert_knowledge_fact(
             db, actor, envelope["operation_id"], wiki["workspace_id"], topic["id"],
             (dossier, "task" if task_fields is not None else fact_kind, subject, words, ""), {(kind, ref): ""}, 0, now,
-            placement=placement, state=state, why=why, aside_reason=aside_reason,
+            placement=placement, state=state, why=why, aside_reason=aside_reason, names=names,
         )
         if task_fields is not None:
             self._set_wiki_task_fields(db, fact_id, *task_fields)
         if passage is not None:
             db.execute("UPDATE knowledge_sources SET revision=?,line_start=?,line_end=? WHERE fact_id=? AND kind=? AND ref=?",
                        (*passage, fact_id, kind, ref))
-        db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'proposed_for','wiki',?)",
-                   (fact_id, wiki["id"]))
+        if suggestion is None:
+            db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'proposed_for','wiki',?)",
+                       (fact_id, wiki["id"]))
+        else:
+            self._link_wiki_suggestion(db, wiki, fact_id, suggestion)
         if aside_reason is not None:
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'set_aside_by','actor',?)",
                        (fact_id, actor))
@@ -311,7 +326,10 @@ class WikiProposals:
         self._signal_knowledge_topic(db, topic["id"])
         if wiki["topic_id"] != topic["id"]:
             self._signal_knowledge_topic(db, wiki["topic_id"])
-        return {"fact_id": fact_id, "fact_revision": 1, "state": state}, affected + [change]
+        result = {"fact_id": fact_id, "fact_revision": 1, "state": state}
+        if suggestion is not None:
+            result["suggestion_id"] = suggestion[0]
+        return result, affected + [change]
 
     def _keeps_offer_placement(self, db, actor, wiki, args):
         placement = args.get("placement")
@@ -751,6 +769,7 @@ class WikiProposals:
         db.execute("UPDATE knowledge_facts SET state=?,aside_reason=?,revision=revision+1 WHERE id=?",
                    (after, reason, fact["id"]))
         if not dismiss:
+            self._unlink_wiki_suggestion(db, fact["id"])
             db.execute("DELETE FROM knowledge_links WHERE fact_id=? AND rel='set_aside_by' AND target_kind='actor'",
                        (fact["id"],))
         if wiki["topic_id"] != fact["topic_id"]:

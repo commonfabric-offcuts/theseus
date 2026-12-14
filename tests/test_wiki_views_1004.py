@@ -119,6 +119,28 @@ class WikiViewsCase(ReaderCase):
         next_page = self.read_view("Quotes", wiki_id=self.wiki, cursor=page["next_cursor"])
         self.assertEqual([item["page_id"] for item in next_page["items"]], [self.page, later])
 
+    def test_learns_table_uses_its_keeper_with_or_without_an_outcome_research_agent(self):
+        records = self.wiki
+        learns = self.committed(self.command("wiki.create", {
+            "name": "Research", "purpose": "learns", "keeper_id": "agent-a",
+        }, {"topic_id": "t1"}))["wiki_id"]
+        self.wiki = learns
+        self.include(self.page, 1)
+        self.committed(self.setting("table", "Quotes"))
+        for default in ("agent-b", None):
+            with self.subTest(default=default):
+                self.committed(self.command("knowledge.research_agent", {"agent_id": default}, {"workspace_id": "w1"}))
+                self.assertEqual(self.read_view("Quotes", wiki_id=learns)["research_agent"]["id"], "agent-a")
+                record_agent = self.read_view("Quotes", wiki_id=records)["research_agent"]
+                self.assertEqual(record_agent["id"] if record_agent else None, default)
+                self.assertIsNone(self.read_view("Quotes", wiki_id=learns, actor="agent-a")["research_agent"])
+                request = self.committed(self.command("knowledge.research", {
+                    "query": "Find another supplier",
+                    "table": {"wiki_id": learns, "page_id": self.page, "section": "Quotes"},
+                }, {"workspace_id": "w1"}))
+                self.assertEqual(self.sql("SELECT addressees FROM messages WHERE id=?", (request["message_id"],)),
+                                 [('["agent-a"]',)])
+
     def test_table_research_routes_sourced_options_to_the_originating_table(self):
         self.committed(self.setting("table", "Quotes", columns=["Price", "Status"],
                                     filter={"page_kind": "Vendor"}))

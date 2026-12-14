@@ -159,6 +159,10 @@ try {
     [{ kind: 'page', ref: pages['Sam Rivera'] }, { kind: 'wiki', ref: wiki }]);
   report.checks.push('Keeper name and no-keeper state, removable subject, and durable addressed Tell');
 
+  assert.equal((await control({ method: 'wiki_archivist_new_wiki', wiki, keeper, message_id })).status, 'committed');
+  const suggestions = await view('knowledge_wiki_suggestions', { wiki_id: wiki });
+  assert.equal(suggestions.items.length, 1);
+  assert.equal(suggestions.items[0].name, 'Shorebirds');
   const proposed = await control({ method: 'wiki_archivist_offer', wiki, keeper, passport, message_id,
     page_id: pages['Sam Rivera'] });
   assert.equal(proposed.length, 3);
@@ -167,6 +171,9 @@ try {
   const travel = frame.getByRole('tab', { name: 'Travel', exact: true });
   await rows.nth(2).waitFor();
   assert.equal(await rows.count(), 3);
+  assert.equal(await card.getByRole('region', { name: 'Possible new wikis' }).count(), 0);
+  assert.equal(coldReads.filter(name => name === 'knowledge_wiki_suggestions').length, 0,
+    'page-scoped offers make no banner reads even when a suggestion exists');
   assert.equal(await travel.count(), 0);
   await card.getByRole('button', { name: 'Not now', exact: true }).click();
   await card.waitFor({ state: 'hidden' });

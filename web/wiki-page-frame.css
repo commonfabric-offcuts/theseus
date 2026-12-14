@@ -6,7 +6,7 @@
   --knowledge-accent: #6cc3b0;
   --knowledge-amber: #e2b45f;
 }
-:root[data-look=paper] .topic-knowledge .wiki-page-frame { --knowledge-amber: #b27a17; color-scheme: light; }
+:root[data-look=paper] .topic-knowledge .wiki-page-frame { color-scheme: light; }
 :root[data-look=paper] .wiki-page-frame input[type=checkbox]{color-scheme:light}
 /* The page paints its own surface, so shared controls inside it take its colors too. */
 .topic-knowledge .wiki-page-frame {
@@ -142,6 +142,11 @@
   background: transparent;
   color: var(--knowledge-ink);
   border-color: var(--knowledge-line);
+}
+.wiki-page-frame :is(button:disabled, button[aria-disabled=true]) {
+  color: var(--knowledge-muted);
+  background: var(--soft);
+  opacity: 1;
 }
 .wiki-search { min-width: 2.25rem; }
 .wiki-search-glyph {
@@ -462,7 +467,25 @@ body:has(.wiki-proposal-queue, .wiki-page-offer) .wiki-proposal-notice { bottom:
 .wiki-page-offer :is(.wiki-proposal-copy, .wiki-proposal-evidence) { grid-column: 2; }
 .wiki-page-offer .wiki-proposal-evidence { justify-content: start; }
 .wiki-page-offer .wiki-proposal-why { padding: 0; background: none; }
-.topic-knowledge .wiki-offer-record:enabled {
+
+.wiki-proposal-actions[hidden] { display: none; }
+.wiki-suggestion-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem .9rem;
+  padding: .65rem .8rem;
+  border: 1px solid var(--knowledge-line);
+  border-radius: .5rem;
+  overflow-wrap: anywhere;
+}
+
+.wiki-suggestion-words { flex: 1 1 14rem; min-width: 0; }
+.wiki-suggestion-words > * { margin: 0; }
+.wiki-suggestion-words > .wiki-suggestion-name { margin-block: .15rem; }
+.wiki-suggestion-count { color: var(--knowledge-muted); font-size: .85rem; line-height: 1.4; }
+.topic-knowledge .wiki-offer-record:enabled,
+.topic-knowledge .wiki-suggestion-start:enabled {
   border-color: var(--knowledge-accent);
   background: var(--knowledge-accent);
   color: var(--knowledge-paper);
@@ -654,3 +677,14 @@ body:has(.wiki-proposal-queue, .wiki-page-offer) .wiki-proposal-notice { bottom:
 }
 
 .wiki-keeper-status { font-size: .875rem; }
+
+.wiki-suggestion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+
+.wiki-suggestions { margin-block: .75rem; }
+.wiki-suggestion-more { margin-block-start: .35rem; color: var(--knowledge-muted); }
+.wiki-suggestion-other { margin-block: .2rem .4rem; padding-inline-start: 1.5rem; }
+.wiki-suggestion-other button { white-space: normal; overflow-wrap: anywhere; text-align: start; }

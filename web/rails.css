@@ -19,7 +19,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 #outline[hidden],#things[hidden],.things-backdrop[hidden],#things-open,#outline-elsewhere{display:none}
 
 /* ---- The outline ---- */
-.outline{margin-top:.2rem}
+.outline{margin-top:.2rem;--rail-selection-line:#488c83}
 .ol-sums{display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 1rem}
 .ol-sums .chip{min-height:2.25rem;padding:.2rem .7rem;font-size:.82rem;cursor:pointer}
 .ol-sums .chip .n{font-weight:700;margin-right:.25rem}
@@ -69,6 +69,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-folder-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ol-folder-marks{display:inline-flex;align-items:center;gap:.2rem;flex:none}
 .ol-folder-marks .unread-count{color:var(--muted)}
+.ol-folder-name[aria-selected=true] .unread-count{color:var(--count-ink)}
 .ol-folder-marks .topic-state.mine{color:var(--highlight-text);font-weight:650}
 @media(pointer:fine) and (hover:hover) and (min-width:761px){:root:not([data-rail-roomy]) .ol-folder{--folder-header-height:1.5rem;--folder-action-width:1.45rem}:root:not([data-rail-roomy]) .ol-folder-name{padding-block:0}}
 .ol-folder-body{margin-inline-start:.95rem;padding-inline-start:.35rem;border-inline-start:1px solid var(--line)}
@@ -120,6 +121,11 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
   .ol-folder-create-buttons>.ol-pencil[aria-expanded=true]{background:var(--folder-create-fill,var(--rail-hover,var(--row-hover)))}
   /* Keep the creation controls on the same fill as the selected rail row. */
   .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions{--folder-create-fill:#164b48}
+  /* Continue the selected row's edge across the creation controls' fill. */
+  .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions>.ol-folder-create-buttons{position:relative}
+  .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions>.ol-folder-create-buttons::after{
+    content:"";position:absolute;inset:0;border-block:1px solid var(--rail-selection-line);pointer-events:none
+  }
   .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions .ol-pencil:hover:not([aria-expanded=true]){
     background:color-mix(in srgb,var(--folder-create-fill) 85%,currentColor)
   }
@@ -651,7 +657,7 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
 /* A shared topic can be selected from any drawn home or alias. */
 #rail #outline .ol-topics :is(.nav-item,.ol-folder-name)[aria-selected=true] {
   background:#164b48;
-  box-shadow:inset 0 0 0 1px #488c83;
+  box-shadow:inset 0 0 0 1px var(--rail-selection-line);
   color:#f5fffc;
   --muted:#b7dcd5;
 }
