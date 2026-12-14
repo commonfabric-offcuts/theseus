@@ -263,9 +263,11 @@ try {
       assert.equal(await prose.locator('.wiki-discussion-button').count(), 0);
 
       const name = prose.getByRole('button', { name: 'Lena Grove', exact: true });
+      await name.focus();
       await pressThrough(name, 'name', 'A new fact arrived during the marked-name press.');
       await frame.getByRole('dialog', { name: 'Lena Grove', exact: true }).getByText('No page yet').waitFor();
       await name.press('Escape');
+      await frame.getByRole('dialog', { name: 'Lena Grove', exact: true }).waitFor({ state: 'hidden' });
       await press(prose.getByRole('button', { name: 'View fact: Lena Grove arrives tomorrow.', exact: true }));
       await factCard.getByText('Lena Grove arrives tomorrow.', { exact: true }).waitFor();
       await closeCard.click();

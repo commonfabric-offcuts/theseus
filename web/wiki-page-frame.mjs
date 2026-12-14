@@ -924,7 +924,7 @@ export class WikiPageFrame {
     }
   }
 
-  restoreNameOpener(list) {
+  restoreNameOpener(list, focus) {
     const state = this.nameOpener;
     if (!state || state.trigger.isConnected) return;
     const old = state.trigger.closest('[data-marked-fact]');
@@ -934,7 +934,10 @@ export class WikiPageFrame {
     const trigger = line?.querySelectorAll('.wiki-fact-name')[index];
     const restore = trigger?.textContent === state.trigger.textContent;
     this.closeName?.();
-    if (restore) void this.openName(state.name, trigger.parentElement, trigger);
+    if (restore) {
+      if (focus) trigger.focus({ preventScroll: true });
+      void this.openName(state.name, trigger.parentElement, trigger);
+    }
   }
 
   restoreFactOpener(list, opener) {
@@ -988,7 +991,7 @@ export class WikiPageFrame {
         : this.view('knowledge_page', args, controller.signal, current));
       if (!current()) return;
       if (answer.page.id !== page.id) throw Error('The facts belong to a different page.');
-      let questionFocus, opener, openerList, retained;
+      let questionFocus, opener, openerList, retained, nameFocus;
       if (!cursor) {
         if (refresh && !await this.canPaintWikiList(list, current)) return;
         const keeper = this.wiki.keeper;
@@ -1006,6 +1009,7 @@ export class WikiPageFrame {
         if (refresh) {
           const focus = this.doc.activeElement;
           if (focus?.closest('.wiki-question-controls') && list.contains(focus)) questionFocus = focus;
+          nameFocus = this.nameOpener?.trigger.parentElement.contains(focus);
           opener = this.card.cardOpener;
           if (list.contains(opener)) openerList = opener.closest('.wiki-section-prose, .wiki-section-fields');
           retained = resetWikiSectionFacts(this, list, section, answer.items);
@@ -1014,7 +1018,7 @@ export class WikiPageFrame {
       status.remove();
       if (answer.items.length) appendWikiSectionFacts(this, list, section, answer.items, countedAt, retained);
       this.recoverQuestionActions(list);
-      this.restoreNameOpener(list);
+      this.restoreNameOpener(list, nameFocus);
       this.restoreFactOpener(openerList, opener);
       if (placed && !cursor) placed.hidden = !list.childElementCount;
       if (questionFocus?.isConnected) questionFocus.focus({ preventScroll: true });
