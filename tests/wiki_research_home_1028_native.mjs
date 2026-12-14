@@ -130,9 +130,7 @@ try {
   await frontier(paused).getByRole('button', { name: 'Keep' }).click();
   await home.getByRole('button', { name: 'Retry', exact: true }).waitFor();
   const conceptRow = home.locator('.research-home-link').filter({ hasText: 'Tidal flow' });
-  await conceptRow.scrollIntoViewIfNeeded();
-  const conceptBounds = await conceptRow.boundingBox();
-  await page.mouse.click(conceptBounds.x + conceptBounds.width - 12, conceptBounds.y + conceptBounds.height / 2);
+  await conceptRow.click({ position: { x: 6, y: 16 } });
   await panel.getByRole('heading', { name: 'Tidal flow', exact: true }).waitFor();
   let refuseHomeRead = true;
   await page.route('**/api/view', async route => {
