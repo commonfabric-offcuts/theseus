@@ -1027,9 +1027,18 @@ def main():
                             "attachments": [], "references": [],
                         }, {"item_id": item, "owner_scope": {"kind": "workspace", "id": "w1"}}, {"item_revision": 0})
                         log = "wiki-panels-log"
-                        with sqlite3.connect(str(path)) as fixture_db:
-                            fixture_db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) "
-                                               "VALUES (?,'w1','Harbor log',?,1)", (log, actor))
+                        log_topic = {"topic_id": log}
+                        log_draft = {"draft_id": "wiki-panels-log-draft"}
+                        committed("draft.save", "log-save", {
+                            "source_ref": {"kind": "new_topic", "id": log, "workspace_id": "w1"},
+                            "generation": "wiki-panels-log-generation", "topic_id": log, "body": "Harbor log.",
+                            "opening": {"workspace_id": "w1", "title": "Harbor log", "participants": []},
+                        }, log_draft, {"draft_revision": 0})
+                        submission = "wiki-panels-log-submission"
+                        committed("submission.prepare", "log-prepare", {
+                            **log_draft, "submission_id": submission, "send_operation_id": "wiki-panels-log-send",
+                        }, log_topic, {"draft_revision": 1})
+                        committed("topic.create_and_send", "log-send", {"submission_id": submission}, log_topic)
                         log_note = "wiki-panels-log-note"
                         committed("memory.create", "log-mention", {
                             "title": "Harbor log excerpt", "body": f"Compare [Main Harbor](?wiki_page={page}).",
