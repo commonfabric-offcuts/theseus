@@ -51,6 +51,7 @@ COMMANDS = {
     "wiki.create": "_command_wiki_create",
     "wiki.update": "_command_wiki_update",
     "wiki.ran": "_command_wiki_ran",
+    "wiki.tell_keeper": "_command_wiki_tell_keeper",
     "wiki.file_dossier": "_command_wiki_file_dossier",
     "wiki.reading_mode_set": "_command_wiki_reading_mode_set",
     "knowledge.wiki_questions": "_command_knowledge_wiki_questions",
@@ -289,7 +290,7 @@ for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_
 for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
-EXPECTED["wiki.create"] = EXPECTED["wiki.ran"] = EXPECTED["wiki.file_dossier"] = set()
+EXPECTED["wiki.create"] = EXPECTED["wiki.ran"] = EXPECTED["wiki.tell_keeper"] = EXPECTED["wiki.file_dossier"] = set()
 for kind in ("wiki.update", "wiki.reading_mode_set"):
     EXPECTED[kind] = {"topic_revision"}
     REQUIRED_EXPECTED[kind] = "topic_revision"
