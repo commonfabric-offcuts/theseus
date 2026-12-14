@@ -197,7 +197,9 @@ export class WikiDiscussions {
       event.stopPropagation();
       void this.fold();
     });
-    this.controls.watchTopic?.(subject.topicId, active.abort.signal, active.current, () => this.refresh());
+    if (subject.watchSourceTopic) {
+      this.controls.watchTopic?.(subject.topicId, active.abort.signal, active.current, () => this.refresh());
+    }
     await this.load(active);
     if (!active.current()) return;
     try {

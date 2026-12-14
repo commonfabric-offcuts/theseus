@@ -268,7 +268,10 @@ export class ResearchHome {
     const entry = kept ?? { row: this.node('li', 'research-home-row'), content: null };
     if (!kept) {
       entry.row.dataset.questionId = entry.row.dataset.factRow = item.id;
-      entry.subject = { kind: 'fact', ref: item.id, topicId: item.topic_id, label, count, unread: unread_count };
+      entry.subject = {
+        kind: 'fact', ref: item.id, topicId: item.topic_id, label, count, unread: unread_count,
+        watchSourceTopic: true,
+      };
       entry.button = this.discussions?.attach(entry.row, entry.subject);
       if (entry.button) entry.button.dataset.researchFocus = 'question-discussion:' + item.id;
     }
