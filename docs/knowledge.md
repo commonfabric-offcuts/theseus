@@ -246,7 +246,8 @@ An exact current name or a current name that begins with the same whole words
 requires `allow_duplicate: true`. Undo names the creator's recorded operation
 and retires both the page and its Notes together if they still match what was
 created. An edited page, edited Notes, or a page used by another Wiki, a fact,
-or a current Notebook revision keeps its work.
+or a current Notebook revision keeps its work. Undo also preserves a page
+and its Notes when a fact cites those Notes.
 
 `knowledge_page` takes `page_id` and returns `page` plus paged `items`
 with the readable fact values and their revisions. Pass `history: true` to

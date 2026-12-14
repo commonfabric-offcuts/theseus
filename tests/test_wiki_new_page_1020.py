@@ -95,6 +95,31 @@ class WikiNewPageCase(ReaderCase):
         self.committed(self.undo('wiki-create-linked'))
         self.assertEqual(self.contents(), [])
 
+    def test_recorded_fact_citation_keeps_the_page_and_its_notes(self):
+        instructions = 'Harbor hours\nThe ferry boards at the east dock.'
+        made = self.committed(self.create('Ferry', 'wiki-create-cited', instructions=instructions))
+        source = {'kind': 'page', 'ref': made['notes_page_id'], 'revision': 1, 'line_start': 2, 'line_end': 2}
+        proposal = self.committed(self.command('knowledge.propose', {
+            'subject': 'Ferry boarding', 'words': 'The ferry boards at the east dock.',
+            'why': 'The harbor Notes give the boarding location.', 'source': source,
+        }, {'wiki_id': self.wiki, 'topic_id': 't1'}, actor='agent-a'))
+        self.committed(self.command('knowledge.record_proposed', {
+            'facts': [{'fact_id': proposal['fact_id'], 'fact_revision': 1}],
+        }, {'wiki_id': self.wiki}))
+        fact_args = {'fact_id': proposal['fact_id']}
+        fact = self.store.view('owner', 'knowledge_fact', fact_args)['fact']
+        self.assertEqual(fact['state'], 'current')
+        self.assertEqual([{key: citation[key] for key in source} for citation in fact['sources']], [source])
+
+        self.committed(self.create('Unfiled timetable', 'wiki-create-uncited'))
+        self.committed(self.undo('wiki-create-uncited'))
+        self.rejected(self.undo('wiki-create-cited'), 'REVISION_CONFLICT')
+        self.assertEqual([row['id'] for row in self.contents()], [made['page_id']])
+        notes = self.store.view('owner', 'memory_current', {'item_id': made['notes_page_id']})
+        self.assertEqual(notes['body'], instructions)
+        self.assertFalse(notes['deleted'])
+        self.assertEqual(self.store.view('owner', 'knowledge_fact', fact_args)['fact']['sources'], fact['sources'])
+
     def test_member_can_read_the_photo_through_notes_and_an_outside_actor_cannot(self):
         png = (Path(__file__).parent / 'fixtures' / 'media' / 'one.png').read_bytes()
         self.ready('page-portrait', png, content_type='image/png')

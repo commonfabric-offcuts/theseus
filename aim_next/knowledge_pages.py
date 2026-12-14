@@ -160,6 +160,8 @@ class WikiPages(WikiNotes):
         if (any(page[key] != created[key] for key in ("name", "kind", "notes_page_id", "photo_ref")) or
                 page["done_ms"] is not None or notes["current_revision"] != created["notes_revision"] or
                 db.execute("SELECT 1 FROM knowledge_facts WHERE about=? LIMIT 1", (page["id"],)).fetchone() or
+                db.execute("SELECT 1 FROM knowledge_sources INDEXED BY knowledge_source_ref "
+                           "WHERE kind='page' AND ref=? LIMIT 1", (created["notes_page_id"],)).fetchone() or
                 db.execute("SELECT 1 FROM knowledge_page_views WHERE page_id=? LIMIT 1", (page["id"],)).fetchone() or
                 db.execute("SELECT 1 FROM knowledge_wiki_pages WHERE page_id=? AND wiki_id<>? LIMIT 1",
                            (page["id"], wiki["id"])).fetchone() or
