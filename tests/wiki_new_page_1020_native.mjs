@@ -20,7 +20,8 @@ const finishReads = async page => {
   const reads = pageReads.get(page);
   const expires = Date.now() + 4000;
   while (reads.size && Date.now() < expires) await new Promise(resolve => setTimeout(resolve, 40));
-  assert.equal(reads.size, 0, 'Wiki fixture still has reads in progress before navigation');
+  assert.deepEqual([...reads].map(request => request.postDataJSON().name), [],
+    'Wiki fixture still has reads in progress before navigation');
 };
 try {
   const { origin } = await control({ method: 'ready' });
@@ -231,7 +232,6 @@ try {
   committed(await titled);
   await frame.getByRole('heading', { name: 'Dr. Priya Patel', exact: true }).waitFor();
   assert.equal(await frame.locator('.wiki-page-avatar').textContent(), 'PP');
-  await finishReads(page);
   if (marked) {
     report.phase = 'create from an unlinked name and undo only the links';
     await frame.getByRole('button', { name: /^Milo\b/ }).click();
@@ -255,29 +255,33 @@ try {
     await frame.getByRole('button', { name: 'Link 2', exact: true }).click();
     const linked = committed(await link);
     assert.deepEqual(new Set(linked.facts.map(fact => fact.fact_id)), new Set([mention, unplaced]));
-    await page.getByText('Linked 2 facts to “' + marked + '”', { exact: true }).waitFor();
+    const notice = page.locator('.kept-dossier-toast').filter({ hasText: 'Linked 2 facts to “' + marked + '”' });
+    await notice.waitFor();
     assert.equal(await page.getByText('Made page “' + marked + '”', { exact: true }).count(), 0);
     const linkedFrom = () => view('knowledge_page_linked_from', { page_id: created.page_id });
-    assert.equal((await linkedFrom()).items.find(fact => fact.fact_id === mention).original_page.page_id, original);
-    assert.equal((await linkedFrom()).items.find(fact => fact.fact_id === unplaced).original_page, null);
-    await page.screenshot({ path: join(output, 'linked-notes.png') });
-    const unlink = receipt('knowledge.page_link_undo');
-    await page.getByRole('button', { name: 'Undo', exact: true }).click();
-    assert.equal(committed(await unlink).linked, false);
+    const linkedItems = (await linkedFrom()).items;
+    const [unlink] = await Promise.all([
+      receipt('knowledge.page_link_undo'), notice.getByRole('button', { name: 'Undo', exact: true }).click(),
+    ]);
+    assert.equal(committed(unlink).linked, false);
+    assert.equal(linkedItems.find(fact => fact.fact_id === mention).original_page.page_id, original);
+    assert.equal(linkedItems.find(fact => fact.fact_id === unplaced).original_page, null);
     assert.deepEqual((await linkedFrom()).items, []);
     assert.equal((await view('knowledge_page', { page_id: created.page_id })).page.state, 'current');
     assert.equal((await view('knowledge_page', { page_id: original })).items.some(fact => fact.fact_id === mention), true);
     const draft = committed(await control({ method: 'wiki_frame_description_offer', wiki, keeper, page: created.page_id,
       note: created.notes_page_id, revision: created.notes_revision }));
     const review = frame.getByRole('button', { name: 'Archivist drafted 1 fact from your description · Review', exact: true });
+    await review.waitFor();
+    await page.screenshot({ path: join(output, 'draft-review.png'), animations: 'disabled' });
     await review.click();
     await page.getByRole('dialog').getByText('Tuesday mornings', { exact: true }).waitFor();
     assert.equal((await view('knowledge_fact', { fact_id: draft.fact_id })).fact.state, 'proposed');
     await page.keyboard.press('Escape');
     report.verified.push('The keeper receives the saved description and its facts stay proposed when the reader opens Review');
-    await finishReads(page);
     report.verified.push('An unlinked marked name prefills Create, and Link Undo keeps the new page and original placement');
   }
+  await finishReads(page);
   await page.close();
 
   const phone = await wikiUI(390, 750);
