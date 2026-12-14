@@ -365,7 +365,7 @@ VIEWS = {
     "agent_roles": {"actor_id", "before_version", "limit"},
     "agent_invitation": {"workspace_id", "actor_id"},
     "role_stations": {"workspace_id"},
-    "search": {"query", "workspace_id", "topic_id", "wiki_id", "everywhere", "kinds", "limit", "more",
+    "search": {"query", "workspace_id", "topic_id", "wiki_id", "all_wikis", "everywhere", "kinds", "limit", "more",
                "include_set_aside"},
     "agent_prompt": {"actor_id", "version"},
     "agent_prompt_history": {"actor_id", "cursor", "limit"},
