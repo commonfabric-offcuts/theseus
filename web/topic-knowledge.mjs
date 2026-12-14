@@ -588,6 +588,7 @@ export class TopicKnowledge {
       if (this.detail) this.card.append(content);
       content.append(meta, this.node('p', 'knowledge-card-words', fact.words));
       this.cardField(content, 'Sources', sourceList);
+      if (fact.kind === 'task') this.taskHistory(content, fact.fact_id, current);
       this.cardField(content, 'Added', (fact.added_by?.name ?? fact.author_id) + ' · ' + date.format(fact.created_ms));
       if (fact.used_by.length) this.cardField(content, 'Used by', fact.used_by.map(use => use.actor?.name ?? use.user_id).join(', '));
       if (fact.replaced_by) this.cardField(content, 'Replaced by', this.factButton(fact.replaced_by));
@@ -633,6 +634,36 @@ export class TopicKnowledge {
       this.card.replaceChildren(close, status);
       status.textContent = error.message || 'Couldn’t open the fact.';
     }
+  }
+
+  taskHistory(content, factId, current) {
+    const history = this.node('div', 'knowledge-task-history');
+    const rows = this.node('ul', '');
+    const status = this.node('p', 'knowledge-status');
+    status.setAttribute('role', 'status');
+    let cursor = null;
+    const more = this.button('Show history', async () => {
+      more.disabled = true;
+      try {
+        const page = await this.view('knowledge_task_history', { fact_id: factId, ...(cursor ? { cursor } : {}) });
+        if (!current()) return;
+        if (page.fact_id !== factId || page.partial) throw Error('Task history could not be confirmed.');
+        for (const entry of page.items) rows.append(this.node('li', '',
+          (entry.act === 'task_checked' ? 'Checked' : 'Unchecked') + ' by ' + entry.name + ' · ' + date.format(entry.at_ms)));
+        cursor = page.next_cursor;
+        more.hidden = !cursor;
+        more.textContent = 'More history';
+        status.textContent = rows.children.length ? '' : 'No completion changes yet.';
+        if (!cursor) {
+          history.tabIndex = -1;
+          history.focus({ preventScroll: true });
+        }
+      } catch (error) {
+        if (current()) status.textContent = error.message || 'Couldn’t read task history.';
+      } finally { more.disabled = false; }
+    }, 'knowledge-outline');
+    history.append(rows, status, more);
+    this.cardField(content, 'History', history);
   }
 
   moreSources(host, fact, current, status) {

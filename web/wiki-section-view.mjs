@@ -10,7 +10,7 @@ const dateInput = value => {
 };
 
 export class WikiSectionView {
-  constructor({ host, render, more, page, section, card, tellArchivist, canTellArchivist, keeperName, tellUnavailable, refresh }) {
+  constructor({ host, render, more, page, section, card, tellArchivist, canTellArchivist, keeperName, tellUnavailable, refresh, controls }) {
     Object.assign(this, { host, render, more, page, section, card, tellArchivist, refresh });
     const bar = this.node('div', 'wiki-view-bar');
     this.heading = this.node('h3', 'knowledge-small-caps', section);
@@ -40,6 +40,11 @@ export class WikiSectionView {
     this.status.setAttribute('role', 'status');
     this.moreButton = this.button('More rows', () => this.loadMore());
     this.host.replaceChildren(bar, this.body, this.status, this.moreButton);
+    if (controls) {
+      const actions = this.node('div');
+      this.host.append(actions);
+      this.controls = controls(actions);
+    }
     this.gear.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || this.popover.hidden) return;
       event.stopPropagation();
@@ -78,10 +83,11 @@ export class WikiSectionView {
   }
 
   update(answer, append) {
+    if (this.controls?.holding()) return;
     const { view, items, next_cursor } = answer;
     const changed = this.view?.view_revision !== view.view_revision;
     const rows = append ? [...this.items, ...items] : items;
-    const now = view.kind === 'timeline' ? new Date() : null;
+    const now = view.kind === 'timeline' || view.kind === 'checklist' ? new Date() : null;
     const today = now && Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
     const snapshot = JSON.stringify([view, rows, next_cursor, today]);
     if (snapshot !== this.snapshot) {
@@ -89,16 +95,20 @@ export class WikiSectionView {
       this.view = view;
       this.items = rows;
       this.cursor = next_cursor;
-      const focused = this.body.contains(this.host.ownerDocument.activeElement)
-        ? this.host.ownerDocument.activeElement.dataset.factId : null;
+      const focused = this.host.ownerDocument.activeElement;
+      const focusedRow = this.body.contains(focused) && focused.dataset.factId;
       this.render({
-        host: this.body, view, items: rows, hasMore: Boolean(next_cursor), today,
+        host: this.body, view, items: rows, hasMore: Boolean(next_cursor), today, now: now?.getTime(),
+        ...this.controls?.renderProps,
         openFact: (id, opener) => this.card.showCard(id, opener),
         openSource: (source, opener) => this.card.openSource(source, opener),
         addSources: (host, sources) => this.card.addSources(host, sources),
       });
-      if (focused) [...this.body.querySelectorAll('[data-fact-id]')]
-        .find(button => button.dataset.factId === focused)?.focus({ preventScroll: true });
+      if (focusedRow) [...this.body.querySelectorAll('[data-fact-id]')]
+        .find(control => control.dataset.factId === focusedRow && control.tagName === focused.tagName)
+        ?.focus({ preventScroll: true });
+      const heading = this.controls?.heading(rows, Boolean(next_cursor));
+      if (heading && this.heading.textContent !== heading) this.heading.textContent = heading;
     }
     if (changed) this.showSettings();
     this.moreButton.hidden = !next_cursor;
