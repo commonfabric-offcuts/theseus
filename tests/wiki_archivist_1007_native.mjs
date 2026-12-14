@@ -95,7 +95,7 @@ try {
     }
     assert(keptWords, label + ' replaced its unchanged words during a press');
   };
-  await frame.getByText('Passport ending 0123').waitFor();
+  await frame.locator('.wiki-section-prose').getByText('Passport ending 0123', { exact: true }).waitFor();
   await pressDuringRefresh(tell, 'Taylor Rivera');
   const sheet = page.locator('#new-message-sheet');
   const subject = sheet.getByRole('button', { name: 'Remove subject: Sam Rivera' });
