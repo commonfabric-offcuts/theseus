@@ -136,7 +136,8 @@ class WikiFrameViews:
         return _bounded_page({'instance_id': self.instance_id, 'wiki': info,
                               'topic_revision': topic['version'], 'can_manage': self._wiki_may_create(db, topic, actor),
                               'page_count': page_count, 'proposed_count': proposed_count,
-                              'has_set_aside': has_set_aside},
+                              'has_set_aside': has_set_aside,
+                              'has_suggestions': self._has_open_wiki_suggestions(db, wiki)},
                              rows, limit, dict, lambda row: [row['position'], row['id']])
 
     def _view_knowledge_wiki_sections(self, db, actor, args):

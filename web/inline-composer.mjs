@@ -516,7 +516,8 @@ export class InlineComposer {
     }
     const agentLabel = this.agentDay ? `Message ${this.agentDay.name}` : null;
     this.$('writing-title').textContent = agentLabel ?? (this.cardReply ? 'Reply' : searching ? 'Search this outcome' : conversing ? 'Conversation' : note ? this.noteTarget ? 'Add a Notebook card' : 'New Notebook page' : 'New message');
-    this.field.setAttribute('aria-label', agentLabel ?? (this.cardReply ? 'Reply' : conversing ? 'Conversation' : note ? 'Note' : 'New message'));
+    this.field.setAttribute('aria-label', agentLabel ?? (this.cardReply ? this.callbacks.replyLabel ?? 'Reply' :
+      conversing ? 'Conversation' : note ? 'Note' : 'New message'));
     if (note) this.$('send').querySelector('.send-word').textContent = this.noteTarget ? 'Add card' : 'Start page';
     if (this.conversation) this.paintConversation(conversing);
   }

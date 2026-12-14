@@ -175,10 +175,13 @@ class WikiRecords:
 
     def _command_wiki_create(self, db, actor, envelope):
         args, target = envelope['args'], envelope['target']
-        if set(target) != {'topic_id'} or set(args) - SETTINGS - {'purpose'} or args.get('purpose') not in PURPOSES:
+        if set(target) != {'topic_id'} or set(args) - SETTINGS - {'purpose', 'from_suggestion'} or args.get('purpose') not in PURPOSES:
             raise Refusal('INVALID_ARGUMENT', 'Give the Wiki topic, name and purpose')
         topic = self._wiki_topic(db, actor, target['topic_id'], manage=True)
         values = self._wiki_settings(db, topic, args)
+        suggestion = None
+        if 'from_suggestion' in args:
+            suggestion = self._wiki_suggestion_create_source(db, actor, topic, args['from_suggestion'])
         wiki_id = 'wiki-' + uuid.uuid4().hex
         db.execute(
             "INSERT INTO knowledge_wikis (id,workspace_id,topic_id,name,mode,purpose,keeper_id,cadence,approve_first) "
@@ -186,7 +189,14 @@ class WikiRecords:
             dict(values, id=wiki_id, workspace=topic['workspace_id'], topic=topic['id'], mode=args['purpose']),
         )
         version, affected = self._wiki_changed(db, topic, wiki_id)
-        return {'wiki_id': wiki_id, 'topic_revision': version}, affected
+        result = {'wiki_id': wiki_id, 'topic_revision': version}
+        if suggestion is not None:
+            source_wiki, rows = suggestion
+            result['moved_facts'], changes = self._move_wiki_suggestion(
+                db, actor, envelope['operation_id'], source_wiki, rows, wiki_id,
+            )
+            affected.extend(changes)
+        return result, affected
 
     def _command_wiki_update(self, db, actor, envelope):
         args, target = envelope['args'], envelope['target']
@@ -268,6 +278,7 @@ class WikiRecords:
     def _view_knowledge_wiki(self, db, actor, args):
         wiki = self._wiki(db, actor, args.get('wiki_id'))
         topic = self._wiki_topic(db, actor, wiki['topic_id'])
+        keeper = self._available_wiki_keeper(db, wiki['keeper_id'], wiki['workspace_id'])
         return {
             'instance_id': self.instance_id,
             'wiki': {
@@ -278,6 +289,8 @@ class WikiRecords:
                 'approve_first': bool(wiki['approve_first']),
             },
             'topic_revision': topic['version'],
+            'can_update': self._wiki_may_create(db, topic, actor),
+            'reachable_keeper_name': keeper['name'] if keeper else None,
         }
 
     def _view_knowledge_wiki_setup(self, db, actor, args):
