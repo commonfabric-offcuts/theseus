@@ -30,7 +30,7 @@ GROUP_FACTS = """
     FROM knowledge_links membership INDEXED BY knowledge_link_target
     CROSS JOIN knowledge_facts f ON f.id=membership.fact_id
     WHERE membership.target_kind='wiki_suggestion' AND membership.target_id=:group_id
-      AND membership.rel IN ('suggestion_group','parked_suggestion_group') AND f.workspace_id=:workspace
+      AND f.workspace_id=:workspace
       AND EXISTS (SELECT 1 FROM knowledge_links origin WHERE origin.fact_id=f.id
           AND origin.target_kind='wiki' AND origin.target_id=:wiki
           AND origin.rel=CASE membership.rel WHEN 'suggestion_group' THEN 'suggested_for'
@@ -134,6 +134,7 @@ class WikiSuggestions:
                 raise Refusal("INVALID_ARGUMENT", "Select each suggestion fact once")
             versions[fact_id] = target
         rows = db.execute("SELECT " + FACT_COLUMNS + GROUP_FACTS
+                          + " AND membership.rel IN ('suggestion_group','parked_suggestion_group')"
                           + " AND membership.fact_id IN (SELECT value FROM json_each(:ids)) ORDER BY f.id",
                           dict(_group_params(wiki, group_id), ids=_json(list(versions)))).fetchall()
         if len(rows) != len(versions):
