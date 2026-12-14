@@ -1,5 +1,5 @@
 {
- "about": "Item 309: maximum measured browser mode time across complete attempt 1 of Checks runs 46799527199 (Dev 228, 73ad9730625bf062afe8754e11e948d53dfaa096) and 46804967134 (saved-link tag storage, tested merge 26b80537a79a38dc51b7c49629df3571e4a6a825). Durations come from each shard summary's mode start and finish timestamps. Each sample rounds up to tenths of a minute. Weights exclude runner queue, setup and artifact upload. The planner assigns work largest first to the lightest shard. Item 416 half-mode weights use complete hosted case timings plus 0.5 minutes for setup. Dev 350 comparison run 47428306137 adds completed whole-mode measurements and replaces provisional half-mode samples with its measured half durations. Interrupted modes retain their previous weights.",
+ "about": "Item 309: maximum measured browser mode time across complete attempt 1 of Checks runs 46799527199 (Dev 228, 73ad9730625bf062afe8754e11e948d53dfaa096) and 46804967134 (saved-link tag storage, tested merge 26b80537a79a38dc51b7c49629df3571e4a6a825). Durations come from each shard summary's mode start and finish timestamps. Each sample rounds up to tenths of a minute. Weights exclude runner queue, setup and artifact upload. The planner assigns work largest first to the lightest shard. Item 416 half-mode weights use complete hosted case timings plus 0.5 minutes for setup. Dev 350 comparison run 47428306137 adds completed whole-mode measurements and replaces provisional half-mode samples with its measured half durations. Interrupted modes retain their previous weights. Item 872 estimates Reading halves from run 48848138927 in both browser engines, using Chrome case starts and WebKit case durations, plus 0.5 minutes for setup.",
  "minutes": {
   "native-asks": 0.7,
   "native-card-marks": 3.3,
@@ -56,9 +56,25 @@
   "native-webkit-rail/1": 16.7,
   "native-webkit-rail/2": 17.7,
   "native-webkit-notebook/1": 9.8,
-  "native-webkit-notebook/2": 15.1
+  "native-webkit-notebook/2": 15.1,
+  "native-reading/1": 14.0,
+  "native-reading/2": 16.0,
+  "native-webkit-reading/1": 15.6,
+  "native-webkit-reading/2": 15.8
  },
  "sources": {
+  "native-reading/1": [
+   {"run": "48848138927", "source_step": "native-reading", "cases": 498, "seconds": 808.284, "minutes": 13.5}
+  ],
+  "native-reading/2": [
+   {"run": "48848138927", "source_step": "native-reading", "cases": 325, "seconds": 925.241, "minutes": 15.5}
+  ],
+  "native-webkit-reading/1": [
+   {"run": "48848138927", "source_step": "native-webkit-reading", "cases": 494, "seconds": 900.779, "minutes": 15.1}
+  ],
+  "native-webkit-reading/2": [
+   {"run": "48848138927", "source_step": "native-webkit-reading", "cases": 313, "seconds": 912.107, "minutes": 15.3}
+  ],
   "native-rail/1": [
    {"run": "47428306137", "source_step": "native-rail", "cases": 124, "seconds": 802.274, "minutes": 13.4}
   ],
@@ -319,7 +335,7 @@
  },
  "units": {
   "about": "Python file seconds from newest verified complete Checks push44969807289/327, converted to minutes; two historical untimed/new names and this added check use the declared measured median. Hosted planning refreshes in one bounded lookup, otherwise names this checked-in source and skip reason.",
-  "python_shards": 4,
+  "python_shards": 7,
   "setup_minutes": 0.902,
   "python_minutes": {
    "tests/test_actors_view.py": 0.01199297916666667,

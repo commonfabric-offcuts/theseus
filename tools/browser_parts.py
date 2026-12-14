@@ -5,6 +5,8 @@ BOUNDARIES = {
     'native-webkit-rail': 'rail item 944 laptop light:',
     'native-notebook': 'notebook item 644 390 light normal page:',
     'native-webkit-notebook': 'notebook item 644 390 light normal page:',
+    'native-reading': 'reading dossier look overlaps visible cards by 12px',
+    'native-webkit-reading': 'reading dossier look overlaps visible cards by 12px',
 }
 MODES = frozenset(BOUNDARIES)
 

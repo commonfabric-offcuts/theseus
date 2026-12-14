@@ -32,6 +32,7 @@ class Plan(unittest.TestCase):
         files = {path: (ROOT / path).read_text() for path in (
             'tools/release_check.py', 'tools/unit_shards.py', 'tools/browser_parts.py', 'tools/steps_for.py',
             'tools/ci_input_reads.py', '.github/check-weights.json')}
+        self.weights = files['.github/check-weights.json']
         files['tools/ci-input-reads.json'] = '{}'
         files.update({path: '// synthetic harness\n' for path in release_check.harnesses()})
         files['tests/only.test.mjs'] = 'export const x = 1;\n'
@@ -51,7 +52,7 @@ class Plan(unittest.TestCase):
     def test_only_computed_readers_run_and_all_omissions_have_proof(self):
         result = self.plan()
         self.assertCountEqual(names(result), ci_input_reads.MANDATORY)
-        self.assertEqual(len(result['shards']), 7)
+        self.assertEqual(len(result['shards']), 10)
         scope = result['scoped']; self.assertEqual(scope['version'], 2)
         self.assertEqual(scope, ci_input_reads.pr_record(self.root, self.base, self.head))
         for step in scope['not_run']:
@@ -65,8 +66,16 @@ class Plan(unittest.TestCase):
         for files in ({'web/app.mjs': 'export const x = 3;\n'}, {'tools/ci-input-reads.json': '{}\n'}):
             self.change(files); result = self.plan()
             self.assertCountEqual(names(result), release_check.REQUIRED)
-            self.assertIsNotNone(result['scoped'])
-            self.assertEqual(result['scoped']['not_run'], [])
+            self.assertIsNone(result['scoped'])
+            self.assertEqual(ci_input_reads.pr_record(self.root, self.base, self.head)['not_run'], [])
+
+    def test_full_pr_plan_splits_reading_in_each_engine_without_omissions(self):
+        self.change({'.github/check-weights.json': self.weights + '\n'})
+        result = check_plan.plan(self.root, 'pull_request', self.event, self.head, 15)
+        self.assertIsNone(result['scoped'])
+        for mode in ('native-reading', 'native-webkit-reading'):
+            halves = [part for job in result['shards'] if (part := job.get('browser_parts', {}).get(mode))]
+            self.assertCountEqual(halves, [1, 2])
 
     def test_unknown_or_undeclared_changes_fall_back_to_full(self):
         for files in ({'unknown.txt': 'unknown'}, {'tests/only.test.mjs': 'readFileSync(dynamic);'}):
