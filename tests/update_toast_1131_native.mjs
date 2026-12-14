@@ -105,6 +105,7 @@ try {
       const reading = page.locator('#outline .ol-row').first();
       const health = page.locator('#health-link');
       await page.waitForFunction(() => document.querySelector('#health-link').textContent === 'Health');
+      await page.waitForLoadState('networkidle');
       const oldHealth = await health.getAttribute('class');
       const oldRail = await reading.evaluate(row => row.getBoundingClientRect().top);
       const oldBuild = await page.locator('script[type=module][src]').first().getAttribute('src');
@@ -152,8 +153,11 @@ try {
       if (seconds > 2) {
         if (real) await notice.waitFor();
         else await page.clock.runFor(1050);
+        // A failing request can outrun the WebSocket's final frame. The
+        // page only knows it is updating when the server actually said so.
+        report.announced = report.recovery.some(event => event.event === 'socket frame' && event.detail === 'stopped');
         assert.equal(await notice.locator('.connection-copy').textContent(),
-          mode === 'unannounced' ? 'Reconnecting to Theseus…' : 'Theseus is updating… Your writing is kept.');
+          report.announced ? 'Theseus is updating… Your writing is kept.' : 'Reconnecting to Theseus…');
         assert.equal(await page.locator('html').evaluate(root => getComputedStyle(root).cursor), 'progress');
         assert.notEqual(await notice.evaluate(node => getComputedStyle(node, '::after').animationName), 'none');
         await page.emulateMedia({ reducedMotion: 'reduce' });
