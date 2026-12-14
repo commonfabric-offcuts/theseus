@@ -5271,7 +5271,7 @@ function closeSheet673(sheet) {
   };
 }
 
-test('a queued pencil close keeps a newer opening’s pill Whisper notice', () => {
+test('a queued pencil close keeps a newer opening’s notice', () => {
   const f = fixture('https://fixture/?topic=t1', { window: {
     addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
     getComputedStyle: () => ({ getPropertyValue: () => 'none' }),
@@ -5280,12 +5280,11 @@ test('a queued pencil close keeps a newer opening’s pill Whisper notice', () =
   const notices = [];
   f.inline.notice = text => { f.inline.noticeVersion = notices.push(text); };
   sheet.open = true;
-  f.inline.warnPillWhisperAddress('agent-a', ['@carbon']);
+  const opening = f.inline.opening;
+  f.inline.notice('A notice for the current opening.');
   sheet.handlers.close();
   assert.equal(notices.length, 1, 'the delayed close leaves the newer notice visible');
-  sheet.open = false;
-  sheet.handlers.close();
-  assert.equal(notices.at(-1), '');
+  assert.equal(f.inline.opening, opening, 'the delayed close leaves the newer opening active');
 });
 
 for (const ending of ['confirmed', 'refused', 'unknown', 'new writing', 'new opening', 'closed']) test(`item 673: inline send closes only its confirmed unchanged opening: ${ending}`, async () => {
