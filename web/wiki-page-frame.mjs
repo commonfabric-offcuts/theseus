@@ -74,6 +74,7 @@ export class WikiPageFrame {
     this.keeper = new WikiKeeper({
       doc: this.doc, writing, wiki,
       readSetup: () => this.view('knowledge_wiki_setup', { topic_id: this.wiki.topic_id }),
+      readKeeper: () => this.view('knowledge_wiki', { wiki_id: this.wiki.id }),
       current: () => this.active(), refresh: () => this.loadContents(),
     });
     const cardHost = this.node('div', 'wiki-fact-card-host');
@@ -420,6 +421,7 @@ export class WikiPageFrame {
     this.sectionList.id = 'wiki-section-facts';
     this.sectionList.setAttribute('role', 'tabpanel');
     this.pageBody.replaceChildren(header, this.tabs, this.sectionList);
+    if (page.id === this.wiki.home_page_id) header.after(this.keeper.root);
     this.setFields(this.fieldMode);
     this.paintTabs();
     void this.paintPhoto(page, avatar);

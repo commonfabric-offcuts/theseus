@@ -885,6 +885,9 @@ def main():
                         learns = command('wiki.create', 'wiki-keeper-learns', {
                             'name': 'Coastal research', 'purpose': 'learns', 'keeper_id': keepers[1],
                         }, {'topic_id': 't1'})['result']['wiki_id']
+                        command('knowledge.wiki_questions', 'wiki-keeper-starting-questions', {
+                            'questions': ['Which birds return to the coast in June?'],
+                        }, {'wiki_id': learns})
                         owner = 'fixture-other-person'
                         reader_topic = command('workspace.create', 'wiki-keeper-reader-outcome', {
                             'id': 'keeper-reader-outcome', 'title': 'Shared reference', 'team': [actor, *keepers],
@@ -893,6 +896,11 @@ def main():
                             'name': 'Shared records', 'purpose': 'keeps', 'keeper_id': keepers[0],
                         }, {'topic_id': reader_topic}, sender=owner)
                         answer = {'keeps': keeps, 'learns': learns, 'reader_topic': reader_topic}
+                    elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_touch_topic':
+                        revision = store().view(actor, 'topic', {'topic_id': 't1'})['topic']['version']
+                        answer = command('participation.set', 'wiki-keeper-unrelated-participation',
+                                         {'actor_id': 'fixture-keeper-a', 'present': True},
+                                         {'topic_id': 't1'}, {'topic_revision': revision})
                     elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_change':
                         wiki_id = request['wiki_id']
                         revision = store().view(actor, 'knowledge_wiki', {'wiki_id': wiki_id})['topic_revision']

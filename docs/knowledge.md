@@ -328,9 +328,11 @@ linked to this wiki, including unplaced proposals. Keeps text is a description.
 
 Wiki Home displays the assigned keeper’s name (`keeper_name`, paired with
 `keeper_id`). The Contents response includes the owning `topic_revision`
-and `can_manage`. A manager can open a picker using the same eligible agents
+and `can_manage`, along with `home_page_id` for a Learns Wiki’s research Home.
+A manager can open a picker using the same eligible agents
 as New wiki, or choose No one. The picker reads setup on demand and saves
-only `keeper_id` through `wiki.update`. Undo restores the previous keeper
+only `keeper_id` through `wiki.update` using the current `knowledge_wiki`
+revision. Undo restores the previous keeper
 using the revision returned by that save. A competing write causes a
 revision refusal so Undo cannot overwrite a newer setting.
 

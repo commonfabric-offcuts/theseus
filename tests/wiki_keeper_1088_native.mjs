@@ -68,6 +68,7 @@ try {
   await openWiki('Family records');
   await trigger(blank).waitFor();
   assert.equal(reads.filter(name => name === 'knowledge_wiki_setup').length, 0);
+  await control({ method: 'wiki_keeper_touch_topic' });
   await trigger(blank).press('Enter');
   await picker.waitFor();
   assert.deepEqual(await picker.getByRole('menuitemcheckbox').allTextContents(), ['Avery', 'Robin', 'No one']);
@@ -107,6 +108,9 @@ try {
 
   await wiki.getByRole('button', { name: '‹ Wikis' }).click();
   await page.getByRole('button', { name: 'Coastal research Learns' }).click();
+  await trigger('Researched by Robin').waitFor();
+  await wiki.getByRole('button', { name: 'Home', exact: true }).click();
+  await wiki.getByRole('heading', { name: 'Home', exact: true }).waitFor();
   await trigger('Researched by Robin').waitFor();
   await page.screenshot({ path: join(output, 'learns.png') });
   assert.equal(await readKeeper(fixtures.learns), 'fixture-keeper-b');

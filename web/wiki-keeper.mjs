@@ -13,8 +13,8 @@ export function wikiKeeperChoices(setup, learns) {
 }
 
 export class WikiKeeper {
-  constructor({ doc, wiki, writing, readSetup, current, refresh }) {
-    Object.assign(this, { doc, wiki, writing, readSetup, current, refresh });
+  constructor({ doc, wiki, writing, readSetup, readKeeper, current, refresh }) {
+    Object.assign(this, { doc, wiki, writing, readSetup, readKeeper, current, refresh });
     this.pending = writing?.pendingActions ?? new Map();
     this.key = wiki.id + ':keeper';
     this.root = doc.createElement('div');
@@ -71,10 +71,12 @@ export class WikiKeeper {
     this.control.setAttribute('aria-busy', 'true');
     this.status.textContent = '';
     try {
-      const setup = await this.readSetup();
+      const [setup, latest] = await Promise.all([this.readSetup(), this.readKeeper()]);
       if (!this.current() || !this.control.isConnected || !this.canManage) return;
-      if (setup.topic_id !== this.wiki.topic_id) throw Error('These keepers belong to a different topic.');
+      if (setup.topic_id !== this.wiki.topic_id || latest.wiki?.id !== this.wiki.id ||
+          !Number.isInteger(latest.topic_revision)) throw Error('These keeper choices belong to a different wiki.');
       if (setup.can_create !== true) return this.update(this.wiki, this.revision, false);
+      this.update(latest.wiki, latest.topic_revision, true);
       const choices = wikiKeeperChoices(setup, this.wiki.purpose === 'learns');
       const previous = { id: this.wiki.keeper_id, name: this.wiki.keeper_name };
       const revision = this.revision;
