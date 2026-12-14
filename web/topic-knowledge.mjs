@@ -302,7 +302,7 @@ export class TopicKnowledge {
               kind: 'file', ref: source.ref, topicId: source.topic_id ?? topicId, label: source.label || source.ref,
             }),
             refreshFileDiscussions: () => frame.discussions?.refreshFileCounts(),
-            closeDiscussion: () => frame.discussions?.closeIn(host),
+            closeDiscussion: force => frame.discussions?.closeIn(host, force),
           },
         }),
       });
@@ -616,6 +616,7 @@ export class TopicKnowledge {
         this.cardRequest = this.searchRecheck = null;
         this.dialog?.close();
         if (this.detail && read) {
+          this.detail.closeDiscussion?.(true);
           this.closeCard();
           return;
         }

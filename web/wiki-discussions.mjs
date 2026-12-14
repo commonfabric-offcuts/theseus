@@ -30,8 +30,15 @@ export class WikiDiscussions {
   refreshFileCounts() {
     return this.fileCountsQueued ??= Promise.resolve().then(() => {
       this.fileCountsQueued = null;
-      return this.readFileCounts();
+      const reading = this.fileCountsReading = this.readFileCounts();
+      return reading.finally(() => {
+        if (this.fileCountsReading === reading) this.fileCountsReading = null;
+      });
     });
+  }
+
+  fileCountsReady() {
+    return this.fileCountsQueued ?? this.fileCountsReading;
   }
 
   async readFileCounts() {
@@ -122,9 +129,9 @@ export class WikiDiscussions {
     }
   }
 
-  closeIn(host) {
+  closeIn(host, force = false) {
     if (!this.active || !host.contains(this.active.host)) return true;
-    if (!this.canLeave()) return false;
+    if (!force && !this.canLeave()) return false;
     this.close();
     return true;
   }

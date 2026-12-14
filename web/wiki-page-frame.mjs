@@ -336,8 +336,8 @@ export class WikiPageFrame {
     this.sectionAbort?.abort();
     this.notesTab?.dispose();
     this.notesTab = null;
-    this.closeFact();
     this.discussions?.close();
+    this.closeFact();
     this.pageId = null;
   }
 
@@ -769,7 +769,7 @@ export class WikiPageFrame {
         host.append(file);
         this.discussions.attach(file, subject);
       }
-      await this.discussions.refreshFileCounts();
+      await this.discussions.fileCountsReady();
     }
     const button = host.querySelector(`[data-subject="${subject.kind}:${CSS.escape(subject.ref)}"]`);
     if (!current() || !button || button.hidden) return false;
@@ -847,8 +847,8 @@ export class WikiPageFrame {
     clearTimeout(this.searchTimer);
     this.pageAbort?.abort();
     this.sectionAbort?.abort();
-    this.closeFact();
     this.discussions?.dispose();
+    this.closeFact();
     this.card.dispose();
     delete this.doc.body.dataset.topicWiki;
     this.host.replaceChildren();
