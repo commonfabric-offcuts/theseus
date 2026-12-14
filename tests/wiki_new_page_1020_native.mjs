@@ -244,14 +244,14 @@ try {
     const contents = frame.getByRole('complementary', { name: 'Wiki Contents' });
     await contents.getByRole('button', { name: /^Dr\. Priya Patel\b/ }).waitFor();
     const milo = contents.getByRole('button', { name: /^Milo\b/ });
-    await milo.click();
+    await milo.press('Enter');
     await frame.getByRole('heading', { name: 'Milo', exact: true }).waitFor();
     await frame.getByRole('button', { name: 'Taylor', exact: true }).click();
     const matches = frame.getByRole('dialog', { name: 'Taylor', exact: true });
     await matches.getByRole('button', { name: 'Taylor West ›' }).waitFor();
     await matches.getByRole('button', { name: 'Taylor North ›' }).click();
     await frame.getByRole('heading', { name: 'Taylor North', exact: true }).waitFor();
-    await milo.click();
+    await milo.press('Enter');
     const nameButton = frame.getByRole('button', { name: marked, exact: true });
     await nameButton.click();
     const nameOffer = frame.getByRole('dialog', { name: marked, exact: true });
