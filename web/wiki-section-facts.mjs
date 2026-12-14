@@ -42,21 +42,23 @@ function mountQuestion(frame, fact, parent, mode) {
   if (action && frame.fieldMode === (mode === 'fields') && !host.contains(action)) host.append(action);
 }
 
-function addFact(frame, fact, prose, fields) {
-  if (!fact.pinned && fact.answer_options) {
-    const sentence = frame.node('div', 'wiki-section-fact wiki-prose-fact');
-    sentence.append(frame.card.factButton(fact));
-    mountQuestion(frame, fact, sentence, 'read');
-    prose.append(sentence);
-  } else if (!fact.pinned) addSentence(frame, fact, prose);
-
+function fieldRow(frame, fact) {
   const row = frame.node('div', 'wiki-section-fact wiki-field-row');
+  row.dataset.factRow = fact.fact_id;
   const field = frame.node('dt', 'wiki-field-label knowledge-small-caps', fact.field ?? fact.subject);
   const entry = frame.node('dd');
   entry.append(frame.card.factButton({ ...fact, words: fact.value ?? fact.words }));
   mountQuestion(frame, fact, entry, 'fields');
+  frame.attachFactDiscussion(entry, fact);
   row.append(field, entry);
-  fields.append(row);
+  return row;
+}
+
+export function revealWikiFieldFact(frame, list, section, fact) {
+  sectionReading(frame, list, section);
+  const row = fieldRow(frame, fact);
+  list.querySelector(':scope > .wiki-section-fields').prepend(row);
+  return row;
 }
 
 function sectionReading(frame, list, section) {
@@ -81,11 +83,21 @@ function sectionReading(frame, list, section) {
   return reading;
 }
 
-export function appendWikiSectionFacts(frame, list, section, facts) {
+export function appendWikiSectionFacts(frame, list, section, facts, countedAt) {
   const reading = sectionReading(frame, list, section);
   const prose = reading.querySelector('.wiki-section-prose');
   const fields = list.querySelector(':scope > .wiki-section-fields');
-  for (const fact of facts) addFact(frame, fact, prose, fields);
+  const present = new Set([...fields.children].map(row => row.dataset.factRow));
+  for (const fact of facts) {
+    if (!fact.pinned && fact.answer_options) {
+      const sentence = frame.node('div', 'wiki-section-fact wiki-prose-fact');
+      sentence.append(frame.card.factButton(fact));
+      mountQuestion(frame, fact, sentence, 'read');
+      prose.append(sentence);
+    } else if (!fact.pinned) addSentence(frame, fact, prose);
+    if (present.has(fact.fact_id)) frame.updateFactDiscussion(fact, countedAt);
+    else fields.append(fieldRow(frame, fact));
+  }
 }
 
 export function resetWikiSectionFacts(list, section) {
@@ -114,6 +126,8 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
   const signal = frame.pageAbort.signal;
   const current = () => frame.active() && !signal.aborted && panel.isConnected
     && frame.section === args.section && pinReads.get(panel) === request;
+  const countedAt = frame.discussions?.nextCountRead();
+  const discussionRefresh = frame.discussionRefresh;
   const input = { ...args, pinned: true, ...(cursor !== null && { cursor }) };
   try {
     const readPage = async at => {
@@ -134,37 +148,42 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     }
     if (!current()) return;
     if (read && !await frame.canPaintWikiList(panel, current)) return;
+    if (read && frame.discussions?.unprotected) return;
     panel.pages = pages;
-    const oldQuestions = new Map([...values.children]
-      .filter(row => row.dataset.questionKey)
-      .map(row => [row.dataset.questionKey, row]));
-    const questions = [];
+    const shown = new Map([...values.children].map(row => [row.dataset.factKey, row]));
     const rows = items.map(fact => {
-      const questionKey = fact.answer_options ? JSON.stringify([fact.fact_id, fact.fact_revision]) : null;
-      if (questionKey && oldQuestions.has(questionKey)) {
-        const row = oldQuestions.get(questionKey);
-        questions.push([row, fact]);
-        return row;
-      }
+      const { thread_count, ...words } = fact;
+      const signature = JSON.stringify(words);
+      const existing = shown.get(signature);
+      if (existing) return existing;
       const row = frame.node('div', 'wiki-pinned-row');
+      row.dataset.factKey = signature;
+      row.dataset.factRow = fact.fact_id;
       const mark = frame.node('span', 'wiki-pin-mark');
       mark.setAttribute('aria-hidden', 'true');
-      const key = frame.node('dt', 'knowledge-small-caps', fact.field ?? fact.subject);
+      const key = frame.node('dt', 'wiki-field-label knowledge-small-caps', fact.field ?? fact.subject);
       key.prepend(mark);
       const entry = frame.node('dd');
       entry.append(frame.card.factButton({ ...fact, words: fact.value ?? fact.words }));
+      frame.attachFactDiscussion(entry, fact);
       row.append(key, entry);
-      if (questionKey) {
-        row.classList.add('wiki-section-fact');
-        row.dataset.questionKey = questionKey;
-        questions.push([row, fact]);
-      }
+      if (fact.answer_options) row.classList.add('wiki-section-fact');
       return row;
     });
     if (cursor !== null) values.append(...rows);
-    else replaceChanged(values, rows);
-    for (const [row, fact] of questions) {
-      mountQuestion(frame, fact, row.lastElementChild, 'read');
+    else {
+      const active = frame.discussions?.active;
+      if (active && values.contains(active.host) && !rows.some(row => row.contains(active.host))) {
+        frame.discussions.close();
+      }
+      replaceChanged(values, rows);
+    }
+    for (const [index, fact] of items.entries()) {
+      mountQuestion(frame, fact, rows[index].lastElementChild, 'read');
+      if (shown.get(rows[index].dataset.factKey) === rows[index]) frame.updateFactDiscussion(fact, countedAt);
+    }
+    if (frame.discussions && discussionRefresh !== frame.discussionRefresh && items.length) {
+      frame.discussions.controls.refreshCounts?.();
     }
     frame.recoverQuestionActions(list);
     panel.hidden = !values.childElementCount && answer.next_cursor === null;
@@ -179,7 +198,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       frame.pageUnavailable();
       return;
     }
-    if (cursor === null) values.replaceChildren();
+    if (cursor === null && frame.discussions?.closeIn(values) !== false) values.replaceChildren();
     previous?.remove();
     panel.hidden = false;
     panel.append(frame.button('Retry pinned facts', () => loadWikiPinnedFacts(frame, list, args, null, cursor), 'knowledge-link'));
