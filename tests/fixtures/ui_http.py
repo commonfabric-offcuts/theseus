@@ -1091,6 +1091,9 @@ def main():
                             if result["status"] != "committed":
                                 raise ValueError(result)
                         answer = {"count": 13}
+                    elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_setup":
+                        from wiki_research_home_1028 import research_home_fixture
+                        answer = research_home_fixture(command, store, path, actor, sources[0]["id"])
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-frame-create", {
