@@ -19,7 +19,8 @@ export class ResearchHomeSections {
     }, 'home-notes');
     this.notes.hidden = true;
     this.panels = new Map();
-    this.visible = firstSections;
+    this.requested = firstSections;
+    this.expansionFocus = null;
   }
 
   current(request) {
@@ -30,7 +31,8 @@ export class ResearchHomeSections {
     this.request = null;
     this.page = null;
     this.panels.clear();
-    this.visible = firstSections;
+    this.requested = firstSections;
+    this.expansionFocus = null;
     this.total = 0;
     this.list.replaceChildren();
     this.more.hidden = true;
@@ -39,14 +41,14 @@ export class ResearchHomeSections {
     this.host.hidden = true;
   }
 
-  async load(id, refresh = null, shown = this.visible) {
+  async load(id, refresh = null, expanding = false) {
     if (!id || this.page && this.page.id !== id) this.clear();
     if (!id) return;
     const request = this.request = {};
     const current = () => this.current(request);
     const read = refresh ?? ((view, args) => this.frame.view(view, args, this.home.abort.signal, current));
     const args = { wiki_id: this.home.wikiId, page_id: id };
-    const expanding = shown > this.visible;
+    const shown = this.requested;
     const previous = expanding ? new Set(this.panels.values()) : null;
     try {
       const first = await read('knowledge_wiki_sections', { ...args, overview: true, limit: firstSections });
@@ -64,7 +66,6 @@ export class ResearchHomeSections {
       if (!await this.frame.canPaintWikiList(this.home.host, current)) return;
       this.page = first.page;
       this.total = first.total_sections;
-      this.visible = shown;
       this.notes.hidden = !first.has_notes;
       this.status.textContent = '';
       this.syncPanels(items);
@@ -76,6 +77,12 @@ export class ResearchHomeSections {
       }
       this.more.disabled = false;
       this.host.hidden = !items.size && this.more.hidden;
+      const prior = this.expansionFocus;
+      this.expansionFocus = null;
+      const focused = this.home.doc.activeElement;
+      if (prior && this.more.hidden && (focused === this.more || focused === this.home.doc.body)) {
+        [...this.panels].find(([name]) => !prior.has(name))?.[1].heading.focus({ preventScroll: true });
+      }
       const added = [...this.panels.values()].filter(panel => !previous?.has(panel));
       for (let index = 0; current() && index < added.length; index += firstSections) {
         await Promise.all(added.slice(index, index + firstSections).map(panel => this.loadPanel(panel, read)));
@@ -92,17 +99,12 @@ export class ResearchHomeSections {
     }
   }
 
-  async expand() {
+  expand() {
     if (this.more.hidden || this.more.disabled || !this.page) return;
+    this.expansionFocus = this.home.doc.activeElement === this.more ? new Set(this.panels.keys()) : null;
     this.more.disabled = true;
-    const focus = this.home.doc.activeElement === this.more;
-    const prior = new Set(this.panels.keys());
-    const shown = Math.min(this.total, this.visible + nextSections);
-    await this.load(this.page.id, null, shown);
-    const focused = this.home.doc.activeElement;
-    if (focus && this.home.active() && this.more.hidden && (focused === this.more || focused === this.home.doc.body)) {
-      [...this.panels].find(([name]) => !prior.has(name))?.[1].heading.focus({ preventScroll: true });
-    }
+    this.requested = Math.min(this.total, this.panels.size + nextSections);
+    return this.load(this.page.id, null, true);
   }
 
   syncPanels(items) {

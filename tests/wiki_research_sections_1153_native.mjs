@@ -52,7 +52,7 @@ async function checkAppearance(button) {
   return { rest, hover };
 }
 
-let browser, page, releaseFindings;
+let browser, page, releaseFindings, releaseExpansion;
 try {
   const { origin } = await control({ method: 'ready' });
   const seeded = await control({ method: 'wiki_research_sections_setup' });
@@ -78,18 +78,22 @@ try {
   assert.equal(await panel.locator('.research-home-sections').isVisible(), false);
   assert.equal(await panel.getByRole('button', { name: 'Notes ›', exact: true }).isVisible(), false);
   await panel.getByRole('button', { name: '‹ Wikis' }).click();
-  if (engine === 'chromium' && width === 1280 && look === 'black') {
-    const hold = new Promise(resolve => { releaseFindings = resolve; });
-    let firstFindings = true;
-    await page.route('**/api/view', async route => {
-      const { name, args } = route.request().postDataJSON();
-      if (firstFindings && name === 'knowledge_page' && args.page_id === seeded.home && args.section === 'Findings') {
-        firstFindings = false;
-        await hold;
-      }
-      await route.continue().catch(() => {});
-    });
-  }
+  const holdFindings = new Promise(resolve => { releaseFindings = resolve; });
+  const holdExpansion = new Promise(resolve => { releaseExpansion = resolve; });
+  let firstFindings = engine === 'chromium' && width === 1280 && look === 'black';
+  let firstExpansion = true;
+  await page.route('**/api/view', async route => {
+    const { name, args } = route.request().postDataJSON();
+    if (firstFindings && name === 'knowledge_page' && args.page_id === seeded.home && args.section === 'Findings') {
+      firstFindings = false;
+      await holdFindings;
+    }
+    if (firstExpansion && name === 'knowledge_wiki_sections' && args.page_id === seeded.home && args.cursor) {
+      firstExpansion = false;
+      await holdExpansion;
+    }
+    await route.continue().catch(() => {});
+  });
   await panel.getByRole('button', { name: 'Tidal ecology Learns', exact: true }).click();
   const overview = panel.locator('.research-home');
   const list = overview.locator('.research-home-sections');
@@ -123,11 +127,28 @@ try {
   assert.deepEqual(catalog.items.map(item => item.kind), ['sentences', 'timeline', 'table', 'checklist']);
   await page.screenshot({ path: join(output, 'first-four.png') });
   const moreAppearance = await checkAppearance(more);
+  const expansionRequested = page.waitForRequest(request => {
+    if (!request.url().endsWith('/api/view')) return false;
+    const read = request.postDataJSON();
+    return read.name === 'knowledge_wiki_sections' && read.args.page_id === seeded.home && Boolean(read.args.cursor);
+  });
   if (width === 390) await more.tap();
-  else await more.click();
-  await list.getByRole('heading', { name: 'Sources', exact: true }).waitFor();
-  releaseFindings?.();
+  else {
+    await more.focus();
+    await more.press('Enter');
+  }
+  await expansionRequested;
+  releaseFindings();
   await list.getByRole('button', { name: 'The shoal shelters young fish.', exact: true }).waitFor();
+  assert.deepEqual(await headings.allTextContents(), first);
+  const saved = await control({ method: 'wiki_research_sections_note', page: seeded.home });
+  assert.equal(saved.status, 'committed');
+  await notes.waitFor();
+  assert.deepEqual(await headings.allTextContents(), [...first, 'Methods', 'Sources'],
+    'The refresh paints the requested sections while the original expansion is held.');
+  if (width > 390) assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Methods');
+  releaseExpansion();
+  await list.getByRole('button', { name: 'Compare the two public surveys.', exact: true }).waitFor();
   assert.deepEqual(await headings.allTextContents(), [...first, 'Methods', 'Sources']);
 
   const refresh = page.waitForResponse(response => {
@@ -166,8 +187,6 @@ try {
   await again.click();
   await list.getByRole('button', { name: 'The marker reads 34 cm at ebb.' }).waitFor();
 
-  const saved = await control({ method: 'wiki_research_sections_note', page: seeded.home });
-  assert.equal(saved.status, 'committed');
   await notes.waitFor();
   const notesAppearance = await checkAppearance(notes);
   if (full) {
@@ -214,6 +233,7 @@ try {
   throw error;
 } finally {
   releaseFindings?.();
+  releaseExpansion?.();
   await browser?.close();
   fixture.stdin.end();
   await exit;
