@@ -10,8 +10,9 @@ const dateInput = value => {
 };
 
 export class WikiSectionView {
-  constructor({ host, render, more, page, section, card, tellArchivist, canTellArchivist, keeperName, tellUnavailable, refresh }) {
-    Object.assign(this, { host, render, more, page, section, card, tellArchivist, refresh });
+  constructor({ host, render, more, page, section, card, tellArchivist, canTellArchivist, keeperName, tellUnavailable, refresh,
+    controls, openPage }) {
+    Object.assign(this, { host, render, more, page, section, card, tellArchivist, refresh, openPage });
     const bar = this.node('div', 'wiki-view-bar');
     this.heading = this.node('h3', 'knowledge-small-caps', section);
     this.gear = this.node('div', 'wiki-view-gear');
@@ -39,7 +40,14 @@ export class WikiSectionView {
     this.status = this.node('p', 'knowledge-status');
     this.status.setAttribute('role', 'status');
     this.moreButton = this.button('More rows', () => this.loadMore());
-    this.host.replaceChildren(bar, this.body, this.status, this.moreButton);
+    const children = [bar, this.body, this.status, this.moreButton];
+    if (controls) {
+      const before = this.node('div'), after = this.node('div');
+      children.splice(1, 0, before);
+      children.push(after);
+      this.controls = controls({ before, after });
+    }
+    this.host.replaceChildren(...children);
     this.gear.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || this.popover.hidden) return;
       event.stopPropagation();
@@ -89,21 +97,23 @@ export class WikiSectionView {
       this.view = view;
       this.items = rows;
       this.cursor = next_cursor;
-      const focused = this.body.contains(this.host.ownerDocument.activeElement)
-        ? this.host.ownerDocument.activeElement.dataset.factId : null;
+      const active = this.host.ownerDocument.activeElement;
+      const { factId, pageId } = this.body.contains(active) ? active.dataset : {};
       this.render({
         host: this.body, view, items: rows, hasMore: Boolean(next_cursor), today,
         openFact: (id, opener) => this.card.showCard(id, opener),
+        openPage: this.openPage,
         openSource: (source, opener) => this.card.openSource(source, opener),
         addSources: (host, sources) => this.card.addSources(host, sources),
       });
-      if (focused) [...this.body.querySelectorAll('[data-fact-id]')]
-        .find(button => button.dataset.factId === focused)?.focus({ preventScroll: true });
+      if (factId || pageId) [...this.body.querySelectorAll('[data-fact-id], [data-page-id]')]
+        .find(button => button.dataset.factId === factId && button.dataset.pageId === pageId)?.focus({ preventScroll: true });
     }
     if (changed) this.showSettings();
     this.moreButton.hidden = !next_cursor;
     this.moreButton.disabled = false;
     this.status.textContent = '';
+    this.controls?.update(answer, append);
   }
 
   showSettings() {
@@ -270,5 +280,6 @@ export class WikiSectionView {
 
   dispose() {
     this.dismissal.abort();
+    this.controls?.dispose();
   }
 }

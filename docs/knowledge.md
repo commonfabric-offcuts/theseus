@@ -97,6 +97,11 @@ access to the Wiki outcome. The question includes the Table columns and
 page-kind filter, and asks the researcher to publish the sources in the
 new dossier and propose the option's fields from that message.
 
+The Wiki Table keeps a separate pending Research request for each Wiki,
+page and section. Its offer card reads the originating Table's proposals.
+Add becomes available after all proposal pages have been read. Each Add
+records the fields for one option together and offers its own Undo.
+
 ## Research Wiki questions
 
 `know questions WIKI --question TEXT` adds starting questions to a learns
