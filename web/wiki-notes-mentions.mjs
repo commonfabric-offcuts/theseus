@@ -1,6 +1,6 @@
 import { actorChoice, actorId, actorName } from './actor-names.mjs';
 import { MentionPick } from './mention-pick.mjs';
-import { formatWords, labelFormattedText, sliceFormattedText } from './message-format.mjs';
+import { formatWords, labelFormattedText, markSourceDecoration, sliceFormattedText } from './message-format.mjs';
 import { NotebookPage } from './notebook-page.mjs';
 import { readMembers } from './people.mjs';
 import { routeHref } from './topic-navigation.mjs';
@@ -233,6 +233,8 @@ export class WikiNoteMentions {
       card.open = this.expanded.get(row.message_id) ?? true;
       const words = this.node('div', 'wiki-notes-mention-answer');
       formatWords(words, row.answer.body);
+      const text = this.doc.createTreeWalker(words, 4);
+      for (let node = text.nextNode(); node; node = text.nextNode()) markSourceDecoration(node);
       card.append(words);
     } else {
       card.append(this.node('p', 'wiki-notes-mention-working', 'working…'));
@@ -247,11 +249,14 @@ export class WikiNoteMentions {
   place(block, card) {
     let group = this.groups.get(block);
     if (!group) {
-      const line = this.node('div', 'wiki-notes-mention-row');
+      const words = this.node('span', 'wiki-notes-mention-words');
       const cards = this.node('div', 'wiki-notes-mention-list');
-      block.before(line);
-      line.append(block, cards);
-      group = { line, cards };
+      // Keep the formatter's own block in place. Replacing a deck's first
+      // words block would make the Notebook apply that card's offset again.
+      words.append(...block.childNodes);
+      block.append(words, cards);
+      block.classList.add('wiki-notes-mention-row');
+      group = { words, cards };
       this.groups.set(block, group);
     }
     group.cards.append(card);
@@ -277,8 +282,10 @@ export class WikiNoteMentions {
   clearAnchors() {
     for (const { pill, original } of this.pills) pill.replaceWith(original);
     this.pills = [];
-    for (const [block, { line }] of this.groups) {
-      if (line.contains(block)) line.replaceWith(block);
+    for (const [block, { words, cards }] of this.groups) {
+      if (block.contains(words)) words.replaceWith(...words.childNodes);
+      cards.remove();
+      block.classList.remove('wiki-notes-mention-row');
     }
     this.groups.clear();
   }
@@ -288,7 +295,7 @@ export class WikiNoteMentions {
     const rows = source && this.revision === source.source_ref.revision ? this.rows : null;
     if (before?.rows === rows && before.source === source && before.anchored === anchored &&
         before.people === this.people && (!anchored || !this.loose.childElementCount) &&
-        [...this.groups.values()].every(({ line }) => line.isConnected) &&
+        [...this.groups.values()].every(({ words }) => words.isConnected) &&
         this.pills.every(({ pill }) => pill.isConnected)) return;
     this.painted = { rows, source, anchored, people: this.people };
     const focused = this.doc.activeElement;

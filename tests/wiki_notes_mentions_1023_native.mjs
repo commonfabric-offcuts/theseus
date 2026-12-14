@@ -79,7 +79,7 @@ try {
     assert.equal(await plain.locator('.wiki-notes-agent-pill').count(), 0);
     assert.equal(await frame.getByRole('link', { name: 'Open thread ›' }).count(), 1);
     const [paragraphBox, cardBox] = await Promise.all([
-      row.locator('.md-p').first().boundingBox(), row.locator('.wiki-notes-mention').boundingBox(),
+      row.locator('.wiki-notes-mention-words').boundingBox(), row.locator('.wiki-notes-mention').boundingBox(),
     ]);
     assert.ok(width === 390 ? cardBox.y >= paragraphBox.y + paragraphBox.height - 1 : cardBox.x > paragraphBox.x);
     if (width === 390) {
@@ -96,7 +96,8 @@ try {
     await control({ method: 'agent_message', operation_id: 'wiki-notes-mentions-answer',
       reply_to: agent.message_id, body: 'The pier opens at dawn.', reply_without_quote: 'Answer from the harbor guide.' });
     const folded = row.locator('summary');
-    await folded.getByText(/answered/).waitFor();
+    await folded.waitFor();
+    assert.match(await folded.textContent(), /answered/);
     const answer = row.getByText('The pier opens at dawn.', { exact: true });
     await answer.waitFor();
     await folded.click();
