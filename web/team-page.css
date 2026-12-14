@@ -1690,7 +1690,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   --knowledge-paper: #f7f4ee;
   --knowledge-line: rgba(29, 31, 32, .15);
   --knowledge-accent: #23695e;
-  --knowledge-amber: #8e5909;
+  --knowledge-amber: #80530d;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-look=paper]) .topic-knowledge {
