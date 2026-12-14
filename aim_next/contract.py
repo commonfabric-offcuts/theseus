@@ -92,8 +92,10 @@ def _prefix(raw, size=1024):
     return text, len(raw) > len(text.encode("utf-8"))
 
 
-def _bounded_page(answer, rows, limit, item, key, *, pack=None):
+def _bounded_page(answer, rows, limit, item, key, *, pack=None, byte_limit=None):
     """Fill a page from limit + 1 rows and bound the final response, including any grouping."""
+    if byte_limit is None:
+        byte_limit = LIMITS["summary_utf8_bytes"]
     items = []
 
     def response():
@@ -107,7 +109,7 @@ def _bounded_page(answer, rows, limit, item, key, *, pack=None):
     from .message_edit import plain
     for row in rows[:limit]:
         items.append(item(row))
-        if len(_json(plain(response())).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
+        if len(_json(plain(response())).encode("utf-8")) > byte_limit:
             items.pop()
             if not items:
                 raise Refusal("VIEW_TOO_LARGE", "A preview cannot fit in the bounded response")

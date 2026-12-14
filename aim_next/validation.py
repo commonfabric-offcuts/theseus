@@ -341,6 +341,7 @@ VIEWS = {
     "knowledge_wiki_contents": {"wiki_id", "cursor", "limit"},
     "knowledge_wiki_sections": {"wiki_id", "page_id", "cursor", "limit"},
     "knowledge_reading_mode": {"topic_id", "keeper_id"},
+    "knowledge_kept": {"section", "cursor", "limit"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
     "workspace_team_card_day": {"workspace_id", "actor_id", "date", "time_zone"},
     "agent_roles": {"actor_id", "before_version", "limit"},
@@ -653,6 +654,9 @@ def _view_arguments(name, args):
                 _identifier(cursor, "cursor")
             elif not isinstance(cursor, str):
                 raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
+        elif name == "knowledge_kept":
+            from .wiki_records import kept_cursor
+            kept_cursor(args.get("section"), cursor)
         elif name in ("knowledge_wikis", "knowledge_wiki_contents", "knowledge_wiki_sections"):
             from .wiki_frame import frame_cursor
             frame_cursor(name, cursor)

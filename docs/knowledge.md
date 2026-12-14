@@ -127,14 +127,44 @@ a continuation for that section. Read the next page with
 using the exact JSON array returned for that section. This reads only the
 requested section. Use the same Wiki and section for each continuation.
 
+### Keeper runbook
+
+1. Start each wake with `aim-next wiki mine`. Follow the cursors as
+   needed. Choose the Keeps Wiki and origin topic from that read. Use
+   `wiki show WIKI` to read its Keeps instructions and cadence.
+2. Choose the reading scope for this wake. For an Ask to read a dossier or
+   a Tell archivist request, read the named dossier and its sources. For a
+   Notebook pause Tell or @mention, open the saved note and the relevant
+   passage. For a Mark done notice, read the completed dossier. On the
+   nightly run, read new work from your Nightly topics since the last run.
+   Use Live topics for their directed deliveries. A paused Wiki waits for a
+   cadence change.
+3. Run `wiki contents WIKI` to find existing pages, `page show PAGE`
+   for their facts, and `wiki proposed WIKI` and `wiki proposed WIKI --set-aside`
+   to check what has already been offered. Follow each continuation
+   before deciding a fact or page is new.
+4. Use `know propose WIKI TOPIC --why REASON --subject SUBJECT --message MESSAGE --words TEXT`
+   to offer a fact. Give a short reason grounded in the Wiki's Keeps
+   instructions. To cite a saved Notebook passage, replace `--message MESSAGE`
+   with `--note ITEM --quote 'exact words'`. Paste enough of the saved
+   passage to make it unique. For a fact that answers a specific open
+   question, add `--answers QUESTION`. Sharing the page and field leaves
+   the question open. Use `--aside REASON` for a sourced offer that belongs
+   in Set aside. Leave Record to the person reviewing the offers.
+5. At the end of a nightly pass, call `wiki ran WIKI --operation RUN-ID`
+   to record when you finished. Use the saved operation to retry if the
+   confirmation was lost.
+
 ### Research agent runbook
 
-For each learns Wiki you keep, read Research Home on each wake with
-`aim-next --json know research WIKI`. Work where you are a member and the
-outcome has you configured as its research agent. Leave keeps Wikis to
-their keeper. If the Wiki is paused, record nothing, post nothing, and
-keep your usual next wake schedule. Otherwise, while a section is
-partial, read on with its `next_cursor` until the section is complete.
+Start with `aim-next wiki mine` to find each Learns Wiki you keep.
+On each wake, read its Home with `aim-next --json know research WIKI`.
+Check that you are a member and the header's `research_agent_id` is your
+actor ID. If the Wiki is paused, record nothing, post nothing, and keep
+your usual next wake schedule. Otherwise read `aim-next --json wiki show WIKI`
+and use the optional research instructions in its `keeps` field to guide
+the run. While a section is partial, read on with its `next_cursor` until
+the section is complete.
 
 For an open question without a Find out link, check whether a person
 already started a Find out dossier for it. Reuse that dossier if present.
@@ -151,9 +181,10 @@ you for a dossier.
 
 Work the open questions from sources such as web pages, files or
 dossiers. Record sourced facts on Concept pages or Home. If the Wiki
-asks for approval first, propose the findings and link each answer after
-it is recorded. Use `know link ANSWER --answers QUESTION` for each
-current answer. Propose new questions with a short reason for Frontier.
+asks for approval first, use `know propose --answers QUESTION` when the
+proposal answers a specific open question. For an already current answer, use
+`know link ANSWER --answers QUESTION`. Propose new questions with a
+short reason for Frontier.
 
 Use `wiki ran WIKI` at the end of the run. Schedule your next wake one
 day later for nightly, seven days later for weekly, and leave it
@@ -259,6 +290,21 @@ agent on that outcome. `knowledge_wiki` reads a Wiki by ID for its outcome's
 readers and returns the owning topic revision. `aim-next wiki show WIKI`
 uses this view. `aim-next wiki ran WIKI` records the current server time
 through `wiki.ran` only when written by that Wiki's keeper.
+
+`knowledge_kept` finds Wikis and reading topics for the bound caller.
+The response contains `wikis` and `topics`, each with `items` and
+`next_cursor`. Wiki rows include `id`, `workspace_id`, `topic_id`,
+`name`, `purpose`, `keeps`, `cadence` and `last_run_ms`.
+Topic rows include `topic_id`, `workspace_id`, `title` and `mode`.
+Each list returns up to 100 rows. Pass `section: "wikis"` or
+`section: "topics"` and that list's `cursor` to continue. An
+explicit section returns just that list. `wiki mine` uses this view.
+An outcome must still be on the caller's team list. Reading topics
+also require active participation and the caller's Nightly or Live mode.
+A Learns Wiki with no explicit keeper is listed for the outcome's
+available research agent. An explicit keeper takes precedence.
+Wiki rows are ordered by outcome, topic, and Wiki ID. Reading topics are
+ordered by topic ID.
 
 `wiki.reading_mode_set` takes a `topic_id` and its expected revision, plus
 a `keeper_id` and mode. The topic manager chooses `off`, `nightly` or
