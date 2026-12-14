@@ -96,12 +96,15 @@ try {
 
   await selectEarlier.check();
   await queue.getByRole('button', { name: 'Dismiss', exact: true }).click();
-  await queue.getByRole('textbox', { name: 'Reason for setting aside' }).fill('Duplicate of the field notes');
+  const dismissal = 'Duplicate of the field notes. ' + 'The archived survey already records this observation. '.repeat(3).trim();
+  const reason = queue.getByRole('textbox', { name: 'Reason for setting aside' });
+  await reason.pressSequentially(dismissal);
+  assert.equal(await reason.inputValue(), dismissal);
   await queue.getByRole('button', { name: 'Set aside', exact: true }).click();
   await badge(1).waitFor();
   await selectEarlier.waitFor({ state: 'detached' });
   await queue.getByRole('button', { name: '1 set aside · show', exact: true }).click();
-  await queue.getByText('Duplicate of the field notes', { exact: true }).waitFor();
+  await queue.getByText(dismissal, { exact: true }).waitFor();
 
   await page.evaluate(() => window.scrollTo(0, 0));
   const layout = () => queue.evaluate(node => {

@@ -40,7 +40,6 @@ export class WikiProposed {
     this.reason = this.node('input');
     this.reason.type = 'text';
     this.reason.required = true;
-    this.reason.maxLength = 160;
     const label = this.node('label', '', 'Reason for setting aside');
     label.append(this.reason);
     const confirm = this.node('button', 'wiki-control', 'Set aside');
@@ -236,15 +235,18 @@ export class WikiProposed {
   askReason(facts) {
     if (!facts.length) return;
     this.dismissal = facts;
+    this.reasonOpener = this.doc.activeElement;
     this.dismissForm.hidden = false;
     this.reason.focus();
   }
 
   cancelReason(focus = false) {
+    const opener = this.reasonOpener;
     this.dismissForm.hidden = true;
     this.dismissal = null;
+    this.reasonOpener = null;
     this.reason.value = '';
-    if (focus && !this.dismiss.disabled) this.dismiss.focus();
+    if (focus && opener?.isConnected) opener.focus();
   }
 
   updateControls() {
@@ -342,6 +344,7 @@ export class WikiProposed {
       if (attempt.terminal.status === 'rejected') {
         const done = attempt.completed ? 'Set aside ' + amount(attempt.completed, 'fact') + '. ' : '';
         this.feedback = done + (attempt.terminal.error?.message || 'Theseus refused the change.');
+        if (attempt.kind === 'dismiss') this.reason.value = attempt.requests[attempt.completed].args.reason;
       } else if (attempt.kind === 'record') {
         const count = (attempt.result?.facts?.length ?? 0) + (attempt.result?.moved?.length ?? 0);
         this.recordNotice(count, attempt.requests[0].operation_id);
