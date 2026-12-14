@@ -20,6 +20,12 @@ def add_section_fact(command, home, key, section, words, *, sender=None, at=None
 
 def setup(command, store, path, person, source, full_views):
     state = research_home_fixture(command, store, path, person, source)
+    empty = command("wiki.create", "1153-empty-home", {
+        "name": "Marsh Sound", "purpose": "learns",
+    }, {"topic_id": "t1"})["result"]["wiki_id"]
+    command("knowledge.wiki_questions", "1153-empty-question", {
+        "questions": ["Which shore should we survey?"],
+    }, {"wiki_id": empty})
     home = state["home"] = store().view(person, "knowledge_research", {"wiki_id": state["wiki"]})["home_page_id"]
     page = {"page_id": home}
     add_section_fact(command, home, "finding", "Findings", "The shoal shelters young fish.", at=10)

@@ -17,6 +17,40 @@ const { control, exit, errors } = fixtureControl(fixture);
 const reads = [], pageErrors = [];
 const first = ['Findings', 'Dates', 'Sites', 'Next survey'];
 
+
+async function appearance(button) {
+  return button.evaluate(element => {
+    const style = getComputedStyle(element);
+    const paper = getComputedStyle(element.closest('.wiki-page-frame')).backgroundColor;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext('2d');
+    const measure = color => {
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      const rgb = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map(value => {
+        const channel = value / 255;
+        return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+      });
+      return .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2];
+    };
+    measure(paper);
+    const background = measure(style.backgroundColor);
+    const foreground = measure(style.color);
+    return { contrast: (Math.max(background, foreground) + .05) / (Math.min(background, foreground) + .05),
+      height: element.getBoundingClientRect().height };
+  });
+}
+
+async function checkAppearance(button) {
+  const rest = await appearance(button);
+  await button.hover();
+  const hover = await appearance(button);
+  for (const state of [rest, hover]) assert.ok(state.contrast >= 4.5, JSON.stringify(state));
+  if (width === 390) assert.ok(rest.height >= 44, JSON.stringify(rest));
+  return { rest, hover };
+}
+
 let browser, page;
 try {
   const { origin } = await control({ method: 'ready' });
@@ -38,6 +72,11 @@ try {
   await page.getByRole('tab', { name: /^Knowledge/ }).click();
   const panel = page.locator('#topic-knowledge');
   assert.deepEqual(reads.filter(call => call.args?.page_id === seeded.home), []);
+  await panel.getByRole('button', { name: 'Marsh Sound Learns', exact: true }).click();
+  await panel.getByRole('heading', { name: 'Open questions', exact: true }).waitFor();
+  assert.equal(await panel.locator('.research-home-sections').isVisible(), false);
+  assert.equal(await panel.getByRole('button', { name: 'Notes ›', exact: true }).isVisible(), false);
+  await panel.getByRole('button', { name: '‹ Wikis' }).click();
   await panel.getByRole('button', { name: 'Tidal ecology Learns', exact: true }).click();
   const overview = panel.locator('.research-home');
   const list = overview.locator('.research-home-sections');
@@ -62,8 +101,8 @@ try {
     await list.locator('.wiki-table-view table').getByRole('columnheader', { name: 'Page' }).waitFor();
     await list.locator('.wiki-checklist').getByRole('button', { name: 'Check the pier marker' }).waitFor();
   }
-  if (width === 390) assert.ok((await more.boundingBox()).height >= 44);
   await page.screenshot({ path: join(output, 'first-four.png') });
+  const moreAppearance = await checkAppearance(more);
   if (width === 390) await more.tap();
   else await more.click();
   await list.getByRole('heading', { name: 'Sources', exact: true }).waitFor();
@@ -108,6 +147,7 @@ try {
   const saved = await control({ method: 'wiki_research_sections_note', page: seeded.home });
   assert.equal(saved.status, 'committed');
   await notes.waitFor();
+  const notesAppearance = await checkAppearance(notes);
   if (full) {
     assert.equal(await taskInput.inputValue(), 'Check the stilling well');
     const changed = list.getByRole('checkbox', { name: 'Check the pier marker' });
@@ -130,7 +170,7 @@ try {
   await notes.click();
   await panel.locator('.wiki-notes-editor').getByText('Survey season starts in autumn.', { exact: true }).waitFor();
   assert.deepEqual(pageErrors, []);
-  await writeFile(join(output, 'report.json'), JSON.stringify({ engine, width, look, initial, pageErrors }, null, 2) + '\n');
+  await writeFile(join(output, 'report.json'), JSON.stringify({ engine, width, look, scheme: process.env.SCHEME ?? 'dark', initial, moreAppearance, notesAppearance, pageErrors }, null, 2) + '\n');
   console.log(`${engine} ${width} ${look}: ordered sections, bounded initial reads, live updates and Notes passed.`);
 } catch (error) {
   console.error(errors());
