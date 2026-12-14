@@ -153,12 +153,17 @@ The result contains `workspace_id`, `dest`, `changes`, `unchanged`, and
 An unchanged batch has no change signal and a null `undo`.
 
 In the rail, Command-click (Control-click on other platforms) toggles a
-topic. Shift-click selects the range of drawn topics from the last anchor.
-Each topic has one selection even when several aliases are visible.
-A plain click with a selection clears it. The selection bar offers Move to,
-Alias in, New folder and Clear. Its Undo appears for six seconds after a
-saved change. New folder files the selection together and opens the folder’s
-name for editing.
+topic or folder. Selecting a folder leaves its disclosure alone. Shift-click
+selects visible folders and topics in the drawn order from the last anchor.
+Each topic has one selection even when several aliases are visible. Selected
+folders and topics use the same highlight and full ink.
+
+A plain click clears a selection. The selection bar offers Move to,
+Alias in, New folder and Clear selection.
+Move to excludes every selected folder and its descendants. Alias in is
+disabled when a folder is selected. New folder files the selection together
+and opens the folder’s name for editing. Move to and New folder each offer
+one Undo for the whole change.
 
 Right-click a selected topic to create a folder with the selection, move the
 selection, or alias it elsewhere. Command-Shift-N creates the folder directly

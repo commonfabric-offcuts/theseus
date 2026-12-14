@@ -31,8 +31,8 @@ export function folderCounts(answer, workspaceId, instanceId) {
 }
 
 export class OutlineFolders {
-  constructor({ host, opened, makeRail, changed, outcomeTitle, dragEnabled }) {
-    Object.assign(this, { host, opened, makeRail, changed, outcomeTitle, dragEnabled });
+  constructor({ host, opened, makeRail, changed, outcomeTitle, dragEnabled, selectFolder }) {
+    Object.assign(this, { host, opened, makeRail, changed, outcomeTitle, dragEnabled, selectFolder });
     this.rows = new Map();
     this.counts = null;
   }
@@ -55,7 +55,9 @@ export class OutlineFolders {
     name.className = 'ol-folder-title'; marks.className = 'ol-folder-marks';
     button.append(name, marks); body.append(children); box.append(button, body);
     const row = { folder, box, button, body, children, name, marks, rail: null };
-    button.onclick = () => this.setOpen(row, row.body.hidden);
+    button.onclick = event => {
+      if (!this.selectFolder?.(row, event)) this.setOpen(row, row.body.hidden);
+    };
     return row;
   }
   project(folders) {

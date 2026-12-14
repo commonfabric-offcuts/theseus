@@ -776,6 +776,7 @@ export class OutlineRail {
     outcome = { id, item, li, row, disclosure, name, title, standing, waiting: null, topics, own, newTopic, conversation: null, conversationRead: false, rail: null,
       parts: { host, foldButton, more, retry, message, done, archived } };
     outcome.folders = new OutlineFolders({ host: foldersHost, opened: this.folderOpened,
+      selectFolder: (row, event) => this.folderSelection?.click(outcome, row.folder, row.button, event, { folder: true }),
       makeRail: row => this.folderRail(outcome, row),
       changed: row => {
         this.tree.soon();
@@ -1240,13 +1241,16 @@ export class OutlineRail {
       },
       painted: () => {
         if (cards) { this.publishTopics(); return; }
-        if (this.folderSelection?.outcome === outcome) this.folderSelection.paint();
         if (!folderId) {
           outcome.fold.soon();
           const pages = outcome.rail?.pages;
           if (outcome.rail?.denied) outcome.folders.dispose();
-          else if (outcome.folders.project(pages?.folders ?? null)) this.refreshFolders(outcome);
+          else if (outcome.folders.project(pages?.folders ?? null)) {
+            if (Array.isArray(pages?.folders)) this.folderSelection?.foldersChanged(outcome);
+            this.refreshFolders(outcome);
+          }
         }
+        if (this.folderSelection?.outcome === outcome) this.folderSelection.paint();
         this.tree.soon();
         this.scheduleSnapshot();
       },

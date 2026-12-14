@@ -11,6 +11,7 @@ import { topicFieldFences, topicUpdateEnvelope } from './topic-state.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { placementWords } from './folder-selection.mjs';
 
 import { menuDoor as railMenuDoor } from './menu-door.mjs';
 
@@ -81,9 +82,9 @@ export class OutlineMenus {
       markExpanded: !row.matches('.ol-folder-name'), scrollContainer: at ? row.closest('.rail') : null, ...options });
   }
   selectionMenu(row, at, outcome, current, focusKey) {
-    const selection = this.outline.folderSelection, ids = [...selection.ids];
-    const sameSelection = () => current() && selection.outcome === outcome && selection.ids.size === ids.length &&
-      ids.every(id => selection.ids.has(id));
+    const selection = this.outline.folderSelection, ids = [...selection.ids], folderIds = [...selection.folderIds];
+    const sameSelection = () => current() && selection.outcome === outcome && selection.size === ids.length + folderIds.length &&
+      ids.every(id => selection.ids.has(id)) && folderIds.every(id => selection.folderIds.has(id));
     const disabled = !selection.ready(this.outline.handles);
     const choices = (mode, label, key) => {
       if (!sameSelection()) return;
@@ -97,19 +98,21 @@ export class OutlineMenus {
       this.showFolderMenu(row, at, items, label, { onBack });
     };
     const items = [
-      { key: 'new-folder', label: `New folder with ${ids.length} ${ids.length === 1 ? 'topic' : 'topics'}`, glyph: 'add',
+      { key: 'new-folder', label: `New folder with ${placementWords(ids.length, folderIds.length)}`, glyph: 'add',
         keys: selection.mac ? '⇧⌘N' : 'Ctrl+Shift+N', disabled,
-        act: () => sameSelection() && selection.place('create') },
+        act: () => sameSelection() && selection.place('create', null, null, { outcome, ids, folderIds, source: row }) },
       { key: 'move', label: 'Move to', glyph: 'moveto', submenu: true, disabled,
         act: () => choices('move', 'Move to', 'move') },
-      { key: 'alias', label: 'Alias in', glyph: 'link', submenu: true, disabled: disabled || !outcome.folders.rows.size,
+      { key: 'alias', label: 'Alias in', glyph: 'link', submenu: true,
+        disabled: disabled || folderIds.length > 0 || !outcome.folders.rows.size,
+        tooltip: folderIds.length ? 'Aliases are for topics.' : undefined,
         act: () => choices('alias', 'Alias in', 'alias') },
     ];
     const alias = this.aliasAction(row, outcome, sameSelection);
     if (alias) items.push(alias);
     items.push({ key: 'topic-actions', label: 'Topic actions', glyph: 'settings', separator: true,
       act: () => current() && this.open(row, at, { topicOnly: true }) });
-    this.showFolderMenu(row, at, items, 'Selected topics', { focusKey });
+    this.showFolderMenu(row, at, items, folderIds.length ? 'Selected folders and topics' : 'Selected topics', { focusKey });
   }
   async open(row, at = null, { topicOnly = false, focusKey = null } = {}) {
     const outline = this.outline, handles = outline.handles, serial = ++this.serial;
