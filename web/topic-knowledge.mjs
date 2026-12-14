@@ -26,8 +26,8 @@ function pathReference(words) {
 const messageReference = words => /^m-[a-zA-Z0-9_-]+$/.test(words) ? words : messageOf(words)?.messageId;
 
 export class TopicKnowledge {
-  constructor({ host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations }) {
-    Object.assign(this, { host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail });
+  constructor({ host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting }) {
+    Object.assign(this, { host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, wikiWriting });
     this.doc = host.ownerDocument;
     this.destinations = destinations ?? detail?.destinations;
     this.groups = new Map();
@@ -190,7 +190,7 @@ export class TopicKnowledge {
         const focused = this.doc.activeElement?.dataset.wikiId;
         if (!cursor) this.wikiRows.replaceChildren();
         for (const wiki of answer.items) {
-          const open = this.button(wiki.name, () => this.openWiki(wiki), 'topic-wiki-choice');
+          const open = this.button(wiki.name, () => this.openWiki({ ...wiki, topic_id: answer.topic_id }), 'topic-wiki-choice');
           open.dataset.wikiId = wiki.id;
           if (wiki.purpose === 'learns') {
             open.append(this.doc.createTextNode(' '), this.node('span', 'topic-wiki-purpose', 'Learns'));
@@ -223,8 +223,12 @@ export class TopicKnowledge {
     return this.loadingWikis;
   }
 
-  async openWiki(wiki) {
-    if (this.wikiOpening?.id === wiki.id || this.wikiFrame?.wiki.id === wiki.id) return;
+  async openWiki(wiki, pageId = null) {
+    if (this.wikiFrame?.wiki.id === wiki.id) {
+      if (pageId) await this.wikiFrame.openPage(pageId, true);
+      return;
+    }
+    if (this.wikiOpening?.id === wiki.id) return;
     const opening = this.wikiOpening = { id: wiki.id };
     const current = () => this.active() && this.wikiOpening === opening;
     const status = this.node('p', 'knowledge-status', 'Opening wiki…');
@@ -241,6 +245,8 @@ export class TopicKnowledge {
       const host = this.node('div', 'wiki-page-frame');
       const frame = new WikiPageFrame({
         host, wiki, read: this.read, current: () => this.active() && this.wikiFrame === frame,
+        writing: this.wikiWriting && { ...this.wikiWriting, workspaceId: this.topic.workspace_id, envelope: this.envelope },
+        openWiki: (destination, id) => this.openWiki(destination, id),
         back: () => this.closeWiki(),
         factCard: (host, current) => new TopicKnowledge({
           host, current, read: this.read, envelope: this.envelope, send: this.send,
@@ -255,6 +261,7 @@ export class TopicKnowledge {
       frame.pageBody.querySelector('h2')?.focus({ preventScroll: true });
       status.remove();
       await frame.loadContents();
+      if (pageId && frame.active()) await frame.openPage(pageId, true);
     } catch (error) {
       if (current()) status.textContent = error.message || 'Couldn’t open this wiki.';
       else status.remove();
