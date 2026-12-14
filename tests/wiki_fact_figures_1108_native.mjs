@@ -117,11 +117,11 @@ try {
             if (new URL(response.url()).pathname !== '/api/view') return false;
             const { name, args } = response.request().postDataJSON();
             if (name !== 'knowledge_page' || args.page_id !== seeded.page || args.pinned) return false;
-            return (await response.json().catch(() => ({}))).items?.some(fact => fact.words === 'Neighbor was recorded.');
+            return (await response.json().catch(() => ({}))).items?.some(fact => fact.words === 'Eight');
           });
           void refreshed.catch(() => {});
           const added = await control({ method: 'wiki_panels_neighbor', key: engine + '-figure-held',
-            place: 'pinned', section: 'About', page: seeded.page, words: 'Neighbor was recorded.', value: 'Eight' });
+            place: 'pinned', section: 'About', page: seeded.page, words: 'Eight' });
           assert.equal(added.status, 'committed');
           await (await refreshed).finished();
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));

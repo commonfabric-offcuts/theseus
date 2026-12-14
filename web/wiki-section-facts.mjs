@@ -2,7 +2,7 @@ const pinReads = new WeakMap();
 const factKey = ({ thread_count, ...fact }) => JSON.stringify(fact);
 const hasOpenEnd = words => !/[.!?…:;]["”’)]*$/.test(words.trim());
 const figureLimit = 4;
-const shortValue = ({ value }) => Boolean(value?.trim()) && [...value].length <= 14;
+const shortValue = value => Boolean(value.trim()) && [...value].length <= 14;
 const sourceNames = { message: 'Message', page: 'Notebook page', file: 'File' };
 
 // A button is a solid box in a line: it drops the spaces at its edges and can't wrap. Pressable text keeps both.
@@ -64,10 +64,10 @@ function fieldRow(frame, fact) {
   return row;
 }
 
-function figureButton(frame, fact, label) {
-  const button = frame.factWords({ ...fact, words: fact.value }, 'wiki-figure-button');
+function figureButton(frame, fact, label, words) {
+  const button = frame.factWords({ ...fact, words }, 'wiki-figure-button');
   const name = frame.node('span', 'knowledge-small-caps wiki-figure-label', label);
-  const value = frame.node('span', 'wiki-figure-value', fact.value);
+  const value = frame.node('span', 'wiki-figure-value', words);
   const source = fact.source;
   const sourceName = source?.label?.trim() || (source && (sourceNames[source.kind] ?? source.ref));
   let review;
@@ -79,7 +79,7 @@ function figureButton(frame, fact, label) {
   from.id = 'wiki-figure-source-' + fact.fact_id;
   from.toggleAttribute('data-review', Boolean(review));
   from.title = from.textContent;
-  button.setAttribute('aria-label', label + ' ' + fact.value);
+  button.setAttribute('aria-label', label + ' ' + words);
   button.setAttribute('aria-describedby', from.id);
   button.replaceChildren(name, value, from);
   return button;
@@ -199,7 +199,8 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     const rows = items.map(fact => {
       const signature = factKey(fact);
       const existing = shown.get(signature);
-      const figure = figures < figureLimit && shortValue(fact) && fact.kind !== 'question';
+      const words = fact.value ?? fact.words;
+      const figure = figures < figureLimit && shortValue(words) && fact.kind !== 'question';
       if (figure) figures += 1;
       if (existing && existing.classList.contains('wiki-pinned-figure') === figure) return existing;
       const row = frame.node('div', 'wiki-pinned-row');
@@ -211,12 +212,12 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       if (figure) {
         row.classList.add('wiki-pinned-figure');
         key.classList.add('sr-only');
-        entry.append(figureButton(frame, fact, label));
+        entry.append(figureButton(frame, fact, label, words));
       } else {
         const mark = frame.node('span', 'wiki-pin-mark');
         mark.setAttribute('aria-hidden', 'true');
         key.prepend(mark);
-        entry.append(frame.factWords({ ...fact, words: fact.value ?? fact.words }, 'wiki-value-words'));
+        entry.append(frame.factWords({ ...fact, words }, 'wiki-value-words'));
         if (fact.validation_status === 'disputed') {
           entry.append(frame.node('span', 'wiki-pinned-disputed', 'Disputed'));
         }

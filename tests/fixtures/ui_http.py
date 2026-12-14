@@ -1320,7 +1320,6 @@ def main():
                             answer = command("knowledge.place", key + "-place", {
                                 "page_id": request["page"], "field": "Neighbor",
                                 "section": request.get("section", "Operations"),
-                                **({"value": request["value"]} if "value" in request else {}),
                             }, target, {"fact_revision": fact["fact_revision"]})
                             assert answer["status"] == "committed", answer
                             if place == "pinned":
