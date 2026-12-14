@@ -45,6 +45,7 @@ try {
     page = await context.newPage(); page.setDefaultTimeout(10000); page.on('pageerror', error => errors.push({ key, error: error.message }));
     await page.goto(facts.origin + '/?topic=t1'); await settled();
     if (scope.name === 'roomy') await page.getByRole('button', { name: 'Roomy', exact: true }).click();
+    if (scope.name === 'compact') await page.getByRole('button', { name: 'Compact', exact: true }).click();
     if (scope.name === 'phone') await page.locator('#rail-open').tap();
     await page.locator(`.ol-dossier[data-dossier-id="${dossier}"]:visible`).waitFor(); await page.locator('.ol-page[data-page-id="n940"]:visible').waitFor();
     await page.locator('#outline a[data-topic-id="t940other"] .topic-state').waitFor();

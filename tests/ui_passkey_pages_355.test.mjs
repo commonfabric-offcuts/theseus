@@ -9,7 +9,7 @@ const newPersonChoices = {
   'theseus-look': 'paper',
   'theseus-type': 'editorial',
   'theseus-agent-colors': 'vivid',
-  'theseus-rail-roomy': '0',
+  'theseus-rail-spacing': 'regular',
   'theseus-new-person:fixture-alice': '1',
 };
 
@@ -45,7 +45,8 @@ function fixture(mode, request, { hash = '', search = '', assertion, locks = tru
     return assertion ? assertion() : Promise.resolve({ toJSON: () => ({ id: 'fixture-credential' }) });
   };
   mountPasskeyPage(doc, win);
-  const appearance = () => Object.fromEntries([...saved].filter(([key]) => Object.hasOwn(newPersonChoices, key)));
+  const appearance = () => Object.fromEntries([...saved].filter(([key]) =>
+    Object.hasOwn(newPersonChoices, key) || key === 'theseus-rail-roomy'));
   return { nodes, button, calls, credentials, moves, events, appearance, click: () => listeners.get('click')() };
 }
 

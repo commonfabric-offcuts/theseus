@@ -36,7 +36,11 @@ test('935 separator announced width follows density changes and keeps an explici
   class DensityElement extends Dom {
     get parentElement() { return this.parent; }
     after(node) { const at = this.parent.children.indexOf(this); this.parent.insertBefore(node, this.parent.children[at + 1] ?? null); }
-    getBoundingClientRect() { return { width: styles.has('--rail-w') ? Number.parseInt(styles.get('--rail-w'), 10) : root.getAttribute('data-rail-roomy') === null ? 264 : 288 }; }
+    getBoundingClientRect() {
+      if (styles.has('--rail-w')) return { width: Number.parseInt(styles.get('--rail-w'), 10) };
+      if (root.getAttribute('data-rail-roomy') !== null) return { width: 288 };
+      return { width: root.getAttribute('data-rail-regular') !== null ? 280 : 264 };
+    }
   }
   const doc = { createElement: tag => new DensityElement(tag) };
   root = doc.documentElement = new DensityElement('html');
@@ -49,13 +53,16 @@ test('935 separator announced width follows density changes and keeps an explici
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) } });
   try {
     const { railDensity } = await import('../web/rail-density.mjs?935-aria-control'); railDensity();
-    const handle = layout.querySelector('.rail-resize'), choices = foot.querySelector('.rail-density').children;
-    assert.equal(handle.getAttribute('aria-valuenow'), '264');
-    choices[1].onclick(); assert.equal(rail.getBoundingClientRect().width, 288); assert.equal(handle.getAttribute('aria-valuenow'), '288');
-    choices[0].onclick(); assert.equal(handle.getAttribute('aria-valuenow'), '264');
+    const handle = layout.querySelector('.rail-resize');
+    const [compact, regular, roomy] = foot.querySelector('.rail-density').children;
+    assert.equal(handle.getAttribute('aria-valuenow'), '280');
+    assert.equal(regular.getAttribute('aria-pressed'), 'true');
+    roomy.onclick(); assert.equal(rail.getBoundingClientRect().width, 288); assert.equal(handle.getAttribute('aria-valuenow'), '288');
+    compact.onclick(); assert.equal(handle.getAttribute('aria-valuenow'), '264');
     handle.onkeydown({ key: 'ArrowRight', preventDefault() {}, stopPropagation() {} });
     assert.equal(handle.getAttribute('aria-valuenow'), '280');
-    choices[1].onclick(); assert.equal(handle.getAttribute('aria-valuenow'), '280', 'explicit width holds across density');
+    roomy.onclick(); assert.equal(handle.getAttribute('aria-valuenow'), '280', 'explicit width holds across density');
+    assert.equal(values.get('theseus-rail-spacing'), 'roomy');
   } finally {
     for (const [name, descriptor] of previous) { if (descriptor) Object.defineProperty(globalThis, name, descriptor); else delete globalThis[name]; }
   }

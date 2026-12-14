@@ -39,6 +39,12 @@ The outcome name sits above the title.
 
 ## The outline
 
+The desktop rail offers Compact, Regular and Roomy. Regular is the default
+and keeps rows on one line at larger type. A device with Roomy saved under
+the earlier setting keeps Roomy until a choice is saved under
+`theseus-rail-spacing`. A dragged width takes precedence in all three
+spacings. Phone and coarse-pointer layouts keep their existing dimensions.
+
 Each outcome has a row with a disclosure chevron, its light, its name and the
 line that says where it stands (item 902). The chevron opens or folds its
 topics in place, without navigation or reading the outcome page. Several

@@ -59,6 +59,9 @@ try {
   if (!coarseOnly) for (const theme of ['light', 'dark']) {
     await control({ method: 'agent_message', operation_id: `935-unread-${theme}`, topic_id: 't935b', whole_topic: true, post_args: { divergence_reason: 'Isolated rail unread-count control.' }, body: 'Unread count control for935', sender: facts.agent });
     const context = await browser.newContext({ viewport: { width: desktopWidth, height: 1000 }, colorScheme: theme });
+    await context.addInitScript(() => {
+      if (localStorage.getItem('theseus-rail-spacing') === null) localStorage.setItem('theseus-rail-spacing', 'compact');
+    });
     page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
     await page.goto(facts.origin + '/?topic=t935a'); await settled(page);
     await page.locator('.ol-outcome[data-workspace-id="w935"] .ol-disclosure').click(); await page.locator('.ol-outcome[data-workspace-id="w935"] a[data-topic-id="t935b"]').waitFor();
