@@ -49,7 +49,8 @@ DISCARDED_DOSSIER = "json_type(o.outcome,'$.result.discarded_dossier_draft')='ob
 
 def _distinct_reply(writing, *versions):
     def contents(value):
-        return (value.get("body", ""), value.get("attachments", []), value.get("quotes", []))
+        return (value.get("body", ""), value.get("attachments", []), value.get("quotes", []),
+                value.get("wiki_subject"))
     current = contents(writing)
     return any(current) and all(current != contents(version) for version in versions if version is not None)
 
@@ -67,7 +68,7 @@ def _source_key(ref):
 
 
 def _holds_writing(payload):
-    return bool(payload.get("body") or payload.get("attachments") or payload.get("quotes") or payload.get("addressees") or
+    return bool(payload.get("body") or payload.get("attachments") or payload.get("quotes") or payload.get("addressees") or payload.get("wiki_subject") or
                 any(payload.get(name) is not None for name in ("reply_to", "exchange_id", "opening", "divergence_reason")))
 
 
@@ -171,6 +172,11 @@ class Drafts:
         for name in ("reply_to", "exchange_id", "caret", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr"):
             if name in args:
                 result[name] = args[name]
+        wiki_subject = args.get("wiki_subject")
+        if wiki_subject is not None:
+            if not isinstance(wiki_subject, dict) or set(wiki_subject) != {"wiki_id", "page_id"}:
+                raise Refusal("INVALID_ARGUMENT", "Give the Wiki and page for this message")
+            result["wiki_subject"] = {key: _identifier(value, key) for key, value in wiki_subject.items()}
         if "divergence_reason" in args:
             result["divergence_reason"] = reason(args["divergence_reason"])
         whispers.whispering(result)
@@ -202,6 +208,8 @@ class Drafts:
                     not self._keeps_source(db, actor, json.loads(row["payload"]), ref)):
             raise Refusal("REVISION_CONFLICT", "The draft source or generation has changed")
         payload = self._writing(args)
+        if "wiki_subject" in payload and not topic_composition:
+            raise Refusal("INVALID_ARGUMENT", "Open the topic composer to write about a Wiki page")
         if topic_composition or ref["kind"] in DATA_DRAFT_KINDS:
             _check_topic_composition(payload)
         # Writing that opens a topic is never a whisper, whatever its source.
@@ -281,7 +289,7 @@ class Drafts:
             delegation.check_writing(self, db, actor, self._topic(db, writer, row["topic_id"]), snapshot)
         # The already selected snapshot is the act. A legacy caller can echo
         # the saved version but cannot override it with top-level fields.
-        for name in ("body", "attachments", "quotes", "addressees", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr", "divergence_reason"):
+        for name in ("body", "attachments", "quotes", "addressees", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr", "divergence_reason", "wiki_subject"):
             if name in args and args[name] != snapshot.get(name):
                 raise Refusal("REVISION_CONFLICT", "Save this exact writing before preparing it")
         kept = None
@@ -448,6 +456,8 @@ class Drafts:
         snapshot["source_ref"] = ref
         if topic_composition:
             _check_topic_composition(snapshot)
+        elif "wiki_subject" in snapshot:
+            raise Refusal("INVALID_ARGUMENT", "Open the topic composer to write about a Wiki page")
         elif snapshot.get("reply_to") not in (None, ref["id"]):
             raise Refusal("INVALID_REPLY", "The reply must name its source message")
         if not (snapshot["body"].strip() or snapshot["attachments"]):

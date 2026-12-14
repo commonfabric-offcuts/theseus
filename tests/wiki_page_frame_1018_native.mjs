@@ -85,12 +85,17 @@ try {
   await knowledge.click();
   await wiki.click();
   await rail.getByRole('button', { name: projectName + ' New ✓ done' }).waitFor();
-  const wikiModules = resources.filter(path => path.endsWith('/wiki-page-frame.mjs'));
-  // WebKit can fetch the held module again for the explicit import used by this fixture.
-  assert.equal((engine === 'webkit' ? new Set(wikiModules).size : wikiModules.length), 1);
+  const frameRequests = resources.filter(path => path.endsWith('/wiki-page-frame.mjs'));
+  const modulePath = frameRequests[0];
+  assert.ok(modulePath);
+  if (engine === 'webkit') {
+    // WebKit can fetch the same module again after the first Wiki navigation is abandoned.
+    assert.ok(frameRequests.length <= 2 && frameRequests.every(path => path === modulePath), JSON.stringify(frameRequests));
+  } else {
+    assert.equal(frameRequests.length, 1);
+  }
   assert.equal(reads.filter(read => read === 'knowledge_wiki_contents').length, 1);
   assert.equal(await frame.count(), 1);
-  const modulePath = resources.find(path => path.endsWith('/wiki-page-frame.mjs'));
   assert.ok(resources.includes(modulePath.replace(/\.mjs$/, '.css')));
   assert.equal(await frame.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(23, 29, 32)');
   assert.equal(await things.isVisible(), false);
@@ -132,7 +137,7 @@ try {
   assert.equal(layout.long, true);
   assert.ok(layout.title.height > 90 && layout.title.bottom < layout.actions.top &&
     layout.actions.right <= layout.available + 1 && layout.titleWidth <= Math.ceil(layout.title.width), JSON.stringify(layout));
-  assert.equal(await frame.getByRole('button', { name: /Tell archivist/ }).isDisabled(), true);
+  assert.equal(await frame.getByRole('button', { name: /Tell keeper/ }).isDisabled(), true);
   const tabs = frame.getByRole('tablist', { name: 'Page sections' });
   assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['Health', 'About', 'Notes']);
   await frame.getByRole('button', { name: 'Harbor health facts' }).waitFor();
@@ -331,7 +336,7 @@ try {
     return { line: style.borderBottomWidth, color: style.borderBottomColor, ring: style.outlineStyle };
   });
   assert.deepEqual(selectedStyle, { line: '2px', color: 'rgb(108, 195, 176)', ring: 'none' });
-  assert.ok((await frame.getByRole('button', { name: /Tell archivist/ }).boundingBox()).height < 50);
+  assert.ok((await frame.getByRole('button', { name: /Tell keeper/ }).boundingBox()).height < 50);
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await page.screenshot({ path: join(output, 'wiki-long-title-black.png'), fullPage: true });
 
@@ -412,6 +417,12 @@ try {
   assert.equal((await sourceAccess(true)).status, 'committed');
   const reader = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
   reader.setDefaultTimeout(15000);
+  const factCountBatches = [];
+  reader.on('request', request => {
+    if (new URL(request.url()).pathname !== '/api/view') return;
+    const query = request.postDataJSON();
+    if (query.name === 'knowledge_page_discussion_counts') factCountBatches.push(query.args.refs);
+  });
   await reader.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
   await reader.goto(readerOrigin + '/?topic=t1');
   await reader.locator('body[data-ready=true]').waitFor();
@@ -424,27 +435,37 @@ try {
   await moreFacts.waitFor();
   assert.equal(await factRows.count(), 20);
   await moreFacts.click();
-  const laterRow = factRows.nth(20);
-  await laterRow.waitFor();
-  const firstRow = factRows.first();
+  const secondPageRow = factRows.nth(20);
+  await secondPageRow.waitFor();
+  await moreFacts.click();
+  const thirdPageLastRow = factRows.nth(50);
+  await thirdPageLastRow.waitFor();
   const discussionButton = row => row.locator('.wiki-discussion-button');
-  assert.equal(await discussionButton(laterRow).textContent(), '💬');
-  await discussionButton(firstRow).click();
+  const checkedRows = [factRows.first(), secondPageRow, thirdPageLastRow];
+  for (const row of checkedRows) assert.equal(await discussionButton(row).textContent(), '💬');
+  await discussionButton(checkedRows[0]).click();
   const keptComposer = paper.getByRole('textbox', { name: /^Reply about/ });
-  await keptComposer.fill('Keep this draft while a teammate posts.');
-  const firstNode = await firstRow.elementHandle();
-  const laterNode = await laterRow.elementHandle();
+  const writing = 'Keep this draft while a teammate posts.';
+  await keptComposer.fill(writing);
   const composerNode = await keptComposer.elementHandle();
-  for (const row of [firstRow, laterRow]) {
-    const posted = await control({ method: 'wiki_frame_discuss', fact_id: await row.getAttribute('data-fact-row') });
+  const keptRows = [];
+  for (const row of checkedRows) {
+    const before = await row.elementHandle();
+    const ref = await row.getAttribute('data-fact-row');
+    keptRows.push({ row, before, ref });
+    const posted = await control({ method: 'wiki_frame_discuss', fact_id: ref });
     assert.equal(posted.status, 'committed', JSON.stringify(posted));
   }
-  await firstRow.locator('.wiki-discussion-button[title="1 discussion"]').waitFor();
-  await laterRow.locator('.wiki-discussion-button[title="1 discussion"]').waitFor();
-  assert.equal(await firstRow.evaluate((row, before) => row === before, firstNode), true);
-  assert.equal(await laterRow.evaluate((row, before) => row === before, laterNode), true);
-  assert.equal(await keptComposer.evaluate((box, before) => box === before &&
-    box.value === 'Keep this draft while a teammate posts.', composerNode), true);
+  for (const { row, before } of keptRows) {
+    await row.locator('.wiki-discussion-button[title="1 discussion"]').waitFor();
+    assert.equal(await row.evaluate((element, original) => element === original, before), true);
+  }
+  const finalRef = keptRows.at(-1).ref;
+  assert.ok(factCountBatches.some((refs, index) =>
+    refs.length === 50 && factCountBatches[index + 1]?.length === 1 && factCountBatches[index + 1][0] === finalRef,
+  ), JSON.stringify(factCountBatches));
+  assert.equal(await keptComposer.evaluate((box, before) => box === before, composerNode), true);
+  assert.equal(await keptComposer.inputValue(), writing);
   await keptComposer.fill('');
   await keptComposer.press('Escape');
   await paper.getByRole('button', { name: name + ' New', exact: true }).click();
@@ -543,7 +564,7 @@ try {
 
   await writeFile(join(output, 'browser.json'), JSON.stringify({
     head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-    engine, reads, resources, fileCountReads, overview, layout, narrowDocked, wideDocked, undocked,
+    engine, reads, resources, fileCountReads, factDiscussionBatchSizes: factCountBatches.map(refs => refs.length), overview, layout, narrowDocked, wideDocked, undocked,
   }, null, 2));
   console.log('Wiki frame: lazy navigation, 1280 header, grouped Contents, long title, fact sections and fields, scoped search, restored rails, live rename and fact edit, and access revocation passed.');
 } finally {

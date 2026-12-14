@@ -118,7 +118,8 @@ class WikiViews:
         workspace = wiki["workspace_id"]
         if page["workspace_id"] != workspace:
             return None
-        researcher = self._eligible_research_agent(db, workspace)
+        researcher = (self._wiki_researcher(db, wiki) if wiki["mode"] == "learns"
+                      else self._eligible_research_agent(db, workspace))
         if researcher is None or researcher["id"] == actor or self._closed(db, workspace) is not None:
             return None
         return dict(researcher)
@@ -295,7 +296,7 @@ class WikiViews:
 
         def project(row):
             item = dict(row, owner_id=owners.get(row["id"]),
-                        sources=self._knowledge_read_sources(db, actor, actor_kind, row, 1))
+                        sources=self._knowledge_read_sources(db, actor, actor_kind, row["id"], 1))
             item["fact_id"] = item.pop("id")
             return item
 
