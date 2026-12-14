@@ -10,7 +10,7 @@ const dateInput = value => {
 };
 
 export class WikiSectionView {
-  constructor({ host, render, more, page, section, card, tellArchivist, canTellArchivist, notes, refresh }) {
+  constructor({ host, render, more, page, section, card, tellArchivist, canTellArchivist, tellUnavailable, notes, refresh }) {
     Object.assign(this, { host, render, more, page, section, card, tellArchivist, refresh });
     const bar = this.node('div', 'wiki-view-bar');
     this.heading = this.node('h3', 'knowledge-small-caps', section);
@@ -31,6 +31,7 @@ export class WikiSectionView {
     this.actions = this.node('div', 'wiki-view-actions');
     this.actions.append(this.edit, this.ask);
     this.popover.append(this.title, this.details, this.actions);
+    if (tellUnavailable) this.popover.append(this.node('p', 'knowledge-status', tellUnavailable));
     this.gear.append(this.popover);
     bar.append(this.heading);
     if (notes) bar.append(notes);

@@ -177,6 +177,16 @@ try {
   report.checkedComposer.preservedUnrelatedDraft = true;
   await showTimeline();
 
+  await press(frame.getByRole('button', { name: /^Shared quay(?: New)?$/ }));
+  await timeline.getByRole('button', { name: 'Survey the quay', exact: true }).waitFor();
+  await press(gear);
+  await frame.locator('.wiki-view-popover').getByText('This page belongs to another topic.', { exact: true }).waitFor();
+  assert.equal(await ask.isDisabled(), true);
+  assert.equal(await frame.getByRole('button', { name: /about Shared quay…$/ }).isDisabled(), true);
+  report.checkedComposer.sharedPageDisabled = true;
+  await press(frame.getByRole('button', { name: /^Pier redevelopment(?: New)?$/ }));
+  await gear.waitFor();
+
   await control({ method: 'wiki_timeline_remove_keeper', wiki });
   await frame.getByText('No one keeps this wiki yet', { exact: true }).waitFor();
   if (!await ask.isVisible()) await press(gear);

@@ -6,16 +6,16 @@ import sqlite3
 DAY = 86_400_000
 
 
-def add_fact(command, page, key, words, date, sources=()):
+def add_fact(command, page, key, words, date, sources=(), *, topic_id='t1'):
     fact = command("knowledge.add", "timeline-add-" + key, {
         "subject": words, "words": words, "sources": list(sources),
-    }, {"topic_id": "t1"})["result"]
+    }, {"topic_id": topic_id})["result"]
     return command("knowledge.place", "timeline-place-" + key, {
         "page_id": page, "field": "Milestone", "section": "Milestones", "date_ms": date,
     }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})["result"]
 
 
-def setup(command, path, day, keeper):
+def setup(command, path, day, keeper, actor):
     wiki = command("wiki.create", "timeline-wiki", {
         "name": "Harbor Plan", "purpose": "keeps", "keeper_id": keeper,
     }, {"topic_id": "t1"})["result"]["wiki_id"]
@@ -39,4 +39,17 @@ def setup(command, path, day, keeper):
     command("knowledge.page_view_set", "timeline-setting", {
         "section": "Milestones", "kind": "timeline", "order": "date",
     }, {"page_id": page}, {"view_revision": 0})
+    origin = "timeline-shared-origin"
+    with sqlite3.connect(str(path)) as db:
+        db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES (?,'w1',?,?,1)",
+                   (origin, "Harbor survey", actor))
+    shared = command("knowledge.page_create", "timeline-shared-page", {
+        "name": "Shared quay", "kind": "Project",
+    }, {"topic_id": origin})["result"]["page_id"]
+    with sqlite3.connect(str(path)) as db:
+        db.execute("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,1)", (wiki, shared))
+    add_fact(command, shared, "shared-survey", "Survey the quay", day + DAY, topic_id=origin)
+    command("knowledge.page_view_set", "timeline-shared-setting", {
+        "section": "Milestones", "kind": "timeline", "order": "date",
+    }, {"page_id": shared}, {"view_revision": 0})
     return {"page": page, "wiki": wiki, "keeper": keeper}

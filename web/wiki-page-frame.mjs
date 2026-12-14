@@ -501,9 +501,10 @@ export class WikiPageFrame {
     void this.paintPhoto(page, avatar);
   }
 
-  canTellArchivist() {
+  canTellArchivist(page = this.page) {
     const keeper = this.wiki.keeper;
-    return Boolean(keeper && this.writing?.tell && keeper.id !== this.writing.bootstrap.actor);
+    return Boolean(page?.topic_id === this.wiki.topic_id && keeper &&
+      this.writing?.tell && keeper.id !== this.writing.bootstrap.actor);
   }
 
   paintTell() {
@@ -523,7 +524,7 @@ export class WikiPageFrame {
   }
 
   tellArchivist(page, options = {}) {
-    if (this.active() && this.pageId === page.id && this.canTellArchivist()) this.writing.tell(this.wiki, page, options);
+    if (this.active() && this.pageId === page.id && this.canTellArchivist(page)) this.writing.tell(this.wiki, page, options);
   }
 
   async refreshOffer() {
@@ -686,7 +687,8 @@ export class WikiPageFrame {
       this.sectionSnapshot = null;
       this.sectionView = new WikiSectionView({
         host: this.sectionList, render: renderView, page, section, card: this.card,
-        tellArchivist: this.tellArchivist.bind(this), canTellArchivist: this.canTellArchivist(),
+        tellArchivist: this.tellArchivist.bind(this), canTellArchivist: this.canTellArchivist(page),
+        tellUnavailable: page.topic_id !== this.wiki.topic_id ? 'This page belongs to another topic.' : null,
         notes: this.notesLink(),
         more: next => this.loadSection(next),
         refresh: () => this.loadSection(null, this.view.bind(this)),

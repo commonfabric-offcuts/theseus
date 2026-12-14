@@ -963,7 +963,7 @@ def main():
                         answer = {"count": 13}
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_setup":
                         from fixtures.wiki_timeline_1012 import setup
-                        answer = setup(command, path, request["day"], on_team("wiki-timeline"))
+                        answer = setup(command, path, request["day"], on_team("wiki-timeline"), actor)
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_add":
                         from fixtures.wiki_timeline_1012 import add_fact
                         answer = add_fact(command, request["page"], "permit", "Permit signed", request["day"])
