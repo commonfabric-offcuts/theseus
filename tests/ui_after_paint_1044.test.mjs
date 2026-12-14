@@ -127,7 +127,7 @@ test('1044 takes the Dock loading hold before batch writes and a fresh hold for 
     read() { calls.push('request'); return reply.promise; },
     holdScroll({ includeRail = this.rail.visible() } = {}) {
       assert.equal(includeRail, true);
-      const hold = {};
+      const hold = { discardMovedPorts() {} };
       calls.push(hold);
       return hold;
     },
@@ -147,4 +147,33 @@ test('1044 takes the Dock loading hold before batch writes and a fresh hold for 
   assert.equal(calls[5], 'visibility');
   assert.notEqual(calls[6], loadingHold);
   assert.deepEqual(calls[7], ['paint', calls[6]]);
+});
+
+test('1044 a Dock loading hold yields to an earlier keyboard scroll', () => {
+  const dock = Object.create(OpenDossiers.prototype);
+  const row = {
+    getClientRects: () => [{}],
+    getBoundingClientRect: () => {
+      const top = 70 - port.scrollTop;
+      return { top, bottom: top + 20, height: 20 };
+    },
+  };
+  const port = {
+    scrollTop: 20, clientTop: 0, clientHeight: 100, isConnected: true,
+    ownerDocument: { defaultView: { innerHeight: 100 } },
+    closest: () => null, querySelectorAll: () => [row],
+    getClientRects: () => [{}], getBoundingClientRect: () => ({ top: 0, bottom: 100 }),
+    contains: candidate => candidate === row,
+  };
+  dock.rail = { visible: () => true, list: { box: port } };
+  const first = dock.holdScroll({ guardScroll: true });
+  port.scrollTop = 60;
+  first.discardMovedPorts();
+  first.restore();
+  assert.equal(port.scrollTop, 60, 'an earlier write retains its scroll');
+  const second = dock.holdScroll({ guardScroll: true });
+  second.discardMovedPorts();
+  port.scrollTop = 50;
+  second.restore();
+  assert.equal(port.scrollTop, 60, 'the loading paint itself still receives scroll compensation');
 });

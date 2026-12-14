@@ -31,7 +31,7 @@ function element(doc, tag, className) {
 
 // Read the visible rows before a synchronous fold or refill. Keep the first
 // survivor at its reading position and let the scrollport clamp at its edges.
-function holdScroll(port, selector, clipTo) {
+function holdScroll(port, selector, clipTo, guardScroll) {
   const candidates = port?.querySelectorAll(selector);
   if (!candidates?.length || !port.getClientRects().length) return null;
   const frame = port.getBoundingClientRect(), clip = clipTo?.getBoundingClientRect();
@@ -46,8 +46,10 @@ function holdScroll(port, selector, clipTo) {
     choices.push({ row, offset: box.top - frame.top });
   }
   if (!anchors.length && !clipped.length) return null;
+  const measuredTop = guardScroll ? port.scrollTop : null;
   let heldTop;
   return {
+    stillAtMeasuredTop: () => port.isConnected && port.scrollTop === measuredTop,
     restore() {
       if (!port.isConnected) return;
       const survives = ({ row }) => port.contains(row) && row.getClientRects().length;
@@ -573,8 +575,13 @@ export class OpenDossiers {
       page.queued = false;
       if (!needsRead() || page.loading || !this.seen(page)) return;
       const rail = page === this.unfiltered && this.popup.open ? null : this.rail;
-      const loadingHold = this.holdLoading(page, rail);
-      return () => { if (needsRead()) this.load(page, rail, loadingHold); };
+      const loadingHold = this.holdLoading(page, { rail, guardScroll: true });
+      return () => {
+        if (!needsRead()) return;
+        // A previous write may have scrolled to reveal the keyboard selection.
+        loadingHold?.discardMovedPorts();
+        this.load(page, rail, loadingHold);
+      };
     });
   }
 
@@ -622,13 +629,13 @@ export class OpenDossiers {
     if (current()) this.focusHeading();
   }
 
-  holdLoading(page, measuredRail = null) {
+  holdLoading(page, { rail, guardScroll = false } = {}) {
     // Only the loading note or pager changes before the request resolves.
     // If it will change, take the scroll hold before the batch writes.
     const { words, hideMore, moreWords } = this.listStatus(page, { busy: true, error: null });
     const changes = [this.popList, this.rail?.list].some(view => view && this.pageFor(view.list) === page &&
       (view.words !== words || view.more.hidden !== hideMore || (!hideMore && view.more.textContent !== moreWords)));
-    if (changes) return this.holdScroll(measuredRail ? { includeRail: true } : undefined);
+    if (changes) return this.holdScroll({ includeRail: rail ? true : undefined, guardScroll });
     return null;
   }
 
@@ -1047,18 +1054,19 @@ export class OpenDossiers {
     for (const id of ids) if (this.rail?.list.rows.has(id)) this.archivedFromRail.add(id);
   }
 
-  holdScroll({ includeRail = this.rail?.visible() } = {}) {
+  holdScroll({ includeRail = this.rail?.visible(), guardScroll = false } = {}) {
     const list = includeRail ? this.rail.list.box : null;
     const rail = list?.closest('#things');
-    const popup = holdScroll(this.popup?.open ? this.popList.box : null, ROW);
-    const rows = holdScroll(list, ROW, rail);
+    const popup = holdScroll(this.popup?.open ? this.popList.box : null, ROW, null, guardScroll);
+    const rows = holdScroll(list, ROW, rail, guardScroll);
     // The outer rail keeps its leading edge at zero. Once scrolled, hold
     // the list's frame separately from the rows in the inner scrollport.
     const railTop = rail?.scrollTop ?? 0;
     const right = railTop ? holdScroll(rail, `.things-head, .things-sec > summary, .open-dossiers-list, .things-list > li,
-      .things-thumbs > a, .archive-shelf-head, .shelf-dossier, .archive-shelf details > summary`) : null;
-    const ports = [popup, rows, right].filter(Boolean);
+      .things-thumbs > a, .archive-shelf-head, .shelf-dossier, .archive-shelf details > summary`, null, guardScroll) : null;
+    let ports = [popup, rows, right].filter(Boolean);
     return {
+      discardMovedPorts: () => { ports = ports.filter(port => port.stillAtMeasuredTop()); },
       restore: () => ports.forEach(port => port.restore()),
       unchanged: () => ports.every(port => port.unchanged()) &&
         Boolean(right || !rail || (rail.isConnected && rail.scrollTop === railTop)),
