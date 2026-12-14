@@ -67,8 +67,8 @@ try {
     await press(harbor);
 
     const panel = frame.getByRole('region', { name: 'About pinned facts' });
-    const definitions = panel.locator('.wiki-pinned-values');
-    const figures = definitions.locator('.wiki-figure-button');
+    const pins = panel.locator('.wiki-pinned-values');
+    const figures = pins.locator('.wiki-figure-button');
     const cost = figures.first();
     await figures.nth(3).waitFor();
     assert.equal(await figures.count(), labels.length);
@@ -77,12 +77,12 @@ try {
     assert.deepEqual(await figures.locator('.wiki-figure-source').allTextContents(),
       ['Installer’s invoice', 'Against last year’s bills', 'Installer’s report', 'Estimate, not checked']);
     assert.equal(await figures.first().locator('.wiki-figure-source[data-review]').count(), 0);
-    const rows = definitions.locator('.wiki-pinned-row:not(.wiki-pinned-figure)');
+    const rows = pins.locator('.wiki-pinned-row:not(.wiki-pinned-figure)');
     assert.equal(await rows.count(), 4);
     assert.deepEqual(await rows.locator('.wiki-value-words').allTextContents(),
       ['Line\nTwo', '123456789012345', 'These words fill the blank value.', 'Every hour']);
     assert.equal(await rows.last().getByRole('button', { name: 'Every hour', exact: true }).count(), 1);
-    assert.ok(await definitions.evaluate(grid => [...grid.children].slice(0, 4).every(row => row.matches('.wiki-pinned-figure'))));
+    assert.ok(await pins.evaluate(grid => [...grid.children].slice(0, 4).every(row => row.matches('.wiki-pinned-figure'))));
     const layout = await panel.evaluate(node => {
       const figures = [...node.querySelectorAll('.wiki-figure-button')];
       return {
