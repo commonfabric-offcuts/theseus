@@ -1063,6 +1063,20 @@ def main():
                             fixture_db.execute("UPDATE knowledge_pages SET done_ms=1 WHERE id=?", (pages["Project"],))
                         answer = {"wiki": wiki, "page": pages["Person"], "name": name, "project_name": project_name,
                                   "owner": actor, "health": facts["Health"]}
+                        if request.get("create_offers"):
+                            marked = "Dr. Mira Lane"
+                            fact = command("knowledge.add", "wiki-create-mention", {
+                                "subject": "Appointment", "words": "The appointment is with " + marked + ".",
+                                "sources": [], "names": [marked],
+                            }, topic)["result"]
+                            command("knowledge.place", "wiki-create-mention-place", {
+                                "page_id": pages["Pet"], "field": "Appointment", "section": "About",
+                            }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+                            extra = command("knowledge.add", "wiki-create-other-mention", {
+                                "subject": "Visit", "words": "Milo saw " + marked + ".", "sources": [],
+                            }, topic)["result"]
+                            answer.update(marked=marked, original=pages["Pet"], mention=fact["fact_id"],
+                                          unplaced_mention=extra["fact_id"])
                         if request.get("notes"):
                             agent = on_team("wiki-notes-tab")
                             page = pages["Project"]

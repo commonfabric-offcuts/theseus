@@ -21,7 +21,7 @@ function passageStart(body, fact, ref) {
 }
 
 export class WikiNotesTab {
-  constructor({ host, page, wiki, writing, read, refresh, current }) {
+  constructor({ host, page, wiki, writing, read, refresh, current, createLinks }) {
     Object.assign(this, { host, page, wiki, writing, read, refresh, current });
     this.doc = host.ownerDocument;
     this.abort = new AbortController();
@@ -59,6 +59,7 @@ export class WikiNotesTab {
     this.placed.append(this.placedList);
     host.replaceChildren(this.meta, this.intro, this.offer, this.strip, this.status, this.editor, this.moreMarks,
       this.savedMarks, this.placed);
+    if (createLinks) this.meta.after(createLinks);
   }
 
   node(tag, classes, words = '') {

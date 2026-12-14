@@ -24,7 +24,8 @@ const finishReads = async page => {
 };
 try {
   const { origin } = await control({ method: 'ready' });
-  const { wiki, owner } = await control({ method: 'wiki_frame_setup' });
+  const { wiki, owner, marked, original, mention, unplaced_mention: unplaced } =
+    await control({ method: 'wiki_frame_setup', create_offers: process.env.AIM_CREATE_OFFERS === '1' });
   const view = (name, args) => control({ method: 'agent_view', actor: owner, name, args });
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const wikiUI = async (width, height) => {
@@ -231,6 +232,40 @@ try {
   await frame.getByRole('heading', { name: 'Dr. Priya Patel', exact: true }).waitFor();
   assert.equal(await frame.locator('.wiki-page-avatar').textContent(), 'PP');
   await finishReads(page);
+  if (marked) {
+    report.phase = 'create from an unlinked name and undo only the links';
+    await frame.getByRole('button', { name: 'Milo', exact: true }).click();
+    await frame.getByRole('button', { name: marked, exact: true }).click();
+    const nameOffer = frame.getByRole('dialog', { name: marked, exact: true });
+    await nameOffer.getByText('No page yet', { exact: true }).waitFor();
+    await nameOffer.getByRole('button', { name: 'Make a page for ' + marked }).click();
+    await sheet.waitFor();
+    assert.equal(await name.inputValue(), marked);
+    const creation = receipt('knowledge.wiki_page_create');
+    await create.click();
+    const created = committed(await creation);
+    await frame.getByRole('heading', { name: marked, exact: true }).waitFor();
+    await page.getByText('Made page “' + marked + '”', { exact: true }).waitFor();
+    await frame.getByText('Archivist found 2 facts that mention ' + marked + '. Link them to this page?').waitFor();
+    const link = receipt('knowledge.page_link');
+    await frame.getByRole('button', { name: 'Link 2', exact: true }).click();
+    const linked = committed(await link);
+    assert.deepEqual(new Set(linked.facts.map(fact => fact.fact_id)), new Set([mention, unplaced]));
+    await page.getByText('Linked 2 facts to “' + marked + '”', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Made page “' + marked + '”', { exact: true }).count(), 0);
+    const linkedFrom = () => view('knowledge_page_linked_from', { page_id: created.page_id });
+    assert.equal((await linkedFrom()).items.find(fact => fact.fact_id === mention).original_page.page_id, original);
+    assert.equal((await linkedFrom()).items.find(fact => fact.fact_id === unplaced).original_page, null);
+    await page.screenshot({ path: join(output, 'linked-notes.png') });
+    const unlink = receipt('knowledge.page_link_undo');
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    assert.equal(committed(await unlink).linked, false);
+    assert.deepEqual((await linkedFrom()).items, []);
+    assert.equal((await view('knowledge_page', { page_id: created.page_id })).page.state, 'current');
+    assert.equal((await view('knowledge_page', { page_id: original })).items.some(fact => fact.fact_id === mention), true);
+    await finishReads(page);
+    report.verified.push('An unlinked marked name prefills Create, and Link Undo keeps the new page and original placement');
+  }
   await page.close();
 
   const phone = await wikiUI(390, 750);

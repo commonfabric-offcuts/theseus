@@ -191,13 +191,17 @@ export class WikiNewPage {
     return field;
   }
 
-  async show() {
+  async show(initialName = '') {
     const store = await notebookStore(this.binding, this.doc.defaultView);
     if (this.abort.signal.aborted) { await store.close(); return; }
     this.store = store;
     const saved = await store.get();
     if (this.abort.signal.aborted) return;
     this.restore(saved);
+    if (!saved && initialName) {
+      this.name.value = initialName;
+      this.nameChanged();
+    }
     this.host.append(this.dialog);
     this.dialog.showModal();
     (this.pending ? this.create : this.name).focus();
