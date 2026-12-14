@@ -141,7 +141,7 @@ try {
   await nextThread.waitFor({ state: 'detached' });
   const panel = page.locator('#topic-knowledge');
   await press(panel.getByRole('button', { name: '‹ Wikis' }));
-  await press(panel.getByRole('button', { name: 'Harbor Field Guide Keeps', exact: true }));
+  await press(panel.getByRole('button', { name: 'Harbor Field Guide', exact: true }));
   const frame = panel.locator('.wiki-page-frame');
   const factName = 'Project observation 1';
   await press(frame.locator('.wiki-contents-name').getByText(shared.project_name, { exact: true }));
