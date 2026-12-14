@@ -36,7 +36,11 @@ class WikiKeeperTellCase(AgentVerbCase):
         )
         self.assertEqual((topic, author, json.loads(recipients), intent), ("t1", sender, [keeper], "tell"))
         self.assertEqual(sent_ms, receipt["told_ms"])
-        self.assertIn("aim-next know research " + self.target["wiki_id"] + " --section open_questions", body)
+        wiki = self.read()["wiki"]
+        if wiki["purpose"] == "learns":
+            self.assertEqual(body, f"Please start on the wiki **{wiki['name']}**. Its questions are on its Home page.")
+        else:
+            self.assertEqual(body, f"Please look after the wiki **{wiki['name']}**.")
         self.assertEqual(self.sql("SELECT kind,ref FROM message_data_subjects WHERE message_id=?", (message,)),
                          [("wiki", self.target["wiki_id"])])
         self.assertEqual(self.sql("SELECT recipient_id,state FROM deliveries WHERE message_id=?", (message,)),
@@ -165,3 +169,10 @@ class WikiKeeperTellCase(AgentVerbCase):
         self.assertEqual(research["header"]["keeper_tell"], dict(receipt, read=True))
         self.assertNotIn("read", json.loads(self.sql("SELECT value FROM metadata WHERE key=?", (
             "wiki-keeper-tell:" + self.target["wiki_id"],))[0][0]))
+
+    def test_records_tell_names_the_wiki_under_the_writers_name(self):
+        wiki = self.committed(self.command("wiki.create", {
+            "name": "Harbor records", "purpose": "keeps", "keeper_id": "agent-a",
+        }, {"topic_id": "t1"}))
+        self.target = {"wiki_id": wiki["wiki_id"]}
+        self.assert_tell(self.committed(self.tell())["keeper_tell"], "agent-a")

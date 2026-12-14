@@ -443,7 +443,10 @@ for that final Tell. Other changes to a different assigned keeper through
 assignment does not send a Tell.
 
 The Tell appears in the Wiki's topic from the writer, names the Wiki as
-its subject and directs a Learns Wiki's keeper to its open questions.
+its subject and directs a Learns Wiki's keeper to its Home questions.
+Use the Wiki ID from that subject with `aim-next wiki show WIKI` to read
+its instructions, `aim-next know research WIKI --section open_questions`
+to read its questions, and `aim-next wiki contents WIKI` to list its pages.
 Only the keeper receives pending delivery. Core remembers
 `keeper_tell: {keeper_id, told_ms, message_id}` for the current keeper.
 A repeat returns the existing receipt. `knowledge_wiki`,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 
 from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size, _revision, organises
@@ -232,7 +233,7 @@ class WikiRecords:
             dict(values, id=wiki['id']),
         )
         if keeper_changed:
-            current = dict(wiki, keeper_id=values['keeper_id'])
+            current = dict(wiki, **values)
             pending = self._wiki_tell_record(db, wiki['id']).get('waiting_for_questions', False)
             if not pending:
                 if previous != self._wiki_keeper_id(db, current):
@@ -267,11 +268,11 @@ class WikiRecords:
         receipt = self._wiki_keeper_tell(db, wiki_id, keeper_id)
         if receipt is not None:
             return dict(wiki_id=wiki_id, topic_revision=topic['version'], keeper_tell=receipt, changed=False), []
+        name = re.sub(r'([\\`*_[\]<>])', r'\\\1', ' '.join(wiki['name'].split()))
         if wiki['mode'] == 'learns':
-            body = (f"Please research this Wiki's open questions. Read the instructions with `aim-next wiki show {wiki_id}`"
-                    f" and the questions with `aim-next know research {wiki_id} --section open_questions`.")
+            body = f"Please start on the wiki **{name}**. Its questions are on its Home page."
         else:
-            body = f"Please keep this Wiki up to date. Open its Contents with `aim-next wiki contents {wiki_id}`."
+            body = f"Please look after the wiki **{name}**."
         snapshot = self._writing({'body': body, 'addressees': [keeper_id], 'intent': 'tell'})
         message, affected = self._publish(db, actor, operation, topic['id'], snapshot, topic=topic,
                                           record_only=True, addressed_only=True)

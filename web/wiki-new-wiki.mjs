@@ -149,7 +149,7 @@ export class NewWikiSheet {
     content.append(this.node('h2', 'new-wiki-title', 'New wiki'), name.host, modes, this.modeFields);
     const footer = this.node('footer', 'new-wiki-actions');
     this.closeButton = this.button(this.row.create ? 'Close' : 'Cancel', () => this.closeDialog());
-    this.setAsideCreate = this.button(this.row.tell ? 'Open wiki with Tell set aside' : 'Set aside saved Create',
+    this.setAsideCreate = this.button(this.row.tell ? 'Open the wiki anyway' : 'Set aside saved Create',
       () => this.run(() => this.setAside()));
     this.createButton = this.node('button', 'new-wiki-primary', this.row.create ? 'Try Create again' : 'Create wiki');
     this.createButton.type = 'submit';
@@ -260,12 +260,13 @@ export class NewWikiSheet {
       }
       this.closeButton.disabled = Boolean(this.busy);
       this.closeButton.textContent = this.row.create ? 'Close' : 'Cancel';
-      this.setAsideCreate.textContent = this.row.tell ? 'Open wiki with Tell set aside' : 'Set aside saved Create';
+      this.setAsideCreate.textContent = this.row.tell ? 'Open the wiki anyway' : 'Set aside saved Create';
       this.setAsideCreate.hidden = !this.unresolved;
       this.setAsideCreate.disabled = Boolean(this.busy);
       this.createButton.disabled = Boolean(this.busy);
-      this.createButton.textContent = this.row.tellRejected ? 'Open wiki' :
-        this.row.tell ? 'Retry keeper Tell' : this.row.create ? 'Try Create again' : 'Create wiki';
+      this.createButton.textContent = this.row.tellRejected ? 'Open the wiki anyway' :
+        this.row.tell ? 'Tell ' + this.tellKeeperName() + ' again' :
+          this.row.create ? 'Try Create again' : 'Create wiki';
     }
     if (this.retryPanel) {
       this.retryFields.disabled = Boolean(this.busy || this.row.questions);
@@ -449,6 +450,11 @@ export class NewWikiSheet {
     await this.tellKeeper();
   }
 
+  tellKeeperName() {
+    return this.row.tellKeeperName ??
+      wikiKeeperChoices(this.setup, true).get(this.row.create?.args.keeper_id) ?? 'the keeper';
+  }
+
   async tellKeeper() {
     const { wiki, home, create, tellRejected } = this.row;
     const keeper = create.args.keeper_id;
@@ -469,7 +475,14 @@ export class NewWikiSheet {
         throw Error('Theseus did not confirm the keeper Tell.');
       }
     } catch (error) {
-      this.row.error = 'The wiki is made. ' + error.message;
+      const latest = await this.read('knowledge_wiki', { wiki_id: wiki.id }).catch(() => null);
+      if (latest?.wiki?.id === wiki.id && latest.wiki.keeper_name) {
+        this.row.tellKeeperName = latest.wiki.keeper_name;
+      }
+      const name = this.tellKeeperName();
+      this.row.error = this.row.tellRejected ?
+        "Your wiki is made, but " + name + " couldn't be told. " + error.message :
+        "Your wiki is made. Theseus isn't sure " + name + " was told.";
       await this.save();
       if (!this.active()) return;
       this.retryPanel?.remove();

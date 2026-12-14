@@ -33,13 +33,21 @@ try {
   page.on('pageerror', error => report.pageErrors.push(error.message));
 
   let loseTell = true;
+  let refuseTell = false;
   const startingQuestion = 'Which birds return to the south shore in June?';
   await page.route('**/api/command', async route => {
     const request = route.request().postDataJSON();
     if (['wiki.create', 'knowledge.wiki_questions', 'wiki.tell_keeper', 'wiki.update'].includes(request.kind)) {
       report.writes.push({ kind: request.kind, operation: request.operation_id, wiki: request.target.wiki_id });
     }
-    if (request.kind !== 'wiki.tell_keeper' || !loseTell) return route.continue();
+    if (request.kind !== 'wiki.tell_keeper') return route.continue();
+    if (refuseTell) {
+      return route.fulfill({ json: {
+        instance_id: request.instance_id, kind: request.kind, operation_id: request.operation_id,
+        status: 'rejected', recorded: true, error: { code: 'INVALID_RECIPIENT', message: 'Robin is unavailable.' },
+      } });
+    }
+    if (!loseTell) return route.continue();
     loseTell = false;
     const questions = await view(first, 'knowledge_research', { ...request.target, section: 'open_questions' });
     assert.deepEqual(questions.open_questions.map(question => question.words), [startingQuestion]);
@@ -67,7 +75,7 @@ try {
   await dialog.getByLabel('Name').fill('South shore migration');
   await dialog.getByLabel('Question 1', { exact: true }).fill(startingQuestion);
   await dialog.getByRole('button', { name: 'Create wiki', exact: true }).click();
-  await dialog.getByText('The wiki is made. The Tell confirmation was interrupted.', { exact: true }).waitFor();
+  await dialog.getByText("Your wiki is made. Theseus isn't sure Avery was told.", { exact: true }).waitFor();
   assert.deepEqual(report.writes.map(write => write.kind), ['wiki.create', 'knowledge.wiki_questions', 'wiki.tell_keeper']);
   assert.ok((await inbox(first)).includes(report.message));
   assert.ok(!(await inbox(second)).includes(report.message));
@@ -75,7 +83,7 @@ try {
 
   await page.waitForLoadState('networkidle');
   await start();
-  await dialog.getByRole('button', { name: 'Retry keeper Tell', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Tell Avery again', exact: true }).click();
   await dialog.waitFor({ state: 'detached' });
   await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
   assert.deepEqual(report.writes.slice(-2)[0], report.writes.at(-1));
@@ -87,7 +95,9 @@ try {
   });
   assert.equal((await inbox(first)).filter(message => message === report.message).length, 1);
   const senders = await view(actor, 'topic_messages', { topic_id: 't1', message_ids: [report.message] });
-  assert.equal(senders.items.find(item => item.id === report.message).author_id, actor);
+  const told = senders.items.find(item => item.id === report.message);
+  assert.equal(told.author_id, actor);
+  assert.equal(told.body, 'Please start on the wiki **South shore migration**. Its questions are on its Home page.');
 
   await frame.getByRole('button', { name: 'Researched by Avery', exact: true }).click();
   await page.getByRole('menuitemcheckbox', { name: 'Robin', exact: true }).click();
@@ -100,6 +110,18 @@ try {
   assert.ok((await inbox(second)).includes(changed.message_id));
   assert.ok(!(await inbox(first)).includes(changed.message_id));
   await page.screenshot({ path: join(output, 'keeper-changed.png') });
+
+  refuseTell = true;
+  await frame.getByRole('button', { name: '‹ Wikis' }).click();
+  await page.getByRole('button', { name: '＋ New wiki…', exact: true }).click();
+  await dialog.getByRole('radio', { name: /Learns a subject/ }).check();
+  await dialog.getByLabel('Who researches').selectOption(second);
+  await dialog.getByLabel('Name').fill('Harbor observations');
+  await dialog.getByRole('button', { name: 'Create wiki', exact: true }).click();
+  await dialog.getByText("Your wiki is made, but Robin couldn't be told. Robin is unavailable.", { exact: true }).waitFor();
+  await page.screenshot({ path: join(output, 'keeper-tell-refused.png') });
+  await dialog.getByRole('button', { name: 'Open the wiki anyway', exact: true }).click();
+  await frame.getByRole('heading', { name: 'Harbor observations', exact: true }).waitFor();
   assert.deepEqual(report.pageErrors, []);
   report.passed = true;
 } catch (error) {
