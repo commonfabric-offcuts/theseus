@@ -9,8 +9,9 @@ from itertools import groupby
 from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size
 from .delivery import _now_ms
 from .data_subjects import fact_thread_counts
+from .file_tags import FILE_AVAILABLE
 from .invite import name_key
-from .knowledge import RECALL_SECONDS, SOURCE_KINDS, SOURCE_REF_BYTES, _knowledge_result, _knowledge_text
+from .knowledge import RECALL_SECONDS, SOURCE_KINDS, SOURCE_REF_BYTES, _knowledge_result, _knowledge_sources, _knowledge_text
 from .search_query import _words
 from .wiki_fact_links import PAGE_HAS_FACT_LINK, WikiFactLinks, resolve_fact_names
 from .wiki_notes import NOTES_PREFIX, WikiNotes
@@ -40,6 +41,19 @@ PAGE_SOURCES = """
     GROUP BY s.kind,s.ref,s.revision
     ORDER BY s.kind,s.ref,s.revision DESC
 """
+PAGE_SOURCE_FACTS = """
+    SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.state,
+           f.subject,f.words,f.section,f.created_ms,s.ref AS citation,s.revision AS source_revision
+    FROM knowledge_facts f INDEXED BY knowledge_page_facts
+    LEFT JOIN knowledge_sources s ON s.fact_id=f.id AND s.kind=:kind AND s.ref=:ref
+    WHERE f.about=:page AND f.workspace_id=:workspace AND f.state='current'
+"""
+MESSAGE_SOURCE_FILES = """
+    SELECT i.id AS media_id,i.name,i.content_type,i.size_bytes
+    FROM messages m CROSS JOIN json_each(m.attachments) a
+    CROSS JOIN media_intents i ON i.id=json_extract(a.value,'$.id')
+    WHERE m.id=? AND """ + FILE_AVAILABLE + " ORDER BY a.key"
+SOURCE_FACT_WINDOW_MIN = 64
 DUPLICATE_FACTS = """
     SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.subject,f.words
     FROM search_fts
@@ -384,8 +398,63 @@ class WikiPages(WikiNotes, WikiFactLinks):
                 sources.append(dict(source, count=count))
                 if len(sources) > limit:
                     break
-        return _bounded_page({"instance_id": self.instance_id, "page_id": page["id"]}, sources, limit, dict,
+        return _bounded_page({"instance_id": self.instance_id, "page_id": page["id"]}, sources, limit,
+                             lambda source: self._wiki_source_metadata(db, source),
                              lambda row: [row["kind"], row["ref"]])
+
+    @staticmethod
+    def _wiki_source_metadata(db, source):
+        # The source is already authorized in this read's snapshot. A file
+        # attached to that message can still be pending or removed.
+        if source["kind"] == "file":
+            metadata = db.execute("SELECT name,content_type,size_bytes FROM media_intents WHERE id=?",
+                                  (source["ref"],)).fetchone()
+            return dict(source, **metadata)
+        if source["kind"] == "message":
+            files = [dict(row) for row in db.execute(MESSAGE_SOURCE_FILES, (source["ref"],))]
+            return dict(source, attachments=files, attachment_count=len(files))
+        return source
+
+    def _view_knowledge_page_source_facts(self, db, actor, args):
+        page = self._wiki_page(db, actor, args.get("page_id"))
+        (kind, ref), = _knowledge_sources([{"kind": args.get("kind"), "ref": args.get("ref")}])
+        actor_kind = self._actor_kind(db, actor)
+        source = dict(kind=kind, ref=ref)
+        limit = _page_size(args)
+        answer = dict(instance_id=self.instance_id, page_id=page["id"])
+        if self._knowledge_source(db, actor, actor_kind, source) is None:
+            return dict(answer, items=[], next_cursor=None)
+        window = max(SOURCE_FACT_WINDOW_MIN, limit)
+        params = dict(page=page["id"], workspace=page["workspace_id"], kind=kind, ref=ref, limit=window + 1)
+        query = PAGE_SOURCE_FACTS
+        if "cursor" in args:
+            state, section, created, fact_id = args["cursor"]
+            params.update(state=state, section=section, created=created, id=fact_id)
+            query += AFTER_VALUE
+        rows = db.execute(query + " ORDER BY f.section,f.created_ms DESC,f.id LIMIT :limit", params).fetchall()
+
+        def cites_readable_source(row):
+            if row["citation"] is None:
+                return False
+            if kind == "page" and row["source_revision"] is not None:
+                return self._knowledge_source(db, actor, actor_kind,
+                                              dict(source, revision=row["source_revision"])) is not None
+            return True
+
+        def cursor(row):
+            return [row["state"], row["section"], row["created_ms"], row["fact_id"]]
+
+        def project(row):
+            item = dict(row)
+            del item["citation"], item["source_revision"]
+            return item
+
+        scanned = rows[:window]
+        visible = [row for row in scanned if cites_readable_source(row)]
+        result = _bounded_page(answer, visible, limit, project, cursor)
+        if result["next_cursor"] is None and len(rows) > window:
+            result["next_cursor"] = cursor(scanned[-1])
+        return result
 
     def _view_knowledge_page_discussion_counts(self, db, actor, args):
         page = self._wiki_frame_page(db, actor, args.get("wiki_id"), args.get("page_id"))
