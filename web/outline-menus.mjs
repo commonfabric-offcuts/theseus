@@ -144,8 +144,10 @@ export class OutlineMenus {
         this.showFolderMenu(row, at, items, 'Move folder to', { onBack });
       };
       this.showFolderMenu(row, at, [
+        { key: 'new-topic-inside', label: 'New topic inside', glyph: 'topic',
+          act: () => sameFolder() && folder.newTopic.click() },
+        { key: 'new-folder-inside', label: 'New folder inside', glyph: 'folder-plus', disabled, act: act('inside') },
         { key: 'rename-folder', label: 'Rename folder', glyph: 'pencil', disabled, act: act('rename') },
-        { key: 'new-folder-inside', label: 'New folder inside', glyph: 'add', disabled, act: act('inside') },
         { key: 'move-folder', label: 'Move to', glyph: 'moveto', submenu: true,
           disabled: !folderMoves.ready(outcome, handles) || !choices().some(choice => !choice.here), act: moveMenu },
         { key: 'delete-folder', label: 'Delete folder', glyph: 'trash', separator: true, disabled,
@@ -162,7 +164,7 @@ export class OutlineMenus {
     const label = workspaceId ? 'This outcome' : topicId ? 'This topic' : pageId ? 'This page' : 'This message';
     const hotkeys = railHotkeysFor(outline.doc);
     const withRailActions = items => {
-      if (workspaceId || topicId) {
+      if (topicId) {
         const dimmed = outline.dimming?.dimmed(row);
         if (typeof dimmed === 'boolean') {
           const choice = { key: 'dim', label: dimmed ? 'Undim' : 'Dim', glyph: 'all',
@@ -190,7 +192,7 @@ export class OutlineMenus {
         const answer = await handles.view('workspace', { workspace_id: workspaceId }, 'foreground');
         if (!current()) return;
         if (answer.instance_id !== handles.bootstrap.instance_id || answer.workspace?.id !== workspaceId) throw Error('The outcome could not be confirmed.');
-        items = outcomeMenuItems(answer.workspace, { actor: handles.bootstrap.actor,
+        items = outcomeMenuItems(answer.workspace, { actor: handles.bootstrap.actor, dimmed: outline.dimming?.dimmed(row),
           act: key => this.perform(handles, () => this.outcomeAction(answer.workspace, key, row, handles)) });
       } else if (topicId) {
         const cached = outline.loadedTopic?.(row);
@@ -272,6 +274,8 @@ export class OutlineMenus {
       return;
     }
     if (key === 'new-topic') { this.outline.outcomes.get(workspace.id)?.newTopic.click(); return; }
+    if (key === 'new-folder') { this.outline.createFolder(workspace.id); return; }
+    if (key === 'dim') return this.outline.dimming?.toggle(row);
     if (key === 'up' || key === 'down') { this.outline.moveOutcome(workspace.id, key === 'up' ? -1 : 1); return; }
     if (key === 'rename') {
       if (handles.route?.kind === 'workspace' && handles.route.id === workspace.id && handles.outcomeMenuChoice) {

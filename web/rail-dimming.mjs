@@ -50,12 +50,20 @@ export class RailDimming {
   }
   dimmed(row) {
     const target = this.target(row);
-    return target && this.enabled() && this.choices.key ? this.choices.dimmed(target.workspace,target.topic) : null;
+    return target ? this.dimmedAt(target.workspace, target.topic) : null;
+  }
+  dimmedAt(workspace, topic = null) {
+    return valid(workspace) && this.enabled() && this.choices.key ? this.choices.dimmed(workspace, topic) : null;
   }
   toggle(row, inverse = false) {
     const target = this.target(row);
-    if (!target || !this.enabled() || !this.choices.key) return false;
-    const changed = this.choices.toggle(target.workspace,target.topic,inverse); this.paint(); return changed;
+    return target ? this.toggleAt(target.workspace, target.topic, inverse) : false;
+  }
+  toggleAt(workspace, topic = null, inverse = false) {
+    if (!valid(workspace) || !this.enabled() || !this.choices.key) return false;
+    const changed = this.choices.toggle(workspace, topic, inverse);
+    this.paint();
+    return changed;
   }
   paintRows() {
     if (!this.enabled() || !this.choices.key) return;

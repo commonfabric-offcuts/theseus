@@ -46,6 +46,13 @@ outcomes can stay open. The name opens the outcome's home. On a phone (item 654)
 tap on a collapsed outcome instead opens its topics in the drawer: the drawer,
 its scroll, the current page and every other outcome's fold stay as they were.
 A tap on an open outcome goes to its home, with its topics still open.
+
+Outcome and folder rows reveal New folder and New topic on hover or keyboard
+focus. Both controls are always visible on a phone. An open row's Right
+arrow still reaches its pencil. Right from the pencil reaches New folder.
+New folder opens the new folder's name for editing. A folder's pencil
+opens a title line under the row and files the new topic inside that folder.
+The outcome and folder menus list New topic first and New folder second.
 A topic tap goes straight to the topic. On a laptop a click still goes to the
 outcome's home; Return does the same. The separate chevron only changes
 expansion, on a phone as on a laptop. Under an open outcome are its

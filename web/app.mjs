@@ -10837,12 +10837,18 @@ async function initializeOutcomePage(route) {
     initializeOutcomeNavigation(route.id,paintOutcomes);
     $('outcomes-status').hidden = true; $('retry-workspaces').hidden = true;
     // Where it stands, read with the page and again on every commit.
-    const outcomeChoices = workspace => outcomeMenuItems(workspace, { actor: bootstrap.actor, act: key => {
+    const outcomeChoices = workspace => outcomeMenuItems(workspace, {
+      actor: bootstrap.actor, dimmed: panes.outline?.dimming?.dimmedAt(workspace?.id), act: key => {
       if (key === 'rename') {
         if (shell.drawer?.isOpen()) shell.drawer.close();
         return outcomeTitle.edit();
       }
       if (key === 'new-topic') return $('new-topic').click();
+      if (key === 'new-folder') {
+        if (panes.outline?.phone) shell.drawer?.open();
+        return panes.outline?.createFolder(workspace.id);
+      }
+      if (key === 'dim') return panes.outline?.dimming?.toggleAt(workspace.id);
       if (key === 'copy') return run(() => copyOutcomeLink(workspace.id));
       if (key === 'up' || key === 'down') return panes.outline?.moveOutcome(workspace.id, key === 'up' ? -1 : 1);
       if (key === 'onboarding') return onboarding.open();

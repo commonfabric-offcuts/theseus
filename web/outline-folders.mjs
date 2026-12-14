@@ -31,8 +31,8 @@ export function folderCounts(answer, workspaceId, instanceId) {
 }
 
 export class OutlineFolders {
-  constructor({ host, opened, makeRail, changed, outcomeTitle, dragEnabled }) {
-    Object.assign(this, { host, opened, makeRail, changed, outcomeTitle, dragEnabled });
+  constructor({ host, opened, makeRail, changed, outcomeTitle, dragEnabled, createActions }) {
+    Object.assign(this, { host, opened, makeRail, changed, outcomeTitle, dragEnabled, createActions });
     this.rows = new Map();
     this.counts = null;
   }
@@ -55,6 +55,7 @@ export class OutlineFolders {
     name.className = 'ol-folder-title'; marks.className = 'ol-folder-marks';
     button.append(name, marks); body.append(children); box.append(button, body);
     const row = { folder, box, button, body, children, name, marks, rail: null };
+    this.createActions?.(row);
     button.onclick = () => this.setOpen(row, row.body.hidden);
     return row;
   }
@@ -99,6 +100,8 @@ export class OutlineFolders {
       row.box.toggleAttribute('data-folder-waiting', waiting > 0);
       row.name.textContent = row.folder.name;
       row.button.title = row.folder.name;
+      row.newFolder?.setAttribute('aria-label', `New folder inside ${row.folder.name}`);
+      row.newTopic?.setAttribute('aria-label', `New topic in ${row.folder.name}`);
       if (row.button.firstElementChild?.matches('.glyph')) row.button.firstElementChild.remove();
       row.button.prepend(glyph(open ? 'dossier-open' : 'dossier-closed', this.host.ownerDocument, 15));
       row.marks.replaceChildren();

@@ -51,20 +51,22 @@
   .ol-name .unread-count,.ol-topics a.nav-item .unread-count,.ol-adopted a.nav-item .unread-count{position:absolute;right:.35rem;top:50%;transform:translateY(-50%);margin:0;min-width:1.15rem;height:1rem;padding:0 .3rem;font-size:.66rem;line-height:1rem;font-variant-numeric:tabular-nums}
   /* The light already says a question waits: the boxed line under the outcome goes. */
   .ol-row>.ol-waiting{display:none}
-  /* The pencil covers the end of the name while the row has the pointer, never the count. */
-  .ol-row>.ol-new-topic{position:absolute;right:.25rem;top:50%;transform:translateY(-50%);width:1.5rem;height:1.4rem;min-height:0;border-radius:.3rem;background:var(--rail-hover)!important}
-  .ol-row:has(.unread-count)>.ol-new-topic{right:1.85rem}
-  .ol-row:has(>.ol-name[aria-current=page])>.ol-new-topic{background:var(--row-current)!important}
-  .ol-row>.ol-new-topic svg{width:.8rem;height:.8rem}
+  /* The controls cover the end of the name while its row is active, clear of the count. */
+  .ol-row{--create-end:.25rem}
+  .ol-row:has(.unread-count){--create-end:1.85rem}
+  .ol-row>:is(.ol-new-folder,.ol-new-topic){position:absolute;inset-inline-end:var(--create-end);top:50%;transform:translateY(-50%);width:var(--rail-create-width,1.5rem);height:1.4rem;min-height:0;border-radius:.3rem;background:var(--rail-hover)!important}
+  .ol-row>.ol-new-folder{inset-inline-end:calc(var(--create-end) + var(--rail-create-width,1.5rem) + .1rem)}
+  .ol-row:has(>.ol-name[aria-current=page])>:is(.ol-new-folder,.ol-new-topic){background:var(--row-current)!important}
+  .ol-row>:is(.ol-new-folder,.ol-new-topic) svg,.ol-folder-actions>.ol-pencil svg{width:.8rem;height:.8rem}
 
   /* A New topic or New outcome title line: one quiet field the height of a row, under the name. */
-  .ol-outcome>.rail-line,.outline>.rail-line,.ol-heading~.rail-line{margin:.1rem .3rem .3rem 1.1rem;gap:.15rem}
+  .ol-outcome>.rail-line,.ol-folder>.rail-line,.outline>.rail-line,.ol-heading~.rail-line{margin:.1rem .3rem .3rem 1.1rem;gap:.15rem}
   .rail-line input{max-width:none;min-height:0;height:1.6rem;padding:0 .5rem;border-radius:.35rem;font-size:.78rem;background:var(--panel);border-color:var(--line)}
   .rail-line input:focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 22%,transparent)}
   .rail-line input::placeholder{color:var(--muted)}
   .rail-line .one-line-state{font-size:.7rem;padding-left:.1rem}
   /* The pencil whose line is open: its glyph in the accent, no box. */
-  .ol-row>.ol-new-topic[aria-expanded=true]{color:var(--accent);background:transparent!important}
+  .ol-new-topic[aria-expanded=true]{color:var(--accent);background:transparent!important}
   .ol-row:hover>.ol-new-topic[aria-expanded=true]{background:var(--rail-hover)!important}
 
   /* Its topics: indented under the name, a hairline down the chevron's column. */
@@ -106,6 +108,14 @@
   .rail-foot .rail-density button{padding:0 .45rem;font-size:.68rem}
 }
 }
+@media (pointer:fine) and (min-width:761px){
+  :root[data-rail-regular]:not([data-rail-roomy]){
+    --rail-create-width:1.75rem;
+    .ol-row>.ol-new-folder{height:1.6rem;border-radius:.35rem}
+    .ol-row>.ol-new-folder svg,.ol-folder-actions>.ol-pencil svg{width:.9rem;height:.9rem}
+    .ol-folder{--folder-header-height:1.875rem;--folder-action-width:1.75rem}
+  }
+}
 /* Marks for other people's waits and the activity count in both spacings.
    Roomy aligns them against the first line of a wrapping title. */
 @media (pointer:fine) and (min-width:761px){
@@ -131,10 +141,10 @@
   .rail{padding-left:.45rem;padding-right:.55rem}
   /* 950: keep Roomy's spacing while its status words and their empty control go. */
   .ol-row small.standing,.ol-row>.ol-waiting{visibility:hidden}
-  .ol-row>.ol-new-topic{width:1.9rem;min-width:0;height:2.5rem;min-height:0;border-radius:.4rem}
-  .ol-row>.ol-new-topic svg{width:.95rem;height:.95rem}
+  .ol-row>:is(.ol-new-folder,.ol-new-topic){width:1.9rem;min-width:0;height:2.5rem;min-height:0;border-radius:.4rem}
+  .ol-row>:is(.ol-new-folder,.ol-new-topic) svg,.ol-folder-actions>.ol-pencil svg{width:.95rem;height:.95rem}
   .rail .brand,.ol-sums,.ol-heading{margin-left:.45rem}
-  .ol-row{grid-template-columns:1.15rem minmax(0,1fr) auto}
+  .ol-row{grid-template-columns:1.15rem minmax(0,1fr) auto auto}
   .ol-disclosure{width:1.15rem;min-width:0;justify-self:end;border-radius:.35rem}
   .ol-disclosure:hover{background:transparent;color:var(--ink)}
   .ol-name{padding-left:.4rem}
