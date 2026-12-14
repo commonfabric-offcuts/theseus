@@ -20,6 +20,7 @@ const styles = new WeakMap();
 const sharedPageTellHint = 'Tell is unavailable for pages from another topic.';
 const viewRenderers = {
   timeline: () => import('./wiki-timeline-view.mjs'),
+  table: () => import('./wiki-table-view.mjs'),
 };
 
 export function loadWikiFrameStyle(doc) {
@@ -881,11 +882,14 @@ export class WikiPageFrame {
     const needsRenderer = !existing || existing.page.id !== page.id || existing.section !== section ||
       existing.host !== list || existing.view?.kind !== answer.view.kind;
     const modules = needsRenderer ? await Promise.all([import('./wiki-section-view.mjs'), renderer()]) : null;
-    if (!await this.canPaintWikiList(list, current) || !current()) return true;
+    // A mounted Table can read offers during a press. Its renderer and offer
+    // controls each defer their own paints until the press ends.
+    if ((needsRenderer || answer.view.kind !== 'table') && !await this.canPaintWikiList(list, current)) return true;
+    if (!current()) return true;
     const opener = list.contains(this.card.cardOpener) ? this.card.cardOpener : null;
     if (modules) {
       if (this.discussions?.closeIn(list) === false) return true;
-      const [{ WikiSectionView }, { renderView }] = modules;
+      const [{ WikiSectionView }, { renderView, createControls }] = modules;
       this.clearSectionView();
       this.sectionSnapshot = null;
       this.sectionView = new WikiSectionView({
@@ -893,13 +897,22 @@ export class WikiPageFrame {
         tellArchivist: this.tellArchivist.bind(this), canTellArchivist: this.canTellArchivist(page),
         keeperName: this.wiki.keeper?.name,
         tellUnavailable: page.topic_id !== this.wiki.topic_id ? sharedPageTellHint : null,
-        more: next => this.loadSection(next),
+        more: next => this.loadSection(next), openPage: id => this.openPage(id, true),
         refresh: () => this.loadSection(null, this.view.bind(this)),
+        pressHold: answer.view.kind === 'table' ? this.proposals?.pressHold : null,
+        controls: createControls && this.proposals && (slots => createControls({
+          ...this.proposals, ...slots, wiki: this.wiki, page, section, writing: this.writing,
+          read: this.read,
+          pendingKey: JSON.stringify([this.proposalKey, answer.view.kind, page.id, section]),
+          current: () => this.active() && slots.after.isConnected,
+          wikiCurrent: () => this.active(),
+          changed: () => this.refreshAfterProposalChange(),
+        })),
       });
     }
     status.remove();
     this.sectionView.page = this.page;
-    this.sectionView.update(answer, Boolean(cursor));
+    this.sectionView.update(answer, Boolean(cursor), current);
     this.restoreFactOpener(list, opener);
     return true;
   }
