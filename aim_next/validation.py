@@ -364,7 +364,7 @@ VIEWS = {
     "knowledge_wiki_suggestions": {"wiki_id", "cursor"},
     "knowledge_wikis": {"topic_id", "cursor", "limit"},
     "knowledge_wiki_contents": {"wiki_id", "cursor", "limit"},
-    "knowledge_wiki_sections": {"wiki_id", "page_id", "disputed", "cursor", "limit"},
+    "knowledge_wiki_sections": {"wiki_id", "page_id", "disputed", "overview", "cursor", "limit"},
     "knowledge_reading_mode": {"topic_id", "keeper_id"},
     "knowledge_kept": {"section", "cursor", "limit"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},

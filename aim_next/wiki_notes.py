@@ -135,7 +135,8 @@ class WikiNotes:
 
     def _wiki_notes_revision(self, db, page):
         return db.execute(
-            'SELECT i.id,r.revision,r.author_id,r.operation_id,r.body,r.draft,r.deleted FROM memory_items i '
+            'SELECT i.id,r.revision,r.author_id,r.operation_id,r.body,r.draft,r.deleted,'
+            'json_array_length(r.attachments) AS attachment_count FROM memory_items i '
             'JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision '
             "WHERE i.id=? AND i.scope_kind='workspace' AND i.scope_id=?",
             (page['notes_page_id'], page['workspace_id']),

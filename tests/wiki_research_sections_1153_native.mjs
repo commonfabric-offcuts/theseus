@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { fixtureControl } from './fixture_control.mjs';
+
+const output = process.argv[2];
+const width = Number(process.env.W ?? 1280);
+const look = process.env.LOOK ?? 'black';
+const engine = process.env.AIM_ENGINE ?? 'chromium';
+const full = process.env.AIM_1153_FULL === '1';
+const { [engine]: browserType } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
+await mkdir(output, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-research-sections-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+const reads = [], pageErrors = [];
+const first = ['Findings', 'Dates', 'Sites', 'Next survey'];
+
+let browser, page;
+try {
+  const { origin } = await control({ method: 'ready' });
+  const seeded = await control({ method: 'wiki_research_sections_setup', full_views: full });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  const context = await browser.newContext({
+    viewport: { width, height: 900 }, hasTouch: width < 600, isMobile: width < 600,
+    colorScheme: process.env.SCHEME ?? 'dark', reducedMotion: 'reduce',
+  });
+  page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/view') reads.push(request.postDataJSON());
+  });
+  await page.addInitScript(mode => localStorage.setItem('theseus-look', mode), look);
+  await page.goto(origin + '/?topic=t1');
+  await page.locator('body[data-ready=true]').waitFor();
+  await page.getByRole('tab', { name: /^Knowledge/ }).click();
+  const panel = page.locator('#topic-knowledge');
+  assert.deepEqual(reads.filter(call => call.args?.page_id === seeded.home), []);
+  await panel.getByRole('button', { name: 'Tidal ecology Learns', exact: true }).click();
+  const overview = panel.locator('.research-home');
+  const list = overview.locator('.research-home-sections');
+  const headings = list.getByRole('heading', { level: 3 });
+  const openQuestions = overview.getByRole('heading', { name: 'Open questions', exact: true });
+  const notes = overview.getByRole('button', { name: 'Notes ›', exact: true });
+  const more = overview.getByRole('button', { name: 'Show 2 more sections', exact: true });
+  const datedFact = overview.locator('.wiki-timeline').getByRole('button', { name: 'Survey the tidal channel.' });
+  await datedFact.waitFor();
+  await more.waitFor();
+  for (const name of first) await list.getByRole('heading', { name, exact: true }).waitFor();
+  assert.deepEqual(await headings.allTextContents(), first);
+  assert.equal(await openQuestions.count(), 1);
+  assert.ok(await list.evaluate(host => Boolean(host.compareDocumentPosition(
+    host.parentElement.querySelector('.research-home-section:not([data-section]) h3')) & Node.DOCUMENT_POSITION_FOLLOWING)));
+  assert.equal(await notes.isVisible(), false);
+  const initial = reads.filter(call => call.args?.page_id === seeded.home);
+  assert.equal(initial.filter(call => call.name === 'knowledge_wiki_sections' && call.args.overview).length, 1);
+  assert.deepEqual(initial.filter(call => call.args.section).map(call => call.args.section).sort(), [...first].sort());
+  if (full) {
+    await list.locator('.wiki-table-view table').getByRole('columnheader', { name: 'Page' }).waitFor();
+    await list.locator('.wiki-checklist').getByRole('button', { name: 'Check the pier marker' }).waitFor();
+  }
+  if (width === 390) assert.ok((await more.boundingBox()).height >= 44);
+  await page.screenshot({ path: join(output, 'first-four.png') });
+  if (width === 390) await more.tap();
+  else await more.click();
+  await list.getByRole('heading', { name: 'Sources', exact: true }).waitFor();
+  assert.deepEqual(await headings.allTextContents(), [...first, 'Methods', 'Sources']);
+
+  const refresh = page.waitForResponse(response => response.url().endsWith('/api/view') &&
+    response.request().postDataJSON().args?.section === 'Dates');
+  let pressed;
+  if (width > 390) {
+    await datedFact.scrollIntoViewIfNeeded();
+    pressed = await datedFact.boundingBox();
+    await page.mouse.move(pressed.x + pressed.width / 2, pressed.y + pressed.height / 2);
+    await page.mouse.down();
+  }
+  try {
+    const added = await control({ method: 'wiki_research_sections_add', page: seeded.home, keeper: seeded.keeper });
+    assert.ok(added.fact_revision > 0);
+    await (await refresh).finished();
+  } finally {
+    if (pressed) await page.mouse.up();
+  }
+  if (pressed) {
+    const card = panel.locator('.wiki-fact-card-host');
+    await card.getByText('Survey the tidal channel.', { exact: true }).waitFor();
+    await card.getByRole('button', { name: 'Close' }).click();
+  }
+  assert.deepEqual(await headings.allTextContents(), [...first, 'Methods', 'Sources']);
+  const again = overview.getByRole('button', { name: 'Show 1 more section', exact: true });
+  await again.click();
+  await list.getByRole('button', { name: 'The marker reads 34 cm at ebb.' }).waitFor();
+
+  const saved = await control({ method: 'wiki_research_sections_note', page: seeded.home });
+  assert.equal(saved.status, 'committed');
+  await notes.waitFor();
+  if (full) {
+    const access = overview.getByRole('button', { name: 'All facts and notes on this page ›', exact: true });
+    assert.ok(await access.evaluate(button => Boolean(button.previousElementSibling.matches('.research-home-sections'))));
+    await access.click();
+    const fields = panel.getByRole('button', { name: 'Fields', exact: true });
+    await fields.click();
+    await panel.locator('.wiki-section-fields').getByRole('button', { name: 'The shoal shelters young fish.' }).waitFor();
+    await panel.locator('.wiki-contents-name').getByText('Tidal ecology', { exact: true }).click();
+  }
+  await notes.click();
+  const notesTab = panel.getByRole('tab', { name: 'Notes', exact: true });
+  await panel.locator('.wiki-notes-editor').getByText('Survey season starts in autumn.', { exact: true }).waitFor();
+  assert.equal(await notesTab.getAttribute('aria-selected'), 'true');
+  await panel.locator('.wiki-contents-name').getByText('Tidal ecology', { exact: true }).click();
+  await notes.waitFor();
+  await notes.click();
+  await panel.locator('.wiki-notes-editor').getByText('Survey season starts in autumn.', { exact: true }).waitFor();
+  assert.deepEqual(pageErrors, []);
+  await writeFile(join(output, 'report.json'), JSON.stringify({ engine, width, look, initial, pageErrors }, null, 2) + '\n');
+  console.log(`${engine} ${width} ${look}: ordered sections, bounded initial reads, live updates and Notes passed.`);
+} catch (error) {
+  console.error(errors());
+  await page?.screenshot({ path: join(output, 'failure.png'), timeout: 2000 }).catch(() => {});
+  throw error;
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  await exit;
+}

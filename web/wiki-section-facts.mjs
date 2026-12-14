@@ -35,6 +35,10 @@ function addSentence(frame, fact, prose) {
   paragraph.append(sentence, ' ');
 }
 
+export function appendWikiSentences(frame, prose, facts) {
+  for (const fact of facts) addSentence(frame, fact, prose);
+}
+
 function mountQuestion(frame, fact, parent, mode) {
   if (!fact.answer_options) return;
   let host = parent.querySelector(':scope > .wiki-question-host');

@@ -1,0 +1,213 @@
+import { appendWikiSentences } from './wiki-section-facts.mjs';
+
+const firstSections = 4;
+const nextSections = 20;
+
+export class ResearchHomeSections {
+  constructor(home, frame, renderers) {
+    Object.assign(this, { home, frame, renderers });
+    this.host = home.node('div', 'research-home-sections');
+    this.host.hidden = true;
+    this.list = home.node('div');
+    this.status = home.node('p', 'knowledge-status research-home-load');
+    this.status.setAttribute('role', 'status');
+    this.more = home.button('', () => this.expand(), 'more:home-sections');
+    this.more.hidden = true;
+    this.host.append(this.list, this.status, this.more);
+    this.notes = home.button('Notes ›', () => {
+      if (this.page && home.active()) frame.openPage(this.page.id, true, null, 'Notes');
+    }, 'home-notes');
+    this.notes.hidden = true;
+    this.panels = new Map();
+    this.visible = firstSections;
+  }
+
+  current(request) {
+    return this.home.active() && this.request === request;
+  }
+
+  clear() {
+    this.request = null;
+    this.page = null;
+    this.panels.clear();
+    this.visible = firstSections;
+    this.total = 0;
+    this.list.replaceChildren();
+    this.more.hidden = true;
+    this.notes.hidden = true;
+    this.status.textContent = '';
+    this.host.hidden = true;
+  }
+
+  async load(id, refresh = null) {
+    if (!id) {
+      this.clear();
+      return;
+    }
+    const request = this.request = {};
+    const current = () => this.current(request);
+    const read = refresh ?? ((view, args) => this.frame.view(view, args, this.home.abort.signal, current));
+    const args = { wiki_id: this.home.wikiId, page_id: id };
+    try {
+      const first = await read('knowledge_wiki_sections', { ...args, overview: true, limit: firstSections });
+      if (!current()) return;
+      if (first.page.id !== id) throw Error('The sections belong to another page.');
+      const items = new Map(first.items.map(item => [item.name, item]));
+      let cursor = first.next_cursor;
+      while (cursor && items.size < this.visible) {
+        const limit = Math.min(nextSections, this.visible - items.size);
+        const next = await read('knowledge_wiki_sections', { ...args, overview: true, cursor, limit });
+        if (!current()) return;
+        for (const item of next.items) items.set(item.name, item);
+        cursor = next.next_cursor;
+      }
+      if (!await this.frame.canPaintWikiList(this.host, current)) return;
+      this.page = first.page;
+      this.total = first.total_sections;
+      this.notes.hidden = !first.has_notes;
+      this.status.textContent = '';
+      this.syncPanels(items);
+      const remaining = this.total - items.size;
+      this.more.hidden = remaining <= 0;
+      if (remaining > 0) this.more.textContent = `Show ${remaining} more ${remaining === 1 ? 'section' : 'sections'}`;
+      this.more.disabled = false;
+      this.host.hidden = !items.size && this.more.hidden;
+      await Promise.all([...this.panels.values()].map(panel => this.loadPanel(panel, request, read)));
+    } catch (error) {
+      if (!current()) return;
+      if (error.details?.error?.code === 'FORBIDDEN') {
+        this.clear();
+        return;
+      }
+      this.host.hidden = false;
+      this.more.disabled = false;
+      this.status.replaceChildren(this.home.button('Retry Home sections', () => this.load(id), 'home-sections:retry'));
+    }
+  }
+
+  async expand() {
+    if (this.more.hidden || this.more.disabled || !this.page) return;
+    this.more.disabled = true;
+    const focus = this.home.doc.activeElement === this.more;
+    const prior = new Set(this.panels.keys());
+    this.visible = Math.max(this.visible, this.total);
+    await this.load(this.page.id);
+    const focused = this.home.doc.activeElement;
+    if (focus && this.home.active() && this.more.hidden && (focused === this.more || focused === this.home.doc.body)) {
+      [...this.panels].find(([name]) => !prior.has(name))?.[1].heading.focus({ preventScroll: true });
+    }
+  }
+
+  syncPanels(items) {
+    for (const [name, panel] of this.panels) {
+      if (items.get(name)?.kind !== panel.kind) {
+        panel.root.remove();
+        this.panels.delete(name);
+      }
+    }
+    const panels = new Map();
+    for (const [name, { kind }] of items) {
+      let panel = this.panels.get(name);
+      if (!panel) {
+        const root = this.home.node('section', 'research-home-section');
+        root.dataset.section = name;
+        const heading = this.home.node('h3', 'knowledge-small-caps', name);
+        heading.tabIndex = -1;
+        const body = this.home.node('div');
+        const status = this.home.node('p', 'knowledge-status research-home-load', 'Loading facts…');
+        status.setAttribute('role', 'status');
+        const more = this.home.button('More facts', () => this.moreFacts(panel));
+        more.hidden = true;
+        root.append(heading, body, status, more);
+        panel = { name, kind, root, heading, body, status, more, items: [], pages: 1 };
+      }
+      if (this.list.children[panels.size] !== panel.root) {
+        this.list.insertBefore(panel.root, this.list.children[panels.size] ?? null);
+      }
+      panels.set(name, panel);
+    }
+    this.panels = panels;
+  }
+
+  async moreFacts(panel) {
+    if (panel.more.disabled || !panel.cursor) return;
+    panel.more.disabled = true;
+    await this.loadPanel(panel, this.request, null, panel.cursor);
+  }
+
+  async loadPanel(panel, request, read, cursor = null) {
+    const reading = panel.reading = {};
+    const current = () => this.current(request) && panel.reading === reading && this.panels.get(panel.name) === panel;
+    const run = read ?? ((view, args) => this.frame.view(view, args, this.home.abort.signal, current));
+    const sentences = panel.kind === 'sentences';
+    const args = { wiki_id: this.home.wikiId, page_id: this.page.id, section: panel.name };
+    const opener = panel.root.contains(this.frame.card.cardOpener) ? this.frame.card.cardOpener : null;
+    const readPage = async next => {
+      const response = await run(sentences ? 'knowledge_page' : 'knowledge_page_view',
+        next ? { ...args, cursor: next } : args);
+      const isSection = sentences ? response.page.id === args.page_id :
+        response.page_id === args.page_id && response.section === panel.name && response.view?.kind === panel.kind;
+      if (!isSection) throw Error('The section view changed.');
+      return response;
+    };
+    try {
+      const response = await readPage(cursor);
+      if (!current()) return;
+      const items = cursor ? [...panel.items, ...response.items] : response.items;
+      let next = response.next_cursor;
+      let pages = cursor ? panel.pages + 1 : 1;
+      while (!cursor && next && pages < panel.pages) {
+        const later = await readPage(next);
+        if (!current()) return;
+        items.push(...later.items);
+        next = later.next_cursor;
+        pages += 1;
+      }
+      const renderer = !sentences && await this.renderers[panel.kind]?.();
+      if (!current() || !await this.frame.canPaintWikiList(panel.root, current)) return;
+      if (!sentences && !renderer) {
+        panel.status.textContent = 'Open the full page to see this view.';
+        return;
+      }
+      panel.pages = pages;
+      panel.items = items;
+      panel.cursor = next;
+      const view = response.view;
+      const now = new Date();
+      const today = view?.kind === 'timeline' ? Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) : null;
+      const snapshot = JSON.stringify([view, items, panel.cursor, today]);
+      if (snapshot !== panel.snapshot) {
+        if (renderer) renderer.renderView({
+          host: panel.body, view, items, today, hasMore: Boolean(panel.cursor),
+          openFact: (id, button) => this.frame.card.showCard(id, button),
+          openSource: (source, button) => this.frame.card.openSource(source, button),
+          openPage: id => this.home.openPage(id),
+          actorName: id => this.frame.card.actorName(id),
+          addSources: (host, sources) => this.frame.card.addSources(host, sources),
+        });
+        else {
+          panel.body.classList.add('wiki-section-prose');
+          panel.body.replaceChildren();
+          appendWikiSentences(this.frame, panel.body, items);
+        }
+        panel.snapshot = snapshot;
+        this.frame.restoreFactOpener(panel.root, opener);
+      }
+      panel.status.textContent = '';
+      panel.more.hidden = !panel.cursor;
+      panel.more.disabled = false;
+      panel.more.textContent = sentences ? 'More facts' : 'More rows';
+    } catch (error) {
+      if (!current()) return;
+      if (error.details?.error?.code === 'FORBIDDEN') {
+        this.clear();
+        return;
+      }
+      if (cursor && error.details?.error?.code === 'REVISION_CONFLICT') {
+        return this.load(this.page.id);
+      }
+      panel.more.disabled = false;
+      panel.status.replaceChildren(this.home.button('Retry section', () => this.load(this.page.id)));
+    }
+  }
+}

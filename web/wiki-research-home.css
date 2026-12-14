@@ -37,6 +37,8 @@
   margin-block: 1.3rem;
 }
 .research-home-section > h3 { margin: 0 0 .6rem; }
+.research-home-sections .wiki-control,
+.research-home > [data-research-focus="home-notes"] { min-height: 44px; }
 
 .research-home-rows {
   display: grid;

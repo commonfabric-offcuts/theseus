@@ -201,6 +201,44 @@ class WikiPageFrameCase(ReaderCase):
         self.assertEqual([(fact['fact_id'], fact['validation_status']) for fact in facts], [(about, 'disputed')])
         self.rejected(view('agent-a', 'knowledge_wiki_sections', dict(args, disputed=1)), 'INVALID_ARGUMENT')
 
+    def test_research_overview_pages_sections_and_reports_notes_without_opening_them(self):
+        wiki = self.make_wiki('Harbor research')
+        wiki_args = {'wiki_id': wiki}
+        view = self.store.view
+        self.committed(self.command('knowledge.wiki_questions', {'questions': ['Is the inlet open?']}, wiki_args))
+        home = view('owner', 'knowledge_research', wiki_args)['home_page_id']
+        args = dict(wiki_args, page_id=home, overview=True)
+        empty = view('owner', 'knowledge_wiki_sections', args)
+        self.assertEqual((empty['items'], empty['total_sections'], empty['has_notes']), ([], 0, False))
+
+        ordered = ['Findings', 'Dates', 'Inventory', 'Tasks', 'Sources', 'Methods']
+        for index, section in enumerate(ordered, 2):
+            self.add_fact('t1', home, section, index)
+        for kind, section in zip(('timeline', 'table', 'checklist'), ordered[1:]):
+            self.committed(self.command('knowledge.page_view_set', {
+                'section': section, 'kind': kind,
+            }, {'page_id': home}, {'view_revision': 0}))
+        self.add_fact('t1', home, 'Notes', 1)
+
+        first = view('owner', 'knowledge_wiki_sections', dict(args, limit=4))
+        self.assertEqual(first['total_sections'], 6)
+        self.assertTrue(first['has_notes'])
+        self.assertEqual([(s['name'], s['kind']) for s in first['items']],
+                         list(zip(ordered, ('sentences', 'timeline', 'table', 'checklist'))))
+        next_page = view('owner', 'knowledge_wiki_sections', dict(args, limit=4, cursor=first['next_cursor']))
+        self.assertEqual([section['name'] for section in next_page['items']], ordered[4:])
+        self.assertIsNone(next_page['next_cursor'])
+
+        ordinary = view('owner', 'knowledge_wiki_sections', dict(wiki_args, page_id=home))
+        self.assertNotIn('total_sections', ordinary)
+        self.assertIn('Open questions', [section['name'] for section in ordinary['items']])
+        self.assertIn('Notes', [section['name'] for section in ordinary['items']])
+        self.rejected(view('outsider', 'knowledge_wiki_sections', args), 'FORBIDDEN')
+        other = self.make_page('t1', 'River crossing')
+        with sqlite3.connect(self.path) as db:
+            db.execute('INSERT INTO knowledge_wiki_pages VALUES (?,?,?)', (wiki, other, 1))
+        self.rejected(view('owner', 'knowledge_wiki_sections', dict(args, page_id=other)), 'INVALID_ARGUMENT')
+
     def test_a_founder_moving_sections_or_pages_keeps_the_first_use_of_visible_sections(self):
         wiki = self.make_wiki('Harbor Field Guide')
         page = self.make_page('t1', 'Harbor')
