@@ -250,12 +250,12 @@ export class WikiSectionView {
   }
 
   async refreshSettings() {
-    this.status.textContent = 'Refreshing view…';
+    this.status.textContent = 'Reading view…';
     try {
       await this.refresh();
     } catch {
       if (this.status.isConnected) {
-        this.status.replaceChildren(this.button('Retry view refresh', () => this.refreshSettings()));
+        this.status.replaceChildren(this.button('Retry reading view', () => this.refreshSettings()));
       }
     }
   }
