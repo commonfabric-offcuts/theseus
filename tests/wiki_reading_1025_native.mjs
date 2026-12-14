@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const engine = process.env.AIM_ENGINE ?? 'chromium';
+const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const output = process.argv[2];
+await mkdir(output, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
+  '--wiki-proposed-fixture', '--wiki-reading-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+const report = { engine, checks: [], errors: [] };
+let browser;
+try {
+  const { origin, actor } = await control({ method: 'ready' });
+  const view = (name, args) => control({ method: 'agent_view', actor, name, args });
+  const notebook = 'wiki-reading-notebook';
+  const note = await control({ method: 'agent_page', operation_id: notebook, item_id: notebook, topic_id: 't1',
+    title: 'Travel notes', body: 'Planning\nThe earlier trip took a train.' });
+  assert.equal(note.status, 'committed');
+  const { wiki, keeper } = await control({ method: 'wiki_proposed_setup', notebook });
+  const settings = () => view('knowledge_wiki', { wiki_id: wiki });
+  const keeperName = (await settings()).keeper_name;
+  assert.ok(keeperName);
+  const mode = () => view('knowledge_reading_mode', { topic_id: 't1', keeper_id: keeper });
+  const nightly = (operation_id, body) => control({ method: 'wiki_nightly_ask', wiki, keeper, operation_id, body });
+  browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
+  page.setDefaultTimeout(12000);
+  await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
+  page.on('pageerror', error => report.errors.push(error.message));
+  const reads = [], commands = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/view') reads.push(request.postDataJSON().name);
+    if (path === '/api/command') commands.push(request.postDataJSON().kind);
+  });
+  const landing = async target => {
+    await target.goto(origin + '/?topic=t1');
+    await target.locator('body[data-ready=true]').waitFor();
+  };
+  await landing(page);
+  assert.equal(reads.filter(name => name === 'knowledge_wiki_setup' || name === 'knowledge_reading_mode').length, 0);
+  const modeMenu = async (target = page) => {
+    await target.locator('#topic-menu').click();
+    await target.getByRole('menuitem', { name: 'Wiki reading mode…', exact: true }).click();
+    const dialog = target.getByRole('dialog', { name: 'Topic settings' });
+    await dialog.getByRole('heading', { name: `${keeperName} reads this topic` }).waitFor();
+    return dialog;
+  };
+  let dialog = await modeMenu();
+  await dialog.getByRole('button', { name: 'Off', exact: true, pressed: true }).waitFor();
+  await dialog.getByRole('button', { name: 'As it happens' }).click();
+  await dialog.getByRole('button', { name: 'As it happens', pressed: true }).waitFor();
+  assert.equal((await mode()).mode, 'live');
+  await dialog.getByRole('button', { name: 'Nightly', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Nightly', exact: true, pressed: true }).waitFor();
+  assert.equal((await mode()).mode, 'nightly');
+  await page.screenshot({ path: join(output, 'reading-1280.png') });
+  await dialog.getByRole('button', { name: 'Close topic settings' }).click();
+
+  const ask = await nightly('nightly-review', `${keeperName} · tonight\n\nOne new fact to review.`);
+  assert.ok(ask);
+  const cover = page.locator(`.reply-stack[data-stack="${ask}"] > .dossier-cover`);
+  await cover.getByRole('button', { name: /^Review/ }).click();
+  const queue = page.locator('.wiki-proposal-queue');
+  await queue.getByRole('button', { name: 'Tonight', exact: true, pressed: true }).waitFor();
+  await queue.getByRole('checkbox', { name: 'Select Sam drove to the coast.' }).waitFor();
+  assert.equal(await queue.getByRole('checkbox', { name: 'Select The earlier trip took a train.' }).count(), 0);
+  assert.equal(commands.filter(kind => kind === 'message.choose').length, 1);
+  report.checks.push('Review uses the native Ask and opens the matched Wiki’s Tonight queue');
+
+  await page.getByRole('complementary', { name: 'Wiki Contents' }).getByRole('button', { name: 'Rivera household' }).click();
+  const keeps = page.locator('.wiki-keeps');
+  const edit = keeps.getByRole('button', { name: 'Edit Keeps' });
+  await edit.click();
+  const input = keeps.getByRole('textbox', { name: 'What this Wiki keeps' });
+  await input.fill('Road trips and car service');
+  await input.press('Enter');
+  await keeps.getByText('Road trips and car service').waitFor();
+  assert.equal((await settings()).wiki.keeps, 'Road trips and car service');
+  await edit.click();
+  await input.fill('A draft to cancel');
+  await input.press('Escape');
+  await input.waitFor({ state: 'detached' });
+  assert.equal((await settings()).wiki.keeps, 'Road trips and car service');
+  assert.equal(commands.filter(kind => kind === 'wiki.update').length, 1);
+  await page.screenshot({ path: join(output, 'keeps-1280.png') });
+  report.checks.push('Keeps saves on Enter, cancels on Escape, and names the configured keeper');
+
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: 'light' });
+  phone.setDefaultTimeout(12000);
+  phone.on('pageerror', error => report.errors.push(error.message));
+  await phone.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
+  await landing(phone);
+  dialog = await modeMenu(phone);
+  await dialog.getByRole('button', { name: 'Nightly', exact: true, pressed: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Off', exact: true }).tap();
+  await dialog.getByRole('button', { name: 'Off', exact: true, pressed: true }).waitFor();
+  await phone.screenshot({ path: join(output, 'reading-390.png') });
+  assert.equal((await mode()).mode, 'off');
+  const topic = await view('topic', { topic_id: 't1' });
+  assert.equal(topic.participants.some(entry => (entry.actor_id ?? entry) === keeper), false);
+  assert.equal(await nightly('nightly-after-off', 'A second nightly card.'), null);
+  report.checks.push('Off on phone removes the keeper and the next nightly run skips this topic');
+  assert.deepEqual(report.errors, []);
+} catch (error) {
+  report.failure = error.stack;
+  throw error;
+} finally {
+  try { await browser?.close(); }
+  finally {
+    fixture.stdin.end();
+    const ended = await exit;
+    await writeFile(join(output, 'report.json'), JSON.stringify({ ...report, ended, fixtureErrors: errors() }, null, 2));
+  }
+}

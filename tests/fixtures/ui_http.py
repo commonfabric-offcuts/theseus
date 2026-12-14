@@ -902,6 +902,20 @@ def main():
                         command("knowledge.dismiss_proposed", "wiki-proposed-aside", {"reason": "Outside Keeps"},
                                 {"wiki_id": wiki, "fact_id": facts["aside"]}, {"fact_revision": 1})
                         answer = {"wiki": wiki, "source": source, "facts": facts, "keeper": agent}
+                    elif "--wiki-reading-fixture" in sys.argv and request["method"] == "wiki_nightly_ask":
+                        wiki, keeper = request["wiki"], request["keeper"]
+                        mode = store().view(keeper, "knowledge_reading_mode", {"topic_id": "t1", "keeper_id": keeper})
+                        if mode.get("mode") == "nightly":
+                            question = {"actor_id": actor, "text": "Review tonight’s Wiki facts?", "default": "Review", "reason": None,
+                                        "options": ["Review", "Record all", "Skip tonight"]}
+                            answer = command("message.post", request["operation_id"], {
+                                "body": request["body"], "intent": "ask", "addressees": [actor],
+                                "divergence_reason": "A nightly review is a new subject in this fixture.",
+                                "subjects": [{"kind": "wiki", "ref": wiki}],
+                                "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [question]},
+                            }, {"topic_id": "t1"}, sender=keeper)["result"]["message_id"]
+                        else:
+                            answer = None
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_crowd":
                         agent = request["keeper"]
                         for number in range(13):

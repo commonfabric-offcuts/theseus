@@ -126,7 +126,7 @@ class WikiFrameViews:
             params.update(position=position, page=page)
             query += ' AND (c.position,c.page_id) > (:position,:page)'
         rows = db.execute(query + ' ORDER BY c.position,c.page_id LIMIT :limit', params).fetchall()
-        info = {key: wiki[key] for key in ('id', 'name', 'topic_id')}
+        info = {key: wiki[key] for key in ('id', 'name', 'topic_id', 'keeper_id')}
         info.update(purpose=wiki['mode'], keeps=wiki['purpose'])
         return _bounded_page({'instance_id': self.instance_id, 'wiki': info,
                               'page_count': page_count, 'proposed_count': proposed_count,

@@ -31,8 +31,8 @@ const choiceSurface = group => group.closest(choiceSurfaces.join(', '));
 // whether they press in a cover or in the Reader.
 export class AskChoices {
   constructor({ api, instanceId, authority, current = () => true, removed = () => false, refresh = () => {},
-    other = () => {}, prepareArchive = () => null, doneFiling }) {
-    Object.assign(this, { api, instanceId, authority, current, removed, refresh, other, prepareArchive, doneFiling });
+    other = () => {}, prepareArchive = () => null, doneFiling, choiceFollowUp }) {
+    Object.assign(this, { api, instanceId, authority, current, removed, refresh, other, prepareArchive, doneFiling, choiceFollowUp });
     this.states = new Map();
     this.staleStates = new Map();
   }
@@ -96,6 +96,8 @@ export class AskChoices {
     if (shared?.phase === 'sending' || shared?.phase === 'saved') return;
     if (!this.current() || row.can_choose !== true || this.staleState(row)?.request || previous?.busy || previous?.reply ||
         !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= row.options.length) return;
+    const followUp = this.choiceFollowUp?.(row, ordinal);
+    const complete = followUp ? async receipt => { await answered?.(receipt); return followUp(receipt); } : answered;
     const uncertain = previous?.request ?? (shared?.phase === 'uncertain' ? shared.request : null);
     let request = uncertain;
     if (request && !samePin(request.expected.authority, this.authority())) {
@@ -170,12 +172,12 @@ export class AskChoices {
         confirmChoice(saved);
         changed();
         this.refresh(row.ask_id);
-        answered?.(saved);
+        complete?.(saved);
       };
       this.states.set(key, state);
     };
-    const afterPaint = accepted && answered ? () => {
-      if (this.current() && !this.removed(reply)) return answered(receipt);
+    const afterPaint = accepted && complete ? () => {
+      if (this.current() && !this.removed(reply)) return complete(receipt);
     } : null;
     const exact = exactOperation(receipt, request) && receipt.kind === request.kind;
     if (this.state(row) !== pending) {
