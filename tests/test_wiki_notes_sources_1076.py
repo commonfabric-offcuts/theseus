@@ -93,6 +93,7 @@ class WikiNotesSourcesCase(ReaderCase):
         for row in sourced:
             self.assertEqual(row['source'], {
                 'kind': 'page', 'ref': self.note, 'revision': 2, 'line_start': 2, 'line_end': 2,
+                'now': {'revision': 2, 'line_start': 2},
             })
         self.assertEqual([row['fact_id'] for row in first['items'] + second['items']], sorted([fact, task]))
         self.assertEqual((self.queue()['count'], self.queue()['task_count']), (0, 0))
@@ -148,6 +149,38 @@ class WikiNotesSourcesCase(ReaderCase):
         self.assertEqual(row['excerpt'], 'Observe the heron.')
         self.assertTrue(row['earlier'])
         self.assertEqual(row['source']['revision'], 2)
+
+    def test_source_follows_its_line_through_edits_but_never_guesses_between_copies(self):
+        lamp = 'The lantern is amber.'
+        saved = ['North pier', lamp, 'South pier', lamp, 'End.']
+        self.committed(self.memory(self.note, body='\n'.join(saved), revision=2, actor='owner'))
+        fact = self.offer('Lantern', revision=3, start=4, end=4)
+        unique = self.offer('End', revision=3, start=5, end=5)
+        green = 'The lantern is green.'
+        for revision, (body, expected, end) in enumerate([
+            (saved + ['More.'], 4, 5),
+            (['New first line.', ''] + saved, 6, 7),
+            (['North pier', green] + saved[2:], 4, 5),
+            (saved[:3] + [green, 'End.'], None, 5),
+            (['North pier', lamp, 'More.', 'End.', 'South pier'], None, 4),
+            (['Introduction.', lamp, 'South pier, moved', lamp, 'End.', 'More.'], None, 5),
+        ], 3):
+            with self.subTest(body=body):
+                self.committed(self.memory(self.note, body='\n'.join(body), revision=revision, actor='owner'))
+                rows = {row['fact_id']: row['source'] for row in self.rows(self.queue())}
+                self.assertEqual((rows[fact]['revision'], rows[fact]['line_start']), (3, 4))
+                self.assertEqual(rows[fact]['now'],
+                                 expected and {'revision': revision + 1, 'line_start': expected})
+                self.assertEqual(rows[unique]['now'], {'revision': revision + 1, 'line_start': end})
+
+    def test_deleting_an_adjacent_copy_leaves_both_source_lines_ambiguous(self):
+        self.committed(self.memory(self.note, body='Start\nAmber\nAmber\nEnd', revision=2, actor='owner'))
+        first = self.offer('First amber', revision=3, start=2, end=2)
+        second = self.offer('Second amber', revision=3, start=3, end=3)
+        self.committed(self.memory(self.note, body='Start\nAmber\nEnd', revision=3, actor='owner'))
+        rows = {row['fact_id']: row['source'] for row in self.rows(self.queue())}
+        self.assertIsNone(rows[first]['now'])
+        self.assertIsNone(rows[second]['now'])
 
     def test_notes_inputs_and_access_fail_closed(self):
         self.participation('other-reader', True)

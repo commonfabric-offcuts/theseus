@@ -62,6 +62,7 @@ class WikiNoteExcerpts:
         self.db = db
         self.note_id = note['id']
         self.current = note
+        self.current_lines = note['body'].splitlines()
         self.ranges = {}
         self.excerpts = {}
         for row in rows:
@@ -81,18 +82,44 @@ class WikiNoteExcerpts:
             return
         # Keep only the requested excerpts, so a page of facts cannot retain
         # a full Notebook body for each of its source revisions.
-        lines = saved['body'].splitlines(keepends=True)
+        body = saved['body']
+        lines = body.splitlines(keepends=True)
+        words = body.splitlines()
+        now = self.current_lines
+        common = min(len(words), len(now))
+        prefix = next((i for i, (old, new) in enumerate(zip(words, now)) if old != new), common)
+        suffix = next((i for i, (old, new) in enumerate(zip(reversed(words), reversed(now))) if old != new), common)
         for start, end in ranges:
             if end <= len(lines):
                 # The last line's separator is outside the source selection.
                 excerpt = ''.join(lines[start - 1:end - 1]) + lines[end - 1].splitlines()[0]
-                self.excerpts[revision, start, end] = excerpt[:1024], excerpt not in self.current['body']
+                self.excerpts[revision, start, end] = (
+                    excerpt[:1024], excerpt not in self.current['body'],
+                    self._line_now(body, words, start - 1, end, excerpt, prefix, suffix))
+
+    def _line_now(self, body, lines, start, end, excerpt, prefix, suffix):
+        # Overlapping unchanged ends can assign one copy to two source lines
+        # after an insertion or deletion. Only use an end outside that overlap.
+        shift = len(self.current_lines) - len(lines)
+        old_suffix = len(lines) - suffix
+        new_suffix = old_suffix + shift
+        if end <= prefix and (not shift or end <= min(old_suffix, new_suffix)):
+            return start + 1
+        if start >= old_suffix and (not shift or min(start, start + shift) >= prefix):
+            return start + shift + 1
+        current = self.current['body']
+        if excerpt and body.count(excerpt) == 1 and current.count(excerpt) == 1:
+            before = current[:current.index(excerpt)]
+            line = len((before + 'x').splitlines()) - 1
+            if line == len(before.splitlines()) and self.current_lines[line:line + end - start] == lines[start:end]:
+                return line + 1
+        return None
 
     def read(self, row):
         revision = row['note_revision']
         if revision in self.ranges:
             self._load(revision, self.ranges.pop(revision))
-        return self.excerpts.get((revision, row['line_start'], row['line_end']), (None, False))
+        return self.excerpts.get((revision, row['line_start'], row['line_end']), (None, False, None))
 
 
 class WikiNotes:
@@ -152,11 +179,12 @@ class WikiNotes:
         excerpts = WikiNoteExcerpts(db, note, rows[:limit])
 
         def project(row):
-            excerpt, earlier = excerpts.read(row)
+            excerpt, earlier, line = excerpts.read(row)
             item = dict(fact_id=row['fact_id'], subject=row['subject'], excerpt=excerpt or '', earlier=earlier)
             if include_source and excerpt is not None:
                 item['source'] = dict(kind='page', ref=note['id'], revision=row['note_revision'],
-                                      line_start=row['line_start'], line_end=row['line_end'])
+                                      line_start=row['line_start'], line_end=row['line_end'],
+                                      now=dict(revision=note['revision'], line_start=line) if line else None)
             return item
 
         return _bounded_page(answer, rows, limit, project, 'fact_id')

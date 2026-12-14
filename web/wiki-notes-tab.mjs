@@ -10,14 +10,13 @@ const currentLine = 'wiki-notes-current-line';
 const proposalArgs = (wiki, page) => ({ wiki_id: wiki.id, notes_page_id: page.id, task: false });
 const textCount = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
+// Core says where the cited line is in the current Notes, or nothing when an edit leaves it unsure.
 function passageStart(body, fact, ref) {
-  if (!ref || fact.earlier || !fact.excerpt) return -1;
-  const source = fact.source;
-  if (source?.kind !== 'page' || source.ref !== ref.id || source.revision !== ref.revision ||
-      !Number.isSafeInteger(source.line_start) ||
-      source.line_start < 1) return -1;
-  const line = [...body.matchAll(/\r\n|[\n\r\v\f\u001c-\u001e\u0085\u2028\u2029]/gu)][source.line_start - 2];
-  const start = source.line_start === 1 ? 0 : line && line.index + line[0].length;
+  const source = fact.source, now = source?.now;
+  if (!ref || fact.earlier || !fact.excerpt || source?.kind !== 'page' || source.ref !== ref.id ||
+      now?.revision !== ref.revision || !Number.isSafeInteger(now.line_start) || now.line_start < 1) return -1;
+  const line = [...body.matchAll(/\r\n|[\n\r\v\f\u001c-\u001e\u0085\u2028\u2029]/gu)][now.line_start - 2];
+  const start = now.line_start === 1 ? 0 : line && line.index + line[0].length;
   return Number.isInteger(start) && body.startsWith(fact.excerpt, start) ? start : -1;
 }
 
@@ -99,7 +98,10 @@ export class WikiNotesTab {
       place: async () => ({ href: '', title: '' }), askIn: async () => null,
       idSuffix: '-wiki-notes', shortKeys: true, mode: 'cards', attachFiles: true,
       viewPreference: { get: () => 'cards', set: () => {} },
-      passages: { bind: (entry, state) => this.passages.set(entry, state) },
+      passages: { bind: (entry, state) => {
+        this.passages.set(entry, state);
+        this.paintSoon();
+      } },
       revisionShown: () => this.paintNote(),
     });
     this.note.inNotebookSheet = true;
@@ -140,28 +142,36 @@ export class WikiNotesTab {
     const current = () => this.active() && this.epoch === epoch;
     const view = read ?? this.read;
     try {
-      const [loaded, offers, facts] = await Promise.all([
-        this.note.load(),
-        view('knowledge_proposed', { ...proposalArgs(this.wiki, this.page), limit: 1 }),
-        view('knowledge_page_note_facts', { page_id: this.page.id, limit: 25, include_source: true }),
-      ]);
+      const [loaded, offers, facts] = await Promise.all([this.note.load(), ...this.readRecords(view)]);
       if (!current()) return;
-      if (!loaded || offers.notes_page_id !== this.page.id || offers.wiki_id !== this.wiki.id ||
-          offers.partial || facts.page_id !== this.page.id) throw Error('Notes could not be confirmed.');
-      this.renderOffers(offers.count - offers.task_count);
-      this.facts = facts.items;
-      this.noteRevision = facts.note_revision;
-      this.noteEdited = facts.note_edited_ms;
-      this.cursor = facts.next_cursor;
-      this.moreMarks.hidden = !this.cursor;
-      this.status.replaceChildren();
-      this.paintNote();
+      if (!loaded) throw Error('Notes could not be confirmed.');
+      this.showRecords(offers, facts);
     } catch (error) {
       if (!current()) return;
       if (first) this.status.replaceChildren(this.node('span', '', error.message), this.button('Retry Notes', () => this.update()));
       else if (read) throw error;
       else this.status.textContent = error.message;
     }
+  }
+
+  readRecords(view) {
+    return [
+      view('knowledge_proposed', { ...proposalArgs(this.wiki, this.page), limit: 1 }),
+      view('knowledge_page_note_facts', { page_id: this.page.id, limit: 25, include_source: true }),
+    ];
+  }
+
+  showRecords(offers, facts) {
+    if (offers.notes_page_id !== this.page.id || offers.wiki_id !== this.wiki.id ||
+        offers.partial || facts.page_id !== this.page.id) throw Error('Notes could not be confirmed.');
+    this.renderOffers(offers.count - offers.task_count);
+    this.facts = facts.items;
+    this.noteRevision = facts.note_revision;
+    this.noteEdited = facts.note_edited_ms;
+    this.cursor = facts.next_cursor;
+    this.moreMarks.hidden = !this.cursor;
+    this.status.replaceChildren();
+    this.paintNote();
   }
 
   renderOffers(count) {
@@ -231,8 +241,21 @@ export class WikiNotesTab {
     }
   }
 
+  // The saved Notes. In Text, the page keeps the source it opened with until its view changes.
+  get source() { return this.note?.writing?.base?.source ?? this.note?.source; }
+
+  // Changing view draws the lines afresh, without another save to say so.
+  paintSoon() {
+    if (this.painting) return;
+    this.painting = true;
+    queueMicrotask(() => {
+      this.painting = false;
+      this.paintNote();
+    });
+  }
+
   paintNote() {
-    const note = this.note, source = note?.source;
+    const { note, source } = this;
     if (!this.active() || !source) return;
     const revision = source.source_ref.revision;
     if (this.seenRevision !== revision) {
@@ -240,6 +263,7 @@ export class WikiNotesTab {
           !source.draft && this.writing.bootstrap.actor_kind === 'human') this.afterTyping(revision);
       this.seenRevision = revision;
       this.seenBody = source.body;
+      if (this.noteRevision != null && revision !== this.noteRevision) this.readAgain(revision);
     }
     const edited = revision === this.noteRevision && this.noteEdited;
     const minutes = edited && Math.max(0, Math.floor((Date.now() - edited) / 60000));
@@ -251,6 +275,21 @@ export class WikiNotesTab {
     this.strip.hidden = note.readOnly || note.writing.reading;
     if (source.body.trim()) this.intro.hidden = true;
     this.paintMarks();
+  }
+
+  // A saved edit can move the cited lines. Ask where they are once the writing pauses.
+  readAgain(revision) {
+    const win = this.doc.defaultView;
+    win.clearTimeout(this.readTimer);
+    this.readTimer = win.setTimeout(async () => {
+      const behind = () => this.active() && this.noteRevision !== revision &&
+        this.source?.source_ref.revision === revision;
+      if (!behind()) return;
+      try {
+        const [offers, facts] = await Promise.all(this.readRecords(this.read));
+        if (behind()) this.showRecords(offers, facts);
+      } catch { /* The next Wiki refresh asks again. */ }
+    }, 1200);
   }
 
   afterTyping(revision) {
@@ -268,8 +307,8 @@ export class WikiNotesTab {
   }
 
   currentSource(fact) {
-    const source = this.note?.source;
-    if (!source || (this.noteRevision != null && source.source_ref.revision !== this.noteRevision)) return -1;
+    const { source } = this;
+    if (!source) return -1;
     return passageStart(source.body, fact, source.source_ref);
   }
 
@@ -368,6 +407,7 @@ export class WikiNotesTab {
     this.note?.close();
     this.clearHighlight();
     this.doc.defaultView.clearTimeout(this.pauseTimer);
+    this.doc.defaultView.clearTimeout(this.readTimer);
     this.doc.defaultView.CSS?.highlights?.delete(recorded);
   }
 }

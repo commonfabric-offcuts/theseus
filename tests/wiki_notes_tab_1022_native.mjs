@@ -83,6 +83,20 @@ try {
     assert.ok(await isSecond('wiki-notes-recorded'), 'the record marks the same exact paragraph');
     await offer.waitFor({ state: 'hidden' });
     await page.screenshot({ path: join(output, `recorded-${width}-${look}.png`) });
+    await editor.getByRole('button', { name: 'Text', exact: true }).click();
+    const textEditor = editor.getByLabel('Notebook writing', { exact: true });
+    const beforeAppend = await textEditor.inputValue();
+    const pauseAfterAppend = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      response.request().postDataJSON().kind === 'knowledge.page_notes_pause');
+    await textEditor.fill(beforeAppend + '\n\nCheck the tide again.');
+    const pauseResponse = await pauseAfterAppend;
+    assert.equal(pauseResponse.request().postDataJSON().expected.item_revision, 3);
+    assert.equal((await pauseResponse.json()).status, 'committed');
+    assert.match(await frame.locator('.wiki-notes-meta').textContent(), /Notebook page · 3 revisions/);
+    await editor.getByRole('button', { name: 'Cards', exact: true }).click();
+    await editor.getByText('Check the tide again.', { exact: true }).waitFor();
+    await marked.waitFor();
+    assert.ok(await isSecond('wiki-notes-recorded'), 'an unrelated save preserves the cited paragraph');
     await page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true }).click();
     await marked.waitFor({ state: 'detached' });
     await offer.waitFor();

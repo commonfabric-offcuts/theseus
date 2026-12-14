@@ -797,14 +797,15 @@ class WikiProposals:
                                 "WHERE fact_id=? ORDER BY kind,ref LIMIT 1", (row["fact_id"],)).fetchone()
             item["source"] = self._knowledge_source(db, actor, actor_kind, source) if source else None
         else:
-            excerpt, earlier = excerpts.read(row)
+            excerpt, earlier, line = excerpts.read(row)
             revision = item.pop("note_revision")
             label = item.pop("note_label")
             start, end = item.pop("line_start"), item.pop("line_end")
             item.update(excerpt=excerpt or "", earlier=earlier, source=None)
             if excerpt is not None:
                 item["source"] = dict(kind="page", ref=excerpts.note_id, label=label,
-                                      revision=revision, line_start=start, line_end=end)
+                                      revision=revision, line_start=start, line_end=end,
+                                      now=dict(revision=excerpts.current['revision'], line_start=line) if line else None)
         visible = item["source"]
         kind, date = item.pop("kind"), item.pop("date_ms")
         page_spec = item.pop("page_spec")
