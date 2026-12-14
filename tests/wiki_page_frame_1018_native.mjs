@@ -68,10 +68,17 @@ try {
   await knowledge.click();
   await wiki.click();
   await rail.getByRole('button', { name: projectName + ' New ✓ done' }).waitFor();
-  assert.equal(resources.filter(path => path.endsWith('/wiki-page-frame.mjs')).length, 1);
+  const frameRequests = resources.filter(path => path.endsWith('/wiki-page-frame.mjs'));
+  const modulePath = frameRequests[0];
+  assert.ok(modulePath);
+  if (engine === 'webkit') {
+    // WebKit can fetch the same module again after the first Wiki navigation is abandoned.
+    assert.ok(frameRequests.length <= 2 && frameRequests.every(path => path === modulePath), JSON.stringify(frameRequests));
+  } else {
+    assert.equal(frameRequests.length, 1);
+  }
   assert.equal(reads.filter(read => read === 'knowledge_wiki_contents').length, 1);
   assert.equal(await frame.count(), 1);
-  const modulePath = resources.find(path => path.endsWith('/wiki-page-frame.mjs'));
   assert.ok(resources.includes(modulePath.replace(/\.mjs$/, '.css')));
   assert.equal(await frame.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(23, 29, 32)');
   assert.equal(await things.isVisible(), false);
