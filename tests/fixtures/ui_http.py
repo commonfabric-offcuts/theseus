@@ -864,6 +864,9 @@ def main():
                                              {"fact_id": latest["fact_id"]},
                                              {"fact_revision": latest["fact_revision"]})["result"]
                         answer = {"latest": latest["fact_id"], "facts": facts}
+                    elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_setup":
+                        from wiki_research_home_1028 import research_home_fixture
+                        answer = research_home_fixture(command, store, path, actor, sources[0]["id"])
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-frame-create", {

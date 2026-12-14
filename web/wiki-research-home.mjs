@@ -1,0 +1,356 @@
+import { NOT_TAKEN, notTaken } from './api.mjs';
+import { linkNode } from './links.mjs';
+
+const sections = [
+  ['open_questions', 'Open questions', 'No open questions yet.'],
+  ['concepts', 'What we know', 'No concepts recorded yet.'],
+  ['reading_list', 'Reading list', 'No sources listed yet.'],
+  ['frontier', 'Frontier', 'No new questions to review.'],
+];
+const cadences = { nightly: 'nightly', weekly: 'weekly', on_request: 'on request' };
+const date = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+const styles = new WeakMap();
+
+export function loadResearchHomeStyle(doc) {
+  if (styles.has(doc)) return styles.get(doc);
+  const link = doc.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = new URL('./wiki-research-home.css', import.meta.url).href;
+  const ready = new Promise((resolve, reject) => {
+    link.onload = resolve;
+    link.onerror = () => {
+      styles.delete(doc);
+      link.remove();
+      reject(Error('Couldn’t load Research Home.'));
+    };
+  });
+  styles.set(doc, ready);
+  doc.head.append(link);
+  return ready;
+}
+
+export class ResearchHome {
+  constructor({ host, wikiId, workspaceId, read, current, envelope, send, pendingActions,
+    openSource, openPage, refreshContents }) {
+    Object.assign(this, { host, wikiId, workspaceId, read, current, envelope, send, pendingActions,
+      openSource, openPage, refreshContents });
+    this.doc = host.ownerDocument;
+    this.pendingKey = 'research-home:' + wikiId;
+    this.abort = new AbortController();
+    this.header = this.node('div', 'research-home-meta');
+    this.status = this.node('p', 'knowledge-status');
+    this.status.setAttribute('role', 'status');
+    this.retry = this.button('Retry', () => this.retryAction(), 'feedback:retry');
+    this.retry.hidden = true;
+    this.feedback = this.node('div', 'research-home-feedback');
+    this.feedback.append(this.status, this.retry);
+    this.groups = new Map();
+    this.host.replaceChildren(this.node('p', 'research-home-intro',
+      'Learns a subject: it starts from questions, and every answer carries its sources'), this.header, this.feedback);
+    for (const [key, name, empty] of sections) {
+      const panel = this.node('section', 'research-home-section');
+      const heading = this.node('h3', 'knowledge-small-caps', name);
+      const rows = this.node('ul', 'research-home-rows');
+      const more = this.button('More ' + name.toLowerCase(), () => this.more(key), 'more:' + key);
+      panel.append(heading, rows, more);
+      panel.hidden = true;
+      this.host.append(panel);
+      this.groups.set(key, { panel, rows, more, empty, items: new Map(), cursor: null });
+    }
+    const attempt = this.pendingActions.get(this.pendingKey);
+    if (attempt?.promise) void this.observe(attempt.promise);
+    else if (attempt) this.status.textContent = attempt.index ? 'Question kept. Retry starting its dossier.'
+      : 'The change is unconfirmed. Retry the same action.';
+  }
+
+  node(tag, classes = '', text = '') {
+    const element = this.doc.createElement(tag);
+    element.className = classes;
+    element.textContent = text;
+    return element;
+  }
+
+  button(label, action, key, classes = 'wiki-control') {
+    const button = this.node('button', classes, label);
+    button.type = 'button';
+    button.onclick = action;
+    if (key !== undefined) button.dataset.researchFocus = key;
+    return button;
+  }
+
+  active() {
+    return !this.abort.signal.aborted && this.current();
+  }
+
+  async view(args, read) {
+    const response = await (read ? read('knowledge_research', args) :
+      this.read('knowledge_research', args, this.abort.signal, () => this.active()));
+    if (response.wiki_id !== this.wikiId) throw Error('This Research Home belongs to another wiki.');
+    return response;
+  }
+
+  async load(read = null) {
+    if (this.loading) {
+      await this.loading.catch(() => {});
+      if (!this.active()) return;
+      return this.load(read);
+    }
+    const job = this.loading = this.loadHome(read);
+    try { await job; }
+    finally { if (this.loading === job) this.loading = null; }
+  }
+
+  async loadHome(read) {
+    if (!this.snapshot && !this.status.textContent) this.status.textContent = 'Loading Research Home…';
+    const request = this.request = Symbol();
+    try {
+      const result = await this.view({ wiki_id: this.wikiId }, read);
+      if (!this.active() || request !== this.request) return;
+      const snapshot = JSON.stringify(result);
+      if (this.status.textContent === 'Loading Research Home…') this.status.textContent = '';
+      if (snapshot === this.snapshot) return;
+      this.snapshot = snapshot;
+      this.hasResearcher = Boolean(result.header?.research_agent_id);
+      this.preserveFocus(() => {
+        this.paintHeader(result.header);
+        for (const [key, group] of this.groups) {
+          group.items = new Map(result[key].map(row => [row.id, row]));
+          group.cursor = result.next_cursor[key];
+          this.paintGroup(key, group);
+        }
+      });
+      this.paintAction();
+    } catch (error) {
+      if (!this.active() || request !== this.request) return;
+      if (error.details?.error?.code === 'FORBIDDEN') {
+        this.header.replaceChildren();
+        this.snapshot = null;
+        for (const group of this.groups.values()) {
+          group.items.clear();
+          group.rows.replaceChildren();
+          group.panel.hidden = true;
+        }
+        this.retry.hidden = true;
+        this.status.textContent = 'This Research Home is no longer available.';
+        return;
+      }
+      if (read) throw error;
+      this.status.replaceChildren(this.button('Retry Research Home', () => this.load(), 'feedback:load'));
+    }
+  }
+
+  paintHeader(header) {
+    const name = header?.research_agent_name;
+    const cadence = cadences[header?.cadence];
+    const words = name ? [`Researched${cadence ? ' ' + cadence : ''} by ${name}`] : ['Research agent unavailable'];
+    if (header?.cadence === 'paused') words.push('Paused');
+    if (header?.last_run_ms) words.push('last run ' + date.format(header.last_run_ms));
+    if (Number.isInteger(header?.recorded_last_week)) {
+      const count = header.recorded_last_week;
+      words.push(`${count.toLocaleString()} ${count === 1 ? 'fact' : 'facts'} this week`);
+    }
+    this.header.textContent = words.join(' · ');
+    if (header?.digest) this.header.append(this.doc.createTextNode(' · '), this.dossier('Digest ›', header.digest));
+  }
+
+  preserveFocus(paint) {
+    const prior = this.doc.activeElement;
+    const key = this.host.contains(prior) ? prior.dataset.researchFocus : undefined;
+    paint();
+    if (!key || prior.isConnected) return;
+    const next = [...this.host.querySelectorAll('[data-research-focus]')]
+      .find(control => control.dataset.researchFocus === key);
+    next?.focus({ preventScroll: true });
+  }
+
+  dossier(label, ref) {
+    const route = { kind: 'topic', id: ref.topic_id, message: ref.id };
+    const link = { route, written: true, writtenQuery: true };
+    const node = linkNode(this.doc, label, link);
+    node.dataset.researchFocus = 'dossier:' + ref.id;
+    return node;
+  }
+
+  paintGroup(key, group) {
+    group.panel.hidden = false;
+    group.rows.replaceChildren(...[...group.items.values()].map(item => this.item(key, item)));
+    if (!group.items.size && !group.cursor) group.rows.append(this.node('li', 'research-home-empty', group.empty));
+    group.more.hidden = !group.cursor;
+    group.more.disabled = false;
+    group.more.textContent = 'More ' + sections.find(section => section[0] === key)[1].toLowerCase();
+  }
+
+  item(key, item) {
+    const row = this.node('li', 'research-home-row');
+    const words = item.words || item.subject;
+    if (key === 'concepts' || key === 'reading_list') {
+      const title = item.year ? `${item.name} · ${item.year}` : item.name;
+      row.append(this.button(title, () => this.openPage(item.id), key + ':' + item.id, 'research-home-page'));
+      if (item.summary) row.append(this.node('p', 'research-home-description', item.summary));
+      return row;
+    }
+    row.dataset.questionId = item.id;
+    const head = this.node('div', 'research-home-question-head');
+    head.append(this.node('h4', 'research-home-question', words));
+    row.append(head);
+    if (key === 'frontier') {
+      if (item.why) row.append(this.node('p', 'research-home-description', item.why));
+      const actions = this.node('div', 'research-home-actions');
+      actions.append(this.actionButton('Keep', 'keep', item), this.actionButton('Drop', 'drop', item));
+      row.append(actions);
+      return row;
+    }
+    const count = item.answer?.source_count;
+    const answered = Number.isInteger(count)
+      ? `Answered · ${count.toLocaleString()} ${count === 1 ? 'source' : 'sources'}` : 'Answered';
+    const status = { answered, contested: 'Contested', in_progress: 'In progress', open: 'Open' }[item.status];
+    const chip = this.node('span', 'research-home-chip', status);
+    chip.dataset.status = item.status;
+    head.append(chip);
+    if (item.answer) {
+      const answer = this.node('p', 'research-home-answer', item.answer.words);
+      for (const source of item.answer.sources) answer.append(this.sourceNumber(source));
+      row.append(answer);
+    }
+    if (item.find_out) {
+      row.append(this.dossier('Find out dossier ↗', item.find_out));
+    } else if (item.status === 'open' && this.hasResearcher) {
+      row.append(this.actionButton('Find out', 'find', item));
+    }
+    return row;
+  }
+
+  sourceNumber(source) {
+    const marker = this.node('sup', 'research-home-source');
+    const number = String(source.number);
+    const label = 'Source ' + number + (source.label ? ', ' + source.label : '');
+    let control;
+    if (source.kind === 'url') {
+      try {
+        const url = new URL(source.ref);
+        if (url.protocol === 'http:' || url.protocol === 'https:') {
+          control = this.node('a', '', number);
+          control.href = url.href;
+          control.target = '_blank';
+          control.rel = 'noopener noreferrer';
+        }
+      } catch { /* A malformed URL has no navigation. */ }
+    } else if (source.kind !== 'path') {
+      control = this.button(number, () => this.openSource(source, control), undefined, 'research-home-source-button');
+    }
+    if (!control) control = this.node('span', '', number);
+    control.setAttribute('aria-label', label);
+    marker.append(control);
+    return marker;
+  }
+
+  async more(key) {
+    const group = this.groups.get(key);
+    const cursor = group.cursor;
+    if (!cursor || group.more.disabled) return;
+    group.more.disabled = true;
+    const snapshot = this.snapshot;
+    try {
+      const next = await this.view({ wiki_id: this.wikiId, section: key, cursor });
+      if (!this.active() || snapshot !== this.snapshot) return;
+      for (const row of next[key]) group.items.set(row.id, row);
+      const returned = next.next_cursor[key];
+      group.cursor = JSON.stringify(returned) === JSON.stringify(cursor) ? null : returned;
+      this.preserveFocus(() => this.paintGroup(key, group));
+      this.paintAction();
+    } catch (error) {
+      if (!this.active() || snapshot !== this.snapshot) return;
+      if (error.details?.error?.code === 'FORBIDDEN') return this.load();
+      group.more.disabled = false;
+      group.more.textContent = 'Retry';
+    }
+  }
+
+  command(kind, target, args, expected = {}) {
+    return this.envelope({
+      kind: 'knowledge.' + kind, target, args, expected,
+      operation_id: this.doc.defaultView.crypto.randomUUID(),
+    });
+  }
+
+  actionButton(label, action, item) {
+    const control = this.button(label, () => this.start(action, item), action + ':' + item.id);
+    control.dataset.researchAction = action;
+    return control;
+  }
+
+  start(action, item) {
+    if (!this.active() || this.pendingActions.has(this.pendingKey)) return;
+    const research = () => this.command('research', { workspace_id: this.workspaceId }, { question_id: item.id });
+    const wiki = { wiki_id: this.wikiId };
+    const steps = action === 'keep' ? [
+      this.command('record_proposed', wiki, { facts: [{ fact_id: item.id, fact_revision: item.revision }] }), research(),
+    ] : action === 'drop' ? [
+      this.command('dismiss_proposed', { ...wiki, fact_id: item.id }, { reason: 'dismissed' }, { fact_revision: item.revision }),
+    ] : [research()];
+    const attempt = { action, itemId: item.id, steps, index: 0 };
+    this.pendingActions.set(this.pendingKey, attempt);
+    this.run(attempt);
+  }
+
+  retryAction() {
+    const attempt = this.pendingActions.get(this.pendingKey);
+    if (attempt && !attempt.promise) this.run(attempt);
+  }
+
+  run(attempt) {
+    if (!this.active()) return;
+    attempt.promise = this.perform(attempt).then(result => {
+      attempt.promise = null;
+      if (!result.retry) this.pendingActions.delete(this.pendingKey);
+      return result;
+    });
+    this.status.textContent = attempt.action === 'drop' ? 'Dropping question…' : 'Starting research…';
+    this.paintAction();
+    void this.observe(attempt.promise);
+  }
+
+  paintAction() {
+    const attempt = this.pendingActions.get(this.pendingKey);
+    this.retry.hidden = !attempt || Boolean(attempt.promise);
+    for (const control of this.host.querySelectorAll('[data-research-action]')) control.disabled = Boolean(attempt);
+  }
+
+  async perform(attempt) {
+    while (attempt.index < attempt.steps.length) {
+      const step = attempt.steps[attempt.index];
+      let receipt, error;
+      try { receipt = await this.send(step); }
+      catch (failure) { error = failure; }
+      if (receipt && (receipt.instance_id !== step.instance_id || receipt.kind !== step.kind ||
+          receipt.operation_id !== step.operation_id)) receipt = null;
+      if (receipt?.status === 'committed' && receipt.recorded === true) {
+        if (step.kind === 'knowledge.record_proposed' && !receipt.result?.facts?.some(fact => fact.fact_id === attempt.itemId)) {
+          return { retry: false, message: 'The saved proposal did not return this question.' };
+        }
+        attempt.index += 1;
+        continue;
+      }
+      const { kind, why } = notTaken({ error, receipt });
+      const retry = ['unconfirmed', 'unreached', 'restarted', 'busy'].includes(kind);
+      const prefix = attempt.index ? 'Question kept. ' : '';
+      const message = prefix + (why || NOT_TAKEN[kind] || 'Connection interrupted') +
+        (retry ? '. Retry the same action.' : '.');
+      return { retry, message };
+    }
+    return { retry: false, message: attempt.action === 'drop' ? 'Question dropped.' : 'Find out dossier ready.' };
+  }
+
+  async observe(promise) {
+    const result = await promise;
+    if (!this.active()) return;
+    this.status.textContent = result.message;
+    this.paintAction();
+    await this.load();
+    if (this.active()) await this.refreshContents();
+  }
+
+  dispose() {
+    this.abort.abort();
+  }
+}

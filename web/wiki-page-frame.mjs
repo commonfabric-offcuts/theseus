@@ -33,8 +33,8 @@ const initialsOf = name => name.trim().split(/\s+/u).slice(0, 2)
   .map(part => Array.from(part)[0]).join('').toLocaleUpperCase();
 
 export class WikiPageFrame {
-  constructor({ host, wiki, read, current, back, factCard }) {
-    Object.assign(this, { host, wiki, read, current, back });
+  constructor({ host, wiki, read, current, back, factCard, research }) {
+    Object.assign(this, { host, wiki, read, current, back, research });
     this.doc = host.ownerDocument;
     this.contents = new Map();
     this.abort = new AbortController();
@@ -118,7 +118,7 @@ export class WikiPageFrame {
       this.contentsCount.textContent = result.page_count.toLocaleString();
       this.proposed.hidden = !result.proposed_count;
       this.proposed.textContent = '✦ Proposed · ' + result.proposed_count.toLocaleString();
-      if (!this.pageId && (!this.overviewDrawn || previousName !== this.wiki.name || this.overviewKeeps !== this.wiki.keeps)) {
+      if (!this.pageId && (!this.overviewDrawn || previousName !== this.wiki.name || this.overviewKeeps !== (this.wiki.keeps ?? ''))) {
         this.showOverview();
       }
       if (!this.searchBox.value.trim()) {
@@ -174,6 +174,7 @@ export class WikiPageFrame {
     const key = this.contentsList.contains(focused) ? focused.dataset.pageKey : undefined;
     const groups = new Map();
     for (const page of this.contents.values()) {
+      if (this.wiki.purpose === 'learns' && page.position === 0 && page.kind === 'home') continue;
       const kind = categoryOf(page.kind);
       if (!groups.has(kind)) groups.set(kind, []);
       groups.get(kind).push(page);
@@ -243,6 +244,7 @@ export class WikiPageFrame {
   }
 
   closePage() {
+    this.closeResearchHome();
     this.pageAbort?.abort();
     this.sectionAbort?.abort();
     this.closeFact();
@@ -264,12 +266,49 @@ export class WikiPageFrame {
 
   showOverview() {
     this.overviewDrawn = true;
-    this.overviewKeeps = this.wiki.keeps;
+    this.overviewKeeps = this.wiki.keeps ?? '';
     const heading = this.node('h2', 'wiki-page-title', this.wiki.name);
     heading.tabIndex = -1;
     const purpose = this.node('p', 'knowledge-small-caps', this.wiki.purpose === 'learns' ? 'Research wiki' : 'Wiki');
     this.pageBody.replaceChildren(purpose, heading);
-    if (this.wiki.keeps) this.pageBody.append(this.node('p', 'wiki-page-subtitle', this.wiki.keeps));
+    this.closeResearchHome();
+    if (this.wiki.purpose === 'learns' && this.research) this.openResearchHome();
+    else if (this.wiki.keeps) this.pageBody.append(this.node('p', 'wiki-page-subtitle', this.wiki.keeps));
+  }
+
+  closeResearchHome() {
+    this.researchOpening = null;
+    this.researchHome?.dispose();
+    this.researchHome = null;
+  }
+
+  async openResearchHome() {
+    const host = this.node('div', 'research-home');
+    const opening = this.researchOpening = { host };
+    const current = () => this.active() && this.researchOpening === opening;
+    const status = this.node('p', 'knowledge-status', 'Opening Research Home…');
+    status.setAttribute('role', 'status');
+    this.pageBody.append(host);
+    host.append(status);
+    try {
+      const { ResearchHome, loadResearchHomeStyle } = await import('./wiki-research-home.mjs');
+      if (!current()) return;
+      await loadResearchHomeStyle(this.doc);
+      if (!current()) return;
+      this.researchHome = new ResearchHome({
+        ...this.research, host, wikiId: this.wiki.id, read: this.read, current,
+        openPage: id => this.openPage(id, true), refreshContents: () => this.loadContents(),
+      });
+      await this.researchHome.load();
+    } catch {
+      if (current()) {
+        const retry = this.button('Retry Research Home', () => {
+          host.remove();
+          this.openResearchHome();
+        });
+        status.replaceChildren(retry);
+      }
+    }
   }
 
   async openPage(id, focus = false, read = null) {
@@ -496,7 +535,7 @@ export class WikiPageFrame {
 
   async refresh(read = this.view.bind(this)) {
     await this.loadContents(null, read);
-    if (!this.pageId) return;
+    if (!this.pageId) return this.researchHome?.load(read);
     if (!this.page || this.page.id !== this.pageId) return this.openPage(this.pageId, false, read);
     const pending = this.pageAbort;
     const request = this.pageRefresh = Symbol();
@@ -542,6 +581,7 @@ export class WikiPageFrame {
 
   dispose() {
     this.abort.abort();
+    this.closeResearchHome();
     this.contentsAbort?.abort();
     this.searchAbort?.abort();
     clearTimeout(this.searchTimer);
