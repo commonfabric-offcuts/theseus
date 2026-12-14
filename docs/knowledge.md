@@ -594,6 +594,10 @@ across Wikis, the result prefers a readable Wiki in the page's topic, then
 the lowest readable Wiki ID. The group uses the standard `more` cursor.
 The count is independent of the query. If the count exceeds the search
 time budget, `wiki_count` is null and `partial` is true.
+An empty `query` with `all_wikis: true` returns this count and an empty
+result group without running the full-text match. Wiki search uses that
+request when the reader opens the search box. The other search scopes
+still require a query.
 
 In this scope, `kinds` can select `knowledge_page`, `knowledge`, or both.
 Set-aside search remains scoped to a single Wiki.
