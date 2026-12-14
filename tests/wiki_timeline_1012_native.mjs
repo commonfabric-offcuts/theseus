@@ -115,7 +115,7 @@ try {
   await page.screenshot({ path: join(output, 'timeline-phone.png') });
 
   const ask = frame.getByRole('button', { name: 'Ask archivist to change it…', exact: true });
-  const sheet = page.locator('#new-message-sheet');
+  const sheet = page.locator('#new-message-sheet[open]');
   const field = sheet.locator('#inline-writing-body');
   const subject = sheet.getByRole('button', { name: 'Remove subject: Pier redevelopment' });
   const press = button => engine === 'webkit' ? button.tap() : button.click();
