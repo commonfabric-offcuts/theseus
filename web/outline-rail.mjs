@@ -998,6 +998,9 @@ export class OutlineRail {
     const unread = count(topic?.unread), waiting = hasReaderWait(topic, this.bootstrap.actor);
     control.hidden = denied;
     control.href = routeHref(this.conversationTarget(outcome));
+    const topicId = topic?.id ?? outcome.conversation?.topic_id;
+    if (topicId && control.dataset.starTopicId !== topicId) control.dataset.starTopicId = topicId;
+    else if (!topicId && control.hasAttribute('data-star-topic-id')) delete control.dataset.starTopicId;
     control.toggleAttribute('data-fresh', unread > 0);
     control.toggleAttribute('data-waiting', waiting);
     const current = this.currentTopicIn(outcome.id);
@@ -1047,6 +1050,7 @@ export class OutlineRail {
         if (dossiers) {
           parent = dossiers.previousElementSibling;
           while (parent?.classList.contains('ol-dossiers')) parent = parent.previousElementSibling;
+          if (parent?.railFooter) parent = outcome.conversationControl.control;
         }
         const folder = el.closest('.ol-folder'), folderName = folder?.firstElementChild;
         const isFolder = el === folderName;
@@ -1098,7 +1102,12 @@ export class OutlineRail {
     // → opens a folded outcome, goes from an open one to its first row (its
     // pencil), and from a row with nothing under it on into the messages.
     if (action === 'right') { if (!this.tree.stepIn(row, rows, open)) panes.step('outline', 'right', this.doc); return; }
-    if (action === 'left') { this.tree.stepOut(row, rows, fold); return; }
+    if (action === 'left') {
+      const conversation = row.outcome?.conversationControl?.control;
+      if (conversation && row.parent === conversation) this.pickFooter(conversation.parentElement.railFooter, conversation);
+      else this.tree.stepOut(row, rows, fold);
+      return;
+    }
     // The heading's pencil belongs to no outcome, so nothing opens, folds or moves one from it.
     if (!row.outcome && ['open', 'fold', 'move-up', 'move-down'].includes(action)) return;
     if (action === 'open') { this.setOpen(row.outcome, true); return; }

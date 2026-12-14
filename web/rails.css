@@ -89,6 +89,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-topics .ol-footer-control:hover{background:var(--rail-hover,var(--row-hover))}
 .ol-topics .ol-footer-control[aria-current=page]{background:var(--row-current)}
 .ol-footer-count{font-size:.75rem;line-height:1}
+.ol-topic-foot>.topic-group:not([open]){display:none}
 .ol-conversation-control>.ol-footer-count{font-weight:700}
 .ol-conversation-control[data-waiting]::after{content:'';position:absolute;inset:.22rem .15rem auto auto;
   width:5px;height:5px;border-radius:50%;background:var(--ol-footer-wait)}

@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 
 import { fixtureControl } from './fixture_control.mjs';
+import { notebookActionEnvelope } from '../web/notebook-writing.mjs';
 
 const engines = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const evidence = process.argv[2];
@@ -64,7 +65,9 @@ async function checkContrast(page, chat, footer, engine, width) {
 }
 
 try {
-  const { actor, agent, origin } = await control({ method: 'ready' });
+  const { actor, agent, origin, token } = await control({ method: 'ready' });
+  const headers = { Authorization: `Bearer ${token}`, Origin: origin, 'Content-Type': 'application/json' };
+  const bootstrap = await (await fetch(origin + '/api/bootstrap', { headers })).json();
   for (const engine of ['chromium', 'webkit']) {
     const browser = await engines[engine].launch({ headless: true,
       ...(engine === 'chromium' && process.env.AIM_CHROME ? { executablePath: process.env.AIM_CHROME } : {}) });
@@ -163,8 +166,59 @@ try {
         await page.waitForURL(url => url.searchParams.get('topic') === conversation.topic_id);
         await reveal();
         await footer.locator('.ol-conversation-control[aria-current="page"]').waitFor();
+
+        await done.click();
+        await archived.click();
+        assert.equal(await done.getAttribute('aria-expanded'), 'false');
+        assert.equal(await archived.getAttribute('aria-expanded'), 'false');
+        const spacing = await footer.evaluate(row => ({
+          gap: row.parentElement.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom,
+          children: [...row.parentElement.children].map(el => ({
+            className: el.className, height: el.getBoundingClientRect().height, display: getComputedStyle(el).display,
+            text: el.textContent.slice(0, 70),
+          })),
+        }));
+        assert.ok(Math.abs(spacing.gap) < 1, `${engine} ${width} closed group spacing ${JSON.stringify(spacing)}`);
+
+        const posted = await control({ method: 'agent_message', operation_id: workspace + '-star-source',
+          topic_id: conversation.topic_id, sender: 'person', whole_topic: true, body: 'Starred Conversation dossier' });
+        assert.equal(posted.status, 'committed');
+        const dossierId = posted.result.message_id;
+        const starred = await control({ method: 'stack_act', kind: 'message.star', operation_id: workspace + '-dossier-star',
+          sender: actor, message_id: dossierId, args: { starred: true } });
+        assert.equal(starred.status, 'committed');
+        const pageId = 'notebook-' + workspace;
+        const savedPage = await control({ method: 'agent_page', operation_id: workspace + '-page-source', item_id: pageId,
+          topic_id: conversation.topic_id, title: 'Starred Conversation page', body: 'A page in Conversation' });
+        assert.equal(savedPage.status, 'committed');
+        const state = await view('memory_current', { item_id: pageId });
+        const starPage = notebookActionEnvelope(bootstrap, pageId, state, 'memory.star', { starred: true });
+        const pageStar = await (await fetch(origin + '/api/command', { method: 'POST', headers, body: JSON.stringify(starPage) })).json();
+        assert.equal(pageStar.status, 'committed');
+
+        await outcome.locator(`a[data-topic-id="${topics.at(-1).id}"]`).click();
+        await page.waitForURL(url => url.searchParams.get('topic') === topics.at(-1).id);
+        await reveal();
+        const dossier = outcome.locator(`.ol-dossier[data-dossier-id="${dossierId}"]`);
+        const starredPage = outcome.locator(`.ol-page[data-page-id="${pageId}"]`);
+        await dossier.waitFor();
+        await starredPage.waitFor();
+        await done.click();
+        assert.equal(await done.getAttribute('aria-expanded'), 'true');
+        const doneTopic = outcome.locator(`details a[data-topic-id="${topics[0].id}"]`);
+        await doneTopic.waitFor();
+        const tops = await Promise.all([footer, dossier, starredPage, doneTopic]
+          .map(row => row.evaluate(el => el.getBoundingClientRect().top)));
+        assert.ok(tops.every((top, index) => index === 0 || top > tops[index - 1]));
+        await page.keyboard.press('ArrowDown');
+        assert.equal(await dossier.evaluate(el => document.activeElement === el), true);
+        await page.keyboard.press('ArrowDown');
+        assert.equal(await starredPage.evaluate(el => document.activeElement === el), true);
+        await page.keyboard.press('ArrowLeft');
+        assert.equal(await chat.evaluate(el => document.activeElement === el), true);
+        await footer.locator('..').screenshot({ path: `${evidence}/${engine}-${width}-stars.png` });
         assert.deepEqual(errors, []);
-        observations.push({ engine, width, conversation: conversation.topic_id, contrast, result: 'passed' });
+        observations.push({ engine, width, conversation: conversation.topic_id, contrast, gap: spacing.gap, stars: 2, result: 'passed' });
         await context.close();
       }
     } finally {
