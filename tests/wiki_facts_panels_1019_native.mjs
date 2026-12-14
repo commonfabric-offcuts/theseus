@@ -85,6 +85,7 @@ try {
     await more.waitFor();
     assert.equal(await footer.getByRole('listitem').count(), 12);
     await press(more);
+    await footer.getByRole('listitem').nth(12).waitFor();
     await more.waitFor({ state: 'detached' });
     const linkedFact = footer.getByRole('button', { name: 'The pier lantern flashes twice.', exact: true });
     await linkedFact.waitFor();
