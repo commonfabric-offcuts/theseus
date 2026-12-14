@@ -468,8 +468,8 @@ export function revealTopicGroup(group) {
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, orderHost = host }) {
-    Object.assign(this, { pages, host, more, retry, message, read, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic });
+  constructor({ pages, host, more, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, orderHost = host }) {
+    Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
@@ -814,7 +814,8 @@ export class TopicRail {
     const previousIds = new Set(this.lists.flatMap(list => list.pages.items.map(item => item.id)));
     // Keep busy controls focusable; repeated activation shares this read.
     for (const control of [this.retry, ...this.lists.map(list => list.more)]) control.setAttribute('aria-disabled', 'true');
-    const epoch = this.epoch;
+    const epoch = this.epoch, owner = this.readOwner?.();
+    const current = () => epoch === this.epoch && owner?.() !== false;
     const drafts = new Map();
     // The first active answer can switch root ↔ flat. Its continuation
     // belongs to the newly confirmed scope, even before reread publishes.
@@ -823,7 +824,7 @@ export class TopicRail {
       const folder = this.pages.folderId;
       const scoped = folder ? { folder_id: folder } : this.rootScope &&
         (mode === 'root' || list === this.lists[0] && !args.cursor) ? { scope: 'root' } : {};
-      const answer = await this.read({ workspace_id: this.pages.workspaceId, ...listArgs(list.name, this.pages.apart), ...scoped, ...args }, openingTrigger);
+      const answer = await this.read({ workspace_id: this.pages.workspaceId, ...listArgs(list.name, this.pages.apart), ...scoped, ...args }, openingTrigger, current);
       if (!this.rootScope || folder) return answer;
       const outlineScope = answer.outline_scope ?? (scoped.scope ? 'root' : 'flat');
       if (list === this.lists[0] && !args.cursor) mode = outlineScope;
@@ -860,7 +861,7 @@ export class TopicRail {
     };
     this.loading = readLists()
       .then(() => {
-        if (epoch !== this.epoch) return true;
+        if (!current()) return true;
         // Publish all requested lists together, only for the run that read them.
         for (const list of lists) {
           const fresh = drafts.get(list); takePages(list.pages, fresh);
@@ -885,7 +886,7 @@ export class TopicRail {
         }
         return true;
       }).catch(error => {
-        if (epoch !== this.epoch || error?.code === 'READ_SUPERSEDED') return true;
+        if (!current() || error?.code === 'READ_SUPERSEDED') return true;
         if (reportScriptFault(error)) return false;
         const focused = document.activeElement;
         if (this.isDenied(error)) { this.denied = true; this.paint(asked); }
@@ -898,8 +899,10 @@ export class TopicRail {
         this.loading = null;
         for (const list of lists) list.reading = false;
         for (const control of [this.retry, ...this.lists.map(list => list.more)]) control.removeAttribute('aria-disabled');
-        this.updated?.();
-        this.painted?.();
+        if (owner?.() !== false) {
+          this.updated?.();
+          this.painted?.();
+        }
       });
     return this.loading;
   }

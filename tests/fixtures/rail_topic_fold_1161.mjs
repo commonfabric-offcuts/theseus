@@ -68,7 +68,8 @@ export function foldFixture({ count = 10, phone = false, view = 'full', storage 
   else if (view === 'partial') doc.defaultView = {localStorage: store, matchMedia: () => ({matches:phone})};
   globalThis.document = doc;
   const list = doc.createElement('div'); list.root = true;
-  const moved = [], source = { doc, list, storage: store, outcomes: new Map(), topicLine() {}, open: (...args) => moved.push(args) };
+  const moved = [], source = { doc, list, storage: store, outcomes: new Map(), topicLine() {},
+    finishPendingTopicName: OutlineRail.prototype.finishPendingTopicName, open: (...args) => moved.push(args) };
   const outcome = OutlineRail.prototype.outcome.call(source, {id:workspaceId,title:'Fold fixture'});
   const rows = customRows ?? Array.from({length:count},(_,i) => ({id:'t'+i,title:'Topic '+i,workspace_id:outcome.id,list_position:100-i,unread:i===7?3:0,state:'active',archived:false}));
   const pages = new TopicPages('fold-1161-instance',outcome.id,null);

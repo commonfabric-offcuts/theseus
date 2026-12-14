@@ -155,9 +155,22 @@ export function hasPendingQuickCreate(doc) {
     .some(input => input.value || input.getAttribute('aria-busy') === 'true');
 }
 
+const railNameWrites = new WeakMap();
+export function trackRailNameWrite(doc, write) {
+  const pending = railNameWrites.get(doc) ?? new Set();
+  railNameWrites.set(doc, pending);
+  pending.add(write);
+  const settled = () => pending.delete(write);
+  write.then(settled, settled);
+}
+export function pendingRailNameWrites(doc) {
+  const pending = railNameWrites.get(doc);
+  return pending?.size ? Promise.allSettled(pending) : null;
+}
+
 export class OneLine {
-  constructor({ id, label, placeholder = '', value = '', submit, cancel, open = () => {}, className = '' }) {
-    Object.assign(this, { submit, cancel, open });
+  constructor({ id, label, placeholder = '', value = '', submit, cancel, open = () => {}, className = '', listen }) {
+    Object.assign(this, { submit, cancel, open, listen });
     this.input = element('input', { id, type: 'text', autocomplete: 'off', enterKeyHint: 'go', placeholder, value, spellcheck: true });
     this.input.setAttribute('aria-label', label);
     this.state = element('p', { className: 'one-line-state', hidden: true });
@@ -179,25 +192,94 @@ export class OneLine {
     }
     this.state.hidden = !text; this.state.classList.toggle('quiet', quiet);
   }
-  async go() {
+  showPendingTopic(title) {
+    const pending = element('div', { className: 'rail-topic-pending', textContent: title.trim() });
+    pending.setAttribute('role', 'status');
+    this.pendingTopic = pending;
+    this.root.setAttribute('data-pending-topic', '');
+    this.input.hidden = true;
+    this.root.append(pending);
+  }
+  clearPendingTopic() {
+    if (!this.pendingTopic) return;
+    this.pendingTopic.remove(); this.pendingTopic = null;
+    this.root.removeAttribute('data-pending-topic');
+    this.input.hidden = false;
+  }
+  async go(inBackground = false) {
     if (this.busy) return;
     this.busy = true; this.input.setAttribute('aria-busy', 'true'); this.show('Starting…', [], true);
-    try { await this.submit(this.input.value); this.show('Saved', [], true); }
-    catch (error) { this.show(error.message, error.links ?? []); this.input.focus(); }
-    finally { this.busy = false; this.input.removeAttribute('aria-busy'); }
+    if (inBackground) this.input.readOnly = true;
+    try {
+      const write = Promise.resolve(this.submit(this.input.value, inBackground));
+      if (inBackground) trackRailNameWrite(this.input.ownerDocument, write);
+      await write;
+      this.show('Saved', [], true);
+    }
+    catch (error) {
+      this.show(error.message, error.links ?? []);
+      if (!inBackground) this.input.focus();
+    }
+    finally {
+      if (inBackground) this.input.readOnly = false;
+      this.busy = false; this.input.removeAttribute('aria-busy');
+    }
   }
   focus(select = false) { this.input.focus(); if (select) this.input.select(); }
 }
 
-// A rail button that opens its one line beneath its heading. A second press, or
-// an empty Escape, closes it and gives the focus back to the button.
+// Wait until the outside click has its target. Removing the editor during
+// pointerdown could move a different row beneath the pointer before release.
+export function saveRailNameOnExit(root, leave, pencil = null, listen = (node, ...args) => node.addEventListener(...args)) {
+  const doc = root.ownerDocument, controller = new AbortController();
+  const tracked = { capture: true, signal: controller.signal };
+  let press = null;
+  const finish = trackedPress => {
+    if (press !== trackedPress) return;
+    press = null;
+    if (trackedPress.save && root.isConnected) leave();
+  };
+  listen(doc, 'pointerdown', event => {
+    if (!root.isConnected) { controller.abort(); return; }
+    if (event.isPrimary && !root.contains(event.target))
+      press = { id: event.pointerId, save: !pencil?.contains(event.target) };
+  }, tracked);
+  listen(doc, 'click', () => { if (press) finish(press); }, tracked);
+  for (const type of ['pointerup', 'pointercancel']) listen(doc, type, event => {
+    // A secondary click, drag, or canceled press can end without a click event.
+    if (press?.id === event.pointerId) {
+      const released = press;
+      setTimeout(() => finish(released), 0);
+    }
+  }, tracked);
+  listen(root, 'focusout', event => {
+    if (!press && !root.contains(event.relatedTarget)) leave();
+  }, tracked);
+  return () => { press = null; controller.abort(); };
+}
+
+// The pencil opens its title line. Pressing it again settles the title in place.
 export function lineFromButton({ button, after, line }) {
-  const close = () => { line.root.remove(); button.setAttribute('aria-expanded', 'false'); button.focus(); };
+  let stop;
+  const close = (restoreFocus = true) => {
+    stop?.(); stop = null;
+    line.root.remove(); line.clearPendingTopic(); button.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) button.focus();
+  };
+  const settle = (fromPencil = false) => {
+    if (line.busy || line.pendingTopic) return;
+    if (hasTitle(line.input.value)) {
+      void line.go(true);
+      if (fromPencil) button.focus();
+    } else close(fromPencil);
+  };
   line.cancel = close;
   button.setAttribute('aria-expanded', 'false');
   button.onclick = () => {
-    if (line.root.isConnected) { close(); return; }
-    after.after(line.root); button.setAttribute('aria-expanded', 'true'); line.focus();
+    if (line.root.isConnected) { settle(true); return; }
+    after.after(line.root); button.setAttribute('aria-expanded', 'true');
+    stop = saveRailNameOnExit(line.root, settle, button, line.listen);
+    line.focus();
   };
   return close;
 }

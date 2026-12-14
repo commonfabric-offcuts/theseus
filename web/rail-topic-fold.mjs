@@ -26,8 +26,8 @@ const plainClick = event =>
 const addListener = (target, type, fn, options) => target?.addEventListener?.(type, fn, options);
 
 export class RailTopicFold {
-  constructor({ area, host, footer, button = null, workspaceId = null, scope = null, storage = null, doc = area.ownerDocument, listen = addListener }) {
-    Object.assign(this, { area, host, footer, doc, win: doc?.defaultView });
+  constructor({ area, host, footer, button = null, workspaceId = null, scope = null, storage = null, doc = area.ownerDocument, listen = addListener, afterMeasure }) {
+    Object.assign(this, { area, host, footer, doc, win: doc?.defaultView, afterMeasure });
     this.workspaceId = workspaceId ?? area.closest?.('.ol-outcome')?.dataset?.workspaceId ?? null;
     this.scopeSource = scope;
     this.storage = storage;
@@ -216,6 +216,7 @@ export class RailTopicFold {
       this.visibleIds = null;
       this.owed = false;
       this.mutations?.takeRecords?.();
+      this.afterMeasure?.();
       return;
     }
     const ideal = chooseVisibleTopics(all, TOPICS_AT_REST);
@@ -268,6 +269,7 @@ export class RailTopicFold {
       }
     }
     this.mutations?.takeRecords?.();
+    this.afterMeasure?.();
   }
   dispose() {
     this.disposed = true;
