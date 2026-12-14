@@ -1,6 +1,6 @@
 import { wikiSettingReceipt } from './wiki-reading-mode.mjs';
 
-export async function showWikiKeeps(host, wiki, { read, envelope, send, pendingActions, current, changed }) {
+export function showWikiKeeps(host, wiki, { read, envelope, send, pendingActions, current, changed }) {
   const doc = host.ownerDocument;
   const words = doc.createElement('span');
   const line = doc.createElement('p');
@@ -23,14 +23,22 @@ export async function showWikiKeeps(host, wiki, { read, envelope, send, pendingA
   const key = JSON.stringify(['wiki-keeps', binding.instance_id, binding.expected.authority, wiki.id]);
   const active = () => current() && host.isConnected;
   let snapshot, busy = false;
+  let captionRevision = 0;
+
+  function paintKeeper(name) {
+    if (!active()) return;
+    captionRevision += 1;
+    caption.textContent = name ? `${name} uses this to judge what’s worth keeping.` : '';
+  }
 
   async function refresh() {
+    const captionAtStart = captionRevision;
     const data = await read('knowledge_wiki', { wiki_id: wiki.id });
     if (!active()) return;
     if (data.wiki.id !== wiki.id || data.wiki.purpose !== 'keeps') throw Error('This Keeps Wiki could not be confirmed.');
     snapshot = data;
     words.textContent = data.wiki.keeps || 'Add what this Wiki keeps';
-    caption.textContent = data.reachable_keeper_name ? `${data.reachable_keeper_name} uses this to judge what’s worth keeping.` : '';
+    if (captionRevision === captionAtStart) paintKeeper(data.reachable_keeper_name);
     edit.hidden = !data.can_update;
   }
 
@@ -120,10 +128,11 @@ export async function showWikiKeeps(host, wiki, { read, envelope, send, pendingA
   }
 
   edit.onclick = start;
-  try {
-    await refresh();
+  paintKeeper(wiki.keeper?.name);
+  void refresh().then(() => {
     if (active() && pendingActions.has(key)) start();
-  } catch (error) {
+  }).catch(error => {
     if (active()) status.textContent = error.message;
-  }
+  });
+  return paintKeeper;
 }

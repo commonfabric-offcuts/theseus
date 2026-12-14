@@ -200,10 +200,9 @@ export class WikiPageFrame {
       this.contentsCursor = result.next_cursor;
       this.contentsCount.textContent = result.page_count.toLocaleString();
       this.setProposedCount(result.proposed_count, result.has_set_aside);
+      this.paintOverviewKeeper?.(this.wiki.keeper?.name);
       if (!this.pageId && !this.proposalOpening && !this.pageBody.querySelector('.wiki-keeps[data-editing=true]') &&
           (!this.overviewDrawn || previous.name !== this.wiki.name ||
-            (Object.hasOwn(previous, 'keeper_id') && previous.keeper_id !== this.wiki.keeper_id) ||
-            this.overviewKeeperName !== this.wiki.keeper?.name ||
             this.overviewKeeps !== this.wiki.keeps)) {
         this.showOverview();
       }
@@ -426,7 +425,7 @@ export class WikiPageFrame {
   showOverview() {
     this.overviewDrawn = true;
     this.overviewKeeps = this.wiki.keeps;
-    this.overviewKeeperName = this.wiki.keeper?.name;
+    this.paintOverviewKeeper = null;
     const heading = this.node('h2', 'wiki-page-title', this.wiki.name);
     heading.tabIndex = -1;
     const purpose = this.node('p', 'knowledge-small-caps', this.wiki.purpose === 'learns' ? 'Research wiki' : 'Wiki');
@@ -436,9 +435,12 @@ export class WikiPageFrame {
       this.pageBody.append(host);
       queueMicrotask(() => {
         const current = () => this.active() && host.isConnected && !this.pageId && !this.proposalOpening;
-        if (current()) void showWikiKeeps(host, this.wiki, { ...this.proposals, read: this.view.bind(this), current,
-          changed: keeps => { this.wiki.keeps = this.overviewKeeps = keeps; },
-        });
+        if (current()) {
+          this.paintOverviewKeeper = showWikiKeeps(host, this.wiki, {
+            ...this.proposals, read: this.view.bind(this), current,
+            changed: keeps => { this.wiki.keeps = this.overviewKeeps = keeps; },
+          });
+        }
       });
     } else if (this.wiki.keeps) this.pageBody.append(this.node('p', 'wiki-page-subtitle', this.wiki.keeps));
     this.pageBody.append(this.keeper.root);

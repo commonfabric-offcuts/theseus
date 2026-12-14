@@ -139,12 +139,18 @@ try {
   report.checks.push('Off on phone removes the keeper and the next nightly run skips this topic');
   const keeperCaption = keeps.getByText(`${keeperName} uses this to judge what’s worth keeping.`);
   await keeperCaption.waitFor();
-  await reviewPage.locator('.wiki-keeper').getByRole('button', { name: `Kept by ${keeperName}` }).click();
+  await edit.click();
+  await input.fill('A draft to preserve while changing the keeper');
+  await reviewPage.locator('.wiki-keeper').getByRole('button', { name: `Kept by ${keeperName}` }).press('Enter');
   await reviewPage.getByRole('menu', { name: 'Choose Wiki keeper' })
-    .getByRole('menuitemcheckbox', { name: 'No one' }).click();
+    .getByRole('menuitemcheckbox', { name: 'No one' }).press('Enter');
   await keeperCaption.waitFor({ state: 'hidden' });
   assert.equal((await settings()).wiki.keeper_id, null);
-  report.checks.push('The Home keeper picker remains available and clearing it removes the Keeps caption');
+  assert.equal(await reviewPage.locator('.wiki-keeper button:focus').count(), 1);
+  assert.equal(await input.inputValue(), 'A draft to preserve while changing the keeper');
+  await keeps.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal((await settings()).wiki.keeps, 'Road trips and car service');
+  report.checks.push('Clearing the keeper updates the caption and preserves the picker focus and Keeps draft');
   assert.deepEqual(report.errors, []);
 } catch (error) {
   report.failure = error.stack;
