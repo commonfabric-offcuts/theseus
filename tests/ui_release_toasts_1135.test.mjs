@@ -8,7 +8,7 @@ import { HealthLight } from '../web/health-light.mjs';
 import { openLinksWith } from '../web/links.mjs';
 import { parseRoute } from '../web/topic-navigation.mjs';
 
-const commit = 'b'.repeat(40), dossier = 'm-' + 'c'.repeat(32);
+const commit = 'b'.repeat(40), build = 'e'.repeat(20), dossier = 'm-' + 'c'.repeat(32);
 const starting = (more = {}) => ({ phase: 'starting', number: 364, commit, started_ms: 1000, ...more });
 const live = (more = {}) => starting({ phase: 'live', live_ms: 2000, ...more });
 const answer = (release, commit_seq = 10, more = {}) => ({ instance_id: 'fixture', red: [], commit_seq, release, ...more });
@@ -74,12 +74,12 @@ test('1135 actual shared health read paints Starting, confirmed Live, Releases f
   await health.load();
   f.owner.start(true, true); f.advance(3000);
   assert.ok(f.toast());
-  f.owner.offerReload(() => reloads++);
+  f.owner.offerReload(() => reloads++, build);
   f.owner.recovered();
   const toast = f.toast(), link = toast.querySelector('a'), buttons = toast.querySelectorAll('button');
   assert.equal(link.text, 'What changed');
   assert.equal(parseRoute(new URL(link.href, 'https://fixture')).id, RELEASES_TOPIC);
-  served = answer(live({ dossier }), 11);
+  served = answer(live({ dossier, build }), 11);
   await health.heard({ kind: 'commit', seq: 11, health: { seq: 11, red: [] } });
   assert.equal(reads, 2);
   assert.equal(parseRoute(new URL(link.href, 'https://fixture')).message, dossier);
@@ -88,6 +88,24 @@ test('1135 actual shared health read paints Starting, confirmed Live, Releases f
   buttons[0].onclick(); assert.equal(reloads, 1);
   buttons[1].onclick(); assert.equal(f.toast(), null);
   f.owner.observe(answer(live({ dossier }), 12)); assert.equal(f.toast(), null);
+});
+
+test('1131 a reload offer links to Releases until Health names its exact live build', () => {
+  const f = fixture();
+  const older = live({ number: 837, build: 'd'.repeat(20), dossier: 'm-' + 'a'.repeat(32) });
+  const next = { number: 838, commit: 'f'.repeat(40), started_ms: 3000, live_ms: 4000, dossier };
+  f.owner.observe(answer(older));
+  f.owner.offerReload(() => {}, build);
+  const link = f.toast().querySelector('a');
+  const target = () => parseRoute(new URL(link.href, 'https://fixture')).message;
+  assert.equal(target(), undefined, 'the previous release cannot label a new build');
+  f.owner.observe(answer(undefined, 11)); assert.equal(target(), undefined);
+  f.owner.observe(answer(live(next), 12)); assert.equal(target(), undefined, 'a receipt without a build is not enough');
+  f.owner.observe(answer(live({ ...next, build }), 13)); assert.equal(target(), dossier);
+  assert.equal(f.owner.observe(answer(live({ ...next, build: older.build }), 14)), false);
+  assert.equal(target(), dossier, 'a conflicting observation cannot replace the bound build');
+  f.owner.offerReload(() => {}, '9'.repeat(20)); assert.equal(target(), undefined);
+  assert.equal(f.toast().querySelector('a'), link);
 });
 
 test('1135 initial already-live, repeated observations and reconnect do not replay historical phases', () => {
@@ -142,7 +160,7 @@ test('1135 a newer target fences a late older deploy object even if the enclosin
 test('1135 malformed, wrong-instance, recovering and unverified objects create no success', () => {
   for (const malformed of [answer(live(), 10, { instance_id: 'another' }), answer(live({ live_ms: null })),
     answer(starting({ number: 0 })), answer(live({ phase: 'recovering' })), answer(live({ dossier: '<a>' })),
-    answer(live({ commit: 'wrong' }))]) {
+    answer(live({ commit: 'wrong' })), answer(live({ commit: [commit] })), answer(live({ dossier: [dossier], build }))]) {
     const f = fixture(); f.owner.observe(answer(starting()));
     assert.equal(f.owner.observe({ ...malformed, commit_seq: 11 }), false);
     assert.equal(f.owner.release.phase, 'starting');

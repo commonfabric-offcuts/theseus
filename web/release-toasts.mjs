@@ -11,12 +11,13 @@ const clock = { setTimeout: (run, wait) => setTimeout(run, wait), clearTimeout: 
 
 export function releaseObservation(value) {
   if (!value || !phases.has(value.phase) || !positive(value.number) ||
-      !/^[0-9a-f]{40}$/.test(value.commit ?? '') || !positive(value.started_ms)) return null;
+      typeof value.commit !== 'string' || !/^[0-9a-f]{40}$/.test(value.commit) || !positive(value.started_ms)) return null;
   if (value.phase === 'live' && (!positive(value.live_ms) || value.live_ms < value.started_ms) ||
       value.phase === 'failed' && (!positive(value.failed_ms) || value.failed_ms < value.started_ms)) return null;
-  if (value.dossier != null && !/^m-[0-9a-f]{32}$/.test(value.dossier)) return null;
+  if (value.dossier != null && (typeof value.dossier !== 'string' || !/^m-[0-9a-f]{32}$/.test(value.dossier))) return null;
   const { phase, number, commit, started_ms, dossier } = value;
-  return { phase, number, commit, started_ms, dossier };
+  const build = typeof value.build === 'string' && /^[0-9a-f]{20}$/.test(value.build) ? value.build : null;
+  return { phase, number, commit, started_ms, dossier, build };
 }
 
 export class ReleaseToasts {
@@ -36,12 +37,13 @@ export class ReleaseToasts {
     if (prior && (next.number < prior.number || next.started_ms < prior.started_ms ||
         next.started_ms === prior.started_ms && (!same || prior.phase === 'failed' && next.phase !== 'failed' ||
           prior.phase === 'live' && next.phase === 'starting'))) return false;
-    if (same) next.dossier ||= prior.dossier;
-    this.release = next;
-    if (this.changed) {
-      this.target.route = this.route();
-      this.changed.href = routeHref(this.target.route);
+    if (same) {
+      if (prior.build && next.build && prior.build !== next.build) return false;
+      next.build ||= prior.build;
+      next.dossier ||= prior.dossier;
     }
+    this.release = next;
+    this.updateLink();
     return true;
   }
 
@@ -78,7 +80,7 @@ export class ReleaseToasts {
   recovered() {
     if (!this.gap) return;
     this.finish(true);
-    if (this.reload) this.offerReload(this.reload);
+    if (this.reload) this.offerReload(this.reload, this.reloadBuild);
     else if (this.host) {
       this.host.classList.add('connection-toast-fade');
       this.timer = this.timers.setTimeout(() => this.dismiss(), 180);
@@ -92,19 +94,33 @@ export class ReleaseToasts {
     delete this.doc.documentElement.dataset.reconnecting;
   }
 
-  offerReload(reload) {
+  offerReload(reload, build) {
     if (this.disposed) return;
     this.reload = reload;
-    if (this.gap || this.changed) return;
+    this.reloadBuild = build;
+    if (this.gap) return;
+    if (this.changed) { this.updateLink(); return; }
     this.timers.clearTimeout(this.timer);
     this.target = { written: true, route: this.route() };
     const link = this.changed = linkNode(this.doc, 'What changed', this.target);
-    this.show('Theseus is updated.', '', link, this.button('Reload', reload), this.button('×', () => {
+    this.show('Theseus is updated.', '', link, this.button('Reload', () => this.reload()), this.button('×', () => {
       this.reload = null; this.dismiss();
     }, 'Dismiss update notice'));
   }
 
-  route() { return { kind: 'topic', id: RELEASES_TOPIC, ...(this.release?.dossier ? { message: this.release.dossier } : {}) }; }
+  // The receipt must name the build the page offers to reload. An older
+  // release can still appear in Health when the browser sees the new build.
+  route() {
+    const release = this.release;
+    const dossier = this.reloadBuild && release?.phase === 'live' && release.build === this.reloadBuild && release.dossier;
+    return { kind: 'topic', id: RELEASES_TOPIC, ...(dossier ? { message: dossier } : {}) };
+  }
+
+  updateLink() {
+    if (!this.changed) return;
+    this.target.route = this.route();
+    this.changed.href = routeHref(this.target.route);
+  }
   button(label, action, accessible = label) {
     const button = this.doc.createElement('button');
     button.type = 'button'; button.textContent = label; button.setAttribute('aria-label', accessible); button.onclick = action;

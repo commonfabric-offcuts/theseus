@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
 import { performance } from 'node:perf_hooks';
 import { fixtureControl } from './fixture_control.mjs';
+import { RELEASES_TOPIC } from '../web/release-toasts.mjs';
 
 const [output, engine, widthText = '1280', look = 'black', only] = process.argv.slice(2);
 const width = Number(widthText), phone = width < 760;
@@ -225,7 +226,11 @@ try {
       } else assert.equal(await writing.inputValue(), words);
       if (seconds === 70) {
         assert.equal(await notice.locator('.connection-copy').innerText(), phone ? 'Updated.' : 'Theseus is updated.');
-        assert.ok(await notice.getByRole('link', { name: 'What changed' }).isVisible());
+        const changedLink = notice.getByRole('link', { name: 'What changed' });
+        assert.ok(await changedLink.isVisible());
+        const changed = new URL(await changedLink.getAttribute('href'), origin);
+        assert.equal(changed.searchParams.get('topic'), RELEASES_TOPIC);
+        assert.equal(changed.searchParams.has('message'), false, 'this fixture has no verified release receipt for the new build');
         const reload = notice.getByRole('button', { name: 'Reload', exact: true });
         assert.ok(await reload.isVisible());
         await page.screenshot({ path: join(output, name + '-updated.png') });

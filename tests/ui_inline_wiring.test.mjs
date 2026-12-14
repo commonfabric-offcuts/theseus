@@ -9420,7 +9420,7 @@ test('1117 actual pagehide owner releases document URLs and fences a late read',
 //1131 keeps the existing shared health read and guarded Releases link.
 test('1135 actual app background health read shows the phases and upgrades its link without changing newer writing or focus', async () => {
   const f = fixture(), base = f.api.view, reads = [];
-  let release = { phase: 'starting', number: 364, commit: 'b'.repeat(40), started_ms: 1000 }, seq = 10;
+  let release = { phase: 'starting', number: 364, commit: 'b'.repeat(40), started_ms: 1000, build: 'e'.repeat(20) }, seq = 10;
   f.api.view = (name, args, options) => {
     if (name === 'health_light') { reads.push({ name, args, options }); return Promise.resolve({ instance_id: 'fixture', red: [], commit_seq: seq, release }); }
     return base(name, args, options);
@@ -9432,7 +9432,7 @@ test('1135 actual app background health read shows the phases and upgrades its l
   assert.equal(f.runObservation('releaseToasts.gap'), undefined, 'announcement alone starts no countdown');
   f.runObservation('releaseToasts.start(false); releaseToasts.gap.began -= 3000; releaseToasts.paint();');
   assert.equal(notices().length, 1); assert.equal(notices()[0].children[0].children[0].textContent, 'Theseus is updating…');
-  f.runObservation('updatedNotice(() => {});');
+  f.runObservation("shell.confirmedBuild = 'e'.repeat(20); updatedNotice(() => {});");
   release = { ...release, phase: 'live', live_ms: 2000 }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
   assert.equal(notices()[0].children[0].children[0].textContent, 'Theseus is updating…');

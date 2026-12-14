@@ -10957,7 +10957,7 @@ function stayedWhy(error, said = () => error) {
   if (near) showLine($(near), said()); else notice.scrollIntoView({ block: 'nearest' });
 }
 function updatedNotice(reload) {
-  if (releaseToasts) return releaseToasts.offerReload(reload);
+  if (releaseToasts) return releaseToasts.offerReload(reload, shell.confirmedBuild);
   stayedWhy(null, () => {
     const again = node('button', 'Reload'); again.type = 'button'; again.className = 'updated-reload';
     again.title = 'Reload Theseus'; again.onclick = reload; return ['Theseus updated.', again];
