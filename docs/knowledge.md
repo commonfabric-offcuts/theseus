@@ -146,7 +146,11 @@ has a current answer candidate, and `existing` says whether that field has
 any current facts to choose from. The picker reads
 `knowledge_question_answers` with `wiki_id`, `page_id`, `fact_id` (the
 question), and optional `limit` and `cursor`. It pages current non-question
-facts from the question's field on that page, newest first.
+facts from the question's field on that page, newest first. When the page
+has record sections, both reads follow the value's slot. A question in a
+record uses its normalized subject and section. Questions in the ordinary
+page slot exclude record subjects, and changing the display does not merge
+existing record slots.
 
 Saving an inline answer uses `knowledge.supersede` with `kind: "fact"`.
 Its Undo retires only the fact returned by that receipt. Choosing an
