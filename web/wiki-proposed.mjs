@@ -6,7 +6,7 @@ import { newPageCount, newPageSuffix } from './wiki-proposal-count.mjs';
 const LIMIT = 25;
 const amount = (count, word) => count.toLocaleString() + ' ' + word + (count === 1 ? '' : 's');
 const selection = fact => ({ fact_id: fact.fact_id, fact_revision: fact.fact_revision });
-const queueState = () => ({ groups: new Map(), count: null, cursor: null });
+const queueState = () => ({ groups: new Map(), count: null, cursor: null, pages: 1 });
 
 export class WikiProposed {
   constructor(options) {
@@ -114,6 +114,20 @@ export class WikiProposed {
     void this.load(this.proposed);
   }
 
+  async readPage(cursor, setAside, signal, current) {
+    const answer = await this.read('knowledge_proposed', {
+      wiki_id: this.wikiId, include_labels: true, limit: LIMIT,
+      ...(this.table ? { table: this.table } : this.offerPage ? { request_page_id: this.offerPage } :
+        setAside ? { set_aside: true } : { tonight: this.tonight }),
+      ...(cursor ? { cursor } : {}),
+    }, signal, current);
+    if (answer.wiki_id !== this.wikiId || answer.partial || this.offerPage && answer.request_page_id !== this.offerPage ||
+        this.table && (answer.table?.page_id !== this.table.page_id || answer.table.section !== this.table.section)) {
+      throw Error('Couldn’t read the Wiki proposals.');
+    }
+    return answer;
+  }
+
   async load(queue, setAside = false, more = false) {
     queue.controller?.abort();
     const controller = queue.controller = new AbortController();
@@ -123,19 +137,20 @@ export class WikiProposed {
     queue.error = null;
     this.updateControls();
     try {
-      const answer = await this.read('knowledge_proposed', {
-        wiki_id: this.wikiId, include_labels: true, limit: LIMIT,
-        ...(this.table ? { table: this.table } : this.offerPage ? { request_page_id: this.offerPage } :
-          setAside ? { set_aside: true } : { tonight: this.tonight }),
-        ...(cursor ? { cursor } : {}),
-      }, controller.signal, current);
+      let answer = await this.readPage(cursor, setAside, controller.signal, current);
       if (!current()) return;
-      if (answer.wiki_id !== this.wikiId || answer.partial || this.offerPage && answer.request_page_id !== this.offerPage ||
-          this.table && (answer.table?.page_id !== this.table.page_id || answer.table.section !== this.table.section)) {
-        throw Error('Couldn’t read the Wiki proposals.');
+      const groups = [...answer.groups];
+      if (this.table && !more) {
+        // Refill the reader's existing range before painting any options.
+        for (let page = 1; page < queue.pages && answer.next_cursor; page += 1) {
+          answer = await this.readPage(answer.next_cursor, setAside, controller.signal, current);
+          if (!current()) return;
+          groups.push(...answer.groups);
+        }
       }
+      if (this.table && cursor) queue.pages += 1;
       if (!cursor) queue.groups.clear();
-      for (const group of answer.groups) {
+      for (const group of groups) {
         const key = group.notebook ? JSON.stringify([group.notebook.ref, group.notebook.revision]) : group.dossier_id;
         const previous = queue.groups.get(key)?.facts ?? [];
         const facts = new Map(previous.map(fact => [fact.fact_id, fact]));
@@ -165,6 +180,7 @@ export class WikiProposed {
       queue.error = error.message || 'Couldn’t read the Wiki proposals.';
       if (error.details?.error?.code === 'FORBIDDEN') {
         queue.groups.clear();
+        queue.pages = 1;
         queue.cursor = null;
         if (!setAside) this.selected.clear();
         this.paint(setAside);
@@ -385,7 +401,10 @@ export class WikiProposed {
       this.pendingActions.delete(this.pendingKey);
       this.selected.clear();
       if (attempt.terminal.status === 'rejected') {
-        this.feedback = attempt.terminal.error?.message || 'Theseus refused the change.';
+        const error = attempt.terminal.error;
+        this.feedback = this.table && error?.code === 'FIELD_OCCUPIED'
+          ? 'Two values were offered for one field. Choose one in Proposed.'
+          : error?.message || 'Theseus refused the change.';
         if (!this.current() && this.wikiCurrent()) this.notice(this.feedback);
       }
       if (attempt.completed && this.wikiCurrent()) {

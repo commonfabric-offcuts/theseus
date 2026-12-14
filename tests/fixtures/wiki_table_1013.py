@@ -39,7 +39,7 @@ def setup(command, agent):
 
 
 def offer(command, wiki, table, agent, topic, dossier, name):
-    key = "table-answer-" + table["section"].lower()
+    key = "table-answer-" + table["section"].lower() + "-" + name.lower().replace(" ", "-")
     source = command("message.post", key, {
         "body": name + " quoted $740 for the requested work.",
         "reply_to": dossier,

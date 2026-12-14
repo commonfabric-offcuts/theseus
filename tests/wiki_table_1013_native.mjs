@@ -74,14 +74,21 @@ try {
 
   const proposed = await control({ method: 'wiki_table_offer', wiki: setup.wiki, table, agent: agent.id,
     topic: topic.id, dossier, name: 'Atlas Supply' });
-  const summary = frame.getByText(agent.name + ' found 1 more option · Review', { exact: true });
-  await summary.click();
+  await control({ method: 'wiki_table_offer', wiki: setup.wiki, table, agent: agent.id,
+    topic: topic.id, dossier, name: 'Delta Supply' });
+  const offer = frame.locator('.wiki-table-offer');
+  await offer.getByText(agent.name + ' found 2 more options · Review', { exact: true }).click();
   const option = frame.locator('.wiki-table-offer-option').filter({ hasText: 'Atlas Supply' });
   const add = option.getByRole('button', { name: 'Add option: Atlas Supply', exact: true });
-  assert.equal(await add.isDisabled(), true);
+  assert.equal(await offer.getByRole('button', { name: /^Add option:/ }).first().isDisabled(), true);
   assert.equal(await frame.getByText('Brook Supply', { exact: true }).count(), 0);
-  await frame.getByRole('button', { name: 'More proposals' }).click();
+  for (let index = 0; index < 3; index += 1) {
+    await offer.getByRole('button', { name: 'More proposals' }).click();
+    await offer.locator('dd').nth(index + 1).waitFor();
+  }
   await add.and(page.locator(':enabled')).waitFor();
+  const addDelta = offer.getByRole('button', { name: 'Add option: Delta Supply', exact: true });
+  await addDelta.and(page.locator(':enabled')).waitFor();
   assert.match(await option.textContent(), /\$740/);
   assert.equal(await option.getByRole('link', { name: 'from this message ↗' }).count(), 2);
   await page.screenshot({ path: join(output, 'table-offer.png') });
@@ -94,6 +101,8 @@ try {
     new Set(proposed.facts.map(fact => fact.fact_id)));
   await grid.getByRole('rowheader', { name: 'Atlas Supply' }).waitFor();
   assert.equal(await grid.getByRole('button', { name: 'Quote requested' }).getAttribute('data-status'), 'quote-requested');
+  await offer.getByText(agent.name + ' found 1 more option · Review', { exact: true }).waitFor();
+  await addDelta.and(page.locator(':enabled')).waitFor();
   for (const proposedFact of proposed.facts) {
     const fact = await view('knowledge_fact', { fact_id: proposedFact.fact_id });
     assert.equal(fact.fact.sources[0].ref, proposed.source);
@@ -104,7 +113,8 @@ try {
   assert.equal(undone.status, 'committed');
   assert.equal(report.writes.find(write => write.kind === 'knowledge.record_undo').target.operation_id, recorded.operation_id);
   await grid.getByRole('rowheader', { name: 'Atlas Supply' }).waitFor({ state: 'detached' });
-  await summary.waitFor();
+  await offer.getByText(agent.name + ' found 2 more options · Review', { exact: true }).waitFor();
+  await add.and(page.locator(':enabled')).waitFor();
 
   await frame.getByRole('tab', { name: 'Alternatives' }).click();
   await frame.getByText(agent.name + ' found 1 more option · Review', { exact: true }).click();
@@ -115,9 +125,13 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   assert.deepEqual(report.pageErrors, []);
   report.passed = true;
+} catch (error) {
+  report.error = String(error.stack || error);
+  console.error(error);
+  process.exitCode = 1;
 } finally {
-  await browser?.close();
-  await control({ method: 'stop' }).catch(() => fixture.kill());
-  assert.equal((await exit).code, 0, errors());
   await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2));
+  await browser?.close();
+  fixture.stdin.end();
+  assert.equal((await exit).code, 0, errors());
 }

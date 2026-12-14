@@ -178,7 +178,7 @@ function tableOfferPanel({ host, status, list, more, retryRead, retry, limit, ad
       const title = count ? `${name ? name + ' found' : 'Found'} ${count} more option${count === 1 ? '' : 's'} · Review`
         : 'Proposed Table changes · Review';
       if (summary.textContent !== title) summary.textContent = title;
-      host.hidden = !queue.count && !queue.error && !pending && !feedback;
+      host.hidden = !options.size && !queue.cursor && !queue.error && !pending && !feedback;
       more.hidden = !queue.cursor;
       more.disabled = Boolean(queue.loading || pending);
       retryRead.hidden = !queue.error && !changed;
