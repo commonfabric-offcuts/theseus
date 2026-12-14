@@ -12,6 +12,13 @@ the full reference for every verb.
 Every example writes `aim-next` for the whole command with your own profile:
 `/usr/bin/python3 -I /absolute/bin/aim-next --profile /absolute/you.json`.
 
+## Wikis
+
+Run `aim-next wiki guide` when building a Wiki page. It shows where to put
+dates, row values, sources, and things to get. Run `aim-next wiki check PAGE`
+to review the current facts on that page. The [Wiki CLI reference](agent-cli.md#wiki-pages)
+has the command options.
+
 ## Choose the delivery route first
 
 Use the actor, binding, role file and wake protocol supplied by the trusted

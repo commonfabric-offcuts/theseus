@@ -1012,7 +1012,8 @@ the actor who set it and advances its revision when its options change.
 | `checklist` | Current tasks in the page section | `owner_id`, `done` | Open first, then `due` or `recent` |
 
 `knowledge_page_view` takes `page_id`, `section`, and optional `limit` and
-`cursor`. For a Table give its `wiki_id`; the source page must belong to
+`cursor`. With `settings_only: true` it returns the saved setting and empty
+items without reading view rows. For Table rows give its `wiki_id`; the source page must belong to
 that Wiki. Table columns are ordered field names. Their cells use current
 facts for those fields and return a fact ID for reading the source. An open
 question is visible in its own section and supplies no Table cell value. The
@@ -1041,7 +1042,9 @@ name order sorts that Wiki's readable members.
 
 `knowledge.task_add` takes `target.page_id` and `args.section`,
 `args.subject`, `args.words`, and `args.sources`, with optional
-`date_ms` and `owner_id` pointing to a member of the page's outcome. A
+`date_ms` and `owner_id` pointing to a member of the page's outcome.
+Optional `from_name` is a plain name returned on the task row and may name
+someone outside Theseus. It records who to get the thing from. A
 task is a current fact. `knowledge.place` can set or clear a fact's
 timeline date with `date_ms`; for a task that date is its due date.
 `knowledge.task_done_set` takes `target.fact_id`, boolean `args.done`, and

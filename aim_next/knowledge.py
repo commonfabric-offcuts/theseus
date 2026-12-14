@@ -722,7 +722,8 @@ class Knowledge:
                        "WHERE id=?) WHERE id=?", (fact["id"], new_id))
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
                        "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
-                       "AND rel='task_owner' AND target_kind='actor'", (new_id, fact["id"]))
+                       "AND ((rel='task_owner' AND target_kind='actor') OR "
+                       "(rel='task_from' AND target_kind='name'))", (new_id, fact["id"]))
         if fact["kind"] == fields[1] == "question":
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
                        "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "

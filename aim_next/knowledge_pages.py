@@ -20,7 +20,7 @@ PAGE_COLUMNS = "id,workspace_id,topic_id,name,kind,state,notes_page_id,photo_ref
 PAGE_VALUES = """
     SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.state,f.subject,f.words,
            f.kind,f.pinned,f.created_ms,f.section,f.value,f.superseded_by,coalesce(k.name,f.field) AS field,
-           f.date_ms,f.confirmed_by,f.wrong_by,
+           f.date_ms,f.confirmed_by,f.wrong_by,f.unchecked,
            (SELECT target_id FROM knowledge_links WHERE fact_id=f.id AND rel='marked_names'
             AND target_kind='names' LIMIT 1) AS marked_names
     FROM knowledge_facts f
@@ -360,8 +360,9 @@ class WikiPages(WikiNotes, WikiFactLinks):
         actor_kind = self._actor_kind(db, actor) if sources else None
 
         def project(row):
-            item = dict(row, names=names.get(row["fact_id"], []), validation_status=_validation_status(row))
-            del item["marked_names"], item["confirmed_by"], item["wrong_by"]
+            item = dict(row, names=names.get(row["fact_id"], []), validation_status=_validation_status(row),
+                        has_unchecked_note=bool(row["unchecked"].strip()))
+            del item["marked_names"], item["confirmed_by"], item["wrong_by"], item["unchecked"]
             if sources:
                 readable = self._knowledge_read_sources(db, actor, actor_kind, row["fact_id"], 1)
                 item["source"] = readable[0] if readable else None
