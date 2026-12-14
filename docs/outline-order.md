@@ -31,8 +31,11 @@ step back drops only this derived index and clock; the retained creation
 changes reconstruct it on upgrade. Existing saved orders and their revisions
 are untouched.
 
-One order for the reader's outcomes, and one for the topics of each outcome
-they can read. An order is a list of ids, at most 500 (`LIMITS.order_ids`)
+One order for the reader's outcomes and one personal order per outline
+level in an outcome they can read. Each is a row in the same table.
+Scoped root rows are keyed by outcome, and folder rows by folder. The
+keys distinguish roots, folders, and the old outcome-wide topic list,
+even if a folder and outcome have the same ID. An order is a list of ids, at most 500 (`LIMITS.order_ids`)
 and 32768 bytes as JSON (`LIMITS.order_utf8_bytes`, so every list that
 carries it keeps room for its items), with a revision that only grows. Schema version 34 adds the table
 (`outline_orders`, one row per person and scope). Stepping back to 33 is
@@ -49,8 +52,11 @@ when its operation is sent again.
  "expected": {"authority": {…}, "order_revision": 3}, "args": {"ids": ["t2", "t9", "t1"]}}
 ```
 
-- `target` names the outcome whose topics these are; `{}` is the reader's
-  outcomes. Nothing else may be named.
+- `target: {}` orders the reader's outcomes. Use
+  `{ "workspace_id": "W", "scope": "root" }` for mixed entries at an
+  outcome's top level or `{ "workspace_id": "W", "folder_id": "F" }` for
+  mixed entries inside a folder. The existing topic-only writer uses
+  `{ "workspace_id": "W" }`.
 - `args.ids` is the whole order, each id once, within the bounds above
   (`INVALID_ARGUMENT` otherwise). An empty list places nothing.
 - `expected.order_revision` is required: the revision the sender read. A
@@ -60,10 +66,19 @@ when its operation is sent again.
 - Outcomes: each must be one the reader is on. One they are not on, or one
   that does not exist, is refused with the same words (`FORBIDDEN`, "You can
   only place the outcomes you are on"), so a refusal tells nobody an outcome
-  exists. Topics: the reader must be able to read the outcome (`FORBIDDEN`
-  otherwise), and each id must be one of its topics (`INVALID_ARGUMENT`).
-- Committed: `{"workspace_id": W or null, "ids": […], "order_revision": N,
-  "changed": true}`. The same order again changes nothing (`changed: false`,
+  exists. Every order within an outcome requires read access to it
+  (`FORBIDDEN` otherwise).
+- A mixed order accepts only entries at its level (`INVALID_ARGUMENT`
+  otherwise). The root holds top-level folders and topics without home
+  folders. A folder holds its child folders and its home and alias topics.
+  A missing folder is refused as `FOLDER_NOT_FOUND`. A topic with an alias
+  appears at the root if it has no home.
+- The legacy topic-only writer still accepts the outcome's topics and
+  keeps folder entries already placed at the root. A combined order
+  must fit the same limits.
+- A committed result contains `workspace_id` (null for the outcomes),
+  `ids`, `order_revision`, and `changed`. A folder result also names
+  `folder_id`. The same order again changes nothing (`changed: false`,
   the revision as it was).
 - It writes one change in the reader's own scope (`outcome_order` or
   `topic_order`) and nothing to a topic's or outcome's, so no count, light,
@@ -78,11 +93,22 @@ Every page of the `workspaces` view, and every page of `workspace_topics`
 "order": {"ids": ["w3", "w1"], "revision": 2}
 ```
 
-Read, the order leaves out what the reader can no longer place (an outcome
-they left, a topic gone from the outcome), so what a client reads it may
-send back as it is. With nothing placed it is `{"ids": [], "revision": 0}`.
-The lists themselves keep their own order (outcomes by id, topics latest
-position first); the page places them.
+For the mixed rail, request `order_scope: "level"` on each
+`workspace_topics` page, along with `scope: "root"` or `folder_id` when
+listing that scope. The response keeps the same `order` shape and uses the
+revision of that level. A saved entry that moved to another level or was
+deleted drops out of the read without changing the stored revision.
+Until the mixed root has a saved order, it uses the top-level topics
+and revision of the legacy order. A later mixed root save keeps its own
+revision and preserves the legacy order for older clients. Foldered
+topics use their stable positions inside their folders until placed there.
+
+Without `order_scope`, existing clients still read the outcome-wide
+topic-only projection on every page and share its revision. The outcomes
+order still leaves out outcomes the reader has left. With nothing placed,
+an order is `{"ids": [], "revision": 0}`. Rows keep their existing default
+positions. Folders use `position` and topics use `list_position`; the page
+applies what the reader placed.
 
 A client reads `order` for its `ids` and `revision` and passes over any
 other field a later Core adds to it. An answer with no `order` (an older

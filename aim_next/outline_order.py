@@ -1,16 +1,16 @@
 from __future__ import annotations
 
-"""The order a person keeps their outcomes in, and each outcome's topics, for themselves alone
+"""A person's own order of outcomes, folders and topics
 (docs/outline-order.md).
 
 The outline lists outcomes in the order Core gives them and each outcome's
 topics newest stable position first. A person may move a row up or down; what they
 placed is kept here, not in a browser, so it follows them to every page and
-device, and nobody else sees it. One order for their outcomes, and one for the
-topics of each outcome they can read.
+device, and nobody else sees it. One order for their outcomes, and one at
+each outline level of an outcome they can read.
 
 An order is a list of ids. Reading it, Core leaves out what the person can no
-longer place (an outcome they left, a topic gone from the outcome), so a client
+longer place (an outcome they left, an entry gone from its level), so a client
 never sends back what it would be refused. What a client shows is worked out
 there: the ids placed keep their order, and anything the person never placed
 follows its stable position relative to them (web/outline-order.mjs).
@@ -35,6 +35,12 @@ ORDER_DOWN = ("DROP TABLE outline_orders",)
 ORDER_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM outline_orders)"
 # The outcomes' own order is kept under the empty name; an outcome's id is never empty.
 OUTCOMES = ""
+
+
+def _level_key(workspace_id, folder_id):
+    # The reserved prefixes distinguish levels from the legacy workspace row
+    # even when a workspace and a folder happen to have the same ID.
+    return "\x1froot:" + workspace_id if folder_id is None else "\x1ffolder:" + folder_id
 
 
 # Derive the default order from the first recorded topic change. Future topics get a monotonic position in
@@ -78,10 +84,37 @@ class OutlineOrder:
                              "ORDER BY j.key", (row["ids"], within)).fetchall()
         return {"ids": [value for (value,) in ids], "revision": row["revision"]}
 
+    def _level_order_ids(self, db, workspace_id, folder_id, saved):
+        if folder_id is None:
+            placement = "NOT EXISTS (SELECT 1 FROM folder_entries e WHERE e.topic_id=t.id AND e.alias=0)"
+        else:
+            placement = "EXISTS (SELECT 1 FROM folder_entries e WHERE e.folder_id=:folder AND e.topic_id=t.id)"
+        rows = db.execute(
+            "SELECT j.value FROM json_each(:saved) j "
+            "WHERE EXISTS (SELECT 1 FROM topic_folders f "
+            "WHERE f.id=j.value AND f.workspace_id=:workspace AND f.parent_id IS :folder) "
+            "OR EXISTS (SELECT 1 FROM topics t "
+            "WHERE t.id=j.value AND t.workspace_id=:workspace AND t.kind='topic' AND " + placement + ") "
+            "ORDER BY j.key", {"saved": saved, "workspace": workspace_id, "folder": folder_id})
+        return [value for (value,) in rows]
+
+    def _outline_level_order(self, db, actor, workspace_id, folder_id):
+        row = self._order_row(db, actor, _level_key(workspace_id, folder_id))
+        if row is None and folder_id is None:
+            # Until first saved, the root inherits the old order and its fence.
+            row = self._order_row(db, actor, workspace_id)
+        if row is None:
+            return {"ids": [], "revision": 0}
+        return {"ids": self._level_order_ids(db, workspace_id, folder_id, row["ids"]), "revision": row["revision"]}
+
     def _command_outline_order_set(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if set(target) - {"workspace_id"} or set(args) != {"ids"} or not isinstance(args["ids"], list):
-            raise Refusal("INVALID_ARGUMENT", "Name the outcome whose topics these are, or none for your outcomes, and the ids in order")
+        if set(target) not in (set(), {"workspace_id"}, {"workspace_id", "scope"}, {"workspace_id", "folder_id"}):
+            raise Refusal("INVALID_ARGUMENT", "Name the outcomes, an outcome's topics, or one outline level")
+        if "scope" in target and target["scope"] != "root":
+            raise Refusal("INVALID_ARGUMENT", "Use root for the outcome's top level")
+        if set(args) != {"ids"} or not isinstance(args["ids"], list):
+            raise Refusal("INVALID_ARGUMENT", "Name the ids in order")
         ids = args["ids"]
         if len(ids) > LIMITS["order_ids"]:
             raise Refusal("INVALID_ARGUMENT", "An order holds at most %d places" % LIMITS["order_ids"])
@@ -89,37 +122,53 @@ class OutlineOrder:
             _identifier(value, "id")
         if len(set(ids)) != len(ids):
             raise Refusal("INVALID_ARGUMENT", "Each place in an order is named once")
-        if len(json.dumps(ids, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) > LIMITS["order_utf8_bytes"]:
+        encoded = json.dumps(ids, separators=(",", ":"), ensure_ascii=False)
+        if len(encoded.encode("utf-8")) > LIMITS["order_utf8_bytes"]:
             raise Refusal("INVALID_ARGUMENT", "An order holds at most %d bytes" % LIMITS["order_utf8_bytes"])
+
+        workspace_id = folder_id = None
         within = OUTCOMES
+        level = "scope" in target or "folder_id" in target
         if "workspace_id" in target:
-            workspace = self._workspace(db, actor, target["workspace_id"])
-            within = workspace["id"]
-            known = {value for (value,) in db.execute("SELECT t.id FROM json_each(?) AS j JOIN topics AS t ON t.id=j.value AND t.workspace_id=?",
-                                                      (json.dumps(ids), within))}
-            if len(known) != len(ids):
-                raise Refusal("INVALID_ARGUMENT", "Each topic in this order must be one of this outcome's")
+            workspace_id = self._workspace(db, actor, target["workspace_id"])["id"]
+            if "folder_id" in target:
+                folder_id = self._folder(db, workspace_id, target["folder_id"])["id"]
+            within = _level_key(workspace_id, folder_id) if level else workspace_id
+            if level:
+                if len(self._level_order_ids(db, workspace_id, folder_id, encoded)) != len(ids):
+                    raise Refusal("INVALID_ARGUMENT", "Each place must be a folder or topic in this level")
+            else:
+                known = {value for (value,) in db.execute(
+                    "SELECT t.id FROM json_each(?) AS j JOIN topics AS t ON t.id=j.value AND t.workspace_id=?",
+                    (encoded, workspace_id))}
+                if len(known) != len(ids):
+                    raise Refusal("INVALID_ARGUMENT", "Each topic in this order must be one of this outcome's")
         else:
             on = {value for (value,) in db.execute("SELECT m.workspace_id FROM json_each(?) AS j JOIN workspace_members AS m "
-                                                   "ON m.workspace_id=j.value AND m.actor_id=?", (json.dumps(ids), actor))}
+                                                   "ON m.workspace_id=j.value AND m.actor_id=?", (encoded, actor))}
             if len(on) != len(ids):
                 # The same words for an outcome that does not exist, so a refusal tells nobody it does.
                 raise Refusal("FORBIDDEN", "You can only place the outcomes you are on")
         row = self._order_row(db, actor, within)
         current, revision = (json.loads(row["ids"]), row["revision"]) if row else ([], 0)
+        if row is None and "scope" in target:
+            inherited = self._outline_level_order(db, actor, workspace_id, None)
+            current, revision = inherited["ids"], inherited["revision"]
         # Fenced on the revision its sender read, so a late request never undoes a newer order.
         expected = envelope["expected"].get("order_revision")
         if isinstance(expected, bool) or not isinstance(expected, int):
             raise Refusal("INVALID_ARGUMENT", "An explicit order_revision is required")
         if expected != revision:
             raise Refusal("REVISION_CONFLICT", "This order changed since it was read; nothing was changed", {"order_revision": revision})
-        result = {"workspace_id": within or None, "ids": ids}
+        result = {"workspace_id": workspace_id, "ids": ids}
+        if folder_id is not None:
+            result["folder_id"] = folder_id
         if ids == current:
             return dict(result, order_revision=revision, changed=False), []
         revision += 1
         db.execute("INSERT INTO outline_orders(actor_id,within,ids,revision) VALUES (?,?,?,?) "
                    "ON CONFLICT(actor_id,within) DO UPDATE SET ids=excluded.ids,revision=excluded.revision",
-                   (actor, within, json.dumps(ids, separators=(",", ":")), revision))
-        kind, key = ("topic_order", within) if within else ("outcome_order", actor)
+                   (actor, within, encoded, revision))
+        kind, key = ("topic_order", workspace_id) if workspace_id else ("outcome_order", actor)
         self._change(db, "actor", actor, kind, key, revision)
         return dict(result, order_revision=revision, changed=True), [{"kind": kind, "id": key, "version": revision}]
