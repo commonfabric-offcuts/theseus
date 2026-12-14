@@ -6,7 +6,7 @@ import { newPageCount, newPageSuffix } from './wiki-proposal-count.mjs';
 const LIMIT = 25;
 const amount = (count, word) => count.toLocaleString() + ' ' + word + (count === 1 ? '' : 's');
 const selection = fact => ({ fact_id: fact.fact_id, fact_revision: fact.fact_revision });
-const queueState = () => ({ groups: new Map(), count: null, cursor: null, pages: 1 });
+const queueState = () => ({ groups: new Map(), count: null, cursor: null, loadedPages: 0, requestedPages: 1 });
 
 export class WikiProposed {
   constructor(options) {
@@ -133,6 +133,8 @@ export class WikiProposed {
     const controller = queue.controller = new AbortController();
     const current = () => this.current() && !controller.signal.aborted;
     const cursor = more ? queue.cursor : null;
+    let pages = cursor ? queue.loadedPages + 1 : 1;
+    if (this.table && cursor) queue.requestedPages = Math.max(queue.requestedPages, pages);
     queue.loading = true;
     queue.error = null;
     this.updateControls();
@@ -141,14 +143,15 @@ export class WikiProposed {
       if (!current()) return;
       const groups = [...answer.groups];
       if (this.table && !more) {
-        // Refill the reader's existing range before painting any options.
-        for (let page = 1; page < queue.pages && answer.next_cursor; page += 1) {
+        // Retain any More press that a refresh interrupted before its read finished.
+        while (pages < queue.requestedPages && answer.next_cursor) {
           answer = await this.readPage(answer.next_cursor, setAside, controller.signal, current);
           if (!current()) return;
           groups.push(...answer.groups);
+          pages += 1;
         }
       }
-      if (this.table && cursor) queue.pages += 1;
+      queue.loadedPages = pages;
       if (!cursor) queue.groups.clear();
       for (const group of groups) {
         const key = group.notebook ? JSON.stringify([group.notebook.ref, group.notebook.revision]) : group.dossier_id;
@@ -180,7 +183,8 @@ export class WikiProposed {
       queue.error = error.message || 'Couldn’t read the Wiki proposals.';
       if (error.details?.error?.code === 'FORBIDDEN') {
         queue.groups.clear();
-        queue.pages = 1;
+        queue.loadedPages = 0;
+        queue.requestedPages = 1;
         queue.cursor = null;
         if (!setAside) this.selected.clear();
         this.paint(setAside);
