@@ -52,7 +52,7 @@ async function checkAppearance(button) {
   return { rest, hover };
 }
 
-let browser, page;
+let browser, page, releaseFindings;
 try {
   const { origin } = await control({ method: 'ready' });
   const seeded = await control({ method: 'wiki_research_sections_setup' });
@@ -78,6 +78,18 @@ try {
   assert.equal(await panel.locator('.research-home-sections').isVisible(), false);
   assert.equal(await panel.getByRole('button', { name: 'Notes ›', exact: true }).isVisible(), false);
   await panel.getByRole('button', { name: '‹ Wikis' }).click();
+  if (engine === 'chromium' && width === 1280 && look === 'black') {
+    const hold = new Promise(resolve => { releaseFindings = resolve; });
+    let firstFindings = true;
+    await page.route('**/api/view', async route => {
+      const { name, args } = route.request().postDataJSON();
+      if (firstFindings && name === 'knowledge_page' && args.page_id === seeded.home && args.section === 'Findings') {
+        firstFindings = false;
+        await hold;
+      }
+      await route.continue().catch(() => {});
+    });
+  }
   await panel.getByRole('button', { name: 'Tidal ecology Learns', exact: true }).click();
   const overview = panel.locator('.research-home');
   const list = overview.locator('.research-home-sections');
@@ -114,6 +126,8 @@ try {
   if (width === 390) await more.tap();
   else await more.click();
   await list.getByRole('heading', { name: 'Sources', exact: true }).waitFor();
+  releaseFindings?.();
+  await list.getByRole('button', { name: 'The shoal shelters young fish.', exact: true }).waitFor();
   assert.deepEqual(await headings.allTextContents(), [...first, 'Methods', 'Sources']);
 
   const refresh = page.waitForResponse(response => {
@@ -169,6 +183,8 @@ try {
   if (accessEnabled) {
     const access = overview.getByRole('button', { name: 'All facts and notes on this page ›', exact: true });
     assert.ok(await access.evaluate(button => Boolean(button.previousElementSibling.matches('.research-home-sections'))));
+    await access.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(output, 'full-page-button.png') });
     if (width === 390) await access.tap();
     else await access.click();
     await panel.locator('.wiki-section-prose').getByRole('button', { name: 'The shoal shelters young fish.' }).waitFor();
@@ -197,6 +213,7 @@ try {
   await page?.screenshot({ path: join(output, 'failure.png'), timeout: 2000 }).catch(() => {});
   throw error;
 } finally {
+  releaseFindings?.();
   await browser?.close();
   fixture.stdin.end();
   await exit;
