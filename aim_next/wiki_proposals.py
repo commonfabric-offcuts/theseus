@@ -10,7 +10,7 @@ from .delivery import _now_ms
 from .dossier_feed import dossier_title
 from .invite import name_key
 from .knowledge import RECALL_SECONDS, _knowledge_names, _knowledge_text
-from .knowledge_pages import _label, _wiki_date
+from .knowledge_pages import _label
 from .message_edit import reading, revision, withheld, words
 from .research_wikis import QUESTION_SECTION
 from .search_query import match_expression
@@ -213,7 +213,7 @@ class WikiProposals:
             raise Refusal("INVALID_ARGUMENT", "Give a Wiki, origin topic, fact words, why, and source")
         if "date_ms" in args and (fact_kind != "fact" or "task" in args):
             raise Refusal("INVALID_ARGUMENT", "Give date_ms for an ordinary fact or inside a task")
-        date_ms = _wiki_date(args.get("date_ms"))
+        date_ms = knowledge_pages._wiki_date(args.get("date_ms"))
         wiki = self._proposal_wiki(db, actor, target["wiki_id"], writer_kind="agent")
         topic = self._topic(db, actor, target["topic_id"])
         if topic["workspace_id"] != wiki["workspace_id"]:
