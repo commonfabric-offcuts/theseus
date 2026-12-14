@@ -92,6 +92,7 @@ try {
   await frame.getByRole('button', { name: 'Researched by Avery', exact: true }).click();
   await page.getByRole('menuitemcheckbox', { name: 'Robin', exact: true }).click();
   await frame.getByRole('button', { name: 'Researched by Robin', exact: true }).waitFor();
+  await frame.getByRole('button', { name: '✦ Tell Robin about Home…', exact: true }).waitFor();
   assert.equal(report.writes.at(-1).kind, 'wiki.update');
   const changed = (await readWiki()).keeper_tell;
   assert.equal(changed.keeper_id, second);
