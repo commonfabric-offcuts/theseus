@@ -1,6 +1,9 @@
 const pinReads = new WeakMap();
 const factKey = ({ thread_count, ...fact }) => JSON.stringify(fact);
 const hasOpenEnd = words => !/[.!?…:;]["”’)]*$/.test(words.trim());
+const figureLimit = 4;
+const shortValue = ({ value }) => Boolean(value?.trim()) && [...value].length <= 14;
+const sourceNames = { message: 'Message', page: 'Notebook page', file: 'File' };
 
 // A button is a solid box in a line: it drops the spaces at its edges and can't wrap. Pressable text keeps both.
 function pressableWords(frame, fact, className, text) {
@@ -59,6 +62,27 @@ function fieldRow(frame, fact) {
   frame.attachFactDiscussion(entry, fact);
   row.append(field, entry);
   return row;
+}
+
+function figureButton(frame, fact, label) {
+  const button = frame.factWords({ ...fact, words: fact.value }, 'wiki-figure-button');
+  const name = frame.node('span', 'knowledge-small-caps wiki-figure-label', label);
+  const value = frame.node('span', 'wiki-figure-value', fact.value);
+  const source = fact.source;
+  const sourceName = source?.label?.trim() || (source && (sourceNames[source.kind] ?? source.ref));
+  let review;
+  if (fact.validation_status === 'disputed') review = 'Disputed';
+  if (fact.validation_status === 'unchecked') {
+    review = sourceName?.toLowerCase() === 'estimate' ? 'Estimate, not checked' : 'Not checked';
+  }
+  const from = frame.node('span', 'wiki-figure-source', review || sourceName || 'No source shown');
+  from.id = 'wiki-figure-source-' + fact.fact_id;
+  from.toggleAttribute('data-review', Boolean(review));
+  from.title = from.textContent;
+  button.setAttribute('aria-label', label + ' ' + fact.value);
+  button.setAttribute('aria-describedby', from.id);
+  button.replaceChildren(name, value, from);
+  return button;
 }
 
 export function revealWikiFieldFact(frame, list, section, fact) {
@@ -149,7 +173,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     && frame.section === args.section && pinReads.get(panel) === request;
   const countedAt = frame.discussions?.nextCountRead();
   const discussionRefresh = frame.discussionRefresh;
-  const input = { ...args, pinned: true, ...(cursor !== null && { cursor }) };
+  const input = { ...args, pinned: true, sources: true, disputed: true, ...(cursor !== null && { cursor }) };
   try {
     const readPage = async at => {
       const page = await (read ? read('knowledge_page', { ...input, ...(at && { cursor: at }) })
@@ -171,26 +195,44 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     if (read && frame.discussions?.unprotected) return;
     panel.pages = pages;
     const shown = new Map([...values.children].map(row => [row.dataset.factKey, row]));
+    let figures = cursor === null ? 0 : values.querySelectorAll('.wiki-pinned-figure').length;
     const rows = items.map(fact => {
       const signature = factKey(fact);
       const existing = shown.get(signature);
-      if (existing) return existing;
+      const figure = figures < figureLimit && shortValue(fact) && fact.kind !== 'question';
+      if (figure) figures += 1;
+      if (existing && existing.classList.contains('wiki-pinned-figure') === figure) return existing;
       const row = frame.node('div', 'wiki-pinned-row');
       row.dataset.factKey = signature;
       row.dataset.factRow = fact.fact_id;
-      const mark = frame.node('span', 'wiki-pin-mark');
-      mark.setAttribute('aria-hidden', 'true');
-      const key = frame.node('dt', 'wiki-field-label knowledge-small-caps', fact.field ?? fact.subject);
-      key.prepend(mark);
+      const label = fact.field ?? fact.subject;
+      const key = frame.node('dt', 'wiki-field-label knowledge-small-caps', label);
       const entry = frame.node('dd');
-      entry.append(frame.factWords({ ...fact, words: fact.value ?? fact.words }, 'wiki-value-words'));
+      if (figure) {
+        row.classList.add('wiki-pinned-figure');
+        key.classList.add('sr-only');
+        entry.append(figureButton(frame, fact, label));
+      } else {
+        const mark = frame.node('span', 'wiki-pin-mark');
+        mark.setAttribute('aria-hidden', 'true');
+        key.prepend(mark);
+        entry.append(frame.factWords({ ...fact, words: fact.value ?? fact.words }, 'wiki-value-words'));
+        if (fact.validation_status === 'disputed') {
+          entry.append(frame.node('span', 'wiki-pinned-disputed', 'Disputed'));
+        }
+      }
       frame.attachFactDiscussion(entry, fact);
       row.append(key, entry);
       if (fact.answer_options) row.classList.add('wiki-section-fact');
       return row;
     });
-    if (cursor !== null) values.append(...rows);
-    else {
+    const figureRows = rows.filter(row => row.classList.contains('wiki-pinned-figure'));
+    const valueRows = rows.filter(row => !row.classList.contains('wiki-pinned-figure'));
+    if (cursor !== null) {
+      const firstValue = values.querySelector('.wiki-pinned-row:not(.wiki-pinned-figure)');
+      for (const row of figureRows) values.insertBefore(row, firstValue);
+      values.append(...valueRows);
+    } else {
       const active = frame.discussions?.active;
       const opener = frame.card.cardOpener;
       if (active && values.contains(active.host) && !rows.some(row => row.contains(active.host))) {
@@ -201,7 +243,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
         if (!kept.has(child)) child.remove();
       }
       let next = values.firstElementChild;
-      for (const row of rows) {
+      for (const row of [...figureRows, ...valueRows]) {
         if (row === next) next = next.nextElementSibling;
         else values.insertBefore(row, next);
       }

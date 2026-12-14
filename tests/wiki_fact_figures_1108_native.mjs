@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, engine = 'chromium'] = process.argv.slice(2);
+await mkdir(output, { recursive: true });
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-panels-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+const report = [];
+const labels = ['Cost', 'Saved so far', 'Switched on', 'Paid back'];
+let browser, page;
+
+function contrast(panel) {
+  const canvas = panel.ownerDocument.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const color = canvas.getContext('2d', { willReadFrequently: true });
+  const backgrounds = [panel.closest('.wiki-page-frame'), panel]
+    .map(node => getComputedStyle(node).backgroundColor);
+  const rgb = fills => {
+    color.clearRect(0, 0, 1, 1);
+    for (const fill of fills) {
+      color.fillStyle = fill;
+      color.fillRect(0, 0, 1, 1);
+    }
+    return Array.from(color.getImageData(0, 0, 1, 1).data.slice(0, 3));
+  };
+  const luminance = rgb => rgb.map(value => value / 255)
+    .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
+    .reduce((total, value, index) => total + [.2126, .7152, .0722][index] * value, 0);
+  return [...panel.querySelectorAll('.wiki-figure-button')].flatMap(button => {
+    const surface = luminance(rgb([...backgrounds, getComputedStyle(button).backgroundColor]));
+    return [...button.children].map(line => {
+      const ink = luminance(rgb([getComputedStyle(line).color]));
+      return (Math.max(surface, ink) + .05) / (Math.min(surface, ink) + .05);
+    });
+  });
+}
+
+try {
+  const { origin } = await control({ method: 'ready' });
+  const seeded = await control({ method: 'wiki_panels_setup', figures: true });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const width of [1280, 320, 390]) for (const look of ['black', 'paper']) for (const colorScheme of ['light', 'dark']) {
+    const key = [engine, width, look, colorScheme].join('-');
+    const phone = width < 500;
+    page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme, isMobile: phone, hasTouch: phone });
+    const pageErrors = [], reads = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/view') reads.push(request.postDataJSON());
+    });
+    await page.addInitScript(mode => localStorage.setItem('theseus-look', mode), look);
+    const press = locator => phone ? locator.tap() : locator.click();
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    assert.equal(reads.some(call => call.name.startsWith('knowledge_')), false);
+    await press(page.getByRole('tab', { name: /^Knowledge/ }));
+    await press(page.getByRole('button', { name: 'Harbor records', exact: true }));
+    const frame = page.locator('.wiki-page-frame');
+    const harbor = frame.getByRole('button', { name: /^Main Harbor/ });
+    await harbor.waitFor();
+    assert.equal(reads.some(call => call.name === 'knowledge_page'), false);
+    await press(harbor);
+
+    const panel = frame.getByRole('region', { name: 'About pinned facts' });
+    const definitions = panel.locator('.wiki-pinned-values');
+    const figures = definitions.locator('.wiki-figure-button');
+    const cost = figures.first();
+    await figures.nth(3).waitFor();
+    assert.equal(await figures.count(), labels.length);
+    assert.deepEqual(await figures.locator('.wiki-figure-label').allTextContents(), labels);
+    assert.deepEqual(await figures.locator('.wiki-figure-value').allTextContents(), ['$1,234,567,890', '≈ $530', 'May 4, 2026', '2036']);
+    assert.deepEqual(await figures.locator('.wiki-figure-source').allTextContents(),
+      ['Installer’s invoice', 'Against last year’s bills', 'Installer’s report', 'Estimate, not checked']);
+    const rows = definitions.locator('.wiki-pinned-row:not(.wiki-pinned-figure)');
+    assert.equal(await rows.count(), 2);
+    assert.equal(await rows.first().getByRole('button', { name: '123456789012345', exact: true }).count(), 1);
+    assert.equal(await rows.last().getByRole('button', { name: 'Every hour', exact: true }).count(), 1);
+    assert.ok(await definitions.evaluate(grid => [...grid.children].slice(0, 4).every(row => row.matches('.wiki-pinned-figure'))));
+    const layout = await panel.evaluate(node => {
+      const figures = [...node.querySelectorAll('.wiki-figure-button')];
+      return {
+        panel: node.getBoundingClientRect().toJSON(),
+        columns: new Set(figures.map(button => button.getBoundingClientRect().left)).size,
+        fontSizes: figures.map(button => getComputedStyle(button.querySelector('.wiki-figure-value')).fontSize),
+        controls: figures.map(button => button.getBoundingClientRect().toJSON()),
+        within: node.scrollWidth <= node.clientWidth,
+      };
+    });
+    assert.equal(layout.columns, phone ? 2 : 4, key);
+    assert.ok(layout.panel.left >= 0 && layout.panel.right <= width && layout.panel.width <= 610 && layout.within, key);
+    assert.ok(layout.fontSizes.every(size => size === '20px'), key);
+    assert.ok(layout.controls.every(({ width, height }) => width >= 44 && height >= 44), key);
+
+    const restingMin = Math.min(...await panel.evaluate(contrast));
+    if (!phone) await cost.hover();
+    const hoverMin = Math.min(...await panel.evaluate(contrast));
+    assert.ok(Math.min(restingMin, hoverMin) >= 4.5, key);
+    await panel.scrollIntoViewIfNeeded();
+    if (width !== 320) await page.screenshot({ path: join(output, key + '.png') });
+    const card = frame.getByRole('dialog', { name: 'Fact card' });
+    const closeCard = card.getByRole('button', { name: 'Close', exact: true });
+    const hit = await cost.locator('.wiki-figure-label').boundingBox();
+    await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2);
+    await page.mouse.down();
+    let heldMin;
+    try {
+      heldMin = Math.min(...await panel.evaluate(contrast));
+      assert.ok(heldMin >= 4.5, key);
+      if (width === 390 && look === 'paper' && colorScheme === 'dark') {
+        const held = await cost.elementHandle();
+        try {
+          const refreshed = page.waitForResponse(response => {
+            if (new URL(response.url()).pathname !== '/api/view') return false;
+            const { name, args } = response.request().postDataJSON();
+            return name === 'knowledge_page' && args.page_id === seeded.page && args.pinned === true;
+          });
+          const added = await control({ method: 'wiki_panels_neighbor', key: engine + '-figure-held',
+            place: 'pinned', section: 'About', page: seeded.page, words: 'Neighbor was recorded.', value: 'Eight' });
+          assert.equal(added.status, 'committed');
+          await (await refreshed).finished();
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.equal(await held.evaluate(button => button === document.querySelector('.wiki-figure-button')), true);
+          assert.deepEqual(await figures.locator('.wiki-figure-label').allTextContents(), labels);
+        } finally {
+          await held.dispose();
+        }
+      }
+    } finally {
+      await page.mouse.up();
+    }
+    await card.getByText('Cost is $1,234,567,890.', { exact: true }).waitFor();
+    await card.getByText('Installer’s invoice', { exact: true }).waitFor();
+    await press(closeCard);
+    await card.waitFor({ state: 'hidden' });
+    await press(frame.getByRole('tab', { name: 'Safety', exact: true }));
+    const safety = frame.getByRole('region', { name: 'Safety pinned facts' });
+    await safety.getByText('Disputed', { exact: true }).waitFor();
+    assert.ok(Math.min(...await safety.evaluate(contrast)) >= 4.5, key);
+    await press(safety.getByRole('button', { name: 'Old reading 18 dB', exact: true }));
+    await card.getByText('Old reading is 18 dB.', { exact: true }).waitFor();
+    await press(closeCard);
+    assert.deepEqual(pageErrors, []);
+    report.push({ key, layout, restingMin, hoverMin, heldMin });
+    await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+    await page.close();
+  }
+} catch (error) {
+  console.error(errors());
+  await page?.screenshot({ path: join(output, 'failure.png'), timeout: 2000 }).catch(() => {});
+  throw error;
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  await exit;
+}

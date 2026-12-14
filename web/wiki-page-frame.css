@@ -223,6 +223,9 @@
   display: none;
 }
 .wiki-pinned-facts {
+  box-sizing: border-box;
+  max-inline-size: 610px;
+  container: wiki-pins / inline-size;
   margin-block: .85rem 1.05rem;
   padding: .65rem .95rem .15rem;
   border: 1px solid var(--knowledge-line);
@@ -251,6 +254,61 @@
 .wiki-field-row:first-child { border-block-start: 0; }
 .wiki-pinned-row dt, .wiki-field-row dt { color: var(--knowledge-muted); overflow-wrap: anywhere; }
 .wiki-pinned-row dd, .wiki-field-row dd { min-width: 0; margin: 0; }
+.wiki-pinned-values {
+  --figure-columns: 4;
+  --figure-gap: 14px;
+  display: grid;
+  grid-template-columns: repeat(var(--figure-columns), minmax(0, 1fr));
+  column-gap: var(--figure-gap);
+}
+@container wiki-pins (max-width: 28rem) {
+  .wiki-pinned-values { --figure-columns: 2; }
+}
+.wiki-pinned-values > .wiki-pinned-row { grid-column: 1 / -1; }
+.wiki-pinned-values > .wiki-pinned-figure {
+  display: block;
+  grid-column: auto;
+  border-block-start: 0;
+}
+.wiki-pinned-figure > dd { display: grid; }
+.wiki-pinned-values > .wiki-pinned-figure:has(.wiki-discussion) { grid-column: 1 / -1; }
+.wiki-pinned-figure:has(.wiki-discussion) .wiki-figure-button {
+  max-inline-size: calc((100% + var(--figure-gap)) / var(--figure-columns) - var(--figure-gap));
+}
+.topic-knowledge .wiki-pinned-figure .wiki-figure-button {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding: .3rem .2rem;
+  color: var(--knowledge-ink);
+  overflow-wrap: anywhere;
+}
+.topic-knowledge .wiki-pinned-figure .wiki-figure-button:active {
+  background: color-mix(in srgb, var(--knowledge-accent) 9%, transparent);
+}
+.wiki-figure-label {
+  display: block;
+  color: var(--knowledge-muted);
+  font: 650 11px/1.3 system-ui, sans-serif;
+  letter-spacing: .1em;
+}
+.wiki-figure-value {
+  display: block;
+  margin-block: 4px 3px;
+  font: 600 20px/1.2 var(--knowledge-serif);
+}
+.wiki-figure-source, .wiki-pinned-disputed {
+  color: var(--knowledge-muted);
+  font: 12px/1.35 system-ui, sans-serif;
+}
+.wiki-figure-source {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.wiki-figure-source[data-review], .wiki-pinned-disputed { color: var(--knowledge-amber); }
+.wiki-pinned-disputed { margin-inline-start: .35rem; }
 .wiki-pin-mark {
   display: inline-block;
   width: .7rem;

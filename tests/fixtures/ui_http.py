@@ -1235,6 +1235,24 @@ def main():
                                pin=True, sources=[source])
                         placed("fuel", 11, page, "About", "Fuel", "Spare fuel is stored inland.", "Inland", sources=[source])
                         placed("clinic", 12, page, "Safety", "Clinic", "The clinic is open on weekdays.", "Weekdays", pin=True)
+                        if request.get("figures"):
+                            figures = [
+                                ("long", 40, "About", "Long reading", "123456789012345", "Survey report", True),
+                                ("cost", 39, "About", "Cost", "$1,234,567,890", "Installer’s invoice", True),
+                                ("saved", 38, "About", "Saved so far", "≈ $530", "Against last year’s bills", True),
+                                ("switched", 37, "About", "Switched on", "May 4, 2026", "Installer’s report", True),
+                                ("estimate", 36, "About", "Paid back", "2036", "Estimate", False),
+                                ("disputed", 35, "Safety", "Old reading", "18 dB", "Previous survey", False),
+                            ]
+                            for key, at, section, label, value, citation, checked in figures:
+                                fact = placed(key, at, page, section, label, f"{label} is {value}.", value,
+                                              pin=True, sources=[dict(source, label=citation)])
+                                target = {"fact_id": fact["fact_id"]}
+                                revision = {"fact_revision": fact["fact_revision"]}
+                                if checked:
+                                    committed("knowledge.confirm", key + "-check", {}, target, revision)
+                                elif key == "disputed":
+                                    committed("knowledge.mark_wrong", key + "-wrong", {}, target, revision)
                         if request.get("integrations"):
                             placed("radio", 14, page, "Operations", "Radio", "The radio uses channel four.", "Channel four", pin=True)
                             placed("desk", 15, page, "Operations", "Desk", "The desk is upstairs.", "Upstairs")
@@ -1302,6 +1320,7 @@ def main():
                             answer = command("knowledge.place", key + "-place", {
                                 "page_id": request["page"], "field": "Neighbor",
                                 "section": request.get("section", "Operations"),
+                                **({"value": request["value"]} if "value" in request else {}),
                             }, target, {"fact_revision": fact["fact_revision"]})
                             assert answer["status"] == "committed", answer
                             if place == "pinned":
