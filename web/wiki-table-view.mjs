@@ -68,6 +68,7 @@ export function renderView({ host, view, items, hasMore, openFact, openPage }) {
   const body = node(doc, 'tbody');
   for (const item of items) {
     const row = node(doc, 'tr');
+    if (records) row.dataset.wikiPictureRow = item.name;
     const name = node(doc, 'th', '', 'wiki-table-page');
     name.scope = 'row';
     if (records) name.textContent = item.name;
