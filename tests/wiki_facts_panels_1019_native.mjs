@@ -125,6 +125,23 @@ try {
     assert.equal(await about.locator('.wiki-pinned-row').count(), 1);
     assert.equal(await frame.locator('.wiki-page-footer').getByText('Notebook harbor survey', { exact: true }).count(), 0);
     await frame.locator('.wiki-page-footer').getByText('Work on this (0 dossiers ↗)', { exact: true }).waitFor();
+    if (look === 'black') {
+      let denyPins;
+      const denied = new Promise(resolve => { denyPins = resolve; });
+      const refusePins = async route => {
+        const { name, args } = route.request().postDataJSON();
+        if (name !== 'knowledge_page' || args.page_id !== seeded.page || args.pinned !== true) return route.continue();
+        await denied;
+        await route.fulfill({ status: 403, json: { error: { code: 'FORBIDDEN', message: 'No access to this Wiki page.' } } });
+      };
+      await page.route('**/api/view', refusePins);
+      await press(frame.getByRole('button', { name: /^Main Harbor/ }));
+      await frame.locator('.wiki-section-prose').getByRole('button', { name: 'Harbor ferries cross every hour.', exact: true }).waitFor();
+      denyPins();
+      await frame.getByText('This page is no longer available.', { exact: true }).waitFor();
+      assert.equal(await frame.getByRole('button', { name: 'Harbor ferries cross every hour.', exact: true }).count(), 0);
+      await page.unroute('**/api/view', refusePins);
+    }
     await press(frame.getByRole('button', { name: /^Main Harbor/ }));
     await press(footer.getByText('Mentioned in', { exact: true }));
     await press(logMention);

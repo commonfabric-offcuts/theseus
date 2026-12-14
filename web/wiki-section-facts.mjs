@@ -83,8 +83,12 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     panel.hidden = !values.childElementCount && answer.next_cursor === null;
     if (answer.next_cursor !== null) panel.append(frame.button('More pinned facts',
       () => loadWikiPinnedFacts(frame, list, args, null, answer.next_cursor), 'knowledge-link'));
-  } catch {
+  } catch (error) {
     if (!current()) return;
+    if (error.details?.error?.code === 'FORBIDDEN') {
+      frame.pageUnavailable();
+      return;
+    }
     if (cursor === null) values.replaceChildren();
     previous?.remove();
     panel.hidden = false;

@@ -61,8 +61,12 @@ export class WikiPageFooter {
       } else if (!group.list.childElementCount) {
         group.status.textContent = 'No ' + group.noun + '.';
       }
-    } catch {
+    } catch (error) {
       if (!current()) return;
+      if (error.details?.error?.code === 'FORBIDDEN') {
+        frame.pageUnavailable();
+        return;
+      }
       if (cursor === null) {
         group.loaded = false;
         group.list.replaceChildren();
