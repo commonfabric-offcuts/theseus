@@ -158,6 +158,22 @@ class WikiProposalsCase(ReaderCase):
         self.rejected(self.store.view("outsider", "knowledge_proposed", {"wiki_id": "wiki-main"}), "FORBIDDEN")
         self.rejected(self.record([(fact, 1)], actor="agent-a"), "FORBIDDEN")
 
+    def test_proposed_labels_supply_the_page_and_readable_dossier(self):
+        before = self.committed(self.propose(placement=self.named_page("Birds")))["fact_id"]
+        page, = self.committed(self.record([(before, 1)]))["created_page_ids"]
+        self.committed(self.propose(placement={"page_id": page, "section": "Health", "field": "Diet"}))
+        self.committed(self.command("stack.name", {"name": "Mice in cars"}, {"message_id": self.opening["id"]},
+                                    {"name_revision": 0}))
+        regular = self.queue()["groups"][0]
+        labeled = self.queue(include_labels=True)["groups"][0]
+        self.assertNotIn("dossier_title", regular)
+        self.assertNotIn("page_title", regular["facts"][0])
+        self.assertEqual((labeled["dossier_title"], labeled["topic_id"]), ("Mice in cars", "t1"))
+        self.assertEqual(labeled["facts"][0]["page_title"], "Birds")
+        self.rejected(self.store.view("outsider", "knowledge_proposed", {
+            "wiki_id": "wiki-main", "include_labels": True,
+        }), "FORBIDDEN")
+
     def test_exact_notebook_revision_and_tonight_filter(self):
         self.committed(self.memory(body="First\nSecond\nThird"))
         source = {"kind": "page", "ref": "memory-one", "revision": 1, "line_start": 2, "line_end": 3}
@@ -169,6 +185,10 @@ class WikiProposalsCase(ReaderCase):
         result = self.queue()["groups"][0]["facts"][0]
         self.assertEqual(result["fact_id"], first)
         self.assertEqual({k: result["source"][k] for k in source}, source)
+        self.committed(self.memory(revision=1, title="Renamed Notebook"))
+        group = self.queue(include_labels=True)["groups"][0]
+        self.assertEqual(group["notebook"], {"ref": "memory-one", "revision": 1, "title": "Notebook"})
+        self.assertNotIn("notebook", self.queue()["groups"][0])
         self.committed(self.record([(first, 1)]))
         recorded = self.store.view("owner", "knowledge_fact", {"fact_id": first})["fact"]
         self.assertEqual({k: recorded["sources"][0][k] for k in source}, source)
@@ -332,9 +352,12 @@ class WikiProposalsCase(ReaderCase):
         self.assertEqual(first["count"], 2)
         self.assertEqual(first["set_aside_counts"], counts)
         self.assertIsNotNone(first["next_cursor"])
-        second = self.queue(set_aside=True, set_by="agent", limit=1, cursor=first["next_cursor"])
+        self.assertNotIn("page_title", first["groups"][0]["facts"][0])
+        second = self.queue(set_aside=True, set_by="agent", include_labels=True,
+                            limit=1, cursor=first["next_cursor"])
         self.assertEqual(second["set_aside_counts"], counts)
         self.assertIsNone(second["next_cursor"])
+        self.assertIn("page_title", second["groups"][0]["facts"][0])
         self.assertCountEqual(facts(first) + facts(second), agent_facts)
         dismissed = self.queue(set_aside=True, set_by="person", limit=1)
         self.assertEqual(facts(dismissed), [person_fact])
