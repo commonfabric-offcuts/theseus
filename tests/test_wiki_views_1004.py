@@ -32,6 +32,13 @@ class WikiViewsCase(ReaderCase):
     def read_view(self, section, *, actor="owner", **options):
         return self.store.view(actor, "knowledge_page_view", dict(options, page_id=self.page, section=section))
 
+    def propose_status(self, subject, value, source):
+        return self.committed(self.command("knowledge.propose", {
+            "subject": subject, "words": value, "why": "Vendor update",
+            "source": {"kind": "message", "ref": source},
+            "placement": {"page_id": self.page, "field": "Status", "section": "Quotes"},
+        }, {"wiki_id": self.wiki, "topic_id": "t1"}, actor="agent-a"))
+
     def task(self, subject, date=None, owner="agent-a"):
         return self.committed(self.command("knowledge.task_add", {
             "subject": subject, "words": subject, "sources": [], "section": "Tasks",
@@ -42,11 +49,13 @@ class WikiViewsCase(ReaderCase):
         return self.command("knowledge.task_done_set", {"done": done}, {"fact_id": task},
                             {"fact_revision": revision}, actor=actor, op=op)
 
-    def fact(self, page, subject, section, field, *, date=None, value=None, topic="t1", actor="owner"):
+    def fact(self, page, subject, section, field, *, date=None, value=None, cardinality=None, topic="t1", actor="owner"):
         fact = self.committed(self.command("knowledge.add", {"subject": subject, "words": subject, "sources": []},
                                             {"topic_id": topic}, actor=actor))["fact_id"]
-        self.committed(self.command("knowledge.place", {"page_id": page, "field": field, "section": section,
-                                                        "date_ms": date, "value": value},
+        placement = {"page_id": page, "field": field, "section": section, "date_ms": date, "value": value}
+        if cardinality is not None:
+            placement["cardinality"] = cardinality
+        self.committed(self.command("knowledge.place", placement,
                                     {"fact_id": fact}, {"fact_revision": 1}, actor=actor))
         return fact
 
@@ -212,6 +221,171 @@ class WikiViewsCase(ReaderCase):
         self.assertEqual(page["items"][0]["page_id"], expanded)
         next_page = self.read_view("Quotes", wiki_id=self.wiki, cursor=page["next_cursor"])
         self.assertEqual([item["page_id"] for item in next_page["items"]], [self.page, later])
+
+    def test_section_records_page_by_normalized_subject_and_ignore_page_facts(self):
+        settings = {"rows": "records", "columns": ["Status", "Price", "Lead"], "order": "name"}
+        self.committed(self.setting("table", "Quotes", **settings))
+        self.assertFalse(self.committed(self.setting("table", "Quotes", expected=1, **settings))["changed"])
+        acme = self.fact(self.page, "  AcMe\t North ", "Quotes", "Status", value="Pending")
+        price = self.fact(self.page, "acme North", "Quotes", "Price", value="$100")
+        birch = self.fact(self.page, "Birch", "Quotes", "Status", value="Ready")
+        sentence = self.fact(self.page, "Field  LOG", "Quotes", "Status", value="Review next month")
+        self.fact(self.page, "Other section", "Archive", "Status")
+        other = self.make_page("Other page")
+        self.include(other, 2)
+        self.fact(other, "Other page row", "Quotes", "Status")
+
+        statements = []
+
+        def connect(*args, **kwargs):
+            db, runtime = _connect(*args, **kwargs)
+            db.set_trace_callback(statements.append)
+            return db, runtime
+
+        with patch("aim_next.store._connect", side_effect=connect):
+            first = self.read_view("Quotes", wiki_id=self.wiki, limit=1)
+        second = self.read_view("Quotes", wiki_id=self.wiki, limit=1, cursor=first["next_cursor"])
+        self.assertIsNone(second["next_cursor"])
+        rows = first["items"] + second["items"]
+        self.assertEqual([row["subject_key"] for row in rows], ["acme north", "birch"])
+        self.assertEqual(rows[0]["cells"], [
+            {"column": "Status", "values": [{"fact_id": acme, "value": "Pending"}], "more": False},
+            {"column": "Price", "values": [{"fact_id": price, "value": "$100"}], "more": False},
+            {"column": "Lead", "values": [], "more": False},
+        ])
+        self.assertEqual(rows[1]["cells"][0]["values"], [{"fact_id": birch, "value": "Ready"}])
+        page = self.store.view("owner", "knowledge_page", {"page_id": self.page, "section": "Quotes"})
+        self.assertIn(sentence, [item["fact_id"] for item in page["items"]])
+        self.rejected(self.read_view("Quotes", wiki_id=self.wiki, actor="outsider"), "FORBIDDEN")
+
+        db, _ = _connect(self.path)
+        try:
+            record_reads = [statement for statement in statements if "INDEXED BY knowledge_page_facts" in statement]
+            self.assertEqual(len(record_reads), 2)
+            for statement in record_reads:
+                plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + statement)]
+                self.assertTrue(any("SEARCH f USING INDEX knowledge_page_facts (about=? AND state=? AND section=?)"
+                                    in line for line in plan), plan)
+                self.assertFalse(any(line.startswith("SCAN f") for line in plan), plan)
+        finally:
+            db.close()
+
+        default = self.committed(self.setting("table", "Quotes", expected=1, rows="pages"))
+        self.assertNotIn("rows", default["view"])
+        self.rejected(self.read_view("Quotes", wiki_id=self.wiki, cursor=first["next_cursor"]), "REVISION_CONFLICT")
+
+    def test_section_record_places_and_corrections_keep_other_subjects(self):
+        for section in ("Quotes", "Archive"):
+            self.committed(self.setting("table", section, rows="records", columns=["Status"]))
+        acme = self.fact(self.page, "Acme", "Quotes", "Status", value="Waiting", cardinality="one")
+        birch = self.fact(self.page, "Birch", "Quotes", "Status", value="Ready")
+        prior_year = self.fact(self.page, "Acme", "Archive", "Status", value="Declined")
+        page_fact = self.fact(self.page, "Field log", "About", "Status", value="In progress")
+        acme_new = self.fact(self.page, "\tACME ", "Quotes", "sTATUS", value="Accepted")
+        self.assertEqual(dict(self.sql("SELECT id,state FROM knowledge_facts")), {
+            acme: "superseded", birch: "current", prior_year: "current", page_fact: "current", acme_new: "current",
+        })
+        self.rejected(self.command("knowledge.supersede", {"subject": "BIRCH", "words": "Moved", "sources": []},
+                                  {"fact_id": acme_new}, {"fact_revision": 2}), "FIELD_OCCUPIED")
+        self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": acme_new}, {"fact_revision": 2}))
+        self.committed(self.command("knowledge.supersede", {"subject": "Acme", "words": "Corrected", "sources": []},
+                                    {"fact_id": acme_new}, {"fact_revision": 3}))
+        rows = self.read_view("Quotes", wiki_id=self.wiki)["items"]
+        self.assertEqual({row["subject_key"]: row["cells"][0]["values"][0]["value"] for row in rows},
+                         {"acme": "Corrected", "birch": "Ready"})
+        timeline = self.committed(self.setting("timeline", "Quotes", expected=1))
+        self.assertTrue(timeline["view"]["record_section"])
+        updated = self.fact(self.page, "Field log", "About", "Status", value="Scheduled")
+        self.committed(self.setting("table", "Page table", columns=["Status"]))
+        page_row = self.read_view("Page table", wiki_id=self.wiki)["items"][0]
+        self.assertEqual(page_row["cells"][0]["values"], [{"fact_id": updated, "value": "Scheduled"}])
+        rename = self.command("knowledge.page_rename", {"name": " birch "}, {"page_id": self.page})
+        self.rejected(rename, "FIELD_OCCUPIED")
+        self.committed(self.command("knowledge.page_rename", {"name": "Quotes log"}, {"page_id": self.page}))
+
+    def test_record_and_undo_replace_only_the_same_normalized_subject(self):
+        self.committed(self.setting("table", "Quotes", rows="records", columns=["Status"]))
+        acme = self.fact(self.page, "Acme", "Quotes", "Status", value="Waiting", cardinality="one")
+        birch = self.fact(self.page, "Birch", "Quotes", "Status", value="Queued")
+        message = self.committed(self.command("message.post", {
+            "body": "Vendor quote update", "divergence_reason": "A source for these vendor quotes.",
+        }, {"topic_id": "t1"}))["message_id"]
+
+        new_a = self.propose_status(" ACME ", "Accepted", message)
+        new_b = self.propose_status("birch", "Ready", message)
+        duplicate = self.propose_status("acme", "Declined", message)
+        targets = [{key: item[key] for key in ("fact_id", "fact_revision")} for item in (new_a, new_b, duplicate)]
+        self.rejected(self.command("knowledge.record_proposed", {"facts": [targets[0], targets[2]]},
+                                  {"wiki_id": self.wiki}), "FIELD_OCCUPIED")
+        recorded = self.committed(self.command("knowledge.record_proposed", {"facts": targets[:2]},
+                                               {"wiki_id": self.wiki}, op="record-quotes"))
+        self.assertEqual({row["fact_id"]: row["replacement"] for row in recorded["displaced"]},
+                         {acme: new_a["fact_id"], birch: new_b["fact_id"]})
+        self.committed(self.command("knowledge.record_undo", {}, {"wiki_id": self.wiki, "operation_id": "record-quotes"}))
+        rows = self.read_view("Quotes", wiki_id=self.wiki)["items"]
+        self.assertEqual({row["subject_key"]: row["cells"][0]["values"][0]["value"] for row in rows},
+                         {"acme": "Waiting", "birch": "Queued"})
+
+    def test_undo_from_before_records_mode_leaves_a_newer_record_value_intact(self):
+        acme = self.fact(self.page, "Acme", "Quotes", "Status", value="Old", cardinality="one")
+        message = self.committed(self.command("message.post", {
+            "body": "Birch sent a quote", "divergence_reason": "A source for the vendor quote.",
+        }, {"topic_id": "t1"}))["message_id"]
+        birch = self.propose_status("Birch", "Ready", message)
+        chosen = {key: birch[key] for key in ("fact_id", "fact_revision")}
+        self.committed(self.command("knowledge.record_proposed", {"facts": [chosen]},
+                                    {"wiki_id": self.wiki}, op="record-on-page"))
+        self.committed(self.setting("table", "Quotes", rows="records", columns=["Status"]))
+        new = self.fact(self.page, "Acme", "Quotes", "Status", value="New")
+        self.rejected(self.command("knowledge.record_undo", {}, {
+            "wiki_id": self.wiki, "operation_id": "record-on-page",
+        }), "FIELD_OCCUPIED")
+        self.assertEqual(dict(self.sql("SELECT id,state FROM knowledge_facts")), {
+            acme: "superseded", birch["fact_id"]: "current", new: "current",
+        })
+
+    def test_moving_a_record_value_and_undo_keep_other_subjects_on_both_pages(self):
+        self.committed(self.setting("table", "Quotes", rows="records", columns=["Status"]))
+        other = self.make_page("Saved quotes")
+        self.include(other, 2)
+        self.committed(self.command("knowledge.page_view_set", {
+            "kind": "table", "section": "Quotes", "rows": "records", "columns": ["Status"],
+        }, {"page_id": other}, {"view_revision": 0}))
+        birch = self.fact(self.page, "Birch", "Quotes", "Status", value="Waiting", cardinality="one")
+        source = self.fact(self.page, "Acme", "Quotes", "Status", value="Move me")
+        other_birch = self.fact(other, "Birch", "Quotes", "Status", value="Ready")
+        old = self.fact(other, "ACME", "Quotes", "Status", value="Replace me")
+        message = self.committed(self.command("message.post", {
+            "body": "Move the Acme quote", "divergence_reason": "A source for this move.",
+        }, {"topic_id": "t1"}))["message_id"]
+        move = self.committed(self.command("knowledge.propose", {
+            "kind": "move", "move": {"fact_id": source}, "why": "File with saved quotes",
+            "source": {"kind": "message", "ref": message},
+            "placement": {"page_id": other, "field": "Status", "section": "Quotes"},
+        }, {"wiki_id": self.wiki, "topic_id": "t1"}, actor="agent-a"))
+        target = {"wiki_id": self.wiki}
+        chosen = {key: move[key] for key in ("fact_id", "fact_revision")}
+        recorded = self.committed(self.command("knowledge.record_proposed", {"facts": [chosen]},
+                                               target, op="move-acme"))
+        self.assertEqual([row["fact_id"] for row in recorded["displaced"]], [old])
+        self.assertEqual(self.sql("SELECT about FROM knowledge_facts WHERE id=?", (source,)), [(other,)])
+        self.committed(self.command("knowledge.record_undo", {}, dict(target, operation_id="move-acme")))
+        self.assertEqual(self.sql("SELECT about,state FROM knowledge_facts WHERE id=?", (source,)),
+                         [(self.page, "current")])
+        self.assertEqual(self.sql("SELECT count(*) FROM knowledge_facts WHERE state='current' AND id IN (?,?,?)",
+                                  (birch, other_birch, old)), [(3,)])
+
+    def test_section_record_research_offers_fields_on_the_table_page(self):
+        self.committed(self.setting("table", "Quotes", rows="records", columns=["Status"]))
+        self.committed(self.command("knowledge.research_agent", {"agent_id": "agent-b"}, {"workspace_id": "w1"}))
+        offer = self.committed(self.command("knowledge.research", {
+            "query": "Find another supplier",
+            "table": {"wiki_id": self.wiki, "page_id": self.page, "section": "Quotes"},
+        }, {"workspace_id": "w1"}))
+        body = self.source({"kind": "message", "id": offer["message_id"]})["body"]
+        self.assertIn('"rows":"records"', body)
+        self.assertIn("option's name as args.subject", body)
+        self.assertIn("placement={page_id, section, field, value}", body)
 
     def test_learns_table_uses_its_keeper_with_or_without_an_outcome_research_agent(self):
         records = self.wiki

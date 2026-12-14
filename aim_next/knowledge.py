@@ -559,13 +559,19 @@ class Knowledge:
             origin = {"page_id": page["id"], "section": section}
             context = {"wiki_id": wiki["id"], **origin, "columns": setting["columns"],
                        "page_kind": setting["filter"].get("page_kind")}
+            placement = ("Use placement={new_page: {name, kind}, section, field, value} for each field of a new option. "
+                         "Use a page_id instead when updating an existing option. ")
+            if setting.get("rows") == "records":
+                context["rows"] = "records"
+                placement = ("Use the option's name as args.subject for every field of that option. "
+                             "For each value use placement={page_id, section, field, value} with the Table's "
+                             "page_id and section from the JSON above. ")
             instructions = (
                 "Research options for this Table:\n\n```json\n" + _json(context) + "\n```\n\n"
                 "Reply in this dossier with your sourced findings. Use the raw knowledge.propose command "
                 "with target.wiki_id from the Table and target.topic_id from this Find out topic. "
                 "Give args.subject, words, why, and source={kind: message, ref: your findings message ID}. "
-                "Use placement={new_page: {name, kind}, section, field, value} for each field of a new option. "
-                "Use a page_id instead when updating an existing option. For every proposal set "
+                + placement + "For every proposal set "
                 "args.offered_for to " + _json(origin) + ". Reply with the options and any open questions."
             )
             done_when = "The Table has sourced options to review."
@@ -619,7 +625,7 @@ class Knowledge:
     def _knowledge_fact(self, db, actor, fact_id):
         row = db.execute(
             "SELECT id,workspace_id,topic_id,kind,state,pinned,revision,confirmed_by,confirmed_ms,wrong_by,wrong_ms,"
-            "about,field,section,value,date_ms,superseded_by "
+            "about,field,section,subject,value,date_ms,superseded_by "
             "FROM knowledge_facts WHERE id=?",
             (_identifier(fact_id, "fact_id"),)).fetchone()
         if row is None:
@@ -709,8 +715,9 @@ class Knowledge:
         workspace, topic_id = fact["workspace_id"], fact["topic_id"]
         fields, sources = self._knowledge_fields(db, actor, topic_id, envelope["args"], default_kind=fact["kind"])
         checks_value_slot = fields[1] != "question" and (fact["state"] == "wrong" or fact["kind"] == "question")
-        if fact["about"] is not None and checks_value_slot:
-            self._check_wiki_correction(db, fact)
+        renamed_value = fields[1] != "question" and fields[2] != fact["subject"]
+        if fact["about"] is not None and (checks_value_slot or renamed_value):
+            self._check_wiki_correction(db, fact, fields[2], renamed=not checks_value_slot)
         now, operation = _now_ms(), envelope["operation_id"]
         new_id, added = self._insert_knowledge_fact(db, actor, operation, workspace, topic_id,
                                                     fields, sources, fact["pinned"], now,

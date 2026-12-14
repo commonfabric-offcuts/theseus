@@ -7,8 +7,8 @@ import re
 from .contract import Refusal, _bounded_page, _identifier, _json, _page_size, _revision
 from .delivery import _now_ms
 from .invite import name_key
-from .knowledge import RECALL_READABLE, _knowledge_result, _knowledge_text
-from .knowledge_pages import _label, _wiki_date
+from .knowledge import RECALL_READABLE, TEXT_LIMIT, _knowledge_result, _knowledge_text
+from .knowledge_pages import _label, _wiki_date, wiki_record_key
 
 
 DATE_ORDERS = ("date", "reverse_date")
@@ -20,6 +20,11 @@ VIEW_FILTERS = {"timeline": DATE_FILTERS, "table": {"page_kind"},
 MAX_COLUMNS = 8
 CELL_VALUES = 3
 UNDATED = 2**63 - 1
+RECORD_FACTS = """
+    FROM knowledge_facts f INDEXED BY knowledge_page_facts
+    WHERE f.about=:page AND f.state='current' AND f.section=:section AND f.workspace_id=:workspace
+      AND f.field IS NOT NULL AND f.kind<>'question' AND wiki_record_key(f.subject)<>:page_name
+"""
 TASK_OWNER_FILTER = """
     EXISTS (SELECT 1 FROM knowledge_links l
             WHERE l.fact_id=f.id AND l.rel='task_owner' AND l.target_kind='actor' AND l.target_id=:owner_id)
@@ -92,6 +97,12 @@ def _config(kind, args):
     if len({name_key(name) for name in columns}) != len(columns):
         raise Refusal("INVALID_ARGUMENT", "Choose distinct Table columns")
     settings = {"filter": filters, "order": order, "columns": columns}
+    if "rows" in args:
+        rows = args["rows"]
+        if kind != "table" or rows not in ("pages", "records") or (rows == "records" and filters):
+            raise Refusal("INVALID_ARGUMENT", "Choose pages or section records for this Table")
+        if rows == "records":
+            settings["rows"] = rows
     if kind == "chart":
         unit = args.get("expected_unit")
         if "field" not in filters or not isinstance(unit, str) or (
@@ -104,6 +115,13 @@ def _config(kind, args):
 
 
 def wiki_view_cursor(name, cursor):
+    if (name == "knowledge_page_view" and isinstance(cursor, list) and len(cursor) == 4
+            and cursor[-1] == "records"):
+        version, position, key, _ = cursor
+        if (type(version) is int and version >= 0 and type(position) is int and 0 <= position < 2**63
+                and isinstance(key, str) and 0 < len(key) <= TEXT_LIMIT * 4):
+            return
+        raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding Wiki view response")
     lengths = (3,) if name == "knowledge_task_history" else (3, 4)
     if (not isinstance(cursor, list) or len(cursor) not in lengths
             or type(cursor[0]) is not int or cursor[0] < 0
@@ -139,8 +157,11 @@ class WikiViews:
         if row is None:
             return None
         data = json.loads(row["config"])
-        return {"kind": row["kind"], **_config(row["kind"], data),
-                "set_by": data.get("set_by"), "view_revision": data.get("view_revision", 1)}
+        setting = {"kind": row["kind"], **_config(row["kind"], data),
+                   "set_by": data.get("set_by"), "view_revision": data.get("view_revision", 1)}
+        if data.get("record_section"):
+            setting["record_section"] = True
+        return setting
 
     @staticmethod
     def _require_table_membership(db, wiki_id, page_id):
@@ -175,7 +196,7 @@ class WikiViews:
         target, args = envelope["target"], envelope["args"]
         required = {"section", "kind"}
         if (set(target) != {"page_id"} or required - args.keys()
-                or args.keys() - required - {"filter", "order", "columns", "expected_unit"}):
+                or args.keys() - required - {"filter", "order", "columns", "rows", "expected_unit"}):
             raise Refusal("INVALID_ARGUMENT", "Give a Wiki page section, view type and options")
         page = self._current_view_page(db, actor, target["page_id"])
         section, kind = _label(args["section"], "Section"), args["kind"]
@@ -184,8 +205,13 @@ class WikiViews:
         revision = previous["view_revision"] if previous else 0
         _revision(envelope["expected"], "view_revision", revision)
         result = {"page_id": page["id"], "section": section}
-        if previous and previous["kind"] == kind and all(previous[key] == value for key, value in settings.items()):
+        if previous and previous["kind"] == kind and all(
+            previous.get(key) == settings.get(key) for key in ("filter", "order", "columns", "rows")
+        ):
             return dict(result, view=previous, changed=False), []
+        # The view can change without merging the field slots of existing record rows.
+        if settings.get("rows") == "records" or (previous and previous.get("record_section")):
+            settings["record_section"] = True
         settings.update(set_by=actor, view_revision=revision + 1)
         db.execute(
             "INSERT INTO knowledge_page_views(page_id,section,kind,config) VALUES (?,?,?,?) "
@@ -301,7 +327,10 @@ class WikiViews:
             wiki = self._wiki(db, actor, args.get("wiki_id"))
             self._require_table_membership(db, wiki["id"], page["id"])
             answer["research_agent"] = self._table_research_agent(db, actor, wiki, page)
-            rows, project, key = self._read_page_table(db, actor, setting, wiki["id"], after, limit)
+            if setting.get("rows") == "records":
+                rows, project, key = self._read_record_table(db, page, setting, section, after, limit)
+            else:
+                rows, project, key = self._read_page_table(db, actor, setting, wiki["id"], after, limit)
         elif setting["kind"] == "chart":
             wiki = self._wiki(db, actor, args.get("wiki_id"))
             self._require_table_membership(db, wiki["id"], page["id"])
@@ -404,11 +433,13 @@ class WikiViews:
             cells = []
             for column in setting["columns"]:
                 values = db.execute(
-                    "SELECT id AS fact_id,coalesce(value,words) AS value FROM knowledge_facts "
-                    "INDEXED BY knowledge_page_facts WHERE about=? AND state='current' AND workspace_id=? AND field=? "
-                    "AND kind<>'question' "
-                    "ORDER BY section,created_ms DESC,id LIMIT ?",
-                    (row["id"], row["workspace_id"], name_key(column), CELL_VALUES + 1),
+                    "SELECT f.id AS fact_id,coalesce(f.value,f.words) AS value FROM knowledge_facts f "
+                    "INDEXED BY knowledge_page_facts WHERE f.about=? AND f.state='current' AND f.workspace_id=? AND f.field=? "
+                    "AND f.kind<>'question' AND (NOT EXISTS (SELECT 1 FROM knowledge_page_views setting "
+                    "WHERE setting.page_id=f.about AND setting.section=f.section "
+                    "AND json_extract(setting.config,'$.record_section')=1) OR wiki_record_key(f.subject)=?) "
+                    "ORDER BY f.section,f.created_ms DESC,f.id LIMIT ?",
+                    (row["id"], row["workspace_id"], name_key(column), wiki_record_key(row["name"]), CELL_VALUES + 1),
                 ).fetchall()
                 cells.append({"column": column, "values": [dict(value) for value in values[:CELL_VALUES]],
                               "more": len(values) > CELL_VALUES})
@@ -416,3 +447,44 @@ class WikiViews:
                     "topic_id": row["topic_id"], "sort_key": row["sort_key"], "cells": cells}
 
         return rows, project, lambda item: [item["sort_key"], item["page_id"]]
+
+    def _read_record_table(self, db, page, setting, section, cursor, limit):
+        if cursor is not None:
+            if len(cursor) != 3 or cursor[-1] != "records":
+                raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding Wiki view response")
+            cursor = cursor[:-1]
+        params = {"page": page["id"], "section": section, "workspace": page["workspace_id"],
+                  "page_name": wiki_record_key(page["name"])}
+        position = "0" if setting["order"] == "name" else "min(f.created_ms)"
+        query = (
+            "WITH records AS (SELECT wiki_record_key(f.subject) AS subject_key,min(f.subject) AS name,"
+            + position + " AS position" + RECORD_FACTS + " GROUP BY subject_key)"
+            " SELECT * FROM records WHERE 1=1"
+        )
+        rows = _rows(db, query, params, ("position", "subject_key"), cursor, (int, str), limit)
+        columns = {name_key(column): column for column in setting["columns"]}
+        cells = {}
+        if rows and columns:
+            values = db.execute(
+                "WITH ranked AS (SELECT wiki_record_key(f.subject) AS subject_key,f.field,f.id AS fact_id,"
+                "coalesce(f.value,f.words) AS value,row_number() OVER (PARTITION BY wiki_record_key(f.subject),f.field"
+                " ORDER BY f.created_ms DESC,f.id) AS rank" + RECORD_FACTS +
+                " AND wiki_record_key(f.subject) IN (SELECT value FROM json_each(:subjects))"
+                " AND f.field IN (SELECT value FROM json_each(:fields)))"
+                " SELECT subject_key,field,fact_id,value FROM ranked WHERE rank<=:values ORDER BY rank",
+                dict(params, subjects=_json([row["subject_key"] for row in rows[:limit]]),
+                     fields=_json(list(columns)), values=CELL_VALUES + 1),
+            )
+            for value in values:
+                cells.setdefault((value["subject_key"], value["field"]), []).append(
+                    {"fact_id": value["fact_id"], "value": value["value"]})
+
+        def project(row):
+            record_cells = []
+            for field, column in columns.items():
+                values = cells.get((row["subject_key"], field), [])
+                record_cells.append({"column": column, "values": values[:CELL_VALUES], "more": len(values) > CELL_VALUES})
+            return {"name": " ".join(row["name"].split()), "subject_key": row["subject_key"],
+                    "sort_key": row["position"], "cells": record_cells}
+
+        return rows, project, lambda item: [item["sort_key"], item["subject_key"], "records"]
