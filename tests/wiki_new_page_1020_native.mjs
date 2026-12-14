@@ -140,11 +140,26 @@ try {
   const pixels = await readPixels();
   assert.equal(pixels.length, 2);
   assert.notDeepEqual(pixels[0], pixels[1]);
+  const blockingPage = await page.context().newPage();
+  const blockingFrame = await site(blockingPage);
+  await page.bringToFront();
   await note.fill('The last input stays with this draft.');
   await note.press('Escape');
   await discard.waitFor();
   await page.screenshot({ path: join(output, 'desktop-draft-undo.png') });
+  await blockingFrame.getByRole('button', { name: '＋ New page', exact: true }).click();
+  await blockingPage.getByRole('dialog', { name: 'New page' }).waitFor();
+  await page.bringToFront();
   await restoreDraft();
+  const blockedUndo = page.locator('.release-toast').filter({ hasText: 'Couldn’t restore the draft.' });
+  await blockedUndo.waitFor();
+  assert.equal(await sheet.isVisible(), false);
+  const retryUndo = blockedUndo.getByRole('button', { name: 'Undo', exact: true });
+  await retryUndo.waitFor({ timeout: 1500 });
+  await blockingPage.close();
+  await page.waitForFunction(async () => (await navigator.locks.query()).held.every(
+    lock => !lock.name.includes('"kind":"wiki-page-create"')));
+  await retryUndo.click();
   assert.equal(await name.inputValue(), 'Draft at the pier');
   assert.equal(await note.inputValue(), 'The last input stays with this draft.');
   assert.equal(await sheet.getByLabel('Other kind').inputValue(), 'Field log');
@@ -161,7 +176,7 @@ try {
   assert.equal(await name.inputValue(), '');
   assert.equal(await note.inputValue(), '');
   assert.equal(await sheet.locator('img').count(), 0);
-  report.verified.push('Untouched Cancel stays quiet, Escape Undo restores text, custom kind and both pictures, and expiration clears the draft');
+  report.verified.push('Untouched Cancel stays quiet. Undo retries after a second tab releases the New page journal and restores text, kind and both pictures. Expiration clears the draft.');
   const activeKind = sheet.locator('button[data-kind][aria-pressed=true]');
   assert.equal(await activeKind.count(), 0);
   for (const [words, kind] of [

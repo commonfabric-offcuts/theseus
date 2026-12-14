@@ -121,11 +121,26 @@ try {
   await dialog.getByLabel('Question 2', { exact: true }).fill('When does the water reach the boardwalk?');
   await dialog.getByLabel('How often').selectOption('nightly');
   await dialog.getByLabel('Recording').selectOption('ask');
+  const blockingPage = await desktop.newPage();
+  await site(blockingPage);
+  await page.bringToFront();
   await dialog.getByLabel(/^Tell .* what to look into/).fill('Start with last year’s survey.');
   await dialog.getByLabel(/^Tell .* what to look into/).press('Escape');
   await discard.waitFor();
   await page.screenshot({ path: join(output, 'learns-draft-undo.png') });
+  await blockingPage.getByRole('button', { name: '＋ New wiki…' }).click();
+  await blockingPage.getByRole('dialog', { name: 'New wiki' }).waitFor();
+  await page.bringToFront();
   await restoreDraft();
+  const blockedUndo = page.locator('.release-toast').filter({ hasText: 'Couldn’t restore the draft.' });
+  await blockedUndo.waitFor();
+  assert.equal(await dialog.isVisible(), false);
+  const retryUndo = blockedUndo.getByRole('button', { name: 'Undo', exact: true });
+  await retryUndo.waitFor({ timeout: 1500 });
+  await blockingPage.close();
+  await page.waitForFunction(async () => (await navigator.locks.query()).held.every(
+    lock => !lock.name.includes('"kind":"wiki-create"')));
+  await retryUndo.click();
   assert.equal(await dialog.getByLabel('Name').inputValue(), 'Tidal habitats');
   assert.equal(await dialog.getByRole('radio', { name: /Learns a subject/ }).isChecked(), true);
   assert.equal(await dialog.getByLabel('Question 1', { exact: true }).inputValue(), 'Which grasses survive the spring tide?');
@@ -133,7 +148,7 @@ try {
   assert.equal(await dialog.getByLabel('How often').inputValue(), 'nightly');
   assert.equal(await dialog.getByLabel('Recording').inputValue(), 'ask');
   assert.equal(await dialog.getByLabel(/^Tell .* what to look into/).inputValue(), 'Start with last year’s survey.');
-  report.checks.push('Untouched Cancel stays quiet, an expired Wiki draft clears, and Escape Undo restores the complete Learns form');
+  report.checks.push('Untouched Cancel stays quiet and an expired Wiki draft clears. Undo retries after a second tab releases the New wiki journal and restores the complete Learns form.');
   assert.equal(await dialog.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(23, 29, 32)');
   assert.equal(await dialog.getByLabel('Who researches').evaluate(el => getComputedStyle(el).appearance), 'none');
   const actionBounds = await create.boundingBox();

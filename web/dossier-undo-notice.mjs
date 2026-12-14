@@ -42,7 +42,7 @@ export function dossierUndoNotice(doc, words, undo, label = 'Undo ⌘Z', dossier
 }
 
 export function showDossierUndo(doc, words, undo, title, label = 'Undo ⌘Z', { duration = DOSSIER_UNDO_MS,
-  expired = () => {}, stack, preserveFocus = false, onNotice, afterNavigation } = {}) {
+  expired = () => {}, stack, preserveFocus = false, onNotice, afterNavigation, dismissOnUndo = true } = {}) {
   if (!doc?.body) return;
   const containerIn = parent => {
     if (!stack) return parent;
@@ -60,7 +60,10 @@ export function showDossierUndo(doc, words, undo, title, label = 'Undo ⌘Z', { 
     notice.remove();
     if (stack && container && !container.childElementCount) container.remove();
   };
-  const notice = dossierUndoNotice(doc, words, undo && (() => { dismiss(); undo(); }), label, title);
+  const notice = dossierUndoNotice(doc, words, undo && (() => {
+    if (dismissOnUndo) dismiss();
+    undo();
+  }), label, title);
   if (preserveFocus) notice.querySelector('button')?.addEventListener('mousedown', event => event.preventDefault());
   const timer = setTimeout(() => { dismiss(); expired(); }, duration);
   let modal;

@@ -12,34 +12,61 @@ export function offerWikiDraftUndo(doc, binding, draft, reopen, navigation, word
   notices.set(doc, scoped);
   const scope = JSON.stringify(binding);
   scoped.get(scope)?.();
-  let dismiss;
+  let dismiss, superseded = false;
   const forget = () => {
     draft = null;
     reopen = null;
-    if (scoped.get(scope) === clear) scoped.delete(scope);
+    if (scoped.get(scope) === replace) scoped.delete(scope);
   };
   const clear = () => { dismiss?.(); forget(); };
+  const replace = () => {
+    superseded = true;
+    clear();
+  };
+  let status, button;
   dismiss = showDossierUndo(doc, words, async () => {
+    if (!draft || button.disabled) return;
     const snapshot = draft;
     const open = reopen;
-    forget();
-    if (!snapshot) return;
+    button.disabled = true;
+    let newerDraft;
     try {
       const journal = await notebookStore(binding, doc.defaultView);
       try {
-        if (await journal.get()) throw Error('This sheet already has a newer draft.');
-        await journal.put(snapshot);
+        newerDraft = Boolean(await journal.get());
+        // Expiry or a replacement notice may have cleared this snapshot
+        // while device storage was opening.
+        if (draft !== snapshot) return;
+        if (!newerDraft) await journal.put(snapshot);
       } finally {
         await journal.close();
       }
-    } catch (error) {
-      showDossierUndo(doc, 'Couldn’t restore the draft. ' + error.message, null, undefined, undefined, options);
+    } catch {
+      if (draft !== snapshot) return;
+      status.textContent = 'Couldn’t restore the draft. Try Undo again.';
+      button.disabled = false;
+      return;
+    }
+    // A restore already written remains a success if the toast timed out
+    // while the write settled. Leave any subsequent notice in place.
+    const current = scoped.get(scope);
+    if (superseded || (current && current !== replace)) return;
+    clear();
+    if (newerDraft) {
+      showDossierUndo(doc, 'Couldn’t restore the draft. This sheet already has a newer draft.',
+        null, undefined, undefined, options);
       return;
     }
     const reopened = await Promise.resolve(navigation).then(open).catch(() => false);
     if (!reopened) {
       showDossierUndo(doc, 'Draft restored. Reopen the sheet to continue.', null, undefined, undefined, options);
     }
-  }, undefined, 'Undo', { ...options, expired: forget, afterNavigation: navigation });
-  scoped.set(scope, clear);
+  }, undefined, 'Undo', {
+    ...options, expired: forget, afterNavigation: navigation, dismissOnUndo: false,
+    onNotice: notice => {
+      status = notice.querySelector('[role=status]');
+      button = notice.querySelector('button');
+    },
+  });
+  scoped.set(scope, replace);
 }

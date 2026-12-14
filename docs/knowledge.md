@@ -265,8 +265,10 @@ Esc and Cancel discard local writing from New page and New wiki. Opening a
 matching page from New page also discards that draft. A sheet with writing
 or pictures offers **Page draft discarded · Undo** or **Wiki draft discarded ·
 Undo** for six seconds. Undo reopens the sheet with its fields and local
-images. A blank sheet closes quietly. A sent Create awaiting confirmation
-stays in the device journal for readback.
+images. When device storage is temporarily unavailable, Undo can be tried
+again within the original six seconds. A newer draft in the same sheet is
+kept. A blank sheet closes quietly. A sent Create awaiting confirmation stays
+in the device journal for readback.
 
 `knowledge_page` takes `page_id` and returns `page` plus paged `items`
 with the readable fact values and their revisions. Pass `history: true` to
