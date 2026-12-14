@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+from argparse import ArgumentTypeError
+from datetime import date
+
+
+EPOCH = date(1970, 1, 1)
+DAY_MS = 86_400_000
+
+
+GUIDE = """Make a Wiki from the person's request
+
+1. Use the request's topic. Reuse the intended Wiki if one exists.
+   wiki create TOPIC --name NAME --purpose keeps
+   Use learns for ongoing research. Use --keeper AGENT and --approve-first
+   when requested. Use a topic you manage. If Core refuses, ask the manager.
+2. Give each thing its own page and check that it appears in Contents.
+   page new --wiki WIKI --name NAME --kind KIND
+   wiki contents WIKI
+3. Put one claim in each fact. Repeat field labels such as Status, Cost, or
+   Opens. Use the person's categories, such as have, sold, and want.
+   know add TOPIC --subject SUBJECT --sources '[{"kind":"message","ref":"MESSAGE"}]' WORDS
+   fact place FACT --page PAGE --section SECTION --field FIELD --expected REVISION
+   Keep guesses attributed and give --unchecked when adding a guess. Use
+   --date YYYY-MM-DD for a known calendar date. If the Wiki asks before
+   recording, use know propose with a source and placement instead.
+4. Put work on its own page in a section such as Someday.
+   task add PAGE --section Someday --subject SUBJECT --sources JSON WORDS
+   Use --from NAME when the person says who can provide something. Use
+   know propose --task for work that needs approval.
+
+File existing Notebook material
+
+Read the source with note read ITEM. Create the Wiki pages in Contents.
+Offer one claim at a time, citing a unique exact passage from the source.
+know propose WIKI TOPIC --note ITEM --quote QUOTE --subject SUBJECT --words WORDS --page PAGE --section SECTION --field FIELD --why REASON
+The offer links to the saved Notebook revision. Verify it with wiki proposed
+WIKI. Check the current facts with page show PAGE.
+
+Choose a view for the facts already on a page
+
+page view PAGE --section Milestones --kind timeline
+page view PAGE --section Supplies --kind checklist
+page view PAGE --section Costs --kind table --rows records --column Price
+Read a section setting with page view PAGE --section SECTION. Use --expected
+REVISION to change it. Add --wiki WIKI when you want to read the rows.
+
+For a Wiki that learns a subject
+
+1. Answer each opening question first, in one sentence, and keep it current.
+2. Use one subject per thing, such as a place, product, or rule.
+3. Use short values under the same labels. Keep explanations in the fact's words.
+4. Use the statuses open, being built, proposed, planned, and closed.
+5. Use a date when known. For a known event without a date, use Opens with
+   the value "No date yet".
+6. Keep disagreeing sources as two sourced facts and mark the disagreement.
+7. Say what readers can do and by when, including a deadline if known.
+
+Facts for the front page go on Home.
+
+Describe what you made in the person's ordinary words."""
+
+
+def iso_day(value):
+    try:
+        day = date.fromisoformat(value)
+        if day.isoformat() == value and day >= EPOCH:
+            return (day - EPOCH).days * DAY_MS
+    except ValueError:
+        pass
+    raise ArgumentTypeError("Use a calendar date in YYYY-MM-DD format on or after 1970-01-01")
+
+
+def shown_day(value):
+    if value is None:
+        return "Undated"
+    ordinal = EPOCH.toordinal() + value // DAY_MS
+    # Raw Core writes can contain dates beyond the range of a calendar day.
+    return date.fromordinal(ordinal).isoformat() if ordinal <= date.max.toordinal() else f"{value} ms since epoch"
