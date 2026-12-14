@@ -1208,9 +1208,9 @@ data draft independent.
 the current facts placed on the readable page. A readable fact with no
 threads returns zero. Unplaced, retired, and unrelated facts are omitted.
 The Wiki uses this view to refresh visible badges after a topic change,
-including rows loaded through More facts. The refresh also updates an open
-discussion through its oldest loaded page, leaving the fact rows and
-composer in place.
+including rows loaded through More facts. An open discussion refreshes
+through its oldest loaded message. More messages opens the older history.
+The fact rows and composer stay in place.
 
 The Wiki can request `discussions: true` on `knowledge_page` for visible
 dossier counts on the returned page of facts. A named `fact_id` can land

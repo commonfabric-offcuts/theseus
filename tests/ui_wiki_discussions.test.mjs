@@ -177,6 +177,54 @@ test('a live discussion refresh keeps loaded pages and renders only the verified
   assert.equal(active.button.textContent, '💬 1');
 });
 
+test('a live refresh leaves older messages behind More even when its boundary moves off the first page', async () => {
+  const doc = miniDocument();
+  const list = doc.createElement('div');
+  let newest = 48;
+  const removed = new Set();
+  const readable = seq => ({ message_id: `m-${seq}`, seq });
+  const expected = (first, last) => Array.from({ length: last - first + 1 }, (_, index) => String(first + index));
+  const discussion = new WikiDiscussions({
+    button: (label, onclick) => Object.assign(doc.createElement('button'), { textContent: label, onclick }),
+    view: async (name, args) => {
+      if (name === 'topic_messages') {
+        return { items: args.message_ids.map(id => ({ id, seq: Number(id.slice(2)) })) };
+      }
+      const start = args.cursor ? args.cursor[0] - 1 : newest;
+      const items = Array.from({ length: start }, (_, index) => readable(start - index))
+        .filter(item => !removed.has(item.seq)).slice(0, args.limit);
+      const last = items.at(-1);
+      return {
+        topic_id: 't1', kind: 'fact', ref: 'fact-1', thread_count: 1, items,
+        next_cursor: last.seq > 1 ? [last.seq, last.message_id] : null,
+      };
+    },
+  }, {
+    message: item => Object.assign(doc.createElement('article'), { textContent: String(item.seq) }),
+  });
+  const active = {
+    subject: { ref: 'fact-1', kind: 'fact', topicId: 't1', label: 'Survey' },
+    button: doc.createElement('button'), abort: new AbortController(), current: () => true, status: {}, list,
+  };
+  discussion.active = active;
+  const shown = () => [...list.querySelectorAll('article')].map(card => card.textContent);
+  await discussion.load(active);
+  assert.deepEqual(shown(), expected(33, 48));
+  for (const reply of [49, 50]) {
+    newest = reply;
+    await discussion.refresh();
+    assert.deepEqual(shown(), expected(33, reply));
+    assert.deepEqual(active.next, [33, 'm-33']);
+  }
+  removed.add(33);
+  await discussion.refresh();
+  assert.deepEqual(shown(), expected(34, 50));
+  assert.deepEqual(active.next, [33, 'm-33']);
+  await discussion.more(active);
+  assert.deepEqual(shown(), [...expected(17, 32), ...expected(34, 50)]);
+  assert.deepEqual(active.next, [17, 'm-17']);
+});
+
 test('More waits for a live refresh, then reads oversized replies in smaller named batches', async () => {
   const doc = miniDocument();
   const list = doc.createElement('div');
@@ -215,7 +263,7 @@ test('More waits for a live refresh, then reads oversized replies in smaller nam
   assert.equal(firstMore.textContent, 'More messages');
   release();
   await Promise.all([refresh, more]);
-  assert.deepEqual([...list.querySelectorAll('article')].map(card => card.textContent), ['1', '2', '3', '4', '5', '6']);
+  assert.deepEqual([...list.querySelectorAll('article')].map(card => card.textContent), ['2', '3', '4', '5', '6']);
 });
 
 test('the first unchanged question refresh leaves an open actions menu in place', () => {

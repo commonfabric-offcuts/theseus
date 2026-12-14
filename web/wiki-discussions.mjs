@@ -248,8 +248,8 @@ export class WikiDiscussions {
     const matches = () => current() && active.request === request;
     try {
       const messages = cursor ? new Map(active.messages) : new Map();
-      const oldest = cursor ? null : active.oldest;
-      let count, last = cursor ? active.oldest : null, next = cursor;
+      const boundary = cursor ? null : active.boundary;
+      let count, last, next = cursor;
       do {
         const answer = await frame.view('knowledge_subject_messages', {
           topic_id: subject.topicId, kind: subject.kind, ref: subject.ref, limit: pageSize, ...(next ? { cursor: next } : {}),
@@ -258,7 +258,8 @@ export class WikiDiscussions {
         if (answer.topic_id !== subject.topicId || answer.kind !== subject.kind || answer.ref !== subject.ref)
           throw Error('This discussion belongs to a different subject.');
         if (!next) count = answer.thread_count;
-        const ids = answer.items.map(item => item.message_id);
+        const rows = boundary ? answer.items.filter(item => item.seq >= boundary[0]) : answer.items;
+        const ids = rows.map(item => item.message_id);
         const pages = await readNamedMessagePages(ids, batch => frame.view('topic_messages', {
           topic_id: subject.topicId, message_ids: batch,
         }, abort.signal, matches), matches);
@@ -269,11 +270,16 @@ export class WikiDiscussions {
             if (admitted.has(item.id) && !item.withheld && !item.removal && !item.withdrawal) messages.set(item.id, item);
           }
         }
-        last = answer.items.at(-1)?.seq ?? last;
+        last = answer.items.at(-1) ?? last;
         next = answer.next_cursor;
-        // A live refresh should keep the older messages already loaded.
-      } while (next && oldest != null && last > oldest);
-      active.oldest = last;
+      } while (next && boundary && last.seq > boundary[0]);
+      if (boundary) {
+        // The crossing page may include older rows the reader has not opened.
+        // Continue from the original boundary, even if its message was removed.
+        next = next || last?.seq < boundary[0] ? boundary : null;
+      } else if (last) {
+        active.boundary = [last.seq, last.message_id];
+      }
       active.next = next;
       active.messages = messages;
       if (!cursor) this.paintCount(button, count, subject.label, countedAt);
