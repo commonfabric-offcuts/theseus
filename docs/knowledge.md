@@ -424,6 +424,13 @@ and topic, and reports off while the keeper has no active participation.
 Ordinary removal clears a running mode. Rejoining as a participant requires
 a fresh mode choice. These settings record intent for the keeper to use.
 
+The topic menu finds the outcome's available Keeps Wiki keepers in
+`knowledge_wiki_setup` on demand and reads the selected keeper's effective
+mode and topic revision from `knowledge_reading_mode`. The Wiki Home
+uses `can_update` and `reachable_keeper_name` from `knowledge_wiki` and
+saves only `keeps` at the topic revision it read. The keeper picker uses
+`wiki.keeper_name` for the configured keeper, including an unavailable keeper.
+
 `search` accepts `wiki_id` as a scope for Wiki pages and their current facts.
 It matches the indexed Wiki membership for each page across topics and
 outcomes. Every result checks the source outcome's current access.
@@ -501,6 +508,9 @@ Review (default), Record all and Skip tonight. Choosing Skip tonight
 answers the Ask and leaves the facts Proposed. Existing Record commands
 record the person's selection. The keeper uses `wiki.ran` and sets its next
 wake through the existing scheduling tools.
+
+Post the nightly Ask in the Keeps Wiki's topic and name the Wiki as its
+data subject. After Review commits, it opens that Wiki's Tonight queue.
 
 `knowledge_page_dossiers` takes `page_id` and an optional `cursor` and
 `limit`. Work on this uses its paged list of readable public dossiers that

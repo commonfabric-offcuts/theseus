@@ -133,6 +133,7 @@ export class WikiKeeper {
       const words = `${id ? name : 'No one'} ${verb} this wiki now`;
       const undo = attempt.previous && (() => this.change(attempt.previous, result.topic_revision));
       this.notice = showDossierUndo(this.doc, words, undo, undefined, 'Undo');
+      if (this.wiki.purpose === 'keeps') void this.refresh();
     } catch (error) {
       if (error.recorded) this.pending.delete(this.key);
       if (!this.current()) return;
