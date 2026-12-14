@@ -943,12 +943,13 @@ const restartable = renewals => {
   // reopen: the real one lets its socket go and says the feed is down until a new one answers.
   const live = { ...stream(), wakes: 0, reopens: 0, token: null, start() {}, wake() { this.wakes++; }, reopen() { this.reopens++; this.emit({ kind: 'state', state: 'down' }); } };
   const answers = [];
+  let sessionNumber = 0;
   const f = fixture('https://fixture/?topic=t1', {
     Live: class { constructor({ token }) { live.token = token; return live; } },
     // 'renewed' gives the page's reads a new session, as the real renewal does.
     SessionRenewal: class { constructor(options) { renewals.push(options); this.api = options.api; }
       // The server answering with its session is an answer, as session-renewal.mjs records it.
-      renew() { const answer = answers.shift() ?? null; if (answer) apiExports.answered(); if (answer === 'renewed') this.api.token = 'session-' + renewals.length + '-' + answers.length; return Promise.resolve(answer); } } });
+      renew() { const answer = answers.shift() ?? null; if (answer) apiExports.answered(); if (answer === 'renewed') this.api.token = 'session-' + (++sessionNumber); return Promise.resolve(answer); } } });
   f.bootstrap.transport = { ...f.bootstrap.transport, live: { version: 2, path: '/api/live', protocol: 'theseus-live.v1' } };
   return { f, live, answers };
 };
