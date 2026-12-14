@@ -33,7 +33,11 @@ person’s own words. Use the commands in this order.
    the person gave you. For example, keep have, sold, and want separate in
    each page’s Status field. Create pages for named things as they arrive.
 3. Write one sourced claim at a time with `aim-next know add TOPIC`, then
-   file it with `aim-next fact place FACT --page PAGE --field FIELD --section SECTION --expected REVISION`.
+   file it with `aim-next fact place FACT --page PAGE --section SECTION --field FIELD --value VALUE --expected REVISION`.
+   `--value` is the short answer a page and its tables show under the field, such as
+   `--field Year --value '1990?'`. Without it they show the whole sentence. Put key
+   facts in the section About. Offer what nobody knows yet as an open question with
+   `know propose --question`.
    Use the Wiki's owning topic and the message that supplied the claim as
    its source. Cite the Wiki request in the first facts it supplied. Keep guesses
    in the person's words and use `--unchecked`

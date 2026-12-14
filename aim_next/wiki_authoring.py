@@ -23,14 +23,18 @@ GUIDE = """Make a Wiki from the person's request
    wiki contents WIKI
    Use a short kind such as Bicycle. Use page kinds WORKSPACE to see
    kinds already in use.
-3. Put one claim in each fact. Repeat field labels such as Status, Cost, or
-   Opens. Use the person's categories, such as have, sold, and want.
+3. Put one claim in each fact, and give it a short value. The page and its
+   tables show the value under the field, such as Year: 1990?. The sentence
+   shows in the text. Repeat field labels such as Status, Cost, or Opens. Use
+   the person's categories, such as have, sold, and want. Put key facts in
+   the section About.
    know add TOPIC --subject SUBJECT --sources '[{"kind":"message","ref":"MESSAGE"}]' WORDS
-   fact place FACT --page PAGE --section SECTION --field FIELD --expected REVISION
+   fact place FACT --page PAGE --section About --field Year --value '1990?' --expected REVISION
    Cite the request in the first facts it supplied. Keep guesses attributed
    and use --unchecked "Owner's estimate" or another reason. Use --date
    YYYY-MM-DD for a known date. If the Wiki asks before recording, use
-   know propose with a source and placement instead.
+   know propose with a source and placement instead. Offer what nobody
+   knows yet as an open question with know propose --question.
 4. Put work on the page for the thing it belongs to, in a section such
    as Someday.
    task add PAGE --section Someday --subject SUBJECT --sources JSON WORDS
