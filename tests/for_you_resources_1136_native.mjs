@@ -31,16 +31,28 @@ try {
   const first = row(ids.root);
   const strip = first.locator('.for-you-question-resources');
   const press = locator => phone ? locator.tap() : locator.click();
-  const reads = new Map();
-  let lastMedia, allowSource, allowMedia;
+  const requests = new Map(), reads = new Map();
+  let lastMedia, allowSource, allowMedia, busyOnRemoval = false;
+  const sourceId = request => {
+    if (!request.url().endsWith('/api/view') || request.method() !== 'POST' ||
+        request.headers()['x-aim-read-class'] !== 'background') return null;
+    const body = request.postDataJSON();
+    return body.name === 'source' ? body.args?.source_ref?.id : null;
+  };
+  page.on('response', response => {
+    const id = sourceId(response.request());
+    if (id && response.ok()) reads.set(id, (reads.get(id) ?? 0) + 1);
+  });
   const sourceHeld = new Promise(resolve => { allowSource = resolve; });
   const mediaHeld = new Promise(resolve => { allowMedia = resolve; });
   await page.route('**/api/view', async route => {
-    const request = route.request().postDataJSON();
-    const id = request.name === 'source' && route.request().headers()['x-aim-read-class'] === 'background' &&
-      request.args?.source_ref?.id;
-    if (id) reads.set(id, (reads.get(id) ?? 0) + 1);
-    if (id === ids.main && reads.get(id) === 1) await sourceHeld;
+    const id = sourceId(route.request());
+    if (id) requests.set(id, (requests.get(id) ?? 0) + 1);
+    if (id === ids.main && requests.get(id) === 1) await sourceHeld;
+    if (id === ids.main && busyOnRemoval) {
+      busyOnRemoval = false;
+      return route.fulfill({ status: 503, json: { error: { code: 'SERVER_BUSY', message: 'Fixture read lane busy' } } });
+    }
     return route.continue();
   });
   await page.route('**/api/media/read', async route => {
@@ -57,7 +69,7 @@ try {
   await press(opener);
   await first.getByRole('button', { name: /^Keep/ }).waitFor();
   assert.equal(await strip.isVisible(), false, 'the question and choices paint while the full source is held');
-  assert.equal(reads.has(ids.offscreen), false, 'an offscreen card has made no source read');
+  assert.equal(requests.has(ids.offscreen), false, 'an offscreen card has made no source read');
   allowSource();
 
   const reserved = strip.locator('span[data-attachment-menu]').first();
@@ -82,7 +94,7 @@ try {
     return node.textContent;
   })), ['Plan 1', 'Plan 2', 'Plan 3', 'preview-1.png', 'preview-2.png', 'preview-3.png', '+2', 'FILEworkshop.txt']);
   assert.equal(reads.get(ids.main), 1);
-  assert.equal(reads.has(ids.offscreen), false);
+  assert.equal(requests.has(ids.offscreen), false);
   assert.equal(await panel.locator('.for-you-question-resources:visible').count(), 1, 'text-only cards omit the row');
 
   const noAnswer = async () => {
@@ -131,6 +143,8 @@ try {
     outcomeStrip = outcomePanel.locator(`[data-dossier="${ids.root}"] .for-you-question-resources`);
     await outcomeStrip.getByRole('button', { name: 'Open workshop.txt in a new tab' }).waitFor();
   }
+  const attemptsBeforeRemoval = requests.get(ids.main);
+  busyOnRemoval = true;
   await control({ method: 'for-you-resource-remove', file: ids.remove });
   const removedFile = list => list.getByRole('button', { name: 'Open workshop.txt in a new tab' });
   await removedFile(strip).waitFor({ state: 'detached' });
@@ -138,7 +152,8 @@ try {
   await strip.getByRole('link', { name: 'preview-1.png' }).waitFor();
   if (outcomeStrip) await outcomeStrip.getByRole('link', { name: 'preview-1.png' }).waitFor();
   assert.equal(await strip.locator('.for-you-more-pictures').textContent(), '+2');
-  assert.equal(reads.get(ids.main), 3, 'file removal revalidates the source even when the message revision stays the same');
+  assert.ok(requests.get(ids.main) >= attemptsBeforeRemoval + 2, 'a busy request is retried');
+  assert.equal(reads.get(ids.main), 3, 'file removal revalidates the source once at the same message revision');
   assert.equal(await first.isVisible(), true);
   assert.equal(await page.locator('.card-reply-composer:visible').count(), 0);
   assert.deepEqual(faults, []);
