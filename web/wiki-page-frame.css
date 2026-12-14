@@ -222,6 +222,16 @@
 .wiki-section-facts:not([data-fields]) .wiki-section-fields {
   display: none;
 }
+.wiki-concept-sources { margin: 0; padding: 0; list-style: none; }
+.wiki-concept-sources li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .3rem .7rem;
+  padding-block: .6rem;
+  border-block-end: 1px solid var(--knowledge-line);
+  overflow-wrap: anywhere;
+}
 .wiki-pinned-facts {
   margin-block: .85rem 1.05rem;
   padding: .65rem .95rem .15rem;

@@ -1354,7 +1354,8 @@ def main():
                         answer = save_note(command, request["page"])
                     elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_setup":
                         from wiki_research_home_1028 import research_home_fixture
-                        answer = research_home_fixture(command, store, path, actor, sources[0]["id"])
+                        answer = research_home_fixture(command, store, path, actor, sources[0]["id"],
+                                                       concept_details=request.get("concept_details", False))
                     elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_questions":
                         batch = request["batch"]
                         answer = command("knowledge.wiki_questions", f"1142-questions-{batch}",

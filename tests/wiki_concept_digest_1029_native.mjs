@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { fixtureControl } from './fixture_control.mjs';
+
+const engine = process.env.AIM_ENGINE ?? 'chromium';
+const { [engine]: browserType } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
+const output = process.argv[2];
+await mkdir(output, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
+  '--wiki-research-home-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+let browser;
+try {
+  const { origin } = await control({ method: 'ready' });
+  const seeded = await control({ method: 'wiki_research_home_setup', concept_details: true });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  const width = Number(process.env.W ?? 1280);
+  const look = process.env.LOOK ?? 'black';
+  const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 600,
+    hasTouch: width < 600, colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
+  await context.addInitScript(theme => localStorage.setItem('theseus-look', theme), look);
+  const page = await context.newPage();
+  const reads = [], faults = [];
+  page.on('pageerror', error => faults.push(error.message));
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/view') reads.push(request.postDataJSON().name);
+  });
+  const press = control => width < 600 ? control.tap() : control.click();
+  const frame = page.locator('.wiki-page-frame');
+  await page.goto(origin + '/?topic=' + seeded.find_out_topic);
+  await page.locator('body[data-ready=true]').waitFor();
+  assert.ok(!reads.some(name => name === 'knowledge_wiki_sections' || name === 'knowledge_page_sources'));
+  const update = page.locator('.message-preview').filter({ hasText: 'Updated 2 pages' });
+  const link = update.getByRole('link', { name: 'Tidal flow', exact: true });
+  await press(link);
+  const heading = frame.getByRole('heading', { name: 'Tidal flow', exact: true });
+  await heading.waitFor();
+  const tabs = frame.getByRole('tablist', { name: 'Page sections' }).getByRole('tab');
+  assert.deepEqual(await tabs.allTextContents(), ['What it is', 'Evidence', 'Sources', 'Notes']);
+  const panel = frame.getByRole('tabpanel');
+  await panel.getByText('Tidal flow is the movement of water with the tides.').waitFor();
+  await press(tabs.getByText('Evidence', { exact: true }));
+  const evidence = panel.getByRole('table');
+  await evidence.waitFor();
+  assert.deepEqual(await evidence.getByRole('columnheader').allTextContents(), ['Claim', 'Strength', 'Source']);
+  const claim = evidence.getByRole('button', { name: 'The spring tide reached the restored beds.' });
+  await claim.waitFor();
+  await evidence.getByText('Checked', { exact: true }).waitFor();
+  assert.equal(await evidence.getByRole('link', { name: 'Tide survey' }).getAttribute('href'), 'https://example.org/tides');
+  await page.screenshot({ path: join(output, 'concept-evidence.png') });
+  await press(tabs.getByText('Sources', { exact: true }));
+  await panel.getByText('Cited by 2 claims').waitFor();
+  assert.equal(await panel.getByRole('link', { name: 'Tide survey' }).count(), 1);
+  await page.screenshot({ path: join(output, 'concept-sources.png') });
+  await press(tabs.getByText('Notes', { exact: true }));
+  await panel.locator('.wiki-notes-editor').waitFor({ state: 'attached' });
+  await press(tabs.getByText('Evidence', { exact: true }));
+  await claim.waitFor();
+
+  await page.goto(origin + '/?topic=t1&message=' + seeded.digest);
+  const review = page.getByRole('button', { name: 'Review contested', exact: true }).filter({ visible: true });
+  await review.waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Pause research', exact: true }).filter({ visible: true }).count(), 1);
+  await press(review);
+  const disputed = frame.locator(`[data-question-id="${seeded.contested}"]`)
+    .getByRole('heading', { name: 'Did the inlet change?' });
+  await disputed.waitFor();
+  assert.equal(await disputed.evaluate(heading => heading === document.activeElement), true);
+  assert.deepEqual(faults, []);
+  await page.screenshot({ path: join(output, 'digest-contested.png') });
+  console.log(`Concept links, four tabs and digest choice passed in ${engine} at ${width} ${look}.`);
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  const result = await exit;
+  if (result.code !== 0) throw Error(errors());
+}

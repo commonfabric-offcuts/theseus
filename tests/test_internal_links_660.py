@@ -49,6 +49,26 @@ class InternalLinkCase(test_agent_verbs.AgentVerbCase):
             self.assertEqual(cover["payload"]["link"], "?topic=t1&page=n-draft-plan")
         self.assertEqual(self.source(self.memory_ref("n-draft-plan"))["title"], "A [plan]")
 
+    def test_wiki_page_link_checks_the_wiki_topic_and_each_recipient(self):
+        self.limited_destination(["agent-a"])
+        topic = {"topic_id": "t-shared-link"}
+        wiki_ids = [self.committed(self.command("wiki.create", {
+            "name": title, "purpose": "learns",
+        }, topic))["wiki_id"] for title in ("Research notes", "Unrelated Wiki")]
+        wiki, other = wiki_ids
+        page = self.committed(self.command("knowledge.wiki_questions", {
+            "questions": ["Does the inlet flood?"],
+        }, {"wiki_id": wiki}))["home_page_id"]
+        words = f"[Open findings](?topic=t-shared-link&wiki={wiki}&wiki_page={page})"
+        self.assertEqual(self.post(words)[0], 0)
+        for link in (words.replace("topic=t-shared-link", "topic=t1"), words.replace(wiki, other)):
+            code, _, err = self.post(link)
+            self.assertEqual(code, 2, err)
+            self.assertIn("LINK_UNOPENABLE", err)
+        code, _, err = self.post(words, "--tells", "agent-b")
+        self.assertEqual(code, 2, err)
+        self.assertIn("Recipient agent-b cannot open", err)
+
     def test_refuses_a_page_that_one_recipient_cannot_open_on_send_and_edit(self):
         self.committed(self.command("workspace.create", {
             "id": "w-private", "title": "Private", "purpose": "Fixture", "team": ["agent-a"],

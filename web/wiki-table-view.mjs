@@ -23,6 +23,26 @@ function node(doc, tag, text = '', className = '') {
   return element;
 }
 
+export function createTable(doc, label, columns) {
+  loadStyle(doc);
+  const scroller = node(doc, 'div', '', 'wiki-table-scroll');
+  scroller.tabIndex = 0;
+  scroller.setAttribute('role', 'region');
+  scroller.setAttribute('aria-label', label);
+  const table = node(doc, 'table');
+  const head = node(doc, 'thead'), headings = node(doc, 'tr');
+  for (const label of columns) {
+    const heading = node(doc, 'th', label);
+    heading.scope = 'col';
+    headings.append(heading);
+  }
+  head.append(headings);
+  const body = node(doc, 'tbody');
+  table.append(head, body);
+  scroller.append(table);
+  return { scroller, body };
+}
+
 function renderCell(doc, column, cell, openFact) {
   const td = node(doc, 'td');
   if (!cell?.values.length) {
@@ -46,26 +66,13 @@ function renderCell(doc, column, cell, openFact) {
 
 export function renderView({ host, view, items, hasMore, openFact, openPage }) {
   const doc = host.ownerDocument;
-  loadStyle(doc);
   const records = view.rows === 'records';
   const section = node(doc, 'div', '', 'wiki-table-view');
   const noun = records ? 'record' : 'option';
   const count = items.length.toLocaleString() + ' ' + noun + (items.length === 1 ? '' : 's') + (hasMore ? ' shown' : '');
   section.append(node(doc, 'p', count, 'wiki-table-count'));
-  const scroller = node(doc, 'div', '', 'wiki-table-scroll');
-  scroller.tabIndex = 0;
-  scroller.setAttribute('role', 'region');
-  scroller.setAttribute('aria-label', 'Wiki table');
-  const table = node(doc, 'table');
-  const head = node(doc, 'thead'), headings = node(doc, 'tr');
-  for (const label of [records ? 'Record' : view.filter?.page_kind || 'Page', ...view.columns]) {
-    const heading = node(doc, 'th', label);
-    heading.scope = 'col';
-    headings.append(heading);
-  }
-  head.append(headings);
-
-  const body = node(doc, 'tbody');
+  const { scroller, body } = createTable(doc, 'Wiki table',
+    [records ? 'Record' : view.filter?.page_kind || 'Page', ...view.columns]);
   for (const item of items) {
     const row = node(doc, 'tr');
     const name = node(doc, 'th', '', 'wiki-table-page');
@@ -90,8 +97,6 @@ export function renderView({ host, view, items, hasMore, openFact, openPage }) {
     row.append(empty);
     body.append(row);
   }
-  table.append(head, body);
-  scroller.append(table);
   section.append(scroller);
   host.querySelector(':scope > .wiki-table-view')?.remove();
   host.append(section);

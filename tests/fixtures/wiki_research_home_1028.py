@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 
 
-def research_home_fixture(command, store, path, person, source, *, include_home_access=True):
+def research_home_fixture(command, store, path, person, source, *, include_home_access=True, concept_details=False):
     keeper = "fixture-estuary-keeper"
     store().register_actor(keeper, "agent", "Kiran")
     workspace = {"workspace_id": "w1"}
@@ -75,13 +75,49 @@ def research_home_fixture(command, store, path, person, source, *, include_home_
         }, {"item_id": note}, {"item_revision": 1})
         assert saved["status"] == "committed", saved
     command("wiki.ran", "1028-ran", {}, target, sender=keeper)
+    contested = questions[1]["fact_id"]
+    options = ["Looks good", "Review contested"]
+    subjects = [{"kind": "wiki", "ref": wiki}]
+    summary = "The estuary surveys are ready. Anything to correct?"
+    concept = {}
+    if concept_details:
+        options.append("Pause research")
+        subjects.append({"kind": "fact", "ref": contested})
+        summary = "2 facts recorded, 0 new questions, 1 contested claim. Anything to correct?"
+        concept = seed_concept(command, topic, wiki, pages, keeper, person, questions[0]["fact_id"])
     digest = command("message.post", "1028-digest", {
-        "body": "The estuary surveys are ready. Anything to correct?", "intent": "ask",
-        "addressees": [person], "subjects": [{"kind": "wiki", "ref": wiki}],
+        "body": summary, "intent": "ask",
+        "addressees": [person], "subjects": subjects,
         "divergence_reason": "Fixture digest for the Research Home",
         "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [{
-            "actor_id": person, "text": "Anything to correct?", "options": ["Looks good", "Review contested"],
+            "actor_id": person, "text": "Anything to correct?", "options": options,
             "default": "Looks good", "reason": None,
         }]},
     }, topic, sender=keeper)["result"]["message_id"]
-    return {"wiki": wiki, "home": home, "keeper": keeper, "frontier": frontier, "digest": digest}
+    return {"wiki": wiki, "home": home, "keeper": keeper, "frontier": frontier, "digest": digest,
+            "contested": contested, **concept}
+
+
+def seed_concept(command, topic, wiki, pages, keeper, person, question):
+    page = pages[0]
+    for section, words in (("What it is", "Tidal flow is the movement of water with the tides."),
+                           ("Evidence", "The spring tide reached the restored beds.")):
+        fact = command("knowledge.add", "1029-" + section, {
+            "subject": "Tidal flow", "words": words,
+            "sources": [{"kind": "url", "ref": "https://example.org/tides", "label": "Tide survey"}],
+        }, topic)["result"]
+        placed = command("knowledge.place", "1029-place-" + section, {
+            "page_id": page, "section": section,
+        }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})["result"]
+        if section == "Evidence":
+            command("knowledge.confirm", "1029-checked", {}, {"fact_id": fact["fact_id"]},
+                    {"fact_revision": placed["fact_revision"]})
+    dossier = command("knowledge.research", "1029-find-out", {"question_id": question},
+                      {"workspace_id": "w1"})["result"]
+    reply = command("message.post", "1029-update", {
+        "body": (f"Updated 2 pages: [Tidal flow](?topic=t1&wiki={wiki}&wiki_page={page}), "
+                 f"[The early estuary survey](?topic=t1&wiki={wiki}&wiki_page={pages[1]}) ↗"),
+        "intent": "tell", "addressees": [person], "reply_to": dossier["message_id"],
+        "reply_without_quote": "The update concerns the whole research question.",
+    }, {"topic_id": dossier["topic"]["id"]}, sender=keeper)["result"]
+    return {"concept": page, "find_out_topic": dossier["topic"]["id"], "update": reply["message_id"]}

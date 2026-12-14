@@ -379,6 +379,7 @@ export class WikiPageFrame {
     this.closeFact();
     this.clearQuestionRows();
     this.pageId = null;
+    this.concept = null;
     this.homeAsPage = null;
   }
 
@@ -582,6 +583,12 @@ export class WikiPageFrame {
     if (current() && focus) this.pageBody.querySelector('h2')?.focus({ preventScroll: true });
   }
 
+  async reviewContested(questionId, current) {
+    await this.focusResearchOverview(false);
+    if (!current()) return false;
+    return this.researchHome?.reviewContested(questionId, current) ?? false;
+  }
+
   // Research Home lists only its own groups. Its ordinary page holds the other facts and Notes.
   async openPage(id, focus = false, read = null, initialSection = null, asPage = this.homeAsPage === id) {
     if (this.discussions && !await this.discussions.fold(false)) return;
@@ -621,10 +628,16 @@ export class WikiPageFrame {
         }
       }
       this.page = answer.page;
+      if (this.wiki.purpose === 'learns' && this.page.kind === 'concept') {
+        const concept = await import('./wiki-concept.mjs');
+        if (!current()) return;
+        this.concept = concept;
+      }
       this.sections = answer.items.map(section => section.name);
       this.sectionCursor = answer.next_cursor;
       if (initialSection && !this.sections.includes(initialSection)) this.sections.push(initialSection);
-      this.section = initialSection ?? this.sections.find(name => name !== 'Notes' && !(asPage && name === 'Open questions')) ??
+      this.section = initialSection ?? this.concept?.conceptSection('What it is', this.sections) ??
+        this.sections.find(name => name !== 'Notes' && !(asPage && name === 'Open questions')) ??
         this.sections.find(name => name !== 'Notes') ?? 'Notes';
       this.paintPage();
       if (focus) this.pageBody.querySelector('h2').focus({ preventScroll: true });
@@ -784,14 +797,18 @@ export class WikiPageFrame {
   }
 
   paintTabs(focus = false) {
-    const names = [...this.sections.filter(name => name !== 'Notes'), 'Notes'];
+    const names = this.concept?.conceptTabs(this.sections) ??
+      [...this.sections.filter(name => name !== 'Notes'), 'Notes'];
+    const sectionOf = name => this.concept?.conceptSection(name, this.sections) ?? name;
     this.tabs.replaceChildren();
     const tabs = names.map((name, index) => {
-      const tab = this.button(name, () => this.chooseSection(name), 'wiki-section-tab');
+      const section = sectionOf(name);
+      const tab = this.button(name, () => this.chooseSection(section), 'wiki-section-tab');
+      tab.dataset.section = section;
       tab.id = 'wiki-section-tab-' + index;
       tab.setAttribute('role', 'tab');
       tab.setAttribute('aria-controls', 'wiki-section-facts');
-      const selected = this.section === name;
+      const selected = this.section === section;
       tab.setAttribute('aria-selected', String(selected));
       tab.tabIndex = selected ? 0 : -1;
       if (selected) this.sectionList.setAttribute('aria-labelledby', tab.id);
@@ -799,7 +816,7 @@ export class WikiPageFrame {
         const direction = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
         if (!direction) return;
         event.preventDefault();
-        this.chooseSection(names[(index + direction + names.length) % names.length], true);
+        this.chooseSection(sectionOf(names[(index + direction + names.length) % names.length]), true);
       };
       return tab;
     });
@@ -835,7 +852,7 @@ export class WikiPageFrame {
       this.loadSection();
     }
     for (const tab of this.tabs.querySelectorAll('[role=tab]')) {
-      const selected = tab.textContent === name;
+      const selected = tab.dataset.section === name;
       tab.setAttribute('aria-selected', String(selected));
       tab.tabIndex = selected ? 0 : -1;
       if (selected) {
@@ -860,7 +877,7 @@ export class WikiPageFrame {
       if (action && !host.contains(action)) host.append(action);
     }
     this.closeFact();
-    if (this.sectionsWithViews.has(this.section)) return this.loadSection();
+    if (this.sectionsWithViews.has(this.section) || this.concept?.hasConceptView(this.section)) return this.loadSection();
   }
 
   clearSectionView() {
@@ -990,6 +1007,11 @@ export class WikiPageFrame {
     try {
       const readSection = read ?? ((name, args) => this.view(name, args, controller.signal, current));
       const canPaint = () => current() && !(refresh && this.discussions?.unprotected);
+      if (this.concept?.hasConceptView(section) && !this.fieldMode) {
+        await this.concept.loadConceptView(this, { page, section, list, cursor, read: readSection, current: canPaint, status });
+        if (canPaint() && refresh && this.card.cardSnapshot) await this.card.rereadCard(read);
+        return;
+      }
       if ((!cursor || this.sectionView) &&
           await this.loadConfiguredSection({ page, section, list, cursor, read: readSection, current: canPaint, status })) {
         if (canPaint()) {
@@ -1245,7 +1267,9 @@ export class WikiPageFrame {
       this.page = first.page;
       this.sections = shown;
       this.sectionCursor = cursor;
-      if (!shown.includes(this.section) && this.section !== 'Notes') {
+      const conceptSections = ['About', 'What it is', 'Evidence', 'Sources'];
+      if (!shown.includes(this.section) && this.section !== 'Notes' &&
+          !(this.concept && conceptSections.includes(this.section))) {
         this.section = shown.find(name => name !== 'Notes') ?? 'Notes';
       }
       if (changed) {

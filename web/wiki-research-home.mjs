@@ -382,6 +382,27 @@ export class ResearchHome {
     }
   }
 
+  async reviewContested(questionId, current) {
+    const group = this.groups.get('open_questions');
+    const active = () => this.active() && current();
+    const contested = () => questionId ? group.items.get(questionId) :
+      [...group.items.values()].find(item => item.status === 'contested');
+    let item = contested();
+    while (!item && group.cursor && active()) {
+      const cursor = group.cursor;
+      await this.more('open_questions');
+      if (cursor === group.cursor) break;
+      item = contested();
+    }
+    if (!active() || item?.status !== 'contested') return false;
+    const heading = group.drawn.get(item.id)?.row.querySelector('.research-home-question');
+    if (!heading?.isConnected) return false;
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: 'center' });
+    return true;
+  }
+
   command(kind, target, args, expected = {}) {
     return this.envelope({
       kind: 'knowledge.' + kind, target, args, expected,
