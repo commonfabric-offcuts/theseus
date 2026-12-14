@@ -21,7 +21,8 @@ const finishReads = async page => {
   const reads = pageReads.get(page);
   const expires = Date.now() + 4000;
   while (reads.size && Date.now() < expires) await new Promise(resolve => setTimeout(resolve, 40));
-  assert.equal(reads.size, 0, 'Wiki fixture still has reads in progress before navigation');
+  assert.equal(reads.size, 0, 'Wiki fixture still has reads in progress before navigation: ' +
+    [...reads].map(request => request.postDataJSON().name).join(', '));
 };
 try {
   const { origin } = await control({ method: 'ready' });
@@ -327,6 +328,10 @@ try {
   await restoreDraft();
   assert.equal(await name.inputValue(), 'Dr. Priya');
   report.verified.push('Open on an unfiled match moves the draft Undo into its Notes Reader and restores the original sheet');
+  await cancel.click();
+  await sheet.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Escape');
+  await page.locator('dialog:modal').waitFor({ state: 'hidden' });
   await finishReads(page);
   await page.close();
 
