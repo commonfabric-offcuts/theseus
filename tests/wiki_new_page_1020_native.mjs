@@ -23,7 +23,7 @@ try {
     activePage = page;
     await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
     page.setDefaultTimeout(9000);
-    page.on('pageerror', error => report.pageErrors.push(error.message));
+    page.on('pageerror', error => report.pageErrors.push({ message: error.message, stack: error.stack, phase: report.phase }));
     return page;
   };
   const site = async page => {
@@ -36,6 +36,7 @@ try {
     return frame;
   };
   const page = await wikiUI(1280, 900);
+  report.phase = 'desktop';
   const reads = [], modules = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
@@ -105,6 +106,7 @@ try {
   const desktop = await sheet.boundingBox();
   assert.ok(Math.abs(desktop.x + desktop.width / 2 - 640) < 1 &&
     Math.abs(desktop.y + desktop.height / 2 - 450) < 1, JSON.stringify(desktop));
+  assert.ok((await sheet.getByLabel('Instruct archivist').boundingBox()).width > desktop.width - 100);
   await page.screenshot({ path: join(output, 'desktop-sheet.png') });
 
   const uploads = [];
@@ -164,6 +166,7 @@ try {
   await page.close();
 
   const phone = await wikiUI(390, 750);
+  report.phase = 'phone';
   const phoneFrame = await site(phone);
   await phoneFrame.getByRole('button', { name: '＋ New page', exact: true }).click();
   const phoneSheet = phone.getByRole('dialog', { name: 'New page' });
@@ -174,10 +177,12 @@ try {
   const bounds = await phoneSheet.boundingBox();
   const footer = phoneSheet.locator('.wiki-new-actions');
   assert.ok(Math.abs(bounds.width - 390) < 1 && Math.abs(bounds.height - 750) < 1, JSON.stringify(bounds));
+  assert.ok((await phoneSheet.getByLabel('Instruct archivist').boundingBox()).width > bounds.width - 100);
   assert.equal(await footer.evaluate(node => getComputedStyle(node).position), 'sticky');
+  await phone.screenshot({ path: join(output, 'phone-sheet.png') });
   const before = await footer.boundingBox();
   const scrolled = await phoneSheet.locator('.wiki-new-body').evaluate(node => {
-    node.querySelector('textarea').style.height = '38rem';
+    Object.assign(node.querySelector('textarea').style, { height: '38rem', maxHeight: 'none' });
     node.scrollTop = node.scrollHeight;
     return node.scrollTop;
   });
@@ -185,14 +190,13 @@ try {
   const bottom = await footer.boundingBox();
   assert.ok(bottom.y + bottom.height <= 751, JSON.stringify(bottom));
   assert.ok(Math.abs(before.y - bottom.y) < 1);
-  await phone.screenshot({ path: join(output, 'phone-sheet.png') });
   await phoneSheet.getByLabel('Name', { exact: true }).press('Escape');
   await phoneSheet.waitFor({ state: 'hidden' });
   await phone.close();
-  assert.deepEqual(report.pageErrors, []);
   report.verified.push('The 390 px sheet fills the viewport, keeps Create at the bottom and closes with Escape');
 
   const recovery = await wikiUI(1280, 900);
+  report.phase = 'authority recovery';
   const recoveryFrame = await site(recovery);
   const recoveryOpen = recoveryFrame.getByRole('button', { name: '＋ New page', exact: true });
   const recoverySheet = recovery.getByRole('dialog', { name: 'New page' });

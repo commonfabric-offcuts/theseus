@@ -57,13 +57,16 @@
 .wiki-new-page .wiki-new-composer {
   position: static;
   display: grid;
+  grid-template: none / minmax(0, 1fr);
+  align-items: stretch;
   gap: .4rem;
   padding: .6rem;
   border: 1px solid var(--knowledge-line);
   border-radius: .55rem;
   background: var(--knowledge-paper);
 }
-.wiki-new-composer textarea { min-height: 6rem; resize: vertical; }
+.wiki-new-page .wiki-new-composer textarea { min-height: 6rem; max-height: 16rem; resize: vertical; }
+.wiki-new-previews:empty { display: none; }
 .wiki-new-help, .wiki-new-duplicates, .wiki-new-status { color: var(--knowledge-muted); font-size: .875rem; margin: 0; }
 .wiki-new-status:empty, .wiki-new-duplicates:empty, .wiki-new-used[hidden] { display: none; }
 .wiki-new-image { display: flex; gap: .5rem; align-items: center; margin-block: .3rem; font-size: .875rem; }
