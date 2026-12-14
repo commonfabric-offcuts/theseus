@@ -7,7 +7,7 @@ const modes = [
 ];
 
 export async function wikiSettingReceipt(send, request) {
-  const { wikiReceipt } = await import('./wiki-new-page.mjs');
+  const { wikiReceipt } = await import('./wiki-receipt.mjs');
   return wikiReceipt(async command => {
     try { return await send(command); }
     catch (error) {
