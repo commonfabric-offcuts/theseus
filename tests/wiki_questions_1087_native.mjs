@@ -42,7 +42,7 @@ try {
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     return receipt.result;
   });
-  const question = words => page.locator('.wiki-section-fact').filter({ hasText: words });
+  const question = words => page.locator('.wiki-section-fact:visible').filter({ hasText: words });
   const button = (row, name) => row.getByRole('button', { name, exact: true });
   const undo = () => page.locator('.card-reply-undo-tray').getByRole('button', { name: 'Undo', exact: true });
   const known = question('Which berth does the ferry use?');

@@ -446,9 +446,13 @@ class WikiPages(WikiNotes, WikiFactLinks):
         sources = args.get("sources", False)
         if type(sources) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Sources must be true or false")
+        pinned = args.get("pinned")
+        if "pinned" in args and type(pinned) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Pinned must be true or false")
         limit = _page_size({"limit": 20, **args})
+        window = LIMITS["page_max"] if pinned is not None else limit
         params = {"page": page["id"], "topic": page["topic_id"],
-                  "workspace": page["workspace_id"], "limit": limit + 1}
+                  "workspace": page["workspace_id"], "limit": window + 1}
         cursor = args.get("cursor")
         if (history or disputed) and cursor is not None and cursor[0] == "wrong":
             # The index orders states first. Skip earlier ranges on a disputed continuation.
@@ -471,7 +475,8 @@ class WikiPages(WikiNotes, WikiFactLinks):
         if cursor is not None:
             params.update(state=cursor[0], section=cursor[1], created=cursor[2], id=cursor[3])
             query += AFTER_VALUE
-        rows = db.execute(query + " ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit", params).fetchall()
+        scanned = db.execute(query + " ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit", params).fetchall()
+        rows = scanned if pinned is None else [row for row in scanned[:window] if bool(row["pinned"]) == pinned]
         discussions = args.get("discussions", False)
         if type(discussions) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Wiki discussions is true or false")
@@ -484,7 +489,6 @@ class WikiPages(WikiNotes, WikiFactLinks):
         answered = {row[0] for row in db.execute(ANSWERED_QUESTIONS, dict(params, questions=json.dumps(fieldless)))} if fieldless else set()
         with_existing_answers = self._questions_with_existing_answers(db, page, questions)
         actor_kind = self._actor_kind(db, actor) if sources else None
-
         def project(row):
             item = dict(row, names=names.get(row["fact_id"], []), validation_status=_validation_status(row))
             del item["marked_names"], item["confirmed_by"], item["wrong_by"], item["field_key"]
@@ -500,8 +504,13 @@ class WikiPages(WikiNotes, WikiFactLinks):
                 item["thread_count"] = counts.get(row["fact_id"], 0)
             return item
 
-        return _bounded_page({"instance_id": self.instance_id, "page": dict(page)}, rows, limit, project,
-                             lambda row: [row["state"], row["section"], row["created_ms"], row["fact_id"]])
+        def key(row):
+            return [row["state"], row["section"], row["created_ms"], row["fact_id"]]
+
+        result = _bounded_page({"instance_id": self.instance_id, "page": dict(page)}, rows, limit, project, key)
+        if pinned is not None and result["next_cursor"] is None and len(scanned) > window:
+            result["next_cursor"] = key(scanned[window - 1])
+        return result
 
     def _view_knowledge_page_sources(self, db, actor, args):
         page = self._wiki_page(db, actor, args.get("page_id"))
