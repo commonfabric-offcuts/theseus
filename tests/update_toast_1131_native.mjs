@@ -225,7 +225,8 @@ try {
         assert.equal(await sent(words).count(), 1);
       } else assert.equal(await writing.inputValue(), words);
       if (seconds === 70) {
-        assert.equal(await notice.locator('.connection-copy').innerText(), phone ? 'Updated.' : 'Theseus is updated.');
+        assert.equal((await notice.locator('.connection-copy').innerText()).trim(), phone ? 'Updated.' : 'Theseus is updated.');
+        assert.equal(await page.locator('#updates-status').isVisible(), false, 'the update message is the only one');
         const changedLink = notice.getByRole('link', { name: 'What changed' });
         assert.ok(await changedLink.isVisible());
         const changed = new URL(await changedLink.getAttribute('href'), origin);
