@@ -1098,6 +1098,11 @@ def main():
                         answer = command("knowledge.task_done_set", "checklist-agent-check", {"done": True},
                                          {"fact_id": request["fact"]}, {"fact_revision": request["revision"]},
                                          sender="fixture-notebook-agent")
+                    elif "--wiki-checklist-fixture" in sys.argv and request["method"] == "wiki_checklist_correct":
+                        words = "Confirm the final permit"
+                        answer = command("knowledge.supersede", "checklist-correct-task", {
+                            "subject": words, "words": words, "sources": [{"kind": "message", "ref": request["source"]}],
+                        }, {"fact_id": request["fact"]}, {"fact_revision": request["revision"]})
                     elif "--wiki-checklist-fixture" in sys.argv and request["method"] == "wiki_checklist_timeline":
                         answer = command("knowledge.page_view_set", "checklist-timeline", {
                             "section": "Tasks", "kind": "timeline", "order": "date",

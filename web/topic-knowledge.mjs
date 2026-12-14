@@ -645,16 +645,21 @@ export class TopicKnowledge {
     const more = this.button('Show history', async () => {
       more.disabled = true;
       try {
-        const page = await this.view('knowledge_task_history', { fact_id: factId, ...(cursor ? { cursor } : {}) });
-        if (!current()) return;
-        if (page.fact_id !== factId || page.partial) throw Error('Task history could not be confirmed.');
-        for (const entry of page.items) rows.append(this.node('li', '',
-          (entry.act === 'task_checked' ? 'Checked' : 'Unchecked') + ' by ' + entry.name + ' · ' + date.format(entry.at_ms)));
-        cursor = page.next_cursor;
-        more.hidden = !cursor;
-        more.textContent = 'More history';
-        status.textContent = rows.children.length ? '' : 'No completion changes yet.';
-        if (!cursor) {
+        // One press may open the preceding wording without walking the whole edit history.
+        for (let read = 0; factId && read < 2; read += 1) {
+          const page = await this.view('knowledge_task_history', { fact_id: factId, ...(cursor ? { cursor } : {}) });
+          if (!current()) return;
+          if (page.fact_id !== factId || page.partial) throw Error('Task history could not be confirmed.');
+          for (const entry of page.items) rows.append(this.node('li', '',
+            (entry.act === 'task_checked' ? 'Checked' : 'Unchecked') + ' by ' + entry.name + ' · ' + date.format(entry.at_ms)));
+          cursor = page.next_cursor;
+          if (!cursor) factId = page.supersedes_fact_id;
+          if (page.items.length || cursor) break;
+        }
+        more.hidden = !factId;
+        more.textContent = cursor ? 'More history' : 'Earlier history';
+        status.textContent = rows.children.length || factId ? '' : 'No completion changes yet.';
+        if (more.hidden) {
           history.tabIndex = -1;
           history.focus({ preventScroll: true });
         }

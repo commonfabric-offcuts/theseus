@@ -67,9 +67,16 @@ try {
   await checklist.getByText('no owner', { exact: true }).waitFor();
   assert.equal(report.reads.some(read => read.name === 'knowledge_task_history'), false);
 
+  await page.clock.install();
+  const otherRow = checklist.getByRole('checkbox', { name: 'Find backup keys', exact: true });
+  const otherBefore = await otherRow.boundingBox();
   const [ticking] = await Promise.all([command('task_done_set'), permit.press('Space')]);
   await accepted(ticking);
   await permitRow.getByText('done today', { exact: true }).waitFor();
+  await page.clock.fastForward(1350);
+  const aim = await page.evaluate(({ x, y, width, height }) => document.elementFromPoint(x + width / 2, y + height / 2)
+    ?.getAttribute('aria-label'), otherBefore);
+  assert.equal(aim, 'Find backup keys', 'the next task stays under the original press point while ticks are in progress');
   await frame.getByRole('heading', { name: 'Tasks · 1 open' }).waitFor();
   assert.equal(await checklist.getByRole('listitem').last().getByRole('checkbox').getAttribute('aria-label'), 'Confirm the permit');
   const [restoring] = await Promise.all([command('task_done_set'), permit.press('Space')]);
@@ -89,11 +96,32 @@ try {
   await frame.getByRole('button', { name: '＋ Add task', exact: true }).press('Enter');
   const field = frame.getByRole('textbox', { name: 'New task', exact: true });
   await field.fill('Send the application');
-  const [posting] = await Promise.all([command('task_add'), field.press('Enter')]);
-  const added = (await accepted(posting)).result;
-  await checklist.getByRole('checkbox', { name: 'Send the application', exact: true }).waitFor();
+  const lost = Promise.withResolvers();
+  const dropReply = async route => {
+    const input = route.request().postDataJSON();
+    if (input.kind !== 'knowledge.task_add') return route.continue();
+    const receipt = await (await route.fetch()).json();
+    assert.equal(receipt.status, 'committed');
+    await route.abort();
+    lost.resolve(input.operation_id);
+  };
+  await page.route('**/api/command', dropReply);
+  await field.press('Enter');
+  const retryAdd = frame.getByRole('button', { name: 'Retry adding', exact: true });
+  await retryAdd.waitFor();
+  const originalAdd = await lost.promise;
+  await page.unroute('**/api/command', dropReply);
+  assert.equal(await field.isEditable(), false, 'an unconfirmed Add keeps the sent words locked');
+  assert.equal(await field.inputValue(), 'Send the application');
+  const [posting] = await Promise.all([command('task_add'), retryAdd.press('Enter')]);
+  const receipt = await accepted(posting);
+  assert.equal(receipt.operation_id, originalAdd);
+  const added = receipt.result;
+  const application = checklist.getByRole('checkbox', { name: 'Send the application', exact: true });
+  await application.waitFor();
+  assert.equal(await application.count(), 1);
   assert.equal(await field.inputValue(), '');
-  assert.equal(report.writes.filter(write => write.kind === 'knowledge.task_add').length, 1);
+  assert.equal(report.writes.filter(write => write.kind === 'knowledge.task_add').length, 2);
 
   await notes.press('Enter');
   const offer = frame.getByRole('button', { name: '1 task found · Add to Tasks', exact: true });
@@ -198,10 +226,23 @@ try {
     await phone.close();
   }
 
+  const { fact: oldTask } = await view('knowledge_fact', { fact_id: data.task });
+  const correction = await control({ method: 'wiki_checklist_correct', fact: data.task,
+    revision: oldTask.fact_revision, source: data.source });
+  assert.equal(correction.status, 'committed');
+  const correctedRow = checklist.getByRole('checkbox', { name: 'Confirm the final permit', exact: true });
+  await correctedRow.waitFor();
+  assert.equal(await correctedRow.isChecked(), true);
+  await checklist.getByRole('button', { name: 'Confirm the final permit', exact: true }).press('Enter');
+  await card.getByRole('button', { name: 'Show history', exact: true }).press('Enter');
+  await card.getByText(new RegExp('^Checked by ' + agent)).waitFor();
+  assert.equal(await card.locator('.knowledge-task-history li').count(), 3);
+  await card.getByRole('button', { name: 'Close', exact: true }).press('Enter');
+
   const changedView = await control({ method: 'wiki_checklist_timeline', page: data.page });
   assert.equal(changedView.status, 'committed');
   const timeline = frame.locator('.wiki-timeline');
-  await timeline.getByRole('button', { name: 'Confirm the permit', exact: true }).waitFor();
+  await timeline.getByRole('button', { name: 'Confirm the final permit', exact: true }).waitFor();
   assert.equal(await timeline.locator('time').first().getAttribute('datetime'), '2026-12-20');
   assert.deepEqual(report.pageErrors, []);
   report.passed = true;

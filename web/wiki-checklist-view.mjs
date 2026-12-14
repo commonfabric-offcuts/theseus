@@ -133,7 +133,8 @@ function taskRow(doc, task, controls) {
   return row;
 }
 
-function taskEntry(doc, addTask, initialWords = '') {
+function taskEntry(doc, addTask, unconfirmed = () => undefined) {
+  const initialWords = unconfirmed() ?? '';
   const form = make(doc, 'form', 'wiki-task-entry');
   const input = make(doc, 'input', 'wiki-task-input');
   input.type = 'text';
@@ -151,7 +152,7 @@ function taskEntry(doc, addTask, initialWords = '') {
   const status = make(doc, 'p', 'knowledge-status wiki-task-status');
   status.setAttribute('role', 'status');
   input.onkeydown = event => {
-    if (event.key !== 'Escape' || input.disabled) return;
+    if (event.key !== 'Escape' || input.disabled || input.readOnly) return;
     event.preventDefault();
     event.stopPropagation();
     input.hidden = true;
@@ -162,7 +163,7 @@ function taskEntry(doc, addTask, initialWords = '') {
     event.preventDefault();
     const words = input.value.trim();
     if (!words || input.disabled) return;
-    input.disabled = true;
+    input.disabled = retry.disabled = true;
     status.textContent = 'Adding task…';
     try {
       await addTask(words);
@@ -173,12 +174,22 @@ function taskEntry(doc, addTask, initialWords = '') {
       if (form.isConnected) status.textContent = error.message || 'Couldn’t add the task.';
     } finally {
       if (form.isConnected) {
-        input.disabled = false;
-        if (doc.activeElement === doc.body || doc.activeElement === input) input.focus();
+        input.disabled = retry.disabled = false;
+        settle();
+        if (doc.activeElement === doc.body || doc.activeElement === input || doc.activeElement === retry) {
+          (retry.hidden ? input : retry).focus();
+        }
       }
     }
   };
-  form.append(add, input, status);
+  // An unconfirmed task may already be saved, so its words stay as sent until a retry settles it.
+  const retry = button(doc, 'wiki-control', 'Retry adding', () => form.requestSubmit());
+  const settle = () => {
+    input.readOnly = unconfirmed() !== undefined;
+    retry.hidden = !input.readOnly;
+  };
+  settle();
+  form.append(add, input, status, retry);
   return form;
 }
 
@@ -241,7 +252,8 @@ export function createControls({ host, page, section, writing, envelope, send, p
     try {
       const result = await write(keyOf(task.fact_id), 'knowledge.task_done_set', { fact_id: task.fact_id },
         { done }, { fact_revision: task.fact_revision });
-      doc.defaultView.setTimeout(settle, 600);
+      // Done rows drop to the bottom. Wait for a pause, or the next tick lands on the row that moved up.
+      doc.defaultView.setTimeout(settle, 2000);
       return result;
     } catch (error) {
       settle();
@@ -250,13 +262,12 @@ export function createControls({ host, page, section, writing, envelope, send, p
   };
   renderProps.pendingDone = id => pendingActions.get(keyOf(id))?.command.args.done;
   const addKey = keyOf('add');
-  const pending = pendingActions.get(addKey);
   const add = taskEntry(doc, async words => {
     const result = await write(addKey, 'knowledge.task_add', { page_id: page.id },
       { section, subject: words, words, sources: [] });
     if (current()) void refresh();
     return result;
-  }, pending?.command.args.words);
+  }, () => pendingActions.get(addKey)?.command.args.words);
   host.append(add);
   return { heading, holding, renderProps };
 }
