@@ -446,7 +446,7 @@ handshake settles that claim `unavailable`, and Core's backoff spaces the next.
 `initialize` (client `theseus_host`, `experimentalApi`, the delta
 notifications opted out), then `initialized`, then `account/read
 {"refreshToken": false}`. The child is used only if the first token of
-`userAgent` is `theseus_host/0.167.0-alpha.3.2` (the broker's reviewed
+`userAgent` is exactly `theseus_host/0.177.4` (the broker's reviewed
 version, docs/codex-broker.md) and `codexHome` resolves to the pinned home,
 and only if `requiresOpenaiAuth` is false or `account` is present (else
 `auth_missing`). The refusal names why, as the broker's does:
