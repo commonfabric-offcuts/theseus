@@ -94,12 +94,16 @@ try {
         window.regularPendingTrace = trace;
         trace.frame = requestAnimationFrame(measure);
       });
+      const saved = page.waitForResponse(response => response.url().endsWith('/api/command')
+        && response.request().postDataJSON().kind === 'opening.publish');
       await target.click();
       await page.waitForURL('**/?topic=rail-spring');
       const pending = rail.locator('.rail-topic-pending');
       assert.equal(await pending.textContent(), title);
       await page.screenshot({ path: join(output, 'regular-pending.png'), animations: 'disabled' });
-      await rail.getByRole('link', { name: title, exact: true }).waitFor();
+      const receipt = await (await saved).json();
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      await rail.locator('a[data-topic-id="' + receipt.result.topic.id + '"]').waitFor();
       await pending.waitFor({ state: 'detached' });
       report.pending = await page.evaluate(async () => {
         await new Promise(requestAnimationFrame);
