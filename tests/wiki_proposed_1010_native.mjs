@@ -264,9 +264,42 @@ try {
   }
 
   const contents = await control({ method: 'agent_view', actor, name: 'knowledge_wiki_contents', args: { wiki_id: wiki } });
-  await control({ method: 'wiki_proposed_crowd', wiki, source, keeper, page: contents.items[0].id });
+  await selectEarlier.scrollIntoViewIfNeeded();
+  const earlierBox = await selectEarlier.boundingBox();
+  const earlierNode = await selectEarlier.elementHandle();
+  const firstNewOffer = select('Recorded trip 1 in Sam’s travel log.');
+  const incoming = page.waitForResponse(async response => {
+    const request = readRequest(response.request());
+    if (request?.name !== 'knowledge_proposed' || request.args.set_aside || request.args.tonight !== false) return false;
+    return (await response.json()).count === 14;
+  });
+  await page.mouse.move(earlierBox.x + earlierBox.width / 2, earlierBox.y + earlierBox.height / 2);
+  await page.mouse.down();
+  try {
+    assert.equal((await control({ method: 'wiki_proposed_crowd', wiki, source, keeper, page: contents.items[0].id })).count, 13);
+    await incoming;
+    await painted();
+    assert.equal(await firstNewOffer.count(), 0, 'the new offers wait for the press');
+    assert.deepEqual(await selectEarlier.boundingBox(), earlierBox, 'the held checkbox stays under the pointer');
+  } finally {
+    await page.mouse.up();
+  }
   await badge(14).waitFor();
   await page.waitForFunction(() => document.querySelectorAll('.wiki-proposal-queue input[type=checkbox]').length === 14);
+  assert.equal(await selectEarlier.isChecked(), true, 'the held press ticks the original offer');
+  assert.equal(await selectEarlier.evaluate((node, original) => node === original, earlierNode), true,
+    'an unchanged checkbox stays mounted');
+  assert.equal(await firstNewOffer.evaluate((incoming, original) =>
+    Boolean(incoming.compareDocumentPosition(original) & Node.DOCUMENT_POSITION_FOLLOWING), earlierNode), true,
+    'new offers appear above the held checkbox');
+  await selectEarlier.focus();
+  assert.equal((await control({ method: 'wiki_proposed_crowd', wiki, source, keeper, page: contents.items[0].id,
+    start: 13, count: 1 })).count, 1);
+  await select('Recorded trip 14 in Sam’s travel log.').waitFor();
+  assert.equal(await selectEarlier.evaluate(node => node === node.ownerDocument.activeElement), true);
+  assert.equal(await selectEarlier.isChecked(), true);
+  await earlierNode.dispose();
+  report.heldPressKeptSelection = true;
   await select('Recorded trip 1 in Sam’s travel log.').check();
   const buttons = queue.locator('.wiki-proposal-actions');
   const assertSticky = async height => {
