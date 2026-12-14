@@ -6,9 +6,11 @@ import time
 
 from .contract import Refusal, _bounded_page, _identifier, _json, _page_size, _revision
 from .delivery import _now_ms
+from .dossier_feed import dossier_title
 from .invite import name_key
 from .knowledge import RECALL_SECONDS, _knowledge_text
 from .knowledge_pages import _label
+from .message_edit import revision, withheld, words
 from .research_wikis import QUESTION_SECTION
 from .search_query import match_expression
 from .stacks import MEMBERS, StackRoots
@@ -435,6 +437,9 @@ class WikiProposals:
         set_by = args.get("set_by")
         if "set_by" in args and (not set_aside or set_by not in ("agent", "person")):
             raise Refusal("INVALID_ARGUMENT", "Filter the set-aside queue by agent or person")
+        include_labels = args.get("include_labels", False)
+        if type(include_labels) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Choose whether to include proposal labels")
         limit = _page_size({"limit": 25, **args})
         params = {"actor": actor, "wiki": wiki["id"], "workspace": wiki["workspace_id"], "limit": limit + 1,
                   "state": "set_aside" if set_aside else "proposed"}
@@ -454,7 +459,9 @@ class WikiProposals:
         if type(include_named) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Choose whether to include named page proposals")
         page_id = PROPOSAL_PAGE_ID if include_named else "f.about"
-        cte, fields = "", ""
+        cte = ""
+        fields = (f",(SELECT name FROM knowledge_pages WHERE id={page_id}) AS page_title"
+                  if include_labels or dossier_scope else "")
         answer = {"instance_id": self.instance_id, "wiki_id": wiki["id"], "partial": False}
         if set_aside:
             answer["set_aside_counts"] = {"agent": 0, "person": 0}
@@ -463,7 +470,6 @@ class WikiProposals:
             answer["dossier_id"] = params["root"] = dossier["id"]
             cte = MEMBERS
             source += DOSSIER_PROPOSALS
-            fields = f",(SELECT name FROM knowledge_pages WHERE id={page_id}) AS page_title"
         page_filter = "" if include_named else NO_NAMED_PAGES
         note = actor_kind = None
         if notes_scope:
@@ -476,7 +482,7 @@ class WikiProposals:
                     answer["has_named_pages"] = False
                 return dict(answer, count=0, task_count=0, new_page_count=0, groups=[], next_cursor=None)
             params["note"] = note["id"]
-            fields = "," + NOTE_PASSAGE_FIELDS + ",note.label AS note_label"
+            fields += "," + NOTE_PASSAGE_FIELDS + ",note.label AS note_label"
             if "task" in args:
                 page_filter += " AND (f.kind='task')=:task"
                 params["task"] = args["task"]
@@ -533,30 +539,40 @@ class WikiProposals:
         excerpts = WikiNoteExcerpts(db, note, rows[:limit]) if note is not None else None
         task_owners = self._visible_task_owners(db, wiki["workspace_id"],
                                                [row["fact_id"] for row in rows[:limit] if row["kind"] == "task"])
+        labels = {} if include_labels else None
+        notebook_titles = {} if include_labels else None
         return _bounded_page(
             answer,
-            rows, limit, lambda row: self._proposal_item(db, actor, actor_kind, row, task_owners, excerpts),
+            rows, limit, lambda row: self._proposal_item(
+                db, actor, actor_kind, row, task_owners,
+                excerpts=excerpts, labels=labels, notebook_titles=notebook_titles,
+            ),
             lambda fact: [fact["created_ms"], fact["fact_id"]],
-            pack=self._group_proposals,
+            pack=lambda page: self._group_proposals(page, labels),
         )
 
     @staticmethod
-    def _group_proposals(page):
+    def _group_proposals(page, labels=None):
         groups = {}
         for row in page.pop("items"):
             fact = dict(row)
             dossier = fact.pop("dossier_id")
-            groups.setdefault(dossier, []).append(fact)
+            notebook = fact.pop("notebook", None)
+            key = (notebook["ref"], notebook["revision"]) if notebook else dossier
+            group = groups.setdefault(key, {"dossier_id": dossier, "facts": [], **((labels or {}).get(dossier) or {})})
+            if notebook:
+                group["notebook"] = notebook
+            group["facts"].append(fact)
         page["groups"] = [
-            {"dossier_id": dossier, "facts": facts, "new_page_count": len({
+            {**group, "new_page_count": len({
                 (fact["new_page"]["name_key"], fact["new_page"]["kind"])
-                for fact in facts if fact["page_id"] is None and "new_page" in fact
+                for fact in group["facts"] if fact["page_id"] is None and "new_page" in fact
             })}
-            for dossier, facts in groups.items()
+            for group in groups.values()
         ]
         return page
 
-    def _proposal_item(self, db, actor, actor_kind, row, task_owners, excerpts=None):
+    def _proposal_item(self, db, actor, actor_kind, row, task_owners, *, excerpts, labels, notebook_titles):
         item = dict(row)
         if excerpts is None:
             source = db.execute("SELECT kind,ref,label,revision,line_start,line_end FROM knowledge_sources "
@@ -571,6 +587,7 @@ class WikiProposals:
             if excerpt is not None:
                 item["source"] = dict(kind="page", ref=excerpts.note_id, label=label,
                                       revision=revision, line_start=start, line_end=end)
+        visible = item["source"]
         kind, date = item.pop("kind"), item.pop("date_ms")
         page_spec = item.pop("page_spec")
         if page_spec is not None:
@@ -579,9 +596,36 @@ class WikiProposals:
             item["task"] = {"date_ms": date, "owner_id": task_owners.get(row["fact_id"])}
         elif kind == "question":
             item["kind"] = kind
-        if item["dossier_id"] is not None:
-            try:
-                self._acted_message(db, actor, {"message_id": item["dossier_id"]})
-            except Refusal:
-                item["dossier_id"] = None
+        dossier = item["dossier_id"]
+        if notebook_titles is not None and dossier is None and visible and visible["kind"] == "page" and "revision" in visible:
+            key = (visible["ref"], visible["revision"])
+            if key not in notebook_titles:
+                notebook_titles[key] = db.execute(
+                    "SELECT title FROM memory_revisions WHERE item_id=? AND revision=?", key,
+                ).fetchone()[0]
+            item["notebook"] = {"ref": key[0], "revision": key[1], "title": notebook_titles[key]}
+        if dossier is not None:
+            if labels is None:
+                try:
+                    self._acted_message(db, actor, {"message_id": dossier})
+                except Refusal:
+                    item["dossier_id"] = None
+            else:
+                if dossier not in labels:
+                    labels[dossier] = self._proposal_dossier_label(db, actor, dossier)
+                if labels[dossier] is None:
+                    item["dossier_id"] = None
         return item
+
+    def _proposal_dossier_label(self, db, actor, dossier):
+        try:
+            message, _ = self._acted_message(db, actor, {"message_id": dossier})
+        except Refusal:
+            return None
+        if message["private_to"] is not None or withheld(dossier):
+            return None
+        name = (self._act_value(db, dossier, "name", "") or {}).get("name")
+        first = db.execute("SELECT " + revision() + ",CASE WHEN r.kind='retracted' THEN '' ELSE " +
+                           words(chars=1024, plain=True) + " END FROM messages m "
+                           "LEFT JOIN message_removals r ON r.message_id=m.id WHERE m.id=?", (dossier,)).fetchone()
+        return {"topic_id": message["topic_id"], "dossier_title": dossier_title(dossier, first[0], name, first[1])}
