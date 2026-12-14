@@ -1309,7 +1309,21 @@ def main():
                         answer = command("message.post", "wiki-paged-reply-" + request["fact_id"], {
                             "body": "Another participant added a discussion.",
                             "subjects": [{"kind": "fact", "ref": request["fact_id"]}],
-                        }, {"topic_id": "t1"})
+                        }, {"topic_id": request.get("topic_id", "t1")})
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_cli_reply":
+                        from aim_next import cli
+                        from aim_next.profile import write_profile
+                        profile = root / "wiki-frame-agent.profile.json"
+                        if not profile.exists():
+                            agent = on_team("wiki-frame-cli-reply")
+                            write_profile(profile, path, instance, agent, binding=binding)
+                        stdout, stderr = io.StringIO(), io.StringIO()
+                        code = cli.main(["--profile", str(profile), "--json", "reply", request["parent"],
+                                         "--without-quote", "Replying to the fixture discussion.", request["body"]],
+                                        stdout=stdout, stderr=stderr)
+                        assert code == 0, (stdout.getvalue(), stderr.getvalue())
+                        answer = next(row["result"] for row in map(json.loads, stdout.getvalue().splitlines())
+                                      if row.get("status") == "committed")
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_correct":
                         answer = command("knowledge.supersede", "wiki-frame-correct", {
                             "subject": "Vet", "words": "Harbor health checked again", "sources": [],

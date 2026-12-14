@@ -1,6 +1,7 @@
 import { EditorRegistry } from './app-session.mjs';
 import { InlineComposer } from './inline-composer.mjs';
 import { cloneInlineReply } from './card-replies.mjs';
+import { readNamedMessagePages } from './named-message-reads.mjs';
 
 const pageSize = 16;
 const fallbackCountBatchSize = 50;
@@ -197,6 +198,7 @@ export class WikiDiscussions {
       event.stopPropagation();
       void this.fold();
     });
+    this.controls.watchTopic?.(subject.topicId, active.abort.signal, active.current, () => this.refresh());
     await this.load(active);
     if (!active.current()) return;
     try {
@@ -211,39 +213,83 @@ export class WikiDiscussions {
     }
   }
 
-  async load(active, cursor = null) {
+  load(active, cursor = null) {
+    const reading = this.readMessages(active, cursor).finally(() => {
+      if (active.reading === reading) active.reading = null;
+    });
+    active.reading = reading;
+    return reading;
+  }
+
+  async refresh() {
+    const active = this.active;
+    if (!active) return;
+    while (active.reading) await active.reading;
+    if (active.current()) await this.load(active);
+  }
+
+  affects(item) {
+    const active = this.active;
+    if (!active) return false;
+    if (['acts', 'dossier_move', 'whisper'].includes(item.resource_kind)) return item.resource_id === active.subject.topicId;
+    return ['edit', 'removal', 'withdrawal'].includes(item.resource_kind) && active.messages?.has(item.resource_id);
+  }
+
+  async more(active) {
+    while (active.reading) await active.reading;
+    if (active.current() && active.next) await this.load(active, active.next);
+  }
+
+  async readMessages(active, cursor) {
     const { frame } = this;
     const { subject, abort, current, list, status, button } = active;
     const request = active.request = Symbol();
     const countedAt = this.nextCountRead();
     const matches = () => current() && active.request === request;
     try {
-      const answer = await frame.view('knowledge_subject_messages', {
-        topic_id: subject.topicId, kind: subject.kind, ref: subject.ref, limit: pageSize, ...(cursor ? { cursor } : {}),
-      }, abort.signal, matches);
-      if (!matches()) return;
-      if (answer.topic_id !== subject.topicId || answer.kind !== subject.kind || answer.ref !== subject.ref)
-        throw Error('This discussion belongs to a different subject.');
-      const ids = answer.items.map(item => item.message_id);
-      const items = ids.length ? (await frame.view('topic_messages', {
-        topic_id: subject.topicId, message_ids: ids,
-      }, abort.signal, matches)).items : [];
-      if (!matches()) return;
-      const readable = items.filter(item => !item.withheld && !item.removal && !item.withdrawal &&
-        item.subjects?.some(item => item.kind === subject.kind && item.ref === subject.ref));
-      if (!cursor) {
-        list.replaceChildren();
-        this.paintCount(button, answer.thread_count, subject.label, countedAt);
-      }
-      const cards = readable.sort((a, b) => a.seq - b.seq).map(item => this.controls.message(item));
-      list.prepend(...cards);
-      list.querySelector('.wiki-discussion-more')?.remove();
-      if (answer.next_cursor) {
-        const more = frame.button('More messages', () => {
-          more.disabled = true;
-          void this.load(active, answer.next_cursor).finally(() => { more.disabled = false; });
-        }, 'wiki-control wiki-discussion-more');
-        list.prepend(more);
+      const messages = cursor ? new Map(active.messages) : new Map();
+      const oldest = cursor ? null : active.oldest;
+      let count, last = cursor ? active.oldest : null, next = cursor;
+      do {
+        const answer = await frame.view('knowledge_subject_messages', {
+          topic_id: subject.topicId, kind: subject.kind, ref: subject.ref, limit: pageSize, ...(next ? { cursor: next } : {}),
+        }, abort.signal, matches);
+        if (!matches()) return;
+        if (answer.topic_id !== subject.topicId || answer.kind !== subject.kind || answer.ref !== subject.ref)
+          throw Error('This discussion belongs to a different subject.');
+        if (!next) count = answer.thread_count;
+        const ids = answer.items.map(item => item.message_id);
+        const pages = await readNamedMessagePages(ids, batch => frame.view('topic_messages', {
+          topic_id: subject.topicId, message_ids: batch,
+        }, abort.signal, matches), matches);
+        if (!matches() || !pages) return;
+        for (const { batch, page } of pages) {
+          const admitted = new Set(batch);
+          for (const item of page.items) {
+            if (admitted.has(item.id) && !item.withheld && !item.removal && !item.withdrawal) messages.set(item.id, item);
+          }
+        }
+        last = answer.items.at(-1)?.seq ?? last;
+        next = answer.next_cursor;
+        // A live refresh should keep the older messages already loaded.
+      } while (next && oldest != null && last > oldest);
+      active.oldest = last;
+      active.next = next;
+      active.messages = messages;
+      if (!cursor) this.paintCount(button, count, subject.label, countedAt);
+      const ordered = [...messages.values()].sort((a, b) => a.seq - b.seq);
+      const display = JSON.stringify([ordered, next]);
+      if (active.display !== display) {
+        const cards = ordered.map(item => this.controls.message(item));
+        if (next) {
+          const more = frame.button('More messages', () => {
+            more.disabled = true;
+            void this.more(active).finally(() => { more.disabled = false; });
+          }, 'wiki-control wiki-discussion-more');
+          cards.unshift(more);
+        }
+        list.replaceChildren(...cards);
+        active.display = display;
       }
       status.textContent = '';
     } catch (error) {
@@ -281,7 +327,7 @@ export class WikiDiscussions {
         ui.published(item);
         if (item.status === 'confirmed' && !item.detached) {
           this.controls.changed();
-          void this.load(active);
+          void this.refresh();
         }
       },
     });
