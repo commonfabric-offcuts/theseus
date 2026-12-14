@@ -111,6 +111,7 @@ try {
   await page.screenshot({ path: join(output, 'learns.png') });
   assert.equal(await readKeeper(fixtures.learns), 'fixture-keeper-b');
   const setupReads = reads.filter(name => name === 'knowledge_wiki_setup').length;
+  await page.waitForLoadState('networkidle');
   await atTopic(fixtures.reader_topic);
   await openWiki('Shared records');
   await line.getByText('Avery').waitFor();
