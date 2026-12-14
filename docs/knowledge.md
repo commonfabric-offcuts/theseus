@@ -343,8 +343,11 @@ when a page contains no current facts. Each read examines one bounded
 window of recorded links.
 
 `knowledge_page` takes `page_id` and returns `page` plus paged `items`
-with the readable fact values and their revisions. Pass `history: true` to
-include replaced, retired and disputed facts. A fact's `names` array contains
+with the readable fact values and their revisions. Each item includes
+`date_ms` (milliseconds or null) and `validation_status` (`unchecked`,
+`validated`, or `disputed`). The default includes current facts. Pass
+`disputed: true` to include disputed facts, or `history: true` to include
+disputed, replaced, retired, and set-aside facts. A fact's `names` array contains
 only its explicitly marked names, in supplied order, with `{name, page_id}`
 for each. An exact case-folded name resolves to the unique current page in
 the fact's readable outcome. An unresolved or ambiguous name has a null
@@ -475,7 +478,9 @@ revision refusal so Undo cannot overwrite a newer setting.
 `knowledge_wiki_sections` takes a wiki and page ID and pages the current
 sections in first-use order from the facts’ placement history, with creation
 time for facts that have no placement act. A section stays visible while it
-has a current fact. Its first placement still counts after the fact that
+has a current fact. Pass `disputed: true` to also include sections with
+disputed facts. Use the same flag when reading those facts with
+`knowledge_page`. A section's first placement still counts after the fact that
 opened it has moved to another section or page. The placement history index
 seeks the page in its origin outcome before applying the time cutoff. The
 frame uses the existing `knowledge_page`
@@ -543,7 +548,7 @@ state changes. A proposed fact enters normal fact search only when recorded.
 
 | Command | Target | Arguments |
 | --- | --- | --- |
-| `knowledge.propose` | `{wiki_id, topic_id}` | `why` and `source` with `subject` and `words` or a `move` reference. Optional `kind`, `placement`, `task`, `names`, `aside` reason, `answers`, `offered_for`, and `new_wiki` follow the rules below. |
+| `knowledge.propose` | `{wiki_id, topic_id}` | `why` and `source` with `subject` and `words` or a `move` reference. Optional `kind`, `placement`, `date_ms`, `task`, `names`, `aside` reason, `answers`, `offered_for`, and `new_wiki` follow the rules below. |
 | `knowledge.record_proposed` | `{wiki_id}` | `facts`, a list of `{fact_id, fact_revision}` for up to 25 selections |
 | `knowledge.record_undo` | `{wiki_id, operation_id}` | None. The operation must be the reader's committed Record batch. |
 | `knowledge.dismiss_proposed` | `{wiki_id, fact_id}` | A nonblank `reason` |
@@ -562,6 +567,10 @@ and either `page_id` or `new_page: {name, kind}`. Use a reason such as
 “new page: Keep em Out!” when proposing a new page. The destination page
 belongs to the Wiki and the fact's outcome. A named new page is available
 for ordinary fact proposals. Unplaced proposals can still be recorded.
+An ordinary fact can carry `date_ms` with or without a placement. Core
+accepts a nonnegative integer in signed 64-bit range or null. Proposed
+rows with dates expose `date_ms`, and Record and Undo preserve it. For
+tasks, give the due date inside `task`.
 The proposal's Wiki relation and proposed page are stored separately
 from page membership.
 

@@ -256,6 +256,87 @@ class WikiPageCase(ReaderCase):
         self.assertEqual([(row["fact_id"], row["fact_revision"]) for row in self.show(page)["items"]], [(current, 2)])
         self.assertEqual(self.sql("SELECT state,revision FROM knowledge_facts WHERE id=?", (disputed,)), [("wrong", 3)])
 
+    def test_page_fact_dates_and_validation_across_the_disputed_cursor(self):
+        page = self.committed(self.page())["page_id"]
+        unchecked = self.fact("Unconfirmed reading")
+        checked = self.fact("Confirmed reading")
+        disputed = self.fact("Later disputed reading")
+        retired = self.fact("Retired reading")
+        self.committed(self.place(unchecked, page, section="About"))
+        self.committed(self.place(checked, page, date_ms=0))
+        self.committed(self.place(disputed, page, date_ms=1234))
+        self.committed(self.place(retired, page))
+        for fact in (checked, disputed):
+            self.committed(self.command("knowledge.confirm", {}, {"fact_id": fact}, {"fact_revision": 2}))
+        self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": disputed}, {"fact_revision": 3}))
+        self.committed(self.command("knowledge.retire", {}, {"fact_id": retired}, {"fact_revision": 2}))
+
+        default = self.show(page)
+        self.assertEqual([(row["fact_id"], row["date_ms"], row["validation_status"]) for row in default["items"]],
+                         [(unchecked, None, "unchecked"), (checked, 0, "validated")])
+        self.assertEqual(self.show(page, disputed=False), default)
+        self.rejected(self.show(page, disputed="true"), "INVALID_ARGUMENT")
+        first = self.show(page, disputed=True, limit=2)
+        self.assertIsNotNone(first["next_cursor"], "The disputed fact continues the page")
+        second = self.show(page, disputed=True, cursor=first["next_cursor"], limit=2)
+        self.assertEqual([(row["fact_id"], row["date_ms"], row["validation_status"], row["state"])
+                          for row in first["items"] + second["items"]],
+                         [(unchecked, None, "unchecked", "current"), (checked, 0, "validated", "current"),
+                          (disputed, 1234, "disputed", "wrong")])
+        self.assertIsNone(second["next_cursor"])
+        self.assertEqual(self.show(page, section="Health", fact_id=disputed, disputed=True)["items"], second["items"])
+        self.assertEqual(self.show(page, section="Health", fact_id=disputed)["items"], [])
+        self.assertEqual({row["fact_id"] for row in self.show(page, history=True)["items"]},
+                         {unchecked, checked, disputed, retired})
+
+    def test_disputed_continuation_skips_the_current_fact_range(self):
+        page = self.committed(self.page())["page_id"]
+        for words in ("Earlier disputed reading", "Later disputed reading"):
+            fact = self.fact(words)
+            self.committed(self.place(fact, page))
+            self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": fact}, {"fact_revision": 2}))
+        first = self.show(page, disputed=True, limit=1)
+        cursor = first["next_cursor"]
+        self.assertEqual(cursor[0], "wrong")
+
+        with sqlite3.connect(self.path) as db:
+            db.row_factory = sqlite3.Row
+
+            def read_continuation():
+                steps = 0
+
+                def step():
+                    nonlocal steps
+                    steps += 1
+                    return 0
+
+                db.set_progress_handler(step, 1)
+                try:
+                    answer = self.store._view_knowledge_page(
+                        db, "owner", {"page_id": page, "cursor": cursor, "disputed": True},
+                    )
+                finally:
+                    db.set_progress_handler(None, 0)
+                return answer["items"], steps
+
+            # Warm the fresh connection so schema initialization is outside the comparison.
+            read_continuation()
+            statements = []
+            db.set_trace_callback(statements.append)
+            before = read_continuation()
+            db.set_trace_callback(None)
+            self.assertEqual(len(before[0]), 1)
+            query, = [statement for statement in statements if "ORDER BY f.state" in statement]
+            plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + query)]
+            self.assertTrue(any("knowledge_page_facts (about=? AND state=?)" in row for row in plan), plan)
+            self.assertFalse(any("TEMP B-TREE" in row for row in plan), plan)
+            db.executemany(
+                "INSERT INTO knowledge_facts(id,workspace_id,topic_id,kind,subject,words,author_id,created_ms,about) "
+                "VALUES (?,'w1','t1','fact','Observation','Current reading','owner',?,?)",
+                [(f"fact-current-{at}", at, page) for at in range(1000)],
+            )
+            self.assertEqual(read_continuation(), before)
+
     def test_one_value_field_is_shared_across_source_topics(self):
         self.topic("w1", "t3")
         page = self.committed(self.page(topic="t3"))["page_id"]
@@ -273,7 +354,7 @@ class WikiPageCase(ReaderCase):
         page = self.committed(self.page())["page_id"]
         self.committed(self.place(self.fact("Sam Rivera is here."), page))
         plan = self.sql("EXPLAIN QUERY PLAN " + PAGE_VALUES +
-                        " AND f.state='current' ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit",
+                        " AND f.state IN ('current','wrong') ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit",
                         {"topic": "t1", "page": page, "limit": 11})
         self.assertIn("knowledge_page_facts", str(plan))
         self.assertIn("sqlite_autoindex_knowledge_fields", str(plan))

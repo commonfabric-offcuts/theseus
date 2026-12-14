@@ -529,6 +529,42 @@ class WikiViewsCase(ReaderCase):
         self.committed(self.setting("checklist", "Tasks", expected=1, filter={"done": False, "owner_id": "agent-a"}))
         self.assertEqual([x["fact_id"] for x in self.read_view("Tasks")["items"]], [future, undated])
 
+    def test_dated_fact_proposal_keeps_date_in_proposed_record_and_undo(self):
+        args = {
+            "subject": "First observation", "words": "The first reading was recorded.",
+            "why": "From the opening message", "source": {"kind": "message", "ref": self.opening["id"]},
+            "placement": {"page_id": self.page, "field": "Reading", "section": "Observations"}, "date_ms": 0,
+        }
+        target = {"wiki_id": self.wiki, "topic_id": "t1"}
+        for invalid in (-1, True, 1.5, "0", 2**63):
+            with self.subTest(date_ms=invalid):
+                self.rejected(self.command("knowledge.propose", dict(args, date_ms=invalid), target, actor="agent-a"),
+                              "INVALID_ARGUMENT")
+        self.rejected(self.command("knowledge.propose", dict(args, task={"date_ms": 5}), target, actor="agent-a"),
+                      "INVALID_ARGUMENT")
+        queue = {"wiki_id": self.wiki}
+        self.assertEqual(self.store.view("owner", "knowledge_proposed", queue)["count"], 0)
+
+        def offered():
+            return self.store.view("owner", "knowledge_proposed", queue)["groups"][0]["facts"][0]
+
+        proposal = self.committed(self.command("knowledge.propose", args, target, actor="agent-a", op="dated-offer"))
+        self.assertEqual(self.committed(self.command("knowledge.propose", args, target, actor="agent-a",
+                                                    op="dated-offer")), proposal)
+        fact_id = proposal["fact_id"]
+        self.assertEqual(offered()["date_ms"], 0)
+        self.assertNotIn("task", offered())
+        self.committed(self.setting("timeline", "Observations"))
+        self.assertEqual(self.read_view("Observations")["items"], [])
+        self.committed(self.command("knowledge.record_proposed", {
+            "facts": [{"fact_id": fact_id, "fact_revision": 1}],
+        }, queue, op="record-dated-offer"))
+        self.assertEqual([(item["fact_id"], item["date_ms"], item["kind"])
+                          for item in self.read_view("Observations")["items"]], [(fact_id, 0, "fact")])
+        self.committed(self.command("knowledge.record_undo", {}, dict(queue, operation_id="record-dated-offer")))
+        self.assertEqual(self.read_view("Observations")["items"], [])
+        self.assertEqual((offered()["fact_id"], offered()["date_ms"]), (fact_id, 0))
+
     def test_recording_a_task_proposal_preserves_date_and_owner(self):
         proposal = self.committed(self.command("knowledge.propose", {
             "subject": "Send report", "words": "Send the weekend report.",
