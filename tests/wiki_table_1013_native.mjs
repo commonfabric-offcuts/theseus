@@ -128,7 +128,10 @@ try {
   await control({ method: 'wiki_table_offer', wiki: setup.wiki, table, agent: agent.id,
     topic: topic.id, dossier, name: 'Delta Supply' });
   const offer = frame.locator('.wiki-table-offer');
-  await offer.getByText(agent.name + ' found 2 more options · Review', { exact: true }).click();
+  const review = offer.getByText(agent.name + ' found 2 more options · Review', { exact: true });
+  await review.evaluate(summary => summary.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await review.click();
+  await page.waitForFunction(details => details.open, await offer.elementHandle());
   const option = frame.locator('.wiki-table-offer-option').filter({ hasText: 'Atlas Supply' });
   const add = option.getByRole('button', { name: 'Add option: Atlas Supply', exact: true });
   assert.equal(await offer.getByRole('button', { name: /^Add option:/ }).first().isDisabled(), true);
@@ -153,13 +156,29 @@ try {
     background.release.resolve();
   }
   await offer.locator('dd').nth(1).waitFor();
+  const holdMore = async topOffset => {
+    await more.evaluate(button => button.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await more.click({ trial: true });
+    const element = await more.elementHandle();
+    const point = await page.waitForFunction(({ button, offset }) => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      const position = { x: x + width / 2, y: y + Math.min(offset, height / 2) };
+      return button.contains(document.elementFromPoint(position.x, position.y)) ? position : null;
+    }, { button: element, offset: topOffset });
+    const { x, y } = await point.jsonValue();
+    await element.evaluate(button => button.addEventListener('pointerdown', () => {
+      button.dataset.fixturePressed = 'true';
+    }, { once: true }));
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    assert.equal(await element.getAttribute('data-fixture-pressed'), 'true', 'the primary press reaches More proposals');
+    await element.evaluate(button => { delete button.dataset.fixturePressed; });
+    return element;
+  };
   await page.setViewportSize({ width: 390, height: 844 });
-  await more.scrollIntoViewIfNeeded();
-  const { x, y, width, height } = await more.boundingBox();
-  await page.mouse.move(x + width / 2, y + Math.min(8, height / 2));
   const offerStatus = offer.locator('[role=status]').first();
   const priorStatus = await offerStatus.textContent();
-  await page.mouse.down();
+  await holdMore(8);
   const refresh = heldRefresh = { started: Promise.withResolvers(), release: Promise.withResolvers(), fail: true };
   let releasedAt;
   try {
@@ -187,11 +206,7 @@ try {
   const firstReplay = report.reads.slice(releasedAt).find(read => read.name === 'knowledge_proposed');
   assert.ok(firstReplay && !firstReplay.args.cursor, 'a held More replays the pending first-page refresh');
 
-  await more.scrollIntoViewIfNeeded();
-  const nextPress = await more.boundingBox();
-  await page.mouse.move(nextPress.x + nextPress.width / 2, nextPress.y + nextPress.height / 2);
-  await page.mouse.down();
-  const pressed = await more.elementHandle();
+  const pressed = await holdMore(Infinity);
   try {
     const pageRead = page.waitForResponse(response => {
       if (!response.url().endsWith('/api/view')) return false;
