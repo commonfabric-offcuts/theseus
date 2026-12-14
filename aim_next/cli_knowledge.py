@@ -163,8 +163,11 @@ class KnowledgeVerbs:
         if self.options.wiki_action == "tell":
             result = self.command("wiki.tell_keeper", target, {}, operation=self.operation_of())
             receipt = result["keeper_tell"]
-            words = "Told" if result["changed"] else "Already told"
-            self.out.plain(f"{words} {receipt['keeper_id']} about {result['wiki_id']} · {receipt['message_id']}")
+            if receipt:
+                words = "Told" if result["changed"] else "Already told"
+                self.out.plain(f"{words} {receipt['keeper_id']} about {result['wiki_id']} · {receipt['message_id']}")
+            else:
+                self.out.plain(f"No available keeper to tell about {result['wiki_id']}")
             return
         result = self.command("wiki.ran", target, {}, operation=self.operation_of())
         self.out.plain(f"Recorded run for {result['wiki_id']}")

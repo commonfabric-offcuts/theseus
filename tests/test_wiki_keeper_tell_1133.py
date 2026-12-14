@@ -37,8 +37,8 @@ class WikiKeeperTellCase(AgentVerbCase):
         self.assertIn("aim-next know research " + self.target["wiki_id"] + " --section open_questions", body)
         self.assertEqual(self.sql("SELECT kind,ref FROM message_data_subjects WHERE message_id=?", (message,)),
                          [("wiki", self.target["wiki_id"])])
-        self.assertEqual(self.sql("SELECT recipient_id FROM deliveries WHERE message_id=? AND state='pending'", (message,)),
-                         [(keeper,)])
+        self.assertEqual(self.sql("SELECT recipient_id,state FROM deliveries WHERE message_id=?", (message,)),
+                         [(keeper, "pending")])
         self.assertEqual(self.read()["wiki"]["keeper_tell"], receipt)
         contents = self.store.view("owner", "knowledge_wiki_contents", self.target)
         self.assertEqual(contents["wiki"]["keeper_tell"], receipt)
@@ -89,3 +89,19 @@ class WikiKeeperTellCase(AgentVerbCase):
         self.committed(self.command("wiki.update", {"keeper_id": None}, self.target, expected))
         self.assertIsNone(self.read()["wiki"]["keeper_tell"])
         self.rejected(self.tell(), "INVALID_RECIPIENT")
+
+    def test_setup_keeper_change_waits_for_questions_and_notifies_the_current_keeper(self):
+        wiki = self.committed(self.command("wiki.create", {
+            "name": "New survey", "purpose": "learns", "keeper_id": "agent-a", "defer_keeper_tell": True,
+        }, {"topic_id": "t1"}))
+        self.target = {"wiki_id": wiki["wiki_id"]}
+        before = self.sql("SELECT count(*) FROM messages")[0][0]
+        self.committed(self.command("wiki.update", {"keeper_id": "agent-b"}, self.target,
+                                    {"topic_revision": self.read()["topic_revision"]}))
+        self.assertEqual(self.sql("SELECT count(*) FROM messages"), [(before,)])
+        self.assertIsNone(self.read()["wiki"]["keeper_tell"])
+        self.rejected(self.tell(keeper_id="agent-a"), "REVISION_CONFLICT")
+        self.committed(self.command("knowledge.wiki_questions", {"questions": ["Is the channel open?"]}, self.target))
+        result = self.committed(self.tell())
+        self.assert_tell(result["keeper_tell"], "agent-b")
+        self.assertEqual(self.sql("SELECT count(*) FROM messages"), [(before + 1,)])

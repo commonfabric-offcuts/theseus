@@ -431,11 +431,14 @@ research agent of a Learns Wiki.
 `wiki.tell_keeper` takes `{wiki_id}` and optional `keeper_id` in its arguments.
 The topic manager can use `aim-next wiki tell WIKI` to send it to the Wiki's
 current keeper, including the effective research agent of a Learns Wiki.
-The browser passes the chosen keeper as a guard when it tells the keeper
-after saving any starting questions. If the keeper has changed, Core refuses
-that guarded request. A change to a different assigned keeper through
-`wiki.update` publishes the same Tell in the keeper change transaction.
-Removing an assignment does not send a Tell.
+A caller can guard the expected keeper with `keeper_id`. When the New wiki
+sheet has starting questions, it passes `defer_keeper_tell: true` to
+`wiki.create` and calls `wiki.tell_keeper` after saving the questions.
+That call finishes setup and looks up the keeper who holds the assignment
+at send time. A keeper change during this setup saves the new assignment
+for that final Tell. Other changes to a different assigned keeper through
+`wiki.update` publish the Tell in the change transaction. Removing an
+assignment does not send a Tell.
 
 The Tell appears in the Wiki's topic from the writer, names the Wiki as
 its subject and directs a Learns Wiki's keeper to its open questions.

@@ -107,8 +107,7 @@ export class NewWikiSheet {
           wiki.purpose !== create.args?.purpose || wiki.name !== create.args?.name)) ||
         (questions && (!wiki || !requestFor(questions, 'knowledge.wiki_questions', 'wiki_id', wiki.id))) ||
         (home != null && (!questions || typeof home !== 'string' || !home)) ||
-        (tell && (wiki?.purpose !== 'learns' || !requestFor(tell, 'wiki.tell_keeper', 'wiki_id', wiki.id) ||
-          tell.args?.keeper_id !== create.args.keeper_id))) {
+        (tell && (wiki?.purpose !== 'learns' || !requestFor(tell, 'wiki.tell_keeper', 'wiki_id', wiki.id)))) {
       throw Error('The saved Wiki request could not be verified. The saved copy was kept.');
     }
     this.row = saved;
@@ -402,6 +401,7 @@ export class NewWikiSheet {
         keeper_id: (learns ? form.researcher : form.keeper) || null,
         cadence: learns ? form.cadence : null,
         approve_first: learns && form.approveFirst,
+        ...(learns && form.questions.some(words => words.trim()) && { defer_keeper_tell: true }),
         ...(fromSuggestion ? { from_suggestion: fromSuggestion } : {}),
       });
     }
@@ -452,16 +452,19 @@ export class NewWikiSheet {
   async tellKeeper() {
     const { wiki, home, create, tellRejected } = this.row;
     const keeper = create.args.keeper_id;
-    if (!keeper || keeper === this.binding.actor_id || tellRejected) return this.finishWiki(wiki, home);
-    this.row.tell ??= this.command('wiki.tell_keeper', { wiki_id: wiki.id }, { keeper_id: keeper });
+    if (tellRejected || (!create.args.defer_keeper_tell && (!keeper || keeper === this.binding.actor_id))) {
+      return this.finishWiki(wiki, home);
+    }
+    this.row.tell ??= this.command('wiki.tell_keeper', { wiki_id: wiki.id }, {});
     try {
       const answer = await this.receipt(this.row.tell);
       if (answer.status === 'rejected') {
         this.row.tellRejected = true;
         throw Error(answer.error?.message ?? 'Theseus refused to tell the keeper.');
       }
-      if (answer.result?.wiki_id !== wiki.id || answer.result?.keeper_tell?.keeper_id !== keeper ||
-          typeof answer.result?.keeper_tell?.message_id !== 'string') {
+      const told = answer.result?.keeper_tell;
+      if (answer.result?.wiki_id !== wiki.id ||
+          (told !== null && (typeof told?.keeper_id !== 'string' || typeof told?.message_id !== 'string'))) {
         throw Error('Theseus did not confirm the keeper Tell.');
       }
     } catch (error) {

@@ -184,8 +184,12 @@ class WikiRecords:
 
     def _command_wiki_create(self, db, actor, envelope):
         args, target = envelope['args'], envelope['target']
-        if set(target) != {'topic_id'} or set(args) - SETTINGS - {'purpose', 'from_suggestion'} or args.get('purpose') not in PURPOSES:
+        if (set(target) != {'topic_id'} or set(args) - SETTINGS - {'purpose', 'from_suggestion', 'defer_keeper_tell'}
+                or args.get('purpose') not in PURPOSES):
             raise Refusal('INVALID_ARGUMENT', 'Give the Wiki topic, name and purpose')
+        defer = args.get('defer_keeper_tell', False)
+        if type(defer) is not bool or (defer and args['purpose'] != 'learns'):
+            raise Refusal('INVALID_ARGUMENT', 'Only a Learns Wiki can wait to tell its keeper during setup')
         topic = self._wiki_topic(db, actor, target['topic_id'], manage=True)
         values = self._wiki_settings(db, topic, args)
         suggestion = None
@@ -197,6 +201,9 @@ class WikiRecords:
             "VALUES (:id,:workspace,:topic,:name,:mode,:purpose,:keeper_id,:cadence,:approve_first)",
             dict(values, id=wiki_id, workspace=topic['workspace_id'], topic=topic['id'], mode=args['purpose']),
         )
+        if defer:
+            db.execute("INSERT INTO metadata(key,value) VALUES (?,?)",
+                       (KEEPER_TELL_KEY + wiki_id, _json({'waiting_for_questions': True})))
         version, affected = self._wiki_changed(db, topic, wiki_id)
         result = {'wiki_id': wiki_id, 'topic_revision': version}
         if suggestion is not None:
@@ -226,7 +233,8 @@ class WikiRecords:
         )
         if keeper_changed:
             current = dict(wiki, keeper_id=values['keeper_id'])
-            if previous != self._wiki_keeper_id(db, current):
+            pending = self._wiki_tell_record(db, wiki['id']).get('waiting_for_questions', False)
+            if not pending and previous != self._wiki_keeper_id(db, current):
                 db.execute("DELETE FROM metadata WHERE key=?", (KEEPER_TELL_KEY + wiki['id'],))
                 if current['keeper_id'] not in (None, actor):
                     result, affected = self._tell_wiki_keeper(db, actor, envelope['operation_id'],
@@ -236,12 +244,13 @@ class WikiRecords:
         return {'wiki_id': wiki['id'], 'topic_revision': version}, affected
 
     @staticmethod
-    def _wiki_keeper_tell(db, wiki_id, keeper_id):
-        if keeper_id is None:
-            return None
+    def _wiki_tell_record(db, wiki_id):
         row = db.execute("SELECT value FROM metadata WHERE key=?", (KEEPER_TELL_KEY + wiki_id,)).fetchone()
-        receipt = json.loads(row['value']) if row else None
-        return receipt if receipt and receipt['keeper_id'] == keeper_id else None
+        return json.loads(row['value']) if row else {}
+
+    def _wiki_keeper_tell(self, db, wiki_id, keeper_id):
+        receipt = self._wiki_tell_record(db, wiki_id) if keeper_id else {}
+        return receipt if receipt and receipt.get('keeper_id') == keeper_id else None
 
     def _tell_wiki_keeper(self, db, actor, operation, topic, wiki, keeper_id):
         wiki_id = wiki['id']
@@ -249,11 +258,13 @@ class WikiRecords:
         if receipt is not None:
             return dict(wiki_id=wiki_id, topic_revision=topic['version'], keeper_tell=receipt, changed=False), []
         if wiki['mode'] == 'learns':
-            body = f"Please research this Wiki's open questions. Read them with `aim-next know research {wiki_id} --section open_questions`."
+            body = (f"Please research this Wiki's open questions. Read the instructions with `aim-next wiki show {wiki_id}`"
+                    f" and the questions with `aim-next know research {wiki_id} --section open_questions`.")
         else:
             body = f"Please keep this Wiki up to date. Open its Contents with `aim-next wiki contents {wiki_id}`."
         snapshot = self._writing({'body': body, 'addressees': [keeper_id], 'intent': 'tell'})
-        message, affected = self._publish(db, actor, operation, topic['id'], snapshot, record_only=True)
+        message, affected = self._publish(db, actor, operation, topic['id'], snapshot,
+                                          record_only=True, addressed_only=True)
         message_id = message['message_id']
         self._record_subjects(db, actor, topic, message_id, [{'kind': 'wiki', 'ref': wiki_id}])
         told = db.execute("SELECT sent_ms FROM messages WHERE id=?", (message_id,)).fetchone()[0]
@@ -271,11 +282,16 @@ class WikiRecords:
         wiki = self._wiki(db, actor, target['wiki_id'])
         topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
         keeper = self._wiki_message_keeper(db, wiki)
-        if keeper is None or keeper['id'] == actor:
-            raise Refusal('INVALID_RECIPIENT', 'Choose an available keeper other than yourself')
-        if 'keeper_id' in args and _identifier(args['keeper_id'], 'keeper_id') != keeper['id']:
+        keeper_id = keeper['id'] if keeper else None
+        if 'keeper_id' in args and _identifier(args['keeper_id'], 'keeper_id') != keeper_id:
             raise Refusal('REVISION_CONFLICT', 'The Wiki keeper changed before the Tell was sent')
-        return self._tell_wiki_keeper(db, actor, envelope['operation_id'], topic, wiki, keeper['id'])
+        if keeper_id in (None, actor):
+            if not self._wiki_tell_record(db, wiki['id']).get('waiting_for_questions'):
+                raise Refusal('INVALID_RECIPIENT', 'Choose an available keeper other than yourself')
+            db.execute("DELETE FROM metadata WHERE key=?", (KEEPER_TELL_KEY + wiki['id'],))
+            version, affected = self._wiki_changed(db, topic, wiki['id'])
+            return dict(wiki_id=wiki['id'], topic_revision=version, keeper_tell=None, changed=False), affected
+        return self._tell_wiki_keeper(db, actor, envelope['operation_id'], topic, wiki, keeper_id)
 
     def _command_wiki_ran(self, db, actor, envelope):
         if set(envelope['target']) != {'wiki_id'} or envelope['args']:
