@@ -287,7 +287,8 @@ export class TopicKnowledge {
       const host = this.node('div', 'wiki-page-frame');
       const frame = new WikiPageFrame({
         host, wiki, read: this.read, current: () => this.active() && this.wikiFrame === frame,
-        writing: this.wikiWriting && { ...this.wikiWriting, workspaceId: this.topic.workspace_id, envelope: this.envelope },
+        writing: this.wikiWriting && { ...this.wikiWriting, workspaceId: this.topic.workspace_id,
+          envelope: this.envelope, pendingActions: this.pendingActions },
         openWiki: (destination, id) => this.openWiki(destination, id),
         back: () => this.closeWiki(),
         proposals: { envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions },

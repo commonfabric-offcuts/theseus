@@ -327,6 +327,16 @@ current Contents by position and page ID. Each member is checked against its
 own outcome in the same query. The proposed count includes open proposals
 linked to this wiki, including unplaced proposals. Keeps text is a description.
 
+Wiki Home displays the assigned keeper’s name (`keeper_name`, paired with
+`keeper_id`). The Contents response includes the owning `topic_revision`
+and `can_manage`, along with `home_page_id` for a Learns Wiki’s research Home.
+A manager can open a picker using the same eligible agents
+as New wiki, or choose No one. The picker reads setup on demand and saves
+only `keeper_id` through `wiki.update` using the current `knowledge_wiki`
+revision. Undo restores the previous keeper
+using the revision returned by that save. A competing write causes a
+revision refusal so Undo cannot overwrite a newer setting.
+
 `knowledge_wiki_sections` takes a wiki and page ID and pages the current
 sections in first-use order from the facts’ placement history, with creation
 time for facts that have no placement act. A section stays visible while it
@@ -422,6 +432,9 @@ reason and placement with no `value` or `task`. Core copies the subject
 and words from the current fact in the Wiki's outcome. Frontier questions
 stay on their research Wiki's Home page. The proposal keeps its own identity
 and leaves the original in place until Record.
+Facts and moves of values can name an open question in the same outcome
+with `answers: {fact_id}`. Proposed rows show `answers: {fact_id, words}`
+while that question is current.
 
 Each Record batch commits in one transaction. Record 50 as two batches of
 25. Record and Undo read their batches together and check the Wiki's outcome
@@ -459,6 +472,13 @@ and its proposal in the same transaction as the rest of the batch. It
 refuses if the original fact changed, its old page retired or another
 value prevents restoring a moved value to its old one-value field. Record and Undo
 signal both affected pages of a move.
+
+Record links each selected answer to its question. A question with a field
+closes once, even if several selected offers answer it, and appears in
+`displaced`. When a question has closed since Propose, its offer still
+records and skips the link. The receipt's `answer_links` lists the links
+created by Record so Undo removes them while restoring the original facts
+and placements.
 
 The `knowledge_proposed` view accepts `wiki_id`, optional `tonight` and
 `set_aside` booleans, a page cursor, and a limit. It returns the count,
@@ -568,6 +588,18 @@ outcome (`linked_into` with `target_kind: workspace`). Linking requires
 access to both ends. The destination gains a pointer to the original
 without gaining access to the source outcome. Future views must recheck
 source access before exposing or counting linked facts.
+
+`know link FACT --answers QUESTION` links a current answer to a question
+in the same outcome. A question with a field leaves the page and points
+to the answer. A fieldless question stays visible with its answer.
+Changing a question to a fact with `knowledge.supersede` creates the same
+link. Retiring the answer or removing the link reopens the question if
+no other current or disputed answer remains. Linking an existing answer
+again closes a question that has since been placed in a field.
+Rewording a question is a separate
+correction. Marking a fact wrong or replacing its value leaves the question
+closed, and recording an unrelated value in the field leaves an open
+question open.
 
 The writer records its operation, each resulting fact revision and its
 history in one commit. Supersede writes a `superseded` row holding the
@@ -851,6 +883,14 @@ number of distinct visible dossiers containing those messages. A reply
 with its own subject adds a message to the list and keeps its existing
 dossier. Pass `next_cursor` to continue. Unsent, retracted and held content
 is excluded as appropriate to the reader.
+
+`knowledge_subject_counts` takes `topic_id`, `kind: "file"`, and `refs`, an
+array of up to 50 media IDs from the visible file cards. Its `counts`
+object maps each currently readable ID to the same dossier count as
+`knowledge_subject_messages`, including zero. Duplicate IDs have one entry,
+and unknown or unreadable files have no entry. Counts are computed on demand
+through the subject index. The file panel requests them after its cards
+paint and when their discussions change.
 
 Feed messages with visible subjects carry a `subjects` array. Each entry
 has `kind` and `ref`. Data subjects also have the current `title` for the

@@ -76,6 +76,13 @@ class WikiRecords:
         self._workspace(db, keeper, workspace_id)
         return available
 
+    @staticmethod
+    def _wiki_keeper_name(db, keeper):
+        if keeper is None:
+            return None
+        name = db.execute("SELECT substr(name,1,128) FROM actors WHERE id=?", (keeper,)).fetchone()
+        return name[0] if name else None
+
     def _available_wiki_keeper(self, db, keeper, workspace_id):
         if keeper is None:
             return None
@@ -214,7 +221,8 @@ class WikiRecords:
             'wiki': {
                 'id': wiki['id'], 'workspace_id': wiki['workspace_id'], 'topic_id': wiki['topic_id'],
                 'name': wiki['name'], 'purpose': wiki['mode'], 'keeps': wiki['purpose'],
-                'keeper_id': wiki['keeper_id'], 'cadence': wiki['cadence'], 'last_run_ms': wiki['last_run_ms'],
+                'keeper_id': wiki['keeper_id'], 'keeper_name': self._wiki_keeper_name(db, wiki['keeper_id']),
+                'cadence': wiki['cadence'], 'last_run_ms': wiki['last_run_ms'],
                 'approve_first': bool(wiki['approve_first']),
             },
             'topic_revision': topic['version'],

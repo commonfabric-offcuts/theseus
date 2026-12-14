@@ -1,4 +1,5 @@
 import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { WikiKeeper } from './wiki-keeper.mjs';
 import { wikiInitials } from './wiki-page-name.mjs';
 
 const firstKinds = ['people', 'pets', 'places', 'things', 'projects', 'organizations', 'money'];
@@ -74,6 +75,12 @@ export class WikiPageFrame {
     caption.append(this.node('h2', 'knowledge-small-caps', 'Contents'), this.contentsCount);
     this.rail.append(top, this.searchBox, actions, caption, this.contentsStatus, this.contentsList, this.moreContents);
     this.pageBody = this.node('div', 'wiki-page-body');
+    this.keeper = new WikiKeeper({
+      doc: this.doc, writing, wiki,
+      readSetup: () => this.view('knowledge_wiki_setup', { topic_id: this.wiki.topic_id }),
+      readKeeper: () => this.view('knowledge_wiki', { wiki_id: this.wiki.id }),
+      current: () => this.active(), refresh: () => this.loadContents(),
+    });
     const cardHost = this.node('div', 'wiki-fact-card-host');
     this.card = factCard(cardHost, () => this.active());
     this.article.append(this.pageBody, cardHost);
@@ -185,6 +192,7 @@ export class WikiPageFrame {
       if (result.wiki.id !== this.wiki.id) throw Error('Contents belong to a different wiki.');
       const previousName = this.wiki.name;
       this.wiki = result.wiki;
+      this.keeper.update(result.wiki, result.topic_revision, result.can_manage);
       if (!cursor) this.contents.clear();
       for (const page of result.items) this.contents.set(page.id, page);
       this.contentsCursor = result.next_cursor;
@@ -316,6 +324,7 @@ export class WikiPageFrame {
   }
 
   closePage() {
+    this.keeper.closeMenu();
     this.closeProposed();
     this.pageAbort?.abort();
     this.sectionAbort?.abort();
@@ -404,6 +413,7 @@ export class WikiPageFrame {
     const purpose = this.node('p', 'knowledge-small-caps', this.wiki.purpose === 'learns' ? 'Research wiki' : 'Wiki');
     this.pageBody.replaceChildren(purpose, heading);
     if (this.wiki.keeps) this.pageBody.append(this.node('p', 'wiki-page-subtitle', this.wiki.keeps));
+    this.pageBody.append(this.keeper.root);
   }
 
   async openPage(id, focus = false, read = null, initialSection = null) {
@@ -476,6 +486,7 @@ export class WikiPageFrame {
     this.sectionList.id = 'wiki-section-facts';
     this.sectionList.setAttribute('role', 'tabpanel');
     this.pageBody.replaceChildren(header, this.tabs, this.sectionList);
+    if (page.id === this.wiki.home_page_id) header.after(this.keeper.root);
     this.setFields(this.fieldMode);
     this.paintTabs();
     void this.paintPhoto(page, avatar);
@@ -700,6 +711,7 @@ export class WikiPageFrame {
 
   dispose() {
     this.abort.abort();
+    this.keeper.dispose();
     this.newPageSheet?.dispose();
     this.undoNotice?.();
     if (this.photoUrl) URL.revokeObjectURL(this.photoUrl);
