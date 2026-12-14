@@ -2,7 +2,7 @@ import { WikiNoteMentions, WikiNotesEditor } from './wiki-notes-mentions.mjs';
 import { notebookSourceSpan } from './notebook-passages.mjs';
 import { drawnText, rangeOf } from './message-format.mjs';
 import { openWikiFiling } from './wiki-filing.mjs';
-import { wikiReceipt } from './wiki-new-page.mjs';
+import { wikiReceipt } from './wiki-receipt.mjs';
 import { routeHref } from './topic-navigation.mjs';
 
 const recorded = 'wiki-notes-recorded';
