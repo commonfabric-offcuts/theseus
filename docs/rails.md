@@ -120,6 +120,7 @@ vanishes under the hand.
   and of its pencil, inside the rail or the open drawer. An outside press,
   focus leaving the line, or another press on its pencil saves a typed name
   in place and closes the box. An empty line closes without creating anything.
+  The active title field keeps focus when the Agents view finishes opening.
   While a new topic saves in place, its title keeps the box's space until
   the confirmed topic appears in the list.
   The outside control still does its usual job. Return and Escape with a title
