@@ -26,8 +26,8 @@ import { paintLitField, passageAt } from './feed-passages.mjs';
 import { focusMessageEdit } from './message-edit.mjs';
 import { pageImages } from './page-image.mjs';
 import { replyChoiceContext, paintChoice, clearChoice, chosen, naming, unnamed, sending, choiceOf, canWhisper,
-  CHECKING_WHISPER_RECIPIENT, list } from './whisper-choice.mjs';
-import { addressedTo, excludeMention, proseNames } from './at-names.mjs';
+  CHECKING_WHISPER_RECIPIENT, list, whisperDraft } from './whisper-choice.mjs';
+import { addressedTo, excludeMention, pickedMention, proseNames } from './at-names.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { ComposeBar, revealCardReply } from './compose-bar.mjs';
 import { copyText, copySelectedText, COPY_REFUSED, SELECTION_COPY_REFUSED } from './message-menu.mjs';
@@ -1235,10 +1235,12 @@ export class Reader {
     if (!editor || !this.writes(editor) || editor.adopting) return false;
     if (fromMention) {
       if (!this.input.chooseMention(name)) return false;
+      const patch = pickedMention(editor.draft, name);
+      if (Object.hasOwn(patch, 'mention_exclusions')) editor.edit(patch);
     } else if (!editor.draft.addressees.includes(name) && !(editor.offeredAddressees ?? []).includes(name)) {
-      editor.edit({ addressees: [...editor.draft.addressees, name], ...naming(editor.draft, this.own(editor), this.kindOf, this.answering()) });
+      editor.edit({ addressees: [...editor.draft.addressees, name], ...naming(editor.draft, this.names(editor), this.kindOf, this.answering()) });
     } else return true;
-    this.callbacks.edit(editor); this.paintRecipients(); this.paintChoice();
+    this.callbacks.edit(editor); this.paintRecipients(); this.paintStatus();
     return true;
   }
 
@@ -1251,11 +1253,13 @@ export class Reader {
     editor.declineAddressee(name);
     if (mentioned || editor.draft.addressees.includes(name)) {
       const rest = editor.draft.addressees.filter(item => item !== name);
-      editor.edit({ addressees: rest, ...(stillNamed ? {} : unnamed),
+      const privateDraft = whisperDraft(editor.draft, Boolean(this.source?.whisper));
+      const choice = privateDraft ? { mention_exclusions: editor.draft.mention_exclusions ?? [] } : stillNamed ? {} : unnamed;
+      editor.edit({ addressees: rest, ...choice,
         ...(mentioned ? { mention_exclusions: excludeMention(editor.draft.mention_exclusions, name) } : {}) });
       this.callbacks.edit(editor);
     }
-    this.paintRecipients(); this.paintChoice();
+    this.paintRecipients(); this.paintStatus();
   }
 
   addressEveryone() {
@@ -1263,7 +1267,8 @@ export class Reader {
     if (!editor || !this.writes(editor) || editor.adopting) return;
     editor.offerAddressees([]);
     this.naming.field.value = '';
-    editor.edit({ addressees: [], mention_exclusions: 'everyone', ...unnamed });
+    const excluded = excludeMention(editor.draft.mention_exclusions, ...proseNames(editor.draft.body, this.members(editor)));
+    editor.edit({ addressees: [], mention_exclusions: excluded.length ? excluded : null, ...unnamed });
     this.callbacks.edit(editor); this.paintRecipients(); this.paintChoice();
     this.$('who-done').focus({ preventScroll: true });
   }
@@ -1272,6 +1277,11 @@ export class Reader {
   own(editor = this.sessions?.reply) { return editor ? [...(editor.offeredAddressees ?? []), ...editor.draft.addressees] : []; }
   names(editor = this.sessions?.reply, report) {
     const exclusions = editor?.draft.mention_exclusions;
+    if (editor && whisperDraft(editor.draft, Boolean(this.source?.whisper))) {
+      report?.(null);
+      const names = this.own(editor);
+      return [...new Set(names)];
+    }
     if (editor && (report || exclusions)) {
       return addressedTo(editor.draft.body, this.members(editor), this.own(editor), report, undefined, exclusions ?? []);
     }
@@ -1307,7 +1317,7 @@ export class Reader {
       matches => this.compose.openMentionChoices(matches, () => { if (this.sessions?.reply) this.paintRecipients(); })));
     const everyone = this.$('recipient-everyone');
     if (everyone) {
-      everyone.hidden = !names.length;
+      everyone.hidden = !names.length || whisperDraft(editor.draft, Boolean(this.source?.whisper));
       everyone.disabled = Boolean(this.field?.readOnly);
     }
     paintChoice(row, { draft: editor.draft, names, kindOf: this.kindOf, everyone: this.callbacks.people?.().everyone ?? [],
@@ -1322,8 +1332,8 @@ export class Reader {
   choose(choice) {
     const editor = this.sessions?.reply;
     if (!editor || !this.writes(editor) || editor.adopting) { this.paintChoice(); return; }
-    editor.edit(chosen(choice));
-    this.callbacks.edit(editor); this.paintChoice();
+    editor.edit({ ...chosen(choice), ...(choice === 'whisper' ? { addressees: this.names(editor) } : {}) });
+    this.callbacks.edit(editor); this.paintStatus();
   }
 
   drawAttachments(host, attachments = []) {
@@ -1682,7 +1692,7 @@ export class Reader {
     // A name typed in To and not named: Send waits, and says so (compose-bar.mjs).
     if (this.compose.holdSend()) return;
     // The writing goes as the choice shows: a whisper, or a tell or ask that says so, to
-    // whom the line said; Core records a leading @name's members itself (addressing.py).
+    // whom the line said; Core resolves prose @names during preparation (addressing.py).
     const presentation = this.presentation, token = this.viewToken;
     const returnToCard = Boolean(presentation?.fromCardReply && !stay);
     try {

@@ -137,7 +137,7 @@ def addressed(db, topic_id, writer, writing):
     recipients = writing.get("addressees", [])
     body = writing.get("body") or ""
     exclusions = writing.get("mention_exclusions", [])
-    if exclusions == "everyone" or "@" not in body:
+    if writing.get("whisper") is True or "@" not in body:
         return recipients
     named = prose_names(body, topic_members(db, topic_id, writer))
     return list(dict.fromkeys([*recipients, *(name for name in named if name not in exclusions)]))

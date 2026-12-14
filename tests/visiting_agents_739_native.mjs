@@ -45,10 +45,10 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
       }));
     });
     const press = locator => phone ? locator.tap() : locator.click();
-    const send = async button => {
+    const send = async (button, activate = () => press(button)) => {
       const answered = page.waitForResponse(response => response.url().endsWith('/api/command') &&
         response.request().postDataJSON()?.kind === 'message.send');
-      await press(button);
+      await activate();
       const receipt = await (await answered).json();
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
       return control({ method: 'topic-visitor-sent', message_id: receipt.result.message_id });
@@ -162,8 +162,11 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
     const topicAdd = rosterBar.getByRole('button', { name: 'Add to this topic', exact: true });
     await press(topicAdd);
     const follow = page.locator('#topic-add-people button[data-id=relay]');
-    await follow.getByText('Have Relay follow this topic', { exact: true }).waitFor();
-    assert.equal(await follow.locator('small').textContent(), 'Reads every message here, which uses more of its allowance');
+    await follow.getByText('Relay', { exact: true }).waitFor();
+    assert.equal(await follow.getAttribute('aria-label'), 'Have Relay follow this topic');
+    const followHeading = page.locator('#topic-add-people .topic-follow-heading');
+    assert.equal(await followHeading.locator('strong').textContent(), 'Have an agent follow this topic');
+    assert.equal(await followHeading.locator('small').textContent(), 'It reads every message here, which uses more of its allowance.');
     await page.screenshot({ path: `${output}/${title}-follow.png` });
     await press(follow);
     await follow.waitFor({ state: 'hidden' });
@@ -181,6 +184,32 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
     assert.deepEqual(report.layout.outside, []);
     report.committedRosterChanges = (await Promise.all(rosterReceipts)).filter(Boolean);
     assert.deepEqual(report.committedRosterChanges, (phone ? [true] : [true, false, true]).map(present => ({ actor_id: 'relay', present })));
+    const original = await control({ method: 'topic-author-post' });
+    await page.goto(`${origin}/?topic=t1&message=${original.message}`);
+    const reader = page.locator('#reader[open]'), reply = reader.locator('#writing-body');
+    await reply.waitFor();
+    const publicWords = 'We can get started tonight @Relay';
+    await reply.fill(publicWords);
+    const replyTo = reader.locator('#writing-to');
+    assert.equal(await replyTo.textContent(), 'To Builder and Relay');
+    assert.deepEqual(await send(reader.locator('#send-reply'), () => reply.press('Meta+Enter')), {
+      body: publicWords, addressees: ['agent-a', 'relay'], topic_id: 't1',
+    });
+    await page.goto(`${origin}/?topic=t1&message=${original.message}`);
+    await reply.fill('The private reply stays with its author.');
+    await press(reader.locator('#who-chip'));
+    await press(reader.getByRole('button', { name: 'Whisper', exact: true }));
+    await press(reader.locator('#who-done'));
+    const privateWords = 'Should we ask @Relay about it later?';
+    await reply.fill(privateWords);
+    assert.equal(await replyTo.textContent(), 'To Builder');
+    assert.match(await reader.locator('#send-reply').textContent(), /^Whisper/u);
+    assert.deepEqual(await send(reader.locator('#send-reply'), () => reply.press('Meta+Enter')), {
+      body: privateWords, addressees: ['agent-a'], topic_id: 't1',
+    });
+    const prepared = report.commands.filter(command => command.kind === 'submission.prepare').at(-1);
+    assert.deepEqual(await control({ method: 'topic-pill-prepared', submission_id: prepared.args.submission_id }),
+      { addressees: ['agent-a'], intent: null, whisper: true });
     assert.deepEqual(report.pageErrors, []);
     report.sent = 'the visitor received the ask before following, Everyone here and explicit removal survived preparation';
   } catch (error) {

@@ -97,6 +97,12 @@ class Drafts:
         """A draft's writing as its person last saw it: one saved before TELL_FIRST that names exactly one agent in a
         topic, by its addressees or its leading @names, and says neither whisper, ask nor tell, is their Whisper."""
         writing = dict(payload)
+        # An earlier page could save Whisper with its only recipient carried
+        # in a leading @name. Preserve that recipient when reopening the draft.
+        if writing.get("whisper") is True and not writing.get("addressees") and "mention_exclusions" not in writing:
+            names = addressing.leading_names(writing.get("body") or "", addressing.topic_members(db, topic_id, actor))
+            if len(names) == 1:
+                writing["addressees"] = names
         if (writing.pop(TELL_FIRST, False) or writing.get("whisper") is not None or writing.get("intent") is not None
                 or writing.get("opening") is not None or (writing.get("source_ref") or {}).get("kind") == "new_topic"):
             return writing
@@ -108,7 +114,6 @@ class Drafts:
         if len(names) == 1 and whispers.actor_kind(db, names[0]) == "agent":
             writing["whisper"] = True
             writing["addressees"] = names
-            writing["mention_exclusions"] = "everyone"
         return writing
 
     def _check_send_reservation(self, db, actor, envelope, *, delegated=None):
@@ -177,12 +182,10 @@ class Drafts:
                 result[name] = args[name]
         exclusions = args.get("mention_exclusions")
         if exclusions is not None:
-            if exclusions == "everyone":
-                result["mention_exclusions"] = exclusions
-            elif isinstance(exclusions, list) and len(exclusions) <= LIMITS["workspace_members"] + LIMITS["topic_participants"]:
+            if isinstance(exclusions, list) and len(exclusions) <= LIMITS["workspace_members"] + LIMITS["topic_participants"]:
                 result["mention_exclusions"] = list(dict.fromkeys(_identifier(name, "excluded mention") for name in exclusions))
             else:
-                raise Refusal("INVALID_ARGUMENT", "Give the excluded names or choose everyone")
+                raise Refusal("INVALID_ARGUMENT", "Give the excluded mention names")
         wiki_subject = args.get("wiki_subject")
         if wiki_subject is not None:
             if not isinstance(wiki_subject, dict) or set(wiki_subject) != {"wiki_id", "page_id"}:

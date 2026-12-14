@@ -130,17 +130,22 @@ export function proseNames(body, members, onMention) {
 
 // Preserve explicitly named people. The saved exclusions govern inference only.
 export function addressedTo(body, members, names, report, kept, exclusions = []) {
-  if (report && exclusions !== 'everyone') {
+  if (report) {
     leadingNames(body ?? '', members ?? [], problem => report(problem && { ...problem, leading: false }));
-  } else {
-    report?.(null);
   }
-  const inferred = exclusions === 'everyone' ? [] : proseNames(body, members ?? []).filter(id => !exclusions.includes(id));
+  const inferred = proseNames(body, members ?? []).filter(id => !exclusions.includes(id));
   return [...new Set([...(kept ? [kept] : []), ...names, ...inferred])];
 }
 
-export function excludeMention(exclusions, id) {
-  return exclusions === 'everyone' ? exclusions : [...new Set([...(exclusions ?? []), id])];
+export function excludeMention(exclusions, ...names) {
+  return [...new Set([...(exclusions ?? []), ...names])];
+}
+
+export function pickedMention(draft, name) {
+  const exclusions = draft.mention_exclusions;
+  if (!Array.isArray(exclusions) || !exclusions.includes(name)) return {};
+  const remaining = exclusions.filter(id => id !== name);
+  return { mention_exclusions: remaining.length ? remaining : null };
 }
 
 // A designed card uses the same name resolution throughout its drawn words.

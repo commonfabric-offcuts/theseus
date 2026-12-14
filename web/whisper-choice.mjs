@@ -77,9 +77,16 @@ export function defaultChoice(names, kindOf, { answeringWhisper = false } = {}) 
   return answeringWhisper && canWhisper(names, kindOf) ? 'whisper' : names.length ? 'ask' : 'tell';
 }
 
-// The choice the writing is sent with, and whether a second name moved a
-// whisper to a Tell (switched), which taking that name away undoes.
+export function whisperDraft(draft, answeringWhisper = false) {
+  return draft.whisper === true || answeringWhisper && draft.whisper == null && draft.intent == null;
+}
+
+// A private draft keeps its choice while the person reviews its recipients.
 export function choiceOf(draft, names, kindOf, options = {}) {
+  if (whisperDraft(draft, options.answeringWhisper)) {
+    return canWhisper(names, kindOf) ? { choice: 'whisper', switched: false }
+      : { choice: 'whisper', switched: false, waitingForRecipient: true };
+  }
   if (!names.length) return { choice: 'tell', switched: false };
   if (!options.answeringWhisper && infersReply(draft, names, kindOf, options)) {
     const words = replyWords(draft);
@@ -87,19 +94,11 @@ export function choiceOf(draft, names, kindOf, options = {}) {
     return { choice: answers || !draft.attachments?.length && acknowledgement.test(words) ? 'tell' : 'ask', switched: false };
   }
   if (draft.intent === 'ask') return { choice: 'ask', switched: false };
-  if (draft.whisper === true) {
-    if (canWhisper(names, kindOf)) return { choice: 'whisper', switched: false };
-    if (names.length === 1) return { choice: 'whisper', switched: false, waitingForRecipient: true };
-    return { choice: 'tell', switched: names.length > 1 };
-  }
   if (draft.whisper === false || draft.intent === 'tell') return { choice: 'tell', switched: false };
   return { choice: defaultChoice(names, kindOf, options), switched: false };
 }
 
-// Naming someone more: a reply to a whisper that was a whisper by default
-// holds the whisper, so it shows as switched to a Tell and becomes a whisper
-// again when the second name is taken away. Other named writing is Ask by
-// default, which naming more leaves as it is.
+// Keep a default Whisper while its recipients are being reviewed.
 export function naming(draft, names, kindOf, options = {}) {
   return choiceOf(draft, names, kindOf, options).choice === 'whisper' && draft.whisper !== true ? { whisper: true } : {};
 }
@@ -121,7 +120,11 @@ export function sending(draft, names, kindOf, options = {}) {
 // topic's people are not named as them.
 export function audienceWords({ choice, switched, waitingForRecipient }, names, everyone, { answeringWhisper = false, place = null } = {}) {
   if (choice === 'whisper') {
-    if (waitingForRecipient) return [`Only you and ${names[0]}`, ' will see this.', ' ' + CHECKING_WHISPER_RECIPIENT];
+    if (waitingForRecipient) {
+      if (!names.length) return ['Whisper', ' ' + WHISPER_NEEDS_ONE, ''];
+      if (names.length > 1) return ['Whisper', ' ' + WHISPER_TO_ONE, ''];
+      return [`Only you and ${names[0]}`, ' will see this.', ' ' + CHECKING_WHISPER_RECIPIENT];
+    }
     return [`Only you and ${names[0]}`, ' will see this.', ` No other agent gets it; ${names[0]} acts on it as on a Tell.`];
   }
   const readers = place ? `Everyone in ${place}` : 'Everyone in this topic';
@@ -216,8 +219,8 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   const asker = names.includes(answeringAsk) ? nameOf(answeringAsk) : null;
   for (const chip of row.querySelectorAll('button[data-intent]')) {
     const value = chip.dataset.intent;
-    const why = value === 'whisper' && !canWhisper(names, kindOf) ? (state.waitingForRecipient ? CHECKING_WHISPER_RECIPIENT
-      : names.length > 1 ? WHISPER_TO_ONE : WHISPER_NEEDS_ONE)
+    const why = value === 'whisper' && !canWhisper(names, kindOf) ? (names.length > 1 ? WHISPER_TO_ONE
+      : names.length === 1 && state.waitingForRecipient ? CHECKING_WHISPER_RECIPIENT : WHISPER_NEEDS_ONE)
       : value === 'ask' && !names.length ? ASK_NEEDS_SOMEONE : '';
     chip.setAttribute('aria-pressed', value === state.choice ? 'true' : 'false');
     chip.disabled = readOnly || Boolean(why);
@@ -233,6 +236,7 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   line.classList.toggle('switched', state.switched);
   line.replaceChildren(node('strong', who), state.switched ? node('span', words, 'switch-words') : words, node('span', more, 'audience-more'));
   field?.classList.toggle('whispering', state.choice === 'whisper');
+  if (send && state.waitingForRecipient) send.disabled = true;
   const word = send?.querySelector('.send-word');
   if (word) word.textContent = sendWord(state, names);
   const tip = recipientTip ? names.map(recipientTip).filter(Boolean).join(' ') : '';

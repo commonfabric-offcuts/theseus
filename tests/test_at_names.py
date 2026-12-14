@@ -96,7 +96,7 @@ class AtNamesCase(test_conversation.ConversationCase):
 
     def test_saved_everyone_choice_survives_prepare_and_send(self):
         words = "Some context @agent-b and @agent-a."
-        self.assertEqual(self.recorded(self.topic_message(words, mention_exclusions="everyone")), (words, [], None))
+        self.assertEqual(self.recorded(self.topic_message(words, mention_exclusions=["agent-a", "agent-b"])), (words, [], None))
 
     def test_visible_draft_recipient_removal_survives_prepare_and_send(self):
         words = "Some context @agent-b and @agent-a."
@@ -145,8 +145,8 @@ class AtNamesCase(test_conversation.ConversationCase):
                                            {"topic_id": "t1"}, op="visible-agent-page-publish"))["message_id"]
         self.assertEqual(self.recorded(sent), (words, ["agent-a", "agent-b"], "tell"))
 
-    def test_whisper_preparation_refuses_a_changed_recipient_and_keeps_writing(self):
-        # The person opened Whisper on agent-a. At that point @newname was ordinary text.
+    def test_whisper_preparation_keeps_its_named_recipient_even_when_a_prose_name_changes(self):
+        # The person chose Whisper to agent-a. The prose @name is only words.
         words = "@newname These words are private."
         writing = {"source_ref": {"kind": "topic", "id": "t1"}, "body": words,
                    "addressees": ["agent-a"], "whisper": True}
@@ -157,15 +157,18 @@ class AtNamesCase(test_conversation.ConversationCase):
                 "send_operation_id": "private-publish", "whisper_addressee": "agent-a"}
         target = {"topic_id": "t1"}
         self.sql_write("UPDATE actors SET name='newname' WHERE id='agent-b'")
-        self.refusal(self.command("submission.prepare", args, target, {"draft_revision": 1}),
+        wrong = dict(args, whisper_addressee="agent-b")
+        self.refusal(self.command("submission.prepare", wrong, target, {"draft_revision": 1}),
                      "WHISPER_RECIPIENT_CHANGED")
-        self.refusal(self.command("submission.prepare", dict(args, visible_reply=writing),
+        self.refusal(self.command("submission.prepare", dict(wrong, visible_reply=writing),
                                   target, {"draft_revision": 1, "reply_through": 0}), "WHISPER_RECIPIENT_CHANGED")
-        self.assertEqual(self.sql("SELECT id FROM submissions WHERE id='private-prepared'"), [])
-        self.sql_write("UPDATE actors SET name='Builder' WHERE id='agent-b'")
         self.committed(self.command("submission.prepare", args, target, {"draft_revision": 1}))
         frozen = self.store.view("owner", "submission", {"submission_id": "private-prepared"})
         self.assertEqual((frozen["body"], frozen["addressees"], frozen["whisper"]), (words, ["agent-a"], True))
+        sent = self.committed(self.command("message.send", {"submission_id": "private-prepared"}, target,
+                                           op="private-publish"))["message_id"]
+        self.assertEqual(self.sql("SELECT private_to FROM messages WHERE id=?", (sent,)), [("agent-a",)])
+        self.assertEqual(self.addressed_deliveries(sent), ["agent-a"])
 
     def test_without_a_leading_name_the_message_keeps_todays_addressee(self):
         self.assertEqual(self.recorded(self.page_reply(None, "Thanks", addressees=["agent-a"])), ("Thanks", ["agent-a"], "tell"))

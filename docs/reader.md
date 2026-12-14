@@ -389,7 +389,8 @@ An @name in the topic composer or Reader adds that member to the To list
 as you type. A reply to build-master that ends in `@auditor` addresses
 build-master and auditor. Choose **Everyone here** in the audience panel
 to send to the topic, or remove one recipient to leave them out. These
-selections are saved with the draft. The message keeps the typed words.
+selections are saved with the draft. If you add another member’s @name
+after choosing Everyone here, the new name appears in To. The message keeps the typed words.
 
 A name can address an active topic participant or an enabled outcome
 member other than you. A handle takes priority over a display name. If
@@ -416,8 +417,10 @@ the intended person again.
 A waiting agent outside the topic roster has a dashed title pill. Its
 count opens the oldest wait. You can address an enabled outcome agent
 while they are visiting. Their To chip says they get this message and
-answer here. A topic manager can use **Have [name] follow this topic** in
-the topic’s + menu to give the agent every message in the topic.
+answer here. A topic manager can use **Have an agent follow this topic**
+in the topic’s + menu to give the agent every message. After sending, the
+mention notice leaves out outcome agents. It can still explain how to
+reach a person who is outside the topic.
 
 Agents’ readable handles remain available in the @ picker.
 If a choice changes while the picker is open, choosing it refreshes the
@@ -438,9 +441,9 @@ stacked …" cases).
 **Core records it.** `submission.prepare`, which freezes the writing the
 page saved, keeps its named addressees and adds the prose recipients
 (`aim_next/addressing.py`). The draft's `mention_exclusions` carries the
-recipient ids removed from the inferred list, or `"everyone"` when the
-writer selected **Everyone here**. The visible-reply snapshot and the
-saved draft use the same field. The person it is addressed to answers it in
+recipient ids removed from the inferred list. **Everyone here** excludes
+the names already in the draft. The visible-reply snapshot and the saved
+draft use the same field. Prose @names stay as words in a Whisper. The person it is addressed to answers it in
 place, as anyone a message names (in the conversation, it is theirs to
 answer: docs/conversation.md); the members it is not addressed to are treated
 as for any message not addressed to them (docs/attention.md, "Messages

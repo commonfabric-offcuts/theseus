@@ -78,13 +78,10 @@
   border-color: transparent;
   overflow-wrap: anywhere;
 }
-#participants .topic-add-row .topic-add-person:has(> small) {
-  display: grid;
-  text-align: start;
-  gap: .15rem;
-  border-radius: .5rem;
-}
-#participants .topic-add-row .topic-add-person > small { font-size: .73rem; }
+.topic-follow-heading { flex: 1 0 100%; display: grid; gap: .15rem; }
+.topic-follow-heading[hidden] { display: none; }
+.topic-follow-heading > strong { font-weight: 650; }
+.topic-follow-heading > small { color: var(--muted); font-size: .75rem; }
 #participants .topic-add-row .topic-add-person:hover { border-color: var(--accent); }
 .topic-add-row .topic-add-directory {
   align-self: start;

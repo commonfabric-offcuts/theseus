@@ -2016,6 +2016,11 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     ['b', { sender: 'aim-core', addressees: [facts.actor], body: 'Message B from aim-core.' }]]
     .map(([key, args]) => [key, { ...args, divergence_reason: 'Seed independent recipient checks in this fixture.' }]));
 
+  const linkedReader = async (p, topic, id, starts) => {
+    await p.send('Page.navigate', { url: facts.origin + '/?' + new URLSearchParams({ topic, message: id }) });
+    await until(async () => (await readerOn(p))?.includes(starts), `The Reader opens on ${starts}`);
+  };
+
   await check('reading a leading @name says who the writing goes to as it is typed, "To aim-ux", in the topic\'s composer and the Reader, and with none the default', async () => {
     for (const device of Object.keys(DEVICES)) {
       const topic = 'reading-at-hint-' + device;
@@ -2040,7 +2045,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await types('composer', '#inline-writing-to', [['@nobody hello', 'To everyone here'], ['', 'To everyone here']]);
       assert.equal(await p.evaluate(`document.querySelector('#inline-notice').hidden`), true, device + ' composer: an @word naming nobody raises no notice');
       // The Reader preserves the reply author while @aim-ux adds a recipient.
-      await openReader(p, device, ids.a, 'Message A from aim-core.');
+      await linkedReader(p, topic, ids.a, 'Message A from aim-core.');
       await into(p, device, '#writing-body');
       await becomes(() => toLine(p, '#writing-to'), 'To aim-core', device + ' Reader: the author it answers by default');
       await types('Reader', '#writing-to', [['@aim-u', 'To aim-core'], ['x', 'To aim-core and aim-ux'], [', @aim-core: both', 'To aim-core and aim-ux']]);
@@ -2076,7 +2081,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       };
       // A reply in the Reader, written and sent as the person does; what the line said before Send.
       const reply = async (id, starts, text) => {
-        await openReader(p, device, id, starts);
+        await linkedReader(p, topic, id, starts);
         await into(p, device, '#writing-body');
         await p.send('Input.insertText', { text });
         await until(async () => await valueOf(p, '#writing-body') === text, `${device}: "${text}" is written`);
@@ -2158,7 +2163,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       // In the conversation, a reply to fable's message that starts with @aim-spec also goes to aim-spec, as the line says.
       const tony = '@aim-spec can you reply here when your tool for watching this topic is running?';
       const p = await open('reading-at-team-conversation-' + device, device, conversation, status);
-      await openReader(p, device, status, 'The wake check is in.');
+      await linkedReader(p, conversation, status, 'The wake check is in.');
       await into(p, device, '#writing-body');
       await becomes(() => toLine(p, '#writing-to'), 'To fable', device + ' conversation Reader: fable, whose message it answers, by default');
       await types(p, '#writing-to', [['@aim-sp', 'To fable'], [tony.slice('@aim-sp'.length), 'To fable and aim-spec']]);
@@ -2185,7 +2190,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       // In the outcome's topic, a reply to fable's message names aim-spec, on the team and not in the topic.
       const q = await open('reading-at-team-topic-' + device, device, topic, fable);
       const over = '@aim-spec over to you';
-      await openReader(q, device, fable, 'Fable in the topic.');
+      await linkedReader(q, topic, fable, 'Fable in the topic.');
       await into(q, device, '#writing-body');
       await types(q, '#writing-to', [['@aim-spec', 'To fable and aim-spec'], [' over to you', 'To fable and aim-spec']]);
       await press(q, device, '#send-reply');
@@ -2194,7 +2199,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       // warp, in the topic and not on the team, is someone writing here goes to, and no one in the conversation:
       // the same words moved there by one tap on To go to fable, whose message they answer.
       const there = '@warp are you there?';
-      await openReader(q, device, again, 'Fable again in the topic.');
+      await linkedReader(q, topic, again, 'Fable again in the topic.');
       await into(q, device, '#writing-body');
       await types(q, '#writing-to', [[there, 'To fable and warp']]);
       // On a phone In is in the who panel, which the who chip opens and Done closes (docs/reader.md).

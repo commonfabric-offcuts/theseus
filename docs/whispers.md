@@ -26,15 +26,13 @@ The person can still choose Tell.
 
 ## Writing
 
-Choose **Whisper** from the menu on another person’s or agent’s pill to open
-Pencil with them named and the caret in the writing. The choice keeps existing
-writing. If prose @names address that writing to someone else, Pencil asks
-you to change the names before choosing the pill’s Whisper action.
-A saved Whisper stays private while Pencil checks its recipient, and sending
-waits for that check. A visitor who can already read and reply in the topic
-can receive a whisper without joining the topic.
-If prose @names change the audience of a pill Whisper, Pencil shows who
-changed it and waits. Choose **Tell everyone** to confirm a public message.
+Choose **Whisper** from another person's or agent's pill menu to open
+Pencil with them named and the caret in the writing. The choice keeps
+existing writing. @names in a Whisper are words, and the chosen person
+keeps the message private. A saved Whisper stays private while Pencil
+checks its recipient. If you select more than one recipient in To, remove
+the others to send the Whisper. A visitor with topic access can receive
+a Whisper without following the topic.
 
 `message.post` and `draft.save` take `whisper` (true or false, default false)
 beside `body`, `addressees`, `reply_to`, `quotes` and `attachments`; a draft

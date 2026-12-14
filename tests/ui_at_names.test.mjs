@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { leadingNames, addressedTo, proseNames } from '../web/at-names.mjs';
+import { leadingNames, addressedTo, excludeMention, pickedMention, proseNames } from '../web/at-names.mjs';
 import { toWords } from '../web/whisper-choice.mjs';
 
 const table = JSON.parse(readFileSync(new URL('./fixtures/at_names.json', import.meta.url), 'utf8'));
@@ -23,8 +23,11 @@ test('prose members extend named recipients and honor explicit removals', () => 
   assert.deepEqual(addressedTo('Thanks', members, ['fable']), ['fable']);
   assert.deepEqual(addressedTo('Thanks', members, []), []);
   assert.deepEqual(addressedTo('Ask @fable and @auditor', members, [], undefined, undefined, ['fable']), ['auditor']);
-  assert.deepEqual(addressedTo('Ask @fable and @auditor', members, [], undefined, undefined, 'everyone'), []);
+  assert.deepEqual(addressedTo('Ask @fable and @auditor', members, [], undefined, undefined, ['fable', 'auditor']), []);
   assert.deepEqual(addressedTo('Ask @fable and @auditor', members, ['fable'], undefined, undefined, ['fable']), ['fable', 'auditor']);
+  const exclusions = excludeMention([], ...proseNames('Background @fable', members));
+  assert.deepEqual(addressedTo('Background @fable, please check @auditor', members, [], undefined, undefined, exclusions), ['auditor']);
+  assert.deepEqual(pickedMention({ mention_exclusions: exclusions }, 'fable'), { mention_exclusions: null });
   // Nobody to match against: the default stands.
   assert.deepEqual(addressedTo('@auditor hi', [], ['fable']), ['fable']);
   assert.deepEqual(addressedTo(undefined, members, ['fable']), ['fable']);

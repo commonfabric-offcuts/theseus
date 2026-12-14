@@ -18,7 +18,7 @@ const recognizedDraft = (draft, note = false) => {
   return draft && Object.keys(draft).every(key => [...allowed, 'id', 'revision', 'source_ref'].includes(key)) &&
     (!Object.hasOwn(draft, 'reply_through') || Number.isSafeInteger(draft.reply_through) && draft.reply_through >= 0) &&
     (!Object.hasOwn(draft, 'intent') || [null, 'ask', 'tell', 'reply_default'].includes(draft.intent)) &&
-    (draft.mention_exclusions == null || draft.mention_exclusions === 'everyone' ||
+    (draft.mention_exclusions == null ||
       Array.isArray(draft.mention_exclusions) && draft.mention_exclusions.every(name => typeof name === 'string')) &&
     (!Object.hasOwn(draft, 'whisper') || [null, true, false].includes(draft.whisper)) &&
     ['attachments', 'quotes', 'addressees'].every(key => !Object.hasOwn(draft, key) ||

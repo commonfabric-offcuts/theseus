@@ -99,7 +99,7 @@ test('907 adding then removing a second recipient keeps a whispered reply privat
   const ui = { kind: 'message', cardReply: true, presentation: p, editor, admits: () => true, state: () => ({ readOnly: false }),
     names: () => draft.addressees, members: () => [], kindOf: () => 'agent', callbacks: { edit() {} }, paintRecipients() {}, paintChoice() {} };
   InlineComposer.prototype.addName.call(ui, 'agent-b');
-  assert.deepEqual(choiceOf(draft, draft.addressees, ui.kindOf), { choice: 'tell', switched: true });
+  assert.deepEqual(choiceOf(draft, draft.addressees, ui.kindOf), { choice: 'whisper', switched: false, waitingForRecipient: true });
   InlineComposer.prototype.removeName.call(ui, 'agent-b');
   assert.equal(choiceOf(draft, draft.addressees, ui.kindOf).choice, 'whisper');
 });

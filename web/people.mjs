@@ -115,7 +115,7 @@ export function visitingAddressTip(name, answer, nameOf = nameForId) {
 }
 
 export const followTopicLabel = name => `Have ${name} follow this topic`;
-export const followTopicDescription = 'Reads every message here, which uses more of its allowance';
+export const followTopicDescription = 'It reads every message here, which uses more of its allowance.';
 
 // A recipient who cannot see the topic would make the whole send refused.
 // reach(name) answers { reachable, add }: the chip says when they are not in
@@ -336,10 +336,13 @@ export class PeoplePanel {
     this.choices.setAttribute('role', 'group'); this.choices.setAttribute('aria-label', 'People who can be added');
     if (topicAdd) {
       this.heading = element('span', { className: 'topic-add-team' });
+      this.followHeading = element('div', { className: 'topic-follow-heading', hidden: true },
+        element('strong', { textContent: 'Have an agent follow this topic' }),
+        element('small', { textContent: followTopicDescription }));
       this.directory = element('button', { type: 'button', className: 'topic-add-directory', textContent: 'Someone else? All agents ›' });
       this.directory.onclick = () => { this.toggle(false); topicAdd.showAll(this.opener); };
       const hint = element('p', { className: 'topic-add-hint', textContent: 'Press a name to add it. Type its first letters to jump.' });
-      this.row = element('div', { className: 'people-add topic-add-row', hidden: true }, this.heading, this.choices, this.directory, hint);
+      this.row = element('div', { className: 'people-add topic-add-row', hidden: true }, this.heading, this.followHeading, this.choices, this.directory, hint);
       if (placement) {
         this.row.id = 'topic-add-people';
         this.opener.setAttribute('aria-controls', this.row.id);
@@ -458,6 +461,7 @@ export class PeoplePanel {
     if (this.input) this.input.hidden = !this.manage;
     if (this.topicFilter) this.topicFilter.hidden = field !== this.topicFilter || !this.manage;
     if (this.heading) this.heading.textContent = `On ${this.topicAdd.title()}`;
+    if (this.followHeading) this.followHeading.hidden = !addable.some(person => person.kind === 'agent');
     const was = new Map([...this.choices.children].filter(chip => chip.dataset?.id !== undefined).map(chip => [chip.dataset.id, chip]));
     const at = document.activeElement, held = this.choices.contains(at) ? at.dataset?.id : undefined;
     // A name still offered keeps its button, so a press is never lost to a
@@ -486,15 +490,8 @@ export class PeoplePanel {
       if (this.topicAdd) chip.className = ['choice-chip', 'topic-add-person', this.pill?.({ ...person, actor_id: person.id })].filter(Boolean).join(' ');
       const label = this.choiceName(person, this.candidates());
       if (this.topicAdd) chip.dataset.choiceName = label;
-      if (this.topicAdd && person.kind === 'agent') {
-        const words = followTopicLabel(label);
-        if (!chip.followLabel || chip.followLabel.textContent !== words) {
-          chip.followLabel = element('span', { textContent: words });
-          chip.replaceChildren(chip.followLabel, element('small', { textContent: followTopicDescription }));
-        }
-      } else {
-        paintActorChoice(chip, person.id, label);
-      }
+      paintActorChoice(chip, person.id, label);
+      if (this.topicAdd && person.kind === 'agent') chip.setAttribute('aria-label', followTopicLabel(label));
       markSeatEnded(chip, person.seat_ended, person.name && actorName(person) !== person.id ? actorName(person) : '');
       chip.disabled = this.busy;
       return chip;
