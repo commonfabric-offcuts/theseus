@@ -6069,5 +6069,11 @@
       "inputs": [],
       "scope": "generated/system/product"
     }
+  },
+  "tests/test_lane_lock.py": {
+    "12fd68e5b77e2a484afc60a41b70e9dda5fbe49db59814069fa3869e446ffec2": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    }
   }
 }
