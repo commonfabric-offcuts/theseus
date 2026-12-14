@@ -3,7 +3,8 @@ from __future__ import annotations
 import sqlite3
 
 
-def research_home_fixture(command, store, path, person, source, *, include_home_access=True, concept_details=False):
+def research_home_fixture(command, store, path, person, source, *, include_home_access=True, concept_details=False,
+                          opening_contested=False):
     keeper = "fixture-estuary-keeper"
     store().register_actor(keeper, "agent", "Kiran")
     workspace = {"workspace_id": "w1"}
@@ -20,6 +21,7 @@ def research_home_fixture(command, store, path, person, source, *, include_home_
     questions = command("knowledge.wiki_questions", "1028-questions", {
         "questions": ["Why did the eelgrass return?", "Did the inlet change?"],
     }, target)["result"]["facts"]
+    contested_index = 0 if opening_contested else 1
     for index, (question, words) in enumerate(zip(questions, (
         "Early surveys point to restored tidal flow.", "The measurements need another survey.",
     ))):
@@ -31,7 +33,7 @@ def research_home_fixture(command, store, path, person, source, *, include_home_
         command("knowledge.link", f"1028-link-{index}", {
             "rel": "answers", "target_kind": "fact", "target_id": question["fact_id"],
         }, {"fact_id": answer["fact_id"]}, {"fact_revision": answer["fact_revision"]})
-        if index == 1:
+        if index == contested_index:
             command("knowledge.mark_wrong", "1028-contested", {}, {"fact_id": answer["fact_id"]},
                     {"fact_revision": answer["fact_revision"] + 1})
     pages = []
@@ -75,7 +77,7 @@ def research_home_fixture(command, store, path, person, source, *, include_home_
         }, {"item_id": note}, {"item_revision": 1})
         assert saved["status"] == "committed", saved
     command("wiki.ran", "1028-ran", {}, target, sender=keeper)
-    contested = questions[1]["fact_id"]
+    contested = questions[contested_index]["fact_id"]
     options = ["Looks good", "Review contested"]
     subjects = [{"kind": "wiki", "ref": wiki}]
     summary = "The estuary surveys are ready. Anything to correct?"

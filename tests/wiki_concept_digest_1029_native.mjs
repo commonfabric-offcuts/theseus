@@ -15,7 +15,8 @@ const { control, exit, errors } = fixtureControl(fixture);
 let browser;
 try {
   const { origin } = await control({ method: 'ready' });
-  const seeded = await control({ method: 'wiki_research_home_setup', concept_details: true });
+  const openingContested = process.env.OPENING_CONTESTED === '1';
+  const seeded = await control({ method: 'wiki_research_home_setup', concept_details: true, opening_contested: openingContested });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const width = Number(process.env.W ?? 1280);
   const look = process.env.LOOK ?? 'black';
@@ -91,9 +92,13 @@ try {
   assert.equal(await digest.getByRole('button', { name: 'Pause research', exact: true }).count(), 1);
   await page.screenshot({ path: join(output, 'digest-ask.png') });
   await press(review);
-  const disputed = frame.locator(`[data-question-id="${seeded.contested}"]`)
-    .getByRole('heading', { name: 'Did the inlet change?' });
-  await disputed.waitFor();
+  const disputed = frame.locator(`[data-question-id="${seeded.contested}"]`);
+  if (openingContested) {
+    await disputed.getByText('Sources disagree', { exact: true }).waitFor();
+    await disputed.getByRole('heading', { level: 2 }).waitFor();
+  } else {
+    await disputed.getByRole('heading', { name: 'Did the inlet change?' }).waitFor();
+  }
   await page.waitForFunction(id => document.activeElement.closest('[data-question-id]')?.dataset.questionId === id,
     seeded.contested);
   assert.deepEqual(faults, []);

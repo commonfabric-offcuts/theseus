@@ -40,3 +40,26 @@ test('an interrupted digest jump does not report that the question was resolved'
   group.cursor = null;
   assert.equal(await review(), false);
 });
+
+test('a digest can focus the contested opening question in the headline', async () => {
+  const opening = { id: 'q-opening', status: 'contested' };
+  const group = { items: new Map(), cursor: 'second page' };
+  let focuses = 0;
+  const headline = {
+    isConnected: true,
+    focus: () => { focuses++; },
+    scrollIntoView: () => {},
+  };
+  const home = {
+    groups: new Map([['open_questions', group]]), active: () => true,
+    loadStatus: { textContent: '' }, snapshot: 'home loaded',
+    openingQuestion: opening, headline,
+    more: async () => assert.fail('the opening question is already loaded'),
+  };
+  const review = id => ResearchHome.prototype.reviewContested.call(home, id, () => true);
+  assert.equal(await review(opening.id), true);
+  assert.equal(await review(null), true);
+  opening.status = 'answered';
+  assert.equal(await review(opening.id), false);
+  assert.equal(focuses, 2);
+});

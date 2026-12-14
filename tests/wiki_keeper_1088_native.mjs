@@ -151,7 +151,8 @@ try {
   await page.getByRole('button', { name: 'Coastal research Learns' }).click();
   await trigger('Researched by Robin').waitFor();
   await wiki.locator('.wiki-contents-row').getByText('Coastal research', { exact: true }).click();
-  await wiki.getByRole('heading', { name: 'Open questions', exact: true }).waitFor();
+  await wiki.getByRole('heading', { name: 'Which birds return to the coast in June?', exact: true }).waitFor();
+  assert.equal(await wiki.getByRole('heading', { name: 'Open questions', exact: true }).count(), 0);
   await trigger('Researched by Robin').waitFor();
   await page.screenshot({ path: join(output, 'learns.png') });
   assert.equal(await readKeeper(fixtures.learns), 'fixture-keeper-b');

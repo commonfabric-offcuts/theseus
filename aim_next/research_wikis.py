@@ -117,7 +117,7 @@ def _questions_after(selection):
     return f"SELECT * FROM ({same_time}) UNION ALL SELECT * FROM ({older})" + QUESTION_ORDER
 
 
-QUESTION_DETAILS = """
+QUESTION_DETAIL_COLUMNS = """
     SELECT q.*,a.id AS answer_id,a.revision AS answer_revision,a.subject AS answer_subject,
            a.words AS answer_words,a.state AS answer_state,
            (SELECT json_object('count',coalesce(max(readable_count),0),'preview',json_group_array(
@@ -134,6 +134,9 @@ QUESTION_DETAILS = """
             WHERE link.fact_id=q.id AND link.rel='find_out' AND link.target_kind='dossier'
               AND m.private_to IS NULL AND """ + SOURCE_MESSAGE_READABLE + " AND " + MESSAGE_NOT_UNSENT + """
             ORDER BY m.seq DESC LIMIT 1) AS find_out
+"""
+
+QUESTION_DETAIL_ROWS = """
     FROM questions q
     LEFT JOIN knowledge_facts a ON a.id=(
         SELECT answer.id FROM knowledge_links link INDEXED BY knowledge_link_target
@@ -144,8 +147,46 @@ QUESTION_DETAILS = """
     ORDER BY q.created_ms DESC,q.id
 """
 
+QUESTION_DETAILS = QUESTION_DETAIL_COLUMNS + QUESTION_DETAIL_ROWS
 OPEN_QUESTIONS = "WITH questions AS MATERIALIZED (" + QUESTION_ROWS + QUESTION_ORDER + ")" + QUESTION_DETAILS
 OPEN_QUESTIONS_AFTER = "WITH questions AS MATERIALIZED (" + _questions_after(QUESTION_ROWS) + ")" + QUESTION_DETAILS
+
+# Follow only rewordings within this Home. A replacement occupies its original
+# question's slot even when it is newer than the newest page of questions.
+# Select the slot from metadata and then fetch only the winning question's prose.
+OPENING_QUESTION = """
+    WITH RECURSIVE saved_questions AS MATERIALIZED (
+        SELECT fact.id,fact.state,fact.superseded_by,fact.created_ms,fact.pinned,fact.rowid AS saved_order
+        FROM knowledge_facts fact INDEXED BY knowledge_page_facts
+        WHERE fact.about=:home AND fact.state IN ('current','superseded') AND fact.section=:section
+          AND fact.workspace_id=:workspace AND fact.kind='question'
+    ), slots(id,created_ms,root_order) AS (
+        SELECT id,created_ms,saved_order FROM saved_questions
+        WHERE id NOT IN (SELECT superseded_by FROM saved_questions
+                          WHERE state='superseded' AND superseded_by IS NOT NULL)
+        UNION ALL
+        SELECT replacement.id,slot.created_ms,slot.root_order
+        FROM slots slot JOIN saved_questions earlier ON earlier.id=slot.id
+        JOIN saved_questions replacement ON replacement.id=earlier.superseded_by
+        WHERE earlier.state='superseded'
+    ), opening_slot AS MATERIALIZED (
+        SELECT slot.id,slot.root_order FROM slots slot
+        JOIN saved_questions saved ON saved.id=slot.id AND saved.state='current'
+        ORDER BY saved.pinned DESC,slot.created_ms,slot.root_order LIMIT 1
+    ), questions AS MATERIALIZED (
+        SELECT opening.id,opening.revision,opening.subject,opening.words,opening.created_ms,opening.topic_id,slot.root_order
+        FROM opening_slot slot CROSS JOIN knowledge_facts opening ON opening.id=slot.id
+    )
+""" + QUESTION_DETAIL_COLUMNS + """,
+    coalesce((SELECT h.at_ms FROM knowledge_history h INDEXED BY knowledge_history_target
+              WHERE h.target_kind='fact' AND h.target_id=a.id AND h.workspace_id=:workspace
+                AND (h.act IN ('added','recorded') OR (
+                    h.act='linked' AND json_extract(h.detail,'$.rel')='answers'
+                    AND json_extract(h.detail,'$.target_kind')='fact'
+                    AND json_extract(h.detail,'$.target_id') IN (SELECT id FROM slots WHERE root_order=q.root_order)
+                ))
+              ORDER BY h.at_ms DESC LIMIT 1), a.created_ms) AS answer_recorded_ms
+""" + QUESTION_DETAIL_ROWS
 
 FRONTIER_ROWS = """
     SELECT q.id,q.revision,q.subject,q.words,q.why,q.created_ms FROM knowledge_facts q INDEXED BY knowledge_page_facts
@@ -372,11 +413,29 @@ class ResearchWikis:
             now = current.now if current else _now_ms()
             params["hold_since"] = now - LIMITS["edit_hold_ms"]
             params["agent"] = self._actor(db, actor)["kind"] == "agent"
+        opening = None
         if section is None:
             answer["header"] = self._research_header(
                 db, wiki, dict(params, since=_now_ms() - WEEK_MS))
             if home is not None and home["picture_config"] is not None:
                 answer.update(self._page_picture(db, actor, home, wiki["id"], config=home["picture_config"]))
+            if params["home"] is not None:
+                row = db.execute(OPENING_QUESTION, params).fetchone()
+                if row is not None:
+                    opening = _question_view(row)
+                    if opening["answer"] is not None:
+                        opening["answer"]["recorded_ms"] = row["answer_recorded_ms"]
+            answer["opening_question"] = opening
+        question_rows, counts = [], {}
+        if "open_questions" in sections:
+            sql = OPEN_QUESTIONS_AFTER if after_id is not None else OPEN_QUESTIONS
+            question_rows = db.execute(sql, params).fetchall()
+            refs = [row["id"] for row in question_rows[:HOME_LIMIT]]
+            if opening is not None and opening["id"] not in refs:
+                refs.append(opening["id"])
+            counts = fact_thread_counts(db, actor, wiki["workspace_id"], refs)
+            if opening is not None:
+                opening["thread_count"] = counts.get(opening["id"], 0)
         # Count the real envelope before dividing space among its sections,
         # then account for each section's actual continuation as it grows.
         for key in sections:
@@ -387,9 +446,7 @@ class ResearchWikis:
         section_bytes = (LIMITS["summary_utf8_bytes"] - envelope_bytes) // len(sections)
         for key, (first_sql, after_sql, order_key, kind) in sections.items():
             sql = after_sql if after_id is not None else first_sql
-            rows = db.execute(sql, dict(params, kind=kind)).fetchall()
-            counts = fact_thread_counts(db, actor, wiki["workspace_id"], [row["id"] for row in rows[:HOME_LIMIT]]) \
-                if key == "open_questions" else {}
+            rows = question_rows if key == "open_questions" else db.execute(sql, dict(params, kind=kind)).fetchall()
             items, remaining = answer[key], section_bytes
             position = [wiki["id"], key, after, after_id]
             for row in rows[:HOME_LIMIT]:

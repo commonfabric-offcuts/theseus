@@ -189,6 +189,15 @@ a continuation for that section. Read the next page with
 using the exact JSON array returned for that section. This reads only the
 requested section. Use the same Wiki and section for each continuation.
 
+The full Home response also includes `opening_question`, independently of
+the Open questions limit. A pinned question takes precedence. Otherwise,
+the first saved question wins, using its database row order to break a time
+tie. Rewording a question keeps its original slot. The opening question's
+answer includes `recorded_ms` for when the answer was last added, recorded,
+or linked to the opening question, including before a rewording. Its discussion
+count uses the same batch as Open questions, even when the opening question
+falls outside the list.
+
 `answer.source_count` counts all readable sources for the answer. The
 numbered `answer.sources` preview shows at most three. The header’s
 `digest` is `{id, topic_id}` for the newest readable Ask by the effective
