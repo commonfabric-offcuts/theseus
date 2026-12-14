@@ -11476,7 +11476,7 @@ function closeTopicKnowledge(force = false) {
 
 function knowledgeControls(current) {
   return {
-    current, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
+    current, pressHold, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
     wikiWriting: { api, bootstrap, tell: (wiki, page, options) => {
       if (current() && topic?.id === wiki.topic_id && !outcomeReached && !authorityReviewPending()) {
         inline?.popWikiMessage(wiki, page, options);
