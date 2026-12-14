@@ -1,6 +1,7 @@
 import { attemptOf } from './api.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { routeHref } from './topic-navigation.mjs';
+import { WikiSuggestions } from './wiki-suggestions.mjs';
 
 const LIMIT = 25;
 const amount = (count, word) => count.toLocaleString() + ' ' + word + (count === 1 ? '' : 's');
@@ -16,7 +17,7 @@ export class WikiProposed {
     this.aside = queueState();
     this.tonight = !options.showSetAside;
 
-    const heading = this.node('h2', 'wiki-page-title', 'Proposed');
+    const heading = this.heading = this.node('h2', 'wiki-page-title', 'Proposed');
     heading.tabIndex = -1;
     this.filters = [this.button('Tonight', () => this.filter(true)), this.button('All', () => this.filter(false))];
     const filter = this.node('div', 'wiki-proposal-filters');
@@ -44,10 +45,10 @@ export class WikiProposed {
     this.moreAside = this.button('More set-aside facts', () => this.load(this.aside, true, true));
     this.retryAside = this.button('Retry set-aside facts', () => this.load(this.aside, true));
     this.asidePanel.append(this.asideStatus, this.asideList, this.moreAside, this.retryAside);
+    this.suggestions = new WikiSuggestions(this);
     const root = this.node('section', 'wiki-proposal-queue');
-    root.append(this.node('p', 'knowledge-small-caps', 'Wiki'), heading,
-      this.node('p', 'wiki-proposal-intro',
-        'Facts archivist found in dossiers and in topics it follows. Nothing joins a page until you tick it.'),
+    this.intro = this.node('p', 'wiki-proposal-intro');
+    root.append(this.node('p', 'knowledge-small-caps', 'Wiki'), heading, this.intro, this.suggestions.root,
       filter, this.status, this.list, this.more, this.retryRead, this.asideToggle, this.asidePanel, actions);
     this.host.replaceChildren(root);
     this.updateControls();
@@ -69,6 +70,7 @@ export class WikiProposed {
   }
 
   dispose() {
+    this.suggestions.dispose();
     this.proposed.controller?.abort();
     this.aside.controller?.abort();
   }
@@ -76,12 +78,17 @@ export class WikiProposed {
   async open() {
     const attempt = this.pendingActions.get(this.pendingKey);
     if (attempt?.flight || attempt?.terminal) void this.save();
+    const suggestion = this.pendingActions.get(this.suggestions.id);
+    if (suggestion?.flight) void this.suggestions.save(suggestion);
     await this.refresh();
     if (this.showSetAside && this.current() && this.aside.count && this.asidePanel.hidden) this.toggleAside();
   }
 
   refresh() {
-    return Promise.all([this.load(this.proposed), this.load(this.aside, true)]);
+    const words = (this.keeperName ? 'Facts ' + this.keeperName + ' found in dossiers and in topics they follow. '
+      : 'Facts offered for this Wiki. ') + 'Nothing joins a page until you tick it.';
+    if (this.intro.textContent !== words) this.intro.textContent = words;
+    return Promise.all([this.load(this.proposed), this.load(this.aside, true), this.suggestions.load()]);
   }
 
   filter(tonight) {
@@ -261,7 +268,7 @@ export class WikiProposed {
       : 'The change was not confirmed. Retry the same request.';
     this.status.textContent = pending ? (saving ? 'Saving…' : unconfirmed)
       : this.feedback || this.proposed.error || (this.proposed.loading && this.proposed.count === null ? 'Reading proposals…'
-        : this.proposed.count === 0 ? (this.tonight ? 'Nothing new tonight.' : 'No proposals.') : '');
+        : this.proposed.count === 0 && !this.hasSuggestions ? (this.tonight ? 'Nothing new tonight.' : 'No proposals.') : '');
     for (const checkbox of this.list.querySelectorAll('input')) {
       checkbox.checked = this.selected.has(checkbox.value);
       checkbox.disabled = locked || (selected >= LIMIT && !checkbox.checked);

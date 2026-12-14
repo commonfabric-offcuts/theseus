@@ -870,6 +870,43 @@ def main():
                         command("knowledge.research_agent", "wiki-new-researcher", {"agent_id": agent},
                                 {"workspace_id": "w1"})
                         answer = store().view(actor, "knowledge_wiki_setup", {"topic_id": "t1"})
+                    elif "--wiki-suggestions-fixture" in sys.argv and request["method"] == "wiki_suggestions_setup":
+                        from unittest.mock import patch
+                        agent = on_team("wiki-suggestions")
+                        managed_topic = {"topic_id": "t1"}
+                        other = "fixture-other-person"
+                        shared_topic = {"topic_id": command("workspace.create", "wiki-suggestions-shared", {
+                            "id": "wiki-suggestions-shared", "title": "Shared records", "team": [actor, agent],
+                        }, sender=other)["result"]["conversation_id"]}
+                        result = {}
+                        for key, name, topic, owner, keeper, names in [
+                            ("managed", "Household records", managed_topic, actor, None,
+                             ["Orchard", "Trail maps", "Garden", "Birds", "Watersheds", "Shorebirds"]),
+                            ("shared", "Shared survey", shared_topic, other, agent, ["Travel archive"]),
+                        ]:
+                            wiki = command("wiki.create", f"wiki-suggestions-{key}-create", {
+                                "name": name, "purpose": "keeps", "keeper_id": keeper,
+                            }, topic, sender=owner)["result"]["wiki_id"]
+                            source = command("message.post", f"wiki-suggestions-{key}-source", {
+                                "body": "A week of field observations.",
+                                "divergence_reason": "A sourced fact for the fixture.",
+                            }, topic, sender=owner)["result"]["message_id"]
+                            facts = []
+                            for index, suggestion in enumerate(names):
+                                with patch("aim_next.wiki_proposals._now_ms", return_value=1000 + index):
+                                    facts.append(command("knowledge.propose", f"wiki-suggestions-{key}-{index}", {
+                                        "subject": suggestion, "words": f"The first survey noted {suggestion}.",
+                                        "why": "Outside Keeps", "source": {"kind": "message", "ref": source},
+                                        "new_wiki": {"name": suggestion},
+                                    }, {"wiki_id": wiki, **topic}, sender=agent)["result"])
+                            result[key] = {"wiki": wiki, "source": source, "facts": facts, **topic}
+                        answer = result
+                    elif "--wiki-suggestions-fixture" in sys.argv and request["method"] == "wiki_suggestions_late":
+                        answer = command("knowledge.propose", "wiki-suggestions-late", {
+                            "subject": "Shorebirds", "words": "The next survey counted five shorebirds.",
+                            "why": "Outside Keeps", "source": {"kind": "message", "ref": request["source"]},
+                            "new_wiki": {"name": "Shorebirds"},
+                        }, {"wiki_id": request["wiki"], "topic_id": "t1"}, sender="fixture-notebook-agent")["result"]
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_setup":
                         from unittest.mock import patch
                         agent = on_team("wiki-proposed")

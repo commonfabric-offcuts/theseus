@@ -466,6 +466,14 @@ the total number of open suggestions and up to five newest entries. Each
 entry has its `id`, name, count, and the `open_facts` seen in that reading.
 The count includes facts previously set aside from the same suggestion.
 
+Wiki Contents includes `has_suggestions` so readers can open Proposed even
+when there are only suggestions. Proposed reads suggestions on opening and
+refresh. Its first banner shows the newest suggestion, and the list of other
+suggestions pages on demand. Core returns `can_create` and `can_dismiss`
+with the suggestion read. The total count is also available to the nightly
+Ask when that card is present. Wiki Contents and the File to wiki list
+return `keeper_name` for copy that names the assigned keeper.
+
 For Not now, send `knowledge.dismiss_wiki_suggestion` with target
 `{wiki_id, suggestion_id}` and args `{open_facts}` from that reading. It parks
 those facts with the reason “outside Keeps” in one transaction. A newer fact

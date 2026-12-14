@@ -198,11 +198,15 @@ try {
   await sheet.getByText('Nothing from Fixture conversation filing-empty is waiting in Field wiki.', { exact: true }).waitFor();
   assert.equal(await sheet.getByRole('checkbox').count(), 0);
   assert.equal(commands.filter(command => command.kind === 'wiki.file_dossier').length, 0);
+  const eligible = await control({ method: 'agent_view', actor, name: 'wiki_dossier_wikis',
+    args: { message_id: topics[2].root } });
+  const keeper = eligible.items.find(item => item.id === wiki_id).keeper_name;
+  assert.ok(keeper);
   const [asked] = await Promise.all([
-    receipt('wiki.file_dossier'), press(sheet.getByRole('button', { name: 'Ask archivist to read it', exact: true })),
+    receipt('wiki.file_dossier'), press(sheet.getByRole('button', { name: 'Ask ' + keeper + ' to read it', exact: true })),
   ]);
   await sheet.waitFor({ state: 'hidden' });
-  await page.getByText(/Asked archivist to read .* its facts will wait in Proposed/).waitFor();
+  await page.getByText('Asked ' + keeper + ' to read', { exact: false }).waitFor();
   const requests = commands.filter(command => command.kind === 'wiki.file_dossier');
   assert.equal(requests.length, 1);
   assert.deepEqual(requests[0].target, { wiki_id, message_id: topics[2].root });

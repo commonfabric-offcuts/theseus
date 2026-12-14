@@ -127,10 +127,12 @@ class WikiFrameViews:
             query += ' AND (c.position,c.page_id) > (:position,:page)'
         rows = db.execute(query + ' ORDER BY c.position,c.page_id LIMIT :limit', params).fetchall()
         info = {key: wiki[key] for key in ('id', 'name', 'topic_id')}
-        info.update(purpose=wiki['mode'], keeps=wiki['purpose'])
+        info.update(purpose=wiki['mode'], keeps=wiki['purpose'],
+                    keeper_name=self._wiki_keeper_name(db, wiki['keeper_id']))
         return _bounded_page({'instance_id': self.instance_id, 'wiki': info,
                               'page_count': page_count, 'proposed_count': proposed_count,
-                              'has_set_aside': has_set_aside},
+                              'has_set_aside': has_set_aside,
+                              'has_suggestions': self._has_open_wiki_suggestions(db, wiki)},
                              rows, limit, dict, lambda row: [row['position'], row['id']])
 
     def _view_knowledge_wiki_sections(self, db, actor, args):
