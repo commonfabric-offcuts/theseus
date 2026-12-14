@@ -14,6 +14,7 @@ LIMITS = {
     "http_envelope_bytes": 2097152, "image_bytes": 16777216,
     "attachment_count": 8, "attachment_bytes": 67108864,
     "memory_references": 32,
+    "knowledge_subject_refs": 50,
     "dossier_batch_targets": 100,
     "folder_depth": 8, "folder_topic_ids": 100, "folder_name_utf8_bytes": 4096, "folder_tree_rows": 500,
     "rail_dim_choices": 2048,

@@ -178,6 +178,22 @@ class WikiProposalsCase(ReaderCase):
         self.rejected(self.store.view("outsider", "knowledge_proposed", {"wiki_id": "wiki-main"}), "FORBIDDEN")
         self.rejected(self.record([(fact, 1)], actor="agent-a"), "FORBIDDEN")
 
+    def test_proposed_labels_supply_the_page_and_readable_dossier(self):
+        before = self.committed(self.propose(placement=self.named_page("Birds")))["fact_id"]
+        page, = self.committed(self.record([(before, 1)]))["created_page_ids"]
+        self.committed(self.propose(placement={"page_id": page, "section": "Health", "field": "Diet"}))
+        self.committed(self.command("stack.name", {"name": "Mice in cars"}, {"message_id": self.opening["id"]},
+                                    {"name_revision": 0}))
+        regular = self.queue()["groups"][0]
+        labeled = self.queue(include_labels=True)["groups"][0]
+        self.assertNotIn("dossier_title", regular)
+        self.assertNotIn("page_title", regular["facts"][0])
+        self.assertEqual((labeled["dossier_title"], labeled["topic_id"]), ("Mice in cars", "t1"))
+        self.assertEqual(labeled["facts"][0]["page_title"], "Birds")
+        self.rejected(self.store.view("outsider", "knowledge_proposed", {
+            "wiki_id": "wiki-main", "include_labels": True,
+        }), "FORBIDDEN")
+
     def test_exact_notebook_revision_and_tonight_filter(self):
         self.committed(self.memory(body="First\nSecond\nThird"))
         source = {"kind": "page", "ref": "memory-one", "revision": 1, "line_start": 2, "line_end": 3}
@@ -189,6 +205,10 @@ class WikiProposalsCase(ReaderCase):
         result = self.queue()["groups"][0]["facts"][0]
         self.assertEqual(result["fact_id"], first)
         self.assertEqual({k: result["source"][k] for k in source}, source)
+        self.committed(self.memory(revision=1, title="Renamed Notebook"))
+        group = self.queue(include_labels=True)["groups"][0]
+        self.assertEqual(group["notebook"], {"ref": "memory-one", "revision": 1, "title": "Notebook"})
+        self.assertNotIn("notebook", self.queue()["groups"][0])
         self.committed(self.record([(first, 1)]))
         recorded = self.store.view("owner", "knowledge_fact", {"fact_id": first})["fact"]
         self.assertEqual({k: recorded["sources"][0][k] for k in source}, source)
@@ -309,6 +329,74 @@ class WikiProposalsCase(ReaderCase):
         self.assertCountEqual([group["results"][0]["id"], second["groups"][0]["results"][0]["id"]], facts)
         self.rejected(self.store.view("owner", "search", {**scope, "more": cursor}), "INVALID_ARGUMENT")
         self.rejected(self.store.view("outsider", "search", {**scope, "include_set_aside": True}), "FORBIDDEN")
+
+    def test_agents_can_set_aside_at_proposal_time_and_people_can_keep_it(self):
+        offered = self.propose(aside="Repeated observation", op="aside-initial")
+        fact = self.committed(offered)["fact_id"]
+        self.assertEqual(offered, self.propose(aside="Repeated observation", op="aside-initial"))
+        self.assertEqual(offered["result"]["state"], "set_aside")
+        self.assertEqual(self.queue()["count"], 0)
+        self.rejected(self.record([(fact, 1)]), "FACT_STATE")
+        target = {"wiki_id": "wiki-main", "fact_id": fact}
+        result = self.queue(set_aside=True, query="Bend", set_by="agent")
+        self.assertEqual(result["set_aside_counts"], {"agent": 1, "person": 0})
+        row = result["groups"][0]["facts"][0]
+        self.assertEqual(row["aside_reason"], "Repeated observation")
+        self.assertEqual(row["source"]["ref"], self.opening["id"])
+        scope = {"wiki_id": "wiki-main", "query": "Bend", "kinds": ["knowledge"]}
+        default = self.store.view("owner", "search", scope)
+        self.assertEqual(default["groups"][0]["results"], [])
+        included = self.store.view("owner", "search", {**scope, "include_set_aside": True})
+        group = next(group for group in included["groups"] if group["kind"] == "knowledge_set_aside")
+        self.assertEqual([row["id"] for row in group["results"]], [fact])
+        self.rejected(self.command("knowledge.keep_set_aside", {}, target, {"fact_revision": 1},
+                                   actor="agent-a"), "FORBIDDEN")
+        self.committed(self.command("knowledge.keep_set_aside", {}, target, {"fact_revision": 1}))
+        self.assertEqual(self.queue()["count"], 1)
+        self.assertIsNone(self.queue()["groups"][0]["facts"][0]["aside_reason"])
+        self.committed(self.command("knowledge.dismiss_proposed", {"reason": "Duplicate"}, target,
+                                    {"fact_revision": 2}))
+        self.assertEqual(self.queue(set_aside=True)["set_aside_counts"], {"agent": 0, "person": 1})
+
+    def test_set_aside_counts_both_lists_while_each_pages_its_own_rows(self):
+        def facts(result):
+            return [row["fact_id"] for group in result["groups"] for row in group["facts"]]
+
+        agent_facts = [self.committed(self.propose(aside="Repeat"))["fact_id"] for _ in range(2)]
+        person_fact = self.committed(self.propose())["fact_id"]
+        self.committed(self.command("knowledge.dismiss_proposed", {"reason": "Duplicate"},
+                                    {"wiki_id": "wiki-main", "fact_id": person_fact}, {"fact_revision": 1}))
+        self.committed(self.propose(wiki="wiki-other", aside="Repeat"))
+        counts = {"agent": 2, "person": 1}
+        first = self.queue(set_aside=True, set_by="agent", limit=1)
+        self.assertEqual(first["count"], 2)
+        self.assertEqual(first["set_aside_counts"], counts)
+        self.assertIsNotNone(first["next_cursor"])
+        self.assertNotIn("page_title", first["groups"][0]["facts"][0])
+        second = self.queue(set_aside=True, set_by="agent", include_labels=True,
+                            limit=1, cursor=first["next_cursor"])
+        self.assertEqual(second["set_aside_counts"], counts)
+        self.assertIsNone(second["next_cursor"])
+        self.assertIn("page_title", second["groups"][0]["facts"][0])
+        self.assertCountEqual(facts(first) + facts(second), agent_facts)
+        dismissed = self.queue(set_aside=True, set_by="person", limit=1)
+        self.assertEqual(facts(dismissed), [person_fact])
+        self.assertEqual(dismissed["set_aside_counts"], counts)
+        self.assertIsNone(dismissed["next_cursor"])
+        self.rejected(self.propose(aside="   "), "INVALID_ARGUMENT")
+        for args in ({"set_by": "agent"}, {"set_aside": True, "set_by": "owner"}):
+            self.rejected(self.store.view("owner", "knowledge_proposed", {"wiki_id": "wiki-main", **args}),
+                          "INVALID_ARGUMENT")
+
+    def test_unsearched_set_aside_read_completes_without_search_deadline(self):
+        for _ in range(30):
+            self.committed(self.propose(aside="Repeated fact"))
+        with patch("aim_next.wiki_proposals.RECALL_SECONDS", -1):
+            unsearched = self.queue(set_aside=True, set_by="agent")
+            searched = self.queue(set_aside=True, set_by="agent", query="Bend")
+        self.assertEqual(unsearched["set_aside_counts"], {"agent": 30, "person": 0})
+        self.assertFalse(unsearched["partial"])
+        self.assertTrue(searched["partial"])
 
     def test_grouped_proposals_bound_the_final_response_with_a_cursor(self):
         fact_ids = [self.committed(self.propose(words="🧭" * 100 + str(index)))["fact_id"] for index in range(3)]

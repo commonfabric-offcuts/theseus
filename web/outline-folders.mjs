@@ -31,8 +31,8 @@ export function folderCounts(answer, workspaceId, instanceId) {
 }
 
 export class OutlineFolders {
-  constructor({ host, opened, makeRail, changed, rename, outcomeTitle, dragEnabled }) {
-    Object.assign(this, { host, opened, makeRail, changed, rename, outcomeTitle, dragEnabled });
+  constructor({ host, opened, makeRail, changed, rename, outcomeTitle, dragEnabled, selectFolder }) {
+    Object.assign(this, { host, opened, makeRail, changed, rename, outcomeTitle, dragEnabled, selectFolder });
     this.rows = new Map();
     this.levels = new Map();
     this.counts = null;
@@ -56,14 +56,18 @@ export class OutlineFolders {
     name.className = 'ol-folder-title'; marks.className = 'ol-folder-marks';
     button.append(name, marks); body.append(children); box.append(button, body);
     const row = { folder, box, button, body, children, name, marks, rail: null };
-    let startedOnName = false;
+    let startedOnName = false, toggledOnName = false;
     button.onclick = event => {
       const plain = event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
       const rename = plain && event.detail === 2 && startedOnName;
+      const handled = this.selectFolder?.(row, event);
+      // A first click that cleared selection left the disclosure alone.
+      const toggle = !handled && (!rename || toggledOnName);
       // Folding can put an unread badge under the pointer for the second click.
       startedOnName = plain && event.detail === 1 && name.contains(event.target);
-      this.setOpen(row, row.body.hidden);
-      if (rename) this.rename(row);
+      toggledOnName = startedOnName && toggle;
+      if (toggle) this.setOpen(row, row.body.hidden);
+      if (rename && !handled) this.rename(row);
     };
     return row;
   }
@@ -76,8 +80,15 @@ export class OutlineFolders {
     if (!folders?.length) { this.counts = null; this.projected = false; }
     const grouped = new Map([[null, []]]), keep = new Map();
     for (const folder of folders ?? []) {
-      const row = this.rows.get(folder.id) ?? this.make(folder);
-      if (row.folder.name !== folder.name) row.said = null;
+      let row = this.rows.get(folder.id);
+      if (!row) {
+        row = this.make(folder);
+        this.createActions?.(row);
+      } else if (row.folder.name !== folder.name) {
+        row.said = null;
+        row.newFolder?.setAttribute('aria-label', `New folder inside ${folder.name}`);
+        row.newTopic?.setAttribute('aria-label', `New topic in ${folder.name}`);
+      }
       row.folder = folder;
       keep.set(folder.id, row);
       grouped.get(folder.parent_id).push(row);
@@ -126,6 +137,7 @@ export class OutlineFolders {
         row.marks.append(badge);
       }
       if (facts) paintUnread(row.marks, facts);
+      row.actionMarks?.replaceChildren(...Array.from(row.marks.children, mark => mark.cloneNode(true)));
     }
     return needsRead;
   }

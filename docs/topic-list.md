@@ -158,13 +158,18 @@ placement and keeps the new topic at the outcome's top level. See
 [openings.md](openings.md#openingpublish).
 
 In the rail, Command-click (Control-click on other platforms) toggles only
-the clicked topic. Opening a topic does not select it. Shift-click selects
-the range of drawn topics from the last clicked anchor.
-Each topic has one selection even when several aliases are visible.
-A plain click with a selection clears it. The selection bar offers Move to,
-Alias in, New folder and Clear. Its Undo appears for six seconds after a
-saved change. New folder files the selection together and opens the folder’s
-name for editing.
+the clicked topic or folder. Selecting a folder leaves its disclosure alone.
+Opening a topic or folder does not select it. Shift-click selects visible
+folders and topics in the drawn order from the last clicked anchor.
+Each topic has one selection even when several aliases are visible. Selected
+folders and topics use the same highlight and full ink.
+
+A plain click clears an existing selection. The selection bar offers Move to,
+Alias in, New folder and Clear selection. Move to excludes every selected
+folder and its descendants. Alias in is disabled when a folder is selected.
+New folder files the selection together and opens the folder’s name for
+editing. Move to and New folder each offer one Undo for the whole change for
+six seconds.
 
 Right-click a selected topic to create a folder with the selection, move the
 selection, or alias it elsewhere. Command-Shift-N creates the folder directly
