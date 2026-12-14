@@ -20,9 +20,8 @@ export class PressHold {
     // Those waiting for the press and its click to be over (over()).
     this.overs = [];
     doc.addEventListener('pointerdown', event => {
-      if (!event.isPrimary || event.button !== 0) return;
-      this.down = true;
-      this.target = event.target;
+      if (event.isPrimary && event.button === 0) this.down = true;
+      if (this.down) this.target ??= event.target;
     }, true);
     const end = () => this.end();
     for (const name of ['pointerup', 'pointercancel', 'contextmenu']) doc.addEventListener(name, end, true);
