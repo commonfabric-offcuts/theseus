@@ -864,6 +864,61 @@ def main():
                                              {"fact_id": latest["fact_id"]},
                                              {"fact_revision": latest["fact_revision"]})["result"]
                         answer = {"latest": latest["fact_id"], "facts": facts}
+                    elif "--wiki-new-wiki-fixture" in sys.argv and request["method"] == "wiki_new_researcher":
+                        on_team("wiki-new-team")
+                        agent = "fixture-notebook-agent"
+                        command("knowledge.research_agent", "wiki-new-researcher", {"agent_id": agent},
+                                {"workspace_id": "w1"})
+                        answer = store().view(actor, "knowledge_wiki_setup", {"topic_id": "t1"})
+                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_setup":
+                        from unittest.mock import patch
+                        agent = on_team("wiki-proposed")
+                        topic = {"topic_id": "t1"}
+                        wiki = command("wiki.create", "wiki-proposed-create", {
+                            "name": "Rivera household", "purpose": "keeps", "keeper_id": agent,
+                        }, topic)["result"]["wiki_id"]
+                        source = command("message.post", "wiki-proposed-dossier", {
+                            "body": "Mice in cars", "divergence_reason": "A dated proposal source for the fixture.",
+                        }, topic)["result"]["message_id"]
+                        placement = {"new_page": {"name": "Sam Rivera", "kind": "Person"},
+                                     "field": "Observation", "section": "Travel"}
+                        facts = {}
+                        for index, (key, words) in enumerate([
+                            ("earlier", "The earlier trip took a train."),
+                            ("record", "Sam drove to the coast."),
+                            ("aside", "Sam stopped at the old bridge."),
+                        ]):
+                            if index == 1:
+                                with patch("aim_next.wiki_records._now_ms", return_value=2000):
+                                    command("wiki.ran", "wiki-proposed-run", {}, {"wiki_id": wiki}, sender=agent)
+                            reference = ({"kind": "page", "ref": request["notebook"], "revision": 1,
+                                          "line_start": 2, "line_end": 2} if key == "earlier" else
+                                         {"kind": "message", "ref": source})
+                            with patch("aim_next.wiki_proposals._now_ms", return_value=(index + 1) * 1000 + index):
+                                facts[key] = command("knowledge.propose", "wiki-proposed-" + key, {
+                                    "subject": "Sam Rivera", "words": words, "why": "Fits Keeps",
+                                    "source": reference, "placement": placement,
+                                }, {"wiki_id": wiki, **topic}, sender=agent)["result"]["fact_id"]
+                        command("knowledge.dismiss_proposed", "wiki-proposed-aside", {"reason": "Outside Keeps"},
+                                {"wiki_id": wiki, "fact_id": facts["aside"]}, {"fact_revision": 1})
+                        answer = {"wiki": wiki, "source": source, "facts": facts, "keeper": agent}
+                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_refresh":
+                        topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
+                        run = request["run"]
+                        answer = command("wiki.update", f"wiki-proposed-refresh-{run}",
+                                         {"keeps": f"Travel records {run}"}, {"wiki_id": request["wiki"]},
+                                         {"topic_revision": topic["version"]})
+                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_crowd":
+                        agent = request["keeper"]
+                        for number in range(13):
+                            result = command("knowledge.propose", f"wiki-proposed-crowd-{number}", {
+                                "subject": "Sam Rivera", "words": f"Recorded trip {number + 1} in Sam’s travel log.",
+                                "why": "Fits Keeps", "source": {"kind": "message", "ref": request["source"]},
+                                "placement": {"page_id": request["page"], "field": "Observation", "section": "Travel"},
+                            }, {"wiki_id": request["wiki"], "topic_id": "t1"}, sender=agent)
+                            if result["status"] != "committed":
+                                raise ValueError(result)
+                        answer = {"count": 13}
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-frame-create", {
@@ -1166,8 +1221,8 @@ def main():
                             for index, (words, placed) in enumerate(item["facts"]):
                                 args = {"subject": "Field notes", "words": words, "why": "Fits Keeps",
                                         "source": {"kind": "message", "ref": item["root"]}}
-                                if placed == "named":
-                                    args["placement"] = {"new_page": {"name": "Cliff trail", "kind": "Trail"},
+                                if isinstance(placed, str):
+                                    args["placement"] = {"new_page": {"name": placed, "kind": "Trail"},
                                                          "field": "Detail", "section": "Observations"}
                                 elif placed:
                                     args["placement"] = {"page_id": page, "field": "Detail", "section": "Observations"}

@@ -95,6 +95,27 @@ class WikiNotesSourcesCase(ReaderCase):
         self.assertEqual(self.marks()['items'], [])
         self.assertEqual((self.queue()['count'], self.queue()['task_count']), (2, 1))
 
+    def test_notes_scope_can_include_proposal_labels_without_widening_the_read(self):
+        chosen = self.offer('Heron')
+        self.offer('A task', task=True)
+        self.offer('Another Notebook', note=self.other_note, start=1, end=1)
+        self.committed(self.memory(self.note, body='Introduction.\nObserve the heron.',
+                                   revision=2, actor='owner', title='Current field log'))
+
+        unlabelled = self.queue(task=False)
+        self.assertNotIn('notebook', unlabelled['groups'][0])
+        self.assertNotIn('page_title', self.rows(unlabelled)[0])
+
+        labelled = self.queue(task=False, include_labels=True)
+        group, = labelled['groups']
+        item, = group['facts']
+        self.assertEqual((labelled['count'], labelled['task_count']), (2, 1))
+        self.assertEqual(labelled['notes_page_id'], self.page)
+        self.assertEqual(group['notebook'], {'ref': self.note, 'revision': 2, 'title': 'Notebook'})
+        self.assertEqual((item['fact_id'], item['page_title'], item['excerpt']),
+                         (chosen, 'Bird index', 'Observe the heron.'))
+        self.assertEqual((item['source']['ref'], item['source']['revision']), (self.note, 2))
+
     def test_source_preview_tracks_exact_lines_and_full_passage_content(self):
         first = self.offer('Heron')
         long_passage = '🌿' * 1024 + ' other words.'

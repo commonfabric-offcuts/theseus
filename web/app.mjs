@@ -6509,7 +6509,7 @@ async function addDoneFiling({ notice, root, title, wikiOffer, current }) {
   if (bootstrap.actor_kind !== 'human') return;
   const scope = wikiFilingScope();
   const active = () => notice.isConnected && current() && scope.current();
-  const read = () => scope.read('wiki_dossier_wikis', { message_id: root, done_only: true, include_named_pages: false });
+  const read = () => scope.read('wiki_dossier_wikis', { message_id: root, done_only: true });
   try {
     if (!active()) return;
     let page = await read();
@@ -11939,7 +11939,9 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       row.actor_id === showing.day.actor && !row.retired && row.seat_state !== 'ended'), loaded);
     return loaded;
   }, live, onError: failed });
-  if (document.activeElement === openingFocus) page.backTarget().focus({ preventScroll: true });
+  if (document.activeElement === openingFocus && !openingFocus?.matches?.('input,textarea')) {
+    page.backTarget().focus({ preventScroll: true });
+  }
   await showing.refresh.refresh();
   if (outside && current() && page.answer) {
     if (document.activeElement === page.backTarget()) page.topicRoster.focus();
