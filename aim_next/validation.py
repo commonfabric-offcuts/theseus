@@ -46,6 +46,10 @@ COMMANDS = {
     "knowledge.page_link": "_command_knowledge_page_link",
     "knowledge.page_link_undo": "_command_knowledge_page_link_undo",
     "knowledge.page_view_set": "_command_knowledge_page_view_set",
+    "knowledge.page_picture_set": "_command_knowledge_page_picture_set",
+    "knowledge.page_picture_remove": "_command_knowledge_page_picture_remove",
+    "knowledge.page_picture_decide": "_command_knowledge_page_picture_decide",
+    "knowledge.page_picture_undo": "_command_knowledge_page_picture_undo",
     "knowledge.task_add": "_command_knowledge_task_add",
     "knowledge.task_done_set": "_command_knowledge_task_done_set",
     "knowledge.place": "_command_knowledge_place",
@@ -317,6 +321,10 @@ for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowle
     REQUIRED_EXPECTED[kind] = "fact_revision"
 EXPECTED["knowledge.page_view_set"] = {"view_revision"}
 REQUIRED_EXPECTED["knowledge.page_view_set"] = "view_revision"
+for kind in ("knowledge.page_picture_set", "knowledge.page_picture_remove",
+             "knowledge.page_picture_decide", "knowledge.page_picture_undo"):
+    EXPECTED[kind] = {"picture_revision"}
+    REQUIRED_EXPECTED[kind] = "picture_revision"
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
 REQUIRED_EXPECTED["pipeline.day_cover_set"] = "day_cover_revision"
 REQUIRED_EXPECTED["pipeline.day_cover_refresh"] = "day_cover_revision"

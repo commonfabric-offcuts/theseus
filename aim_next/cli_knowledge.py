@@ -119,6 +119,19 @@ def register(verb):
     show.add_argument("--history", action="store_true")
     show.add_argument("--cursor", type=json.loads)
     show.add_argument("--limit", type=int)
+    picture = pages.add_parser("picture")
+    picture.add_argument("page_id")
+    picture.add_argument("--wiki", dest="wiki_id")
+    picture.add_argument("--message", dest="message_id", metavar="MESSAGE")
+    picture.add_argument("--file", dest="media_id", metavar="FILE")
+    picture.add_argument("--alt")
+    picture.add_argument("--noun", choices=("map", "plan", "diagram", "picture"))
+    picture.add_argument("--pins", type=json.loads, metavar="JSON")
+    picture.add_argument("--legend", type=json.loads, metavar="JSON")
+    picture.add_argument("--source", type=json.loads, metavar="JSON")
+    picture.add_argument("--remove", action="store_true")
+    picture.add_argument("--expected", type=int)
+    picture.add_argument("--operation")
     duplicates = pages.add_parser("duplicates")
     duplicates.add_argument("workspace_id")
     duplicates.add_argument("name")
@@ -411,6 +424,8 @@ class KnowledgeVerbs:
     def do_page(self):
         options = self.options
         action = options.wiki_page_action
+        if action == "picture":
+            return self._write_page_picture()
         if action == "show":
             args = {"page_id": options.page_id, "history": options.history}
             for key in ("cursor", "limit"):
@@ -419,6 +434,9 @@ class KnowledgeVerbs:
             answer = self.view("knowledge_page", args)
             page = answer["page"]
             self.out.plain("%s · %s (%s, %s)" % (page["id"], page["name"], page["kind"], page["state"]))
+            if answer.get("picture"):
+                picture = answer["picture"]
+                self.out.plain(f"{picture['noun'].capitalize()} · {picture['alt']}")
             for fact in answer["items"]:
                 self.out.plain("%s · %s · %s" % (fact["fact_id"], fact["field"],
                                                 fact["words"] if fact["value"] is None else fact["value"]))
@@ -461,6 +479,34 @@ class KnowledgeVerbs:
         kind = "knowledge.page_" + ("create" if action == "new" else action)
         result = self.command(kind, target, args, operation=self.operation_of())
         self.out.plain("%s %s" % ("Saved" if result["changed"] else "Already current", result["page_id"]))
+
+    def _write_page_picture(self):
+        options = self.options
+        target = {"page_id": options.page_id}
+        if options.wiki_id is not None:
+            target["wiki_id"] = options.wiki_id
+        args = {key: getattr(options, key) for key in ("message_id", "media_id", "alt", "noun", "pins", "legend", "source")
+                if getattr(options, key) is not None}
+        if options.remove and args:
+            self.refuse("INVALID_ARGUMENT", "--remove does not take picture details")
+        if not options.remove:
+            if not {"message_id", "media_id", "alt"} <= args.keys():
+                self.refuse("INVALID_ARGUMENT", "Give --message, --file and --alt for the Wiki picture")
+            args.setdefault("pins", [])
+        operation = self.operation_of()
+        revision = options.expected
+        if revision is None:
+            if operation is not None:
+                self.refuse("INVALID_ARGUMENT", "Use --expected with --operation so a repeat uses the same revision")
+            current = self.view("knowledge_page", dict(target, limit=1))
+            revision = current.get("picture_revision", 0)
+        action = "remove" if options.remove else "set"
+        result = self.command("knowledge.page_picture_" + action, target, args,
+                              {"picture_revision": revision}, operation=operation)
+        status = "Removed" if options.remove else "Offered" if result.get("offered") else "Saved"
+        if not result["changed"]:
+            status = "Already current"
+        self.out.plain(f"{status} {result['page_id']} · picture revision {result['picture_revision']}")
 
     def do_fact(self):
         options = self.options

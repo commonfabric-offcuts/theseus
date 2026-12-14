@@ -11022,6 +11022,8 @@ function recoverToast() {
     updatedNotice(() => shell.leave());
   }
   releaseToasts.recovered();
+  // What failed while Theseus was away doesn't count toward a visible delay.
+  if (freshness) freshness.failures = 0;
   healthLight?.paint();
 }
 // painted hears the outcome rows after each read (the outcome page's "Also waiting on you" line).

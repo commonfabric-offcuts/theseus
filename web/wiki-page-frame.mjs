@@ -143,6 +143,11 @@ export class WikiPageFrame {
       const sheet = new WikiNewPage({
         host: this.host, opener: this.newPageButton, wiki: this.wiki, ...this.writing,
         read: this.view.bind(this), openExisting: page => this.openExistingPage(page),
+        reopen: async () => {
+          const frame = this.active() ? this : await this.openWiki?.(this.wiki);
+          await frame?.newPage();
+          return frame?.newPageSheet?.dialog.open;
+        },
         closed: () => { this.newPageSheet = null; },
         made: (page, operation) => this.pageMade(page, operation, wikiReceipt),
       });
@@ -158,11 +163,11 @@ export class WikiPageFrame {
   }
 
   async openExistingPage(page) {
-    if (page.wiki_id === this.wiki.id) return this.openPage(page.id, true);
-    if (!page.wiki_id && page.notes_page_id) {
-      return this.card.openSource({ kind: 'page', ref: page.notes_page_id }, this.newPageButton);
-    }
     try {
+      if (page.wiki_id === this.wiki.id) return await this.openPage(page.id, true);
+      if (!page.wiki_id && page.notes_page_id) {
+        return await this.card.openSource({ kind: 'page', ref: page.notes_page_id }, this.newPageButton);
+      }
       const result = await this.view('knowledge_wiki', { wiki_id: page.wiki_id });
       if (this.active()) await this.openWiki(result.wiki, page.id);
     } catch (error) {
@@ -172,6 +177,7 @@ export class WikiPageFrame {
 
   async pageMade(page, operation, confirm) {
     if (!this.active()) return;
+    const noticeOptions = { duration: 6000, stack: 'wiki-undo-tray' };
     this.undoOperation = operation;
     const { api, envelope } = this.writing;
     const request = envelope({ operation_id: crypto.randomUUID(), kind: 'knowledge.wiki_page_create_undo',
@@ -186,16 +192,20 @@ export class WikiPageFrame {
         await this.loadContents();
       } catch (error) {
         if (!this.active()) return;
+        const message = error.code === 'REVISION_CONFLICT'
+          ? 'This page is already in use, so it was kept.'
+          : error.message;
         if (this.undoOperation !== operation) {
-          this.contentsStatus.textContent = 'Undo for “' + page.name + '” could not be confirmed. ' + error.message;
+          this.contentsStatus.textContent = error.code === 'REVISION_CONFLICT' ? message
+            : 'Undo for “' + page.name + '” could not be confirmed. ' + message;
           return;
         }
-        this.undoNotice = showDossierUndo(this.doc, error.message, error.recorded ? null : undo,
-          undefined, 'Check Undo', { duration: 6000 });
+        this.undoNotice = showDossierUndo(this.doc, message, error.recorded ? null : undo,
+          undefined, 'Check Undo', noticeOptions);
       }
     };
     this.undoNotice?.();
-    this.undoNotice = showDossierUndo(this.doc, 'Made page “' + page.name + '”', undo, page.name, 'Undo', { duration: 6000 });
+    this.undoNotice = showDossierUndo(this.doc, 'Made page “' + page.name + '”', undo, page.name, 'Undo', noticeOptions);
     await Promise.all([this.openPage(page.page_id, true, null, 'Notes'), this.loadContents()]);
   }
 

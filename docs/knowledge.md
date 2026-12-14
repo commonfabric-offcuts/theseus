@@ -391,6 +391,15 @@ sits on a readable page. Otherwise `original_page` is null. Follow the returned 
 when a page contains no current facts. Each read examines one bounded
 window of recorded links.
 
+Esc and Cancel discard local writing from New page and New wiki. Opening a
+matching page from New page also discards that draft. A sheet with writing
+or pictures offers **Page draft discarded · Undo** or **Wiki draft discarded ·
+Undo** for six seconds. Undo reopens the sheet with its fields and local
+images. When device storage is temporarily unavailable, Undo can be tried
+again within the original six seconds. A newer draft in the same sheet is
+kept. A blank sheet closes quietly. A sent Create awaiting confirmation stays
+in the device journal for readback.
+
 `knowledge_page` takes `page_id` and returns `page` plus paged `items`
 with the readable fact values and their revisions. Each item includes
 `date_ms` (milliseconds or null) and `validation_status` (`unchecked`,
@@ -1312,3 +1321,58 @@ Wiki destination only on activation through `knowledge_subject_destination`
 with `topic_id`, `kind` and `ref`. Core resolves the current fact placement
 or the indexed facts sourced to a file, and returns only a readable Wiki,
 page, and section. An unavailable placement has no Wiki destination.
+
+## Wiki page pictures
+
+An agent can set or offer a map, plan, diagram, or picture from a PNG,
+JPEG, WebP, or GIF attached to its own public message in the Wiki's
+topic. The picture follows its page into any Wiki that includes the page.
+Readers must be able to open the attachment through that message.
+Removing the message or the file takes the picture out of the reads.
+
+```sh
+aim-next page picture PAGE --message MESSAGE --file MEDIA --noun map \
+  --alt "Survey map showing the north jetty" \
+  --pins '[{"number":1,"x":16,"y":40,"main":true,"target":{"section":"Survey","row":"North jetty"}}]'
+aim-next page picture PAGE --remove
+```
+
+Use `--wiki WIKI` to pick a Wiki when the page and message leave the
+choice ambiguous. `--expected REVISION` uses a revision you have already
+read. Otherwise the CLI reads before writing. Pair `--operation` with
+`--expected` to repeat the exact request. To reconcile a lost response,
+use the saved operation.
+
+`knowledge.page_picture_set` and `knowledge.page_picture_remove` use
+`target.page_id`, optional `target.wiki_id`, and
+`expected.picture_revision` (zero for an empty slot). Set takes
+`message_id`, `media_id`, a nonblank `alt` of up to 300 characters, and
+`pins`. The optional `noun` defaults to `picture`. Each pin has a
+distinct integer `number` from one to nine, `x` and `y` percentages from
+zero to 100, and a `target` containing either `page_id` or `section`
+and `row`. One pin can set `main: true`. Optional `legend` accepts up
+to four `{colour, words}` pairs with six-digit hex colours.
+Optional `source` takes `{name, date_ms, url}` with an HTTP or HTTPS URL.
+A person or the agent who supplied a picture can remove it.
+
+If any Wiki that includes the page asks first, Set creates one waiting
+offer for a reviewing Wiki. A person who can record there uses
+`knowledge.page_picture_decide` with `args.decision` set to `keep` or
+`drop`. `knowledge.page_picture_undo` can restore the prior picture
+and the offer after either decision. Both commands take the same target
+and expected revision as Set. A changed revision or missing attachment
+can make Undo unavailable.
+
+The initial page, Wiki frame section list, and Research Home reads
+can return `picture` and `picture_revision`. Open its `media_id` using
+its `source_ref`. Pins disappear from the response when their target no
+longer exists or lies outside the Wiki being read. Only the reviewing
+Wiki exposes `picture_offer`. People eligible to record see its details
+including `by` and `at_ms`, and agents see `{state: "waiting"}` when
+they can read its source. The deciding person receives
+`can_undo_picture` in that Wiki while the decision is current.
+
+The picture uses the reserved empty-section key in
+`knowledge_page_views` with kind `picture`. The initial reads look it up
+by that key and check the exact carrier. Each page target uses Wiki
+membership and each row target uses its indexed page section.
