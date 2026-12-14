@@ -413,8 +413,16 @@ grouped by source dossier. Rows with a named placement include
 exists. For a selection count the distinct `(name_key, kind)` pairs on
 selected rows with `new_page` and no `page_id`. Each returned dossier group
 reports `new_page_count` for its returned rows. `wiki_dossier_offer` reports
-the full dossier's `new_page_count` alongside `proposal_count`. These
-counts describe the read snapshot. The page cursor contains
+the full dossier's `new_page_count` alongside `proposal_count`. Set
+`include_labels: true` on `knowledge_proposed` for the Wiki's
+Proposed screen. It adds `page_title` to facts and `dossier_title` and
+`topic_id` to groups with an available public source dossier. It also groups
+Notebook-sourced proposals by exact saved revision and returns a
+`notebook: {ref, revision, title}` label for each readable source. Labels
+cover only the returned page and follow the same access checks as their links.
+Wiki Contents reports `has_set_aside` when the pending count is zero and
+there are set-aside facts the reader can recover.
+The counts describe the read snapshot. The page cursor contains
 creation time and fact ID. The queue seeks by outcome and requested state
 before reading the Wiki relation, so recorded history is outside the open
 queue scan. Tonight shows open proposals from the Wiki's recorded last
