@@ -960,8 +960,11 @@ includes the page subject and an exact Notebook paragraph quote. Keeping the sam
 revisions reuses the original mention. Opening the message keeps the note
 quote subject to Notebook access. `knowledge_page_note_mentions` takes
 `page_id` and optional `limit` and `cursor`. It returns each visible
-mention's source, excerpt preview, recipient, time and message ID, with `earlier`
-set when the latest published note no longer includes the exact words.
+mention's source, excerpt preview, recipient, recipient kind, time, and message
+ID. The response's `note_revision` binds each `paragraph: {start, end}` to the
+current note's text. These are zero-based Unicode code-point offsets, with an
+exclusive end. When the note no longer includes the exact words, `paragraph`
+is null and `earlier` is true. Notes shows margin cards for agent recipients.
 The `answer` is the mentioned agent's newest readable direct reply, or
 `null`. It includes the message ID, author, sent time, current revision and
 up to 1,024 characters of the reply.

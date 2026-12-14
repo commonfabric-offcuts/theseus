@@ -1319,6 +1319,12 @@ export function sliceFormattedText(doc, node, start, end) {
   return words ? placed(doc.createTextNode(words.text), { words }) : null;
 }
 
+// An alternate label still has the exact source extent of the text it shows.
+export function labelFormattedText(doc, original, label) {
+  const words = SOURCE.get(original)?.words;
+  return words && placed(doc.createTextNode(label), { start: words.at(0), end: words.end() });
+}
+
 export function literalTextAt(doc, text, offset) {
   return placed(doc.createTextNode(text), { words: new Mapped(text, [[0, offset]], offset) });
 }

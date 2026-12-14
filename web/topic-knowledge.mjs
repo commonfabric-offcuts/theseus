@@ -348,6 +348,14 @@ export class TopicKnowledge {
     if (this.active() && this.cardId) await this.showCard(this.cardId, this.cardOpener, false, read);
   }
 
+  rereadNoteMentions(read, messageId) {
+    if (this.active()) return this.wikiFrame?.notesTab?.mentions.messageChanged(read, messageId);
+  }
+
+  rereadNotePeople() {
+    if (this.active()) return this.wikiFrame?.notesTab?.mentions.loadTeam(true);
+  }
+
   async refreshSearchCard(anchor) {
     if (!this.active() || !this.cardId) return;
     if (!this.cardSnapshot) {
