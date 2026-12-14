@@ -64,7 +64,7 @@ export class SessionRenewal {
     let token, html;
     try {
       const response = await this.fetcher('/', { credentials: 'same-origin', cache: 'no-store', signal,
-        ...(passiveSession ? { headers: { 'X-AIM-Session-Check': 'passive' } } : {}) });
+        headers: { 'X-AIM-Session-Check': passiveSession ? 'passive' : 'active' } });
       if (!response.ok) return null;
       html = await response.text();
       token = sessionIn(html);

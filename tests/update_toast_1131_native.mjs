@@ -30,7 +30,8 @@ try {
     const { control, exit, errors } = fixtureControl(fixture);
     const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 },
       colorScheme: look === 'paper' ? 'light' : 'dark', hasTouch: phone, isMobile: phone });
-    const report = { name, opening: [], commandsInGap: [], warnings: [] };
+    const report = { name, opening: [], commandsInGap: [], warnings: [], recovery: [] };
+    const record = (event, detail) => report.recovery.push({ event, detail, at: Date.now() });
     evidence.cases.push(report);
     const page = await context.newPage();
     let opening = true, down = false;
@@ -38,6 +39,14 @@ try {
       const path = new URL(request.url()).pathname;
       if (opening && path.startsWith('/api/')) report.opening.push(request.postDataJSON()?.name ?? path);
       if (down && path === '/api/command') report.commandsInGap.push(request.postDataJSON()?.kind);
+      if (!opening && (path === '/' || path === '/api/bootstrap')) record('request', path);
+    });
+    page.on('response', response => {
+      const path = new URL(response.url()).pathname;
+      if (!opening && (path === '/' || path === '/api/bootstrap')) record('response', response.status() + ' ' + path);
+    });
+    page.on('requestfailed', request => {
+      if (!opening) record('failed', new URL(request.url()).pathname);
     });
     let routedSocket;
     if (mode === 'socket' || mode === 'unannounced') await page.routeWebSocket('**/api/live', socket => {
@@ -46,11 +55,16 @@ try {
       socket.connectToServer();
     });
     let live = false;
-    page.on('websocket', socket => socket.on('framereceived', frame => {
-      let state;
-      try { state = JSON.parse(frame.payload); } catch { return; }
-      if (Number.isSafeInteger(state.seq)) live = true;
-    }));
+    page.on('websocket', socket => {
+      if (!opening) record('socket opened');
+      socket.on('close', () => record('socket closed'));
+      socket.on('framereceived', frame => {
+        let state;
+        try { state = JSON.parse(frame.payload); } catch { return; }
+        if (Number.isSafeInteger(state.seq)) live = true;
+        if (!opening) record('socket frame', state.end ?? state.seq);
+      });
+    });
     const notice = page.locator('.connection-toast');
     const writing = page.locator('#inline-writing-body');
     const press = locator => phone ? locator.tap() : locator.click();
@@ -89,10 +103,23 @@ try {
       let words = 'Writing kept during ' + name;
       await writing.fill(words);
       if (real) await page.evaluate(() => {
+        globalThis.toastChanges = [];
+        const capture = (event, detail) => globalThis.toastChanges.push({ event, detail, at: Date.now() });
+        new MutationObserver(() => capture('connection', document.documentElement.hasAttribute('data-reconnecting')))
+          .observe(document.documentElement, { attributes: true, attributeFilter: ['data-reconnecting'] });
+        new MutationObserver(() => capture('session renewed')).observe(document.querySelector('meta[name="aim-next-session"]'), { attributes: true });
         globalThis.outageNotices = 0;
         new MutationObserver(records => {
-          for (const record of records) for (const node of record.addedNodes) {
-            if (node.matches?.('.connection-toast[data-connecting]')) globalThis.outageNotices++;
+          for (const record of records) {
+            for (const node of record.addedNodes) {
+              if (node.matches?.('.connection-toast[data-connecting]')) {
+                globalThis.outageNotices++;
+                capture('toast shown');
+              }
+            }
+            for (const node of record.removedNodes) {
+              if (!node.isConnected && node.matches?.('.connection-toast')) capture('toast removed');
+            }
           }
         }).observe(document.body, { childList: true, subtree: true });
       });
@@ -103,6 +130,7 @@ try {
       if (mode === 'unannounced') await routedSocket.close();
       else await control({ method: 'server_stop' });
       const stopped = performance.now();
+      record('server stopped');
       await page.locator('html[data-reconnecting]').waitFor();
       if (!real) await page.clock.runFor(2000);
       assert.equal(await notice.count(), 0, 'nothing shows at the start of the outage');
@@ -146,6 +174,7 @@ try {
       if (mode !== 'refused') await page.unroute(faultedPath);
       if (mode !== 'unannounced') await control({ method: 'server_start', ...(seconds === 70 ? { web: alternate } : {}) });
       const restored = performance.now();
+      record('server started');
       report.serverGapMs = Math.round(restored - stopped);
       down = false;
       if (!real) {
@@ -158,7 +187,12 @@ try {
       await page.locator('html:not([data-reconnecting])').waitFor({ state: 'attached' });
       if (real) {
         await notice.waitFor({ state: 'detached' });
-        report.afterServerMs = Math.round(performance.now() - restored);
+        report.toastChanges = await page.evaluate(() => globalThis.toastChanges);
+        const dismissed = report.toastChanges.findLast(change => seconds === 2
+          ? change.event === 'connection' && !change.detail : change.event === 'toast removed');
+        assert.ok(dismissed, 'the browser recorded recovery');
+        const started = report.recovery.find(event => event.event === 'server started');
+        report.afterServerMs = dismissed.at - started.at;
         assert.ok(report.afterServerMs <= 1000, `dismissal took ${report.afterServerMs} ms after server start`);
         if (seconds === 2) {
           assert.ok(report.serverGapMs < 3000, 'the fixture completed a short restart');
