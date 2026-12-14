@@ -61,8 +61,9 @@ try {
       const button = label => rail.locator(`button[aria-label="${label}"]`);
       const activate = locator => phone ? locator.tap() : locator.click();
       const openRail = async () => {
-        if (phone && await page.locator('#rail-open').getAttribute('aria-expanded') === 'false') {
-          await page.locator('#rail-open').tap();
+        if (phone) {
+          if (!await page.locator('#rail').evaluate(el => el.classList.contains('open'))) await page.locator('#rail-open').tap();
+          await page.locator('#rail.open').waitFor();
         }
         await outcomeName.waitFor();
       };
@@ -126,7 +127,8 @@ try {
         if (evidence) await shot(evidence);
         const result = await command('opening.publish', () => editor.press('Enter'));
         assert.equal(run.commands.findLast(cmd => cmd.kind === 'opening.save').args.folder_id, parent);
-        await page.waitForURL(url => url.searchParams.get('topic') === result.topic.id);
+        await page.waitForFunction(id => new URLSearchParams(location.search).get('topic') === id &&
+          !location.hash && document.body.dataset.ready === 'true', result.topic.id);
         const read = await control({ method: 'agent_view', actor, name: 'workspace_topics',
           args: { workspace_id: 'w1', folder_id: parent, limit: 30 } });
         assert.equal(read.items.find(topic => topic.id === result.topic.id)?.home, parent);
