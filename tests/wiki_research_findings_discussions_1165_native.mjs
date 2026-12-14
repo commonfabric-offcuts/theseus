@@ -116,17 +116,20 @@ try {
     await inline.scrollIntoViewIfNeeded();
     const button = await inline.elementHandle();
     const box = await inline.boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(point.x, point.y);
     const revised = page.waitForResponse(response => {
       if (!response.url().endsWith('/api/view')) return false;
       const { name, args } = response.request().postDataJSON();
-      return name === 'knowledge_page' && args.page_id === seeded.home && args.section === 'Findings';
+      return name === 'knowledge_research' && args.wiki_id === seeded.wiki && !args.section;
     });
     await page.mouse.down();
     try {
-      await addFinding('held-press', 'High tide covers the east shoal.');
+      const added = await addFinding('held-press', 'High tide covers the east shoal.');
+      assert.ok(added.changed);
       await (await revised).finished();
-      assert.equal(await inline.evaluate((node, before) => node === before && node.isConnected, button), true);
+      assert.equal(await inline.evaluate((node, { before, x, y }) =>
+        node === before && node.contains(document.elementFromPoint(x, y)), { before: button, ...point }), true);
     } finally {
       await page.mouse.up();
     }
