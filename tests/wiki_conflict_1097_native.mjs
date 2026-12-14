@@ -79,8 +79,8 @@ try {
     const status = keeps.getByRole('status').filter({ hasText: /changed/ });
     await status.waitFor();
     assert.equal(await status.textContent(), 'The wiki changed while you were editing. Your words are still here; press Save again.');
+    await input.and(keeps.locator('input:not([readonly])')).waitFor();
     assert.equal(await input.inputValue(), draft);
-    assert.equal(await input.evaluate(field => field.readOnly), false);
     assert.equal((await settings()).wiki.keeps, initial.wiki.keeps);
 
     const saved = await update('keeps', () => save.click());
