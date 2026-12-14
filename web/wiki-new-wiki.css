@@ -15,7 +15,7 @@
   background: var(--knowledge-paper);
   border: 1px solid var(--knowledge-line);
   border-radius: .8rem;
-  overflow: auto;
+  overflow: hidden;
 }
 .new-wiki::backdrop { background: rgb(0 0 0 / .4); }
 .new-wiki-body, .new-wiki-retry, .new-wiki-mode-fields {
@@ -23,7 +23,8 @@
   align-content: start;
   gap: .8rem;
 }
-.new-wiki-body { padding: 1.25rem 1.25rem 1rem; }
+.new-wiki-form { display: flex; flex-direction: column; max-height: inherit; }
+.new-wiki-body { min-height: 0; overflow: auto; padding: 1.25rem 1.25rem 1rem; }
 .new-wiki-title {
   margin: 0;
   font: 650 1.65rem/1.15 var(--knowledge-serif);
@@ -114,6 +115,7 @@
 }
 .new-wiki-status:empty { display: none; }
 .new-wiki-actions {
+  flex: none;
   display: flex;
   justify-content: flex-end;
   gap: .5rem;
@@ -147,10 +149,9 @@
     border-radius: 0;
     overflow: hidden;
   }
-  .new-wiki-form { display: flex; flex-direction: column; height: 100%; }
-  .new-wiki-body { flex: 1; min-height: 0; overflow: auto; }
+  .new-wiki-form { height: 100%; }
+  .new-wiki-body { flex: 1; }
   .new-wiki-actions {
-    flex: none;
     position: sticky;
     inset-block-end: 0;
     padding-block-end: max(.65rem, env(safe-area-inset-bottom));

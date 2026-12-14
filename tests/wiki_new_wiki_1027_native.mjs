@@ -96,6 +96,9 @@ try {
   await dialog.getByLabel(/^Tell .* what to look into/).fill('Start with last year’s survey.');
   assert.equal(await dialog.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(23, 29, 32)');
   assert.equal(await dialog.getByLabel('Who researches').evaluate(el => getComputedStyle(el).appearance), 'none');
+  const actionBounds = await create.boundingBox();
+  const sheetBounds = await dialog.boundingBox();
+  assert.ok(actionBounds.y + actionBounds.height <= sheetBounds.y + sheetBounds.height);
   await page.screenshot({ path: join(output, 'learns-1280.png') });
 
   const creations = [], questionOps = [];
@@ -137,7 +140,9 @@ try {
   });
   await create.click();
   const retry = frame.getByRole('region', { name: 'Unsaved starting questions' });
-  await retry.getByText('The wiki is made. 2 questions didn’t save', { exact: true }).waitFor();
+  const retryHeading = retry.getByRole('heading', { name: 'The wiki is made. 2 questions didn’t save' });
+  await retryHeading.waitFor();
+  assert.equal(await retryHeading.evaluate(el => getComputedStyle(el).color), 'rgb(235, 230, 222)');
   await page.screenshot({ path: join(output, 'questions-retry-1280.png') });
   assert.equal(await retry.getByLabel('Question 2', { exact: true }).inputValue(), 'When does the water reach the boardwalk?');
   await retry.getByLabel('Question 2', { exact: true }).fill('At which tide is the boardwalk covered?');

@@ -28,6 +28,7 @@
   /* Give the page 16rem before growing Contents, including beside a docked Notebook. */
   grid-template-columns: minmax(0, 1fr) clamp(13rem, calc(100% - 16rem), 18rem);
   margin-block-start: -1.25rem;
+  color: var(--knowledge-ink);
   background: var(--knowledge-paper);
   border-top: 1px solid var(--knowledge-line);
 }
