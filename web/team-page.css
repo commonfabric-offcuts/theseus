@@ -78,6 +78,13 @@
   border-color: transparent;
   overflow-wrap: anywhere;
 }
+#participants .topic-add-row .topic-add-person:has(> small) {
+  display: grid;
+  text-align: start;
+  gap: .15rem;
+  border-radius: .5rem;
+}
+#participants .topic-add-row .topic-add-person > small { font-size: .73rem; }
 #participants .topic-add-row .topic-add-person:hover { border-color: var(--accent); }
 .topic-add-row .topic-add-directory {
   align-self: start;

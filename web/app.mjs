@@ -94,7 +94,7 @@ import { TopicHeaderBar } from './topic-header-bar.mjs';
 import { outcomeColors } from './outcome-colors.mjs';
 import { TopicSettings } from './topic-settings.mjs';
 import { repaintTimes, timeNode, watchDays } from './times.mjs';
-import { PeoplePanel, CoordinatorChoice, fillNames, markSeatEnded, readDirectory, readMembers } from './people.mjs';
+import { followTopicLabel, followTopicDescription, PeoplePanel, CoordinatorChoice, fillNames, markSeatEnded, readDirectory, readMembers } from './people.mjs';
 import { rememberActorHistory, rememberActorStatus, retiredName } from './retired-actors.mjs';
 import { NotebookCreate } from './notebook-create.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton, firstSentence } from './quick-create.mjs';
@@ -5067,7 +5067,7 @@ function openTopicPillMenu(name) {
       fallback?.focus({ preventScroll: true });
     };
     items.push(visiting ? {
-      label: 'Add to topic', glyph: 'person-add',
+      label: followTopicLabel(label), description: followTopicDescription, glyph: 'person-add',
       act: go(() => panel.changeTopic(person, true, { settled })),
     } : {
       label: 'Remove from topic', glyph: 'drop', separator: true,
@@ -5301,7 +5301,7 @@ function whisperPeople() {
     if (person.kind && person.actor_id !== bootstrap.actor) kinds.set(person.actor_id, person.kind);
   }
   const everyone = (views?.participants ?? []).map(person => person.actor_id).filter(id => id !== bootstrap.actor).sort();
-  // Who a leading @name can name (at-names.mjs), as Core reads them (aim_next/addressing.py):
+  // Who a prose @name can name (at-names.mjs), as Core reads them (aim_next/addressing.py):
   // the topic's participants and the outcome's team, switched on, never the reader. Writing
   // moved to the outcome's conversation goes to its team.
   // Until the announced changes have been read, a new member could claim the name.
@@ -10423,7 +10423,7 @@ function paintParticipants(current, participants) {
   // A disabled person cannot be sent to, so they are not offered.
   fillNames($('addressable-names'), [...outcomeMembers ?? [], ...participants].filter(person => person.enabled !== false)
     .map(person => ({ id: person.actor_id, name: person.name, kind: person.kind })), personChoice);
-  // Who may be addressed changed: repaint both the chips and the inline Add.
+  // Who may be addressed changed: repaint the recipient chips and choice.
   paintVisitorRecipients();
   coverAsks?.paintRecipients(current.id);
 }
@@ -10461,13 +10461,9 @@ function recipientReach(name, topicId = topic?.id) {
   const known = [...present, ...outcomeMembers ?? []].find(person => person.actor_id === name);
   if (known?.enabled === false) return { reachable: false, disabled: true };
   if (present.some(person => person.actor_id === name)) return { reachable: true };
-  const visitor = topicVisitingAgents().find(person => person.actor_id === name);
-  if (visitor) return { reachable: true, visiting: true, scope: topicId,
-    add: manage && panel ? async control => {
-      if (topic?.id !== topicId || participantsPanel !== panel) return null;
-      const committed = await panel.changeTopic(visitor, true, { dialog: control.closest('dialog[open]') });
-      return committed ? { status: 'committed' } : { error: { message: panel.error || undefined } };
-    } : null };
+  if (known?.kind === 'agent' && outcomeMembers?.some(person => person.actor_id === name)) {
+    return { reachable: true, visiting: true };
+  }
   if ([topic.owner_id, topic.creator_id].includes(name)) return { reachable: true };
   if (outcomeMembers === null) return null;
   return { reachable: outcomeMembers.some(person => person.actor_id === name), add, scope: topic.id };

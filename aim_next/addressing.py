@@ -1,26 +1,10 @@
 from __future__ import annotations
 
-"""Who writing from the page goes to when it starts with @names (docs/reader.md,
-"Naming who a message is to").
+"""Resolve page @mentions against active participants and enabled outcome members.
 
-Writing saved by the page's composers (the topic's composer and the Reader's
-reply) that starts with one or more @names, each naming a member of its
-topic, goes to exactly those members, in place of whoever the page offered
-or named. Core decides this when the writing is frozen to be sent
-(Drafts._command_submission_prepare), so the addressees on the record are
-always those its words name; the page shows the same rule as the person types
-(web/at-names.mjs, the one other copy of it, which must agree word for word).
-
-A member is someone the topic's messages can be sent to: an active
-participant or one of the outcome's team, switched on, other than the
-writer. An @name names a member by their actor id or their name, either in
-any case; an id wins over a name, and a name two members share names nobody.
-The names are read from the start, after any spaces: each is "@" and a word
-of letters, digits, "_", "." and "-" (a "." ending it is not part of it),
-followed by the end of the writing, a space or one of , : ; ! ? and the run
-stops at the first word that names no member. Such an @word is plain text.
-The words stay in the message as written. Messages posted through
-message.post (an agent's CLI) keep the addressees they name.
+The page applies the same rule in web/at-names.mjs. Direct message.post
+keeps its explicit addressees, and old implicit whispers keep their
+leading-name rule.
 """
 
 import re
@@ -41,23 +25,30 @@ def leading_mention_end(body):
         at = mention.end()
 
 
-def leading_names(body, members):
-    """The ids of the members the writing's leading @names name, in order, each once.
-
-    members: (actor_id, name) pairs; name may be None."""
+def _name_index(members):
     by_id, by_name = {}, {}
     for actor_id, name in members:
         by_id.setdefault(actor_id.lower(), actor_id)
         if name:
             by_name.setdefault(name.lower(), set()).add(actor_id)
+    return by_id, by_name
+
+
+def _resolve(word, by_id, by_name):
+    key = word.rstrip(".").lower()
+    shared = by_name.get(key, ())
+    return by_id.get(key) or (next(iter(shared)) if len(shared) == 1 else None)
+
+
+def leading_names(body, members):
+    """Resolve the initial run, stopping at the first unmatched @name."""
+    by_id, by_name = _name_index(members)
     named, at = [], _LEAD.match(body).end()
     while True:
         word = _WORD.match(body, at)
         if word is None:
             return named
-        key = word.group(1).rstrip(".").lower()
-        shared = by_name.get(key, ())
-        member = by_id.get(key) or (next(iter(shared)) if len(shared) == 1 else None)
+        member = _resolve(word.group(1), by_id, by_name)
         if member is None:
             return named
         if member not in named:
@@ -75,8 +66,78 @@ def topic_members(db, topic_id, writer):
         "JOIN actors a ON a.id=p.actor_id WHERE a.enabled=1 AND a.id<>?2 ORDER BY a.id", (topic_id, writer))]
 
 
+# Match the same Markdown and token boundaries as web/at-names.mjs.
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_QUOTE = re.compile(r"^ {0,3}>")
+_TICKS = re.compile(r"`+")
+_PROSE_NAME = re.compile(r"(?<![\w.@/=\\-])@([A-Za-z0-9_.-]+)(?=[" + _SPACE + r",:;!?)\]}>*]|\Z)")
+
+
+def _escaped(prose, at):
+    before = at
+    while before > 0 and prose[before - 1] == "\\":
+        before -= 1
+    return (at - before) % 2 == 1
+
+
+def _outside_code(prose):
+    runs = list(_TICKS.finditer(prose))
+    next_run, closes_at = {}, {}
+    for run in reversed(runs):
+        length = len(run[0])
+        closes_at[run.start()] = next_run.get(length)
+        next_run[length] = run
+    start = 0
+    for run in runs:
+        if run.start() < start or _escaped(prose, run.start()):
+            continue
+        close = closes_at[run.start()]
+        if close is not None:
+            yield prose[start:run.start()]
+            start = close.end()
+    yield prose[start:]
+
+
+def _prose(body):
+    fence, lines = None, []
+    for line in re.split(r"\r\n|[\r\n]", body):
+        marker = _FENCE.match(line)
+        if fence is not None:
+            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip(" \t"):
+                fence = None
+            continue
+        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
+            fence = marker[1]
+        elif not _QUOTE.match(line) and line.strip(_SPACE):
+            lines.append(line)
+            continue
+        if lines:
+            yield from _outside_code("\n".join(lines))
+            lines.clear()
+    if lines:
+        yield from _outside_code("\n".join(lines))
+
+
+def prose_names(body, members):
+    """Resolve names in prose in order, omitting duplicates."""
+    if "@" not in body:
+        return []
+    by_id, by_name = _name_index(members)
+    named = {}
+    for text in _prose(body):
+        for word in _PROSE_NAME.finditer(text):
+            member = _resolve(word[1], by_id, by_name)
+            if member is not None:
+                named[member] = None
+    return list(named)
+
+
 def addressed(db, topic_id, writer, writing):
-    """The addressees page writing is sent to: the members its leading @names name, else
-    those it was saved with."""
-    named = leading_names(writing.get("body") or "", topic_members(db, topic_id, writer))
-    return named or writing.get("addressees", [])
+    """Keep the draft's explicit addressees and add the names its prose resolves."""
+    recipients = writing.get("addressees", [])
+    body = writing.get("body") or ""
+    exclusions = writing.get("mention_exclusions", [])
+    if exclusions == "everyone" or "@" not in body:
+        return recipients
+    named = prose_names(body, topic_members(db, topic_id, writer))
+    return list(dict.fromkeys([*recipients, *(name for name in named if name not in exclusions)]))

@@ -185,7 +185,7 @@ export function sendWord(state, names) {
 // place: where the writing is posted when that is not the topic being read (audienceWords).
 // to: the quiet line that says who it goes to (toWords), when the composer has one.
 export function paintChoice(row, { draft, names, kindOf, everyone, send, field, chip = null, lineHost = null, readOnly = false, answeringWhisper = false, replyDefault = false,
-  answeringAsk = null, place = null, to = null, onChoose, nameOf = nameForId }) {
+  answeringAsk = null, place = null, to = null, recipientTip, onChoose, nameOf = nameForId }) {
   if (!row.querySelector('.intent-choice')) {
     const group = node('div', undefined, 'intent-choice');
     group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'How this is sent');
@@ -235,6 +235,7 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   field?.classList.toggle('whispering', state.choice === 'whisper');
   const word = send?.querySelector('.send-word');
   if (word) word.textContent = sendWord(state, names);
+  const tip = recipientTip ? names.map(recipientTip).filter(Boolean).join(' ') : '';
   // Painted on every keystroke: only a change is written, so a screen reader hears it once.
   if (to) { const words = toWords(shownNames, place);
     const label = asker && state.choice === 'tell' ? `Answering ${asker}'s question`
@@ -242,6 +243,7 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     if (to.firstElementChild?.className !== 'to-note-words' || to.textContent !== label) {
       to.replaceChildren(node('span', label, 'to-note-words'));
     }
+    if (to.title !== tip) to.title = tip;
     to.hidden = false;
   }
   if (chip) {
@@ -255,6 +257,8 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     } else {
       chip.textContent = chipWords(state, shownNames, shownEveryone, { answeringWhisper, place });
     }
+    const title = tip || (replyDefault ? 'Who sees this reply' : 'Who sees this message');
+    if (chip.title !== title) chip.title = title;
     chip.classList.toggle('whispering', state.choice === 'whisper');
   }
   return state;

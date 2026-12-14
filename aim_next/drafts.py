@@ -103,9 +103,12 @@ class Drafts:
         place = db.execute("SELECT kind FROM topics WHERE id=?", (topic_id,)).fetchone()
         if place is None or place["kind"] != "topic" or whispers.actor_kind(db, actor) != "human":
             return writing
-        names = addressing.addressed(db, topic_id, actor, writing)
+        names = addressing.leading_names(writing.get("body") or "", addressing.topic_members(db, topic_id, actor))
+        names = names or writing.get("addressees", [])
         if len(names) == 1 and whispers.actor_kind(db, names[0]) == "agent":
             writing["whisper"] = True
+            writing["addressees"] = names
+            writing["mention_exclusions"] = "everyone"
         return writing
 
     def _check_send_reservation(self, db, actor, envelope, *, delegated=None):
@@ -172,6 +175,14 @@ class Drafts:
         for name in ("reply_to", "exchange_id", "caret", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr"):
             if name in args:
                 result[name] = args[name]
+        exclusions = args.get("mention_exclusions")
+        if exclusions is not None:
+            if exclusions == "everyone":
+                result["mention_exclusions"] = exclusions
+            elif isinstance(exclusions, list) and len(exclusions) <= LIMITS["workspace_members"] + LIMITS["topic_participants"]:
+                result["mention_exclusions"] = list(dict.fromkeys(_identifier(name, "excluded mention") for name in exclusions))
+            else:
+                raise Refusal("INVALID_ARGUMENT", "Give the excluded names or choose everyone")
         wiki_subject = args.get("wiki_subject")
         if wiki_subject is not None:
             if not isinstance(wiki_subject, dict) or set(wiki_subject) != {"wiki_id", "page_id"}:
@@ -289,7 +300,7 @@ class Drafts:
             delegation.check_writing(self, db, actor, self._topic(db, writer, row["topic_id"]), snapshot)
         # The already selected snapshot is the act. A legacy caller can echo
         # the saved version but cannot override it with top-level fields.
-        for name in ("body", "attachments", "quotes", "addressees", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr", "divergence_reason", "wiki_subject"):
+        for name in ("body", "attachments", "quotes", "addressees", "mention_exclusions", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr", "divergence_reason", "wiki_subject"):
             if name in args and args[name] != snapshot.get(name):
                 raise Refusal("REVISION_CONFLICT", "Save this exact writing before preparing it")
         kept = None
@@ -304,7 +315,7 @@ class Drafts:
             agent = self._team_card_members(db, actor, topic["workspace_id"], [kept])[0]
             if not agent["enabled"] or agent["seat_state"] not in (None, "ready"):
                 raise Refusal("FORBIDDEN", "This agent is no longer addressable from the topic")
-        # Resolve leading names when the writing freezes. A new topic's
+        # Resolve prose names when the writing freezes. A new topic's
         # opening names its people as it is made.
         if "opening" not in snapshot:
             snapshot["addressees"] = addressing.addressed(db, row["topic_id"], actor, snapshot)

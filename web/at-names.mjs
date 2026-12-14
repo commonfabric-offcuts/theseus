@@ -1,15 +1,6 @@
-// Who writing goes to when it starts with @names (docs/reader.md,
-// "Naming who a message is to"). Core decides it when the writing is frozen
-// to be sent (aim_next/addressing.py); this is the same rule, word for word,
-// so the composer says beforehand who Core will record.
-//
-// A member is someone the topic's messages can be sent to (its participants
-// and the outcome's team, switched on, not the writer), named by actor id or
-// name in any case; an id wins over a name, and a name two members share
-// names nobody. The names are read from the start, after any spaces: "@" and
-// a word of letters, digits, "_", "." and "-" (a "." ending it is not part
-// of it), followed by the end, a space or one of , : ; ! ? and the run stops
-// at the first word that names no member, which is plain text.
+// Resolve page @mentions against active participants and enabled outcome
+// members. Keep the prose and token rules in step with aim_next/addressing.py.
+// The initial run also serves saved legacy whispers and the name picker.
 
 // The spaces both copies agree on (JavaScript's \s and Python's differ).
 const SPACE = ' \\t\\n\\r\\f\\v\\u00a0';
@@ -67,12 +58,89 @@ export function leadingNames(body, members, report, onMention) {
   return named;
 }
 
-// Who the writing goes to: the members its leading @names name, else names
-// (whoever the composer offers or the person named).
-export function addressedTo(body, members, names, report, kept) {
-  const named = leadingNames(body ?? '', members ?? [], report);
-  const recipients = named.length ? named : names;
-  return kept ? [kept, ...recipients.filter(name => name !== kept)] : recipients;
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
+const QUOTE = /^ {0,3}>/u;
+const BLANK = new RegExp(`^[${SPACE}]*$`, 'u');
+const PROSE_NAME = new RegExp(`(?<![\\p{L}\\p{N}_.@/=\\\\-])@([A-Za-z0-9_.-]+)(?=[${SPACE},:;!?)\\]}>*]|$)`, 'gu');
+
+function escaped(prose, at) {
+  let before = at;
+  while (before > 0 && prose[before - 1] === '\\') before--;
+  return (at - before) % 2 === 1;
+}
+
+function* outsideCode(prose) {
+  const runs = [...prose.matchAll(/`+/gu)];
+  const nextRun = new Map(), closesAt = new Map();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i], length = run[0].length;
+    closesAt.set(run.index, nextRun.get(length));
+    nextRun.set(length, run);
+  }
+  let start = 0;
+  for (const run of runs) {
+    if (run.index < start || escaped(prose, run.index)) continue;
+    const close = closesAt.get(run.index);
+    if (close) {
+      yield prose.slice(start, run.index);
+      start = close.index + close[0].length;
+    }
+  }
+  yield prose.slice(start);
+}
+
+function* proseParts(body) {
+  let fence = null;
+  const lines = [];
+  for (const line of body.split(/\r\n|[\r\n]/u)) {
+    const marker = FENCE.exec(line);
+    if (fence !== null) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && /^[ \t]*$/u.test(marker[2])) fence = null;
+      continue;
+    }
+    if (marker && (marker[1][0] === '~' || !marker[2].includes('`'))) {
+      fence = marker[1];
+    } else if (!QUOTE.test(line) && !BLANK.test(line)) {
+      lines.push(line);
+      continue;
+    }
+    if (lines.length) {
+      yield* outsideCode(lines.join('\n'));
+      lines.length = 0;
+    }
+  }
+  if (lines.length) yield* outsideCode(lines.join('\n'));
+}
+
+export function proseNames(body, members, onMention) {
+  if (!body?.includes('@')) return [];
+  const { byId, byName } = namesOf(members);
+  const named = new Set();
+  for (const text of proseParts(body)) {
+    for (const word of text.matchAll(PROSE_NAME)) {
+      const token = word[1].replace(/\.+$/u, '');
+      const member = resolvedName(token.toLowerCase(), byId, byName);
+      if (member === undefined || named.has(member)) continue;
+      named.add(member);
+      onMention?.('@' + token, member);
+    }
+  }
+  return [...named];
+}
+
+// Preserve explicitly named people. The saved exclusions govern inference only.
+export function addressedTo(body, members, names, report, kept, exclusions = []) {
+  if (report && exclusions !== 'everyone') {
+    leadingNames(body ?? '', members ?? [], problem => report(problem && { ...problem, leading: false }));
+  } else {
+    report?.(null);
+  }
+  const inferred = exclusions === 'everyone' ? [] : proseNames(body, members ?? []).filter(id => !exclusions.includes(id));
+  return [...new Set([...(kept ? [kept] : []), ...names, ...inferred])];
+}
+
+export function excludeMention(exclusions, id) {
+  return exclusions === 'everyone' ? exclusions : [...new Set([...(exclusions ?? []), id])];
 }
 
 // A designed card uses the same name resolution throughout its drawn words.

@@ -30,5 +30,20 @@
     ["auditor@example.com", []],
     ["@", []],
     ["", []]
+  ],
+  "prose_cases": [
+    ["@auditor can you reply here?", ["auditor"]],
+    ["Hello @Auditor, would @FABLE: read this?", ["auditor", "fable"]],
+    ["@nobody @aim-ux. @UX!", ["aim-ux", "ux"]],
+    ["Hello (@CYNTHIA) and @fable.", ["p-11111111111111111111111111111111", "fable"]],
+    ["@auditor @TwIn @fable @auditor.", ["auditor", "fable"]],
+    ["mail@auditor and https://example.net/@fable, é@fable and @auditor@example.com", []],
+    ["@auditor's tool and @fable/links", []],
+    ["`@auditor` / ``a ` @fable`` / @aim-ux", ["aim-ux"]],
+    ["Start `@auditor\n@fable` with @aim-ux.", ["aim-ux"]],
+    ["Before @auditor\r\n~~~python\r\n@fable\r\n~~~~\r\n> @ux\r\nAfter @aim-ux.", ["auditor", "aim-ux"]],
+    ["````\n```\n@auditor\n````\n@fable.", ["fable"]],
+    ["An open fence\n```\n@auditor", []],
+    ["Escaped \\@auditor and earlier @fable", ["fable"]]
   ]
 }

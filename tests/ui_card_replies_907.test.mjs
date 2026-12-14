@@ -95,9 +95,9 @@ test('907 adding then removing a second recipient keeps a whispered reply privat
   const { InlineComposer } = await import('../web/inline-composer.mjs');
   const { choiceOf } = await import('../web/whisper-choice.mjs');
   const draft = { addressees: ['agent-a'], body: '', whisper: null, intent: null };
-  const editor = { draft, edit: patch => Object.assign(draft, patch) }, p = { source: { whisper: true }, editors: { reply: editor } };
+  const editor = { draft, edit: patch => Object.assign(draft, patch), declineAddressee() {} }, p = { source: { whisper: true }, editors: { reply: editor } };
   const ui = { kind: 'message', cardReply: true, presentation: p, editor, admits: () => true, state: () => ({ readOnly: false }),
-    names: () => draft.addressees, kindOf: () => 'agent', callbacks: { edit() {} }, paintRecipients() {}, paintChoice() {} };
+    names: () => draft.addressees, members: () => [], kindOf: () => 'agent', callbacks: { edit() {} }, paintRecipients() {}, paintChoice() {} };
   InlineComposer.prototype.addName.call(ui, 'agent-b');
   assert.deepEqual(choiceOf(draft, draft.addressees, ui.kindOf), { choice: 'tell', switched: true });
   InlineComposer.prototype.removeName.call(ui, 'agent-b');
