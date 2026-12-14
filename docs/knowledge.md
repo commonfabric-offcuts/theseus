@@ -1020,7 +1020,7 @@ Other units follow the amount. Units are matched as written.
 
 A Chart read supplies `wiki_id` and the page must belong to that Wiki.
 The `items` for both the chart and its table include `fact_id`,
-`fact_revision`, `subject`, `value`, `date_ms`, numeric `amount`, `unit`,
+`fact_revision`, `subject`, `words`, `value`, `date_ms`, numeric `amount`, `unit`,
 `sources`, and boolean `proposed`. Recording a dated offer keeps its
 fact ID and changes `proposed` to false. If any matching dated value
 cannot be parsed or has a different unit, the read returns

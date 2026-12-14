@@ -54,6 +54,8 @@ def parse_chart_value(value):
         return None
     sign = match["sign"] or match["currency_sign"] or ""
     amount = float(sign + match["amount"].replace(",", ""))
+    if amount == 0:
+        amount = 0.0
     if math.isfinite(amount):
         return amount, match["currency"] or match["unit"] or ""
 
@@ -323,7 +325,7 @@ class WikiViews:
                 raise Refusal("CHART_VALUE_INVALID",
                               f"Fact {row['id']} ({label}) must have a decimal value with {unit}.")
 
-        rows = _rows(db, "SELECT f.id AS fact_id,f.revision AS fact_revision,f.subject,f.value,"
+        rows = _rows(db, "SELECT f.id AS fact_id,f.revision AS fact_revision,f.subject,f.words,f.value,"
                      "f.date_ms,(f.state='proposed') AS proposed " + CHART_FACTS,
                      params, ("f.date_ms", "f.id"), cursor, (int, str), limit,
                      descending=setting["order"] == "reverse_date")

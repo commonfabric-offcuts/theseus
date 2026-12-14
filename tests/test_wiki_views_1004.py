@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+import math
 from unittest.mock import patch
 
 from aim_next import wiki_views
@@ -100,6 +101,7 @@ class WikiViewsCase(ReaderCase):
         ):
             with self.subTest(value=value):
                 self.assertEqual(wiki_views.parse_chart_value(value), expected)
+        self.assertEqual(math.copysign(1, wiki_views.parse_chart_value("-$0")[0]), 1)
 
     def chart_offer(self, wiki, title, field, date, value):
         return self.committed(self.command("knowledge.propose", {
@@ -133,6 +135,7 @@ class WikiViewsCase(ReaderCase):
         self.assertEqual([(p["fact_id"], p["date_ms"], p["amount"], p["unit"], p["proposed"]) for p in points],
                          [(recorded, 100, 212, "$", False), (offer, 200, 250, "$", True)])
         self.assertEqual(points[1]["sources"][0]["ref"], self.opening["id"])
+        self.assertEqual(points[1]["words"], "Quoted amount")
         self.assertIsNone(second["next_cursor"])
         self.rejected(self.read_view("Prices", wiki_id=self.wiki, actor="outsider"), "FORBIDDEN")
 
