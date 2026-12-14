@@ -258,9 +258,11 @@ class KnowledgeVerbs:
             args["placement"] = placement
         elif any(value is not None for value in (options.field, options.section, options.value)):
             self.refuse("INVALID_ARGUMENT", "Choose --page or --new-page for a placement")
-        task = {key: value for key, value in (("date_ms", options.date_ms), ("owner_id", options.owner)) if value is not None}
-        if options.task or task:
-            args["task"] = task
+        if options.task or options.owner is not None:
+            args["task"] = {key: value for key, value in (("date_ms", options.date_ms), ("owner_id", options.owner))
+                            if value is not None}
+        elif options.date_ms is not None:
+            args["date_ms"] = options.date_ms
         if options.answers is not None:
             args["answers"] = {"fact_id": options.answers}
         if options.aside is not None:
