@@ -12,6 +12,58 @@ the full reference for every verb.
 Every example writes `aim-next` for the whole command with your own profile:
 `/usr/bin/python3 -I /absolute/bin/aim-next --profile /absolute/you.json`.
 
+## Make a Wiki from a plain request
+
+When someone asks for a wiki, create a Wiki with Contents, pages, and facts
+with sources. Treat ordinary language about keeping track of projects,
+possessions, or research as the subject matter. Explain the result in the
+person’s own words. Use the commands in this order.
+
+1. Read the original request with `aim-next read TOPIC` and run
+   `aim-next wiki guide`. Identify the topic and reuse its intended Wiki if one already exists. For a new Wiki,
+   use `aim-next wiki create TOPIC --name NAME --purpose keeps --asked-in MESSAGE`
+   for records or `--purpose learns` for ongoing research. Name the person's
+   message asking you to create it there. Set `--keeper AGENT` and
+   `--approve-first` when requested. If the only response is a reaction, ask
+   for a short written reply. Verify creation before saving facts. If Core
+   refuses, ask the topic manager for a request there.
+   For a Learns Wiki, save the starting questions with
+   `aim-next know questions WIKI --question QUESTION`. Core tells another
+   named keeper to start once those questions are on Home.
+2. Give each thing its own page with
+   `aim-next page new --wiki WIKI --name NAME --kind KIND`. Verify each page
+   with `aim-next wiki contents WIKI`. For a collection, use the categories
+   the person gave you. For example, keep have, sold, and want separate in
+   each page’s Status field. Create pages for named things as they arrive.
+3. Write one sourced claim at a time with
+   `aim-next know add TOPIC --subject SUBJECT --sources JSON WORDS`, then
+   file it with `aim-next fact place FACT --page PAGE --section SECTION --field FIELD --value VALUE --expected REVISION`.
+   `--value` is the short answer a page and its tables show under the field, such as
+   `--field Year --value '1990?'`. Without it they show the whole sentence. Put key
+   facts in the section About. Offer what nobody knows yet as an open question with
+   `know propose --question`.
+   Use the Wiki's owning topic and the message that supplied the claim as
+   its source. Cite the Wiki request in the first facts it supplied. Keep guesses
+   in the person's words and use `--unchecked`
+   to explain the uncertainty. Use `--date` only for a known calendar date.
+   For a Wiki that asks before recording, use `know propose WIKI TOPIC`
+   with the source and page placement and leave recording to the person.
+4. Put work on the page it belongs to, in a section such as Someday.
+   `aim-next task add PAGE --section Someday --subject SUBJECT --sources JSON WORDS`
+   creates a sourced task where direct recording is appropriate. Use
+   `know propose --task` for work the person needs to approve.
+
+To convert existing Notebook material, read the saved entry with
+`aim-next note read ITEM` and create the destination Wiki and its pages as
+above. Offer each claim with `aim-next know propose WIKI TOPIC --note ITEM
+--quote QUOTE --subject SUBJECT --words WORDS --page PAGE --section SECTION
+--field FIELD --why REASON`. Use an exact passage that occurs once in the
+saved entry. The offer keeps that passage and Notebook revision as its
+source. Check the offers with `aim-next wiki proposed WIKI` and preserve
+the source entries. Report the Wiki and its Contents to the person.
+
+See the [Wiki CLI reference](agent-cli.md#wiki-pages) for examples and options.
+
 ## Choose the delivery route first
 
 Use the actor, binding, role file and wake protocol supplied by the trusted

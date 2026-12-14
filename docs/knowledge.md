@@ -452,7 +452,24 @@ it can open in. The selected Wiki wins when it already holds the page.
 `wiki.create` takes a `topic_id`, a name and a purpose of `keeps` or
 `learns`. `wiki.update` takes a `wiki_id` and the owning topic revision.
 It can edit the name, Keeps text, keeper, cadence or approval setting.
-Create accepts the same optional settings. `keeper_id` and cadence can be
+Create accepts the same optional settings. An agent creating on request
+passes `asked_in`, the ID of a delivered public message in the same topic.
+The message must come from a person who can manage the topic, identify the
+agent as an addressee or name no one, and be available to the agent outside
+a pre-delivery edit hold. A delegated, withdrawn, or removed message gives
+no authority. A single request can create one Wiki per normalized name.
+A second operation for that name returns `WIKI_MADE` with the original Wiki
+ID, including after a rename or Archive. An ordinary retry returns its original receipt. Creation links the
+request to the Wiki in its data subjects. The requested agent keeps the
+Wiki by default. Core tells another keeper if the agent names one. For a
+Learns Wiki, that first Tell says setup is in progress. After
+`knowledge.wiki_questions` saves the starting questions, Core sends the
+current keeper one start Tell that points to Home. The creating agent or a
+topic manager completes this setup. If the keeper is unavailable after
+the questions are saved, a manager can retry `wiki tell` once the keeper
+returns. Only the start Tell counts toward the Research Home keeper status.
+
+`keeper_id` and cadence can be
 null. Cadence is `nightly`, `weekly`, `on_request` or `paused`.
 The topic's manager sets the Wiki record, and the keeper must be an available
 agent on that outcome. `knowledge_wiki` reads a Wiki by ID for its outcome's
@@ -1170,8 +1187,9 @@ the actor who set it and advances its revision when its options change.
 | `checklist` | Current tasks in the page section | `owner_id`, `done` | Open first, then `due` or `recent` |
 
 `knowledge_page_view` takes `page_id`, `section`, and optional `limit` and
-`cursor`. For a Table give its `wiki_id`; the source page must belong to
-that Wiki. Table columns are ordered field names. Their cells use current
+`cursor`. Use `settings_only: true` to read the setting and revision with
+an empty row list. A settings read takes no cursor. For Table rows, give
+their `wiki_id`. The source page must belong to that Wiki. Table columns are ordered field names. Their cells use current
 facts for those fields and return a fact ID for reading the source. An open
 question is visible in its own section and supplies no Table cell value. The
 view returns an explicit `more` flag when a cell has additional values.
@@ -1211,9 +1229,11 @@ section. Table position uses the Wiki's membership order directly, and
 name order sorts that Wiki's readable members.
 
 `knowledge.task_add` takes `target.page_id` and `args.section`,
-`args.subject`, `args.words`, and `args.sources`, with optional
-`date_ms` and `owner_id` pointing to a member of the page's outcome. A
-task is a current fact. `knowledge.place` can set or clear a fact's
+`args.subject`, `args.words`, and `args.sources`. Optional `date_ms` gives
+a due date. Optional `owner_id` assigns the task to a member of the page's
+outcome. Optional `from_name` names who can provide something, including
+someone outside Theseus. The task retains that name across corrections.
+A task is a current fact. `knowledge.place` can set or clear a fact's
 timeline date with `date_ms`; for a task that date is its due date.
 `knowledge.task_done_set` takes `target.fact_id`, boolean `args.done`, and
 `expected.fact_revision`. Each state transition records the actor and time

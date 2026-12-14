@@ -178,12 +178,13 @@ class WikiViews:
     def _command_knowledge_task_add(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         required = {"section", "subject", "words", "sources"}
-        if set(target) != {"page_id"} or required - args.keys() or args.keys() - required - {"date_ms", "owner_id", "dossier_id"}:
+        if set(target) != {"page_id"} or required - args.keys() or args.keys() - required - {"date_ms", "owner_id", "dossier_id", "from_name"}:
             raise Refusal("INVALID_ARGUMENT", "Give a Wiki page section and the task's words and sources")
         page = self._current_view_page(db, actor, target["page_id"])
         self._topic(db, actor, page["topic_id"])
         section = _label(args["section"], "Section")
         date, owner = self._wiki_task_fields(db, page["workspace_id"], args)
+        from_name = _label(args["from_name"], "From") if "from_name" in args else None
         fields, sources = self._knowledge_fields(db, actor, page["topic_id"], {
             key: args[key] for key in ("subject", "words", "sources", "dossier_id") if key in args
         }, default_kind="task")
@@ -192,9 +193,14 @@ class WikiViews:
             0, _now_ms(), placement=(page["id"], None, section, None),
         )
         self._set_wiki_task_fields(db, fact_id, date, owner)
+        result = dict(_knowledge_result(fact_id, 1), date_ms=date, owner_id=owner)
+        if from_name is not None:
+            db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'task_from','name',?)",
+                       (fact_id, from_name))
+            result["from_name"] = from_name
         self._signal_knowledge_topic(db, page["topic_id"])
         self._signal_wiki_page(db, page["id"], page["workspace_id"])
-        return dict(_knowledge_result(fact_id, 1), date_ms=date, owner_id=owner), [change]
+        return result, [change]
 
     def _wiki_task_fields(self, db, workspace, args):
         date = _wiki_date(args.get("date_ms"))
@@ -270,8 +276,13 @@ class WikiViews:
         limit = _page_size({"limit": 20, **args})
         setting = self._page_view_setting(db, page["id"], section)
         answer = {"instance_id": self.instance_id, "page_id": page["id"], "section": section, "view": setting}
+        settings_only = args.get("settings_only", False)
+        if type(settings_only) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Settings only must be true or false")
         cursor = args.get("cursor")
-        if setting is None:
+        if settings_only and cursor is not None:
+            raise Refusal("INVALID_ARGUMENT", "A settings read has no rows to page")
+        if setting is None or settings_only:
             return dict(answer, items=[], next_cursor=None)
         if cursor is not None and cursor[0] != setting["view_revision"]:
             raise Refusal("REVISION_CONFLICT", "The Wiki view settings changed. Read its first page again.")
@@ -317,7 +328,9 @@ class WikiViews:
                          "WHERE m.workspace_id=w.id AND m.actor_id=:owner_id)))")
             order, types = ("(f.done_ms IS NOT NULL)", sort, "f.id"), (int, int, str)
         select = ("SELECT f.id,f.revision AS fact_revision,f.kind,f.subject,f.words,f.field,f.value,"
-                  "f.date_ms,f.done_ms,f.done_by," + sort + " AS sort_key")
+                  "f.date_ms,f.done_ms,f.done_by,CASE WHEN f.kind='task' THEN ("
+                  "SELECT l.target_id FROM knowledge_links l WHERE l.fact_id=f.id AND l.rel='task_from' "
+                  "AND l.target_kind='name' LIMIT 1) END AS from_name," + sort + " AS sort_key")
         rows = _rows(db, select + base, params, order, cursor, types, limit,
                      descending=setting["order"] == "reverse_date")
         actor_kind = self._actor(db, actor)["kind"]
@@ -328,6 +341,8 @@ class WikiViews:
             item = dict(row, owner_id=owners.get(row["id"]),
                         sources=self._knowledge_read_sources(db, actor, actor_kind, row["id"], 1))
             item["fact_id"] = item.pop("id")
+            if item["from_name"] is None:
+                del item["from_name"]
             return item
 
         def key(item):
