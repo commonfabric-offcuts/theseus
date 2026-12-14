@@ -79,7 +79,8 @@ export class WikiSectionView {
     const { view, items, next_cursor } = answer;
     const changed = this.view?.view_revision !== view.view_revision;
     const rows = append ? [...this.items, ...items] : items;
-    const snapshot = JSON.stringify([view, rows, next_cursor]);
+    const today = view.kind === 'timeline' ? Math.floor(Date.now() / day) * day : null;
+    const snapshot = JSON.stringify([view, rows, next_cursor, today]);
     if (snapshot !== this.snapshot) {
       this.snapshot = snapshot;
       this.view = view;
@@ -88,7 +89,7 @@ export class WikiSectionView {
       const focused = this.body.contains(this.host.ownerDocument.activeElement)
         ? this.host.ownerDocument.activeElement.dataset.factId : null;
       this.render({
-        host: this.body, view, items: rows, hasMore: Boolean(next_cursor),
+        host: this.body, view, items: rows, hasMore: Boolean(next_cursor), today,
         openFact: (id, opener) => this.card.showCard(id, opener),
         openSource: (source, opener) => this.card.openSource(source, opener),
         addSources: (host, sources) => this.card.addSources(host, sources),

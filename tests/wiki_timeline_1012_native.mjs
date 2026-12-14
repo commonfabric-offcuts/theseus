@@ -93,6 +93,55 @@ try {
   await frame.getByRole('heading', { name: 'Pier redevelopment' }).waitFor();
   await newFact.waitFor();
 
+  const notes = frame.getByRole('tab', { name: 'Notes', exact: true });
+  await notes.click();
+  await timeline.getByRole('button', { name: 'Notebook milestone 00' }).waitFor();
+  const notesEditor = frame.locator('.wiki-notes-editor');
+  await notesEditor.waitFor();
+  const releaseNotes = Promise.withResolvers();
+  let firstNotesRefresh = true;
+  const holdNotes = async route => {
+    if (!firstNotesRefresh || route.request().postDataJSON().name !== 'knowledge_page_note_facts') return route.fallback();
+    firstNotesRefresh = false;
+    await releaseNotes.promise;
+    await route.continue().catch(() => {});
+  };
+  await page.route('**/api/view', holdNotes);
+  try {
+    await Promise.all([
+      page.waitForRequest(request => request.url().endsWith('/api/view') &&
+        request.postDataJSON().name === 'knowledge_page_note_facts'),
+      control({ method: 'wiki_timeline_rename', page: wikiPage, name: 'Pier notes and milestones' }),
+    ]);
+    await frame.getByRole('heading', { name: 'Pier notes and milestones' }).waitFor();
+    await Promise.all([page.waitForRequest(pagingRead), more.click()]);
+    await timeline.getByRole('button', { name: 'Notebook milestone 20' }).waitFor();
+    await notesEditor.waitFor();
+    assert.equal(await rows.count(), 21);
+    report.notesPagingSurvivedRename = true;
+  } finally {
+    releaseNotes.resolve();
+    await page.unroute('**/api/view', holdNotes);
+  }
+
+  const milestones = frame.getByRole('tab', { name: 'Milestones', exact: true });
+  await milestones.click();
+  await newFact.waitFor();
+  await notes.click();
+  const today = rows.filter({ has: page.getByRole('button', { name: 'Notebook milestone 00', exact: true }) });
+  const tomorrow = rows.filter({ has: page.getByRole('button', { name: 'Notebook milestone 01', exact: true }) });
+  await today.waitFor();
+  assert.equal(await today.getAttribute('data-timeline-status'), 'next');
+  await page.clock.setFixedTime(new Date(day + 86_400_000));
+  await control({ method: 'wiki_timeline_rename', page: wikiPage, name: 'Pier redevelopment' });
+  await frame.getByRole('heading', { name: 'Pier redevelopment' }).waitFor();
+  await today.and(timeline.locator('li[data-timeline-status=done]')).waitFor();
+  assert.equal(await tomorrow.getAttribute('data-timeline-status'), 'next');
+  await page.clock.setFixedTime(new Date());
+  await milestones.click();
+  await newFact.waitFor();
+  report.statusRecomputedAtMidnight = true;
+
   const gear = frame.getByRole('button', { name: 'View settings', exact: true });
   await gear.focus();
   await gear.press('Space');

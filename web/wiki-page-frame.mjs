@@ -471,8 +471,11 @@ export class WikiPageFrame {
   }
 
   paintPage() {
-    this.clearSectionView();
     const page = this.page;
+    const keepNotes = this.section === 'Notes' && this.notesTab && this.notesTab.page.notes_page_id === page.notes_page_id;
+    // Keep the Notes renderer with its retained rows and paging control during refresh.
+    if (!keepNotes) this.clearSectionView();
+    else if (this.sectionView) this.sectionView.page = page;
     const header = this.node('header', 'wiki-page-header');
     header.toggleAttribute('data-long-title', [...page.name].length > 48);
     const avatar = this.node('span', 'wiki-avatar wiki-page-avatar', wikiInitials(page.name));
@@ -503,7 +506,6 @@ export class WikiPageFrame {
     this.tabs = this.node('div', 'wiki-section-tabs');
     this.tabs.setAttribute('role', 'tablist');
     this.tabs.setAttribute('aria-label', 'Page sections');
-    const keepNotes = this.section === 'Notes' && this.notesTab && this.notesTab.page.notes_page_id === page.notes_page_id;
     if (!keepNotes) this.sectionList = this.node('section', 'wiki-section-facts');
     this.sectionList.id = 'wiki-section-facts';
     this.sectionList.setAttribute('role', 'tabpanel');

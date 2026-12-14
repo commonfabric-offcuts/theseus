@@ -1,8 +1,7 @@
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 
-export function renderView({ host, view, items, hasMore, openFact, addSources }) {
+export function renderView({ host, view, items, hasMore, today, openFact, addSources }) {
   const doc = host.ownerDocument;
-  const today = Date.parse(new Date().toISOString().slice(0, 10));
   const canFindNext = view.order === 'date' || !hasMore || items.at(-1)?.date_ms < today;
   const next = canFindNext && items.reduce((nearest, item) => {
     if (item.kind === 'task' || item.date_ms < today) return nearest;
