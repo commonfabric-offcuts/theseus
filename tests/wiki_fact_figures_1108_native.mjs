@@ -72,7 +72,7 @@ try {
     await figures.nth(3).waitFor();
     assert.equal(await figures.count(), labels.length);
     assert.deepEqual(await figures.locator('.wiki-figure-label').allTextContents(), labels);
-    assert.deepEqual(await figures.locator('.wiki-figure-value').allTextContents(), ['$1,234,567,890', '≈ $530', 'May 4, 2026', '2036']);
+    assert.deepEqual(await figures.locator('.wiki-figure-value').allTextContents(), ['$18,400', '≈ $530', 'April 24, 2026', '2036']);
     assert.deepEqual(await figures.locator('.wiki-figure-source').allTextContents(),
       ['Installer’s invoice', 'Against last year’s bills', 'Installer’s report', 'Estimate, not checked']);
     const rows = definitions.locator('.wiki-pinned-row:not(.wiki-pinned-figure)');
@@ -100,7 +100,7 @@ try {
     const hoverMin = Math.min(...await panel.evaluate(contrast));
     assert.ok(Math.min(restingMin, hoverMin) >= 4.5, key);
     await panel.scrollIntoViewIfNeeded();
-    if (width !== 320) await page.screenshot({ path: join(output, key + '.png') });
+    await page.screenshot({ path: join(output, key + '.png') });
     const card = frame.getByRole('dialog', { name: 'Fact card' });
     const closeCard = card.getByRole('button', { name: 'Close', exact: true });
     const hit = await cost.locator('.wiki-figure-label').boundingBox();
@@ -113,17 +113,21 @@ try {
       if (width === 390 && look === 'paper' && colorScheme === 'dark') {
         const held = await cost.elementHandle();
         try {
-          const refreshed = page.waitForResponse(response => {
+          const refreshed = page.waitForResponse(async response => {
             if (new URL(response.url()).pathname !== '/api/view') return false;
             const { name, args } = response.request().postDataJSON();
-            return name === 'knowledge_page' && args.page_id === seeded.page && args.pinned === true;
+            if (name !== 'knowledge_page' || args.page_id !== seeded.page || args.pinned) return false;
+            return (await response.json().catch(() => ({}))).items?.some(fact => fact.words === 'Neighbor was recorded.');
           });
+          void refreshed.catch(() => {});
           const added = await control({ method: 'wiki_panels_neighbor', key: engine + '-figure-held',
             place: 'pinned', section: 'About', page: seeded.page, words: 'Neighbor was recorded.', value: 'Eight' });
           assert.equal(added.status, 'committed');
           await (await refreshed).finished();
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           assert.equal(await held.evaluate(button => button === document.querySelector('.wiki-figure-button')), true);
+          assert.equal(await held.evaluate((button, { x, y }) => button.contains(document.elementFromPoint(x, y)),
+            { x: hit.x + hit.width / 2, y: hit.y + hit.height / 2 }), true);
           assert.deepEqual(await figures.locator('.wiki-figure-label').allTextContents(), labels);
         } finally {
           await held.dispose();
@@ -132,10 +136,13 @@ try {
     } finally {
       await page.mouse.up();
     }
-    await card.getByText('Cost is $1,234,567,890.', { exact: true }).waitFor();
+    await card.getByText('Cost is $18,400.', { exact: true }).waitFor();
     await card.getByText('Installer’s invoice', { exact: true }).waitFor();
     await press(closeCard);
     await card.waitFor({ state: 'hidden' });
+    if (width === 390 && look === 'paper' && colorScheme === 'dark') {
+      await panel.getByRole('button', { name: 'Neighbor Eight', exact: true }).waitFor();
+    }
     await press(frame.getByRole('tab', { name: 'Safety', exact: true }));
     const safety = frame.getByRole('region', { name: 'Safety pinned facts' });
     await safety.getByText('Disputed', { exact: true }).waitFor();

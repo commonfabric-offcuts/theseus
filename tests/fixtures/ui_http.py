@@ -1238,9 +1238,9 @@ def main():
                         if request.get("figures"):
                             figures = [
                                 ("long", 40, "About", "Long reading", "123456789012345", "Survey report", True),
-                                ("cost", 39, "About", "Cost", "$1,234,567,890", "Installer’s invoice", True),
+                                ("cost", 39, "About", "Cost", "$18,400", "Installer’s invoice", True),
                                 ("saved", 38, "About", "Saved so far", "≈ $530", "Against last year’s bills", True),
-                                ("switched", 37, "About", "Switched on", "May 4, 2026", "Installer’s report", True),
+                                ("switched", 37, "About", "Switched on", "April 24, 2026", "Installer’s report", True),
                                 ("estimate", 36, "About", "Paid back", "2036", "Estimate", False),
                                 ("disputed", 35, "Safety", "Old reading", "18 dB", "Previous survey", False),
                             ]
