@@ -393,8 +393,6 @@ class InternalLinks:
         return link
 
     def _checked_message_words(self, db, writer, recipients, body, workspace, *, protected=0):
-        if not _might_link(body, protected):
-            return body
         recipients = tuple(sorted(set(recipients) - {writer}))
         checked, parts, previous = set(), [body[:protected]], protected
         origins = None
@@ -422,20 +420,24 @@ class InternalLinks:
         if not _might_link(body, protected):
             return body
         topic = self._topic(db, writer, message["topic_id"])
-        # An edit follows the original addressed and subscription deliveries.
-        # Subscriptions count while their reader still takes part in that epoch.
-        if message["private_to"] is not None:
-            recipients = (message["private_to"],)
-        else:
-            recipients = [row[0] for row in db.execute(
-                "SELECT DISTINCT d.recipient_id FROM deliveries d INDEXED BY ordinary_message_delivery "
-                "JOIN actors a ON a.id=d.recipient_id AND a.enabled=1 "
-                "JOIN delivery_reasons r ON r.delivery_id=d.id "
-                "LEFT JOIN topic_participants p ON p.topic_id=r.topic_id AND p.actor_id=d.recipient_id "
-                "WHERE d.message_id=? AND d.revision=1 AND d.answer_id IS NULL AND "
-                "(r.reason='addressed' OR (r.reason='subscription' AND p.active=1 AND p.epoch=r.participant_epoch))",
-                (message["id"],),
-            )]
+        recipients = ()
+        if self._actor_kind(db, writer) == "agent":
+            if message["private_to"] is not None:
+                recipients = (message["private_to"],)
+            else:
+                # Prefer the original addressees even if they are now disabled.
+                # Subscriptions count within the original participation epoch.
+                rows = db.execute(
+                    "SELECT d.recipient_id,r.reason,a.enabled FROM deliveries d INDEXED BY ordinary_message_delivery "
+                    "JOIN actors a ON a.id=d.recipient_id "
+                    "JOIN delivery_reasons r ON r.delivery_id=d.id "
+                    "LEFT JOIN topic_participants p ON p.topic_id=r.topic_id AND p.actor_id=d.recipient_id "
+                    "WHERE d.message_id=? AND d.revision=1 AND d.answer_id IS NULL AND "
+                    "(r.reason='addressed' OR (r.reason='subscription' AND p.active=1 AND p.epoch=r.participant_epoch))",
+                    (message["id"],),
+                ).fetchall()
+                addressed = [row for row in rows if row["reason"] == "addressed"]
+                recipients = [row["recipient_id"] for row in (addressed or rows) if row["enabled"]]
         return self._checked_message_words(db, writer, recipients, body, topic["workspace_id"], protected=protected)
 
     def _payload_link(self, db, actor, link, workspace):

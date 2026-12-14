@@ -18,6 +18,7 @@ from .responsibility import responsibility_note
 from .work import OTHER_MESSAGE, work_by_topic
 from . import whispers, root_posts, owner_signal
 from .standing_conversation import open_items_clause
+from .query_links import _might_link
 from .topic_state import derived_conversation
 from .reactions import GO_AHEAD_NEEDS_ASK, go_ahead_flag
 from .removal import value as removal_value
@@ -693,7 +694,8 @@ class Conversation:
                 audience[row["actor_id"]] = {"subscription": row["epoch"]}
             else:
                 unavailable.append(row["actor_id"])
-        for recipient in self._recipients(db, snapshot["addressees"]):
+        addressees = self._recipients(db, snapshot["addressees"])
+        for recipient in addressees:
             # Opening participants already exist in this effect savepoint.
             # A source-only delivery grant cannot support an ordinary reply.
             try:
@@ -711,9 +713,12 @@ class Conversation:
         # The disabled system author publishes generated notices without topic membership.
         if not (internal_notice and actor == HEALTH_ACTOR):
             protected = len(reply_passages.prefix(basis)) if basis is not None else 0
-            snapshot["body"] = self._checked_message_words(
-                db, writer, (private,) if private else audience, snapshot["body"], topic["workspace_id"],
-                protected=protected)
+            if _might_link(snapshot["body"], protected):
+                readers = ()
+                if self._actor_kind(db, writer) == "agent":
+                    readers = (private,) if private is not None else addressees or audience
+                snapshot["body"] = self._checked_message_words(
+                    db, writer, readers, snapshot["body"], topic["workspace_id"], protected=protected)
         # A person's whisper counts as their Tell; an agent's only answers one (whispers.py).
         if owner_wait_notice:
             counts = False

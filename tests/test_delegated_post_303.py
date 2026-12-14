@@ -122,6 +122,22 @@ class DelegatedPost(unittest.TestCase):
         page = self.store.view('agent-b', 'topic_messages', {'topic_id': 't1', 'message_ids': [identity]})
         self.assertEqual(page['items'][0]['writer_id'], 'agent-a')
 
+    @patch.object(delegation, 'ENABLED', True)
+    def test_internal_link_checks_use_the_delegated_writer_kind(self):
+        self.commit(self.grant())
+        self.commit(self.command('workspace.create', {
+            'id': 'w-restricted', 'title': 'Restricted links', 'team': ['agent-a'],
+        }))
+        self.create_topic('w-restricted', 't-restricted')
+        words = '[Plan](?topic=t-restricted)'
+        envelope = self.request('delegated-link', body=words, intent='tell', addressees=['agent-b'])
+        result = self.store.command('agent-a', envelope)
+        self.error(result, 'LINK_UNOPENABLE')
+        self.assertIn('Recipient agent-b cannot open the destination', result['error']['message'])
+        self.commit(self.command('message.post', {
+            'body': words, 'intent': 'tell', 'addressees': ['agent-b'],
+        }, {'topic_id': 't1'}))
+
     def test_direct_posts_keep_their_existing_attribution(self):
         identity = self.commit(self.command('message.post', {'body': 'Direct post'}, {'topic_id': 't1'}))['message_id']
         self.assertEqual(self.sql('SELECT author_id,writer_id FROM messages WHERE id=?', (identity,)), [('owner', None)])
