@@ -134,6 +134,24 @@ try {
   assert.equal(await frame.getByText('Brook Supply', { exact: true }).count(), 0);
   const more = offer.getByRole('button', { name: 'More proposals' });
   await more.and(page.locator(':enabled')).waitFor();
+  const readStarted = async refresh => {
+    const deadline = AbortSignal.timeout(12000);
+    await Promise.race([refresh.started.promise, new Promise((_, reject) => {
+      deadline.addEventListener('abort', () => reject(deadline.reason), { once: true });
+    })]);
+  };
+  const background = heldRefresh = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+  try {
+    const rename = await control({ method: 'wiki_table_rename', step: 'background', page_id: setup.vendor,
+      name: 'Cedar Tools and Co.' });
+    assert.equal(rename.status, 'committed');
+    await readStarted(background);
+    assert.equal(await more.isDisabled(), false, 'More proposals stays enabled during a background refresh');
+    await more.click();
+  } finally {
+    background.release.resolve();
+  }
+  await offer.locator('dd').nth(1).waitFor();
   await more.scrollIntoViewIfNeeded();
   const { x, y, width, height } = await more.boundingBox();
   await page.mouse.move(x + width / 2, y + height / 2);
@@ -144,17 +162,14 @@ try {
     const rename = await control({ method: 'wiki_table_rename', step: 'held-more', page_id: setup.vendor,
       name: 'Cedar Tools Co.' });
     assert.equal(rename.status, 'committed');
-    const deadline = AbortSignal.timeout(12000);
-    await Promise.race([refresh.started.promise, new Promise((_, reject) => {
-      deadline.addEventListener('abort', () => reject(deadline.reason), { once: true });
-    })]);
+    await readStarted(refresh);
     assert.equal(await more.isDisabled(), false, 'More proposals stays enabled when a refresh crosses its press');
     releasedAt = report.reads.length;
   } finally {
     await page.mouse.up();
     refresh.release.resolve();
   }
-  await offer.locator('dd').nth(1).waitFor();
+  await offer.locator('dd').nth(2).waitFor();
   const firstReplay = report.reads.slice(releasedAt).find(read => read.name === 'knowledge_proposed');
   assert.ok(firstReplay && !firstReplay.args.cursor, 'a held More replays the pending first-page refresh');
 
@@ -178,8 +193,6 @@ try {
   }
   await frame.getByRole('heading', { name: 'Supplier comparison updated', exact: true }).waitFor();
   assert.equal(await pressed.evaluate(element => element.isConnected), true, 'renaming the Table page keeps the offer controls');
-  await offer.locator('dd').nth(2).waitFor();
-  await more.click();
   await offer.locator('dd').nth(3).waitFor();
   await add.and(page.locator(':enabled')).waitFor();
   const addDelta = offer.getByRole('button', { name: 'Add option: Delta Supply', exact: true });

@@ -184,7 +184,8 @@ function tableOfferPanel({ host, status, list, more, retryRead, retry, limit, ad
       if (summary.textContent !== title) summary.textContent = title;
       host.hidden = !options.size && !queue.cursor && !queue.error && !pending && !feedback;
       more.hidden = !queue.cursor;
-      more.disabled = Boolean(queue.loading || pending);
+      // A background read can be replaced by the reader's request for another page.
+      more.disabled = Boolean(queue.loadingMore || pending);
       retryRead.hidden = !queue.error && !changed;
       retry.hidden = !pending || saving;
       const unavailable = Boolean(pending || queue.cursor || queue.error || changed);

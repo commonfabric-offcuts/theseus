@@ -7,7 +7,8 @@ import { WikiSuggestions } from './wiki-suggestions.mjs';
 const LIMIT = 25;
 const amount = (count, word) => count.toLocaleString() + ' ' + word + (count === 1 ? '' : 's');
 const selection = fact => ({ fact_id: fact.fact_id, fact_revision: fact.fact_revision });
-const queueState = () => ({ groups: new Map(), count: null, cursor: null, loadedPages: 0, requestedPages: 1 });
+const queueState = () => ({ groups: new Map(), count: null, cursor: null, loadedPages: 0, requestedPages: 1,
+  loadingMore: false });
 
 export function proposalWords(fact, value = fact.words) {
   if (fact.kind === 'question') return 'Question · ' + value;
@@ -156,6 +157,7 @@ export class WikiProposed {
     let pages = cursor ? queue.loadedPages + 1 : 1;
     if (this.table && requested) queue.requestedPages = Math.max(queue.requestedPages, queue.loadedPages + 1);
     queue.loading = true;
+    if (this.table) queue.loadingMore ||= more;
     queue.error = null;
     if (!this.table || !this.pressHold?.within(this.host)) this.updateControls();
     try {
@@ -214,6 +216,7 @@ export class WikiProposed {
     } finally {
       if (current()) {
         queue.loading = false;
+        queue.loadingMore = false;
         this.updateControls();
       }
     }
