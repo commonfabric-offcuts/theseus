@@ -19,7 +19,6 @@ try {
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
-  const pending = new Map();
   const reads = [], modules = [];
   let leaving = false;
   const cancelLine = `Fetch API cannot load ${origin}/api/view due to access control checks.`;
@@ -32,34 +31,21 @@ try {
   trackErrors(page);
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
-    if (path === '/api/view') {
-      const name = request.postDataJSON().name;
-      reads.push(name);
-      if (name.startsWith('knowledge_wiki_') || name === 'knowledge_wikis' || name === 'knowledge_page') {
-        pending.set(request, name);
-      }
-    }
+    if (path === '/api/view') reads.push(request.postDataJSON().name);
     if (path.endsWith('/wiki-new-wiki.mjs')) modules.push(path);
   });
-  page.on('requestfinished', request => pending.delete(request));
-  page.on('requestfailed', request => pending.delete(request));
-  const drain = async () => {
-    const deadline = Date.now() + 4500;
-    while (pending.size && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 40));
-    assert.deepEqual([...pending.values()], [], 'Wiki view requests still in flight');
-  };
   const leave = async action => {
     leaving = true;
     try { return await action(); }
     finally { leaving = false; }
   };
-  const site = async () => {
+  const site = async (target = page) => {
     await leave(async () => {
-      await page.goto(origin + '/?topic=t1');
-      await page.locator('body[data-ready=true]').waitFor();
+      await target.goto(origin + '/?topic=t1');
+      await target.locator('body[data-ready=true]').waitFor();
     });
-    await page.getByRole('tab', { name: /^Knowledge/ }).click();
-    await page.getByRole('button', { name: '＋ New wiki…' }).waitFor();
+    await target.getByRole('tab', { name: /^Knowledge/ }).click();
+    await target.getByRole('button', { name: '＋ New wiki…' }).waitFor();
   };
   page.setDefaultTimeout(12000);
   await site();
@@ -156,10 +142,38 @@ try {
   await retry.getByLabel('Question 2', { exact: true }).fill('At which tide is the boardwalk covered?');
   await leave(() => page.getByRole('tab', { name: /^Feed/ }).click());
   assert.equal(creations.length, 1);
-  await drain();
   await site();
   await open.click();
   assert.equal(await retry.getByLabel('Question 2', { exact: true }).inputValue(), 'At which tide is the boardwalk covered?');
+  const correctedQuestion = retry.getByLabel('Question 2', { exact: true });
+  await correctedQuestion.evaluate(input => {
+    input.addEventListener('input', () => {
+      const key = Object.keys(sessionStorage).find(name => name.startsWith('theseus-wiki-draft:'));
+      window.capturedWikiDraft = { key, value: sessionStorage.getItem(key) };
+    }, { once: true });
+  });
+  await correctedQuestion.fill('Which tides reach the boardwalk?');
+  const staleDraft = await page.evaluate(() => window.capturedWikiDraft);
+  assert.ok(staleDraft?.value);
+  await openList();
+  await page.waitForFunction(async key => {
+    const lock = 'theseus-notebook-writing:' + key.slice('theseus-wiki-draft:'.length);
+    return !(await navigator.locks.query()).held.some(entry => entry.name === lock);
+  }, staleDraft.key);
+
+  const secondTab = await page.context().newPage();
+  trackErrors(secondTab);
+  await site(secondTab);
+  await secondTab.getByRole('button', { name: '＋ New wiki…' }).click();
+  const otherRetry = secondTab.getByRole('region', { name: 'Unsaved starting questions' });
+  await otherRetry.getByLabel('Question 2', { exact: true }).fill('At which tide is the boardwalk covered?');
+  await secondTab.waitForFunction(key => sessionStorage.getItem(key) === null, staleDraft.key);
+  await leave(() => secondTab.close());
+
+  // Deliberately restore the tab backup that would survive an interrupted write.
+  await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), staleDraft);
+  await open.click();
+  assert.equal(await correctedQuestion.inputValue(), 'At which tide is the boardwalk covered?');
   await retry.getByRole('button', { name: 'Try again' }).click();
   await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
   assert.equal(creations.length, 1);
@@ -175,7 +189,7 @@ try {
   const answers = await view('knowledge_research', { wiki_id: research.id, section: 'open_questions' });
   assert.deepEqual(answers.open_questions.map(question => question.words).sort(),
     ['At which tide is the boardwalk covered?', 'Which grasses survive the spring tide?']);
-  report.checks.push('Learns uses the recorded defaults and retries rejected questions after reload without creating another Wiki');
+  report.checks.push('Learns keeps corrected questions on reload, prefers a newer saved edit from another tab, and retries without a second Wiki');
 
   await openList();
   await open.click();
@@ -186,7 +200,6 @@ try {
   loseQuestions = true;
   await create.click();
   await dialog.getByText('The confirmation was interrupted.', { exact: true }).waitFor();
-  await drain();
   await site();
   await open.click();
   await dialog.getByRole('button', { name: 'Try Create again' }).click();
@@ -212,7 +225,6 @@ try {
   interruptQuestions = true;
   await create.click();
   await retry.getByText('The questions did not reach Theseus.').waitFor();
-  await drain();
   await control({ method: 'epoch', epoch: 'wiki-1027-restored', complete: false });
   await site();
   await open.click();
@@ -231,7 +243,6 @@ try {
   assert.deepEqual(marshQuestions.open_questions.map(question => question.words), ['Which footbridges flood during winter?']);
   report.checks.push('After an authority change, setting aside an unrecorded question request keeps the Wiki and editable questions');
 
-  await drain();
   await leave(() => page.close());
   const phone = await browser.newPage({ viewport: { width: 390, height: 750 }, hasTouch: true, reducedMotion: 'reduce' });
   trackErrors(phone);

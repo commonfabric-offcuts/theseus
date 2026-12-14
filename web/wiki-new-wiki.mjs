@@ -33,6 +33,8 @@ export class NewWikiSheet {
     this.doc = host.ownerDocument;
     this.binding = { instance_id: bootstrap.instance_id, actor_id: bootstrap.actor, kind: 'wiki-create', topic_id: topic.id };
     this.editKey = 'theseus-wiki-draft:' + JSON.stringify(this.binding);
+    this.editor = crypto.randomUUID();
+    this.editSequence = 0;
     this.row = { v: 1, form: defaults(), create: null, wiki: null, questions: null, images: [] };
     this.writes = Promise.resolve();
     this.lifetime = new AbortController();
@@ -274,8 +276,16 @@ export class NewWikiSheet {
   restoreEdits() {
     try {
       const edit = JSON.parse(this.doc.defaultView.sessionStorage.getItem(this.editKey));
-      const { wiki, questions, create } = this.row;
-      if (!edit || edit.wikiId !== (wiki?.id ?? null) || questions || (create && !wiki) || !validForm(edit.form)) return;
+      const { wiki, questions, create, editRevision } = this.row;
+      if (!edit) return;
+      const sameWriter = editRevision && editRevision.editor === edit.revision?.editor &&
+        edit.revision.sequence > editRevision.sequence;
+      const sameBase = (editRevision?.id ?? null) === edit.base;
+      if ((!sameWriter && !sameBase) || edit.wikiId !== (wiki?.id ?? null) ||
+          questions || (create && !wiki) || !validForm(edit.form)) {
+        this.clearEdit();
+        return;
+      }
       this.row.form = edit.form;
       this.edited();
     } catch { /* The device journal still holds the most recent saved draft. */ }
@@ -288,9 +298,13 @@ export class NewWikiSheet {
   }
 
   edited() {
-    // A reload can end the IndexedDB transaction. Save typed words in this
-    // tab too until the journal has caught up. Operation IDs stay in the journal.
-    this.edit = { wikiId: this.row.wiki?.id ?? null, form: this.row.form };
+    // A reload can end the IndexedDB transaction. Keep typed words in this
+    // tab until the journal has caught up. Only overlay the draft it started
+    // from or an earlier save by this editor.
+    const revision = { id: crypto.randomUUID(), editor: this.editor, sequence: ++this.editSequence };
+    const base = this.edit ? this.edit.base : this.row.editRevision?.id ?? null;
+    this.edit = { wikiId: this.row.wiki?.id ?? null, form: this.row.form, revision, base };
+    this.row.editRevision = revision;
     try { this.doc.defaultView.sessionStorage.setItem(this.editKey, JSON.stringify(this.edit)); }
     catch { /* The regular journal save can still succeed. */ }
     clearTimeout(this.editTimer);
