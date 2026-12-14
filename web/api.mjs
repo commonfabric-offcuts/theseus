@@ -348,6 +348,12 @@ export function waitForRead(wait, signal) {
   return Promise.race([wait, cancellation]).finally(() => signal.removeEventListener('abort', abort));
 }
 
+// Waiting for the shared session must not keep a retired action alive.
+async function waitForConnection(ready, options, error) {
+  if (!await waitForRead(ready, options?.signal)) throw error ?? notAnswering();
+  if (options?.whileBusy?.() === false) throw new DOMException('The request was cancelled.', 'AbortError');
+}
+
 const openingBackgroundViews = new Set([
   'health_light', 'attention', 'conversation', 'memory_items', 'changes', 'actors', 'pipeline_row', 'marks',
   'outcome_light', 'workspace_members', 'pipeline',
@@ -418,7 +424,11 @@ export class Api {
   request(path, data, options) {
     const read = path === '/api/view' || path === '/api/bootstrap';
     const foreground = read && options?.readClass !== 'background';
-    const send = async (reading = null) => {
+    const connectionManaged = path === '/api/command' || path === '/api/view';
+    const signal = options?.signal;
+    const send = async (reading = null, replay = true) => {
+      const opening = connectionManaged && this.connectionGate?.();
+      if (opening) await waitForConnection(opening, options);
       if (reading && this.peopleChecking) await this.waitForPeople(options?.signal);
       timingCall(options?.timing, 'mark', 'api_queue');
       const admitted = timingCall(options?.timing, 'span', 'api_queue');
@@ -433,10 +443,16 @@ export class Api {
         };
         return foreground ? foregroundRead(job, options?.signal) : job();
       }, options?.signal, reading);
-      const answer = await (read && !foreground ? backgroundRead(attempt, options?.signal, options?.batch) : attempt());
+      let answer;
+      try { answer = await (read && !foreground ? backgroundRead(attempt, signal, options?.batch) : attempt()); }
+      catch (error) {
+        const back = replay && connectionManaged && !signal?.aborted && unreached(error) && this.connectionGate?.();
+        if (!back) throw error;
+        await waitForConnection(back, options, error);
+        return send(reading, false);
+      }
       // A private read queued before the check must yield its foreground slot to confirmation.
-      if (answer === PEOPLE_CHECKING) return send(reading);
-      return answer;
+      return answer === PEOPLE_CHECKING ? send(reading, replay) : answer;
     };
     const retryBusyRead = reading => this.retryBusy(() => send(reading), options?.signal, options?.timing, {
       read: true, current: options?.whileBusy,
@@ -487,7 +503,7 @@ export class Api {
     } catch { /* Optional observations cannot refuse an action. */ }
     let body;
     try { body = await response.json(); } catch (error) {
-      throw new AttemptError('AIM returned an unreadable response. Confirmation is unknown.', response.status, null, { cause: error });
+      throw new AttemptError('Theseus returned an unreadable response. Confirmation is unknown.', response.status, null, { cause: error });
     }
     timingCall(timing, 'mark', 'response_decoded', fields);
     try {
@@ -593,8 +609,13 @@ export class Api {
   upload(envelope, blob, options) {
     const saved = JSON.parse(JSON.stringify(envelope));
     this.invalidateViews();
-    return this.retryBusy(() => attempted(this, () => this.sendUpload(saved, blob, options), options?.signal), options?.signal,
-      options?.timing, { current: options?.whileBusy }).finally(() => this.invalidateViews());
+    const send = async () => {
+      const opening = this.connectionGate?.();
+      if (opening) await waitForConnection(opening, options);
+      return attempted(this, () => this.sendUpload(saved, blob, options), options?.signal);
+    };
+    return this.retryBusy(send, options?.signal, options?.timing,
+      { current: options?.whileBusy }).finally(() => this.invalidateViews());
   }
 
   async retryBusy(send, signal, timing, { current, read = false } = {}) {

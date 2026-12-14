@@ -8,6 +8,7 @@ import { activeAskFor, paintState, paintWork, stateTitle, waitingQuestion, waits
 import { arrangeItems, book, levelScope, orderOf, placeLevel, rowKey, scopeOf } from './outline-order.mjs';
 import { menuRouteHash, menuRouteRead, menuRouteValid } from './menu-route.mjs';
 import { oldestFirst, presses } from './waiting-questions.mjs';
+import { unreached } from './api.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 
 const validId = id => typeof id === 'string' && id.length > 0 && [...id].length <= 200 && !/[\x00-\x1f]/.test(id);
@@ -915,8 +916,9 @@ export class TopicRail {
         if (this.isDenied(error)) { this.denied = true; this.paint(asked); }
         this.failedMore = target && !first && !this.denied ? target : false;
         this.message.textContent = this.denied ? 'Workspace topics are unavailable. Retry to check access.' : error.message + ' Retry topics.';
-        this.message.hidden = false; this.retry.hidden = false;
-        if (this.lists.some(list => list.more === focused) && focused.hidden) this.retry.focus();
+        const covered = unreached(error) && this.host.ownerDocument.documentElement.hasAttribute('data-reconnecting');
+        this.message.hidden = this.retry.hidden = covered;
+        if (!covered && this.lists.some(list => list.more === focused) && focused.hidden) this.retry.focus();
         return false;
       }).finally(() => {
         this.loading = null;

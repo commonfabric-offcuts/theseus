@@ -1463,7 +1463,7 @@ test('property: after every step of any interleaving of requests, the live feed 
     session: () => new Response(JSON.stringify({ recorded: false, error: { code: 'SESSION_REQUIRED', message: 'Open this instance to establish a session.' } }), { status: 401 }),
   };
   const words = { refusal: 'This topic is closed.', nothing: 'Connection interrupted. Confirmation is unknown; your writing is kept.',
-    proxy: 'AIM returned an unreadable response. Confirmation is unknown.', session: 'Open this instance to establish a session.', ranOut: timedOut };
+    proxy: 'Theseus returned an unreadable response. Confirmation is unknown.', session: 'Open this instance to establish a session.', ranOut: timedOut };
   // Leave one of the document's four foreground places for renewal/bootstrap.
   // Held reads still overlap; an arbitrary queued read cannot finish before
   // the earlier gates which this same sequential driver alone can release.
@@ -1544,6 +1544,7 @@ test('property: after every step of any interleaving of requests, the live feed 
     }
     for (const entry of pending) { entry.ending = 'success'; entry.gate.resolve(); }
     await new Promise(resolve => setTimeout(resolve, 2)); await Promise.all(pending.map(entry => entry.done)); await drain();
+    f.runObservation('releaseToasts.dispose()');
   }
   assert.equal(checked, SEEDS * STEPS);
   assert.equal(peakHeld, MAX_HELD_READS, 'the driver still reaches overlapping held reads');
@@ -9408,8 +9409,8 @@ test('1117 actual pagehide owner releases document URLs and fences a late read',
   assert.equal(x.tabs[1].closed, true);
 });
 
-//1135 uses the real app shared health read and the real toast/link owner.
-test('1135 actual app background health read shows the phases and upgrades its link without changing newer writing or focus', async () => {
+//1131 keeps the existing shared health read and guarded Releases link.
+test('1131 actual app health read starts the toast and maintains the update link', async () => {
   const f = fixture(), base = f.api.view, reads = [];
   let release = { phase: 'starting', number: 364, commit: 'b'.repeat(40), started_ms: 1000 }, seq = 10;
   f.api.view = (name, args, options) => {
@@ -9417,19 +9418,23 @@ test('1135 actual app background health read shows the phases and upgrades its l
     return base(name, args, options);
   };
   await f.initialize(); await drain();
-  const notices = () => walk(f.get('body')).filter(n => n.className === 'release-toast');
-  assert.equal(notices().length, 1); assert.equal(notices()[0].children[0].textContent, 'Release 364 is starting');
+  const notices = () => walk(f.get('body')).filter(n => n.classList?.contains('connection-toast'));
+  assert.equal(notices().length, 0);
   const writing = f.get('inline-body'); writing.value = 'newer unsent writing'; writing.focus();
+  f.runObservation('releaseToasts.gap.began -= 3000; releaseToasts.paint();');
+  assert.equal(notices().length, 1); assert.equal(notices()[0].children[0].children[0].textContent, 'Theseus is updating…');
+  f.runObservation('updatedNotice(() => {});');
   release = { ...release, phase: 'live', live_ms: 2000 }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
-  const toast = notices()[0], link = toast.children[0];
-  assert.equal(link.textContent, 'Release 364 is live'); assert.equal(new URL(link.href, 'https://fixture').searchParams.has('message'), false);
+  const toast = notices()[0], link = toast.children[1];
+  assert.equal(link.textContent, 'What changed'); assert.equal(new URL(link.href, 'https://fixture').searchParams.has('message'), false);
   release = { ...release, dossier: 'm-' + 'c'.repeat(32) }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
-  assert.equal(notices()[0], toast); assert.equal(toast.children[0], link);
+  assert.equal(notices()[0], toast); assert.equal(toast.children[1], link);
   assert.equal(new URL(link.href, 'https://fixture').searchParams.get('message'), release.dossier);
   assert.equal(writing.value, 'newer unsent writing'); assert.equal(f.document.activeElement, writing);
   assert.ok(reads.every(r => r.options.readClass === 'background')); assert.equal(reads.length, 3);
+  f.runObservation('releaseToasts.dispose()');
 });
 
 test('1135 an actual app health read that finishes after navigation cannot paint a release on the new page', async () => {
@@ -9438,7 +9443,7 @@ test('1135 an actual app health read that finishes after navigation cannot paint
   await f.initialize(); await drain(); delayed = true;
   const task = f.runObservation('healthLight.load()'); f.runObservation('retired = new Map()');
   gate.resolve({ instance_id: 'fixture', red: [], commit_seq: 11, release: { phase: 'starting', number: 364, commit: 'b'.repeat(40), started_ms: 1000 } });
-  await task; await drain(); assert.equal(walk(f.get('body')).filter(n => n.className === 'release-toast').length, 0);
+  await task; await drain(); assert.equal(walk(f.get('body')).filter(n => n.classList?.contains('connection-toast')).length, 0);
 });
 
 for (const canonicalFirst of [false,true]) test(`1249 actual app reconciles the local outer card when canonical arrival ${canonicalFirst?'precedes':'follows'} its exact receipt`,async()=>{

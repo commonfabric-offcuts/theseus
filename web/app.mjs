@@ -226,7 +226,7 @@ const button = (label, action) => { const element = node('button', label); eleme
 const status = what => showLine($('app-status'), what);
 const failed = error => { status(error); return null; };
 const run = action => { try { return Promise.resolve(action()).catch(failed); } catch (error) { return Promise.resolve(failed(error)); } };
-let healthLight = null;
+let healthLight = null, releaseToasts = null, offeredBuild = null;
 let api, bootstrap, journal, registry, reader, inline, cardReplies, topic, opening = 0, freshness, views, updateState, live = null, attention = null, topicState = null, waitingHost = null;
 let cardReplyRequest = 0;
 let localEffectVersion = 0;
@@ -8197,7 +8197,7 @@ function updateStatus(state) {
     ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); openDossiers?.clear();
   }
   updateState = state;
-  const quiet = state.kind === 'current' || state.kind === 'defer' || state.kind === 'retry' && state.message === '';
+  const quiet = state.kind === 'current' || state.kind === 'defer' || state.kind === 'retry' && state.message === '' || state.unreached && Boolean(releaseToasts?.gap);
   $('updates-status').hidden = quiet;
   $('updates-message').textContent = state.kind === 'retry' ? 'Updates delayed. Your writing is kept. '
     : state.kind === 'authority' ? 'The runtime changed. Review your saved writing before reconnecting. '
@@ -8674,6 +8674,7 @@ async function pausePeopleSession(reason) {
   delete document.body.dataset.peopleChecking;
   api.peopleChecking = false;
   if (first) {
+    releaseToasts?.dispose();
     live?.stop();
     freshness?.dispose();
   }
@@ -8697,6 +8698,7 @@ async function resumeSession(result) {
     // Access a check could not confirm while the session was refused is checked again.
     if (registry?.current?.availabilityUnconfirmed || registry?.inline?.availabilityUnconfirmed || [...registry.cards.values()].some(p => p.availabilityUnconfirmed)) { freshness?.invalidate('availability', 0, true); freshness?.request(); }
   }
+  recoverToast();
   if (updateState?.kind === 'reconnect' && reconnectRetried !== api.token) {
     reconnectRetried = api.token; await freshness?.request({ refresh: true, retry: true });
   }
@@ -8888,14 +8890,25 @@ async function initialize() {
     changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); },
     paintWindowUpdate: () => { if (menu?.lit?.closest('.message-window')) menu.paintBar(); } }));
   shareLinksFrom(bootstrap.links?.origin);
+  releaseToasts = releaseToastsFor(document, bootstrap.instance_id, bootstrap.actor, () => {
+    live?.wake();
+    return run(reconnect);
+  });
+  window.addEventListener('pagehide', () => releaseToasts.dispose());
   if (liveOffered(bootstrap) && !live) {
+    shell.connectionGate = api.connectionGate = () => releaseToasts.gap?.down && releaseToasts.gap.ready;
     live = new Live({ token, initialSeq: bootstrap.transport.live.seq });
     live.listen(event => {
       if (refreshesContent(event) || refreshesReading(event)) api.invalidateViews?.();
       if (event.kind === 'refused') {
         if (asked.kind === 'people' && bootstrap.people_admin === true && bootstrap.person) return;
         run(reconnect);
-      } else if (event.state === 'live') reached();
+      } else if (event.state === 'down') {
+        releaseToasts.start(event.stopped === true, true);
+      } else if (event.state === 'live') {
+        reached();
+        if (releaseToasts.gap?.down && !shell.reloadHiddenBuild()) recoverToast();
+      }
     });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') live.wake(); });
     window.addEventListener('online', () => live.wake());
@@ -8923,11 +8936,10 @@ async function initialize() {
     // without it, the page opening and the page coming back into view read
     // it, and it says it could not check while the feed is down
     // (health-light.mjs).
-    const releaseToasts = releaseToastsFor(document, bootstrap.instance_id, bootstrap.actor);
     healthLight = new HealthLight({ link: $('health-link'), feed: () => live?.state ?? null,
+      held: () => Boolean(releaseToasts.gap),
       observe: answer => { if (!retired) releaseToasts.observe(answer); },
       read: async () => checkedView(await api.view('health_light', {}, { readClass: 'background' }), bootstrap.instance_id) });
-    window.addEventListener('pagehide', () => releaseToasts.dispose());
     live?.listen(event => run(() => healthLight.heard(event)));
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') run(() => healthLight.load()); });
     run(() => healthLight.load());
@@ -10931,15 +10943,17 @@ function stayedWhy(error) {
   const near=$('reader').open?'reader-notice':$('new-message-sheet').open?'inline-notice':null;
   if(near)showLine($(near),error);else notice.scrollIntoView({block:'nearest'});
 }
-// A move found Theseus updated while writing here was not yet safe, or changed as the move waited
-// (in-place-navigation.mjs, updated): the page stays, and says so where a refused move says why, with Reload,
-// which goes through the browser's own guard, so words not yet kept are asked about first.
 function updatedNotice(reload) {
-  const said = () => { const again = node('button', 'Reload'); again.type = 'button'; again.className = 'updated-reload'; again.title = 'Reload Theseus'; again.onclick = reload; return ['Theseus updated.', again]; };
-  const notice = $('topic-navigation-status');
-  showLine(notice, said());
-  const near = $('reader').open ? 'reader-notice' : $('new-message-sheet').open ? 'inline-notice' : null;
-  if (near) showLine($(near), said()); else notice.scrollIntoView({ block: 'nearest' });
+  releaseToasts?.offerReload(reload);
+}
+function recoverToast() {
+  const build = shell.confirmedBuild;
+  if (shell.build && build !== shell.build && build !== offeredBuild) {
+    offeredBuild = build;
+    void shell.prefetchBuild(build);
+    updatedNotice(() => shell.leave());
+  }
+  if (releaseToasts?.gap?.down || build !== shell.build) releaseToasts?.recovered();
 }
 // painted hears the outcome rows after each read (the outcome page's "Also waiting on you" line).
 // Home rows offer the owner's Bring back action.

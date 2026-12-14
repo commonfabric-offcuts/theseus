@@ -68,7 +68,7 @@ export class Live {
       // Leave nothing open behind a socket this page has stopped listening to.
       try { socket.close(); } catch { /* already closing */ }
       if (this.stopped) return;
-      this.retry(attempt.clean);
+      this.retry(attempt.clean, attempt.serverStopped);
       // Ended before its first number: refused, or the server is not there.
       // A restarted server refuses the page's old session, so whoever holds
       // the session hears it and may renew it (then wake() tries at once).
@@ -105,7 +105,7 @@ export class Live {
         this.setState('live', said);
         if (message.seq !== this.seq) { this.seq = message.seq; this.emit({ kind: 'commit', ...said }); }
       } else {
-        attempt.clean = attempt.lines > 0 && message?.end === 'stopped';
+        attempt.clean = attempt.serverStopped = attempt.lines > 0 && message?.end === 'stopped';
         finish();
       }
     };
@@ -118,8 +118,8 @@ export class Live {
     };
     socket.onerror = () => finish();
   }
-  retry(clean) {
-    this.setState('down');
+  retry(clean, stopped) {
+    this.setState('down', stopped ? { stopped: true } : {});
     if (clean) this.failures = 0;
     const delay = clean ? 1000 : Math.min(LONGEST_WAIT, 1000 * 2 ** Math.min(this.failures++, 5));
     this.timer = this.timers.setTimeout(() => { this.timer = null; this.start(); }, delay + Math.floor(this.random() * 250));
