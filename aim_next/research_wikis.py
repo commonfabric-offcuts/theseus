@@ -7,7 +7,7 @@ from .contract import LIMITS, READABLE, Refusal, _identifier, _json
 from .delivery import _now_ms
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .invite import name_key
-from .knowledge import RECALL_READABLE, RESEARCH_AGENT_KEY, _knowledge_text
+from .knowledge import RECALL_READABLE, _knowledge_text
 from .message_edit import reading
 from .whispers import VISIBLE
 
@@ -249,19 +249,14 @@ class ResearchWikis:
         return {"wiki_id": wiki["id"], "home_page_id": home, "facts": facts}, affected
 
     def _research_header(self, db, wiki, params):
-        recorded = db.execute(RECORDED_BY_KEEPER, params).fetchone()[0]
-        researcher = db.execute(
-            "SELECT a.id,substr(a.name,1,128) AS name FROM metadata setting CROSS JOIN actors a ON a.id=setting.value "
-            "CROSS JOIN workspaces w ON w.id=:workspace LEFT JOIN hosted_seats seat ON seat.agent_id=a.id "
-            "WHERE setting.key=:key AND a.enabled=1 AND a.kind='agent' "
-            "AND (seat.id IS NULL OR (seat.state='ready' AND seat.end_state IS NULL)) "
-            "AND (w.owner_id=a.id OR EXISTS (SELECT 1 FROM workspace_members m "
-            "WHERE m.workspace_id=w.id AND m.actor_id=a.id))",
-            {"workspace": wiki["workspace_id"], "key": RESEARCH_AGENT_KEY + wiki["workspace_id"]},
-        ).fetchone()
-        return {"keeper_id": wiki["keeper_id"], "cadence": wiki["cadence"],
+        researcher = self._wiki_researcher(db, wiki)
+        researcher_id = researcher["id"] if researcher is not None else None
+        keeper_id = wiki["keeper_id"]
+        recorded_by = keeper_id if keeper_id is not None else researcher_id
+        recorded = db.execute(RECORDED_BY_KEEPER, dict(params, keeper=recorded_by)).fetchone()[0]
+        return {"keeper_id": keeper_id, "cadence": wiki["cadence"],
                 "approve_first": bool(wiki["approve_first"]), "last_run_ms": wiki["last_run_ms"],
-                "recorded_last_week": recorded, "research_agent_id": researcher["id"] if researcher else None,
+                "recorded_last_week": recorded, "research_agent_id": researcher_id,
                 "research_agent_name": researcher["name"] if researcher else None}
 
     def _view_knowledge_research(self, db, actor, args):
@@ -282,7 +277,7 @@ class ResearchWikis:
             params["agent"] = self._actor(db, actor)["kind"] == "agent"
         if section is None:
             answer["header"] = self._research_header(
-                db, wiki, dict(params, keeper=wiki["keeper_id"], since=_now_ms() - WEEK_MS))
+                db, wiki, dict(params, since=_now_ms() - WEEK_MS))
         # Count the real envelope before dividing space among its sections,
         # then account for each section's actual continuation as it grows.
         for key in sections:
