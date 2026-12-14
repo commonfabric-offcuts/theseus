@@ -157,3 +157,11 @@ WIKI_OCCUPIED = """SELECT EXISTS (SELECT 1 FROM knowledge_pages)
                OR done_by IS NOT NULL OR done_ms IS NOT NULL OR why IS NOT NULL OR aside_reason IS NOT NULL)
     OR EXISTS (SELECT 1 FROM knowledge_sources WHERE revision IS NOT NULL
                OR line_start IS NOT NULL OR line_end IS NOT NULL)"""
+
+WIKI_PLACEMENT_INDEX_UP = [
+    """CREATE INDEX knowledge_history_placement_page ON knowledge_history (
+    workspace_id, json_extract(detail,'$.after.page_id'), at_ms
+) WHERE target_kind='fact' AND act='placed'""",
+]
+
+WIKI_PLACEMENT_INDEX_DOWN = ["DROP INDEX knowledge_history_placement_page"]

@@ -685,6 +685,18 @@ tables. Apply the Feed removal rules and check access to the message and
 subject before counting or paging. Rollback requires all four new tables
 to be empty.
 
+### Wiki placement history
+
+Schema 105 adds `knowledge_history_placement_page`, a partial index on
+fact history rows where the act is `placed`. It seeks the fact's outcome
+and the destination page in `detail.after.page_id` before applying the
+placement-time cutoff. The Wiki page frame uses this index to find
+earlier use of its visible sections after a fact moves.
+
+Creating the index includes existing placements. New placement acts
+enter it in the transaction that records them. Rolling back to schema
+104 drops the index and leaves the placement records intact.
+
 ### Messages about data
 
 `message.post` accepts `subjects` with up to 16 `{kind, ref}` entries in
