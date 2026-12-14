@@ -956,8 +956,9 @@ def main():
                                          {"keeps": f"Travel records {run}"}, {"wiki_id": request["wiki"]},
                                          {"topic_revision": topic["version"]})
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_add_place":
-                        answer = command("knowledge.wiki_page_create", "wiki-proposed-add-place", {
-                            "name": "Harbor landing", "kind": "Place", "allow_duplicate": False,
+                        name = request.get("name", "Harbor landing")
+                        answer = command("knowledge.wiki_page_create", f"wiki-proposed-add-place-{name}", {
+                            "name": name, "kind": "Place", "allow_duplicate": False,
                             "instructions": "", "attachments": [], "photo_ref": None,
                         }, {"wiki_id": request["wiki"]})
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_crowd":

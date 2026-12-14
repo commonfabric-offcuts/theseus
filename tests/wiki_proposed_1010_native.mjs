@@ -356,6 +356,50 @@ try {
   assert.equal(await selectEarlier.isChecked(), false, 'the same checkbox unticks on release');
   report.stackedContentsKeptPress = true;
 
+  await rail.getByRole('button', { name: 'Search this wiki' }).click();
+  await rail.getByRole('searchbox', { name: 'Search this wiki' }).fill('Harbor');
+  await rail.getByRole('button', { name: 'Harbor landing', exact: true }).waitFor();
+  const releaseSearch = Promise.withResolvers();
+  const isHarborSearch = request => {
+    const read = readRequest(request);
+    return read?.name === 'search' && read.args.query === 'Harbor' && read.args.wiki_id === wiki;
+  };
+  const holdSearch = async route => {
+    if (!isHarborSearch(route.request())) return route.fallback();
+    await releaseSearch.promise;
+    await route.continue().catch(() => {});
+  };
+  await page.route('**/api/view', holdSearch);
+  const store = rail.getByRole('button', { name: 'Harbor store', exact: true });
+  try {
+    await Promise.all([
+      page.waitForRequest(isHarborSearch),
+      control({ method: 'wiki_proposed_add_place', wiki, name: 'Harbor store' }).then(receipt => {
+        assert.equal(receipt.status, 'committed');
+      }),
+    ]);
+    await selectEarlier.scrollIntoViewIfNeeded();
+    const beforeSearch = await selectEarlier.boundingBox();
+    await page.mouse.move(beforeSearch.x + beforeSearch.width / 2, beforeSearch.y + beforeSearch.height / 2);
+    await page.mouse.down();
+    try {
+      const response = page.waitForResponse(value => isHarborSearch(value.request()));
+      releaseSearch.resolve();
+      await (await response).finished();
+      await painted();
+      assert.equal(await store.count(), 0, 'the search result waits for the press below it');
+      assert.deepEqual(await selectEarlier.boundingBox(), beforeSearch);
+    } finally {
+      await page.mouse.up();
+    }
+    await store.waitFor();
+    assert.equal(await selectEarlier.isChecked(), true);
+    report.stackedSearchKeptPress = true;
+  } finally {
+    releaseSearch.resolve();
+    await page.unroute('**/api/view', holdSearch);
+  }
+
   await page.getByRole('tab', { name: /^Feed/ }).click();
   await queue.waitFor({ state: 'detached' });
   assert.deepEqual(pageErrors, []);

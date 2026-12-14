@@ -191,13 +191,7 @@ export class WikiPageFrame {
         : this.view('knowledge_wiki_contents', args, controller.signal, current));
       if (!current()) return;
       if (result.wiki.id !== this.wiki.id) throw Error('Contents belong to a different wiki.');
-      const pressHold = this.proposals?.pressHold;
-      // In the stacked layout the Contents rail can move the pressed control below it.
-      if (pressHold?.within(this.pageBody) &&
-          this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)').matches) {
-        while (current() && pressHold.within(this.pageBody)) await pressHold.over();
-        if (!current()) return;
-      }
+      if (!await this.canPaintContents(current)) return;
       const previousName = this.wiki.name;
       this.wiki = result.wiki;
       this.keeper.update(result.wiki, result.topic_revision, result.can_manage);
@@ -234,6 +228,16 @@ export class WikiPageFrame {
     } finally {
       if (current()) this.paintMoreContents();
     }
+  }
+
+  async canPaintContents(current) {
+    const pressHold = this.proposals?.pressHold;
+    // In the stacked layout the Contents rail can move the pressed control below it.
+    while (current() && pressHold?.within(this.pageBody) &&
+           this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)').matches) {
+      await pressHold.over();
+    }
+    return current();
   }
 
   paintMoreContents() {
@@ -320,7 +324,7 @@ export class WikiPageFrame {
       try {
         const answer = await this.view('search', { query, wiki_id: this.wiki.id, kinds: ['knowledge_page'] },
           controller.signal, current);
-        if (!current()) return;
+        if (!await this.canPaintContents(current)) return;
         const pages = answer.groups[0]?.results ?? [];
         this.paintContentsRows(pages.map(page =>
           this.contentsButton({ id: page.id, name: page.title, kind: 'pages' })));
@@ -329,6 +333,7 @@ export class WikiPageFrame {
       } catch (error) {
         if (!current()) return;
         if (error.details?.error?.code === 'FORBIDDEN') this.contentsList.replaceChildren();
+        else if (!await this.canPaintContents(current)) return;
         this.contentsStatus.textContent = error.message || 'Couldn’t search this wiki.';
       }
     }, 150);
