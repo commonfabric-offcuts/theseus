@@ -1,6 +1,7 @@
 import { attemptOf } from './api.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { routeHref } from './topic-navigation.mjs';
+import { newPageCount, newPageSuffix } from './wiki-proposal-count.mjs';
 
 const LIMIT = 25;
 const amount = (count, word) => count.toLocaleString() + ' ' + word + (count === 1 ? '' : 's');
@@ -15,6 +16,7 @@ export class WikiProposed {
     this.proposed = queueState();
     this.aside = queueState();
     this.tonight = !options.showSetAside && !options.offerPage;
+    this.asideOpen = Boolean(options.showSetAside);
 
     const heading = this.offerPage
       ? this.node('h3', 'knowledge-small-caps', this.keeperName ? this.keeperName + '’s offer' : 'Wiki offer')
@@ -86,7 +88,6 @@ export class WikiProposed {
     const attempt = this.pendingActions.get(this.pendingKey);
     if (attempt?.flight || attempt?.terminal) void this.save();
     await this.refresh();
-    if (this.showSetAside && this.current() && this.aside.count && this.asidePanel.hidden) this.toggleAside();
   }
 
   refresh() {
@@ -131,6 +132,7 @@ export class WikiProposed {
       }
       queue.count = answer.count;
       queue.cursor = answer.next_cursor;
+      if (setAside && queue.count === 0) this.asideOpen = false;
       if (!setAside) {
         const visible = new Map([...queue.groups.values()].flatMap(group => group.facts.map(fact => [fact.fact_id, fact])));
         for (const [id, kept] of this.selected) {
@@ -174,8 +176,9 @@ export class WikiProposed {
       const header = this.node('header', 'wiki-proposal-group-head');
       const label = group.dossier_title || group.notebook?.title;
       const title = label ? 'From ' + label : 'Proposals';
+      const counts = ' · ' + group.facts.length.toLocaleString() + newPageSuffix(newPageCount(group.facts));
       const heading = this.node('h3', this.offerPage ? 'wiki-offer-source' : 'knowledge-small-caps',
-        this.offerPage ? title : title + ' · ' + group.facts.length.toLocaleString());
+        this.offerPage ? title : title + counts);
       if (this.offerPage) heading.title = title;
       header.append(heading);
       if (group.dossier_id && group.topic_id) {
@@ -194,7 +197,9 @@ export class WikiProposed {
   factRow(fact, setAside) {
     const row = this.node('div', 'wiki-proposal-row');
     const copy = this.node('div', 'wiki-proposal-copy');
-    const destination = [fact.page_title || fact.new_page?.name || 'No page yet', fact.section].filter(Boolean).join(' › ');
+    const newPage = fact.page_id == null ? fact.new_page : null;
+    const pageName = newPage ? 'New page · ' + newPage.name : fact.page_title || 'No page yet';
+    const destination = [pageName, fact.section].filter(Boolean).join(' › ');
     const words = this.node('span', 'wiki-proposal-words', fact.words);
     if (fact.kind === 'question') words.prepend('Question · ');
     if (fact.kind === 'move') {
@@ -252,8 +257,7 @@ export class WikiProposed {
   }
 
   toggleAside() {
-    this.asidePanel.hidden = !this.asidePanel.hidden;
-    this.asideToggle.setAttribute('aria-expanded', String(!this.asidePanel.hidden));
+    this.asideOpen = !this.asideOpen;
     this.updateControls();
   }
 
@@ -281,13 +285,12 @@ export class WikiProposed {
     this.retry.hidden = !pending || saving;
     const setAside = this.aside.count;
     this.asideToggle.hidden = !setAside && !this.aside.error;
-    if (this.asideToggle.hidden) {
-      this.asidePanel.hidden = true;
-      this.asideToggle.setAttribute('aria-expanded', 'false');
-    }
-    this.asideToggle.textContent = setAside
+    this.asidePanel.hidden = this.asideToggle.hidden || !this.asideOpen;
+    this.asideToggle.setAttribute('aria-expanded', String(!this.asidePanel.hidden));
+    const asideLabel = setAside
       ? setAside.toLocaleString() + ' set aside · ' + (this.asidePanel.hidden ? 'show' : 'hide')
       : 'Set-aside facts';
+    if (this.asideToggle.textContent !== asideLabel) this.asideToggle.textContent = asideLabel;
     this.asideStatus.textContent = this.aside.error || (this.aside.loading ? 'Reading set-aside facts…' : '');
     const unconfirmed = pending?.kind === 'dismiss' && pending.completed
       ? 'Dismissed ' + amount(pending.completed, 'fact') + '. The next dismissal was not confirmed.'

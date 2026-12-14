@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
 const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const engine = process.env.AIM_ENGINE ?? 'chromium';
 const output = process.argv[2];
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-archivist-fixture']);
@@ -21,7 +22,7 @@ try {
   const pageArgs = { wiki_id: wiki, page_id: pages['Sam Rivera'] };
   const contents = await view('knowledge_wiki_contents', wikiArgs);
 
-  browser = await playwright.chromium.launch({ executablePath: process.env.AIM_CHROME });
+  browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
   page.setDefaultTimeout(12000);
   page.on('pageerror', error => report.pageErrors.push(error.message));
@@ -135,7 +136,15 @@ try {
   await card.getByRole('button', { name: 'Record 2', exact: true }).waitFor();
   await rows.nth(0).check();
   await page.screenshot({ path: join(output, 'offer.png'), animations: 'disabled' });
-  await card.getByRole('button', { name: 'Record 3', exact: true }).click();
+  const record = card.getByRole('button', { name: 'Record 3', exact: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await record.waitFor();
+  for (const action of [record, card.getByRole('button', { name: 'Not now', exact: true })]) {
+    assert((await action.boundingBox()).height >= 44);
+  }
+  await card.screenshot({ path: join(output, 'offer-phone.png'), animations: 'disabled' });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await record.click();
   await travel.waitFor();
   await travel.click();
   const travelPage = await view('knowledge_page', { ...pageArgs, section: 'Travel' });
