@@ -71,10 +71,10 @@ test('composition, context closure and disposal dismiss without stealing other p
   f.type('@a');f.picker.dispose();assert.equal(f.picker.list.parent,null);assert.deepEqual(f.field.listeners,{});
 });
 
-test('leading completion retains recipient precedence; a middle mention leaves explicit recipients alone', () => {
+test('completion adds the member to explicit recipients at the start or in the middle', () => {
   const f=fixture();f.type('Ask @b');f.key('Tab');
-  assert.deepEqual(addressedTo(f.field.value,f.state.members,['alpha']),['alpha']);
-  f.type('@b');f.key('Tab');assert.deepEqual(addressedTo(f.field.value,f.state.members,['alpha']),['beta']);
+  assert.deepEqual(addressedTo(f.field.value,f.state.members,['alpha']),['alpha','beta']);
+  f.type('@b');f.key('Tab');assert.deepEqual(addressedTo(f.field.value,f.state.members,['alpha']),['alpha','beta']);
 });
 
 test('completion inserts a unique human name with its registered casing', () => {

@@ -1,5 +1,5 @@
 import { linkNode } from './links.mjs';
-import { inlineNodes } from './message-format.mjs';
+import { inlineLinkNodes, inlineNodes } from './message-format.mjs';
 import { timeNode } from './times.mjs';
 
 export const waitExcerptCharacters = 280;
@@ -28,15 +28,24 @@ function pillLink(doc, label, link, mark) {
   return mark(pill);
 }
 
+function labelPill(link) {
+  const label = element(link.ownerDocument, 'span', 'for-you-link-label');
+  while (link.firstChild) label.append(link.firstChild);
+  link.append(label);
+}
+
 export function forYouWords(doc, text, { partial = false } = {}) {
   const content = doc.createElement('span');
   content.append(...inlineNodes(text, { doc, partial, renderLink: pillLink }));
-  for (const link of content.querySelectorAll('.for-you-link')) {
-    const label = element(doc, 'span', 'for-you-link-label');
-    label.append(...link.childNodes);
-    link.append(label);
-  }
+  for (const link of content.querySelectorAll('.for-you-link')) labelPill(link);
   return [...content.childNodes];
+}
+
+export function forYouQuestionLinks(doc, text) {
+  if (!/https?:\/\/|\]\(<?\/?\?/iu.test(text)) return [];
+  const links = inlineLinkNodes(text, { doc, limit: 3, renderLink: pillLink });
+  for (const link of links) labelPill(link);
+  return links;
 }
 
 export function forYouRow(doc, wait, open, place = null, dossierLink = null) {
@@ -46,7 +55,8 @@ export function forYouRow(doc, wait, open, place = null, dossierLink = null) {
   else if (place) {
     // Core folds the 280-character message excerpt and slices preview text at 280.
     // A bare address at the unmarked cut has no trustworthy end.
-    const partial = wait.kind === 'message' || (wait.kind === 'preview' && [...wait.text].length >= waitExcerptCharacters);
+    const partial = wait.kind === 'message' || (wait.ask_id && wait.edited_ms != null) ||
+      (wait.kind === 'preview' && [...wait.text].length >= waitExcerptCharacters);
     words.append(...forYouWords(doc, wait.text, { partial }));
   }
   else {

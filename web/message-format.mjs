@@ -721,6 +721,21 @@ export function inlineNodes(input, options = {}) {
   return line.draw(line.items, 0, m.text.length);
 }
 
+// Draw only the distinct navigable links a compact list can show. Parsing
+// the full body finds links after an excerpt without ever drawing its prose.
+export function inlineLinkNodes(input, { limit, ...options }) {
+  const words = Mapped.of(String(input ?? ''));
+  const seen = new Set(), nodes = [];
+  for (const span of readInlineSpans(words)) {
+    const link = span?.link;
+    if (!link?.href || link.bare || seen.has(link.href)) continue;
+    for (const node of inlineNodes(words.slice(span.start, span.end), options)) nodes.push(node);
+    seen.add(link.href);
+    if (seen.size >= limit) break;
+  }
+  return nodes;
+}
+
 // The reply classifier needs the authored words with paired emphasis removed.
 // Leave other markup, including the literal contents of code spans, intact.
 export function withoutInlineEmphasis(text) {
