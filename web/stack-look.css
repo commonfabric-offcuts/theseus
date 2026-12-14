@@ -494,6 +494,8 @@
 .message-card[data-folded=true]>.message-folded>.folded-author{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .reply-stack[data-single=false]:not(.only-new *) .message-card[data-folded=true]>.message-folded:not(.stack-record-row)>.folded-author{flex-shrink:0;max-inline-size:60%}
 .folded-words{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.folded-edit-wait{display:flex;flex:0 1 auto;align-items:baseline;gap:.35rem;min-width:0}
+.folded-edit-wait>.stack-pending-recipients{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .folded-thumb{flex:none;align-self:center;padding:0 .4rem;border-radius:1rem;line-height:1.5rem;color:var(--muted);cursor:pointer}
 .folded-thumb:hover{background:var(--stack-folder-deep);color:var(--ink)}
 .folded-thumb[aria-pressed=true]{background:var(--soft);color:var(--ink);font-weight:650}
@@ -2477,6 +2479,33 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
   font:600 .76rem/1.3rem ui-sans-serif,system-ui,sans-serif;
 }
 .for-you-link-strip{display:flex;flex-wrap:wrap;gap:.28rem;min-width:0}
+.for-you-question-resources {
+  --for-you-picture-width:62px;--for-you-picture-height:40px;
+  flex-wrap:nowrap;align-items:center;overflow-x:auto;max-inline-size:100%;
+}
+.for-you-question-resources[hidden]{display:none}
+.for-you-question-resources>*{flex:none}
+.for-you-question-resources>a{max-inline-size:10rem}
+.for-you-question-resources>span[data-attachment-menu]{
+  display:block;inline-size:var(--for-you-picture-width);block-size:var(--for-you-picture-height);
+  border-radius:.35rem;background:var(--soft)
+}
+.for-you-question-resources .image-thumb{
+  box-sizing:border-box;inline-size:100%;block-size:100%;object-fit:cover;object-position:left top
+}
+.for-you-question-resources .image-thumb:focus-visible{outline-offset:-3px}
+.for-you-question-resources button.sent-file-tile{
+  min-height:1.45rem;width:max-content;max-width:10rem;padding:.1rem .45rem;
+  border:1px solid var(--line);border-radius:1rem;background:var(--soft);color:var(--ink)
+}
+.for-you-question-resources .sent-file-tile:hover{background:var(--row-hover)}
+.for-you-question-resources .sent-file-tile .file-kind{display:none}
+.for-you-question-resources .sent-file-tile .file-name{
+  display:block;text-overflow:ellipsis;white-space:nowrap;font-weight:600
+}
+.for-you-more-pictures{color:var(--muted);font-size:.76rem;padding-inline:.15rem}
+.for-you-sheet .for-you-question-resources{--for-you-picture-width:74px;--for-you-picture-height:48px}
+.for-you-sheet .for-you-question-resources button.sent-file-tile{min-height:44px}
 .for-you-link-label::before{content:"↗ "}
 .for-you-link:hover .for-you-link-label{background:var(--row-hover);text-decoration:underline}
 .for-you-link:focus-visible{outline:none}

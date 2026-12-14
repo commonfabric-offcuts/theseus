@@ -42,21 +42,31 @@ export class WikiKeeper {
     this.paint();
   }
 
+  setResearchOverview(active, researcher = null) {
+    this.researchOverview = active;
+    this.overviewResearcher = active ? researcher : null;
+    this.paint();
+  }
+
   paint() {
     const { keeper_id: keeper, keeper_name: name, purpose } = this.wiki;
     const manage = this.canManage && this.writing;
     const line = manage ? this.control : this.plain;
     const verb = purpose === 'learns' ? 'researches' : 'keeps';
+    const shownName = keeper ? (name || keeper) : this.overviewResearcher;
     this.root.hidden = !Number.isInteger(this.revision);
     // WebKit drops a press when its button is redrawn under it, so redraw only on a change.
-    const shown = JSON.stringify([keeper, name, purpose, Boolean(manage)]);
+    const shown = JSON.stringify([shownName, purpose, Boolean(manage), this.researchOverview]);
     if (shown === this.shown) return;
     this.shown = shown;
     if (this.line.firstChild !== line) this.line.replaceChildren(line);
-    if (keeper) {
+    this.control.removeAttribute('aria-label');
+    if (shownName) {
       const who = this.doc.createElement('strong');
-      who.textContent = name || keeper;
-      line.replaceChildren(purpose === 'learns' ? 'Researched by ' : 'Kept by ', who);
+      who.textContent = shownName;
+      const prefix = purpose === 'learns' ? 'Researched by ' : 'Kept by ';
+      line.replaceChildren(this.researchOverview ? '' : prefix, who);
+      if (manage && this.researchOverview) this.control.setAttribute('aria-label', prefix + who.textContent);
       if (manage) {
         const arrow = this.doc.createElement('span');
         arrow.setAttribute('aria-hidden', 'true');
@@ -132,7 +142,7 @@ export class WikiKeeper {
       const verb = this.wiki.purpose === 'learns' ? 'researches' : 'keeps';
       const words = `${id ? name : 'No one'} ${verb} this wiki now`;
       const undo = attempt.previous && (() => this.change(attempt.previous, result.topic_revision));
-      this.notice = showDossierUndo(this.doc, words, undo, undefined, 'Undo');
+      this.notice = showDossierUndo(this.doc, words, undo, undefined, 'Undo', { stack: 'wiki-undo-tray' });
       if (this.wiki.purpose === 'keeps') void this.refresh();
     } catch (error) {
       if (error.recorded) this.pending.delete(this.key);

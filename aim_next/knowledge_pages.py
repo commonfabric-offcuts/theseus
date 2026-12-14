@@ -502,6 +502,12 @@ class WikiPages(WikiNotes, WikiFactLinks):
         else:
             state_filter = "f.state='current'"
         query = PAGE_VALUES + f" AND {state_filter} AND f.workspace_id=:workspace"
+        page_subject = args.get("page_subject", False)
+        if type(page_subject) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Page subject must be true or false")
+        if page_subject:
+            params["page_subject"] = wiki_record_key(page["name"])
+            query += " AND wiki_record_key(f.subject)=:page_subject"
         if "fact_id" in args:
             params["fact"] = _identifier(args["fact_id"], "fact_id")
             query += " AND f.id=:fact"
@@ -545,7 +551,10 @@ class WikiPages(WikiNotes, WikiFactLinks):
         def key(row):
             return [row["state"], row["section"], row["created_ms"], row["fact_id"]]
 
-        result = _bounded_page({"instance_id": self.instance_id, "page": dict(page)}, rows, limit, project, key)
+        answer = {"instance_id": self.instance_id, "page": dict(page)}
+        if cursor is None and not ({"section", "pinned", "fact_id"} & args.keys()):
+            answer.update(self._page_picture(db, actor, page, args.get("wiki_id")))
+        result = _bounded_page(answer, rows, limit, project, key)
         if pinned is not None and result["next_cursor"] is None and len(scanned) > window:
             result["next_cursor"] = key(scanned[window - 1])
         return result

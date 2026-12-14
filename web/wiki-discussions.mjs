@@ -1,6 +1,7 @@
 import { EditorRegistry } from './app-session.mjs';
 import { InlineComposer } from './inline-composer.mjs';
 import { cloneInlineReply } from './card-replies.mjs';
+import { readNamedMessagePages } from './named-message-reads.mjs';
 
 const pageSize = 16;
 const fallbackCountBatchSize = 50;
@@ -36,6 +37,21 @@ export class WikiDiscussions {
       void this.refreshFileCounts();
     }
     return button;
+  }
+
+  async readCount(button, fact) {
+    const countedAt = this.nextCountRead();
+    try {
+      const answer = await this.frame.view('knowledge_subject_messages', {
+        topic_id: fact.topic_id, kind: 'fact', ref: fact.fact_id, limit: 1,
+      });
+      if (this.frame.active() && button.isConnected && answer.topic_id === fact.topic_id &&
+          answer.kind === 'fact' && answer.ref === fact.fact_id && Number.isSafeInteger(answer.thread_count)) {
+        this.paintCount(button, answer.thread_count, fact.field ?? fact.subject, countedAt);
+      }
+    } catch {
+      // The card still opens the thread, which reads the count again.
+    }
   }
 
   refreshFileCounts() {
@@ -197,59 +213,136 @@ export class WikiDiscussions {
       event.stopPropagation();
       void this.fold();
     });
+    this.controls.watchTopic?.(subject.topicId, active.abort.signal, active.current, () => this.refresh());
     await this.load(active);
-    if (!active.current()) return;
+    if (active.current()) await this.openComposer(active);
+  }
+
+  async openComposer(active) {
+    const { frame } = this;
+    const { subject, current, abort, write } = active;
     try {
-      const topic = await frame.view('topic', { topic_id: subject.topicId }, active.abort.signal, active.current);
-      if (!active.current() || topic.topic.id !== subject.topicId || topic.topic.archived || topic.topic.replaced_by) return;
-      const controls = await this.controls.writing(topic, active.current);
-      if (!active.current() || !controls) return;
+      const topic = await frame.view('topic', { topic_id: subject.topicId }, abort.signal, current);
+      if (!current() || topic.topic.id !== subject.topicId || topic.topic.archived || topic.topic.replaced_by) return;
+      const controls = await this.controls.writing(topic, current);
+      if (!current() || !controls) return;
       active.writer = this.composer(active, topic.topic, controls);
       await active.writer.ready;
     } catch (error) {
-      if (active.current()) status.textContent = error.message || 'Couldn’t open the reply box.';
+      if (!current()) return;
+      active.writer?.dispose();
+      active.writer = null;
+      const status = frame.node('p', 'knowledge-status', error.message || 'Couldn’t open the reply box.');
+      status.setAttribute('role', 'status');
+      const retry = frame.button('Retry', () => {
+        write.replaceChildren();
+        void this.openComposer(active);
+      }, 'wiki-control');
+      write.replaceChildren(status, retry);
     }
   }
 
-  async load(active, cursor = null) {
+  load(active, cursor = null) {
+    const reading = this.readMessages(active, cursor).finally(() => {
+      if (active.reading === reading) active.reading = null;
+    });
+    active.reading = reading;
+    return reading;
+  }
+
+  async refresh() {
+    const active = this.active;
+    if (!active) return;
+    while (active.reading) await active.reading;
+    if (active.current()) await this.load(active);
+  }
+
+  affects(item) {
+    const active = this.active;
+    if (!active) return false;
+    if (['acts', 'dossier_move', 'whisper'].includes(item.resource_kind)) return item.resource_id === active.subject.topicId;
+    return ['edit', 'removal', 'withdrawal'].includes(item.resource_kind) && active.messages?.has(item.resource_id);
+  }
+
+  async more(active) {
+    while (active.reading) await active.reading;
+    if (active.current() && active.next) await this.load(active, active.next);
+  }
+
+  async readMessages(active, cursor) {
     const { frame } = this;
-    const { subject, abort, current, list, status, button } = active;
+    const { subject, abort, current, list, status } = active;
     const request = active.request = Symbol();
     const countedAt = this.nextCountRead();
     const matches = () => current() && active.request === request;
     try {
-      const answer = await frame.view('knowledge_subject_messages', {
-        topic_id: subject.topicId, kind: subject.kind, ref: subject.ref, limit: pageSize, ...(cursor ? { cursor } : {}),
-      }, abort.signal, matches);
-      if (!matches()) return;
-      if (answer.topic_id !== subject.topicId || answer.kind !== subject.kind || answer.ref !== subject.ref)
-        throw Error('This discussion belongs to a different subject.');
-      const ids = answer.items.map(item => item.message_id);
-      const items = ids.length ? (await frame.view('topic_messages', {
-        topic_id: subject.topicId, message_ids: ids,
-      }, abort.signal, matches)).items : [];
-      if (!matches()) return;
-      const readable = items.filter(item => !item.withheld && !item.removal && !item.withdrawal &&
-        item.subjects?.some(item => item.kind === subject.kind && item.ref === subject.ref));
-      if (!cursor) {
-        list.replaceChildren();
-        this.paintCount(button, answer.thread_count, subject.label, countedAt);
+      const messages = cursor ? new Map(active.messages) : new Map();
+      const boundary = cursor ? null : active.boundary;
+      let count, last, next = cursor;
+      do {
+        const answer = await frame.view('knowledge_subject_messages', {
+          topic_id: subject.topicId, kind: subject.kind, ref: subject.ref, limit: pageSize, ...(next ? { cursor: next } : {}),
+        }, abort.signal, matches);
+        if (!matches()) return;
+        if (answer.topic_id !== subject.topicId || answer.kind !== subject.kind || answer.ref !== subject.ref)
+          throw Error('This discussion belongs to a different subject.');
+        if (!next) count = answer.thread_count;
+        const rows = boundary ? answer.items.filter(item => item.seq >= boundary[0]) : answer.items;
+        const ids = rows.map(item => item.message_id);
+        const pages = await readNamedMessagePages(ids, batch => frame.view('topic_messages', {
+          topic_id: subject.topicId, message_ids: batch,
+        }, abort.signal, matches), matches);
+        if (!matches() || !pages) return;
+        for (const { batch, page } of pages) {
+          const admitted = new Set(batch);
+          for (const item of page.items) {
+            if (admitted.has(item.id) && !item.withheld && !item.removal && !item.withdrawal) messages.set(item.id, item);
+          }
+        }
+        last = answer.items.at(-1) ?? last;
+        next = answer.next_cursor;
+      } while (next && boundary && last.seq > boundary[0]);
+      if (boundary) {
+        // The crossing page may include older rows the reader has not opened.
+        // Continue from the original boundary, even if its message was removed.
+        next = next || last?.seq < boundary[0] ? boundary : null;
+      } else if (last) {
+        active.boundary = [last.seq, last.message_id];
       }
-      const cards = readable.sort((a, b) => a.seq - b.seq).map(item => this.controls.message(item));
-      list.prepend(...cards);
-      list.querySelector('.wiki-discussion-more')?.remove();
-      if (answer.next_cursor) {
-        const more = frame.button('More messages', () => {
-          more.disabled = true;
-          void this.load(active, answer.next_cursor).finally(() => { more.disabled = false; });
-        }, 'wiki-control wiki-discussion-more');
-        list.prepend(more);
+      active.next = next;
+      active.messages = messages;
+      if (!cursor) this.paintCount(active.button, count, subject.label, countedAt);
+      const ordered = [...messages.values()].sort((a, b) => a.seq - b.seq);
+      const display = JSON.stringify([ordered, next]);
+      if (active.display !== display) {
+        // A message that hasn't changed keeps its own element, so a link held under the pointer
+        // and words being selected survive a reply arriving.
+        const kept = active.cards ?? new Map(), drawn = new Map();
+        for (const item of ordered) {
+          // Its place in the thread changes with every reply, and isn't drawn here.
+          const { stack_position, awaiting_reply, removal_action, ...shown } = item;
+          const words = JSON.stringify(shown), was = kept.get(item.id);
+          drawn.set(item.id, was?.words === words ? was : { words, node: this.controls.message(item) });
+        }
+        active.cards = drawn;
+        const cards = [...drawn.values()].map(card => card.node);
+        if (next) {
+          active.more ??= frame.button('More messages', () => {
+            active.more.disabled = true;
+            void this.more(active).finally(() => { active.more.disabled = false; });
+          }, 'wiki-control wiki-discussion-more');
+          cards.unshift(active.more);
+        }
+        const wanted = new Set(cards);
+        for (const node of [...list.children]) if (!wanted.has(node)) node.remove();
+        cards.forEach((node, index) => { if (list.children[index] !== node) list.insertBefore(node, list.children[index] ?? null); });
+        active.display = display;
       }
       status.textContent = '';
     } catch (error) {
       if (!matches()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
-        if (subject.kind === 'file') button.hidden = true;
+        if (subject.kind === 'file') active.button.hidden = true;
         this.close();
         return;
       }
@@ -281,7 +374,7 @@ export class WikiDiscussions {
         ui.published(item);
         if (item.status === 'confirmed' && !item.detached) {
           this.controls.changed();
-          void this.load(active);
+          void this.refresh();
         }
       },
     });

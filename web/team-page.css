@@ -78,6 +78,10 @@
   border-color: transparent;
   overflow-wrap: anywhere;
 }
+.topic-follow-heading { flex: 1 0 100%; display: grid; gap: .15rem; }
+.topic-follow-heading[hidden] { display: none; }
+.topic-follow-heading > strong { font-weight: 650; }
+.topic-follow-heading > small { color: var(--muted); font-size: .75rem; }
 #participants .topic-add-row .topic-add-person:hover { border-color: var(--accent); }
 .topic-add-row .topic-add-directory {
   align-self: start;
@@ -1329,7 +1333,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   border-radius: .625rem;
   box-shadow: 0 8px 24px #0003;
 }
-.topic-header-roster .topic-add-row input { flex: none; width: 100%; max-width: none; }
+.topic-header-roster .topic-add-row input { order: 0; flex: none; width: 100%; max-width: none; }
 .topic-header-roster #topic-people .participants.topic-add-open { inline-size: 100%; contain: none; }
 .topic-header-roster .person-pill { flex: none; white-space: nowrap; }
 .topic-header-roster .person-pill > .wake-light {
