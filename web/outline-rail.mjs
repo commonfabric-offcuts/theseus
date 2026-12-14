@@ -1000,7 +1000,7 @@ export class OutlineRail {
     control.href = routeHref(this.conversationTarget(outcome));
     const topicId = topic?.id ?? outcome.conversation?.topic_id;
     if (topicId && control.dataset.starTopicId !== topicId) control.dataset.starTopicId = topicId;
-    else if (!topicId && control.hasAttribute('data-star-topic-id')) delete control.dataset.starTopicId;
+    else if (!topicId && control.dataset.starTopicId) delete control.dataset.starTopicId;
     control.toggleAttribute('data-fresh', unread > 0);
     control.toggleAttribute('data-waiting', waiting);
     const current = this.currentTopicIn(outcome.id);
