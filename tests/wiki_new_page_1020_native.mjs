@@ -65,6 +65,16 @@ try {
     const answer = await response.json().catch(() => ({}));
     report.commands.push({ kind: answer.kind, status: answer.status, code: answer.error?.code, message: answer.error?.message });
   });
+  let releaseContents;
+  const initialContents = new Promise(resolve => { releaseContents = resolve; });
+  let contentsHeld = false;
+  await page.route('**/api/view', async route => {
+    if (!contentsHeld && route.request().postDataJSON().name === 'knowledge_wiki_contents') {
+      contentsHeld = true;
+      await initialContents;
+    }
+    await route.continue();
+  });
   const frame = await site(page);
   assert.deepEqual(modules, []);
   assert.equal(reads.some(name => ['knowledge_page_duplicates', 'knowledge_page_kinds'].includes(name)), false);
@@ -80,8 +90,14 @@ try {
     return answer.result;
   };
 
-  await open.click();
-  await sheet.waitFor();
+  try {
+    await open.click();
+    await sheet.waitFor();
+    assert.match(await sheet.getByRole('link', { name: '(change in topic settings)' }).getAttribute('href'),
+      /topic=t1#act=topic-settings$/);
+  } finally {
+    releaseContents();
+  }
   assert.equal(modules.length, 1);
   assert.equal(await name.evaluate(input => input === input.ownerDocument.activeElement), true);
   const activeKind = sheet.locator('button[data-kind][aria-pressed=true]');

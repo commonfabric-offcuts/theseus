@@ -190,7 +190,7 @@ export class TopicKnowledge {
         const focused = this.doc.activeElement?.dataset.wikiId;
         if (!cursor) this.wikiRows.replaceChildren();
         for (const wiki of answer.items) {
-          const open = this.button(wiki.name, () => this.openWiki(wiki), 'topic-wiki-choice');
+          const open = this.button(wiki.name, () => this.openWiki({ ...wiki, topic_id: answer.topic_id }), 'topic-wiki-choice');
           open.dataset.wikiId = wiki.id;
           if (wiki.purpose === 'learns') {
             open.append(this.doc.createTextNode(' '), this.node('span', 'topic-wiki-purpose', 'Learns'));
