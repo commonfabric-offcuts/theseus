@@ -289,6 +289,61 @@ try {
       await closeCard.click();
       await factCard.waitFor({ state: 'hidden' });
 
+      const pinWords = 'A delayed pin sits above the held sentence.';
+      let pinWaiting, releasePin;
+      const waitingForPin = new Promise(resolve => { pinWaiting = resolve; });
+      const heldPin = new Promise(resolve => { releasePin = resolve; });
+      const isOperationsPins = request => {
+        if (new URL(request.url()).pathname !== '/api/view') return false;
+        const { name, args } = request.postDataJSON();
+        return name === 'knowledge_page' && args.pinned === true && args.section === 'Operations';
+      };
+      const interceptPin = async route => {
+        if (!isOperationsPins(route.request())) return route.continue();
+        const response = await route.fetch();
+        if (!(await response.json()).items?.some(item => item.words === pinWords)) return route.fulfill({ response });
+        pinWaiting();
+        await heldPin;
+        await route.fulfill({ response });
+      };
+      await page.route('**/api/view', interceptPin);
+      try {
+        const added = await control({ method: 'wiki_panels_neighbor', key: engine + '-delayed-pin',
+          place: 'pinned', words: pinWords, page: seeded.page });
+        assert.equal(added.status, 'committed', JSON.stringify(added));
+        await Promise.race([waitingForPin, page.waitForTimeout(8000).then(() => {
+          throw Error('The delayed pin response was not requested.');
+        })]);
+        const sentence = prose.getByRole('button', { name: 'The desk is upstairs.', exact: true });
+        await sentence.scrollIntoViewIfNeeded();
+        const point = await sentence.evaluate(node => {
+          for (const rect of node.getClientRects()) {
+            const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+            if (node.contains(document.elementFromPoint(x, y))) return { x, y };
+          }
+          return null;
+        });
+        assert.ok(point);
+        await page.mouse.move(point.x, point.y);
+        await page.mouse.down();
+        try {
+          const completed = page.waitForResponse(response => isOperationsPins(response.request()));
+          releasePin();
+          await (await completed).finished();
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.equal(await sentence.evaluate((node, at) => node.contains(document.elementFromPoint(at.x, at.y)), point),
+            true, 'a pin response cannot move a held prose sentence');
+        } finally {
+          await page.mouse.up();
+        }
+        await factCard.getByText('The desk is upstairs.', { exact: true }).waitFor();
+        await closeCard.click();
+        await operations.getByRole('button', { name: pinWords, exact: true }).waitFor();
+      } finally {
+        releasePin();
+        await page.unroute('**/api/view', interceptPin);
+      }
+
       await press(frame.getByRole('button', { name: 'Fields', exact: true }));
       await pressThrough(fields.getByRole('button', { name: 'Upstairs', exact: true }),
         'fields', 'A neighboring field was added.');

@@ -64,7 +64,7 @@ export class WikiPageFooter {
         items.push(...result.items);
       }
       if (!current()) return;
-      if (read && !await frame.canPaintWikiList(group.details, current)) return;
+      if (read && !await frame.canPaintWikiList(this.root, current)) return;
       group.pages = pages;
       if (group === this.dossiers && cursor === null) {
         const count = result.dossier_count;

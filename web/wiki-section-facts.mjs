@@ -168,7 +168,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       items.push(...answer.items);
     }
     if (!current()) return;
-    if (read && !await frame.canPaintWikiList(panel, current)) return;
+    if (read && !await frame.canPaintWikiList(list, current)) return;
     if (read && frame.discussions?.unprotected) return;
     panel.pages = pages;
     const shown = new Map([...values.children].map(row => [row.dataset.factKey, row]));
