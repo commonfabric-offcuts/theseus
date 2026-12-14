@@ -154,4 +154,3 @@ try {
   report.fixtureErrors = errors();
   await writeFile(join(output, 'results.json'), JSON.stringify(report, null, 2) + '\n');
 }
-
