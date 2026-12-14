@@ -70,7 +70,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-folder-marks{display:inline-flex;align-items:center;gap:.2rem;flex:none}
 .ol-folder-marks .unread-count{color:var(--muted)}
 .ol-folder-marks .topic-state.mine{color:var(--highlight-text);font-weight:650}
-@media(pointer:fine) and (min-width:761px){:root:not([data-rail-roomy]) .ol-folder{--folder-header-height:1.5rem;--folder-action-width:1.45rem}:root:not([data-rail-roomy]) .ol-folder-name{padding-block:0}}
+@media(pointer:fine) and (hover:hover) and (min-width:761px){:root:not([data-rail-roomy]) .ol-folder{--folder-header-height:1.5rem;--folder-action-width:1.45rem}:root:not([data-rail-roomy]) .ol-folder-name{padding-block:0}}
 .ol-folder-body{margin-inline-start:.95rem;padding-inline-start:.35rem;border-inline-start:1px solid var(--line)}
 .ol-folder-body[hidden]{display:none}
 .ol-folder-foot{position:relative;display:flex;align-items:flex-start;gap:.25rem;flex-wrap:wrap}
@@ -107,6 +107,8 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 @media(hover:hover){
   .ol-folder:has(>.ol-folder-name:hover,>.ol-folder-actions:hover)>.ol-folder-actions .ol-pencil{opacity:1;pointer-events:auto}
 }
+/* Match the selected folder's ink as well as its fill, including an open pencil. */
+.ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions .ol-pencil{color:#f5fffc}
 @media(hover:hover) and (pointer:fine) and (min-width:761px){
   .ol-folder-actions{inset-inline-end:.5rem}
   .ol-folder-action-marks:not(:empty){display:inline-flex;visibility:hidden;margin-inline-start:.25rem}
@@ -118,6 +120,9 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
   .ol-folder-create-buttons>.ol-pencil[aria-expanded=true]{background:var(--folder-create-fill,var(--rail-hover,var(--row-hover)))}
   /* Keep the creation controls on the same fill as the selected rail row. */
   .ol-folder:has(>.ol-folder-name[aria-selected=true]){--folder-create-fill:#164b48}
+  .ol-folder:has(>.ol-folder-name[aria-selected=true]) .ol-pencil:hover:not([aria-expanded=true]){
+    background:color-mix(in srgb,var(--folder-create-fill) 85%,currentColor)
+  }
 }
 @media(pointer:coarse){.ol-pencil{opacity:1}}
 @media(hover:none),(pointer:coarse),(max-width:760px){
