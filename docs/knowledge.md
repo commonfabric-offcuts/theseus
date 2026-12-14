@@ -347,6 +347,14 @@ the same placement and current revision changes nothing.
 Creating from Wiki Contents adds the page to that Wiki and makes its Notes in
 the same command. The Notes start with the optional instructions and their
 attachments. The photo, if present, must name an image in those attachments.
+A person's Create with text or an instruction attachment tells the Wiki's
+available keeper to propose facts from the saved Notes. This Tell records the
+Wiki and page as subjects and commits with the page. It uses the Notes pause
+identity for the saved revision, so a Live pause cannot tell the keeper twice.
+Create does not send Notebook mentions. A missing or unreachable keeper, an
+empty description, and an agent's Create leave out the Tell. The receipt
+reports whether the Tell was sent as `description_requested`. Review uses the
+existing Notes proposals for that description before the Notes change.
 An exact current name or a current name that begins with the same whole words
 requires `allow_duplicate: true`. Undo names the creator's recorded operation
 and retires both the page and its Notes together if they still match what was
@@ -1034,8 +1042,11 @@ includes the page subject and an exact Notebook paragraph quote. Keeping the sam
 revisions reuses the original mention. Opening the message keeps the note
 quote subject to Notebook access. `knowledge_page_note_mentions` takes
 `page_id` and optional `limit` and `cursor`. It returns each visible
-mention's source, excerpt preview, recipient, time and message ID, with `earlier`
-set when the latest published note no longer includes the exact words.
+mention's source, excerpt preview, recipient, recipient kind, time, and message
+ID. The response's `note_revision` binds each `paragraph: {start, end}` to the
+current note's text. These are zero-based Unicode code-point offsets, with an
+exclusive end. When the note no longer includes the exact words, `paragraph`
+is null and `earlier` is true. Notes shows margin cards for agent recipients.
 The `answer` is the mentioned agent's newest readable direct reply, or
 `null`. It includes the message ID, author, sent time, current revision and
 up to 1,024 characters of the reply.
@@ -1135,6 +1146,14 @@ The keeper can offer an explicitly sourced Notes task with
 `knowledge.propose` and a `task` object containing optional `date_ms` and
 `owner_id`. Record and Undo move it between proposed and current using
 the same fact ID. Notes text alone creates no tasks.
+
+The Wiki frame loads the Checklist renderer only when someone opens a
+section with a saved Checklist view. It uses the Core order, shows the
+owners, dates and visible sources, and gives each task a checkbox and
+a fact card with completion History. The Checklist heading counts the
+open rows shown. A person can add a task from the inline field. Notes
+shows task offers separately from fact offers. The task action names
+the saved destination, and Undo returns only those tasks to Proposed.
 
 `page_links` ties an exact Notebook revision to a Wiki page. The forward
 key lets the Notebook writer record links in the same transaction as a
