@@ -57,6 +57,8 @@ COMMANDS = {
     "knowledge.record_undo": "_command_knowledge_record_undo",
     "knowledge.dismiss_proposed": "_command_knowledge_dismiss_proposed",
     "knowledge.keep_set_aside": "_command_knowledge_keep_set_aside",
+    "knowledge.dismiss_wiki_suggestion": "_command_knowledge_dismiss_wiki_suggestion",
+    "knowledge.undo_wiki_suggestion_dismiss": "_command_knowledge_undo_wiki_suggestion_dismiss",
     "knowledge.pin": "_command_knowledge_pin",
     "knowledge.link": "_command_knowledge_link",
     "knowledge.confirm": "_command_knowledge_confirm",
@@ -296,6 +298,7 @@ REQUIRED_EXPECTED["knowledge.page_notes_pause"] = "item_revision"
 for kind in ("knowledge.page_create", "knowledge.wiki_page_create", "knowledge.wiki_page_create_undo",
              "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done",
              "knowledge.propose", "knowledge.record_proposed", "knowledge.record_undo",
+             "knowledge.dismiss_wiki_suggestion", "knowledge.undo_wiki_suggestion_dismiss",
              "knowledge.research_agent", "knowledge.task_add", "knowledge.wiki_questions"):
     EXPECTED[kind] = set()
 for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link",
@@ -343,6 +346,7 @@ VIEWS = {
     "knowledge_recall": {"operation_id"},
     "knowledge_wiki": {"wiki_id"},
     "knowledge_wiki_setup": {"topic_id"},
+    "knowledge_wiki_suggestions": {"wiki_id", "cursor"},
     "knowledge_wikis": {"topic_id", "cursor", "limit"},
     "knowledge_wiki_contents": {"wiki_id", "cursor", "limit"},
     "knowledge_wiki_sections": {"wiki_id", "page_id", "cursor", "limit"},
@@ -671,6 +675,9 @@ def _view_arguments(name, args):
         elif name == "knowledge_research":
             from .research_wikis import _research_after
             _research_after(args.get("wiki_id"), args.get("section"), cursor)
+        elif name == "knowledge_wiki_suggestions":
+            from .wiki_suggestions import suggestion_cursor
+            suggestion_cursor(cursor)
         elif name == "knowledge_proposed":
             if (not isinstance(cursor, list) or len(cursor) != 2
                     or type(cursor[0]) is not int or not 0 <= cursor[0] < 2**63):

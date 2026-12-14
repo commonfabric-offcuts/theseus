@@ -158,7 +158,7 @@ class WikiProposals:
     def _command_knowledge_propose(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         required = {"subject", "words", "why", "source"}
-        optional = {"placement", "task", "kind", "aside"}
+        optional = {"placement", "task", "kind", "aside", "new_wiki"}
         if set(target) != {"wiki_id", "topic_id"} or required - args.keys() or args.keys() - required - optional:
             raise Refusal("INVALID_ARGUMENT", "Give a Wiki, origin topic, fact words, why, and source")
         wiki = self._proposal_wiki(db, actor, target["wiki_id"], writer_kind="agent")
@@ -176,8 +176,14 @@ class WikiProposals:
         fact_kind = args.get("kind", "fact")
         now = _now_ms()
         affected = []
-        page_spec = None
-        if fact_kind == "question":
+        page_spec = suggestion = None
+        if "new_wiki" in args:
+            if fact_kind != "fact" or args.keys() & {"placement", "task", "aside"}:
+                raise Refusal("INVALID_ARGUMENT", "Suggest a Wiki for a fact without a placement or set-aside decision")
+            suggestion = self._wiki_suggestion_for_proposal(db, wiki, args["new_wiki"])
+            state = "suggested"
+            placement = (None, None, None, None)
+        elif fact_kind == "question":
             if "placement" in args or "task" in args:
                 raise Refusal("INVALID_ARGUMENT", "A Frontier question belongs on the Wiki Home page")
             wiki = self._research_wiki(db, actor, wiki["id"])
@@ -207,8 +213,11 @@ class WikiProposals:
         if passage is not None:
             db.execute("UPDATE knowledge_sources SET revision=?,line_start=?,line_end=? WHERE fact_id=? AND kind=? AND ref=?",
                        (*passage, fact_id, kind, ref))
-        db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'proposed_for','wiki',?)",
-                   (fact_id, wiki["id"]))
+        if suggestion is None:
+            db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'proposed_for','wiki',?)",
+                       (fact_id, wiki["id"]))
+        else:
+            self._link_wiki_suggestion(db, wiki, fact_id, suggestion)
         if aside_reason is not None:
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'set_aside_by','actor',?)",
                        (fact_id, actor))
@@ -218,7 +227,10 @@ class WikiProposals:
         self._signal_knowledge_topic(db, topic["id"])
         if wiki["topic_id"] != topic["id"]:
             self._signal_knowledge_topic(db, wiki["topic_id"])
-        return {"fact_id": fact_id, "fact_revision": 1, "state": state}, affected + [change]
+        result = {"fact_id": fact_id, "fact_revision": 1, "state": state}
+        if suggestion is not None:
+            result["suggestion_id"] = suggestion[0]
+        return result, affected + [change]
 
     def _proposal_fact(self, db, actor, wiki, fact_id):
         fact = self._knowledge_fact(db, actor, fact_id)
@@ -418,6 +430,7 @@ class WikiProposals:
         db.execute("UPDATE knowledge_facts SET state=?,aside_reason=?,revision=revision+1 WHERE id=?",
                    (after, reason, fact["id"]))
         if not dismiss:
+            self._unlink_wiki_suggestion(db, fact["id"])
             db.execute("DELETE FROM knowledge_links WHERE fact_id=? AND rel='set_aside_by' AND target_kind='actor'",
                        (fact["id"],))
         if wiki["topic_id"] != fact["topic_id"]:

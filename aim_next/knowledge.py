@@ -160,7 +160,7 @@ KNOWLEDGE_HISTORY_DOWN = [
 KNOWLEDGE_HISTORY_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM knowledge_history)"
 
 FACT_HISTORY_ACTS = ("added", "superseded", "retired", "pinned", "unpinned", "linked", "unlinked",
-                     "confirmed", "marked_wrong", "placed", "proposed",
+                     "confirmed", "marked_wrong", "placed", "proposed", "suggested",
                      "recorded", "record_undone", "restored", "set_aside", "kept",
                      "task_checked", "task_unchecked")
 
@@ -612,7 +612,7 @@ class Knowledge:
                        [(fact_id, kind, ref, label) for (kind, ref), label in sources.items()])
         detail = {"sources": [{"kind": kind, "ref": ref, "label": label}
                               for (kind, ref), label in sources.items()]}
-        act = {"proposed": "proposed", "set_aside": "set_aside"}.get(state, "added")
+        act = state if state in ("proposed", "suggested", "set_aside") else "added"
         if aside_reason is not None:
             detail["after"] = {"state": state, "aside_reason": aside_reason}
         change = self._record_fact_change(db, actor, operation, workspace, fact_id, 1, act, now, detail)

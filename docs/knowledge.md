@@ -430,6 +430,32 @@ The fact starts in Set aside with its source and placement, outside the
 Proposed count and Record batches. If a person keeps it and later
 dismisses it, the dismissal counts as the person's decision.
 
+### Possible new Wiki suggestions
+
+An agent calls `knowledge.propose` with `new_wiki: {name}` in place of a
+placement when a fact belongs in a different Wiki. Suggested facts stay out of
+Proposed, Record batches, and search. A suggestion can have up to 25 open facts.
+
+`knowledge_wiki_suggestions` takes `wiki_id` and an optional cursor. It returns
+the total number of open suggestions and up to five newest entries. Each
+entry has its `id`, name, count, and the `open_facts` seen in that reading.
+The count includes facts previously set aside from the same suggestion.
+
+For Not now, send `knowledge.dismiss_wiki_suggestion` with target
+`{wiki_id, suggestion_id}` and args `{open_facts}` from that reading. It parks
+those facts with the reason “outside Keeps” in one transaction. A newer fact
+keeps the suggestion visible. To undo, send
+`knowledge.undo_wiki_suggestion_dismiss` with target `{wiki_id, operation_id}`
+for your Not now receipt and empty args. Keep this on a parked fact returns
+it to the original Wiki's Proposed list and removes it from the suggestion.
+
+`wiki.create` takes optional `from_suggestion: {wiki_id, suggestion_id}`.
+The manager can choose a different name. Create moves the open and earlier
+parked facts to the new Wiki's Proposed list in the same transaction, up to
+100 facts in the same outcome. The receipt includes `moved_facts`.
+
+### Reading proposals
+
 The `knowledge_proposed` view accepts `wiki_id`, optional `tonight` and
 `set_aside` booleans, a page cursor, and a limit. It returns the count,
 `new_page_count` for the entire filtered set, and a page of proposals
