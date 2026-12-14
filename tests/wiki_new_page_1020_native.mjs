@@ -234,7 +234,7 @@ try {
   await finishReads(page);
   if (marked) {
     report.phase = 'create from an unlinked name and undo only the links';
-    await frame.getByRole('button', { name: 'Milo', exact: true }).click();
+    await frame.getByRole('button', { name: /^Milo\b/ }).click();
     await frame.getByRole('button', { name: marked, exact: true }).click();
     const nameOffer = frame.getByRole('dialog', { name: marked, exact: true });
     await nameOffer.getByText('No page yet', { exact: true }).waitFor();
