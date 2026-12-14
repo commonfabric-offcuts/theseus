@@ -98,6 +98,7 @@ try {
           args: { workspace_id: 'w1', folder_id: parent, limit: 30 } });
         assert.equal(read.items.find(topic => topic.id === result.topic.id)?.home, parent);
         await page.locator('#topic-title').filter({ hasText: title }).waitFor();
+        if (phone) await page.locator('#rail:not(.open)').waitFor({ state: 'attached' });
         await openRail();
         await folder.locator(`:scope > .ol-folder-body .ol-folder-topics a[data-topic-id="${result.topic.id}"][aria-current=page]`).waitFor();
         return result.topic.id;
@@ -170,6 +171,8 @@ try {
       if (!phone) await folderName.hover();
       await rename(await command('folder.create', () => activate(button(controls.folder[0]))),
         parent, 'Triage ' + width, 'subfolder-rename');
+      await activate(folderName);
+      await folder.locator(':scope > .ol-folder-body').waitFor({ state: 'hidden' });
       if (!phone) await folderName.hover();
       await activate(button(controls.folder[1]));
       await publish('From the folder pencil ' + width, 'folder-title-line');
