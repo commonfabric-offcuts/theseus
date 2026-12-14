@@ -328,6 +328,7 @@ VIEWS = {
     "knowledge_subject_messages": {"topic_id", "kind", "ref", "cursor", "limit"},
     "knowledge_subject_counts": {"topic_id", "kind", "refs"},
     "knowledge_page": {"page_id", "wiki_id", "section", "history", "cursor", "limit"},
+    "knowledge_question_answers": {"wiki_id", "page_id", "fact_id", "cursor", "limit"},
     "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit"},
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
     "knowledge_page_mentions_in": {"page_id", "cursor", "limit"},
@@ -670,6 +671,11 @@ def _view_arguments(name, args):
         elif name in ("knowledge_page", "knowledge_page_kinds"):
             from .knowledge_pages import page_cursor
             page_cursor(name, cursor)
+        elif name == "knowledge_question_answers":
+            if (not isinstance(cursor, list) or len(cursor) != 2
+                    or type(cursor[0]) is not int or not 0 <= cursor[0] < 2**63):
+                raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding answer choices")
+            _identifier(cursor[1], "answer cursor")
         elif name in ("knowledge_page_view", "knowledge_task_history"):
             from .wiki_views import wiki_view_cursor
             wiki_view_cursor(name, cursor)

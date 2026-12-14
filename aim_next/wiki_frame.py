@@ -126,10 +126,12 @@ class WikiFrameViews:
             params.update(position=position, page=page)
             query += ' AND (c.position,c.page_id) > (:position,:page)'
         rows = db.execute(query + ' ORDER BY c.position,c.page_id LIMIT :limit', params).fetchall()
-        info = {key: wiki[key] for key in ('id', 'name', 'topic_id', 'keeper_id')}
+        info = {key: wiki[key] for key in ('id', 'name', 'topic_id', 'keeper_id', 'workspace_id')}
         topic = self._topic(db, actor, wiki['topic_id'])
+        keeper = self._available_wiki_keeper(db, wiki['keeper_id'], wiki['workspace_id'])
         info.update(purpose=wiki['mode'], keeps=wiki['purpose'],
-                    keeper_name=self._wiki_keeper_name(db, wiki['keeper_id']),
+                    keeper_name=keeper['name'] if keeper is not None else self._wiki_keeper_name(db, wiki['keeper_id']),
+                    keeper_available=keeper is not None and keeper['id'] != actor,
                     home_page_id=self._research_home(db, wiki) if wiki['mode'] == 'learns' else None)
         return _bounded_page({'instance_id': self.instance_id, 'wiki': info,
                               'topic_revision': topic['version'], 'can_manage': self._wiki_may_create(db, topic, actor),

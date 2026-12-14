@@ -16,7 +16,8 @@ from .wiki_notes import NOTES_PREFIX, WikiNotes
 PAGE_COLUMNS = "id,workspace_id,topic_id,name,kind,state,notes_page_id,photo_ref,done_ms,created_ms"
 PAGE_VALUES = """
     SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.state,f.subject,f.words,
-           f.kind,f.pinned,f.created_ms,f.section,f.value,f.superseded_by,coalesce(k.name,f.field) AS field
+           f.kind,f.pinned,f.created_ms,f.section,f.value,f.superseded_by,coalesce(k.name,f.field) AS field,
+           f.field AS field_key,k.cardinality AS field_cardinality
     FROM knowledge_facts f
     LEFT JOIN knowledge_fields k ON k.topic_id=:topic AND k.name_key=f.field
     WHERE f.about=:page
@@ -33,6 +34,18 @@ DUPLICATE_FACTS = """
     CROSS JOIN knowledge_facts f ON f.id=d.source_id AND f.topic_id=d.scope_id
     WHERE search_fts MATCH ? AND d.source='knowledge' AND f.workspace_id=? AND f.state='current'
     ORDER BY search_fts.rowid DESC LIMIT ?
+"""
+ANSWER_VALUES = """
+    FROM knowledge_facts INDEXED BY knowledge_page_facts
+    WHERE about=:page AND state='current' AND workspace_id=:workspace AND kind<>'question'
+"""
+ANSWERED_QUESTIONS = """
+    SELECT DISTINCT wanted.value
+    FROM json_each(:questions) wanted
+    CROSS JOIN knowledge_links link INDEXED BY knowledge_link_target
+    CROSS JOIN knowledge_facts answer ON answer.id=link.fact_id
+    WHERE link.target_kind='fact' AND link.target_id=wanted.value AND link.rel='answers'
+      AND answer.workspace_id=:workspace AND answer.kind<>'question' AND answer.state IN ('current','wrong')
 """
 
 
@@ -315,8 +328,47 @@ class WikiPages(WikiNotes):
             params.update(state=cursor[0], section=cursor[1], created=cursor[2], id=cursor[3])
             query += AFTER_VALUE
         rows = db.execute(query + " ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit", params).fetchall()
-        return _bounded_page({"instance_id": self.instance_id, "page": dict(page)}, rows, limit, dict,
+        wiki_page = "wiki_id" in args
+        questions = [row for row in rows[:limit] if row["kind"] == "question" and row["state"] == "current"] if wiki_page else []
+        fields = {row["field_key"] for row in questions if row["field_key"]}
+        fieldless = [row["fact_id"] for row in questions if not row["field_key"]]
+        answered = {row[0] for row in db.execute(ANSWERED_QUESTIONS, dict(params, questions=json.dumps(fieldless)))} if fieldless else set()
+        occupied = set()
+        if fields:
+            occupied = {row[0] for row in db.execute(
+                "SELECT DISTINCT field " + ANSWER_VALUES + " AND field IN (SELECT value FROM json_each(:fields))",
+                dict(params, fields=json.dumps(sorted(fields))))}
+
+        def project(row):
+            item = dict(row)
+            field = item.pop("field_key")
+            cardinality = item.pop("field_cardinality")
+            if (wiki_page and item["kind"] == "question" and item["state"] == "current"
+                    and item["fact_id"] not in answered):
+                existing = field in occupied
+                item["answer_options"] = {"inline": cardinality != "one" or not existing, "existing": existing}
+            return item
+
+        return _bounded_page({"instance_id": self.instance_id, "page": dict(page)}, rows, limit, project,
                              lambda row: [row["state"], row["section"], row["created_ms"], row["fact_id"]])
+
+    def _view_knowledge_question_answers(self, db, actor, args):
+        page = self._wiki_frame_page(db, actor, args.get("wiki_id"), args.get("page_id"))
+        question = self._knowledge_fact(db, actor, args.get("fact_id"))
+        if question["about"] != page["id"] or question["workspace_id"] != page["workspace_id"]:
+            raise Refusal("FORBIDDEN", "No access to this question on the Wiki page")
+        if question["kind"] != "question" or question["state"] != "current":
+            raise Refusal("FACT_STATE", "Choose an open Wiki question")
+        limit = _page_size({"limit": 20, **args})
+        params = {"page": page["id"], "workspace": page["workspace_id"], "field": question["field"], "limit": limit + 1}
+        query = "SELECT id AS fact_id,revision AS fact_revision,created_ms,words,value " + ANSWER_VALUES + " AND field=:field"
+        cursor = args.get("cursor")
+        if cursor is not None:
+            query += " AND (created_ms<:created OR (created_ms=:created AND id>:id))"
+            params.update(created=cursor[0], id=cursor[1])
+        rows = db.execute(query + " ORDER BY created_ms DESC,id LIMIT :limit", params).fetchall()
+        return _bounded_page({"instance_id": self.instance_id, "fact_id": question["id"]}, rows, limit, dict,
+                             lambda row: [row["created_ms"], row["fact_id"]])
 
     def _view_knowledge_page_kinds(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))
