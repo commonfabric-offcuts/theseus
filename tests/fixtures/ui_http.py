@@ -1022,6 +1022,11 @@ def main():
                             fixture_db.execute("UPDATE knowledge_pages SET done_ms=1 WHERE id=?", (pages["Project"],))
                         answer = {"wiki": wiki, "page": pages["Person"], "name": name, "project_name": project_name,
                                   "owner": actor, "health": facts["Health"]}
+                        if request.get("second_wiki"):
+                            second = command("wiki.create", "wiki-frame-second-wiki", {
+                                "name": "Harbor Archive", "purpose": "keeps",
+                            }, topic)["result"]
+                            answer["second_wiki"] = second["wiki_id"]
                         if request.get("notes"):
                             agent = on_team("wiki-notes-tab")
                             page = pages["Project"]
@@ -1046,8 +1051,13 @@ def main():
                             "subject": "Vet", "words": "Harbor health checked again", "sources": [],
                         }, {"fact_id": request["fact"]}, {"fact_revision": 2})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_rename":
-                        answer = command("knowledge.page_rename", "wiki-frame-rename", {"name": request["name"]},
+                        name = request["name"]
+                        answer = command("knowledge.page_rename", f"wiki-frame-rename-{name}", {"name": name},
                                          {"page_id": request["page"]})
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_rename_wiki":
+                        topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
+                        answer = command("wiki.update", "wiki-frame-rename-wiki", {"name": request["name"]},
+                                         {"wiki_id": request["wiki"]}, {"topic_revision": topic["version"]})
                     elif "--research-fixture" in sys.argv and request["method"] == "research_setup":
                         store().register_actor("researcher", "agent", "Fixture researcher")
                         command("workspace.create", "fixture-research-outcome", {

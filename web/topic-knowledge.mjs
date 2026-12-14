@@ -192,6 +192,8 @@ export class TopicKnowledge {
         const answer = await (read ? read('knowledge_wikis', args) : this.view('knowledge_wikis', args));
         if (!this.active()) return;
         if (answer.topic_id !== this.topic.id) throw Error('These wikis belong to a different topic.');
+        while (this.active() && this.pressHold?.within(this.wikiRows)) await this.pressHold.over();
+        if (!this.active()) return;
         const focused = this.wikiRows.contains(this.doc.activeElement)
           ? this.doc.activeElement.dataset.wikiId : undefined;
         const rows = answer.items.map(wiki => {

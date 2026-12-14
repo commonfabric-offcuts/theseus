@@ -232,9 +232,10 @@ export class WikiPageFrame {
 
   async canPaintContents(current) {
     const pressHold = this.proposals?.pressHold;
-    // In the stacked layout the Contents rail can move the pressed control below it.
-    while (current() && pressHold?.within(this.pageBody) &&
-           this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)').matches) {
+    // A changed list can replace the pressed row or shift a control below a stacked rail.
+    while (current() && (pressHold?.within(this.contentsList) ||
+           (pressHold?.within(this.pageBody) &&
+            this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)').matches))) {
       await pressHold.over();
     }
     return current();
