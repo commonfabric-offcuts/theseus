@@ -816,7 +816,7 @@ export class FolderSelection {
     const button = inlineButton?.getClientRects().length ? inlineButton : null;
     this.cancelRename?.();
     const form = this.doc.createElement('form'), input = this.doc.createElement('input');
-    form.className = 'ol-folder-rename';
+    form.className = 'ol-folder-rename one-line rail-line';
     input.type = 'text'; input.value = folder.name;
     input.setAttribute('aria-label', 'Folder name');
     form.append(input);
