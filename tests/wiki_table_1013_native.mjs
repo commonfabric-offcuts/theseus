@@ -81,8 +81,8 @@ try {
   assert.equal(await add.isDisabled(), true);
   assert.equal(await frame.getByText('Brook Supply', { exact: true }).count(), 0);
   await frame.getByRole('button', { name: 'More proposals' }).click();
-  await option.getByText('$740', { exact: true }).waitFor();
-  assert.equal(await add.isEnabled(), true);
+  await add.and(page.locator(':enabled')).waitFor();
+  assert.match(await option.textContent(), /\$740/);
   assert.equal(await option.getByRole('link', { name: 'from this message ↗' }).count(), 2);
   await page.screenshot({ path: join(output, 'table-offer.png') });
   const recording = command('record_proposed');
