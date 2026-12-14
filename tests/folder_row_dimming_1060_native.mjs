@@ -12,7 +12,7 @@ await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const git = arg => execFileSync('git', ['rev-parse', arg], { encoding: 'utf8' }).trim();
-const report = { head: git('HEAD'), tree: git('HEAD^{tree}'), engine, controlOnly, cases: [] };
+const report = { head: git('HEAD'), tree: git('HEAD^{tree}'), engine, controlOnly, cases: [], canceledReloadReads: [] };
 let browser;
 try {
   const facts = await control({ method: 'ready' });
@@ -36,13 +36,21 @@ try {
   const a = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
   const b = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
   const faults = [];
+  let reloading = null;
+  const reloadRead = `${origin}/api/view due to access control checks.`;
   async function open(context) {
     await context.addInitScript(({ instance, actor }) => {
       localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
     }, { instance, actor });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
-    page.on('pageerror', error => faults.push(error.message));
+    page.on('pageerror', error => {
+      // WebKit reports canceled view fetches when the old document unloads.
+      const canceled = error.message === 'Fetch API cannot load ' + reloadRead ||
+        error.message === reloadRead.replace(/^https?:\//, '');
+      if (engine === 'webkit' && reloading === page && canceled) report.canceledReloadReads.push(error.message);
+      else faults.push(error.message);
+    });
     await page.goto(origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
     await button(page).waitFor();
@@ -118,7 +126,9 @@ try {
     assert.equal(await button(page, child).getAttribute('data-dimmed'), 'false');
     assert.deepEqual(second.sets.map(set => set.folders), [[['w1', folder, false]], [['w1', folder, true]]]);
     await dimmed(other, true);
+    reloading = page;
     await page.reload();
+    reloading = null;
     await parent.waitFor();
     await saved(page);
     await dimmed(page, true);
