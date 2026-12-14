@@ -46,6 +46,7 @@ try {
   for (const width of [1280, 320, 390]) for (const look of ['black', 'paper']) for (const colorScheme of ['light', 'dark']) {
     const key = [engine, width, look, colorScheme].join('-');
     const phone = width < 500;
+    const refreshCase = width === 390 && look === 'paper' && colorScheme === 'dark';
     page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme, isMobile: phone, hasTouch: phone });
     const pageErrors = [], reads = [];
     page.on('pageerror', error => pageErrors.push(error.message));
@@ -75,9 +76,11 @@ try {
     assert.deepEqual(await figures.locator('.wiki-figure-value').allTextContents(), ['$18,400', '≈ $530', 'April 24, 2026', '2036']);
     assert.deepEqual(await figures.locator('.wiki-figure-source').allTextContents(),
       ['Installer’s invoice', 'Against last year’s bills', 'Installer’s report', 'Estimate, not checked']);
+    assert.equal(await figures.first().locator('.wiki-figure-source[data-review]').count(), 0);
     const rows = definitions.locator('.wiki-pinned-row:not(.wiki-pinned-figure)');
-    assert.equal(await rows.count(), 2);
-    assert.equal(await rows.first().getByRole('button', { name: '123456789012345', exact: true }).count(), 1);
+    assert.equal(await rows.count(), 4);
+    assert.deepEqual(await rows.locator('.wiki-value-words').allTextContents(),
+      ['Line\nTwo', '123456789012345', 'These words fill the blank value.', 'Every hour']);
     assert.equal(await rows.last().getByRole('button', { name: 'Every hour', exact: true }).count(), 1);
     assert.ok(await definitions.evaluate(grid => [...grid.children].slice(0, 4).every(row => row.matches('.wiki-pinned-figure'))));
     const layout = await panel.evaluate(node => {
@@ -103,6 +106,15 @@ try {
     await page.screenshot({ path: join(output, key + '.png') });
     const card = frame.getByRole('dialog', { name: 'Fact card' });
     const closeCard = card.getByRole('button', { name: 'Close', exact: true });
+    const discussionButton = panel.getByRole('button', { name: 'Discuss Paid back', exact: true });
+    const discussionReply = panel.getByRole('textbox', { name: 'Reply about Paid back…' });
+    let previousReply;
+    if (refreshCase) {
+      await press(discussionButton);
+      await discussionReply.waitFor();
+      previousReply = await discussionReply.elementHandle();
+      await cost.scrollIntoViewIfNeeded();
+    }
     const hit = await cost.locator('.wiki-figure-label').boundingBox();
     await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2);
     await page.mouse.down();
@@ -110,7 +122,7 @@ try {
     try {
       heldMin = Math.min(...await panel.evaluate(contrast));
       assert.ok(heldMin >= 4.5, key);
-      if (width === 390 && look === 'paper' && colorScheme === 'dark') {
+      if (refreshCase) {
         const held = await cost.elementHandle();
         try {
           const refreshed = page.waitForResponse(async response => {
@@ -140,8 +152,14 @@ try {
     await card.getByText('Installer’s invoice', { exact: true }).waitFor();
     await press(closeCard);
     await card.waitFor({ state: 'hidden' });
-    if (width === 390 && look === 'paper' && colorScheme === 'dark') {
+    if (refreshCase) {
       await panel.getByRole('button', { name: 'Neighbor Eight', exact: true }).waitFor();
+      const demoted = rows.filter({ has: panel.getByRole('button', { name: '2036', exact: true }) });
+      await demoted.getByRole('textbox', { name: 'Reply about Paid back…' }).waitFor();
+      assert.equal(await discussionReply.evaluate((reply, old) => reply === old, previousReply), true);
+      await previousReply.dispose();
+      await press(discussionButton);
+      await discussionReply.waitFor({ state: 'hidden' });
     }
     await press(frame.getByRole('tab', { name: 'Safety', exact: true }));
     const safety = frame.getByRole('region', { name: 'Safety pinned facts' });
@@ -150,6 +168,15 @@ try {
     await press(safety.getByRole('button', { name: 'Old reading 18 dB', exact: true }));
     await card.getByText('Old reading is 18 dB.', { exact: true }).waitFor();
     await press(closeCard);
+    if (refreshCase) {
+      await press(frame.getByRole('tab', { name: 'Notes', exact: true }));
+      const notesPins = frame.getByRole('region', { name: 'Notes pinned facts' });
+      await notesPins.getByRole('button', { name: 'Noise limit 27 dB', exact: true }).waitFor();
+      const disputed = await control({ method: 'wiki_panels_dispute', fact: seeded.note_pin });
+      assert.equal(disputed.status, 'committed');
+      await notesPins.getByText('Disputed', { exact: true }).waitFor();
+      assert.equal(await frame.getByText('No facts in this section.', { exact: true }).count(), 0);
+    }
     assert.deepEqual(pageErrors, []);
     report.push({ key, layout, restingMin, hoverMin, heldMin });
     await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');

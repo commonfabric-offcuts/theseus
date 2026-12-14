@@ -534,8 +534,8 @@ the section's fact sentences. Fields is the complete field/value list for
 that section, including unpinned facts. Pinned values appear in the panel
 and Fields. The first four pinned values of up to 14 characters appear as
 figures above the other pinned rows. Each figure opens the fact card. A
-checked figure names its readable source when available. An unchecked
-or disputed figure shows its status in amber. Other section values read
+figure names its readable source when available. A recorded unchecked note
+or disputed status appears in amber. Other section values read
 as continuous paragraphs with each fact available as a separate action.
 The panel reads `knowledge_page` with `pinned: true`, `sources: true`,
 and `disputed: true`, using an independent cursor so a pin remains visible

@@ -897,6 +897,21 @@ export class WikiPageFrame {
         : this.view('knowledge_page', args, controller.signal, current));
       if (!current()) return;
       if (answer.page.id !== page.id) throw Error('The facts belong to a different page.');
+      const readPins = async () => {
+        if (answer.items.length || section !== 'Notes' || list.querySelector('.wiki-pinned-facts')) {
+          await loadWikiPinnedFacts(this, list, args, read);
+        }
+        if (!current()) return;
+        const hasFacts = answer.items.length || answer.next_cursor
+          || list.querySelector('.wiki-pinned-facts:not([hidden]), .wiki-question-controls');
+        if (placed) {
+          placed.hidden = !hasFacts;
+          return;
+        }
+        const empty = list.querySelector(':scope > .wiki-section-empty');
+        if (hasFacts) empty?.remove();
+        else if (!empty) list.append(this.node('p', 'knowledge-status wiki-section-empty', 'No facts in this section.'));
+      };
       let questionFocus, opener, openerList, retained;
       if (!cursor) {
         if (refresh && !await this.canPaintWikiList(list, current)) return;
@@ -907,7 +922,7 @@ export class WikiPageFrame {
             this.updateFactDiscussion(fact, countedAt);
             if (fact.answer_options) this.questionRows.get(fact.fact_id)?.update(fact, false);
           }
-          if (answer.items.length) await loadWikiPinnedFacts(this, list, args, read);
+          await readPins();
           if (this.card.cardSnapshot) await this.card.rereadCard(read);
           return;
         }
@@ -926,21 +941,13 @@ export class WikiPageFrame {
       if (answer.items.length) appendWikiSectionFacts(this, list, section, answer.items, countedAt, retained);
       this.recoverQuestionActions(list);
       this.restoreFactOpener(openerList, opener);
-      if (placed && !cursor) placed.hidden = !list.childElementCount;
+      if (placed && !cursor && answer.items.length) placed.hidden = false;
       if (questionFocus?.isConnected) questionFocus.focus({ preventScroll: true });
       if (answer.next_cursor) {
         const more = this.button('More facts', () => { more.remove(); this.loadSection(answer.next_cursor); });
         list.append(more);
-      } else if (!placed && !cursor && !answer.items.length && !list.childElementCount) {
-        list.append(this.node('p', 'knowledge-status', 'No facts in this section.'));
       }
-      if (!cursor && (answer.items.length || list.querySelector('.wiki-pinned-facts'))) {
-        await loadWikiPinnedFacts(this, list, args, read);
-        if (current() && !answer.items.length && !list.querySelector('.wiki-question-controls')) {
-          if (placed) placed.hidden = true;
-          else list.append(this.node('p', 'knowledge-status', 'No facts in this section.'));
-        }
-      }
+      if (!cursor) await readPins();
       if (this.discussions && discussionRefresh !== this.discussionRefresh && answer.items.length) {
         // A topic update can arrive before these rows are appended.
         this.discussions.controls.refreshCounts?.();
