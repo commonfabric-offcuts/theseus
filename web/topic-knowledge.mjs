@@ -26,8 +26,8 @@ function pathReference(words) {
 const messageReference = words => /^m-[a-zA-Z0-9_-]+$/.test(words) ? words : messageOf(words)?.messageId;
 
 export class TopicKnowledge {
-  constructor({ host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting }) {
-    Object.assign(this, { host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, wikiWriting });
+  constructor({ host, topic, pressHold, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting }) {
+    Object.assign(this, { host, topic, pressHold, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, wikiWriting });
     this.doc = host.ownerDocument;
     this.destinations = destinations ?? detail?.destinations;
     this.groups = new Map();
@@ -291,7 +291,7 @@ export class TopicKnowledge {
           envelope: this.envelope, pendingActions: this.pendingActions },
         openWiki: (destination, id) => this.openWiki(destination, id),
         back: () => this.closeWiki(),
-        proposals: { envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions },
+        proposals: { pressHold: this.pressHold, envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions },
         factCard: (host, current) => new TopicKnowledge({
           host, current, read: this.read, envelope: this.envelope, send: this.send,
           openSource: this.openSource, actorName: this.actorName, pendingActions: this.pendingActions,
