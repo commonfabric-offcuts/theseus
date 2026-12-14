@@ -29,6 +29,7 @@ try {
       }
       const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: touch, hasTouch: touch });
       const page = await context.newPage();
+      page.setDefaultTimeout(12000);
       const reads = [], pageErrors = [];
       page.on('pageerror', error => pageErrors.push(error.message));
       page.on('request', request => {
@@ -44,10 +45,11 @@ try {
       const card = home.locator('[data-question-id]').filter({ has: page.getByRole('heading', { name: question }) });
       if (paged) {
         const more = home.getByRole('button', { name: 'More open questions', exact: true });
+        const rows = home.locator('[data-fact-row]');
+        await rows.first().waitFor();
         while (!await card.count()) {
-          const rows = home.locator('[data-fact-row]');
           const loaded = await rows.count();
-          await more.click();
+          await more.tap();
           await rows.nth(loaded).waitFor();
         }
       }
@@ -102,7 +104,7 @@ try {
         await thread.getByText(reply, { exact: true }).waitFor();
       }
       if (paged) {
-        const inserted = await control({ method: 'wiki_research_home_questions', wiki: seeded.wiki, batch: 1, count: 1 });
+        const inserted = await control({ method: 'wiki_research_home_questions', wiki: seeded.wiki, batch: 2, count: 2 });
         assert.equal(inserted.status, 'committed');
         const name = 'Tidal ecology, revised';
         const renamed = await control({ method: 'wiki_research_home_rename', wiki: seeded.wiki, name });
