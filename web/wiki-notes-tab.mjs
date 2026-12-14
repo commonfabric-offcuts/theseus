@@ -36,6 +36,7 @@ export class WikiNotesTab {
     this.offer.hidden = true;
     this.moreMarks = this.button('More recorded lines', () => this.moreRecorded());
     this.moreMarks.hidden = true;
+    this.savedMarks = this.node('div', 'wiki-notes-saved');
     this.intro = this.node('p', 'wiki-notes-intro', 'Archivist will offer records as you write');
     this.intro.hidden = true;
     this.strip = this.button('Drop or paste images, links and files · they upload', () => this.note?.addImage.click());
@@ -57,7 +58,8 @@ export class WikiNotesTab {
     this.placed.append(this.node('h3', 'knowledge-small-caps', 'Facts in Notes'));
     this.placedList = this.node('div', 'wiki-notes-placed-list');
     this.placed.append(this.placedList);
-    host.replaceChildren(this.meta, this.intro, this.offer, this.strip, this.status, this.editor, this.moreMarks, this.placed);
+    host.replaceChildren(this.meta, this.intro, this.offer, this.strip, this.status, this.editor, this.moreMarks,
+      this.savedMarks, this.placed);
   }
 
   node(tag, classes, words = '') {
@@ -331,8 +333,7 @@ export class WikiNotesTab {
       match.node.title = 'Recorded as a fact';
       ranges.push(match.range);
     }
-    this.placed.hidden = !saved.childNodes.length;
-    this.placedList.replaceChildren(saved);
+    this.savedMarks.replaceChildren(saved);
     if (win.CSS?.highlights) win.CSS.highlights.set(recorded, new win.Highlight(...ranges));
   }
 
