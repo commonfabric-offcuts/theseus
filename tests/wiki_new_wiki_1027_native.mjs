@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
 
@@ -13,6 +14,15 @@ const { control, exit, errors } = fixtureControl(fixture);
 const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), engine,
   checks: [], pageErrors: [], navigationReadCancellations: [] };
 let browser;
+async function waitForStorage(check, message) {
+  const deadline = Date.now() + 12000;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await delay(40);
+  }
+  assert.fail(message);
+}
+
 try {
   const { origin, actor } = await control({ method: 'ready' });
   const view = (name, args) => control({ method: 'agent_view', actor, name, args });
@@ -171,10 +181,10 @@ try {
   const staleDraft = await page.evaluate(() => window.capturedWikiDraft);
   assert.ok(staleDraft?.value);
   await openList();
-  await page.waitForFunction(async key => {
+  await waitForStorage(() => page.evaluate(async key => {
     const lock = 'theseus-notebook-writing:' + key.slice('theseus-wiki-draft:'.length);
     return !(await navigator.locks.query()).held.some(entry => entry.name === lock);
-  }, staleDraft.key);
+  }, staleDraft.key), 'Expected the previous tab to release the editor lock.');
 
   const secondTab = await desktop.newPage();
   trackErrors(secondTab);
@@ -182,7 +192,8 @@ try {
   await secondTab.getByRole('button', { name: '＋ New wiki…' }).click();
   const otherRetry = secondTab.getByRole('region', { name: 'Unsaved starting questions' });
   await otherRetry.getByLabel('Question 2', { exact: true }).fill('At which tide is the boardwalk covered?');
-  await secondTab.waitForFunction(key => sessionStorage.getItem(key) === null, staleDraft.key);
+  await waitForStorage(() => secondTab.evaluate(key => sessionStorage.getItem(key) === null, staleDraft.key),
+    'Expected the other tab to finish saving its draft.');
   await leave(() => secondTab.close());
 
   // Deliberately restore the tab backup that would survive an interrupted write.
@@ -190,7 +201,8 @@ try {
   await open.click();
   assert.equal(await correctedQuestion.inputValue(), 'At which tide is the boardwalk covered?');
   await retry.getByRole('button', { name: 'Try again' }).click();
-  await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  await retry.waitFor({ state: 'hidden' });
+  await frame.getByRole('heading', { name: 'Tidal habitats', exact: true }).waitFor();
   assert.equal(creations.length, 1);
   assert.equal(questionOps.length, 2);
   assert.notEqual(questionOps[0], questionOps[1]);
@@ -226,7 +238,8 @@ try {
   await retry.getByText('The wiki is made. Check whether the questions saved.').waitFor();
   assert.equal(await retry.getByLabel('Question 1', { exact: true }).isDisabled(), true);
   await retry.getByRole('button', { name: 'Try again' }).click();
-  await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  await retry.waitFor({ state: 'hidden' });
+  await frame.getByRole('heading', { name: 'Estuary seasons', exact: true }).waitFor();
   assert.equal(creations.length, 3);
   assert.equal(creations[1], creations[2]);
   assert.equal(questionOps.length, 4);
@@ -253,7 +266,8 @@ try {
   const editable = retry.getByLabel('Question 1', { exact: true });
   await editable.fill('Which footbridges flood during winter?');
   await retry.getByRole('button', { name: 'Try again' }).click();
-  await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  await retry.waitFor({ state: 'hidden' });
+  await frame.getByRole('heading', { name: 'Marsh crossings', exact: true }).waitFor();
   assert.equal(creations.length, 4);
   assert.equal(questionOps.length, 6);
   assert.notEqual(questionOps[4], questionOps[5]);
