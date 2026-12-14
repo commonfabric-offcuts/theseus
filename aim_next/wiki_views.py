@@ -298,6 +298,7 @@ class WikiViews:
                 values = db.execute(
                     "SELECT id AS fact_id,coalesce(value,words) AS value FROM knowledge_facts "
                     "INDEXED BY knowledge_page_facts WHERE about=? AND state='current' AND workspace_id=? AND field=? "
+                    "AND kind<>'question' "
                     "ORDER BY section,created_ms DESC,id LIMIT ?",
                     (row["id"], row["workspace_id"], name_key(column), CELL_VALUES + 1),
                 ).fetchall()
