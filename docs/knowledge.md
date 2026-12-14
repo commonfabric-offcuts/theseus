@@ -230,6 +230,8 @@ sources, author and original topic when placed or moved.
 | `knowledge.page_rename` | `{page_id}` | `name` |
 | `knowledge.page_retire` | `{page_id}` | None |
 | `knowledge.page_done` | `{page_id}` | `done` (boolean) |
+| `knowledge.page_link` | `{page_id}` | `linked` (boolean) and `facts`, 1–25 distinct `{fact_id, fact_revision}` selections |
+| `knowledge.page_link_undo` | `{page_id, operation_id}` | None. The operation must be the reader's committed link batch. |
 | `knowledge.place` | `{fact_id}` | `page_id`, `field`, `section`, optional `cardinality` and `value` |
 
 Pages accept duplicate names. Retirement keeps the page, its Wiki memberships
@@ -256,11 +258,38 @@ requires `allow_duplicate: true`. Undo names the creator's recorded operation
 and retires both the page and its Notes together if they still match what was
 created. An edited page, edited Notes, or a page used by another Wiki, a fact,
 or a current Notebook revision keeps its work. Undo also preserves a page
-and its Notes when a fact cites those Notes.
+and its Notes when a fact cites those Notes or a fact has a recorded link to the page.
+
+A page link keeps the fact on its original page, or unplaced. The writer
+must be able to read the current destination page and each current fact in
+the same outcome. Core checks the whole selection before changing any
+links. A receipt has `page_id`, `linked`, `changed`, and `facts` with
+the IDs and new revisions of the facts that changed. An exact operation
+replay returns its receipt. A fresh request for the same state with current
+revisions leaves those links and revisions as they are.
+
+Undo inverts the changes recorded in that receipt together. It leaves
+earlier links alone and refuses the whole Undo if any changed fact has
+since changed revision. Undo returns the same fields plus `undo_of`.
+Use the same operation ID when retrying an Undo.
+
+`knowledge_page_linked_from` takes `page_id` and optional `limit` and
+`cursor`. It pages current facts through the reverse link index. Each item
+contains `fact_id`, `fact_revision`, `topic_id`, `subject`, `words`,
+and `original_page` with `page_id`, `name`, and `topic_id` if the fact
+sits on a readable page. Otherwise `original_page` is null. Follow the returned cursor even
+when a page contains no current facts. Each read examines one bounded
+window of recorded links.
 
 `knowledge_page` takes `page_id` and returns `page` plus paged `items`
 with the readable fact values and their revisions. Pass `history: true` to
-include replaced, retired and disputed facts. `knowledge_page_duplicates`
+include replaced, retired and disputed facts. A fact's `names` array
+contains only its explicitly marked names, in supplied order, with
+`{name, page_id}` for each. An exact case-folded name resolves to the
+unique current page in the fact's readable outcome. An unresolved or
+ambiguous name has a null `page_id`. Names with more than 32 exact
+candidates including retired pages also stay unresolved. Facts without explicit names
+have an empty array. `knowledge_page_duplicates`
 takes `workspace_id` and `name` and returns matching `pages` and current
 `facts` mentioning the name. It records no recall. A `partial` response
 indicates capped results or a search budget reached. `knowledge_page_kinds`
@@ -383,7 +412,7 @@ state changes. A proposed fact enters normal fact search only when recorded.
 
 | Command | Target | Arguments |
 | --- | --- | --- |
-| `knowledge.propose` | `{wiki_id, topic_id}` | `subject`, `words`, `why`, `source`, optional `placement` and `aside` reason |
+| `knowledge.propose` | `{wiki_id, topic_id}` | `subject`, `words`, `why`, `source`, optional `placement`, `names` and `aside` reason |
 | `knowledge.record_proposed` | `{wiki_id}` | `facts`, a list of `{fact_id, fact_revision}` for up to 25 selections |
 | `knowledge.record_undo` | `{wiki_id, operation_id}` | None. The operation must be the reader's committed Record batch. |
 | `knowledge.dismiss_proposed` | `{wiki_id, fact_id}` | A nonblank `reason` |
@@ -393,7 +422,9 @@ state changes. A proposed fact enters normal fact search only when recorded.
 public message in the origin topic. A Notebook source names a readable saved
 page in the outcome, its exact published `revision`, and a one-based
 inclusive `line_start` and `line_end`. Earlier published revisions remain
-readable after a restore. A deletion revision cannot source a proposal.
+readable after a restore. A deletion revision cannot source a proposal. The optional `names`
+list annotates up to eight nonblank names, with the same length limit
+as fact text. The proposal keeps these marks on its fact when recorded.
 Optional placement gives `field`, `section`, an optional short `value`,
 and either `page_id` or `new_page: {name, kind}`. Use a reason such as
 “new page: Keep em Out!” when proposing a new page. The destination page
@@ -485,8 +516,8 @@ alone does not grant access to the outcome's Knowledge.
 
 | Command | Target | Arguments |
 | --- | --- | --- |
-| `knowledge.add` | `{topic_id}` | `subject`, `words`, `sources`, optional `dossier_id`, `kind`, `unchecked` |
-| `knowledge.supersede` | `{fact_id}` | The same fact fields as add, in the original topic |
+| `knowledge.add` | `{topic_id}` | `subject`, `words`, `sources`, optional `dossier_id`, `kind`, `unchecked`, `names` |
+| `knowledge.supersede` | `{fact_id}` | The base fact fields from add in the original topic (without `names`) |
 | `knowledge.retire` | `{fact_id}` | None |
 | `knowledge.pin` | `{fact_id}` | `pinned` (boolean) |
 | `knowledge.link` | `{fact_id}` | `rel`, `target_kind`, `target_id`, optional `linked` (boolean, defaults to true) |

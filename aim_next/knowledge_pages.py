@@ -10,13 +10,16 @@ from .delivery import _now_ms
 from .invite import name_key
 from .knowledge import RECALL_SECONDS, _knowledge_result, _knowledge_text
 from .search_query import _words
+from .wiki_fact_links import PAGE_HAS_FACT_LINK, WikiFactLinks, resolve_fact_names
 from .wiki_notes import NOTES_PREFIX, WikiNotes
 
 
 PAGE_COLUMNS = "id,workspace_id,topic_id,name,kind,state,notes_page_id,photo_ref,done_ms,created_ms"
 PAGE_VALUES = """
     SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.state,f.subject,f.words,
-           f.kind,f.pinned,f.created_ms,f.section,f.value,f.superseded_by,coalesce(k.name,f.field) AS field
+           f.kind,f.pinned,f.created_ms,f.section,f.value,f.superseded_by,coalesce(k.name,f.field) AS field,
+           (SELECT target_id FROM knowledge_links WHERE fact_id=f.id AND rel='marked_names'
+            AND target_kind='names' LIMIT 1) AS marked_names
     FROM knowledge_facts f
     LEFT JOIN knowledge_fields k ON k.topic_id=:topic AND k.name_key=f.field
     WHERE f.about=:page
@@ -61,7 +64,7 @@ def page_cursor(view, cursor):
         _identifier(cursor[3], "fact_id")
 
 
-class WikiPages(WikiNotes):
+class WikiPages(WikiNotes, WikiFactLinks):
     def _wiki_page(self, db, actor, page_id, *, checked_workspace=None):
         page = db.execute("SELECT " + PAGE_COLUMNS + " FROM knowledge_pages WHERE id=?",
                           (_identifier(page_id, "page_id"),)).fetchone()
@@ -160,6 +163,7 @@ class WikiPages(WikiNotes):
         if (any(page[key] != created[key] for key in ("name", "kind", "notes_page_id", "photo_ref")) or
                 page["done_ms"] is not None or notes["current_revision"] != created["notes_revision"] or
                 db.execute("SELECT 1 FROM knowledge_facts WHERE about=? LIMIT 1", (page["id"],)).fetchone() or
+                db.execute(PAGE_HAS_FACT_LINK.format(page="?") + " LIMIT 1", (page["id"],)).fetchone() or
                 db.execute("SELECT 1 FROM knowledge_sources INDEXED BY knowledge_source_ref "
                            "WHERE kind='page' AND ref=? LIMIT 1", (created["notes_page_id"],)).fetchone() or
                 db.execute("SELECT 1 FROM knowledge_page_views WHERE page_id=? LIMIT 1", (page["id"],)).fetchone() or
@@ -299,9 +303,7 @@ class WikiPages(WikiNotes):
         params = {"page": page["id"], "topic": page["topic_id"],
                   "workspace": page["workspace_id"], "limit": limit + 1}
         state_filter = " AND f.state IN ('current','superseded','retired','wrong','set_aside')" if history else " AND f.state='current'"
-        query = PAGE_VALUES + state_filter
-        if "wiki_id" in args:
-            query += " AND f.workspace_id=:workspace"
+        query = PAGE_VALUES + state_filter + " AND f.workspace_id=:workspace"
         if "section" in args:
             section = _knowledge_text(args["section"], "Wiki section", required=True)
             params["section_name"] = section
@@ -312,7 +314,14 @@ class WikiPages(WikiNotes):
             params.update(state=cursor[0], section=cursor[1], created=cursor[2], id=cursor[3])
             query += AFTER_VALUE
         rows = db.execute(query + " ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit", params).fetchall()
-        return _bounded_page({"instance_id": self.instance_id, "page": dict(page)}, rows, limit, dict,
+        names = resolve_fact_names(db, page["workspace_id"], rows[:limit])
+
+        def project(row):
+            item = dict(row, names=names.get(row["fact_id"], []))
+            del item["marked_names"]
+            return item
+
+        return _bounded_page({"instance_id": self.instance_id, "page": dict(page)}, rows, limit, project,
                              lambda row: [row["state"], row["section"], row["created_ms"], row["fact_id"]])
 
     def _view_knowledge_page_kinds(self, db, actor, args):

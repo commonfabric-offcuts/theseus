@@ -42,6 +42,8 @@ COMMANDS = {
     "knowledge.page_rename": "_command_knowledge_page_rename",
     "knowledge.page_retire": "_command_knowledge_page_retire",
     "knowledge.page_done": "_command_knowledge_page_done",
+    "knowledge.page_link": "_command_knowledge_page_link",
+    "knowledge.page_link_undo": "_command_knowledge_page_link_undo",
     "knowledge.page_view_set": "_command_knowledge_page_view_set",
     "knowledge.task_add": "_command_knowledge_task_add",
     "knowledge.task_done_set": "_command_knowledge_task_done_set",
@@ -294,6 +296,7 @@ EXPECTED["knowledge.page_notes_open"] = set()
 EXPECTED["knowledge.page_notes_pause"] = {"item_revision"}
 REQUIRED_EXPECTED["knowledge.page_notes_pause"] = "item_revision"
 for kind in ("knowledge.page_create", "knowledge.wiki_page_create", "knowledge.wiki_page_create_undo",
+             "knowledge.page_link", "knowledge.page_link_undo",
              "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done",
              "knowledge.propose", "knowledge.record_proposed", "knowledge.record_undo",
              "knowledge.research_agent", "knowledge.task_add", "knowledge.wiki_questions"):
@@ -333,6 +336,7 @@ VIEWS = {
     "knowledge_page_note_mentions": {"page_id", "cursor", "limit"},
     "knowledge_page_note_facts": {"page_id", "cursor", "limit"},
     "knowledge_page_dossiers": {"page_id", "cursor", "limit"},
+    "knowledge_page_linked_from": {"page_id", "cursor", "limit"},
     "knowledge_page_duplicates": {"workspace_id", "name", "limit", "prefix", "wiki_id"},
     "knowledge_page_kinds": {"workspace_id", "cursor", "limit"},
     "knowledge_proposed": {"wiki_id", "tonight", "set_aside", "set_by", "query", "dossier_id", "include_named_pages",
@@ -686,8 +690,8 @@ def _view_arguments(name, args):
                 raise Refusal("INVALID_ARGUMENT", "Invalid Knowledge cursor")
         elif name in ("knowledge_subject_messages", "knowledge_page_note_mentions", "knowledge_page_mentions_in"):
             _identifier(cursor, "message or Notebook cursor")
-        elif name == "knowledge_page_note_facts":
-            _identifier(cursor, "note fact cursor")
+        elif name in ("knowledge_page_note_facts", "knowledge_page_linked_from"):
+            _identifier(cursor, "fact cursor")
         elif type(cursor) is not int or not 0 <= cursor <= 9223372036854775807:
             raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
     return args

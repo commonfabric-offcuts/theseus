@@ -8,12 +8,13 @@ from .contract import Refusal, _bounded_page, _identifier, _json, _page_size, _r
 from .delivery import _now_ms
 from .dossier_feed import dossier_title
 from .invite import name_key
-from .knowledge import RECALL_SECONDS, _knowledge_text
+from .knowledge import RECALL_SECONDS, _knowledge_names, _knowledge_text
 from .knowledge_pages import _label
 from .message_edit import revision, withheld, words
 from .research_wikis import QUESTION_SECTION
 from .search_query import match_expression
 from .stacks import MEMBERS, StackRoots
+from .wiki_fact_links import PAGE_HAS_FACT_LINK
 from .wiki_notes import NOTE_PASSAGE_FIELDS, NOTE_SCOPE, NOTE_SOURCES, WikiNoteExcerpts
 
 
@@ -83,6 +84,7 @@ RETIRE_EMPTY_RECORDED_PAGES = """
     AND EXISTS (SELECT 1 FROM knowledge_wiki_pages WHERE page_id=p.id AND wiki_id=:wiki)
     AND NOT EXISTS (SELECT 1 FROM knowledge_wiki_pages WHERE page_id=p.id AND wiki_id!=:wiki)
     AND NOT EXISTS (SELECT 1 FROM knowledge_facts WHERE about=p.id)
+    AND NOT EXISTS (""" + PAGE_HAS_FACT_LINK.format(page="p.id") + """)
     RETURNING id
 """
 
@@ -160,7 +162,7 @@ class WikiProposals:
     def _command_knowledge_propose(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         required = {"subject", "words", "why", "source"}
-        optional = {"placement", "task", "kind", "aside"}
+        optional = {"placement", "task", "kind", "aside", "names"}
         if set(target) != {"wiki_id", "topic_id"} or required - args.keys() or args.keys() - required - optional:
             raise Refusal("INVALID_ARGUMENT", "Give a Wiki, origin topic, fact words, why, and source")
         wiki = self._proposal_wiki(db, actor, target["wiki_id"], writer_kind="agent")
@@ -173,6 +175,7 @@ class WikiProposals:
         subject = _knowledge_text(args["subject"], "Subject", required=True)
         words = _knowledge_text(args["words"], "Fact words", required=True)
         aside_reason = _knowledge_text(args["aside"], "Set-aside reason", required=True) if "aside" in args else None
+        names = _knowledge_names(args.get("names", []))
         state = "set_aside" if aside_reason is not None else "proposed"
         kind, ref, dossier, passage = self._proposal_source(db, actor, topic, args["source"])
         fact_kind = args.get("kind", "fact")
@@ -202,7 +205,7 @@ class WikiProposals:
         fact_id, change = self._insert_knowledge_fact(
             db, actor, envelope["operation_id"], wiki["workspace_id"], topic["id"],
             (dossier, "task" if task_fields is not None else fact_kind, subject, words, ""), {(kind, ref): ""}, 0, now,
-            placement=placement, state=state, why=why, aside_reason=aside_reason,
+            placement=placement, state=state, why=why, aside_reason=aside_reason, names=names,
         )
         if task_fields is not None:
             self._set_wiki_task_fields(db, fact_id, *task_fields)
