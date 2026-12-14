@@ -45,6 +45,7 @@ export class WikiKeeper {
     const { keeper_id: keeper, keeper_name: name, purpose } = this.wiki;
     const manage = this.canManage && this.writing;
     const line = manage ? this.control : this.plain;
+    const verb = purpose === 'learns' ? 'researches' : 'keeps';
     if (this.line.firstChild !== line) this.line.replaceChildren(line);
     if (keeper) {
       const who = this.doc.createElement('strong');
@@ -57,7 +58,7 @@ export class WikiKeeper {
         line.append(arrow);
       }
     } else {
-      line.textContent = 'No one keeps this wiki yet' + (manage ? ' · Choose' : '');
+      line.textContent = `No one ${verb} this wiki yet` + (manage ? ' · Choose' : '');
     }
     this.root.hidden = !Number.isInteger(this.revision);
   }
@@ -124,7 +125,8 @@ export class WikiKeeper {
       if (result.topic_revision < this.revision) return;
       const { id, name } = attempt.keeper;
       this.update({ ...this.wiki, keeper_id: id, keeper_name: name }, result.topic_revision, this.canManage);
-      const words = id ? name + ' keeps this wiki now' : 'No one keeps this wiki now';
+      const verb = this.wiki.purpose === 'learns' ? 'researches' : 'keeps';
+      const words = `${id ? name : 'No one'} ${verb} this wiki now`;
       const undo = attempt.previous && (() => this.change(attempt.previous, result.topic_revision));
       this.notice = showDossierUndo(this.doc, words, undo, undefined, 'Undo');
     } catch (error) {

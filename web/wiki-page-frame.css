@@ -233,4 +233,10 @@
   overflow-wrap: anywhere;
 }
 
+.wiki-keeper .wiki-keeper-control:is(:hover, :active, [aria-expanded=true]) {
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+
 .wiki-keeper-status { font-size: .875rem; }

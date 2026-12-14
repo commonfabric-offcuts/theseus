@@ -20,8 +20,9 @@ try {
   const fixtures = await control({ method: 'wiki_keeper_setup' });
   const phone = width === '390';
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  const page = await browser.newPage({ viewport: { width: Number(width), height: 900 }, reducedMotion: 'reduce',
+  const page = await browser.newPage({ viewport: { width: Number(width), height: 900 }, colorScheme: 'dark', reducedMotion: 'reduce',
     ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+  await page.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
   page.setDefaultTimeout(12000);
   const reads = [];
   page.on('pageerror', error => report.pageErrors.push(error.message));
@@ -69,8 +70,19 @@ try {
   await trigger(blank).waitFor();
   assert.equal(reads.filter(name => name === 'knowledge_wiki_setup').length, 0);
   await control({ method: 'wiki_keeper_touch_topic' });
+  const closedColor = await trigger(blank).evaluate(button => getComputedStyle(button).color);
+  const keeperStyle = () => trigger(blank).evaluate(button => {
+    const { backgroundColor, color, textDecorationLine } = getComputedStyle(button);
+    return { backgroundColor, color, textDecorationLine };
+  });
+  const emphasized = { backgroundColor: 'rgba(0, 0, 0, 0)', color: closedColor, textDecorationLine: 'underline' };
+  if (!phone) {
+    await trigger(blank).hover();
+    assert.deepEqual(await keeperStyle(), emphasized);
+  }
   await trigger(blank).press('Enter');
   await picker.waitFor();
+  assert.deepEqual(await keeperStyle(), emphasized);
   assert.deepEqual(await picker.getByRole('menuitemcheckbox').allTextContents(), ['Avery', 'Robin', 'No one']);
   assert.equal(await row('No one').getAttribute('aria-checked'), 'true');
   await page.screenshot({ path: join(output, 'picker.png') });
@@ -109,11 +121,20 @@ try {
   await wiki.getByRole('button', { name: '‹ Wikis' }).click();
   await page.getByRole('button', { name: 'Coastal research Learns' }).click();
   await trigger('Researched by Robin').waitFor();
-  await wiki.getByRole('button', { name: 'Home', exact: true }).click();
+  await wiki.getByRole('button', { name: /^Home(?: New)?$/ }).click();
   await wiki.getByRole('heading', { name: 'Home', exact: true }).waitFor();
   await trigger('Researched by Robin').waitFor();
   await page.screenshot({ path: join(output, 'learns.png') });
   assert.equal(await readKeeper(fixtures.learns), 'fixture-keeper-b');
+  await choose('Researched by Robin', 'Avery');
+  await notice.getByRole('status').filter({ hasText: 'Avery researches this wiki now' }).waitFor();
+  await choose('Researched by Avery', 'No one');
+  await trigger('No one researches this wiki yet · Choose').waitFor();
+  await notice.getByRole('status').filter({ hasText: 'No one researches this wiki now' }).waitFor();
+  assert.equal(await readKeeper(fixtures.learns), null);
+  await undo();
+  await trigger('Researched by Avery').waitFor();
+  assert.equal(await readKeeper(fixtures.learns), 'fixture-keeper-a');
   const setupReads = reads.filter(name => name === 'knowledge_wiki_setup').length;
   await page.waitForLoadState('networkidle');
   await atTopic(fixtures.reader_topic);
@@ -122,7 +143,7 @@ try {
   assert.match(await line.innerText(), /Kept by Avery/);
   assert.equal(await line.getByRole('button').count(), 0);
   assert.equal(reads.filter(name => name === 'knowledge_wiki_setup').length, setupReads);
-  assert.ok(report.writes.every(write => write.target.wiki_id === fixtures.keeps &&
+  assert.ok(report.writes.every(write => [fixtures.keeps, fixtures.learns].includes(write.target.wiki_id) &&
     Object.keys(write.args).join(',') === 'keeper_id'));
   assert.deepEqual(report.pageErrors, []);
 } catch (error) {
