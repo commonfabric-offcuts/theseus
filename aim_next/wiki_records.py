@@ -12,6 +12,9 @@ CADENCES = ('nightly', 'weekly', 'on_request', 'paused')
 READING_MODES = ('off', 'nightly', 'live')
 SETTINGS = {'name', 'keeps', 'keeper_id', 'cadence', 'approve_first'}
 
+READY_AGENT = """a.kind='agent' AND a.enabled=1
+    AND (s.id IS NULL OR (s.state='ready' AND s.end_state IS NULL))"""
+
 
 class WikiRecords:
     def _wiki(self, db, actor, wiki_id):
@@ -32,14 +35,31 @@ class WikiRecords:
     def _wiki_keeper(self, db, keeper, workspace_id):
         _identifier(keeper, 'keeper_id')
         available = db.execute(
-            "SELECT 1 FROM actors a LEFT JOIN hosted_seats s ON s.agent_id=a.id "
-            "WHERE a.id=? AND a.kind='agent' AND a.enabled=1 "
-            "AND (s.id IS NULL OR (s.state='ready' AND s.end_state IS NULL))",
+            "SELECT a.id,substr(a.name,1,128) AS name "
+            "FROM actors a LEFT JOIN hosted_seats s ON s.agent_id=a.id "
+            "WHERE a.id=? AND " + READY_AGENT,
             (keeper,),
         ).fetchone()
         if available is None:
             raise Refusal('INVALID_RECIPIENT', 'Choose an available keeper agent')
         self._workspace(db, keeper, workspace_id)
+        return available
+
+    def _available_wiki_keeper(self, db, keeper, workspace_id):
+        if keeper is None:
+            return None
+        try:
+            return self._wiki_keeper(db, keeper, workspace_id)
+        except Refusal as refusal:
+            if refusal.code not in ('INVALID_RECIPIENT', 'FORBIDDEN'):
+                raise
+            return None
+
+    def _wiki_researcher(self, db, wiki):
+        keeper = wiki['keeper_id']
+        if keeper is None:
+            keeper = self._research_agent(db, wiki['workspace_id'])
+        return self._available_wiki_keeper(db, keeper, wiki['workspace_id'])
 
     def _wiki_settings(self, db, topic, args, wiki=None):
         values = {

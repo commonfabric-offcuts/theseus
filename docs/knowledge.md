@@ -118,6 +118,16 @@ to remove the link and use the existing versioned `knowledge.link` act.
 To remove a Find out link after a dossier join, pass the same message ID
 you used to add it.
 
+To start Research for a recorded Home question, use `knowledge.research`
+with `target.workspace_id` and `args.question_id`. The action opens and
+links a Find out dossier in one transaction. It returns `message_id` and
+`topic.id` for that dossier, including when the question already has one.
+If opening or linking fails, the previously recorded question stays open.
+The request asks the Learns Wiki’s keeper, falling back to the outcome’s
+research agent if the Wiki has no keeper. Learns Tables use the same
+agent for their Research action and `research_agent` read. Keeps Tables
+and the Pencil’s unscoped Research use the outcome’s research agent.
+
 `know research WIKI` reads `knowledge_research` with `wiki_id`. The
 Wiki outcome's members can read the header, Open questions, Frontier,
 What we know (Concept pages) and the Reading list (Source pages with Year
@@ -135,13 +145,18 @@ a continuation for that section. Read the next page with
 using the exact JSON array returned for that section. This reads only the
 requested section. Use the same Wiki and section for each continuation.
 
+`answer.source_count` counts all readable sources for the answer. The
+numbered `answer.sources` preview shows at most three. The header’s
+`digest` is `{id, topic_id}` for the newest readable Ask by the effective
+keeper tagged with this Wiki, or null.
+
 ### Research agent runbook
 
 For each learns Wiki you keep, read Research Home on each wake with
 `aim-next --json know research WIKI`. Work where you are a member and the
-outcome has you configured as its research agent. Leave keeps Wikis to
-their keeper. If the Wiki is paused, record nothing, post nothing, and
-keep your usual next wake schedule. Otherwise, while a section is
+header’s `research_agent_id` matches your actor ID. If the Wiki is
+paused, keep your usual next wake schedule and leave its records and
+conversation as they are. Otherwise, while a section is
 partial, read on with its `next_cursor` until the section is complete.
 
 For an open question without a Find out link, check whether a person
@@ -166,10 +181,11 @@ current answer. Propose new questions with a short reason for Frontier.
 Use `wiki ran WIKI` at the end of the run. Schedule your next wake one
 day later for nightly, seven days later for weekly, and leave it
 unscheduled for “When I ask.” For the weekly digest, Ask in the Wiki
-topic “N facts recorded, N new questions, N contested. Anything to
-correct?” Give the person three options: Looks good (default), Review
-contested, and Pause research. If they choose Pause research, edit the
-Wiki cadence to paused with the existing Wiki edit.
+topic with `--subject wiki:WIKI_ID`. Write “N facts recorded, N new
+questions, N contested. Anything to correct?” Give the person three
+options for Looks good (default), Review contested, and Pause research.
+If they choose Pause research, edit the Wiki cadence to paused with the
+existing Wiki edit.
 
 ## Wiki core
 

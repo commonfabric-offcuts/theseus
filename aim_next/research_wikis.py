@@ -7,8 +7,9 @@ from .contract import LIMITS, READABLE, Refusal, _identifier, _json
 from .delivery import _now_ms
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .invite import name_key
-from .knowledge import RECALL_READABLE, _knowledge_text
+from .knowledge import RECALL_READABLE, RESEARCH_UNAVAILABLE, _knowledge_text
 from .message_edit import reading
+from .removal import ACTIVE
 from .whispers import VISIBLE
 
 
@@ -22,6 +23,30 @@ HOME_PAGE = """
     WHERE member.wiki_id=? AND member.position=0 AND p.workspace_id=?
       AND p.kind='home' AND p.state='current'
     ORDER BY member.page_id LIMIT 1
+"""
+
+QUESTION_WIKIS = """
+    SELECT wiki.* FROM knowledge_pages p
+    CROSS JOIN knowledge_wiki_pages member INDEXED BY knowledge_wiki_pages_page ON member.page_id=p.id
+    CROSS JOIN knowledge_wikis wiki ON wiki.id=member.wiki_id
+    WHERE p.id=? AND p.workspace_id=? AND p.kind='home' AND p.state='current'
+      AND member.position=0 AND wiki.workspace_id=p.workspace_id AND wiki.topic_id=p.topic_id
+      AND wiki.mode='learns' AND wiki.state='current'
+    LIMIT 2
+"""
+
+MESSAGE_NOT_HELD = """(NOT :agent OR NOT EXISTS (
+    SELECT 1 FROM message_edit_sessions h WHERE h.message_id=m.id
+      AND h.state='open' AND h.released_ms IS NULL AND h.renewed_ms>:hold_since
+))"""
+
+WIKI_DIGEST = """
+    SELECT m.id,m.topic_id FROM message_data_subjects subject INDEXED BY message_data_subject_ref
+    CROSS JOIN messages m ON m.id=subject.message_id
+    WHERE subject.workspace_id=:workspace AND subject.kind='wiki' AND subject.ref=:wiki
+      AND m.topic_id=:topic AND m.author_id=:researcher AND m.intent='ask' AND m.private_to IS NULL
+      AND """ + ACTIVE + " AND " + MESSAGE_NOT_HELD + """
+    ORDER BY m.seq DESC LIMIT 1
 """
 
 # The reader can see an addressed message even without access to all of
@@ -49,11 +74,7 @@ SOURCE_VISIBLE = """
     CASE s.kind
     WHEN 'message' THEN EXISTS (
         SELECT 1 FROM messages m JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
-        WHERE m.id=s.ref AND """ + VISIBLE + " AND " + SOURCE_MESSAGE_READABLE + """
-          AND (NOT :agent OR NOT EXISTS (
-              SELECT 1 FROM message_edit_sessions h WHERE h.message_id=m.id
-                AND h.state='open' AND h.released_ms IS NULL AND h.renewed_ms>:hold_since
-          ))
+        WHERE m.id=s.ref AND """ + VISIBLE + " AND " + SOURCE_MESSAGE_READABLE + " AND " + MESSAGE_NOT_HELD + """
     )
     WHEN 'page' THEN EXISTS (
         SELECT 1 FROM memory_items n
@@ -89,9 +110,10 @@ def _questions_after(selection):
 QUESTION_DETAILS = """
     SELECT q.*,a.id AS answer_id,a.revision AS answer_revision,a.subject AS answer_subject,
            a.words AS answer_words,a.state AS answer_state,
-           (SELECT json_group_array(json_object('kind',kind,'ref',ref,'label',label,'revision',revision,
-                                                'line_start',line_start,'line_end',line_end,'carrier_id',carrier_id))
-            FROM (SELECT s.* FROM (
+           (SELECT json_object('count',coalesce(max(readable_count),0),'preview',json_group_array(
+                json_object('kind',kind,'ref',ref,'label',label,'revision',revision,
+                            'line_start',line_start,'line_end',line_end,'carrier_id',carrier_id)))
+            FROM (SELECT s.*,count(*) OVER () AS readable_count FROM (
                       SELECT s.*, """ + FILE_SOURCE_CARRIER + """ AS carrier_id
                       FROM knowledge_sources s WHERE s.fact_id=a.id
                   ) s WHERE """ + SOURCE_VISIBLE + """
@@ -159,14 +181,16 @@ def _question_view(row):
     answer = None
     if row["answer_id"] is not None:
         sources = []
-        for number, source in enumerate(json.loads(row["sources"]), 1):
+        readable = json.loads(row["sources"])
+        for number, source in enumerate(readable["preview"], 1):
             carrier = source.pop("carrier_id")
             item_source = {key: value for key, value in source.items() if value is not None}
             if carrier:
                 item_source["source_ref"] = {"kind": "message", "id": carrier}
             sources.append(dict(item_source, number=number))
         answer = {"id": row["answer_id"], "revision": row["answer_revision"], "subject": row["answer_subject"],
-                  "words": row["answer_words"], "state": row["answer_state"], "sources": sources}
+                  "words": row["answer_words"], "state": row["answer_state"],
+                  "source_count": readable["count"], "sources": sources}
     dossier = json.loads(row["find_out"]) if row["find_out"] else None
     status = ("contested" if row["answer_state"] == "wrong" else "answered" if answer else
               "in_progress" if dossier else "open")
@@ -248,13 +272,67 @@ class ResearchWikis:
         self._signal_knowledge_topic(db, wiki["topic_id"])
         return {"wiki_id": wiki["id"], "home_page_id": home, "facts": facts}, affected
 
+    def _research_question(self, db, actor, workspace, envelope):
+        question = self._knowledge_fact(db, actor, envelope["args"]["question_id"])
+        invalid = Refusal("INVALID_ARGUMENT", "Choose a recorded Research Home question in this outcome")
+        if (question["workspace_id"] != workspace or question["state"] != "current"
+                or question["kind"] != "question" or question["section"] != QUESTION_SECTION):
+            raise invalid
+        wikis = db.execute(QUESTION_WIKIS, (question["about"], workspace)).fetchall()
+        if len(wikis) != 1 or self._research_home(db, wikis[0]) != question["about"]:
+            raise invalid
+        wiki = wikis[0]
+
+        # Establish whether a link exists before checking the keeper’s availability.
+        # A member without access to the linked dossier cannot create a duplicate.
+        existing = db.execute(
+            "SELECT m.id,m.topic_id FROM knowledge_links link "
+            "CROSS JOIN messages m ON m.id=link.target_id "
+            "WHERE link.fact_id=? AND link.rel='find_out' AND link.target_kind='dossier' "
+            "AND m.private_to IS NULL ORDER BY m.seq DESC LIMIT 1",
+            (question["id"],),
+        ).fetchone()
+        if existing is not None:
+            self._message_access(db, actor, existing["id"])
+            return {"message_id": existing["id"], "topic": {"id": existing["topic_id"]}}, []
+
+        researcher = self._wiki_researcher(db, wiki)
+        if researcher is None or researcher["id"] == actor:
+            raise Refusal("FORBIDDEN", RESEARCH_UNAVAILABLE)
+        words = db.execute("SELECT words FROM knowledge_facts WHERE id=?", (question["id"],)).fetchone()[0]
+        instructions = (
+            f"Research this recorded question for Wiki {wiki['id']}. Reply here with sourced findings. "
+            "Follow the Wiki’s approval setting when recording findings, then link the current answer "
+            f"with `know link ANSWER --answers {question['id']}`."
+        )
+        result, affected = self._open_research_dossier(
+            db, actor, envelope["operation_id"], workspace, researcher["id"], words, instructions,
+            "The Wiki question has a sourced answer or a record of what is still open.",
+        )
+        dossier = result["message_id"]
+        _, linked = self._command_knowledge_link(db, actor, {
+            **envelope,
+            "target": {"fact_id": question["id"]},
+            "expected": {"fact_revision": question["revision"]},
+            "args": {"rel": "find_out", "target_kind": "dossier", "target_id": dossier},
+        })
+        return {"message_id": dossier, "topic": {"id": result["topic"]["id"]}}, affected + linked
+
     def _research_header(self, db, wiki, params):
-        recorded = db.execute(RECORDED_BY_KEEPER, params).fetchone()[0]
-        researcher = self._eligible_research_agent(db, wiki["workspace_id"])
-        return {"keeper_id": wiki["keeper_id"], "cadence": wiki["cadence"],
+        researcher = self._wiki_researcher(db, wiki)
+        researcher_id = researcher["id"] if researcher is not None else None
+        keeper_id = wiki["keeper_id"]
+        recorded_by = keeper_id if keeper_id is not None else researcher_id
+        recorded = db.execute(RECORDED_BY_KEEPER, dict(params, keeper=recorded_by)).fetchone()[0]
+        digest = None
+        if researcher_id is not None:
+            row = db.execute(WIKI_DIGEST, dict(params, researcher=researcher_id, topic=wiki["topic_id"])).fetchone()
+            if row is not None:
+                digest = dict(row)
+        return {"keeper_id": keeper_id, "cadence": wiki["cadence"],
                 "approve_first": bool(wiki["approve_first"]), "last_run_ms": wiki["last_run_ms"],
-                "recorded_last_week": recorded, "research_agent_id": researcher["id"] if researcher else None,
-                "research_agent_name": researcher["name"] if researcher else None}
+                "recorded_last_week": recorded, "research_agent_id": researcher_id,
+                "research_agent_name": researcher["name"] if researcher else None, "digest": digest}
 
     def _view_knowledge_research(self, db, actor, args):
         wiki = self._research_wiki(db, actor, args.get("wiki_id"))
@@ -274,7 +352,7 @@ class ResearchWikis:
             params["agent"] = self._actor(db, actor)["kind"] == "agent"
         if section is None:
             answer["header"] = self._research_header(
-                db, wiki, dict(params, keeper=wiki["keeper_id"], since=_now_ms() - WEEK_MS))
+                db, wiki, dict(params, since=_now_ms() - WEEK_MS))
         # Count the real envelope before dividing space among its sections,
         # then account for each section's actual continuation as it grows.
         for key in sections:
