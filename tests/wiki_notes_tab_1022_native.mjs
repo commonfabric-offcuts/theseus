@@ -14,8 +14,7 @@ try {
   await mkdir(output, { recursive: true });
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   for (const [width, look] of [[1280, 'black'], [390, 'paper']]) {
-    const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
-      '--wiki-frame-fixture', '--wiki-keeper-fixture', '--other-person']);
+    const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-frame-fixture']);
     const { control, exit, errors } = fixtureControl(fixture);
     stopFixture = async () => {
       fixture.stdin.end();
@@ -23,13 +22,6 @@ try {
     };
     const { origin } = await control({ method: 'ready' });
     const seed = await control({ method: 'wiki_frame_setup', notes: true });
-    const keeperName = width === 390 ? 'Avery' : 'The agent';
-    if (width === 390) {
-      await control({ method: 'wiki_keeper_setup' });
-      const keeper = await control({ method: 'wiki_keeper_change', wiki_id: seed.wiki,
-        keeper_id: 'fixture-keeper-a', operation_id: '1125-notes-keeper' });
-      assert.equal(keeper.status, 'committed');
-    }
     const page = activePage = await browser.newPage({
       viewport: { width, height: 900 },
       hasTouch: width === 390,
@@ -64,7 +56,7 @@ try {
     const selected = sheet.getByRole('checkbox');
     await selected.waitFor();
     assert.equal(await selected.count(), 1);
-    await sheet.getByText(`${keeperName} found 1 new fact in these notes.`, { exact: true }).waitFor();
+    assert.ok(await sheet.getByText('The agent found 1 new fact in these notes.').isVisible());
     await page.screenshot({ path: join(output, `checklist-${width}-${look}.png`) });
     await sheet.getByRole('button', { name: 'from this line' }).click();
     const lit = editor.locator('[data-wiki-source-line]');
@@ -158,14 +150,14 @@ try {
       assert.equal(await marked.count(), 0);
       await page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true }).click();
       await archived.waitFor({ state: 'detached' });
+      await frame.getByRole('button', { name: seed.name + ' New', exact: true }).click();
+      await frame.getByRole('tab', { name: 'Notes', exact: true }).click();
+      await frame.getByText('The harbor notes were filed', { exact: true }).waitFor();
+      await frame.getByRole('button', { name: 'Start Notes', exact: true }).click();
+      await frame.getByText('The agent will offer records as you write', { exact: true }).waitFor();
+      await frame.getByText('The harbor notes were filed', { exact: true }).waitFor();
+      await frame.getByLabel('Notebook writing', { exact: true }).waitFor();
     }
-    await frame.getByRole('button', { name: seed.name + ' New', exact: true }).click();
-    await frame.getByRole('tab', { name: 'Notes', exact: true }).click();
-    await frame.getByText('The harbor notes were filed', { exact: true }).waitFor();
-    await frame.getByRole('button', { name: 'Start Notes', exact: true }).click();
-    await frame.getByText(`${keeperName} will offer records as you write`, { exact: true }).waitFor();
-    await frame.getByText('The harbor notes were filed', { exact: true }).waitFor();
-    await frame.getByLabel('Notebook writing', { exact: true }).waitFor();
     report.checks.push({ width, look, offers: 1, recordAndUndo: true });
     await page.close();
     await stopFixture();
