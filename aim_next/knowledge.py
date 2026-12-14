@@ -391,6 +391,12 @@ def _knowledge_text(value, field, *, required=False):
     return value
 
 
+def _knowledge_names(value):
+    if not isinstance(value, list) or len(value) > 8:
+        raise Refusal("INVALID_ARGUMENT", "Give a list of up to eight names")
+    return list(dict.fromkeys(_knowledge_text(name, "Marked name", required=True) for name in value))
+
+
 def _knowledge_sources(value):
     if not isinstance(value, list) or len(value) > SOURCE_LIMIT:
         raise Refusal("INVALID_ARGUMENT", f"Give a list of up to {SOURCE_LIMIT} Knowledge sources")
@@ -478,6 +484,17 @@ class Knowledge:
                          (RESEARCH_AGENT_KEY + workspace_id,)).fetchone()
         return row["value"] if row is not None else None
 
+    def _eligible_research_agent(self, db, workspace_id):
+        return db.execute(
+            "SELECT a.id,substr(a.name,1,128) AS name FROM metadata setting CROSS JOIN actors a ON a.id=setting.value "
+            "CROSS JOIN workspaces w ON w.id=:workspace LEFT JOIN hosted_seats seat ON seat.agent_id=a.id "
+            "WHERE setting.key=:key AND a.enabled=1 AND a.kind='agent' "
+            "AND (seat.id IS NULL OR (seat.state='ready' AND seat.end_state IS NULL)) "
+            "AND (w.owner_id=a.id OR EXISTS (SELECT 1 FROM workspace_members m "
+            "WHERE m.workspace_id=w.id AND m.actor_id=a.id))",
+            {"workspace": workspace_id, "key": RESEARCH_AGENT_KEY + workspace_id},
+        ).fetchone()
+
     def _command_knowledge_research_agent(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         if set(target) != {"workspace_id"} or set(args) != {"agent_id"}:
@@ -504,17 +521,62 @@ class Knowledge:
 
     def _command_knowledge_research(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"workspace_id"} or set(args) != {"query"}:
-            raise Refusal("INVALID_ARGUMENT", "Give the Research query and its outcome")
-        query = args["query"]
-        if not isinstance(query, str) or not query.strip() or len(query) > MAX_QUERY_CHARACTERS or "\x00" in query:
+        by_question = args.keys() == {"question_id"}
+        if set(target) != {"workspace_id"} or not (
+                by_question or "query" in args and args.keys() <= {"query", "table"}):
+            raise Refusal("INVALID_ARGUMENT", "Give the Research query or question and its outcome")
+        query = args.get("query")
+        if not by_question and (not isinstance(query, str) or not query.strip()
+                                or len(query) > MAX_QUERY_CHARACTERS or "\x00" in query):
             raise Refusal("INVALID_ARGUMENT", f"Use a Research query of up to {MAX_QUERY_CHARACTERS} characters")
         workspace = target["workspace_id"]
         self._workspace(db, actor, workspace)
-        closed = self._closed(db, workspace)
-        if closed is not None:
-            raise self._closed_refusal(db, actor, workspace, closed)
+        self._refuse_if_closed(db, actor, workspace)
+        if by_question:
+            return self._research_question(db, actor, workspace, envelope)
 
+        wiki = None
+        instructions = ("Record sourced facts in this dossier and a findings page in this outcome's Notebook. "
+                        "Reply here with the page and any open questions.")
+        done_when = "The outcome has sourced facts and a Notebook page with the findings."
+        if "table" in args:
+            table = args["table"]
+            if not isinstance(table, dict) or table.keys() != {"wiki_id", "page_id", "section"}:
+                raise Refusal("INVALID_ARGUMENT", "Give the Table's Wiki, page and section")
+            wiki = self._wiki(db, actor, table["wiki_id"])
+            if wiki["workspace_id"] != workspace:
+                raise Refusal("INVALID_ARGUMENT", "Choose a Table in the Research outcome")
+            page, section, setting = self._wiki_table_scope(
+                db, actor, wiki, {"page_id": table["page_id"], "section": table["section"]},
+            )
+            if page["workspace_id"] != workspace:
+                # The Find out dossier is readable by the whole Wiki outcome.
+                raise Refusal("FORBIDDEN", "Table Research needs a page in the Wiki's outcome")
+            origin = {"page_id": page["id"], "section": section}
+            context = {"wiki_id": wiki["id"], **origin, "columns": setting["columns"],
+                       "page_kind": setting["filter"].get("page_kind")}
+            instructions = (
+                "Research options for this Table:\n\n```json\n" + _json(context) + "\n```\n\n"
+                "Reply in this dossier with your sourced findings. Use the raw knowledge.propose command "
+                "with target.wiki_id from the Table and target.topic_id from this Find out topic. "
+                "Give args.subject, words, why, and source={kind: message, ref: your findings message ID}. "
+                "Use placement={new_page: {name, kind}, section, field, value} for each field of a new option. "
+                "Use a page_id instead when updating an existing option. For every proposal set "
+                "args.offered_for to " + _json(origin) + ". Reply with the options and any open questions."
+            )
+            done_when = "The Table has sourced options to review."
+
+        if wiki is not None and wiki["mode"] == "learns":
+            researcher = self._wiki_researcher(db, wiki)
+            if researcher is None or researcher["id"] == actor:
+                raise Refusal("FORBIDDEN", RESEARCH_UNAVAILABLE)
+            recipient = researcher["id"]
+        else:
+            recipient = self._default_research_recipient(db, actor, workspace)
+        return self._open_research_dossier(db, actor, envelope["operation_id"], workspace, recipient,
+                                           query, instructions, done_when)
+
+    def _default_research_recipient(self, db, actor, workspace):
         researcher = self._research_agent(db, workspace)
         if researcher is None or actor == researcher:
             raise Refusal("FORBIDDEN", RESEARCH_UNAVAILABLE)
@@ -527,7 +589,9 @@ class Knowledge:
             (researcher,)).fetchone()
         if available is None:
             raise Refusal("FORBIDDEN", RESEARCH_UNAVAILABLE)
+        return researcher
 
+    def _open_research_dossier(self, db, actor, operation, workspace, researcher, query, instructions, done_when):
         topic_id = "t-" + uuid.uuid4().hex
         question = " ".join(query.split())
         title = "Find out: " + question
@@ -536,23 +600,22 @@ class Knowledge:
         heading = f"“{question}”" if question.startswith((">", "```", "~~~")) else question
         self._open_topic(db, actor, topic_id, workspace, title, [researcher],
                          Refusal("INVALID_ARGUMENT", "Give the Research query a title"))
-        result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, {
-            "body": heading + "\n\nRecord sourced facts in this dossier and a findings page in this outcome's Notebook. "
-                    "Reply here with the page and any open questions.",
+        result, affected = self._publish(db, actor, operation, topic_id, {
+            "body": heading + "\n\n" + instructions,
             "intent": "ask", "addressees": [researcher], "quotes": [], "attachments": [],
         })
         message = db.execute("SELECT * FROM messages WHERE id=?", (result["message_id"],)).fetchone()
         cover = self._record_cover(db, actor, message, {}, {
             "stands": "The researcher has the question.",
             "waiting": [], "payload": None,
-            "birth": {"nature": "Question", "done_when": "The outcome has sourced facts and a Notebook page with the findings."},
+            "birth": {"nature": "Question", "done_when": done_when},
         }, 1, tell=False)
         return result, affected + [{"kind": "acts", "id": topic_id, "version": cover}]
 
     def _knowledge_fact(self, db, actor, fact_id):
         row = db.execute(
             "SELECT id,workspace_id,topic_id,kind,state,pinned,revision,confirmed_by,confirmed_ms,wrong_by,wrong_ms,"
-            "about,field,section,value,date_ms "
+            "about,field,section,value,date_ms,superseded_by "
             "FROM knowledge_facts WHERE id=?",
             (_identifier(fact_id, "fact_id"),)).fetchone()
         if row is None:
@@ -602,7 +665,7 @@ class Knowledge:
         return {"kind": "knowledge", "id": fact_id, "version": revision}
 
     def _insert_knowledge_fact(self, db, actor, operation, workspace, topic_id, fields, sources, pinned, now,
-                               *, placement=(None, None, None, None), state="current", why=None, aside_reason=None):
+                               *, placement=(None, None, None, None), state="current", why=None, aside_reason=None, names=()):
         fact_id = "k-" + uuid.uuid4().hex
         db.execute("INSERT INTO knowledge_facts(id,workspace_id,topic_id,dossier_id,kind,subject,words,unchecked,"
                    "pinned,author_id,created_ms,about,field,section,value,state,why,aside_reason) "
@@ -610,6 +673,9 @@ class Knowledge:
                    (fact_id, workspace, topic_id, *fields, pinned, actor, now, *placement, state, why, aside_reason))
         db.executemany("INSERT INTO knowledge_sources(fact_id,kind,ref,label) VALUES (?,?,?,?)",
                        [(fact_id, kind, ref, label) for (kind, ref), label in sources.items()])
+        if names:
+            db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'marked_names','names',?)",
+                       (fact_id, _json(names)))
         detail = {"sources": [{"kind": kind, "ref": ref, "label": label}
                               for (kind, ref), label in sources.items()]}
         act = state if state in ("proposed", "suggested", "set_aside") else "added"
@@ -624,9 +690,12 @@ class Knowledge:
             raise Refusal("INVALID_ARGUMENT", "Name the new fact's topic")
         topic = self._topic(db, actor, target["topic_id"])
         workspace = self._workspace(db, actor, topic["workspace_id"])["id"]
-        fields, sources = self._knowledge_fields(db, actor, topic["id"], args)
+        names = _knowledge_names(args.get("names", []))
+        fields, sources = self._knowledge_fields(db, actor, topic["id"], {
+            key: value for key, value in args.items() if key != "names"
+        })
         fact_id, change = self._insert_knowledge_fact(db, actor, envelope["operation_id"], workspace,
-                                                      topic["id"], fields, sources, 0, _now_ms())
+                                                      topic["id"], fields, sources, 0, _now_ms(), names=names)
         self._signal_knowledge_topic(db, topic["id"])
         return _knowledge_result(fact_id, 1), [change]
 
@@ -656,6 +725,8 @@ class Knowledge:
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
                        "SELECT fact_id,rel,target_kind,? FROM knowledge_links WHERE target_kind='fact' "
                        "AND target_id=? AND rel='answers'", (new_id, fact["id"]))
+        elif fact["kind"] == "question" and fields[1] == "fact":
+            self._insert_answer_link(db, new_id, fact["id"])
         elif fact["kind"] != "question" and fields[1] != "question":
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
                        "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
@@ -694,8 +765,66 @@ class Knowledge:
         if fact["state"] == "retired":
             return _knowledge_result(fact["id"], fact["revision"], False), []
         db.execute("UPDATE knowledge_facts SET state='retired',revision=revision+1 WHERE id=?", (fact["id"],))
-        return self._change_knowledge_fact(db, actor, envelope, fact, "retired",
-                                           {"before": {"state": fact["state"]}, "after": {"state": "retired"}})
+        result, changes = self._change_knowledge_fact(
+            db, actor, envelope, fact, "retired",
+            {"before": {"state": fact["state"]}, "after": {"state": "retired"}},
+        )
+        questions = db.execute(
+            "SELECT q.id,q.kind,q.state,q.revision,q.superseded_by,q.workspace_id,q.topic_id,q.about,q.field "
+            "FROM knowledge_links link CROSS JOIN knowledge_facts q ON q.id=link.target_id "
+            "WHERE link.fact_id=? AND link.rel='answers' AND link.target_kind='fact' AND q.workspace_id=?",
+            (fact["id"], fact["workspace_id"]),
+        ).fetchall()
+        for question in questions:
+            changes.extend(self._answer_removed(db, actor, envelope, question,
+                                                self._question_closed_by_answer(db, question)))
+        return result, changes
+
+    @staticmethod
+    def _insert_answer_link(db, answer_id, question_id):
+        return db.execute(
+            "INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'answers','fact',?) "
+            "ON CONFLICT(fact_id,rel,target_kind,target_id) DO NOTHING", (answer_id, question_id),
+        ).rowcount
+
+    @staticmethod
+    def _question_closed_by_answer(db, question):
+        if question["kind"] != "question" or question["state"] != "superseded":
+            return False
+        return db.execute(
+            "SELECT 1 FROM knowledge_links WHERE fact_id=? AND rel='answers' AND target_kind='fact' AND target_id=?",
+            (question["superseded_by"], question["id"]),
+        ).fetchone() is not None
+
+    def _answer_removed(self, db, actor, envelope, question, was_closed):
+        if was_closed:
+            other = db.execute(
+                "SELECT f.id FROM knowledge_links link INDEXED BY knowledge_link_target "
+                "CROSS JOIN knowledge_facts f ON f.id=link.fact_id "
+                "WHERE link.target_kind='fact' AND link.target_id=? AND link.rel='answers' "
+                "AND f.workspace_id=? AND f.state IN ('current','wrong') ORDER BY f.state,f.id LIMIT 1",
+                (question["id"], question["workspace_id"]),
+            ).fetchone()
+            if other is None or question["superseded_by"] != other["id"]:
+                return self._set_question_answer(db, actor, envelope, question, other["id"] if other else None)
+        self._signal_question_answer(db, question)
+        return []
+
+    def _signal_question_answer(self, db, question):
+        self._signal_knowledge_topic(db, question["topic_id"])
+        if question["about"] is not None:
+            self._signal_wiki_page(db, question["about"], question["workspace_id"])
+
+    def _set_question_answer(self, db, actor, envelope, question, answer_id, *, now=None):
+        state = "superseded" if answer_id is not None else "current"
+        db.execute("UPDATE knowledge_facts SET state=?,superseded_by=?,revision=revision+1 WHERE id=?",
+                   (state, answer_id, question["id"]))
+        _, changes = self._change_knowledge_fact(
+            db, actor, envelope, question, "superseded" if answer_id is not None else "restored",
+            {"before": {"state": question["state"], "superseded_by": question["superseded_by"]},
+             "after": {"state": state, "superseded_by": answer_id}}, now=now,
+        )
+        return changes
 
     def _command_knowledge_recall(self, db, actor, envelope):
         args = envelope["args"]
@@ -776,19 +905,21 @@ class Knowledge:
         rel, target_kind = args["rel"], args["target_kind"]
         target_id = _identifier(args["target_id"], "target_id")
         linked = args.get("linked", True)
-        states = ("current", "wrong") if (rel, target_kind) == ("answers", "fact") and not linked else ("current",)
+        answers = (rel, target_kind) == ("answers", "fact")
+        states = ("current", "wrong", "superseded") if answers and not linked else ("current",)
         fact = self._knowledge_write_target(db, actor, envelope, states)
         if (rel, target_kind) == ("related", "fact") and target_id != fact["id"]:
             target = self._knowledge_fact(db, actor, target_id)
             if linked and target["state"] != "current":
                 raise Refusal("FACT_STATE", "Only current facts can be related")
-        elif (rel, target_kind) == ("answers", "fact"):
+        elif answers:
             target = self._knowledge_fact(db, actor, target_id)
             if target["workspace_id"] != fact["workspace_id"]:
                 raise Refusal("FORBIDDEN", "An answer and its question must be in the same outcome")
             if fact["kind"] == "question" or target["kind"] != "question":
                 raise Refusal("INVALID_ARGUMENT", "Link an answer to a question")
-            if linked and target["state"] != "current":
+            was_closed = self._question_closed_by_answer(db, target)
+            if linked and target["state"] != "current" and not was_closed:
                 raise Refusal("FACT_STATE", "An answer needs a current question")
         elif (rel, target_kind) == ("find_out", "dossier"):
             if fact["kind"] != "question":
@@ -809,13 +940,31 @@ class Knowledge:
         else:
             cursor = db.execute("DELETE FROM knowledge_links WHERE fact_id=? AND rel=? AND target_kind=? AND target_id=?",
                                 params)
+        closes_question = answers and linked and not was_closed and target["field"] is not None
         if not cursor.rowcount:
-            return _knowledge_result(fact["id"], fact["revision"], False), []
+            changes = self._set_question_answer(db, actor, envelope, target, fact["id"]) if closes_question else []
+            return _knowledge_result(fact["id"], fact["revision"], bool(changes)), changes
         db.execute("UPDATE knowledge_facts SET revision=revision+1 WHERE id=?", (fact["id"],))
         detail = {"rel": rel, "target_kind": target_kind, "target_id": target_id}
-        return self._change_knowledge_fact(
+        result, changes = self._change_knowledge_fact(
             db, actor, envelope, fact, "linked" if linked else "unlinked", detail,
             unlinked=target_id if not linked and rel == "linked_into" else None)
+        if answers:
+            if not linked:
+                changes.extend(self._answer_removed(db, actor, envelope, target, was_closed))
+            elif closes_question:
+                changes.extend(self._set_question_answer(db, actor, envelope, target, fact["id"]))
+            elif was_closed:
+                # Mark the new relationship so an earlier Record cannot undo it.
+                db.execute("UPDATE knowledge_facts SET revision=revision+1 WHERE id=?", (target_id,))
+                _, question_changes = self._change_knowledge_fact(
+                    db, actor, envelope, target, "linked",
+                    {"rel": "answers", "target_kind": "fact", "target_id": fact["id"]},
+                )
+                changes.extend(question_changes)
+            else:
+                self._signal_question_answer(db, target)
+        return result, changes
 
     def _command_knowledge_confirm(self, db, actor, envelope):
         if envelope["args"]:
@@ -884,11 +1033,11 @@ class Knowledge:
         return {"id": workspace["id"], "title": title, "title_truncated": truncated,
                 **self._outcome_color(db, actor, workspace["id"])}
 
-    def _knowledge_read_sources(self, db, actor, actor_kind, fact, limit):
+    def _knowledge_read_sources(self, db, actor, actor_kind, fact_id, limit):
         visible = []
         for source in db.execute(
             "SELECT kind,ref,label,revision,line_start,line_end FROM knowledge_sources WHERE fact_id=? ORDER BY kind,ref LIMIT ?",
-            (fact["id"], SOURCE_LIMIT),
+            (fact_id, SOURCE_LIMIT),
         ):
             projection = self._knowledge_source(db, actor, actor_kind, source)
             if projection is not None:
@@ -951,7 +1100,7 @@ class Knowledge:
 
     def _knowledge_list_fact(self, db, actor, actor_kind, fact, context, source_limit=2, *, with_history=True):
         item = self._knowledge_summary(fact, context)
-        item["sources"] = self._knowledge_read_sources(db, actor, actor_kind, fact, source_limit)
+        item["sources"] = self._knowledge_read_sources(db, actor, actor_kind, fact["id"], source_limit)
         previous = self._knowledge_predecessor(db, fact) if with_history else None
         item["supersedes"] = self._knowledge_summary(previous, ()) if previous else None
         return item

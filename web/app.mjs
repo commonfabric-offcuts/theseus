@@ -6509,7 +6509,7 @@ async function addDoneFiling({ notice, root, title, wikiOffer, current }) {
   if (bootstrap.actor_kind !== 'human') return;
   const scope = wikiFilingScope();
   const active = () => notice.isConnected && current() && scope.current();
-  const read = () => scope.read('wiki_dossier_wikis', { message_id: root, done_only: true, include_named_pages: false });
+  const read = () => scope.read('wiki_dossier_wikis', { message_id: root, done_only: true });
   try {
     if (!active()) return;
     let page = await read();
@@ -11246,7 +11246,11 @@ function closeTopicKnowledge() {
 function knowledgeControls(current) {
   return {
     current, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
-    wikiWriting: { api, bootstrap },
+    wikiWriting: { api, bootstrap, tell: (wiki, page, options) => {
+      if (current() && topic?.id === wiki.topic_id && !outcomeReached && !authorityReviewPending()) {
+        inline?.popWikiMessage(wiki, page, options);
+      }
+    } },
     read: async (name, args, signal, whileBusy) => checkedView(
       await api.view(name, args, { readClass: 'foreground', signal, whileBusy }), bootstrap.instance_id),
     envelope: command => {

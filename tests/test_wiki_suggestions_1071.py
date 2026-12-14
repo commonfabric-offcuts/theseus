@@ -19,11 +19,12 @@ class WikiSuggestionsCase(ReaderCase):
             args["from_suggestion"] = source
         return self.command("wiki.create", args, {"topic_id": "t1"}, actor=actor, op=op)
 
-    def propose(self, name, *, wiki=None, op=None, **fields):
+    def propose(self, name=None, *, wiki=None, op=None, **fields):
+        suggestion = {"new_wiki": {"name": name}} if name is not None else {}
         return self.command("knowledge.propose", {
             "subject": "Coast surveys", "words": "A survey counted ten shorebirds.",
             "why": "Outside Keeps", "source": {"kind": "message", "ref": self.opening["id"]},
-            "new_wiki": {"name": name}, **fields,
+            **suggestion, **fields,
         }, {"wiki_id": wiki or self.wiki, "topic_id": "t1"}, actor="agent-a", op=op)
 
     def suggestions(self, *, wiki=None, **args):
@@ -70,6 +71,41 @@ class WikiSuggestionsCase(ReaderCase):
         self.committed(self.propose("Shorebirds", wiki=other))
         self.assertEqual(self.suggestions()["items"][0]["count"], 2)
         self.assertEqual(self.suggestions(wiki=other)["items"][0]["count"], 1)
+
+    def record(self, fact):
+        return self.committed(self.command("knowledge.record_proposed", {
+            "facts": [{"fact_id": fact["fact_id"], "fact_revision": fact["fact_revision"]}],
+        }, {"wiki_id": self.wiki}))
+
+    def record_survey_page(self):
+        survey = self.committed(self.propose(placement={
+            "new_page": {"name": "Survey", "kind": "Project"},
+            "field": "Date", "section": "Observations",
+        }))
+        return self.record(survey)["created_page_ids"][0]
+
+    def test_new_wiki_suggestion_cannot_answer_an_open_question(self):
+        page = self.record_survey_page()
+        question = self.committed(self.propose(kind="question", words="How many shorebirds were counted?",
+                                              placement={"page_id": page, "field": "Count", "section": "Observations"}))
+        self.record(question)
+        before = self.states()
+
+        self.rejected(self.propose("Shorebirds", answers={"fact_id": question["fact_id"]}), "INVALID_ARGUMENT")
+        self.assertEqual(self.states(), before)
+        self.assertEqual(self.suggestions()["count"], 0)
+
+    def test_new_wiki_suggestion_cannot_be_a_table_offer(self):
+        page = self.record_survey_page()
+        table = {"page_id": page, "section": "Observations"}
+        self.committed(self.command("knowledge.page_view_set", {
+            "kind": "table", "section": table["section"], "columns": ["Date"],
+        }, {"page_id": page}, {"view_revision": 0}))
+        before = self.states()
+
+        self.rejected(self.propose("Shorebirds", offered_for=table), "INVALID_ARGUMENT")
+        self.assertEqual(self.states(), before)
+        self.assertEqual(self.suggestions()["count"], 0)
 
     def test_not_now_only_parks_facts_from_the_read_and_undo_brings_them_back(self):
         first = self.committed(self.propose("Shorebirds"))
