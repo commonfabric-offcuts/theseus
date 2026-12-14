@@ -95,24 +95,28 @@ class WikiNoteExcerpts:
                 excerpt = ''.join(lines[start - 1:end - 1]) + lines[end - 1].splitlines()[0]
                 self.excerpts[revision, start, end] = (
                     excerpt[:1024], excerpt not in self.current['body'],
-                    self._line_now(body, words, start - 1, end, excerpt, prefix, suffix))
+                    self._line_now(words, start - 1, end, prefix, suffix))
 
-    def _line_now(self, body, lines, start, end, excerpt, prefix, suffix):
-        # Overlapping unchanged ends can assign one copy to two source lines
-        # after an insertion or deletion. Only use an end outside that overlap.
-        shift = len(self.current_lines) - len(lines)
+    def _line_now(self, lines, start, end, prefix, suffix):
+        current = self.current_lines
+        shift = len(current) - len(lines)
+        common = min(len(lines), len(current))
         old_suffix = len(lines) - suffix
         new_suffix = old_suffix + shift
+
+        # Overlapping ends can assign one current copy to two saved lines.
+        # At an edit boundary, require the entire shorter note to match, or
+        # keep the citation inside an unchanged block with context on each side.
         if end <= prefix and (not shift or end <= min(old_suffix, new_suffix)):
-            return start + 1
+            if (not shift or prefix == common or
+                    (any(line.strip() for line in lines[:start]) and
+                     any(line.strip() for line in lines[end:prefix]))):
+                return start + 1
         if start >= old_suffix and (not shift or min(start, start + shift) >= prefix):
-            return start + shift + 1
-        current = self.current['body']
-        if excerpt and body.count(excerpt) == 1 and current.count(excerpt) == 1:
-            before = current[:current.index(excerpt)]
-            line = len((before + 'x').splitlines()) - 1
-            if line == len(before.splitlines()) and self.current_lines[line:line + end - start] == lines[start:end]:
-                return line + 1
+            if (not shift or suffix == common or
+                    (any(line.strip() for line in lines[old_suffix:start]) and
+                     any(line.strip() for line in lines[end:]))):
+                return start + shift + 1
         return None
 
     def read(self, row):

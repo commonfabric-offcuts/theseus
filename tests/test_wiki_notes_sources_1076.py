@@ -162,8 +162,8 @@ class WikiNotesSourcesCase(ReaderCase):
             (['New first line.', ''] + saved, 6, 7),
             (['North pier', green] + saved[2:], 4, 5),
             (saved[:3] + [green, 'End.'], None, 5),
-            (['North pier', lamp, 'More.', 'End.', 'South pier'], None, 4),
-            (['Introduction.', lamp, 'South pier, moved', lamp, 'End.', 'More.'], None, 5),
+            (['North pier', lamp, 'More.', 'End.', 'South pier'], None, None),
+            (['Introduction.', lamp, 'South pier, moved', lamp, 'End.', 'More.'], None, None),
         ], 3):
             with self.subTest(body=body):
                 self.committed(self.memory(self.note, body='\n'.join(body), revision=revision, actor='owner'))
@@ -171,7 +171,7 @@ class WikiNotesSourcesCase(ReaderCase):
                 self.assertEqual((rows[fact]['revision'], rows[fact]['line_start']), (3, 4))
                 self.assertEqual(rows[fact]['now'],
                                  expected and {'revision': revision + 1, 'line_start': expected})
-                self.assertEqual(rows[unique]['now'], {'revision': revision + 1, 'line_start': end})
+                self.assertEqual(rows[unique]['now'], end and {'revision': revision + 1, 'line_start': end})
 
     def test_deleting_an_adjacent_copy_leaves_both_source_lines_ambiguous(self):
         self.committed(self.memory(self.note, body='Start\nAmber\nAmber\nEnd', revision=2, actor='owner'))
@@ -181,6 +181,27 @@ class WikiNotesSourcesCase(ReaderCase):
         rows = {row['fact_id']: row['source'] for row in self.rows(self.queue())}
         self.assertIsNone(rows[first]['now'])
         self.assertIsNone(rows[second]['now'])
+
+    def test_replacing_a_passage_and_appending_a_copy_does_not_move_its_citation(self):
+        lamp, green = 'The lantern is amber.', 'The lantern is green.'
+        cases = [
+            (['South', lamp], ['South', green, 'North', lamp]),
+            (['North', lamp, 'South', lamp], ['North', lamp, 'South', green, 'West', lamp]),
+            (['South', 'Status', lamp], ['South', 'Status', green, '', 'North', 'Status', lamp]),
+        ]
+        for case, (saved, edited) in enumerate(cases):
+            with self.subTest(edited=edited):
+                revision = 2 + case * 2
+                self.committed(self.memory(self.note, body='\n'.join(saved), revision=revision, actor='owner'))
+                offered = self.offer(f'Offer {case}', revision=revision + 1, start=len(saved), end=len(saved))
+                recorded = self.offer(f'Record {case}', revision=revision + 1, start=len(saved), end=len(saved))
+                self.record([recorded], op=f'record-copied-note-{case}')
+                self.committed(self.memory(self.note, body='\n'.join(edited), revision=revision + 1, actor='owner'))
+                queues = {row['fact_id']: row['source'] for row in self.rows(self.queue())}
+                facts = {row['fact_id']: row['source'] for row in self.marks(include_source=True)['items']}
+                for citation in (queues[offered], facts[recorded]):
+                    self.assertEqual((citation['revision'], citation['line_start']), (revision + 1, len(saved)))
+                    self.assertIsNone(citation['now'])
 
     def test_notes_inputs_and_access_fail_closed(self):
         self.participation('other-reader', True)
