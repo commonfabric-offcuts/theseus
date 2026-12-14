@@ -13,11 +13,14 @@ const kindOf = mode => ({
   unalias: 'folder.place', undo: 'folder.place_undo', rename: 'folder.rename',
 })[mode];
 const topicWords = count => count === 1 ? '1 topic' : `${count} topics`;
-const keptAction = ({ outcome, envelope, mode, name, creationId }) => ({ workspaceId: outcome.id, envelope, mode, name, creationId });
+const keptKind = mode => mode === 'inside' ? 'folder.create' : kindOf(mode);
+const keptAction = ({ outcome, envelope, mode, name, creationId, anchors }) => ({
+  workspaceId: outcome.id, envelope, mode, name, creationId, anchors,
+});
 
 function restoredAction(saved, bootstrap) {
   const envelope = saved?.envelope, authority = envelope?.expected?.authority;
-  const kind = kindOf(saved?.mode);
+  const kind = keptKind(saved?.mode);
   if (typeof saved?.workspaceId !== 'string' || typeof envelope?.operation_id !== 'string' ||
       typeof kind !== 'string' || envelope.kind !== kind ||
       envelope.instance_id !== bootstrap.instance_id || envelope.target?.workspace_id !== saved.workspaceId ||
@@ -26,7 +29,9 @@ function restoredAction(saved, bootstrap) {
   if (kind === 'folder.rename' && (typeof envelope.target.folder_id !== 'string' ||
       typeof envelope.args?.name !== 'string' || !envelope.args.name.trim() ||
       !Number.isSafeInteger(envelope.expected.folder_revision))) return null;
-  return { outcome: { id: saved.workspaceId }, envelope, mode: saved.mode, name: saved.name, creationId: saved.creationId, restored: true };
+  const anchors = saved.mode === 'create' && Array.isArray(saved.anchors)
+    ? saved.anchors.slice(0, 500).filter(key => typeof key === 'string' && /^(folder|topic):.+$/s.test(key)) : [];
+  return { outcome: { id: saved.workspaceId }, envelope, mode: saved.mode, name: saved.name, creationId: saved.creationId, anchors, restored: true };
 }
 
 export function leavesPlacement({ before, after }, dest, scope) {
@@ -171,7 +176,7 @@ export class FolderSelection {
     if (!storage || !this.identity || this.outline.sessionFenced()) return false;
     const key = keptKey + this.identity;
     const action = this.pending, notice = this.undoNotice;
-    const pending = action && typeof kindOf(action.mode) === 'string' && keptAction(action);
+    const pending = action && typeof keptKind(action.mode) === 'string' && keptAction(action);
     const renames = this.deferredRenames.map(({ action }) => keptAction(action));
     const undo = notice?.change?.operationId && notice.expires > Date.now() && {
       workspaceId: notice.change.outcome.id, operationId: notice.change.operationId, words: notice.words, expires: notice.expires,
@@ -458,7 +463,8 @@ export class FolderSelection {
     if (!outcome || !topic_ids.length || !this.ready(handles)) return;
     const envelope = this.envelope(handles, kindOf(mode),
       { workspace_id: outcome.id }, mode === 'create' ? { name: 'New folder', topic_ids } : { mode, dest, topic_ids });
-    void this.submit({ outcome, envelope, mode, name });
+    const anchors = mode === 'create' ? this.outline.creationAnchors(outcome, selection?.source ?? this.anchor?.link) : undefined;
+    void this.submit({ outcome, envelope, mode, name, anchors });
   }
 
   ready(handles) {
@@ -676,9 +682,11 @@ export class FolderSelection {
     this.keep();
     this.presentUndo();
     await this.refresh(outcome, result);
-    if ((mode === 'create' || inside) && sameRun && !change.undone && handles === this.outline.handles) {
-      if (inside) outcome.folders.setOpen(outcome.folders.rows.get(result.folder.parent_id), true);
-      this.startRename({ handles, ...change });
+    const current = this.outline.outcomes.get(outcome.id);
+    if ((mode === 'create' || inside) && current && !change.undone && handles === this.outline.handles) {
+      if (inside && sameRun) current.folders.setOpen(current.folders.rows.get(result.folder.parent_id), true);
+      await this.outline.placeBeside(current, result.folder.parent_id, 'folder', result.folder.id, { after: action.anchors });
+      if (sameRun && !change.undone && handles === this.outline.handles) this.startRename({ handles, ...change, outcome: current });
     }
   }
 

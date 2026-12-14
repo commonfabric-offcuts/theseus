@@ -105,7 +105,7 @@ export class OutlineMenus {
     const items = [
       { key: 'new-folder', label: `New folder with ${ids.length} ${ids.length === 1 ? 'topic' : 'topics'}`, glyph: 'add',
         keys: selection.mac ? '⇧⌘N' : 'Ctrl+Shift+N', disabled,
-        act: () => sameSelection() && selection.place('create') },
+        act: () => sameSelection() && selection.place('create', null, null, { outcome, ids, source: row }) },
       { key: 'move', label: 'Move to', glyph: 'moveto', submenu: true, disabled,
         act: () => choices('move', 'Move to', 'move') },
       { key: 'alias', label: 'Alias in', glyph: 'link', submenu: true, disabled: disabled || !outcome.folders.rows.size,
@@ -254,7 +254,7 @@ export class OutlineMenus {
       await this.copyLink(link, handles, false);
       return;
     }
-    if (key === 'up' || key === 'down') return this.outline.moveTopic(topic.id, key === 'up' ? -1 : 1);
+    if (key === 'up' || key === 'down') return this.outline.moveTopic(topic.id, key === 'up' ? -1 : 1, opener);
     if (handles.route?.kind === 'topic' && handles.route.id === topic.id && handles.topicMenuAction &&
         await handles.topicMenuAction(topic, key, opener) !== false) return;
     if (this.outline.handles !== handles || handles.readable?.() === false) return;

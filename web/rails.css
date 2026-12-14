@@ -78,6 +78,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .outline[data-only=new] .ol-folder:not([data-folder-fresh]):has(>.ol-folder-body[hidden]){display:none}
 .outline[data-only=waiting] .ol-folder:not([data-folder-waiting])>.ol-folder-name[aria-expanded=false]{opacity:.55}
 @media(max-width:760px),(pointer:coarse){.ol-folder-name,.ol-topics .ol-folder-foot>.topic-group>summary{min-height:44px}}
+@media(max-width:760px){.ol-topics .topic-list .ol-folder-name{width:100%;max-width:none}}
 /* A pencil starts something new (item 305): a new topic beside an outcome's name, a new outcome beside the
    heading, the same glyph as New message. Quiet until its row has the pointer or the keys, or its title line
    is open; always shown where nothing hovers or on a phone's width; 44px to press everywhere. */

@@ -350,6 +350,7 @@ class Conversation:
             # Undo can release the reserved send, so this refusal stays unrecorded.
             raise Refusal("REPLY_SET_ASIDE", "This reply is set aside. Put it back before sending.", recorded=False)
         topic_id = snapshot["topic_id"]
+        placement = None
         if opening:
             existing = db.execute("SELECT version FROM topics WHERE id=?", (topic_id,)).fetchone()
             if existing is not None:
@@ -369,6 +370,9 @@ class Conversation:
                 raise Refusal("INVALID_ARGUMENT", "The opening belongs to a different workspace")
             self._open_topic(db, actor, topic_id, workspace_id, creation.get("title", ""), creation.get("participants", []),
                              Refusal("INVALID_ARGUMENT", "A topic needs a title"))
+            folder_id = creation.get("folder_id")
+            if folder_id is not None:
+                placement = self._place_opened_topic(db, workspace_id, topic_id, folder_id, envelope["operation_id"])
         source = snapshot["source_ref"]
         metadata = json.loads(submission["metadata"])
         visible_dossier = source["kind"] == "topic" and "reply_through" in metadata
@@ -379,6 +383,9 @@ class Conversation:
                 raise Refusal("REPLY_TOPIC_ARCHIVED", "The reply’s topic was archived. Review the destination before sending again.")
         self._resolve_reply(db, snapshot, topic_id)
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot)
+        if placement is not None:
+            result["placement"], folder_affected = placement
+            affected.extend(folder_affected)
         if not result.get("whisper"):
             from .ordinary_landing import review_verdict_advance
             topic = db.execute("SELECT * FROM topics WHERE id=?", (topic_id,)).fetchone()

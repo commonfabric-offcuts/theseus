@@ -1,4 +1,5 @@
 import { hasPlacement } from './topic-navigation.mjs';
+import { rowKey } from './outline-order.mjs';
 
 const TYPE = 'application/x-theseus-folder-topics';
 const TOPIC = 'a.nav-item[data-topic-id]';
@@ -46,7 +47,8 @@ export class FolderDrag {
       held = { ...selection, handles };
     }
     this.clear();
-    this.held = held;
+    this.held = { ...held, source: row };
+    held = this.held;
     transfer.clearData();
     transfer.setData(TYPE, folder ? 'folder' : 'topics');
     transfer.effectAllowed = folder ? 'move' : 'copyMove';
@@ -89,14 +91,19 @@ export class FolderDrag {
   destination(event) {
     const node = event.target, { outcome, ids } = this.held;
     if (node.closest?.('.ol-outcome') !== outcome.li || node.closest('[inert]')) return null;
-    if (this.held.folder) return this.folderDestination(event);
+    const level = this.outline.orderGroup(outcome, this.held.source);
+    const ordered = level && (!event.altKey || this.held.folder) ? this.mixedDestination(event, level) : null;
+    if (ordered) return ordered;
+    if (this.held.folder) return this.folderDestination(event, level);
     const name = node.closest('.ol-folder-name');
     if (name) {
       const folder = outcome.folders.rows.get(name.closest('.ol-folder')?.dataset.folderId);
+      if (level && !event.altKey && rowEdge(event.clientY, name.getBoundingClientRect())) return null;
       if (folder?.button === name) return { row: name, folder, style: 'inside', mode: event.altKey ? 'alias' : 'move' };
     }
     if (event.altKey) return null;
     if (node.closest('.ol-row') === outcome.row) return { row: outcome.row, style: 'inside', mode: 'move' };
+    if (level) return null;
     let row = node.closest(TOPIC);
     const list = row?.parentElement ?? node.closest('.topic-list');
     if (!list || !row && list !== node) return null;
@@ -123,7 +130,33 @@ export class FolderDrag {
     return ids.every(id => group.includes(id)) ? { row, group, style, mode: 'order' } : null;
   }
 
-  folderDestination(event) {
+  mixedDestination(event, level) {
+    const { source, folder, ids } = this.held;
+    const held = folder ? [level.key] : ids.map(id => rowKey('topic', id));
+    const group = [...level.rows].filter(([, row]) => row.getClientRects().length).map(([id]) => id);
+    if (!level.key || !held.every(id => group.includes(id))) return null;
+    const target = event.target.closest(`${TOPIC}, ${FOLDER}`);
+    let nearest = 7, destination = null;
+    for (const key of group) {
+      if (held.includes(key)) continue;
+      const row = level.rows.get(key);
+      const boundary = row.matches(FOLDER) ? row.closest('.ol-folder') : row;
+      let style;
+      if (row === target && row !== source) style = rowEdge(event.clientY, row.getBoundingClientRect());
+      else if (event.target === level.host) {
+        const { left, right, top, bottom } = boundary.getBoundingClientRect();
+        if (event.clientX < left || event.clientX > right) continue;
+        const distance = Math.min(Math.abs(event.clientY - top), Math.abs(event.clientY - bottom));
+        if (distance >= nearest) continue;
+        nearest = distance;
+        style = event.clientY < top ? 'before' : 'after';
+      }
+      if (style) destination = { row, boundary, style, mode: 'order', group, level, keys: held, key };
+    }
+    return destination;
+  }
+
+  folderDestination(event, level) {
     const node = event.target, { outcome, folder: moving, targets } = this.held;
     if (node.closest('.ol-row') === outcome.row) {
       if (moving.folder.parent_id === null) return null;
@@ -131,8 +164,11 @@ export class FolderDrag {
       return plan ? { row: outcome.row, plan, style: 'inside', mode: 'folder-move' } : null;
     }
     const beside = (folder, style) => {
+      if (level && moving.folder.parent_id === folder.folder.parent_id) return null;
       const plan = targets.beside(folder.folder.id, style === 'before');
-      return plan ? { row: folder.button, boundary: folder.box, plan, style, mode: 'folder-order' } : null;
+      const key = rowKey('folder', folder.folder.id);
+      const placement = level ? (style === 'before' ? { before: key } : { after: [key] }) : null;
+      return plan ? { row: folder.button, boundary: folder.box, plan, placement, style, mode: 'folder-order' } : null;
     };
     const row = node.closest(FOLDER);
     if (row) {
@@ -166,7 +202,7 @@ export class FolderDrag {
     this.paintTag(event);
     let to = this.destination(event);
     const line = this.linePosition(to);
-    if (to?.mode === 'folder-order' && !line) to = null;
+    if ((to?.mode === 'folder-order' || to?.level) && !line) to = null;
     this.target(to);
     this.line.hidden = !line;
     if (line) Object.assign(this.line.style, line);
@@ -180,7 +216,7 @@ export class FolderDrag {
     const { row, style } = to, before = style === 'before';
     const step = before ? 'previousElementSibling' : 'nextElementSibling';
     let boundary = to.boundary ?? row;
-    if (!before && to.mode === 'order') {
+    if (!before && to.mode === 'order' && row.dataset.topicId) {
       for (let child = row.nextElementSibling; child?.dataset.parentTopicId === row.dataset.topicId;
         child = child.nextElementSibling) {
         if (child.childElementCount && child.getClientRects().length) boundary = child;
@@ -217,12 +253,14 @@ export class FolderDrag {
   drop(event) {
     if (!this.current(event)) return;
     const to = this.destination(event), held = this.held;
-    const cue = to?.mode !== 'folder-order' || this.linePosition(to);
+    const cue = to?.mode !== 'folder-order' && !to?.level || this.linePosition(to);
     event.preventDefault();
     this.clear();
     if (!to || !cue || event.dataTransfer.getData(TYPE) !== (held.folder ? 'folder' : 'topics')) return;
-    if (held.folder) {
-      this.outline.folderMoves.move(held.outcome, held.folder, to.plan);
+    if (to.level) {
+      void this.outline.reorderDrop(held.outcome, to.group, to.keys, to.key, to.style === 'before', to.level);
+    } else if (held.folder) {
+      this.outline.folderMoves.move(held.outcome, held.folder, to.plan, to.placement);
     } else if (to.mode === 'order') {
       void this.outline.reorderDrop(held.outcome, to.group, held.ids, to.row.dataset.topicId, to.style === 'before');
     } else {

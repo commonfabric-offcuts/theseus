@@ -6,7 +6,7 @@
 // native rail checks (tests/outcome_rail_native.mjs) press the real keys.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { placeIn, arrangeItems, moved, toSave, orderOf, movedWords, scopeOf, OrderBook } from '../web/outline-order.mjs';
+import { placeIn, placeLevel, arrangeItems, entriesOf, levelScope, moved, toSave, orderOf, movedWords, scopeOf, OrderBook } from '../web/outline-order.mjs';
 import { keyAction, writing, KEY_WORDS, MESSAGE_KEY_WORDS, DOSSIER_RAIL_KEY_WORDS } from '../web/pane-keys.mjs';
 
 test('what the person placed keeps their order; what they never placed goes where Core lists it, after the one before it', () => {
@@ -35,6 +35,35 @@ test('a removed outcome or topic drops out, and an order from another device nam
   assert.deepEqual(arrangeItems(items, ['b', 'a']), [items[1], items[0]]);
   assert.equal(arrangeItems(items, ['b', 'a'])[0], items[1], 'the same item, not a copy');
   assert.deepEqual(arrangeItems(items, ['b']), items, 'a, never placed and listed first, stays first');
+});
+
+test('mixed orders keep a folder and topic with the same id distinct, in a scope for just their level', () => {
+  const entries = [{ kind: 'folder', id: 'one:two' }, { kind: 'topic', id: 'one:two' }];
+  const answer = { order: { entries, revision: 4 } };
+  const order = orderOf(answer, true);
+  assert.equal(order.level, true);
+  assert.equal(order.revision, 4);
+  assert.notEqual(order.ids[0], order.ids[1]);
+  assert.deepEqual(entriesOf(order.ids), entries);
+  assert.throws(() => orderOf(answer), /could not be confirmed/);
+  assert.throws(() => orderOf({ order: { entries: [entries[0], entries[0]], revision: 4 } }, true), /could not be confirmed/);
+  assert.throws(() => orderOf({ order: { entries: [{ kind: 'outcome', id: 'x' }], revision: 4 } }, true), /could not be confirmed/);
+  const book = new OrderBook();
+  book.learn(levelScope('one', null), order);
+  assert.deepEqual(book.ids(levelScope('one', null)), order.ids);
+  assert.deepEqual(book.ids(levelScope('one', 'two')), []);
+  assert.deepEqual(book.ids(scopeOf('one')), []);
+});
+
+test('new topics lead a personally ordered level and keep their saved position after a move', () => {
+  const folder = 'folder:projects', existing = 'topic:existing', older = 'topic:older';
+  const first = 'topic:first', latest = 'topic:latest';
+  const topics = [latest, first, existing, older];
+  assert.deepEqual(placeLevel([folder], topics, [existing, folder]), [latest, first, existing, older, folder]);
+  assert.deepEqual(placeLevel([folder], topics, [existing, first, folder]), [latest, existing, older, first, folder]);
+  assert.deepEqual(placeLevel([folder], [first], [folder]), [first, folder]);
+  assert.deepEqual(placeLevel([folder], topics, [existing]), [folder, latest, first, existing, older]);
+  assert.deepEqual(placeLevel([folder], topics, []), [folder, latest, first, existing, older]);
 });
 
 test('a move trades places with the neighbour on screen, and is refused at either end', () => {

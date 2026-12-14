@@ -66,6 +66,24 @@ test('1165 a newer navigation before creation confirmation owns destination and 
   assert.deepEqual(f.opened, [{ kind: 'topic', id: 'later' }]); assert.equal(f.doc.activeElement, later); assert.equal(f.sheet.open, false);
 });
 
+test('1165 navigation during placement closes the submitted title without reopening the created topic', async t => {
+  const order = deferred();
+  const f = fixture(t, { placeBeside: () => order.promise });
+  f.press('Enter'); await settle();
+  await f.choose({ kind: 'topic', id: 'later' });
+  order.resolve(); await settle();
+  assert.deepEqual(f.opened, [{ kind: 'topic', id: 'later' }]);
+  assert.equal(f.input(), null);
+});
+
+test('1165 placement failure still opens the confirmed topic for writing', async t => {
+  const f = fixture(t, { placeBeside: async () => { throw Error('Ordering unavailable'); } });
+  f.press('Enter'); await settle();
+  assert.deepEqual(f.opened, [{ kind: 'topic', id: 'made', act: 'topic-write' }]);
+  assert.equal(f.doc.activeElement, f.field);
+  assert.equal(f.input(), null);
+});
+
 test('1165 a late refusal after newer navigation cannot steal focus', async t => {
   const gate = deferred(); const f = fixture(t, { answer: () => gate.promise }); f.press('Enter');
   await f.choose({ kind: 'topic', id: 'later' }); const later = f.doc.createElement('button'); f.doc.body.append(later); later.focus();

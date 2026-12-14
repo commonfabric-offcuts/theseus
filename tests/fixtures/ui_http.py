@@ -1228,19 +1228,24 @@ def main():
                             {"topic_id": topic_id}, {"draft_revision": 1})
                         answer = command("topic.create_and_send", prefix + "-send", {"submission_id": prefix + "-submission"}, {"topic_id": topic_id})
                     elif freshness and request["method"] == "order_as":
-                        # The order one viewer keeps (outline_order.py): with "ids", placed
+                        # The order one viewer keeps (outline_order.py): with "ids" or folder "entries", placed
                         # through the real Store as them ("actor", the person by default), at
                         # the revision they hold; then read back as they read it.
                         who = request.get("actor") or actor
                         within = request.get("workspace_id")
+                        folder_id = request.get("folder_id")
+                        target = {"workspace_id": within} if within else {}
+                        view_args = {**target, "limit": 1}
+                        if folder_id:
+                            target["folder_id"] = folder_id
+                            view_args.update(folder_id=folder_id, order_scope="level")
 
                         def held():
-                            if within:
-                                return store().view(who, "workspace_topics", {"workspace_id": within, "limit": 1})["order"]
-                            return store().view(who, "workspaces", {"limit": 1})["order"]
-                        if "ids" in request:
-                            command("outline.order_set", request["operation_id"], {"ids": request["ids"]},
-                                    {"workspace_id": within} if within else {}, {"order_revision": held()["revision"]}, sender=who)
+                            return store().view(who, "workspace_topics" if within else "workspaces", view_args)["order"]
+                        key = "entries" if folder_id else "ids"
+                        if key in request:
+                            command("outline.order_set", request["operation_id"], {key: request[key]},
+                                    target, {"order_revision": held()["revision"]}, sender=who)
                         answer = held()
                     elif freshness and request["method"] == "navigation_workspaces":
                         answer = [command("workspace.create", "navigation-workspace-" + item["id"], item)
