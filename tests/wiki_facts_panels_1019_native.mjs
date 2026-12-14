@@ -42,15 +42,61 @@ try {
     const frame = page.locator('.wiki-page-frame');
     await frame.getByRole('complementary', { name: 'Wiki Contents' }).waitFor();
     assert.ok(!reads.some(call => footerViews.has(call.name)));
-    await press(frame.getByRole('button', { name: /^Main Harbor/ }));
     const about = frame.getByRole('region', { name: 'About pinned facts' });
     const prose = frame.locator('.wiki-section-prose');
     const footer = frame.locator('.wiki-page-footer');
     const dossiers = footer.getByText('Work on this (1 dossier ↗)', { exact: true });
+    const firstSentence = prose.getByRole('button', { name: 'Spare fuel is stored inland.', exact: true });
+    const isAboutPins = request => {
+      if (new URL(request.url()).pathname !== '/api/view') return false;
+      const { name, args } = request.postDataJSON();
+      return name === 'knowledge_page' && args.page_id === seeded.page && args.pinned === true && args.section === 'About';
+    };
+    let releaseFirstPins;
+    const heldFirstPins = new Promise(resolve => { releaseFirstPins = resolve; });
+    const deferFirstPins = async route => {
+      if (!isAboutPins(route.request())) return route.continue();
+      const response = await route.fetch();
+      await heldFirstPins;
+      return route.fulfill({ response });
+    };
+    await page.route('**/api/view', deferFirstPins);
+    try {
+      await press(frame.getByRole('button', { name: /^Main Harbor/ }));
+      await firstSentence.scrollIntoViewIfNeeded();
+      const point = await firstSentence.evaluate(node => {
+        for (const rect of node.getClientRects()) {
+          const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+          if (node.contains(document.elementFromPoint(x, y))) return { x, y };
+        }
+        return null;
+      });
+      assert.ok(point);
+      await page.mouse.move(point.x, point.y);
+      await page.mouse.down();
+      try {
+        const firstPins = page.waitForResponse(response => isAboutPins(response.request()));
+        releaseFirstPins();
+        await (await firstPins).finished();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(await about.isVisible(), false, 'the first pins response waits for the held sentence');
+        assert.equal(await firstSentence.evaluate((node, at) => node.contains(document.elementFromPoint(at.x, at.y)), point),
+          true, 'the first pins response cannot move a held prose sentence');
+      } finally {
+        await page.mouse.up();
+      }
+      const openedFact = frame.getByRole('dialog', { name: 'Fact card' });
+      await openedFact.getByText('Spare fuel is stored inland.', { exact: true }).waitFor();
+      await openedFact.getByRole('button', { name: 'Close', exact: true }).click();
+      await openedFact.waitFor({ state: 'hidden' });
+    } finally {
+      releaseFirstPins();
+      await page.unroute('**/api/view', deferFirstPins);
+    }
     await about.getByRole('button', { name: 'Every hour', exact: true }).waitFor();
     assert.equal(await about.locator('.wiki-pinned-row').count(), 1);
     assert.equal(await about.locator('.wiki-pin-mark').count(), 1);
-    await prose.getByRole('button', { name: 'Spare fuel is stored inland.', exact: true }).waitFor();
+    await firstSentence.waitFor();
     assert.equal(await prose.getByText('Harbor ferries cross every hour.', { exact: true }).count(), 0, 'a pinned fact shows only in the panel');
     await dossiers.waitFor();
     assert.deepEqual(reads.filter(call => footerViews.has(call.name)).map(call => call.name), ['knowledge_page_dossiers']);
