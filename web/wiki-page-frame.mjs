@@ -308,7 +308,7 @@ export class WikiPageFrame {
       await this.refresh();
     } catch {
       if (this.active()) {
-        this.contentsStatus.replaceChildren(this.button('Retry Wiki refresh', () => this.refreshAfterProposalChange()));
+        this.contentsStatus.replaceChildren(this.button('Retry Wiki update', () => this.refreshAfterProposalChange()));
       }
     }
   }
