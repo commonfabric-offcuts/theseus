@@ -1005,11 +1005,13 @@ export class WikiPageFrame {
       let questionFocus, opener, openerList, retained, nameFocus;
       if (!cursor) {
         if (refresh && !await this.canPaintWikiList(list, current)) return;
-        const keeper = this.wiki.keeper;
         const snapshot = JSON.stringify([answer.items.map(({ thread_count, ...fact }) => fact),
-          answer.next_cursor, keeper?.id, keeper?.name]);
+          answer.next_cursor]);
         if (refresh && !cancelledMore && !this.sectionHasLaterPage && snapshot === this.sectionSnapshot) {
-          for (const fact of answer.items) this.updateFactDiscussion(fact, countedAt);
+          for (const fact of answer.items) {
+            this.updateFactDiscussion(fact, countedAt);
+            if (fact.answer_options) this.questionRows.get(fact.fact_id)?.update(fact, false);
+          }
           if (answer.items.length) await loadWikiPinnedFacts(this, list, args, read);
           if (this.card.cardSnapshot) await this.card.rereadCard(read);
           return;
