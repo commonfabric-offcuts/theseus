@@ -37,6 +37,15 @@ def restart_argv(recorded, extra):
     return argv
 
 
+def restart_context(last):
+    source_path = last / 'source.json'
+    source = json.loads(source_path.read_text()) if source_path.exists() else None
+    if source is not None and not isinstance(source, dict):
+        raise ValueError('the recorded runner source must be an object')
+    next_number = int(last.name.rpartition('-')[2]) + 1
+    return source, last.with_name(f'run-runner-{next_number:02d}')
+
+
 def main(extra):
     sys.path.insert(0, str(KIT))
     import config as landing
@@ -56,9 +65,8 @@ def main(extra):
     assert json.loads(final).get('status') in ('stopped', 'fatal_unsaved', 'exited', 'ownership_lost'), final
     prev_pid = json.loads((last / 'pid.json').read_text())['pid']
     assert deployment.identity(prev_pid) is None, 'the previous runner is still alive'
-    source = json.loads((last / 'source.json').read_text()) if (last / 'source.json').exists() else None
     argv = restart_argv(launch['argv'], extra)
-    run_dir = config.instance / ('run-runner-%02d' % (int(last.name.rsplit('-', 1)[1]) + 1))
+    source, run_dir = restart_context(last)
     print('previous', last.name, 'pid', prev_pid, '| new', run_dir.name, '| argv tail', argv[-8:])
     proc = deployment.start(config, launch['revision'], argv, run_dir,
                             {'pid': prev_pid, 'restarted_from': last.name, 'extra': extra}, source=source)

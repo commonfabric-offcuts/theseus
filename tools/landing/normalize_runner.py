@@ -27,7 +27,7 @@ KIT = pathlib.Path(__file__).resolve().parent
 CHECK = '--check' in sys.argv
 sys.path.insert(0, str(KIT))
 import config as landing  # noqa: E402
-from start_runner_with import restart_argv, validate_argv  # noqa: E402
+from start_runner_with import restart_argv, restart_context, validate_argv  # noqa: E402
 CO = pathlib.Path(landing.get('coordinator'))
 guard = json.loads((CO / landing.get('guard')).read_text())
 assert hashlib.sha256(pathlib.Path(guard['tool']).read_bytes()).hexdigest() == guard['tool_sha256']
@@ -35,6 +35,7 @@ for relative, digest in guard['verified_file_sha256'].items():
     assert hashlib.sha256((pathlib.Path(guard['checkout']) / relative).read_bytes()).hexdigest() == digest
 sys.path.insert(0, guard['checkout'])
 from tools import deploy as deployment  # noqa: E402
+
 
 def say(state, code, **fields):
     print(json.dumps(dict(state=state, **fields)))
@@ -46,6 +47,8 @@ try:
     template = getattr(config, 'seat_template', None)
     if template is not None and not isinstance(template, str):
         raise ValueError('seat_template must be a string or omitted')
+    if template and template.startswith('--'):
+        raise ValueError('seat_template must be a value')
     extra = ['--seat-template', template] if template else []
     starter = KIT / 'start_runner_with.py'
     restart = ['/usr/bin/python3', '-I', str(starter), *extra]
@@ -78,12 +81,13 @@ try:
     launch = json.loads((last / 'launch.json').read_text())
     if not isinstance(launch.get('revision'), str) or not launch['revision']:
         raise ValueError('the recorded launch revision is missing')
-    if restart_argv(launch['argv'], extra)[1:] != planned:
+    if restart_argv(launch['argv'], extra) != supervisor:
         raise ValueError('the recorded restart argv does not match the deploy plan')
+    restart_context(last)
     record = json.loads((last / 'pid.json').read_text())
     if record['pid'] != pid:
         raise ValueError('the resumed supervisor does not match the latest run record')
-except (deployment.Refused, OSError, AttributeError, KeyError, TypeError, ValueError) as error:
+except (deployment.Refused, OSError, AttributeError, IndexError, KeyError, TypeError, ValueError) as error:
     say('REFUSED', 2, why=f'invalid restart command: {error}')
 
 hold = pathlib.Path(landing.get('work')) / '.runner-hold'

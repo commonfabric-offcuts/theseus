@@ -1728,7 +1728,7 @@ class RunnerNormalization(Seat):
         tools.mkdir(parents=True)
         (tools / '__init__.py').touch()
         deploy = tools / 'deploy.py'
-        deploy.write_text(
+        deploy_source = (
             "import json, os, sys, time\n"
             "from pathlib import Path\n"
             "from types import SimpleNamespace\n"
@@ -1767,11 +1767,12 @@ class RunnerNormalization(Seat):
             "config = load_config(os.environ['FIXTURE_NORMALIZE_CONFIG'])\n"
             "if Path(sys.argv[0]).name == 'normalize_runner.py': os.kill = kill\n"
             "if Path(sys.argv[0]).name == 'start_runner_with.py': time.sleep = lambda seconds: None\n"
-        )
+        ).encode()
+        deploy.write_bytes(deploy_source)
         self.coordinator = Path(self.settings['coordinator'])
         (self.coordinator / self.settings['guard']).write_text(json.dumps({
             'checkout': str(guard_dir), 'tool': str(deploy),
-            'tool_sha256': hashlib.sha256(deploy.read_bytes()).hexdigest(), 'verified_file_sha256': {},
+            'tool_sha256': hashlib.sha256(deploy_source).hexdigest(), 'verified_file_sha256': {},
         }))
         self.work = Path(self.settings['work'])
         self.config_path = self.coordinator / 'deploy-trains.json'
@@ -1795,12 +1796,15 @@ class RunnerNormalization(Seat):
             recorded.append('--seat-template')
         if invalid == 'different plan':
             recorded[5] = '999'
+        if invalid == 'different interpreter':
+            recorded[0] = '/missing/python'
         self.config_path.write_text(json.dumps({
             'instance': self.settings['instance'], 'seat_template': template,
             'planned': planned, 'resumed': resumed,
         }))
         (self.previous / 'launch.json').write_text(json.dumps({'revision': 'approved-source', 'argv': recorded}))
-        (self.previous / 'source.json').write_text('{"root": "fixture-export"}')
+        source = 'invalid-json' if invalid == 'source' else '{"root": "fixture-export"}'
+        (self.previous / 'source.json').write_text(source)
         (self.previous / 'pid.json').write_text('{"pid": 4242}')
         (self.previous / 'stdout.log').write_text('{"status":"ready"}\n')
         for name in ('sent-term', 'next-argv.json', 'next-extra.json'):
@@ -1832,11 +1836,20 @@ class RunnerNormalization(Seat):
                 self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
                 self.assertEqual(json.loads(check.stdout), {'state': 'VISIBLE', 'supervisor': 4343})
 
-    def test_bad_argv_refuses_before_hold_or_term(self):
-        for template, invalid in ((False, None), (3, None), ('a\0b', None), (None, 'planned'),
-                                  (None, 'recorded'), (None, 'missing value'), (None, 'different plan')):
+    def test_bad_restart_data_refuses_before_hold_or_term(self):
+        for template, invalid in ((False, None), (3, None), ('a\0b', None), ('--invalid', None),
+                                  (None, 'planned'),
+                                  (None, 'recorded'), (None, 'missing value'), (None, 'different plan'),
+                                  (None, 'different interpreter'), (None, 'source'),
+                                  (None, 'no run'), (None, 'malformed run')):
             with self.subTest(template=template, invalid=invalid):
                 self.reset_runner(template, invalid=invalid)
+                moved_run = {
+                    'no run': 'archived-run-runner-01',
+                    'malformed run': 'run-runner-invalid',
+                }.get(invalid)
+                if moved_run:
+                    self.previous.rename(self.previous.with_name(moved_run))
                 self.hold.write_text('held by the landing')
                 os.utime(self.hold, ns=(10_000_000_000, 10_000_000_000))
                 before = self.hold.stat().st_mtime_ns
@@ -1851,6 +1864,8 @@ class RunnerNormalization(Seat):
                     self.assertFalse((self.work / 'next-argv.json').exists())
                 finally:
                     self.hold.unlink()
+                    if moved_run:
+                        self.previous.with_name(moved_run).rename(self.previous)
 
 
 class RunnerVisible(unittest.TestCase):
