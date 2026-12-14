@@ -13,6 +13,15 @@ const { control, exit, errors } = fixtureControl(fixture);
 const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), engine, verified: [], pageErrors: [] };
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQLi74DwADyQIG7GFyVwAAAABJRU5ErkJggg==';
 let browser, activePage;
+const pageReads = new WeakMap();
+const finishReads = async page => {
+  // Let same-origin reads settle before tearing down the document. WebKit can
+  // report a cancelled startup read as an access-control error during reload.
+  const reads = pageReads.get(page);
+  const expires = Date.now() + 4000;
+  while (reads.size && Date.now() < expires) await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(reads.size, 0, 'Wiki fixture still has reads in progress before navigation');
+};
 try {
   const { origin } = await control({ method: 'ready' });
   const { wiki, owner } = await control({ method: 'wiki_frame_setup' });
@@ -23,6 +32,13 @@ try {
     activePage = page;
     await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
     page.setDefaultTimeout(9000);
+    const pending = new Set();
+    pageReads.set(page, pending);
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/view') pending.add(request);
+    });
+    page.on('requestfinished', request => pending.delete(request));
+    page.on('requestfailed', request => pending.delete(request));
     page.on('pageerror', error => report.pageErrors.push({ message: error.message, stack: error.stack, phase: report.phase }));
     return page;
   };
@@ -128,6 +144,8 @@ try {
   await name.press(shortcut);
   await sheet.getByText('Image confirmation was interrupted.', { exact: true }).waitFor();
   assert.equal(report.interruptedUpload.status, 'committed', JSON.stringify(report.interruptedUpload));
+  await finishReads(page);
+  report.phase = 'desktop recovery';
   await site(page);
   await open.click();
   await sheet.waitFor();
@@ -163,6 +181,7 @@ try {
   const retired = await view('memory_current', { item_id: made.notes_page_id });
   assert.ok(retired.deleted || retired.error?.code === 'PAGE_DELETED', JSON.stringify(retired));
   report.verified.push('Undo retires the created page and Notes and preserves the original page');
+  await finishReads(page);
   await page.close();
 
   const phone = await wikiUI(390, 750);
@@ -192,6 +211,7 @@ try {
   assert.ok(Math.abs(before.y - bottom.y) < 1);
   await phoneSheet.getByLabel('Name', { exact: true }).press('Escape');
   await phoneSheet.waitFor({ state: 'hidden' });
+  await finishReads(phone);
   await phone.close();
   report.verified.push('The 390 px sheet fills the viewport, keeps Create at the bottom and closes with Escape');
 
@@ -217,6 +237,7 @@ try {
   await recoverySheet.getByLabel('Other kind').fill('Logbook');
   await recoverySheet.getByRole('button', { name: 'Create page', exact: true }).click();
   await recoverySheet.getByText('Create confirmation was interrupted.', { exact: true }).waitFor();
+  await finishReads(recovery);
   await control({ method: 'epoch', epoch: 'wiki-1020-restored-epoch', complete: false });
   await site(recovery);
   await recoveryOpen.click();
@@ -230,6 +251,7 @@ try {
   await recoverySheet.waitFor();
   assert.equal(await recoveryName.inputValue(), '');
   assert.equal(attempts.length, 1);
+  await finishReads(recovery);
   await recovery.close();
   assert.deepEqual(report.pageErrors, []);
   report.verified.push('After an authority change, an unknown Create can be set aside without sending it again');
