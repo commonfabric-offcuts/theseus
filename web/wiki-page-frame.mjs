@@ -1096,7 +1096,8 @@ export class WikiPageFrame {
     }
     const button = host.querySelector(`[data-subject="${subject.kind}:${CSS.escape(subject.ref)}"]`);
     if (!current() || !button || button.hidden) return false;
-    await this.discussions.open(button.parentElement, button, subject);
+    const discussionHost = subject.kind === 'file' ? button.parentElement : row.lastElementChild;
+    await this.discussions.open(discussionHost, button, subject);
     if (!current() || !button.isConnected || this.discussions.active?.button !== button) return false;
     button.scrollIntoView({ block: 'nearest' });
     button.focus({ preventScroll: true });
