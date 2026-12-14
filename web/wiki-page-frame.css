@@ -72,6 +72,7 @@
   border-radius: 50%;
 }
 .wiki-page-avatar { width: 2.65rem; height: 2.65rem; font-size: .9rem; }
+.wiki-page-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .wiki-page-actions {
   margin-inline-start: auto;
   display: flex;

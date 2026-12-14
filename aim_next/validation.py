@@ -35,6 +35,8 @@ COMMANDS = {
     "knowledge.research": "_command_knowledge_research",
     "knowledge.research_agent": "_command_knowledge_research_agent",
     "knowledge.page_create": "_command_knowledge_page_create",
+    "knowledge.wiki_page_create": "_command_knowledge_wiki_page_create",
+    "knowledge.wiki_page_create_undo": "_command_knowledge_wiki_page_create_undo",
     "knowledge.page_notes_open": "_command_knowledge_page_notes_open",
     "knowledge.page_notes_pause": "_command_knowledge_page_notes_pause",
     "knowledge.page_rename": "_command_knowledge_page_rename",
@@ -291,7 +293,8 @@ EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = EXPECTED["knowledge.r
 EXPECTED["knowledge.page_notes_open"] = set()
 EXPECTED["knowledge.page_notes_pause"] = {"item_revision"}
 REQUIRED_EXPECTED["knowledge.page_notes_pause"] = "item_revision"
-for kind in ("knowledge.page_create", "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done",
+for kind in ("knowledge.page_create", "knowledge.wiki_page_create", "knowledge.wiki_page_create_undo",
+             "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done",
              "knowledge.propose", "knowledge.record_proposed", "knowledge.record_undo",
              "knowledge.research_agent", "knowledge.task_add", "knowledge.wiki_questions"):
     EXPECTED[kind] = set()
@@ -329,7 +332,7 @@ VIEWS = {
     "knowledge_page_mentions_in": {"page_id", "cursor", "limit"},
     "knowledge_page_note_mentions": {"page_id", "cursor", "limit"},
     "knowledge_page_dossiers": {"page_id", "cursor", "limit"},
-    "knowledge_page_duplicates": {"workspace_id", "name", "limit"},
+    "knowledge_page_duplicates": {"workspace_id", "name", "limit", "prefix", "wiki_id"},
     "knowledge_page_kinds": {"workspace_id", "cursor", "limit"},
     "knowledge_proposed": {"wiki_id", "tonight", "set_aside", "query", "dossier_id", "include_named_pages", "cursor", "limit"},
     "wiki_dossier_offer": {"wiki_id", "message_id"},

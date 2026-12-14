@@ -216,6 +216,8 @@ sources, author and original topic when placed or moved.
 | Command | Target | Arguments |
 | --- | --- | --- |
 | `knowledge.page_create` | `{topic_id}` | `name`, `kind` |
+| `knowledge.wiki_page_create` | `{wiki_id}` | `name`, `kind`, `allow_duplicate`, `instructions`, `attachments`, `photo_ref` |
+| `knowledge.wiki_page_create_undo` | `{wiki_id, operation_id}` | None |
 | `knowledge.page_rename` | `{page_id}` | `name` |
 | `knowledge.page_retire` | `{page_id}` | None |
 | `knowledge.page_done` | `{page_id}` | `done` (boolean) |
@@ -237,6 +239,15 @@ projections and fact history commit together. Placement writes a `placed`
 act with the before and after page, field, section and value. A repeat with
 the same placement and current revision changes nothing.
 
+Creating from Wiki Contents adds the page to that Wiki and makes its Notes in
+the same command. The Notes start with the optional instructions and their
+attachments. The photo, if present, must name an image in those attachments.
+An exact current name or a current name that begins with the same whole words
+requires `allow_duplicate: true`. Undo names the creator's recorded operation
+and retires both the page and its Notes together if they still match what was
+created. An edited page, edited Notes, or a page used by another Wiki, a fact,
+or a current Notebook revision keeps its work.
+
 `knowledge_page` takes `page_id` and returns `page` plus paged `items`
 with the readable fact values and their revisions. Pass `history: true` to
 include replaced, retired and disputed facts. `knowledge_page_duplicates`
@@ -245,6 +256,9 @@ takes `workspace_id` and `name` and returns matching `pages` and current
 indicates capped results or a search budget reached. `knowledge_page_kinds`
 returns the paged distinct kinds used in one outcome. These reads are
 explicit and add no work to topic open.
+Pass `prefix: true` to duplicate lookup for the New page sheet's current
+whole-word name check. With `wiki_id`, each matching page also names a Wiki
+it can open in. The selected Wiki wins when it already holds the page.
 
 ## Wiki records and reading modes
 
