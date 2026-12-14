@@ -124,7 +124,7 @@ class WikiPageFrameCase(ReaderCase):
         for fact, count in ((discussed, 1), (quiet, 0)):
             thread = view('agent-a', 'knowledge_subject_messages', {'topic_id': 't1', 'kind': 'fact', 'ref': fact})
             self.assertEqual(thread['thread_count'], count)
-        counted = [sql for sql in statements if 'WITH RECURSIVE ancestors(ref,id,parent)' in sql]
+        counted = [sql for sql in statements if 'ancestors(ref,id,parent) AS (' in sql]
         self.assertEqual(len(counted), 1)
         db, _ = _connect(self.path)
         try:

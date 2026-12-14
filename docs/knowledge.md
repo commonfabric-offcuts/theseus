@@ -963,8 +963,11 @@ array of up to 50 media IDs from the visible file cards. Its `counts`
 object maps each currently readable ID to the same dossier count as
 `knowledge_subject_messages`, including zero. Duplicate IDs have one entry,
 and unknown or unreadable files have no entry. Counts are computed on demand
-through the subject index. The file panel requests them after its cards
-paint and when their discussions change.
+through the subject index. The fact card groups file badges by discussion
+topic and requests counts after the files appear. A fact's origin topic is
+the discussion scope for its file sources. A readable file with zero
+discussions keeps its quiet reply control. A source file needs a readable
+message carrier in that topic to have a reply control.
 
 Feed messages with visible subjects carry a `subjects` array. Each entry
 has `kind` and `ref`. Data subjects also have the current `title` for the

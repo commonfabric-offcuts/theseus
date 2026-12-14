@@ -8379,6 +8379,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     fileChange: (id, seq) => {
       shell.filesChanged(id, seq);
       if (id === topic.id) topicSharedLinks?.refresh();
+      topicKnowledge?.wikiFrame?.discussions?.refreshFilesFrom(id);
     },
     messageChange: (id, seq) => shell.messageEdited(id, seq),
     fileWorkspaceChange: (id, seq) => shell.fileWorkspaceChanged(id, seq),
@@ -8415,6 +8416,8 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       }
       return [
         ...(item.resource_kind === 'workspace' ? [{ key: 'workspace_members', version: item.version }] : []),
+        ...(item.resource_kind === 'topic' && topicKnowledge?.wikiFrame?.pageId
+          ? [{ key: 'wiki_discussions', version: item.seq }] : []),
         ...views.keys(item),
       ];
     }, refreshKeys, status: updateStatus, live,
@@ -8426,6 +8429,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     refresh: async (key, version, read, current) => {
       if (key === 'knowledge') { await topicKnowledge?.reread(read); return true; }
       if (key === 'knowledge_card') { await topicKnowledge?.rereadCard(read); return true; }
+      if (key === 'wiki_discussions') { await topicKnowledge?.wikiFrame?.refreshDiscussions(read); return true; }
       if (key === 'actors') {
         if (version > 0) {
           // An actor change can affect the enabled roster without a team or topic edit.

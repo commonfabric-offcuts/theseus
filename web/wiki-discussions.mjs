@@ -37,8 +37,10 @@ export class WikiDiscussions {
     });
   }
 
-  fileCountsReady() {
-    return this.fileCountsQueued ?? this.fileCountsReading;
+  async fileCountsReady() {
+    while (this.fileCountsQueued || this.fileCountsReading) {
+      await (this.fileCountsQueued ?? this.fileCountsReading);
+    }
   }
 
   async readFileCounts() {
@@ -84,6 +86,17 @@ export class WikiDiscussions {
         }
       }
     }
+  }
+
+  refreshFilesFrom(topicId) {
+    const buttons = this.frame.host.querySelectorAll('.wiki-discussion-button');
+    if ([...buttons].some(button => this.fileSubjects.get(button)?.topicId === topicId)) {
+      void this.refreshFileCounts();
+    }
+  }
+
+  async reread() {
+    if (this.active?.current()) await this.load(this.active);
   }
 
   paintCount(button, count, label) {
@@ -153,7 +166,7 @@ export class WikiDiscussions {
 
   async open(row, button, subject) {
     const opening = this.opening = Symbol();
-    if (!await this.fold(false) || this.opening !== opening || !this.frame.active() || !button.isConnected) return;
+    if (!await this.fold(false) || this.opening !== opening || !this.frame.active() || !button.isConnected || button.hidden) return;
     const { frame } = this;
     const host = frame.node('section', 'wiki-discussion');
     host.setAttribute('aria-label', 'Discussion about ' + subject.label);
@@ -222,7 +235,13 @@ export class WikiDiscussions {
       }
       status.textContent = '';
     } catch (error) {
-      if (matches()) status.textContent = error.message || 'Couldn’t read the discussion.';
+      if (!matches()) return;
+      if (error.details?.error?.code === 'FORBIDDEN') {
+        if (subject.kind === 'file') button.hidden = true;
+        this.close();
+        return;
+      }
+      status.textContent = error.message || 'Couldn’t read the discussion.';
     }
   }
 

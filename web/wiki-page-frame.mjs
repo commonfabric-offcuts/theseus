@@ -362,6 +362,9 @@ export class WikiPageFrame {
 
   async openProposed() {
     if (this.proposalOpening || !this.proposals) return;
+    const page = this.pageAbort;
+    if (this.discussions && !await this.discussions.fold(false)) return;
+    if (!this.active() || this.pageAbort !== page || this.proposalOpening) return;
     const showSetAside = !this.proposedCount && this.hasSetAside;
     this.closePage();
     const opening = this.proposalOpening = {};
@@ -742,8 +745,10 @@ export class WikiPageFrame {
   async visitDiscussion(destination, subject) {
     await this.openPage(destination.page_id, false, null, destination.section);
     const pending = this.pageAbort;
+    let cardRequest;
     const current = () => this.active() && this.pageAbort === pending && pending && !pending.signal.aborted &&
-      this.pageId === destination.page_id && this.section === destination.section;
+      this.pageId === destination.page_id && this.section === destination.section &&
+      (!cardRequest || (this.card.cardRequest === cardRequest && this.card.cardId === destination.fact_id));
     if (!current() || !this.page || !this.discussions) return false;
     const ref = CSS.escape(destination.fact_id);
     const list = this.factList();
@@ -762,8 +767,10 @@ export class WikiPageFrame {
     if (subject.kind === 'file') {
       const value = row.querySelector(this.fieldMode ? '.wiki-field-value' : '.wiki-reading-fact');
       value.scrollIntoView({ block: 'nearest' });
-      await this.card.showCard(destination.fact_id, value);
-      if (!current()) return false;
+      const opening = this.card.showCard(destination.fact_id, value);
+      cardRequest = this.card.cardRequest;
+      const fact = await opening;
+      if (!current() || fact?.fact_id !== destination.fact_id) return false;
       if (!host.querySelector(`[data-subject="file:${CSS.escape(subject.ref)}"]`)) {
         const file = this.node('div', 'wiki-source-file');
         host.append(file);
@@ -774,7 +781,7 @@ export class WikiPageFrame {
     const button = host.querySelector(`[data-subject="${subject.kind}:${CSS.escape(subject.ref)}"]`);
     if (!current() || !button || button.hidden) return false;
     await this.discussions.open(button.parentElement, button, subject);
-    if (!current() || !button.isConnected) return false;
+    if (!current() || !button.isConnected || this.discussions.active?.button !== button) return false;
     button.scrollIntoView({ block: 'nearest' });
     button.focus({ preventScroll: true });
     return true;
@@ -808,13 +815,14 @@ export class WikiPageFrame {
         for (const item of next.items) if (!sections.includes(item.name)) sections.push(item.name);
         cursor = next.next_cursor;
       }
+      const selected = this.section;
+      if (cursor && selected !== 'Notes' && !sections.includes(selected)) sections.push(selected);
       const changed = JSON.stringify(first.page) !== JSON.stringify(this.page);
       const tabsChanged = JSON.stringify(sections) !== JSON.stringify(this.sections)
         || Boolean(cursor) !== Boolean(this.sectionCursor);
       this.page = first.page;
       this.sections = sections;
       this.sectionCursor = cursor;
-      const selected = this.section;
       if (!sections.includes(this.section) && this.section !== 'Notes') {
         this.section = sections.find(name => name !== 'Notes') ?? 'Notes';
       }
@@ -827,6 +835,25 @@ export class WikiPageFrame {
         }
         await this.loadSection(null, read);
       }
+    } catch (error) {
+      if (!current()) return;
+      if (error.details?.error?.code !== 'FORBIDDEN') throw error;
+      this.pageUnavailable();
+    }
+  }
+
+  async refreshDiscussions(read) {
+    if (!this.active() || !this.page || !this.discussions) return;
+    const { page, section } = this;
+    const current = () => this.active() && this.page === page && this.section === section;
+    try {
+      const answer = await read('knowledge_page', {
+        wiki_id: this.wiki.id, page_id: page.id, section, discussions: true,
+      });
+      if (!current() || answer.page.id !== page.id) return;
+      for (const fact of answer.items) this.updateFactDiscussion(fact);
+      await this.discussions.refreshFileCounts();
+      if (current()) await this.discussions.reread();
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code !== 'FORBIDDEN') throw error;
