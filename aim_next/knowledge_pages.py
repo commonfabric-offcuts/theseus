@@ -6,18 +6,21 @@ import time
 import uuid
 from itertools import groupby
 
-from .contract import Refusal, _bounded_page, _identifier, _json, _page_size
+from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size
 from .delivery import _now_ms
 from .invite import name_key
 from .knowledge import RECALL_SECONDS, SOURCE_KINDS, SOURCE_REF_BYTES, _knowledge_result, _knowledge_text
 from .search_query import _words
+from .wiki_fact_links import PAGE_HAS_FACT_LINK, WikiFactLinks, resolve_fact_names
 from .wiki_notes import NOTES_PREFIX, WikiNotes
 
 
 PAGE_COLUMNS = "id,workspace_id,topic_id,name,kind,state,notes_page_id,photo_ref,done_ms,created_ms"
 PAGE_VALUES = """
     SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.state,f.subject,f.words,
-           f.kind,f.pinned,f.created_ms,f.section,f.value,f.superseded_by,coalesce(k.name,f.field) AS field
+           f.kind,f.pinned,f.created_ms,f.section,f.value,f.superseded_by,coalesce(k.name,f.field) AS field,
+           (SELECT target_id FROM knowledge_links WHERE fact_id=f.id AND rel='marked_names'
+            AND target_kind='names' LIMIT 1) AS marked_names
     FROM knowledge_facts f
     LEFT JOIN knowledge_fields k ON k.topic_id=:topic AND k.name_key=f.field
     WHERE f.about=:page
@@ -43,6 +46,14 @@ DUPLICATE_FACTS = """
     CROSS JOIN knowledge_facts f ON f.id=d.source_id AND f.topic_id=d.scope_id
     WHERE search_fts MATCH ? AND d.source='knowledge' AND f.workspace_id=? AND f.state='current'
     ORDER BY search_fts.rowid DESC LIMIT ?
+"""
+ANSWERED_QUESTIONS = """
+    SELECT DISTINCT wanted.value
+    FROM json_each(:questions) wanted
+    CROSS JOIN knowledge_links link INDEXED BY knowledge_link_target
+    CROSS JOIN knowledge_facts answer ON answer.id=link.fact_id
+    WHERE link.target_kind='fact' AND link.target_id=wanted.value AND link.rel='answers'
+      AND answer.workspace_id=:workspace AND answer.kind<>'question' AND answer.state IN ('current','wrong')
 """
 
 
@@ -76,7 +87,7 @@ def page_cursor(view, cursor):
         _identifier(cursor[3], "fact_id")
 
 
-class WikiPages(WikiNotes):
+class WikiPages(WikiNotes, WikiFactLinks):
     def _wiki_page(self, db, actor, page_id, *, checked_workspace=None):
         page = db.execute("SELECT " + PAGE_COLUMNS + " FROM knowledge_pages WHERE id=?",
                           (_identifier(page_id, "page_id"),)).fetchone()
@@ -175,6 +186,7 @@ class WikiPages(WikiNotes):
         if (any(page[key] != created[key] for key in ("name", "kind", "notes_page_id", "photo_ref")) or
                 page["done_ms"] is not None or notes["current_revision"] != created["notes_revision"] or
                 db.execute("SELECT 1 FROM knowledge_facts WHERE about=? LIMIT 1", (page["id"],)).fetchone() or
+                db.execute(PAGE_HAS_FACT_LINK.format(page="?") + " LIMIT 1", (page["id"],)).fetchone() or
                 db.execute("SELECT 1 FROM knowledge_sources INDEXED BY knowledge_source_ref "
                            "WHERE kind='page' AND ref=? LIMIT 1", (created["notes_page_id"],)).fetchone() or
                 db.execute("SELECT 1 FROM knowledge_page_views WHERE page_id=? LIMIT 1", (page["id"],)).fetchone() or
@@ -316,13 +328,15 @@ class WikiPages(WikiNotes):
         sources = args.get("sources", False)
         if type(sources) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Sources must be true or false")
+        pinned = args.get("pinned")
+        if "pinned" in args and type(pinned) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Pinned must be true or false")
         limit = _page_size({"limit": 20, **args})
+        window = LIMITS["page_max"] if pinned is not None else limit
         params = {"page": page["id"], "topic": page["topic_id"],
-                  "workspace": page["workspace_id"], "limit": limit + 1}
+                  "workspace": page["workspace_id"], "limit": window + 1}
         state_filter = " AND f.state IN ('current','superseded','retired','wrong','set_aside')" if history else " AND f.state='current'"
-        query = PAGE_VALUES + state_filter
-        if "wiki_id" in args:
-            query += " AND f.workspace_id=:workspace"
+        query = PAGE_VALUES + state_filter + " AND f.workspace_id=:workspace"
         if "section" in args:
             section = _knowledge_text(args["section"], "Wiki section", required=True)
             params["section_name"] = section
@@ -332,17 +346,35 @@ class WikiPages(WikiNotes):
         if cursor is not None:
             params.update(state=cursor[0], section=cursor[1], created=cursor[2], id=cursor[3])
             query += AFTER_VALUE
-        rows = db.execute(query + " ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit", params).fetchall()
-        project = dict
-        if sources:
-            actor_kind = self._actor_kind(db, actor)
+        scanned = db.execute(query + " ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit", params).fetchall()
+        rows = scanned if pinned is None else [row for row in scanned[:window] if bool(row["pinned"]) == pinned]
+        names = resolve_fact_names(db, page["workspace_id"], rows[:limit])
+        actor_kind = self._actor_kind(db, actor) if sources else None
+        wiki_page = "wiki_id" in args
+        fieldless = [row["fact_id"] for row in rows[:limit]
+                     if wiki_page and row["kind"] == "question" and row["state"] == "current" and not row["field"]]
+        answered = set()
+        if fieldless:
+            answered = {row[0] for row in db.execute(
+                ANSWERED_QUESTIONS, dict(params, questions=json.dumps(fieldless)))}
 
-            def project(row):
+        def project(row):
+            item = dict(row, names=names.get(row["fact_id"], []))
+            del item["marked_names"]
+            if wiki_page and item["kind"] == "question" and item["state"] == "current":
+                item["open_question"] = item["fact_id"] not in answered
+            if sources:
                 readable = self._knowledge_read_sources(db, actor, actor_kind, row["fact_id"], 1)
-                return dict(row, source=readable[0] if readable else None)
+                item["source"] = readable[0] if readable else None
+            return item
 
-        return _bounded_page({"instance_id": self.instance_id, "page": dict(page)}, rows, limit, project,
-                             lambda row: [row["state"], row["section"], row["created_ms"], row["fact_id"]])
+        def key(row):
+            return [row["state"], row["section"], row["created_ms"], row["fact_id"]]
+
+        result = _bounded_page({"instance_id": self.instance_id, "page": dict(page)}, rows, limit, project, key)
+        if pinned is not None and result["next_cursor"] is None and len(scanned) > window:
+            result["next_cursor"] = key(scanned[window - 1])
+        return result
 
     def _view_knowledge_page_sources(self, db, actor, args):
         page = self._wiki_page(db, actor, args.get("page_id"))
