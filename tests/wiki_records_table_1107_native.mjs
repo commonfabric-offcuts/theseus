@@ -80,6 +80,8 @@ try {
   await table.scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(output, 'phone-black.png') });
   await page.setViewportSize({ width: 1280, height: 900 });
+  // WebKit on a headless Mac may not draw its next frame until asked.
+  await page.screenshot();
   const mobileDetail = await table.locator('.wiki-record-mobile-detail').first().elementHandle();
   await page.waitForFunction(element => getComputedStyle(element).display === 'none', mobileDetail);
 
@@ -110,6 +112,7 @@ try {
   await inspection.getByText('Shortlisted', { exact: true }).waitFor();
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot();
   const phoneInspection = row(/^Final inspection letter/i);
   const rowName = phoneInspection.getByRole('button', { name: /Final inspection letter From City/i });
   const city = rowName.locator('.wiki-record-mobile-detail');
