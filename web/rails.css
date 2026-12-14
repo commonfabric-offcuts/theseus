@@ -119,8 +119,8 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
     >.ol-folder-actions>.ol-folder-create-buttons,
   .ol-folder-create-buttons>.ol-pencil[aria-expanded=true]{background:var(--folder-create-fill,var(--rail-hover,var(--row-hover)))}
   /* Keep the creation controls on the same fill as the selected rail row. */
-  .ol-folder:has(>.ol-folder-name[aria-selected=true]){--folder-create-fill:#164b48}
-  .ol-folder:has(>.ol-folder-name[aria-selected=true]) .ol-pencil:hover:not([aria-expanded=true]){
+  .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions{--folder-create-fill:#164b48}
+  .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions .ol-pencil:hover:not([aria-expanded=true]){
     background:color-mix(in srgb,var(--folder-create-fill) 85%,currentColor)
   }
 }
