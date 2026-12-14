@@ -127,8 +127,8 @@ try {
   await page.waitForLoadState('networkidle');
   await page.getByRole('button', { name: 'Coastal research Learns' }).click();
   await trigger('Researched by Robin').waitFor();
-  await wiki.getByRole('button', { name: /^Home(?: New)?$/ }).click();
-  await wiki.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  await wiki.locator('.wiki-contents-row').getByText('Coastal research', { exact: true }).click();
+  await wiki.getByRole('heading', { name: 'Open questions', exact: true }).waitFor();
   await trigger('Researched by Robin').waitFor();
   await page.screenshot({ path: join(output, 'learns.png') });
   assert.equal(await readKeeper(fixtures.learns), 'fixture-keeper-b');
