@@ -12,7 +12,7 @@ export function writingValue(draft) {
   return { body: draft.body, attachments: (draft.attachments ?? []).map(r => ({ id: r.id })),
     quotes: draft.quotes ?? [], addressees, intent: draft.intent ?? null,
     whisper: draft.whisper === false && !addressees.length ? null : draft.whisper ?? null, reply_to: draft.reply_to ?? null, exchange_id: draft.exchange_id ?? null,
-    opening: draft.opening ?? null };
+    opening: draft.opening ?? null, ...(draft.wiki_subject ? { wiki_subject: draft.wiki_subject } : {}) };
 }
 export function imageValues(draft, uploadState, cycle, digests = {}) {
   const refs = (draft?.attachments ?? []).map(r => 'media:' + r.id);

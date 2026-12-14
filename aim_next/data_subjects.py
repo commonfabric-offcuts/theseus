@@ -10,6 +10,7 @@ from .stacks import _LATEST_STACK_JOIN
 
 
 DATA_KINDS = ("fact", "page", "file", "wiki")
+DATA_DRAFT_KINDS = ("fact", "file")
 UNREADABLE = "No readable data subject in this topic"
 
 # The topic has already been admitted. Facts, Wiki pages and Wikis also
@@ -50,6 +51,11 @@ _SUBJECT_ROWS = """
 
 _ONE_SUBJECT = _SUBJECT_ROWS.format(
     subjects="(SELECT :topic AS topic_id,:workspace AS workspace_id,:kind AS kind,:ref AS ref,:public_file AS public_file)")
+
+_READABLE_FILES = (
+    "SELECT s.ref FROM (SELECT value AS ref,:topic AS topic_id,0 AS public_file"
+    " FROM json_each(:refs)) s WHERE (" + _FILE_LABEL + ") IS NOT NULL"
+)
 
 # The scalar subqueries are keyed by the Feed's selected message. Keep the
 # two tables separate so 16 subjects never multiply the Feed's page rows.
@@ -94,13 +100,12 @@ _MATCH_FROM = """
     FROM message_data_subjects s INDEXED BY message_data_subject_ref
     CROSS JOIN messages m ON m.id=s.message_id AND m.topic_id=:topic
 """
-_MATCH_WHERE = """
-    WHERE s.workspace_id=:workspace AND s.kind=:kind AND s.ref=:ref AND
-""" + whispers.VISIBLE + " AND " + ACTIVE + """
+_VISIBLE_MATCH = whispers.VISIBLE + " AND " + ACTIVE + """
       AND (:held_after IS NULL OR NOT EXISTS (
           SELECT 1 FROM message_edit_sessions h WHERE h.message_id=m.id
             AND h.state='open' AND h.released_ms IS NULL AND h.renewed_ms>:held_after))
 """
+_MATCH_WHERE = " WHERE s.workspace_id=:workspace AND s.kind=:kind AND s.ref=:ref AND " + _VISIBLE_MATCH
 
 _PARENT = (
     " LEFT JOIN messages p ON p.id=coalesce(nullif(" + _LATEST_STACK_JOIN + ",''),m.reply_to)"
@@ -116,6 +121,23 @@ _COUNT_THREADS = (
     + _PARENT + ") SELECT count(*) FROM ancestors WHERE parent IS NULL"
 )
 
+# A bounded set of verified subjects seeds indexed lookups. Carry the
+# subject through recursion so roots shared by different subjects each count.
+_BATCH_THREADS = (
+    "WITH RECURSIVE subjects(ref,topic_id) AS ({subjects}), ancestors(ref,id,parent) AS ("
+    "SELECT hit.ref,m.id,p.id FROM subjects hit"
+    " CROSS JOIN message_data_subjects s INDEXED BY message_data_subject_ref"
+    " CROSS JOIN messages m ON m.id=s.message_id AND m.topic_id=hit.topic_id"
+    + _PARENT
+    + " WHERE s.workspace_id=:workspace AND s.kind=:kind AND s.ref=hit.ref AND " + _VISIBLE_MATCH
+    + " UNION SELECT a.ref,m.id,p.id FROM ancestors a CROSS JOIN messages m ON m.id=a.parent"
+    + _PARENT + ") SELECT ref,count(*) FROM ancestors WHERE parent IS NULL GROUP BY ref"
+)
+_FILE_THREAD_COUNTS = _BATCH_THREADS.format(subjects="SELECT value,:topic FROM json_each(:refs)")
+_FACT_THREAD_COUNTS = _BATCH_THREADS.format(
+    subjects="SELECT f.id,f.topic_id FROM json_each(:refs) hit"
+             " CROSS JOIN knowledge_facts f ON f.id=hit.value AND f.workspace_id=:workspace")
+
 _MESSAGE_PAGE = (
     "SELECT m.id AS message_id,m.seq,m.author_id,m.sent_ms," + message_edit.revision("m")
     + " AS revision," + message_edit.words("m", chars=240, plain=True) + " AS excerpt"
@@ -123,17 +145,81 @@ _MESSAGE_PAGE = (
 )
 
 
+_WIKI_DESTINATION = """
+SELECT f.id AS fact_id,p.id AS page_id,coalesce(f.section,'About') AS section,
+       k.id AS wiki_id,k.topic_id,k.name,k.mode AS purpose
+FROM {facts}
+CROSS JOIN knowledge_pages p ON p.id=f.about AND p.state='current' AND p.workspace_id=f.workspace_id
+CROSS JOIN knowledge_wiki_pages member INDEXED BY knowledge_wiki_pages_page ON member.page_id=p.id
+CROSS JOIN knowledge_wikis k ON k.id=member.wiki_id AND k.state='current'
+CROSS JOIN workspaces w ON w.id=k.workspace_id
+WHERE {subject} AND f.workspace_id=:workspace AND f.topic_id=:topic AND f.state='current'
+  AND (w.owner_id=:actor OR EXISTS (SELECT 1 FROM workspace_members member
+                                    WHERE member.workspace_id=w.id AND member.actor_id=:actor))
+ORDER BY (k.topic_id=:topic) DESC,k.id,f.id LIMIT 1
+"""
+
+
+def _held_after():
+    reading = message_edit.reading.get()
+    return reading.now - LIMITS["edit_hold_ms"] if reading is not None and reading.agent else None
+
+
+def fact_thread_counts(db, actor, workspace, facts):
+    """Count discussions for the already readable facts on one returned page."""
+    if not facts:
+        return {}
+    return dict(db.execute(_FACT_THREAD_COUNTS, dict(actor=actor, workspace=workspace, kind="fact",
+                                                     refs=json.dumps(facts), held_after=_held_after())))
+
+
 class DataSubjectMessages:
+    def _view_knowledge_subject_counts(self, db, actor, args):
+        topic = self._topic(db, actor, args.get("topic_id"))
+        if args.get("kind") != "file":
+            raise Refusal("INVALID_ARGUMENT", "Batch counts are for file subjects")
+        refs = args.get("refs")
+        limit = LIMITS["knowledge_subject_refs"]
+        if not isinstance(refs, list) or len(refs) > limit:
+            raise Refusal("INVALID_ARGUMENT", f"File counts take an array of up to {limit} refs")
+        refs = list(dict.fromkeys(_identifier(ref, "file ref") for ref in refs))
+        params = dict(actor=actor, topic=topic["id"], workspace=topic["workspace_id"], kind="file",
+                      refs=json.dumps(refs), held_after=_held_after())
+        readable = [row[0] for row in db.execute(_READABLE_FILES, params)] if refs else []
+        counts = dict.fromkeys(readable, 0)
+        if readable:
+            params["refs"] = json.dumps(readable)
+            counts.update(db.execute(_FILE_THREAD_COUNTS, params))
+        return {"instance_id": self.instance_id, "topic_id": topic["id"], "kind": "file", "counts": counts}
+
+    def _view_knowledge_subject_destination(self, db, actor, args):
+        topic = self._topic(db, actor, args.get("topic_id"))
+        kind = args.get("kind")
+        if kind not in DATA_DRAFT_KINDS:
+            raise Refusal("INVALID_ARGUMENT", "A Wiki discussion names a fact or file")
+        ref = check_subject(db, actor, topic, kind, args.get("ref"))
+        if kind == "fact":
+            query = _WIKI_DESTINATION.format(facts="knowledge_facts f", subject="f.id=:ref")
+        else:
+            query = _WIKI_DESTINATION.format(
+                facts="knowledge_sources src INDEXED BY knowledge_source_ref"
+                      " CROSS JOIN knowledge_facts f ON f.id=src.fact_id",
+                subject="src.kind='file' AND src.ref=:ref")
+        row = db.execute(query, dict(actor=actor, ref=ref, topic=topic["id"], workspace=topic["workspace_id"])).fetchone()
+        destination = None
+        if row is not None:
+            destination = {key: row[key] for key in ("topic_id", "page_id", "section", "fact_id")}
+            destination["wiki"] = {"id": row["wiki_id"], "name": row["name"], "purpose": row["purpose"]}
+        return {"instance_id": self.instance_id, "destination": destination}
+
     def _view_knowledge_subject_messages(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))
         kind = args.get("kind")
         ref = check_subject(db, actor, topic, kind, args.get("ref"))
         limit = _page_size(args)
         before = args.get("cursor")
-        reading = message_edit.reading.get()
-        held_after = reading.now - LIMITS["edit_hold_ms"] if reading is not None and reading.agent else None
         params = dict(actor=actor, topic=topic["id"], workspace=topic["workspace_id"], kind=kind, ref=ref,
-                      before=before, held_after=held_after, limit=limit + 1)
+                      before=before, held_after=_held_after(), limit=limit + 1)
         answer = {"instance_id": self.instance_id, "topic_id": topic["id"], "kind": kind, "ref": ref}
         if before is None:
             answer["thread_count"] = db.execute(_COUNT_THREADS, params).fetchone()[0]

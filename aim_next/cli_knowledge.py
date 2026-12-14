@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+from bisect import bisect_right
 from datetime import datetime, timezone
+from itertools import accumulate
 from shlex import quote
 
 from .contract import _json
@@ -57,12 +59,41 @@ def register(verb):
     link.add_argument("--expected", type=int)
     link.add_argument("--operation")
 
+    propose = commands.add_parser("propose")
+    propose.add_argument("wiki_id")
+    propose.add_argument("topic_id")
+    mode = propose.add_mutually_exclusive_group()
+    mode.add_argument("--question", action="store_true")
+    mode.add_argument("--move", metavar="FACT")
+    source = propose.add_mutually_exclusive_group(required=True)
+    source.add_argument("--message", metavar="MESSAGE")
+    source.add_argument("--note", metavar="ITEM")
+    proposal_page = propose.add_mutually_exclusive_group()
+    proposal_page.add_argument("--page", metavar="PAGE")
+    proposal_page.add_argument("--new-page", metavar="NAME")
+    for flag in ("--subject", "--quote", "--page-kind", "--field", "--section", "--value",
+                 "--owner", "--answers", "--aside", "--operation"):
+        propose.add_argument(flag)
+    propose.add_argument("--why", required=True)
+    propose.add_argument("--task", action="store_true")
+    propose.add_argument("--date-ms", type=int)
+    propose.add_argument("--words", dest="text", metavar="TEXT|-")
+
     wiki = verb("wiki").add_subparsers(dest="wiki_action", required=True)
     wiki.add_parser("show").add_argument("wiki_id")
     ran = wiki.add_parser("ran")
     ran.add_argument("wiki_id")
     ran.add_argument("--operation")
-
+    mine = wiki.add_parser("mine")
+    mine.add_argument("--section", choices=("wikis", "topics"))
+    contents = wiki.add_parser("contents")
+    contents.add_argument("wiki_id")
+    proposed = wiki.add_parser("proposed")
+    proposed.add_argument("wiki_id")
+    proposed.add_argument("--set-aside", action="store_true")
+    for parser in (mine, contents, proposed):
+        parser.add_argument("--cursor", type=json.loads)
+        parser.add_argument("--limit", type=int)
 
     pages = verb("page").add_subparsers(dest="wiki_page_action", required=True)
     new = pages.add_parser("new")
@@ -119,6 +150,8 @@ class KnowledgeVerbs:
             self.out.plain(f"Research agent for {workspace} is {result['agent_id']}")
 
     def do_wiki(self):
+        if self.options.wiki_action in ("mine", "contents", "proposed"):
+            return self._read_keeper_wiki()
         target = {"wiki_id": self.options.wiki_id}
         if self.options.wiki_action == "show":
             wiki = self.view("knowledge_wiki", target)["wiki"]
@@ -129,6 +162,124 @@ class KnowledgeVerbs:
         result = self.command("wiki.ran", target, {}, operation=self.operation_of())
         self.out.plain(f"Recorded run for {result['wiki_id']}")
 
+    def _wiki_more(self, cursor, section=None):
+        if cursor is not None:
+            continuation = f"--section {section} " if section else ""
+            self.out.plain("More · " + continuation + "--cursor " + quote(_json(cursor)))
+
+    def _read_keeper_wiki(self):
+        options = self.options
+        args = {key: getattr(options, key) for key in ("limit", "cursor") if getattr(options, key) is not None}
+        action = options.wiki_action
+        if action == "mine":
+            if options.section is not None:
+                args["section"] = options.section
+            result = self.view("knowledge_kept", args)
+            if "wikis" in result:
+                self.out.plain("Wikis I keep")
+                for wiki in result["wikis"]["items"]:
+                    self.out.plain(f"  {wiki['id']} · {wiki['name']} · {wiki['purpose']} · "
+                                   f"{wiki['workspace_id']} / {wiki['topic_id']} · {wiki['cadence'] or 'cadence unset'}")
+                    if wiki["keeps"]:
+                        self.out.plain("    " + wiki["keeps"])
+                    if wiki["last_run_ms"] is not None:
+                        self.out.plain(f"    Last run · {wiki['last_run_ms']} ms since epoch")
+                self._wiki_more(result["wikis"]["next_cursor"], "wikis")
+            if "topics" in result:
+                self.out.plain("Topics I read")
+                for topic in result["topics"]["items"]:
+                    self.out.plain(f"  {topic['topic_id']} · {topic['title']} · {topic['mode']} · {topic['workspace_id']}")
+                self._wiki_more(result["topics"]["next_cursor"], "topics")
+            return
+        args["wiki_id"] = options.wiki_id
+        if action == "contents":
+            result = self.view("knowledge_wiki_contents", args)
+            self.out.plain(f"{result['wiki']['name']} · Contents")
+            for page in result["items"]:
+                self.out.plain(f"  {page['id']} · {page['name']} · {page['kind']}")
+        else:
+            args["set_aside"] = options.set_aside
+            result = self.view("knowledge_proposed", args)
+            queue = "Set aside" if options.set_aside else "Proposed"
+            self.out.plain(f"{queue} · {result['count']} offers" if result["count"] is not None else queue)
+            for group in result["groups"]:
+                for fact in group["facts"]:
+                    kind = "task" if "task" in fact else fact.get("kind", "fact")
+                    self.out.plain(f"  {fact['fact_id']} · {kind} · {fact['subject']}")
+                    destination = fact["page_id"] or fact.get("new_page", {}).get("name")
+                    if destination is not None:
+                        self.out.plain(f"    {destination} · {fact['section']} · {fact['field']}")
+                    self.out.plain(f"    {fact['words']}")
+                    reason = fact["aside_reason"] or fact["why"]
+                    if reason:
+                        self.out.plain(f"    {reason}")
+        self._wiki_more(result["next_cursor"])
+
+    def _proposal_notebook_source(self, item_id, words):
+        # Read through the bound store without emitting the full note in --json.
+        saved = self.store.view(self.actor, "memory_current", {"item_id": item_id})
+        if "error" in saved:
+            self.out.raw(saved)
+            self.fail(saved["error"])
+        if saved["draft"] or saved["withheld"] or saved["deleted"]:
+            self.refuse("FORBIDDEN", "Choose a readable published Notebook page")
+        body = saved["body"]
+        start = body.find(words)
+        if start == -1 or body.find(words, start + 1) != -1:
+            self.refuse("INVALID_ARGUMENT", "The exact --quote must appear once in the saved Notebook page")
+        line_ends = list(accumulate(len(line) for line in body.splitlines(keepends=True)))
+        return {"kind": "page", "ref": item_id, "revision": saved["source_ref"]["revision"],
+                "line_start": bisect_right(line_ends, start) + 1,
+                "line_end": bisect_right(line_ends, start + len(words) - 1) + 1}
+
+    def _proposal_command(self):
+        options = self.options
+        args = {"why": options.why}
+        if options.move is not None:
+            if options.subject is not None or options.text is not None:
+                self.refuse("INVALID_ARGUMENT", "A move takes the original fact's subject and words")
+            args.update(kind="move", move={"fact_id": options.move})
+        else:
+            if options.subject is None or options.text is None:
+                self.refuse("INVALID_ARGUMENT", "Give --subject and --words (or --words - for stdin)")
+            args.update(kind="question" if options.question else "fact", subject=options.subject, words=self.text())
+        if (options.new_page is None) != (options.page_kind is None):
+            self.refuse("INVALID_ARGUMENT", "Use --new-page and --page-kind together")
+        if options.page is not None or options.new_page is not None:
+            if options.field is None or options.section is None:
+                self.refuse("INVALID_ARGUMENT", "Give --field and --section for the destination page")
+            placement = {"field": options.field, "section": options.section}
+            if options.page is not None:
+                placement["page_id"] = options.page
+            else:
+                placement["new_page"] = {"name": options.new_page, "kind": options.page_kind}
+            if options.value is not None:
+                placement["value"] = options.value
+            args["placement"] = placement
+        elif any(value is not None for value in (options.field, options.section, options.value)):
+            self.refuse("INVALID_ARGUMENT", "Choose --page or --new-page for a placement")
+        if options.task or options.owner is not None:
+            args["task"] = {key: value for key, value in (("date_ms", options.date_ms), ("owner_id", options.owner))
+                            if value is not None}
+        elif options.date_ms is not None:
+            args["date_ms"] = options.date_ms
+        if options.answers is not None:
+            args["answers"] = {"fact_id": options.answers}
+        if options.aside is not None:
+            args["aside"] = options.aside
+        operation = self.operation_of()
+        if options.note is not None:
+            if options.quote is None or not options.quote.strip():
+                self.refuse("INVALID_ARGUMENT", "Use --note with a nonblank --quote")
+            args["source"] = self._proposal_notebook_source(options.note, options.quote)
+        else:
+            if options.quote is not None:
+                self.refuse("INVALID_ARGUMENT", "--quote takes a Notebook passage with --note")
+            args["source"] = {"kind": "message", "ref": options.message}
+        result = self.command("knowledge.propose", {"wiki_id": options.wiki_id, "topic_id": options.topic_id},
+                              args, operation=operation)
+        self.out.plain(f"{result['fact_id']} · {result['state']} · revision {result['fact_revision']}")
+
     def do_know(self):
         options = self.options
         action = options.knowledge_action
@@ -136,6 +287,8 @@ class KnowledgeVerbs:
             return self._recall_knowledge()
         if action == "research":
             return self._read_research_wiki()
+        if action == "propose":
+            return self._proposal_command()
         if action == "questions":
             result = self.command("knowledge.wiki_questions", {"wiki_id": options.wiki_id},
                                   {"questions": options.question}, operation=self.operation_of())

@@ -28,9 +28,13 @@ function fixture(t, { phone = false, expanded = true, items = null } = {}) {
   const node = (tag = 'div') => doc.createElement(tag), host = node('aside'); doc.body.append(host);
   const header = id => { const el = node('button'); el.id = id; doc.body.append(el); return el; };
   const outcomesHeader = header('rail-open'), buildHeader = header('things-open');
-  // The real outline copies the page's pencil; only its SVG port is modeled.
-  const pencilGlyph = node('svg'); pencilGlyph.cloneNode = () => node('svg');
-  header('new-message').append(pencilGlyph);
+  // The outline borrows both drawings from the page's New message control.
+  const newMessage = header('new-message');
+  for (const drawing of ['pencilGlyph', 'folderPlusGlyph']) {
+    const svg = node('svg'); svg.cloneNode = () => node('svg');
+    svg.dataset[drawing] = '';
+    newMessage.append(svg);
+  }
   const navigated = [], reads = [], data = items ?? [
     { id: 'w1', title: 'Outcome one', unread: 9, addressed: 3, build: { unread: 4, addressed: 2 }, light: null },
   ];

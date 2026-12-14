@@ -1,0 +1,328 @@
+import { EditorRegistry } from './app-session.mjs';
+import { InlineComposer } from './inline-composer.mjs';
+import { cloneInlineReply } from './card-replies.mjs';
+
+const pageSize = 16;
+const fallbackCountBatchSize = 50;
+
+export class WikiDiscussions {
+  constructor(frame, controls) {
+    this.frame = frame;
+    this.controls = controls;
+    this.fileSubjects = new WeakMap();
+    this.countVersions = new WeakMap();
+    this.countReadVersion = 0;
+  }
+
+  get countBatchSize() {
+    return this.frame.writing?.bootstrap?.limits?.knowledge_subject_refs ?? fallbackCountBatchSize;
+  }
+
+  nextCountRead() {
+    this.countReadVersion += 1;
+    return this.countReadVersion;
+  }
+
+  attach(row, subject) {
+    const { frame } = this;
+    const button = frame.button('', () => this.toggle(row, button, subject), 'wiki-discussion-button');
+    button.dataset.subject = subject.kind + ':' + subject.ref;
+    button.setAttribute('aria-expanded', 'false');
+    this.paintCount(button, subject.count ?? 0, subject.label);
+    row.append(button);
+    if (subject.kind === 'file') {
+      button.hidden = true;
+      this.fileSubjects.set(button, subject);
+      void this.refreshFileCounts();
+    }
+    return button;
+  }
+
+  refreshFileCounts() {
+    return this.fileCountsQueued ??= Promise.resolve().then(() => {
+      this.fileCountsQueued = null;
+      const reading = this.fileCountsReading = this.readFileCounts();
+      return reading.finally(() => {
+        if (this.fileCountsReading === reading) this.fileCountsReading = null;
+      });
+    });
+  }
+
+  async fileCountsReady() {
+    while (this.fileCountsQueued || this.fileCountsReading) {
+      await (this.fileCountsQueued ?? this.fileCountsReading);
+    }
+  }
+
+  async readFileCounts() {
+    const { frame } = this;
+    this.fileCountRead?.abort();
+    if (!frame.active()) return;
+    const controller = this.fileCountRead = new AbortController();
+    const current = () => frame.active() && !controller.signal.aborted;
+    const groups = new Map();
+    for (const button of frame.host.querySelectorAll('.wiki-discussion-button')) {
+      const subject = this.fileSubjects.get(button);
+      if (!subject?.topicId) continue;
+      if (!groups.has(subject.topicId)) groups.set(subject.topicId, new Map());
+      const files = groups.get(subject.topicId);
+      if (!files.has(subject.ref)) files.set(subject.ref, []);
+      files.get(subject.ref).push([button, subject.label]);
+    }
+    const batchSize = this.countBatchSize;
+    for (const [topicId, files] of groups) {
+      const refs = [...files.keys()];
+      for (let start = 0; start < refs.length; start += batchSize) {
+        if (!current()) return;
+        const batch = refs.slice(start, start + batchSize);
+        const countedAt = this.nextCountRead();
+        let counts;
+        try {
+          const result = await frame.view('knowledge_subject_counts', {
+            topic_id: topicId, kind: 'file', refs: batch,
+          }, controller.signal, current);
+          if (result.topic_id !== topicId || result.kind !== 'file') continue;
+          counts = result.counts;
+        } catch (error) {
+          if (error.details?.error?.code !== 'FORBIDDEN') continue;
+        }
+        if (!current()) return;
+        for (const ref of batch) {
+          const count = counts && Object.hasOwn(counts, ref) ? counts[ref] : null;
+          const readable = Number.isSafeInteger(count) && count >= 0;
+          for (const [button, label] of files.get(ref)) {
+            if (!button.isConnected) continue;
+            if (readable) this.paintCount(button, count, label, countedAt);
+            button.hidden = !readable;
+            if (!readable && this.active?.button === button) this.close();
+          }
+        }
+      }
+    }
+  }
+
+  refreshFilesFrom(topicId) {
+    const buttons = this.frame.host.querySelectorAll('.wiki-discussion-button');
+    if ([...buttons].some(button => this.fileSubjects.get(button)?.topicId === topicId)) {
+      void this.refreshFileCounts();
+    }
+  }
+
+  paintCount(button, count, label, countedAt = this.nextCountRead()) {
+    if (countedAt < (this.countVersions.get(button) ?? 0)) return;
+    this.countVersions.set(button, countedAt);
+    const words = count ? '💬 ' + count : '💬';
+    const name = 'Discuss ' + label;
+    const title = count ? `${count} ${count === 1 ? 'discussion' : 'discussions'}` : 'Start a discussion';
+    // Replacing unchanged text can drop a held press in WebKit.
+    if (button.textContent !== words) button.textContent = words;
+    button.toggleAttribute('data-quiet', !count);
+    if (button.getAttribute('aria-label') !== name) button.setAttribute('aria-label', name);
+    if (button.title !== title) button.title = title;
+  }
+
+  get unprotected() { return Boolean(this.active?.writer?.registry.hasUnprotectedWriting); }
+  resume() { return this.active?.writer?.registry.resumeHeld(); }
+
+  toggle(row, button, subject) {
+    if (this.active?.button === button) return this.fold();
+    return this.open(row, button, subject);
+  }
+
+  canLeave() {
+    if (!this.unprotected) return true;
+    this.active.status.textContent = 'Keep the discussion open until your writing and selected images are saved.';
+    return false;
+  }
+
+  async fold(restore = true) {
+    const active = this.active;
+    if (!active) return true;
+    if (active.writer?.registry.hasInFlightSend) return this.canLeave();
+    try {
+      if (active.writer) await active.writer.keep();
+      if (this.active === active) {
+        if (!this.canLeave()) return false;
+        this.close();
+        if (restore && active.button.isConnected) active.button.focus({ preventScroll: true });
+      }
+      return this.active !== active;
+    } catch (error) {
+      if (this.active === active) active.status.textContent = error.message;
+      return false;
+    }
+  }
+
+  closeIn(host, force = false) {
+    if (!this.active || !host.contains(this.active.host)) return true;
+    if (!force && !this.canLeave()) return false;
+    this.close();
+    return true;
+  }
+
+  close() {
+    const active = this.active;
+    if (!active) return;
+    this.active = null;
+    active.abort.abort();
+    active.writer?.dispose();
+    active.button.setAttribute('aria-expanded', 'false');
+    active.host.remove();
+  }
+
+  dispose() {
+    this.fileCountRead?.abort();
+    this.close();
+  }
+
+  async open(row, button, subject) {
+    const opening = this.opening = Symbol();
+    if (!await this.fold(false) || this.opening !== opening || !this.frame.active() || !button.isConnected || button.hidden) return;
+    const { frame } = this;
+    const host = frame.node('section', 'wiki-discussion');
+    host.setAttribute('aria-label', 'Discussion about ' + subject.label);
+    const status = frame.node('p', 'knowledge-status', 'Opening discussion…');
+    status.setAttribute('role', 'status');
+    const list = frame.node('div', 'wiki-discussion-messages');
+    const write = frame.node('div', 'wiki-discussion-writing');
+    host.append(status, list, write);
+    row.append(host);
+    const active = { abort: new AbortController(), button, subject, host, status, list, write };
+    active.current = () => this.active === active && frame.active() && host.isConnected;
+    this.active = active;
+    button.setAttribute('aria-expanded', 'true');
+    host.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void this.fold();
+    });
+    await this.load(active);
+    if (!active.current()) return;
+    try {
+      const topic = await frame.view('topic', { topic_id: subject.topicId }, active.abort.signal, active.current);
+      if (!active.current() || topic.topic.id !== subject.topicId || topic.topic.archived || topic.topic.replaced_by) return;
+      const controls = await this.controls.writing(topic, active.current);
+      if (!active.current() || !controls) return;
+      active.writer = this.composer(active, topic.topic, controls);
+      await active.writer.ready;
+    } catch (error) {
+      if (active.current()) status.textContent = error.message || 'Couldn’t open the reply box.';
+    }
+  }
+
+  async load(active, cursor = null) {
+    const { frame } = this;
+    const { subject, abort, current, list, status, button } = active;
+    const request = active.request = Symbol();
+    const countedAt = this.nextCountRead();
+    const matches = () => current() && active.request === request;
+    try {
+      const answer = await frame.view('knowledge_subject_messages', {
+        topic_id: subject.topicId, kind: subject.kind, ref: subject.ref, limit: pageSize, ...(cursor ? { cursor } : {}),
+      }, abort.signal, matches);
+      if (!matches()) return;
+      if (answer.topic_id !== subject.topicId || answer.kind !== subject.kind || answer.ref !== subject.ref)
+        throw Error('This discussion belongs to a different subject.');
+      const ids = answer.items.map(item => item.message_id);
+      const items = ids.length ? (await frame.view('topic_messages', {
+        topic_id: subject.topicId, message_ids: ids,
+      }, abort.signal, matches)).items : [];
+      if (!matches()) return;
+      const readable = items.filter(item => !item.withheld && !item.removal && !item.withdrawal &&
+        item.subjects?.some(item => item.kind === subject.kind && item.ref === subject.ref));
+      if (!cursor) {
+        list.replaceChildren();
+        this.paintCount(button, answer.thread_count, subject.label, countedAt);
+      }
+      const cards = readable.sort((a, b) => a.seq - b.seq).map(item => this.controls.message(item));
+      list.prepend(...cards);
+      list.querySelector('.wiki-discussion-more')?.remove();
+      if (answer.next_cursor) {
+        const more = frame.button('More messages', () => {
+          more.disabled = true;
+          void this.load(active, answer.next_cursor).finally(() => { more.disabled = false; });
+        }, 'wiki-control wiki-discussion-more');
+        list.prepend(more);
+      }
+      status.textContent = '';
+    } catch (error) {
+      if (!matches()) return;
+      if (error.details?.error?.code === 'FORBIDDEN') {
+        if (subject.kind === 'file') button.hidden = true;
+        this.close();
+        return;
+      }
+      status.textContent = error.message || 'Couldn’t read the discussion.';
+    }
+  }
+
+  composer(active, topic, { api, bootstrap, journal, template, callbacks, review }) {
+    const prefix = 'data-' + crypto.randomUUID() + '-';
+    const root = cloneInlineReply(template, prefix);
+    root.classList.add('wiki-data-reply');
+    active.write.append(root);
+    const replyLabel = 'Reply about ' + active.subject.label + '…';
+    const writer = new EditorRegistry({
+      api, bootstrap, journal,
+      present: presentation => {
+        if (!active.current()) return;
+        ui.show(presentation);
+        ui.field.placeholder = replyLabel;
+        ui.bar.expand();
+      },
+      changed: editor => {
+        if (!active.current() || !ui.presentation) return;
+        this.controls.writingChanged(editor);
+        ui.paintStatus();
+      },
+      published: (_editor, item) => {
+        if (!active.current()) return;
+        ui.published(item);
+        if (item.status === 'confirmed' && !item.detached) {
+          this.controls.changed();
+          void this.load(active);
+        }
+      },
+    });
+    const ui = new InlineComposer({
+      ...callbacks,
+      instanceId: bootstrap.instance_id, replyLabel,
+      admits: (presentation, editor) => active.current() && writer.isCurrent(presentation, editor),
+      edit: editor => writer.edited(editor),
+      uploads: editor => writer.sessionFor(editor).uploads,
+      status: editor => writer.status(editor),
+      sign: editor => writer.saveSign(editor).state,
+      savedAt: editor => writer.savedTime(editor),
+      review: (editor, presentation, opener) => review?.(editor, opener, presentation, {
+        registry: writer, journal, changed: () => ui.paintStatus(), surface: ui,
+      }),
+      retry: async presentation => {
+        const editor = presentation.editors.reply;
+        const state = await this.frame.view('editor_state', {
+          source_ref: editor.sourceRef, topic_id: editor.context.topicId,
+        }, active.abort.signal, active.current);
+        if (!active.current()) return;
+        writer.validateState(state, editor.sourceRef, editor.context.topicId);
+        editor.unavailable = !state.source_available || !state.destination_available;
+        if (!editor.unavailable) await writer.resumeHeld();
+        ui.paintStatus();
+      },
+      renderPending: (host, editor) => this.controls.pending(host, editor, owner),
+      send: (editor, presentation, _archive, _design, _agent, whisperAddressee) =>
+        writer.send(editor, { presentation, stay: true, whisperAddressee }),
+    }, { root, prefix, cardReply: true });
+    const owner = { registry: writer, journal, surface: ui };
+    const sourceRef = { kind: active.subject.kind, id: active.subject.ref };
+    return {
+      registry: writer,
+      ready: writer.initializeInline(topic, null, null, { sourceRef }),
+      keep: () => writer.keepLocal(writer.inline),
+      dispose: () => {
+        if (ui.imagePicker) ui.cancelPicker();
+        ui.dispose();
+        this.controls.retire(writer);
+      },
+    };
+  }
+}
