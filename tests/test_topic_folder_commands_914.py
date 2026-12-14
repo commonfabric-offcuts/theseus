@@ -226,8 +226,8 @@ class TopicFolderCommandsCase(PipelineCase):
         self.assertEqual(self.sql("SELECT topic_id FROM folder_entries WHERE folder_id=? ORDER BY topic_id", (folder["id"],)),
                          [("build-topic",), ("t1",)])
 
-    def place(self, topic_ids, dest, mode="move", *, actor="owner", workspace="w1", op=None):
-        return self.command("folder.place", {"topic_ids": topic_ids, "dest": dest, "mode": mode},
+    def place(self, topic_ids, dest, mode="move", *, actor="owner", workspace="w1", op=None, **selection):
+        return self.command("folder.place", dict(selection, topic_ids=topic_ids, dest=dest, mode=mode),
                             target={"workspace_id": workspace}, actor=actor, op=op)
 
     def undo_place(self, forward_id, *, actor="owner", workspace="w1", op=None):
@@ -390,6 +390,126 @@ class TopicFolderCommandsCase(PipelineCase):
 
     def entries(self):
         return set(self.sql("SELECT folder_id,topic_id,alias FROM folder_entries"))
+
+    def test_mixed_place_and_create_undo_restore_folder_positions_and_topic_home(self):
+        home = self.folder("Home", topic_ids=["t1"])
+        first = self.folder("First", parent_id=home["id"])
+        second = self.folder("Second", parent_id=home["id"])
+        child = self.folder("Child", parent_id=first["id"])
+        dest = self.folder("Destination")
+        self.committed(self.place(["t1"], dest["id"], "alias"))
+        folder_ids = [second["id"], child["id"], first["id"]]
+        for create in (False, True):
+            with self.subTest(create=create):
+                operation = "create-mixed" if create else "place-mixed"
+                before = self.entries()
+                old_rows = self.folder_locations(home["id"])
+                kind = "folder.create" if create else "folder.place"
+                destination = {"name": "New destination"} if create else {"dest": dest["id"], "mode": "move"}
+                args = dict(destination, topic_ids=["t1"], folder_ids=folder_ids)
+                target = {"workspace_id": "w1"}
+                receipt = self.command(kind, args, target, op=operation)
+                result = self.committed(receipt)
+                self.assertEqual(receipt, self.command(kind, args, target, op=operation))
+                self.assertEqual([change["folder_id"] for change in result["folder_changes"]],
+                                 [second["id"], first["id"]])
+                self.assertEqual([row[0] for row in self.folder_locations(result["dest"])],
+                                 [second["id"], first["id"]])
+                self.assertEqual(self.folder_locations(first["id"]), [(child["id"], child["position"], 1)])
+                self.assertIn((result["dest"], "t1", 0), self.entries())
+                undo = self.undo_place(result["undo"]["operation_id"], op="undo-" + operation)
+                self.assertEqual(self.committed(undo)["undo_of"], operation)
+                self.assertEqual(undo, self.undo_place(operation, op="undo-" + operation))
+                self.assertEqual(self.entries(), before)
+                self.assertEqual([row[:2] for row in self.folder_locations(home["id"])],
+                                 [row[:2] for row in old_rows])
+                if create:
+                    self.assertFalse(self.sql("SELECT id FROM topic_folders WHERE id=?", (result["dest"],)))
+
+    def test_mixed_place_refusals_leave_topics_folders_and_change_rows_untouched(self):
+        parent = self.folder("Parent")["id"]
+        child = self.folder("Child", parent_id=parent)["id"]
+        self.committed(self.command("workspace.create", {"id": "other", "title": "Other", "purpose": "Test"}))
+        outside = self.committed(self.create_in("other", "Outside"))["folder"]["id"]
+        deepest = None
+        for level in range(LIMITS["folder_depth"] - 1):
+            deepest = self.folder("Depth %d" % level, parent_id=deepest)["id"]
+        before = self.sql("SELECT id,parent_id,revision FROM topic_folders ORDER BY id")
+        entries, changes = self.entries(), self.changes()
+        for dest, mode, folders, code in (
+                (parent, "move", [parent], "FOLDER_CYCLE"),
+                (child, "move", [parent], "FOLDER_CYCLE"),
+                (child, "move", [outside], "FOLDER_NOT_FOUND"),
+                (child, "alias", [parent], "INVALID_ARGUMENT"),
+                (child, "unalias", [parent], "INVALID_ARGUMENT"),
+                (deepest, "move", [parent], "FOLDER_DEPTH"),
+                (child, "move", ["extra-" + str(n) for n in range(LIMITS["folder_topic_ids"])], "INVALID_ARGUMENT"),
+        ):
+            with self.subTest(dest=dest, mode=mode, code=code):
+                self.rejected(self.place(["t1"], dest, mode, folder_ids=folders), code)
+        self.rejected(self.create("Nested into itself", parent_id=child, folder_ids=[parent], topic_ids=["t1"]),
+                      "FOLDER_CYCLE")
+        self.rejected(self.create("Too deep", parent_id=deepest, folder_ids=[child], topic_ids=["t1"]), "FOLDER_DEPTH")
+        self.assertEqual(self.sql("SELECT id,parent_id,revision FROM topic_folders ORDER BY id"), before)
+        self.assertEqual(self.entries(), entries)
+        self.assertEqual(self.changes(), changes)
+
+    def test_folder_only_place_counts_all_moved_subtrees_together(self):
+        first, second = [self.folder(name)["id"] for name in ("First", "Second")]
+        dest = self.folder("Destination")["id"]
+        cap = LIMITS["folder_tree_rows"]
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO topic_folders VALUES (?,'w1',?,'Child',?,1,'owner',0)",
+                           [(f"child-{position}", first if position % 2 else second, position)
+                            for position in range(cap - 1)])
+        before = self.changes()
+        self.rejected(self.place([], dest, folder_ids=[first, second]), "INVALID_ARGUMENT")
+        self.assertEqual(self.folder_locations(dest), [])
+        self.assertEqual(self.changes(), before)
+        with sqlite3.connect(self.path) as db:
+            db.execute("DELETE FROM topic_folders WHERE id='child-0'")
+        placed = self.committed(self.command("folder.place", {"folder_ids": [first, second], "dest": dest,
+                                                               "mode": "move"}, {"workspace_id": "w1"}))
+        self.assertEqual([row[0] for row in self.folder_locations(dest)], [first, second])
+        self.committed(self.undo_place(placed["undo"]["operation_id"]))
+        self.assertEqual(self.folder_locations(dest), [])
+
+    def test_mixed_undo_refuses_a_cycle_from_restoring_two_parents_together(self):
+        old_first, old_second = [self.folder(name) for name in ("First parent", "Second parent")]
+        first = self.folder("First", parent_id=old_first["id"])["id"]
+        second = self.folder("Second", parent_id=old_second["id"])["id"]
+        dest = self.folder("Destination")["id"]
+        self.committed(self.place(["t1"], dest, folder_ids=[first, second], op="move-together"))
+        self.committed(self.change_folder("move", old_first, parent_id=second))
+        self.committed(self.change_folder("move", old_second, parent_id=first))
+        before, entries, signals = self.folder_locations(dest), self.entries(), self.changes()
+        self.rejected(self.undo_place("move-together"), "REVISION_CONFLICT")
+        self.assertEqual(self.folder_locations(dest), before)
+        self.assertEqual(self.entries(), entries)
+        self.assertEqual(self.changes(), signals)
+
+    def test_mixed_undo_refuses_if_a_moved_folder_changes_or_created_folder_gets_a_child(self):
+        first = self.folder("First")
+        second = self.folder("Second")
+        move = self.committed(self.create("Wrapper", topic_ids=["t1"], folder_ids=[first["id"], second["id"]],
+                                          op="create-wrapper"))
+        self.folder("Added later", parent_id=move["dest"])
+        same = self.committed(self.place([], move["dest"], folder_ids=[second["id"]]))
+        self.assertIsNone(same["undo"])
+        before, entries, changes = self.folder_locations(move["dest"]), self.entries(), self.changes()
+        self.rejected(self.undo_place("create-wrapper"), "REVISION_CONFLICT")
+        self.assertEqual(self.folder_locations(move["dest"]), before)
+        self.assertEqual(self.entries(), entries)
+        self.assertEqual(self.changes(), changes)
+
+        dest = self.folder("Destination")["id"]
+        self.committed(self.place(["t1"], dest, folder_ids=[first["id"]], op="mixed-place"))
+        self.committed(self.change_folder("rename", first, revision=3, name="Changed later"))
+        before, entries, changes = self.folder_locations(dest), self.entries(), self.changes()
+        self.rejected(self.undo_place("mixed-place"), "REVISION_CONFLICT")
+        self.assertEqual(self.folder_locations(dest), before)
+        self.assertEqual(self.entries(), entries)
+        self.assertEqual(self.changes(), changes)
 
     def test_place_move_promotes_alias_and_undo_restores_exact_batch(self):
         self.build_topic("t2")

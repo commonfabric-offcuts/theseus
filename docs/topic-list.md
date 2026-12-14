@@ -53,22 +53,20 @@ and delete take the last known folder revision with `--expected`.
 
 | Command | Target | Arguments | Expected |
 | --- | --- | --- | --- |
-| `folder.create` | `{workspace_id}` | `{name, parent_id?, topic_ids?}` | No folder revision |
+| `folder.create` | `{workspace_id}` | `{name, parent_id?, topic_ids?, folder_ids?}` | No folder revision |
 | `folder.rename` | `{workspace_id, folder_id}` | `{name}` | `folder_revision` |
 | `folder.delete` | `{workspace_id, folder_id}` | `{}` | `folder_revision` |
 | `folder.edit_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
 | `folder.move` | `{workspace_id, folder_id}` | `{parent_id, before_id?}` | `folder_revision` |
 | `folder.move_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
-| `folder.place` | `{workspace_id}` | `{topic_ids, dest, mode}` | No folder revision |
+| `folder.place` | `{workspace_id}` | `{topic_ids?, folder_ids?, dest, mode}` | No folder revision |
 | `folder.place_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
 
 A name is trimmed, must be nonempty, and can take up to 4,096 UTF-8 bytes.
 A new folder is appended to its siblings. An omitted or null parent creates
 an outermost folder at depth one. The maximum depth is eight, and a cyclic
-parent chain is refused. The optional list of up to 100 distinct topic IDs
-moves their homes into the new folder in the same transaction. They must
-belong to the outcome. An unfinished Build topic still files itself when
-its item ships.
+parent chain is refused. Optional topic and folder IDs move into the new
+folder in the same transaction, subject to the placement limits below.
 
 Creation and rename return `folder` with the stored ID, outcome, parent,
 name, position, revision, creator and creation time. Creation also returns
@@ -135,10 +133,16 @@ the count arrives. Opening a topic adds no count read.
 
 ### Place a selection
 
-Supply 1 to 100 distinct ordinary topic IDs from the outcome. An open Build
-topic refuses the whole selection with `BUILD_TOPIC`. Mode `move` changes
-the home, with a null `dest` moving it to the outermost level. Moving into
-an alias replaces that alias with the home. Mode `alias` adds an alias in the
+Supply 1 to 100 distinct topic and folder IDs in total from the outcome.
+An open Build topic refuses the whole selection with `BUILD_TOPIC`. Mode
+`move` changes the home or parent, with a null `dest` moving the selection
+to the outermost level. A folder carries its subtree. If both a folder
+and its descendant are selected, the descendant stays in that subtree.
+Folders arriving at a level are appended in request order. Core refuses
+a destination inside any selected folder, a result deeper than eight
+levels, or a move involving more than 500 folders across the moved
+subtrees. Moving a topic into an alias replaces that alias with the
+home. Mode `alias` adds an alias in the
 named folder, and `unalias` removes it. Both require a folder and leave the
 home alone, even if it is in the named folder. Other aliases stay where they are.
 
@@ -181,6 +185,11 @@ reinstates the exact home and any destination alias. When reversing
 creation, it deletes the created folder even if its name changed. It
 refuses the whole batch if a changed topic has been filed again, a required
 folder is gone, or the created folder now holds unrelated topics or children.
+Mixed placement and creation include a `folder_changes` list for moved
+folders, with the same before and after snapshots as `folder.move`. The
+same Undo restores those folders to their prior parents and positions. It
+refuses the entire reversal when a moved folder changed or restoring the
+tree would exceed its limits or introduce a cycle.
 The placement revisions also cover folder creation with topics and folder
 deletion. Editing a folder name leaves this reversal available. Retrying either
 command with its original request ID replays its existing receipt.

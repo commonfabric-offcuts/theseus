@@ -43,6 +43,7 @@ try {
     await context.addInitScript(({instance,actor,look,density})=>{
       localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance,actor])}`,JSON.stringify({w1:true,w976:true}));
       localStorage.setItem('theseus-rail-roomy',density==='roomy'?'1':'0');
+      localStorage.setItem('theseus-rail-spacing',density);
       if(look)localStorage.setItem('theseus-look',look);
     },{instance:facts.instance_id,actor:facts.actor,look,density});
     const page=await context.newPage(),pageErrors=[],css=[];page.setDefaultTimeout(7000);

@@ -13,7 +13,7 @@ const { control, exit, errors } = fixtureControl(child);
 const topic = '901-new-person';
 const afterSetup = {
   'theseus-look': 'paper', 'theseus-type': 'editorial', 'theseus-agent-colors': 'vivid',
-  'theseus-rail-roomy': '0',
+  'theseus-rail-spacing': 'regular',
 };
 const ready = page => page.locator('body[data-ready=true]').waitFor();
 const pressed = (page, name) => page.getByRole('button', { name, exact: true }).getAttribute('aria-pressed');
@@ -64,7 +64,7 @@ try {
   }
 
   await open({}, async page => {
-    for (const choice of ['Bookends', 'System', 'Quiet', 'Compact', 'Joined']) {
+    for (const choice of ['Bookends', 'System', 'Quiet', 'Regular', 'Joined']) {
       assert.equal(await pressed(page, choice), 'true', choice);
     }
     assert.equal(await page.locator(words + ' > .md-p').count(), 1);
@@ -80,7 +80,7 @@ try {
       const { look, type, agentColors } = document.documentElement.dataset;
       return { look, type, agentColors };
     }), { look: 'paper', type: 'editorial', agentColors: 'vivid' });
-    for (const choice of ['Paper', 'Editorial', 'Vivid', 'Compact', 'Broken out',
+    for (const choice of ['Paper', 'Editorial', 'Vivid', 'Regular', 'Broken out',
       'Agent pills', 'Agent cards', 'Yellow', 'Light on', 'Middle', 'Slate']) {
       assert.equal(await pressed(page, choice), 'true', choice);
     }
@@ -106,7 +106,7 @@ try {
 
 
 
-  await open({ ...afterSetup, 'theseus-look': 'black', 'theseus-rail-roomy': '1', [paragraphKey]: 'off' }, async page => {
+  await open({ ...afterSetup, 'theseus-look': 'black', 'theseus-rail-spacing': 'roomy', [paragraphKey]: 'off' }, async page => {
     await savedDim(page);
     assert.equal(await pressed(page, 'Dim view 2'), 'true');
     assert.deepEqual(await readDim(page), { selected: 2, revision: 2 });

@@ -1278,6 +1278,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         workspace_id = workspace["id"]
         root = args.get("scope") == "root"
         in_folder = "folder_id" in args
+        level_order = "order_scope" in args
+        if level_order and args["order_scope"] != "level":
+            raise Refusal("INVALID_ARGUMENT", 'Use order_scope "level" for the order of this level')
+        folder_id = None
         if ("scope" in args and not root) or (root and in_folder):
             raise Refusal("INVALID_ARGUMENT", 'Use scope "root" or a folder_id to scope the list')
         if build and (root or in_folder):
@@ -1345,8 +1349,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                       "archived": db.execute(count + " AND t.archived=1", scope_values).fetchone()[0]}
         answer = {"instance_id": self.instance_id, "items": items, "groups": groups,
                   "next_cursor": order_cursor(last["state"] == "done", last["list_position"], last["id"]) if len(rows) > limit else None,
-                  # The person's own order of this outcome's topics, on every page (outline_order.py).
-                  "order": self._outline_order(db, actor, workspace["id"]),
+                  "order": (self._outline_level_order(db, actor, workspace_id, folder_id) if level_order
+                            else self._outline_order(db, actor, workspace_id)),
                   "relevant_versions": {"workspace": workspace["version"]}}
         if first_ordinary:
             answer["conversation_topic"] = conversation_item

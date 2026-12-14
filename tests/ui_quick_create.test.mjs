@@ -27,7 +27,10 @@ class Element {
 }
 function dom(t) {
   const previous = globalThis.document;
-  globalThis.document = { createElement: tag => Object.assign(new Element(tag), { className: '' }), activeElement: null };
+  const doc = new EventTarget();
+  doc.activeElement = null;
+  doc.createElement = tag => Object.assign(new Element(tag), { className: '', ownerDocument: doc });
+  globalThis.document = doc;
   t.after(() => { globalThis.document = previous; });
 }
 const key = (name, more = {}) => ({ key: name, isComposing: false, keyCode: 0, repeat: false, shiftKey: false, prevented: 0, stopped: 0,
