@@ -194,9 +194,11 @@ export class WikiQuestionRow {
   askKeeper(keeper) {
     const { id, topic_id } = this.frame.wiki;
     const { fact_id, words, topic_id: questionTopic } = this.question;
+    const page = this.frame.page;
+    const pageContext = page.topic_id === topic_id ? ' for ' + page.name.replace(/\s+/g, ' ').trim() : '';
     // A question from this topic is asked in its own words. One from another topic is named by its ID alone.
     const ask = questionTopic === topic_id
-      ? 'Please find the answer to “' + words.replace(/\s+/g, ' ').trim() + '” with a source, for ' + this.frame.page.name + '. Wiki question `' + fact_id + '`.'
+      ? 'Please find the answer to “' + words.replace(/\s+/g, ' ').trim() + '” with a source' + pageContext + '. Wiki question `' + fact_id + '`.'
       : 'Please find a sourced answer for Wiki question `' + fact_id + '`.';
     this.start(this.frame.proposals.envelope({
       kind: 'message.post', operation_id: this.doc.defaultView.crypto.randomUUID(),

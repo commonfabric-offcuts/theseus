@@ -184,6 +184,7 @@ try {
   await openWikiPage('Unkept Harbor');
   await button(open, 'Ask keeper').waitFor();
   assert.equal(await button(open, 'Ask keeper').isDisabled(), true);
+  await press(page.getByRole('tab', { name: /^Feed/ }));
   await openWikiPage('Research Harbor');
   const fallbackAsk = responseTo('message.post');
   await press(button(open, 'Ask ' + seeded.keeper_name));
