@@ -116,7 +116,8 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
     ask.textContent = keeper ? 'Ask ' + keeper + ' to read it' : 'Ask the keeper to read it';
     const available = notes ? page.count - page.task_count : page.count;
     if (notes) {
-      status.textContent = available ? `Archivist found ${amount(available, 'new fact')} in these notes.` : 'No records offered from these notes yet.';
+      const notesKeeper = notes.keeperName() || 'The agent';
+      status.textContent = available ? `${notesKeeper} found ${amount(available, 'new fact')} in these notes.` : 'No records offered from these notes yet.';
     } else if (page.count) {
       const pageCount = page.page_count + page.new_page_count;
       const destinations = pageCount

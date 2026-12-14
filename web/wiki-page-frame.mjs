@@ -125,6 +125,8 @@ export class WikiPageFrame {
 
   active() { return !this.abort.signal.aborted && this.current(); }
 
+  get keeperName() { return this.wiki.keeper?.name ?? this.wiki.keeper_name; }
+
   view(name, args, signal = this.abort.signal, current = () => this.active()) {
     return this.read(name, args, signal, current);
   }
@@ -140,6 +142,7 @@ export class WikiPageFrame {
       if (!this.active()) return;
       const sheet = new WikiNewPage({
         host: this.host, opener: this.newPageButton, wiki: this.wiki, ...this.writing,
+        keeperName: this.keeperName,
         read: this.view.bind(this), openExisting: page => this.openExistingPage(page),
         closed: () => { this.newPageSheet = null; },
         made: (page, operation) => this.pageMade(page, operation, wikiReceipt),
@@ -212,6 +215,8 @@ export class WikiPageFrame {
       const previous = this.wiki;
       this.wiki = result.wiki;
       this.keeper.update(result.wiki, result.topic_revision, result.can_manage);
+      this.newPageSheet?.setKeeperName(this.keeperName);
+      this.notesTab?.setKeeperName(this.keeperName);
       this.paintTell();
       if (!cursor) this.contents.clear();
       for (const page of result.items) this.contents.set(page.id, page);
@@ -1093,6 +1098,7 @@ export class WikiPageFrame {
       const active = () => this.active() && !pending.signal.aborted && this.section === 'Notes' && this.sectionList === list;
       const notes = new WikiNotesTab({
         host: list, page, wiki: this.wiki, writing: this.writing, current: active,
+        keeperName: this.keeperName,
         read: (name, args) => this.view(name, args, pending.signal, active), refresh: () => this.refresh(),
       });
       this.notesTab = notes;
