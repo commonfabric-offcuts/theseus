@@ -49,7 +49,10 @@ def research_home_fixture(command, store, path, person, source):
             "page_id": pages[1], "field": field, "section": "Reading", "value": words,
         }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
     frontier = {}
-    for index, words in enumerate(("How did salinity change?", "Was the old marker moved?", "Where should we sample next?")):
+    for index, words in enumerate((
+        "How did salinity change?", "Was the old marker moved?", "Where should we sample next?",
+        "Which channels flood first?",
+    )):
         frontier[words] = command("knowledge.propose", f"1028-frontier-{index}", {
             "kind": "question", "subject": words, "words": words, "why": "Compare the next survey",
             "source": {"kind": "message", "ref": source},

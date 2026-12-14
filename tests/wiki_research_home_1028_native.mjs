@@ -57,6 +57,7 @@ try {
   await home.getByRole('button', { name: 'Tidal flow', exact: true }).waitFor();
   await home.getByRole('button', { name: 'The early estuary survey · 2024' }).waitFor();
   await home.getByText('Maps the first eelgrass beds.').waitFor();
+  assert.equal(await panel.locator('.wiki-contents-count').textContent(), '2');
   await page.screenshot({ path: join(output, 'research-home-1280-black.png'), fullPage: true });
 
   const frontier = id => home.locator(`li[data-question-id="${id}"]`);
@@ -113,10 +114,41 @@ try {
   assert.notEqual(attempts[0].operation_id, attempts[1].operation_id);
   assert.equal(attempts[1].operation_id, attempts[2].operation_id);
 
+  const paused = seeded.frontier['Which channels flood first?'];
+  let loseKeepReceipt = true;
+  await page.route('**/api/command', async route => {
+    const request = route.request().postDataJSON();
+    if (loseKeepReceipt && request.kind === 'knowledge.research' && request.args.question_id === paused) {
+      loseKeepReceipt = false;
+      const response = await route.fetch();
+      assert.equal((await response.json()).status, 'committed');
+      return route.abort('failed');
+    }
+    return route.continue();
+  });
+  await frontier(paused).getByRole('button', { name: 'Keep' }).click();
+  await home.getByRole('button', { name: 'Retry', exact: true }).waitFor();
   await home.getByRole('button', { name: 'Tidal flow', exact: true }).click();
   await panel.getByRole('heading', { name: 'Tidal flow', exact: true }).waitFor();
+  let refuseHomeRead = true;
+  await page.route('**/api/view', async route => {
+    if (refuseHomeRead && route.request().postDataJSON().name === 'knowledge_research') {
+      refuseHomeRead = false;
+      return route.fulfill({ status: 400, json: { error: { code: 'FIXTURE', message: 'Read interrupted.' } } });
+    }
+    return route.continue();
+  });
   await panel.locator('.wiki-contents-name').getByText('Tidal ecology', { exact: true }).click();
-  await panel.getByRole('heading', { name: 'Open questions', exact: true }).waitFor();
+  await home.getByRole('button', { name: 'Retry Research Home', exact: true }).waitFor();
+  await home.getByText('Question kept. Retry starting its dossier.', { exact: true }).waitFor();
+  await home.getByRole('button', { name: 'Retry', exact: true }).click();
+  await frontier(paused).getByRole('link', { name: 'Find out dossier ↗' }).waitFor();
+  const kept = commands.filter(value => value.kind === 'knowledge.record_proposed' &&
+    value.args.facts.some(fact => fact.fact_id === paused));
+  const opened = commands.filter(value => value.kind === 'knowledge.research' && value.args.question_id === paused);
+  assert.equal(kept.length, 1);
+  assert.equal(opened.length, 2);
+  assert.equal(opened[0].operation_id, opened[1].operation_id);
   assert.deepEqual(pageErrors, []);
 
   if (process.env.AIM_1028_NEW_WIKI === '1') {
@@ -126,11 +158,54 @@ try {
     await dialog.getByRole('radio', { name: /Learns a subject/ }).check();
     await dialog.getByLabel('Name').fill('New marsh questions');
     await dialog.getByLabel('Question 1', { exact: true }).fill('When does the marsh flood?');
+
+    let refuseStartingQuestions = true;
+    await page.route('**/api/command', async route => {
+      const request = route.request().postDataJSON();
+      if (refuseStartingQuestions && request.kind === 'knowledge.wiki_questions') {
+        refuseStartingQuestions = false;
+        return route.fulfill({ json: { instance_id: request.instance_id, operation_id: request.operation_id,
+          kind: request.kind, status: 'rejected', recorded: true,
+          error: { message: 'The starting questions did not save.' } } });
+      }
+      return route.continue();
+    });
+    let release;
+    const hold = new Promise(resolve => { release = resolve; });
+    let started;
+    const emptyRead = new Promise(resolve => { started = resolve; });
+    let holdFirstHome = true;
+    await page.route('**/api/view', async route => {
+      const request = route.request().postDataJSON();
+      if (holdFirstHome && request.name === 'knowledge_research' && request.args.wiki_id !== seeded.wiki) {
+        holdFirstHome = false;
+        const response = await route.fetch();
+        const empty = await response.json();
+        assert.equal(empty.home_page_id, null);
+        started();
+        await hold;
+        return route.fulfill({ response, json: empty });
+      }
+      return route.continue();
+    });
     await dialog.getByRole('button', { name: 'Create wiki' }).click();
+    const retryQuestions = panel.getByRole('region', { name: 'Unsaved starting questions' });
+    await retryQuestions.waitFor();
+    await emptyRead;
+    const committed = page.waitForResponse(response =>
+      response.url().endsWith('/api/command') && response.request().postDataJSON().kind === 'knowledge.wiki_questions');
+    try {
+      await retryQuestions.getByRole('button', { name: 'Try again', exact: true }).click();
+      assert.equal((await (await committed).json()).status, 'committed');
+    } finally {
+      release();
+    }
     await panel.getByRole('heading', { name: 'New marsh questions', exact: true }).waitFor();
     await panel.locator('.research-home').getByRole('heading', { name: 'When does the marsh flood?' }).waitFor();
     assert.equal(await panel.locator('.wiki-page-body > .wiki-page-header').count(), 0,
       'New Wiki stays on the Research Home instead of opening its backing page');
+    assert.equal(await panel.locator('.wiki-contents-count').textContent(), '0');
+    await panel.getByText('No pages in this wiki yet.').waitFor();
   }
 
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });

@@ -115,14 +115,16 @@ export class WikiPageFrame {
       if (!cursor) this.contents.clear();
       for (const page of result.items) this.contents.set(page.id, page);
       this.contentsCursor = result.next_cursor;
-      this.contentsCount.textContent = result.page_count.toLocaleString();
+      const includesHome = [...this.contents.values()].some(page => this.isResearchHomePage(page));
+      const pageCount = result.page_count - Number(includesHome);
+      this.contentsCount.textContent = pageCount.toLocaleString();
       this.proposed.hidden = !result.proposed_count;
       this.proposed.textContent = '✦ Proposed · ' + result.proposed_count.toLocaleString();
       if (!this.pageId && (!this.overviewDrawn || previousName !== this.wiki.name || this.overviewKeeps !== (this.wiki.keeps ?? ''))) {
         this.showOverview();
       }
       if (!this.searchBox.value.trim()) {
-        this.contentsStatus.textContent = result.page_count ? '' : 'No pages in this wiki yet.';
+        this.contentsStatus.textContent = pageCount ? '' : 'No pages in this wiki yet.';
         this.paintContents();
       } else this.search();
     } catch (error) {
@@ -285,14 +287,18 @@ export class WikiPageFrame {
     this.researchHome = null;
   }
 
-  async openResearchHome() {
+  openResearchHome() {
     const host = this.node('div', 'research-home');
-    const opening = this.researchOpening = { host };
+    const opening = this.researchOpening = {};
     const current = () => this.active() && this.researchOpening === opening;
     const status = this.node('p', 'knowledge-status', 'Opening Research Home…');
     status.setAttribute('role', 'status');
     this.pageBody.append(host);
     host.append(status);
+    opening.ready = this.mountResearchHome(host, status, current);
+  }
+
+  async mountResearchHome(host, status, current) {
     try {
       const { ResearchHome, loadResearchHomeStyle } = await import('./wiki-research-home.mjs');
       if (!current()) return;
@@ -300,7 +306,8 @@ export class WikiPageFrame {
       if (!current()) return;
       this.researchHome = new ResearchHome({
         ...this.research, host, wikiId: this.wiki.id, read: this.read, current,
-        openPage: id => this.openPage(id, true), refreshContents: () => this.loadContents(),
+        openPage: id => this.openPage(id, true),
+        refreshContents: () => this.active() ? this.loadContents() : null,
       });
       await this.researchHome.load();
     } catch {
@@ -318,15 +325,20 @@ export class WikiPageFrame {
     return this.research && this.wiki.purpose === 'learns' && page?.position === 0 && page.kind === 'home';
   }
 
+  async focusResearchOverview(focus, read) {
+    const alreadyOpening = Boolean(this.researchOpening);
+    if (!alreadyOpening) this.openOverview();
+    const opening = this.researchOpening;
+    const current = () => this.active() && this.researchOpening === opening;
+    await opening?.ready;
+    if (!current()) return;
+    if (alreadyOpening) await this.researchHome?.load(read);
+    if (current() && focus) this.pageBody.querySelector('h2')?.focus({ preventScroll: true });
+  }
+
   async openPage(id, focus = false, read = null) {
-    if (this.isResearchHomePage(this.contents.get(id))) {
-      if (!this.researchOpening) this.openOverview();
-      const opening = this.researchOpening;
-      if (this.researchHome?.snapshot && this.researchHome.homePageId !== id) await this.researchHome.load(read);
-      if (this.active() && this.researchOpening === opening && focus) {
-        this.pageBody.querySelector('h2')?.focus({ preventScroll: true });
-      }
-      return;
+    if (this.isResearchHomePage(this.contents.get(id)) || this.researchHome?.homePageId === id) {
+      return this.focusResearchOverview(focus, read);
     }
     this.closePage();
     this.page = null;
@@ -347,6 +359,14 @@ export class WikiPageFrame {
         : this.view('knowledge_wiki_sections', args, controller.signal, current));
       if (!current()) return;
       if (answer.page.id !== id) throw Error('The page belongs to a different selection.');
+      if (this.research && this.wiki.purpose === 'learns' && answer.page.kind === 'home' && !this.contents.has(id)) {
+        const home = await (read ? read('knowledge_research', { wiki_id: this.wiki.id })
+          : this.view('knowledge_research', { wiki_id: this.wiki.id }, controller.signal, current));
+        if (!current()) return;
+        if (home.wiki_id === this.wiki.id && home.home_page_id === id) {
+          return this.focusResearchOverview(focus, read);
+        }
+      }
       this.page = answer.page;
       this.sections = answer.items.map(section => section.name);
       this.sectionCursor = answer.next_cursor;

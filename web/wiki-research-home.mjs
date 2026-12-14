@@ -41,13 +41,16 @@ export class ResearchHome {
     this.header = this.node('div', 'research-home-meta');
     this.status = this.node('p', 'knowledge-status');
     this.status.setAttribute('role', 'status');
+    this.loadStatus = this.node('p', 'knowledge-status research-home-load');
+    this.loadStatus.setAttribute('role', 'status');
     this.retry = this.button('Retry', () => this.retryAction(), 'feedback:retry');
     this.retry.hidden = true;
     this.feedback = this.node('div', 'research-home-feedback');
     this.feedback.append(this.status, this.retry);
     this.groups = new Map();
     this.host.replaceChildren(this.node('p', 'research-home-intro',
-      'Learns a subject: it starts from questions, and every answer carries its sources'), this.header, this.feedback);
+      'Learns a subject: it starts from questions, and every answer carries its sources'),
+      this.header, this.feedback, this.loadStatus);
     for (const [key, name, empty] of sections) {
       const panel = this.node('section', 'research-home-section');
       const heading = this.node('h3', 'knowledge-small-caps', name);
@@ -59,9 +62,12 @@ export class ResearchHome {
       this.groups.set(key, { panel, rows, more, empty, items: new Map(), cursor: null });
     }
     const attempt = this.pendingActions.get(this.pendingKey);
-    if (attempt?.promise) void this.observe(attempt.promise);
-    else if (attempt) this.status.textContent = attempt.index ? 'Question kept. Retry starting its dossier.'
+    if (attempt?.promise) {
+      this.status.textContent = attempt.action === 'drop' ? 'Dropping question…' : 'Starting research…';
+      void this.observe(attempt.promise);
+    } else if (attempt) this.status.textContent = attempt.index ? 'Question kept. Retry starting its dossier.'
       : 'The change is unconfirmed. Retry the same action.';
+    this.paintAction();
   }
 
   node(tag, classes = '', text = '') {
@@ -102,13 +108,13 @@ export class ResearchHome {
   }
 
   async loadHome(read) {
-    if (!this.snapshot && !this.status.textContent) this.status.textContent = 'Loading Research Home…';
+    if (!this.snapshot) this.loadStatus.textContent = 'Loading Research Home…';
     const request = this.request = Symbol();
     try {
       const result = await this.view({ wiki_id: this.wikiId }, read);
       if (!this.active() || request !== this.request) return;
       const snapshot = JSON.stringify(result);
-      if (this.status.textContent === 'Loading Research Home…') this.status.textContent = '';
+      this.loadStatus.textContent = '';
       if (snapshot === this.snapshot) return;
       this.snapshot = snapshot;
       this.homePageId = result.home_page_id;
@@ -133,11 +139,12 @@ export class ResearchHome {
           group.panel.hidden = true;
         }
         this.retry.hidden = true;
-        this.status.textContent = 'This Research Home is no longer available.';
+        this.status.textContent = '';
+        this.loadStatus.textContent = 'This Research Home is no longer available.';
         return;
       }
       if (read) throw error;
-      this.status.replaceChildren(this.button('Retry Research Home', () => this.load(), 'feedback:load'));
+      this.loadStatus.replaceChildren(this.button('Retry Research Home', () => this.load(), 'feedback:load'));
     }
   }
 
@@ -346,11 +353,12 @@ export class ResearchHome {
 
   async observe(promise) {
     const result = await promise;
-    if (!this.active()) return;
-    this.status.textContent = result.message;
-    this.paintAction();
-    await this.load();
-    if (this.active()) await this.refreshContents();
+    if (this.active()) {
+      this.status.textContent = result.message;
+      this.paintAction();
+      await this.load();
+    }
+    await this.refreshContents();
   }
 
   dispose() {
