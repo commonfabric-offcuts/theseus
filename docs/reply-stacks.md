@@ -292,10 +292,13 @@ Reads:
 
 An Option-click on Open in topic from the agent's With you list can open a
 dossier from another topic in a window. The For you pop-out control can open
-the same kind of window. In the desktop left rail, Option-click a starred
-dossier to open it without switching topics. A starred dossier from the
-current topic uses the same window as its Pop out control. Plain click
-opens the dossier in the feed, as does Option-click when windows are unavailable.
+the same kind of window. In the desktop left rail, one Option-click on a
+starred dossier opens or raises its window without switching topics. From
+the pencil backdrop the same gesture puts the writing back in the feed
+with the draft intact. A starred dossier from the current topic uses the
+same window as its Pop out control. Plain click opens the dossier in the
+feed. If a window is unavailable, Option-click shows a notice and stays
+in the current topic.
 Up to three windows from other topics share the
 desktop window layer. Each shows its source topic and Go to topic. It draws
 the cover when the dossier has one, or the opening card otherwise. The

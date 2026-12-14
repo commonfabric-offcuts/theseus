@@ -38,10 +38,10 @@ test('448 an outline star can reuse the drawn dossier only while its navigation 
   assert.equal(deferred(), false, 'a queued navigation cannot reuse a different outline run');
 });
 test('869 Option-click opens the starred dossier window without following the rail link', () => {
-  const doc = miniDocument(), box = doc.byId('dossiers'), windows = [], navigations = [];
+  const doc = miniDocument(), box = doc.byId('dossiers'), windows = [], navigations = [], notices = [];
   const outline = { doc, handles: {
     floatStarredDossier: (target, opener) => { windows.push({ target, opener }); return true; }
-  }, open: target => navigations.push(target) };
+  }, open: target => navigations.push(target), menus: { notice: words => notices.push(words) } };
   const subject = Object.assign(Object.create(OutlineDossiers.prototype), { outline, epoch: 1 });
   const state = { id: 't', stars: [star(1, 'root')], box, links: new Map(), next: null };
   subject.paint(state);
@@ -62,8 +62,33 @@ test('869 Option-click opens the starred dossier window without following the ra
   assert.equal(navigations[0].message, 'root');
   assert.equal(windows.length, 1);
   outline.handles.floatStarredDossier = () => false;
-  assert.equal(click({ altKey: true }), true, 'a refused window follows the rail link instead of downloading it');
-  assert.equal(navigations[1].message, 'root');
+  assert.equal(click({ altKey: true }), true, 'a refused window consumes the Option-click');
+  assert.equal(navigations.length, 1);
+  assert.deepEqual(notices, ['The dossier window could not be opened here.']);
+});
+test('1054 the composer backdrop cannot redirect an Option-click to a star moved under the pointer', () => {
+  const rect = { left: 0, right: 120, top: 0, bottom: 44 };
+  const pressed = { getBoundingClientRect: () => rect };
+  const moved = {};
+  const opened = [];
+  let hit = moved;
+  const outline = {
+    host: { querySelectorAll: () => [pressed] },
+    doc: {
+      getElementById: () => pressed,
+      elementFromPoint: () => ({ closest: () => hit }),
+    },
+  };
+  const subject = Object.assign(Object.create(OutlineDossiers.prototype), {
+    outline, openWindow: link => opened.push(link),
+  });
+  const event = { button: 0, altKey: true, clientX: 10, clientY: 15 };
+  assert.equal(subject.starBehindBackdrop(event), pressed);
+  subject.openWindowFromBackdrop(event, pressed);
+  assert.deepEqual(opened, []);
+  hit = pressed;
+  subject.openWindowFromBackdrop(event, pressed);
+  assert.deepEqual(opened, [pressed]);
 });
 const fixture = () => {
   const queue=[], calls=[];

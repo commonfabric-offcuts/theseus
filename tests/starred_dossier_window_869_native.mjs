@@ -89,6 +89,7 @@ try {
 
   for (const root of [...remotes, fourth]) await row(root).waitFor();
   const firstRead = report.reads.length;
+  await page.evaluate(() => document.activeElement.blur());
   for (const root of remotes) {
     const start = performance.now();
     await optionClick(root);
@@ -122,6 +123,36 @@ try {
   assert.equal(changes.length, 1, 'both windows from Source A share its change read');
   await row(remotes[1]).click();
   await page.waitForURL(url => url.searchParams.get('topic') === sourceA);
+
+  // The popped pencil is a native modal. Use the real backdrop gesture
+  // while its writing field holds focus, then raise that same window.
+  await page.goto(origin + '/?topic=' + current);
+  await page.locator('body[data-ready=true]').waitFor();
+  await parent.or(disclosure).first().waitFor();
+  if (await disclosure.isVisible()) await disclosure.click();
+  const source = remotes[0];
+  await row(source).scrollIntoViewIfNeeded();
+  await page.locator('#new-message').click();
+  const field = page.locator('#inline-writing-body');
+  const draft = 'A draft kept in the current topic';
+  await field.fill(draft);
+  assert.equal(await field.evaluate(node => node === document.activeElement), true);
+  const star = await row(source).boundingBox();
+  assert.ok(star);
+  await page.keyboard.down('Alt');
+  try { await page.mouse.click(star.x + star.width / 2, star.y + star.height / 2); }
+  finally { await page.keyboard.up('Alt'); }
+  const focusedWindow = remote(source);
+  await focusedWindow.getByText(source.title, { exact: true }).first().waitFor();
+  assert.equal(await page.locator('#new-message-sheet').evaluate(sheet => sheet.open), false);
+  assert.equal(await field.inputValue(), draft);
+  assert.equal(await focusedWindow.evaluate(panel => panel.contains(document.activeElement)), true);
+  assert.equal(new URL(page.url()).searchParams.get('topic'), current);
+  await page.screenshot({ path: join(out, 'first-click-from-composer.png') });
+  await optionClick(source);
+  assert.equal(await allRemote.count(), 1);
+  assert.equal(await focusedWindow.evaluate(panel => panel.contains(document.activeElement)), true);
+
   await page.setViewportSize({ width: 750, height: 900 });
   await page.goto(origin + '/?topic=' + current);
   await page.locator('body[data-ready=true]').waitFor();
@@ -129,7 +160,11 @@ try {
   await parent.or(disclosure).first().waitFor();
   if (await disclosure.isVisible()) await disclosure.click();
   await optionClick(remotes[2]);
-  await page.waitForURL(url => url.searchParams.get('topic') === sourceB);
+  const unavailable = page.locator('.press-note[role=status]').filter({ hasText: 'Widen this page to open dossier windows.' });
+  await unavailable.waitFor();
+  const bounds = await unavailable.boundingBox();
+  assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 900);
+  assert.equal(new URL(page.url()).searchParams.get('topic'), current);
   assert.equal(await allRemote.count(), 0);
   assert.deepEqual(report.errors, []);
 } catch (error) {

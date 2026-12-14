@@ -78,13 +78,22 @@ to copy Markdown with the destination's name. The read-only
 The kinds are `topic`, `message` and `page`. A revision applies to a page.
 It uses the same access rules as opening the destination.
 
-On send and edit, Core checks named links and bare web addresses to internal
-places for the writer and recipients. It stores a root query written as `/?…` in the
-portable `?…` form. An invalid or unreadable destination refuses the write
-with `LINK_UNOPENABLE`. A refusal names a recipient who cannot open a
-destination the writer can read. Core recognizes the configured listener
-origins in the browser and CLI. Outside URLs are kept as written without a
-network request. Use portable queries when linking within the instance.
+On send and edit, Core checks that the writer can open named links and bare
+web addresses to internal places. People can share such links in a topic with
+other readers. Each reader needs their own access to open the destination.
+
+For an agent's public message, Core checks the explicit addressees. For an
+unaddressed agent message, Core checks the active subscribers. An edit uses
+the original addressed deliveries. If there were none, it uses the original
+subscription deliveries whose readers are still active in the same
+participation epoch. An agent's whisper checks its private recipient.
+Delegated sends use the writer's kind to select the rule.
+
+Core stores a root query written as `/?…` in portable `?…` form. An invalid
+destination or one that a required reader cannot open refuses the write
+with `LINK_UNOPENABLE`. The refusal names the recipient when the writer can
+open the destination. Core recognizes the configured listener origins in the
+browser and CLI. Outside URLs stay as written without a network request.
 
 An explicit link such as `[The smoke checks](?topic=Landing&page=n-…)`
 opens here. Targets starting with `?` or `/?` use the same in-place navigation

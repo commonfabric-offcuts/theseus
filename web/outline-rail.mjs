@@ -777,6 +777,7 @@ export class OutlineRail {
       parts: { host, foldButton, more, retry, message, done, archived } };
     outcome.folders = new OutlineFolders({ host: foldersHost, opened: this.folderOpened,
       makeRail: row => this.folderRail(outcome, row),
+      rename: row => this.folderSelection.changeFolder('rename', outcome, row),
       changed: row => {
         this.tree.soon();
         const run = this.run;

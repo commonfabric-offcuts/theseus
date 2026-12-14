@@ -206,9 +206,17 @@ export class InlineComposer {
       this.callbacks.composerClosed?.();
     });
     // Only a press that starts and ends on the sheet's backdrop puts it back.
-    let outside = false;
-    this.sheet?.addEventListener('pointerdown', event => { outside = event.target === this.sheet; });
-    this.sheet?.addEventListener('click', event => { if (outside && event.target === this.sheet) putBack(); outside = false; });
+    let outside = null;
+    this.sheet?.addEventListener('pointerdown', event => {
+      outside = event.target === this.sheet ? { star: this.callbacks.starBehindComposerBackdrop?.(event) } : null;
+    });
+    this.sheet?.addEventListener('click', event => {
+      const press = outside;
+      outside = null;
+      if (!press || event.target !== this.sheet) return;
+      putBack();
+      if (!this.sheet.open && press.star) this.callbacks.composerBackdropClicked?.(event, press.star);
+    });
     this.sheet?.addEventListener('wheel', event => this.scrollRail(event), { passive: false });
     if (!cardReply) this.pencilInput = new PencilInput(this);
     this.input=new WritingInput({field:this.field,editor:()=>this.editor,admits:()=>this.admits(),readOnly:()=>this.state().readOnly,
