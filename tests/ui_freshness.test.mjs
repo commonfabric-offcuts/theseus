@@ -40,6 +40,42 @@ const actorPage = (seq, items = [], baseline = false) => ({ instance_id: 'i1', s
   baseline, items, has_more: false, continuation: null, checkpoint: actorCursor(seq), covered_versions: {},
 });
 
+test('1170 the lag notice survives quiet cancellations and foreground supersession until catch-up', async () => {
+  const record = [], first = deferred(), second = deferred(), third = deferred();
+  const answers = [first, second, third];
+  const { f, times, states } = fixture({
+    api: { view: () => answers.shift().promise },
+    lagStatus: lagging => record.push(lagging),
+  });
+  const run = ms => {
+    const [id, job] = [...times.jobs].find(([, timer]) => timer.ms === ms);
+    times.jobs.delete(id); job.fn();
+  };
+  try {
+    const attempt = f.request({ contentChanged: true });
+    assert.deepEqual(record, []);
+    first.reject(new DOMException('The read was cancelled.', 'AbortError'));
+    await attempt;
+    assert.deepEqual(states, []);
+    run(500);
+    assert.equal([...times.jobs.values()].filter(timer => timer.ms === 20_000).length, 1);
+    f.interrupt();
+    run(20_000);
+    assert.deepEqual(record, [true]);
+    const superseded = f.running;
+    second.resolve(page(1));
+    await superseded;
+    assert.deepEqual(record, [true]);
+    const recovering = f.request();
+    third.resolve(page(2));
+    await recovering;
+    assert.deepEqual(record, [true, false]);
+    assert.equal(states.at(-1).kind, 'current');
+  } finally {
+    f.dispose();
+  }
+});
+
 test('topic change pages accept Knowledge signals for this topic only', () => {
   const key = { seq: 1, resource_kind: 'topic_knowledge', resource_id: 't1', version: 1 };
   assert.deepEqual(fresh.changesPage(page(1, [key]), bootstrap, 't1', cursor(0)).items, [key]);

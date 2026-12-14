@@ -307,10 +307,18 @@ function readLane(limit, defer) {
   });
 }
 
-// Leave spare places in the foreground server queue. The background lane
-// has one active read and two waiters.
+// Leave spare places in the foreground server queue. Background reads can
+// occupy one active place and two waiters.
 const foregroundRead = readLane(4, true);
 const backgroundRead = readLane(3, false);
+const BACKGROUND_TRANSPORT_MS = 20_000;
+
+function boundBackgroundTransport(send, callerSignal) {
+  if (callerSignal?.aborted) return Promise.reject(callerSignal.reason);
+  const deadline = new Deadline(BACKGROUND_TRANSPORT_MS, 'Updates are taking longer than usual.');
+  const signal = callerSignal ? AbortSignal.any([callerSignal, deadline.signal]) : deadline.signal;
+  return deadline.bound(send(signal));
+}
 
 const BUSY_BACKOFF_MS = [250, 750, 1500];
 function orderedViewArgs(_key, value) {
@@ -444,7 +452,9 @@ export class Api {
           if (read && !foreground && options?.whileBusy && !options.whileBusy())
             throw new DOMException('The read was cancelled.', 'AbortError');
           this.rememberPeopleRead(reading);
-          return this.attempt(path, data, options);
+          return read && !foreground
+            ? boundBackgroundTransport(signal => this.attempt(path, data, { ...options, signal }), signal)
+            : this.attempt(path, data, options);
         };
         return foreground ? foregroundRead(job, options?.signal) : job();
       }, options?.signal, reading);
@@ -475,6 +485,15 @@ export class Api {
   }
   async attempt(path, data, { signal, readClass, timing, passiveSession } = {}) {
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
+    const background = readClass === 'background' && (path === '/api/view' || path === '/api/bootstrap');
+    const receive = operation => {
+      if (!background || !signal) return operation();
+      signal.throwIfAborted();
+      return waitForRead(Promise.resolve().then(() => {
+        signal.throwIfAborted();
+        return operation();
+      }), signal);
+    };
     const request = timingCall(timing, 'requestId'), operation = data?.operation_id ?? null;
     timingCall(timing, 'link', operation);
     timingCall(timing, 'count', 'requests');
@@ -486,7 +505,7 @@ export class Api {
     if (path === '/api/view') this.openingTiming?.starAttempt?.(data.name);
     let response;
     try {
-      response = await this.fetcher(url, {
+      response = await receive(() => this.fetcher(url, {
         method: data === undefined ? 'GET' : 'POST',
         credentials: 'same-origin', cache: 'no-store',
         headers: { Authorization: `Bearer ${this.token}`, ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -494,7 +513,7 @@ export class Api {
           ...((path === '/api/view' || path === '/api/bootstrap') && readClass ? { 'X-AIM-Read-Class': readClass } : {}) },
         ...(data === undefined ? {} : { body: JSON.stringify(data) }),
         ...(signal ? { signal } : {}),
-      });
+      }));
     } catch (error) {
       throw interrupted('Connection interrupted. Confirmation is unknown; your writing is kept.', error);
     }
@@ -507,7 +526,7 @@ export class Api {
       }
     } catch { /* Optional observations cannot refuse an action. */ }
     let body;
-    try { body = await response.json(); } catch (error) {
+    try { body = await receive(() => response.json()); } catch (error) {
       throw new AttemptError('Theseus returned an unreadable response. Confirmation is unknown.', response.status, null, { cause: error });
     }
     timingCall(timing, 'mark', 'response_decoded', fields);
