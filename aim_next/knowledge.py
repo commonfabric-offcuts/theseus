@@ -659,16 +659,19 @@ class Knowledge:
         return {"kind": "knowledge", "id": fact_id, "version": revision}
 
     def _insert_knowledge_fact(self, db, actor, operation, workspace, topic_id, fields, sources, pinned, now,
-                               *, placement=(None, None, None, None), state="current", why=None):
+                               *, placement=(None, None, None, None), state="current", why=None, aside_reason=None):
         fact_id = "k-" + uuid.uuid4().hex
         db.execute("INSERT INTO knowledge_facts(id,workspace_id,topic_id,dossier_id,kind,subject,words,unchecked,"
-                   "pinned,author_id,created_ms,about,field,section,value,state,why) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                   (fact_id, workspace, topic_id, *fields, pinned, actor, now, *placement, state, why))
+                   "pinned,author_id,created_ms,about,field,section,value,state,why,aside_reason) "
+                   "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (fact_id, workspace, topic_id, *fields, pinned, actor, now, *placement, state, why, aside_reason))
         db.executemany("INSERT INTO knowledge_sources(fact_id,kind,ref,label) VALUES (?,?,?,?)",
                        [(fact_id, kind, ref, label) for (kind, ref), label in sources.items()])
         detail = {"sources": [{"kind": kind, "ref": ref, "label": label}
                               for (kind, ref), label in sources.items()]}
-        act = "proposed" if state == "proposed" else "added"
+        act = {"proposed": "proposed", "set_aside": "set_aside"}.get(state, "added")
+        if aside_reason is not None:
+            detail["after"] = {"state": state, "aside_reason": aside_reason}
         change = self._record_fact_change(db, actor, operation, workspace, fact_id, 1, act, now, detail)
         return fact_id, change
 

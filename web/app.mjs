@@ -10849,12 +10849,18 @@ async function initializeOutcomePage(route) {
     initializeOutcomeNavigation(route.id,paintOutcomes);
     $('outcomes-status').hidden = true; $('retry-workspaces').hidden = true;
     // Where it stands, read with the page and again on every commit.
-    const outcomeChoices = workspace => outcomeMenuItems(workspace, { actor: bootstrap.actor, act: key => {
+    const outcomeChoices = workspace => outcomeMenuItems(workspace, {
+      actor: bootstrap.actor, dimmed: panes.outline?.dimming?.dimmedOutcome(workspace?.id), act: key => {
       if (key === 'rename') {
         if (shell.drawer?.isOpen()) shell.drawer.close();
         return outcomeTitle.edit();
       }
       if (key === 'new-topic') return $('new-topic').click();
+      if (key === 'new-folder') {
+        if (panes.outline?.phone) shell.drawer?.open();
+        return panes.outline?.createFolder(workspace.id);
+      }
+      if (key === 'dim') return panes.outline?.dimming?.toggleOutcome(workspace.id);
       if (key === 'copy') return run(() => copyOutcomeLink(workspace.id));
       if (key === 'up' || key === 'down') return panes.outline?.moveOutcome(workspace.id, key === 'up' ? -1 : 1);
       if (key === 'onboarding') return onboarding.open();
@@ -11240,6 +11246,7 @@ function closeTopicKnowledge() {
 function knowledgeControls(current) {
   return {
     current, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
+    wikiWriting: { api, bootstrap },
     read: async (name, args, signal, whileBusy) => checkedView(
       await api.view(name, args, { readClass: 'foreground', signal, whileBusy }), bootstrap.instance_id),
     envelope: command => {
@@ -11932,7 +11939,9 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       row.actor_id === showing.day.actor && !row.retired && row.seat_state !== 'ended'), loaded);
     return loaded;
   }, live, onError: failed });
-  if (document.activeElement === openingFocus) page.backTarget().focus({ preventScroll: true });
+  if (document.activeElement === openingFocus && !openingFocus?.matches?.('input,textarea')) {
+    page.backTarget().focus({ preventScroll: true });
+  }
   await showing.refresh.refresh();
   if (outside && current() && page.answer) {
     if (document.activeElement === page.backTarget()) page.topicRoster.focus();

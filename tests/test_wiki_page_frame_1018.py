@@ -190,9 +190,10 @@ class WikiPageFrameCase(ReaderCase):
         def checkpoint():
             return self.store.view('agent-a', 'changes', scope)['checkpoint']
 
-        def check_badge(cursor, expected):
+        def check_badge(cursor, expected, *, has_set_aside=False):
             result = self.store.view('agent-a', 'knowledge_wiki_contents', {'wiki_id': wiki})
             self.assertEqual(result['proposed_count'], expected)
+            self.assertIs(result['has_set_aside'], has_set_aside)
             changes = self.store.view('agent-a', 'changes', dict(scope, cursor=cursor))
             self.assertEqual([(item['resource_kind'], item['resource_id']) for item in changes['items']
                               if item['resource_kind'] == 'topic_knowledge'], [('topic_knowledge', 't1')])
@@ -209,7 +210,7 @@ class WikiPageFrameCase(ReaderCase):
         self.committed(self.command('knowledge.dismiss_proposed', {'reason': 'Need a clearer photo.'}, target,
                                     {'fact_revision': 1}))
         with self.subTest(action='dismiss'):
-            check_badge(cursor, 0)
+            check_badge(cursor, 0, has_set_aside=True)
         cursor = checkpoint()
         self.committed(self.command('knowledge.keep_set_aside', {}, target, {'fact_revision': 2}))
         with self.subTest(action='keep'):
