@@ -1683,19 +1683,19 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         const refused = await looks('server-refused', { focused: true, busy: null, state: { text: REFUSAL + TRY_AGAIN, quiet: false } });
         assert.deepEqual([refused.value, refused.search], [title, before.search], said + ': the title stays as typed, and the page stays');
         await hold.stop();
-        // The pencil explicitly dismisses the refused line without retrying; the phone drawer stays open.
-        if (phone) await tap(p, spec.pencil); else await p.point(spec.pencil);
-        await until(() => p.evaluate(`!document.getElementById(${words}) && document.activeElement===document.querySelector(${JSON.stringify(spec.pencil)})`), said + ': the pencil closes the line and keeps the keys');
-        if (phone) assert.equal((await drawer(p)).open, true, said + ': the drawer stays open');
+        if (width !== 390 || theme !== 'light' || spec.name !== 'outcome') {
+          await p.evaluate(`document.getElementById(${words}).select()`);
+          await p.key('Backspace');
+          if (phone) await tap(p, spec.pencil); else await p.point(spec.pencil);
+          await until(() => p.evaluate(`!document.getElementById(${words}) && document.activeElement===document.querySelector(${JSON.stringify(spec.pencil)})`), said + ': the pencil closes the empty line and keeps the keys');
+          if (phone) assert.equal((await drawer(p)).open, true, said + ': the drawer stays open');
+        }
       }
       // Nothing the server refused was made: the one outcome asked for was answered here, and no topic was published.
       assert.deepEqual([await commandsSent(p, key, 'workspace.create'), await commandsSent(p, key, 'opening.publish')], [1, 0], at + ': one outcome asked for, and no topic published');
       assert.ok(!(await view('workspaces', { limit: 100 })).items.some(item => item.title === titles.outcome), at + ': Core holds no outcome by the refused title');
       if (width === 390 && theme === 'light') {
-        // The refused title's line again, and Return sends it once more: the outcome is made, and its page opens.
-        await inView(p, '#outline-new-outcome', at + ': the New outcome pencil is brought into view');
-        await tap(p, '#outline-new-outcome');
-        await until(() => p.evaluate(`document.activeElement?.id==='outline-new-outcome-title'`), at + ': the New outcome line again, the cursor in it');
+        // The title stays available for a keyboard retry that opens the outcome.
         assert.equal(await p.evaluate(`document.getElementById('outline-new-outcome-title').value`), titles.outcome, at + ': the refused title is still there');
         await p.key('Enter');
         const opened = await until(async () => { const now = await placeOf(p).catch(() => null); return now?.ready && now.title === titles.outcome && now; }, at + ': Return again makes the outcome and opens its page');

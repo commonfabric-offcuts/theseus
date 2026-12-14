@@ -638,6 +638,30 @@ test('1005 only typed supersession is quiet; unreadable and access failures rema
   f.rail.read=async()=>{throw Object.assign(Error('Gone'),{status:403});};await f.rail.load();assert.match(f.message.textContent,/unavailable/);assert.equal(f.host.hidden,true);
 });
 
+test('1046 a retired page cannot replace retained topic rows or show Retry', async t => {
+  const f = fixture(t);
+  let active = true;
+  f.rail.readOwner = () => () => active;
+  f.queue.push(f.page(['a']));
+  assert.equal(await f.rail.load(), true);
+  const retained = [...f.host.children];
+  for (const response of [() => f.page(['b']), () => { throw Error('The folder read failed'); }]) {
+    active = true;
+    f.queue.push(async () => {
+      queueMicrotask(() => { active = false; });
+      return response();
+    });
+    assert.equal(await f.rail.load(), true);
+    assert.deepEqual(f.host.children, retained);
+    assert.equal(f.message.hidden, true);
+    assert.equal(f.retry.hidden, true);
+  }
+  active = true;
+  f.queue.push(f.page(['b']));
+  assert.equal(await f.rail.load(), true);
+  assert.ok(f.host.children.some(row => row.dataset.topicId === 'b'));
+});
+
 test('1005 all open lists publish together; a failed folded-list read keeps the prior active extent',async t=>{
  const f=fixture(t,{folds:true});f.queue.push(f.page(['a','b']));await f.rail.load();f.done.details.open=true;
  const before=structuredClone(f.rail.pages.items),nodes=[...f.host.children];

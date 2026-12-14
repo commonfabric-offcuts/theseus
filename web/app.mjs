@@ -10724,7 +10724,14 @@ function initializeOutcomeNavigation(current=null,painted=()=>{},homeRows=false)
   $('new-outcome').disabled=false;
   const outcomes=new OutcomeStart({api,bootstrap});
   const line=new OneLine({id:'new-outcome-title',label:'Title of the new outcome',placeholder:'New outcome title',className:'rail-line',
-    submit:async title=>{const id=await outcomes.create(title);line.input.value='';close();await openDestination({kind:'workspace',id},title);}});
+    submit:async (title,inBackground)=>{
+      const landing=landingSerial, id=await outcomes.create(title);
+      line.input.value='';
+      const open=!inBackground&&!retired&&landing===landingSerial&&line.root.isConnected;
+      close(open);
+      if(open)await openDestination({kind:'workspace',id},title);
+      else if(inBackground&&!retired)void outcomeRail.load();
+    }});
   const close=lineFromButton({button:$('new-outcome'),after:$('new-outcome').closest('.rail-heading'),line});
   const read=async args=>{
     if(registry&&authorityReviewPending())throw Error('The runtime changed. Review saved writing before reloading.');
@@ -12846,9 +12853,17 @@ function enableNewTopic(workspace) {
   if(topicLine?.workspace===workspace)return;
   let starter=new TopicStart({api,bootstrap,workspace});
   const line=new OneLine({id:'new-topic-title',label:'Title of the new topic',placeholder:'New topic title',className:'rail-line',
-    submit:async title=>{const id=await starter.start(title);starter=new TopicStart({api,bootstrap,workspace});line.input.value='';close();await openDestination({kind:'topic',id},title);}});
+    submit:async (title,inBackground)=>{
+      const landing=landingSerial, id=await starter.start(title);
+      starter=new TopicStart({api,bootstrap,workspace});line.input.value='';
+      const open=!inBackground&&!retired&&landing===landingSerial&&line.root.isConnected;
+      close(open);
+      if(open)await openDestination({kind:'topic',id},title);
+      else if(inBackground&&!retired)void topicRail?.load(false,true);
+    }});
+  topicLine?.close(false);
   const close=lineFromButton({button:$('new-topic'),after:$('new-topic').closest('.rail-heading'),line});
-  topicLine={workspace,line};
+  topicLine={workspace,close};
 }
 async function initializeOpeningPage(route) {
   drawFeed(false,'topic-pending','inline-composer');

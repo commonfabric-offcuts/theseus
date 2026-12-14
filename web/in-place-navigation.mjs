@@ -32,7 +32,7 @@ import { unavailableTopicLink } from './topic-link-route.mjs';
 import { TopicOpeningTiming } from './action-timing.mjs';
 import { isPeopleSessionChange, readPeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
 import { prefetchNewBuild } from './new-build-prefetch.mjs';
-import { hasPendingQuickCreate } from './quick-create.mjs';
+import { hasPendingQuickCreate, pendingRailNameWrites } from './quick-create.mjs';
 
 const sameFileReader = (left, right) => Boolean(left && right &&
   ['instance_id', 'actor_id', 'authority_id', 'authority_epoch'].every(key => left[key] === right[key]));
@@ -284,6 +284,18 @@ export class Shell {
     });
     listen(doc, 'pointerdown', event => { this.by = 'pointer'; this.pressed = event.target; }, true);
     listen(doc, 'keydown', event => { if (!MODIFIERS.has(event.key)) this.by = 'keys'; }, true);
+    listen(this.win, 'click', event => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      const link = event.target?.closest?.('a[href]');
+      if (!link || link.hasAttribute('download') || link.target && link.target !== '_self' || !pendingRailNameWrites(doc)) return;
+      let href;
+      try { href = new URL(link.href); } catch { return; }
+      if (!['http:', 'https:'].includes(href.protocol)) return;
+      const here = new URL(this.win.location.href);
+      if (href.hash && href.origin === here.origin && href.pathname === here.pathname && href.search === here.search) return;
+      event.preventDefault();
+      this.leave(href.href);
+    });
     this.heed();
     this.drawer = railDrawer(doc, this.win, listen, () => Boolean(this.drawerFocus?.()));
     for (const make of this.makers) make(doc, this.win);
@@ -544,6 +556,7 @@ export class Shell {
   // before the run is up, the move waits for it. still: the guard's last look
   // (TopicNavigation.openTarget), asked again where the move is made (decide).
   go(target, still = () => true, title, started = globalThis.performance?.now() ?? 0, noteOpening = null) {
+    this.railNameDeparture = null;
     const from = this.route(), popped = this.popping;
     this.popping = null;
     if (this.peopleFenced) return true;
@@ -860,6 +873,15 @@ export class Shell {
   // stay (heed).
   leave(href = null, { replace = false } = {}) {
     if (this.peopleFenced) return;
+    const pending = pendingRailNameWrites(this.doc);
+    if (pending) {
+      const departure = this.railNameDeparture = {};
+      void pending.then(() => {
+        if (this.railNameDeparture === departure) this.leave(href, { replace });
+      });
+      return;
+    }
+    this.railNameDeparture = null;
     this.outline?.saveSnapshot?.();
     this.dropOpening();
     if (!this.guards.some(holds => holds())) { this.reads.depart(); this.leaving = true; }

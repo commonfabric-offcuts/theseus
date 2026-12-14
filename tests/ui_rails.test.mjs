@@ -953,3 +953,25 @@ test('844 the outline reads its own current-outcome topics when the home keeps i
   rail.loadTopics({id:'w2'});
   assert.deepEqual(read,['w1','w2'],'the topic page consumes the same retained current rail, without a duplicate read');
 });
+
+test('1046 a superseded list read cannot remove the pending topic slot', async () => {
+  const outline = Object.create(OutlineRail.prototype);
+  const projections = [], settled = [];
+  const rail = { epoch: 0, pages: { readAt: 1 }, links: new Map(),
+    load: () => new Promise(resolve => projections.push(resolve)) };
+  const outcome = { rail, pendingTopic: { id: 't-new', done: () => settled.push('t-new') } };
+  Object.assign(outline, { handles: {}, outcomes: new Map([['w1', outcome]]), ownRail: () => rail });
+  outline.refreshAfterCreation('w1', 't-new');
+
+  rail.pages.readAt++;
+  rail.epoch++;
+  projections[0](true);
+  await Promise.resolve();
+  assert.equal(projections.length, 2, 'an older projection does not stand in for the invalidated post-create read');
+  assert.deepEqual(settled, []);
+
+  rail.pages.readAt++;
+  projections[1](true);
+  await Promise.resolve();
+  assert.deepEqual(settled, ['t-new'], 'a fresh root list can confirm the topic is now elsewhere');
+});
