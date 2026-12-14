@@ -30,7 +30,8 @@ try {
       await page.getByRole('tab', { name: /^Knowledge/ }).click();
       const press = async (index, name) => {
         await page.getByRole('button', { name: new RegExp('^Harbor paper ' + index) }).first().click();
-        const source = page.getByRole('button', { name, exact: true }).first();
+        const card = page.getByRole('complementary', { name: 'Fact card' });
+        const source = card.getByRole('button', { name, exact: true });
         await source.waitFor();
         const [tab] = await Promise.all([context.waitForEvent('page'), phone ? source.tap() : source.click()]);
         return tab;
