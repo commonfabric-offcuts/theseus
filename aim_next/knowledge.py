@@ -391,6 +391,12 @@ def _knowledge_text(value, field, *, required=False):
     return value
 
 
+def _knowledge_names(value):
+    if not isinstance(value, list) or len(value) > 8:
+        raise Refusal("INVALID_ARGUMENT", "Give a list of up to eight names")
+    return list(dict.fromkeys(_knowledge_text(name, "Marked name", required=True) for name in value))
+
+
 def _knowledge_sources(value):
     if not isinstance(value, list) or len(value) > SOURCE_LIMIT:
         raise Refusal("INVALID_ARGUMENT", f"Give a list of up to {SOURCE_LIMIT} Knowledge sources")
@@ -659,7 +665,7 @@ class Knowledge:
         return {"kind": "knowledge", "id": fact_id, "version": revision}
 
     def _insert_knowledge_fact(self, db, actor, operation, workspace, topic_id, fields, sources, pinned, now,
-                               *, placement=(None, None, None, None), state="current", why=None, aside_reason=None):
+                               *, placement=(None, None, None, None), state="current", why=None, aside_reason=None, names=()):
         fact_id = "k-" + uuid.uuid4().hex
         db.execute("INSERT INTO knowledge_facts(id,workspace_id,topic_id,dossier_id,kind,subject,words,unchecked,"
                    "pinned,author_id,created_ms,about,field,section,value,state,why,aside_reason) "
@@ -667,6 +673,9 @@ class Knowledge:
                    (fact_id, workspace, topic_id, *fields, pinned, actor, now, *placement, state, why, aside_reason))
         db.executemany("INSERT INTO knowledge_sources(fact_id,kind,ref,label) VALUES (?,?,?,?)",
                        [(fact_id, kind, ref, label) for (kind, ref), label in sources.items()])
+        if names:
+            db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'marked_names','names',?)",
+                       (fact_id, _json(names)))
         detail = {"sources": [{"kind": kind, "ref": ref, "label": label}
                               for (kind, ref), label in sources.items()]}
         act = state if state in ("proposed", "suggested", "set_aside") else "added"
@@ -681,9 +690,12 @@ class Knowledge:
             raise Refusal("INVALID_ARGUMENT", "Name the new fact's topic")
         topic = self._topic(db, actor, target["topic_id"])
         workspace = self._workspace(db, actor, topic["workspace_id"])["id"]
-        fields, sources = self._knowledge_fields(db, actor, topic["id"], args)
+        names = _knowledge_names(args.get("names", []))
+        fields, sources = self._knowledge_fields(db, actor, topic["id"], {
+            key: value for key, value in args.items() if key != "names"
+        })
         fact_id, change = self._insert_knowledge_fact(db, actor, envelope["operation_id"], workspace,
-                                                      topic["id"], fields, sources, 0, _now_ms())
+                                                      topic["id"], fields, sources, 0, _now_ms(), names=names)
         self._signal_knowledge_topic(db, topic["id"])
         return _knowledge_result(fact_id, 1), [change]
 

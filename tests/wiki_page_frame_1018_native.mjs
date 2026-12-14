@@ -5,7 +5,8 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const engine = process.env.AIM_ENGINE ?? 'chromium';
 const output = process.argv[2];
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-frame-fixture']);
@@ -14,7 +15,7 @@ let browser;
 try {
   const { origin } = await control({ method: 'ready' });
   const { name, project_name: projectName, owner, health, page: pageId } = await control({ method: 'wiki_frame_setup' });
-  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
   page.setDefaultTimeout(10000);
   const reads = [], resources = [], pageErrors = [];
@@ -67,10 +68,17 @@ try {
   await knowledge.click();
   await wiki.click();
   await rail.getByRole('button', { name: projectName + ' New ✓ done' }).waitFor();
-  assert.equal(resources.filter(path => path.endsWith('/wiki-page-frame.mjs')).length, 1);
+  const frameRequests = resources.filter(path => path.endsWith('/wiki-page-frame.mjs'));
+  const modulePath = frameRequests[0];
+  assert.ok(modulePath);
+  if (engine === 'webkit') {
+    // WebKit can fetch the same module again after the first Wiki navigation is abandoned.
+    assert.ok(frameRequests.length <= 2 && frameRequests.every(path => path === modulePath), JSON.stringify(frameRequests));
+  } else {
+    assert.equal(frameRequests.length, 1);
+  }
   assert.equal(reads.filter(read => read === 'knowledge_wiki_contents').length, 1);
   assert.equal(await frame.count(), 1);
-  const modulePath = resources.find(path => path.endsWith('/wiki-page-frame.mjs'));
   assert.ok(resources.includes(modulePath.replace(/\.mjs$/, '.css')));
   assert.equal(await frame.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(23, 29, 32)');
   assert.equal(await things.isVisible(), false);
@@ -112,7 +120,7 @@ try {
   assert.equal(layout.long, true);
   assert.ok(layout.title.height > 90 && layout.title.bottom < layout.actions.top &&
     layout.actions.right <= layout.available + 1 && layout.titleWidth <= Math.ceil(layout.title.width), JSON.stringify(layout));
-  assert.equal(await frame.getByRole('button', { name: /Tell archivist/ }).isDisabled(), true);
+  assert.equal(await frame.getByRole('button', { name: /Tell keeper/ }).isDisabled(), true);
   const tabs = frame.getByRole('tablist', { name: 'Page sections' });
   assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['Health', 'About', 'Notes']);
   await frame.getByRole('button', { name: 'Harbor health facts' }).waitFor();
@@ -139,7 +147,7 @@ try {
     return { line: style.borderBottomWidth, color: style.borderBottomColor, ring: style.outlineStyle };
   });
   assert.deepEqual(selectedStyle, { line: '2px', color: 'rgb(108, 195, 176)', ring: 'none' });
-  assert.ok((await frame.getByRole('button', { name: /Tell archivist/ }).boundingBox()).height < 50);
+  assert.ok((await frame.getByRole('button', { name: /Tell keeper/ }).boundingBox()).height < 50);
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await page.screenshot({ path: join(output, 'wiki-long-title-black.png'), fullPage: true });
 

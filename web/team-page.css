@@ -1665,7 +1665,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   .dossier-source-status, .moved-dossiers) { display: none; }
 
 .topic-knowledge-count {
-  color: var(--muted);
+  color: var(--ink);
   font-size: .75em;
   font-variant-numeric: tabular-nums;
 }
@@ -1686,11 +1686,11 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 }
 :root[data-look=paper] :is(.topic-knowledge, .wiki-filing) {
   --knowledge-ink: #1d1f20;
-  --knowledge-muted: #6b6f72;
+  --knowledge-muted: #5b6265;
   --knowledge-paper: #f7f4ee;
   --knowledge-line: rgba(29, 31, 32, .15);
-  --knowledge-accent: #2a7062;
-  --knowledge-amber: #8e5909;
+  --knowledge-accent: #23695e;
+  --knowledge-amber: #80530d;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-look=paper]) .topic-knowledge {
@@ -1783,6 +1783,16 @@ dialog.wiki-filing {
 .knowledge-summary { margin: .25rem 0 1rem; font-size: .9rem; }
 .topic-knowledge-home:not([hidden]) { display: contents; }
 .topic-wikis { margin-block: 0 1.25rem; }
+/* The Knowledge home headings share the feed’s colors. */
+.topic-knowledge-home > :is(.knowledge-eyebrow, .knowledge-summary),
+.topic-knowledge .topic-wikis > .knowledge-section-head,
+.topic-knowledge .topic-wikis > .knowledge-section-head .knowledge-outline { color: var(--ink); }
+.topic-knowledge .topic-wikis > .knowledge-section-head .knowledge-outline { border-color: var(--line); }
+/* Controls derive their hover fill from the Knowledge panel. */
+:is(.topic-wiki-rows, .knowledge-facts, .knowledge-card, .knowledge-editor,
+  .wiki-filing, .wiki-new-page, .new-wiki, .new-wiki-retry) {
+  --soft: color-mix(in srgb, var(--knowledge-ink) 5%, var(--knowledge-paper));
+}
 .topic-wiki-rows { display: grid; gap: .25rem; margin-block: .35rem; }
 .topic-wiki-choice {
   width: 100%; min-height: 2.75rem; text-align: start; white-space: normal;
