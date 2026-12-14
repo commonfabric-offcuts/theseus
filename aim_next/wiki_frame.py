@@ -175,6 +175,8 @@ class WikiFrameViews:
         rows = db.execute(sql + ' ORDER BY first_ms,name LIMIT :limit', params).fetchall()
         topic_title = db.execute("SELECT title FROM topics WHERE id=?", (page['topic_id'],)).fetchone()
         answer = {'instance_id': self.instance_id, 'page': dict(page, topic_title=topic_title['title'])}
+        if not overview and 'cursor' not in args:
+            answer.update(self._page_picture(db, actor, page, args['wiki_id']))
 
         def project(row):
             item = dict(row)
