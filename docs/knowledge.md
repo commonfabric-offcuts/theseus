@@ -411,6 +411,11 @@ for each. An exact case-folded name resolves to the unique current page in
 the fact's readable outcome. An unresolved or ambiguous name has a null
 `page_id`. Names with more than 32 exact candidates including retired pages
 also stay unresolved. Facts without explicit names have an empty array.
+On a Wiki page, `knowledge_page_destination` takes `wiki_id`, `from_page_id`,
+and the resolved `page_id` from the fact. It checks access to the source page
+in the Wiki and the current destination in the source page's outcome. It
+returns the destination in the current Wiki when present, then in a Wiki or a
+readable Notebook page in the source outcome.
 
 With `sources: true`, each item
 also includes its first readable Knowledge `source` in kind and reference
@@ -848,6 +853,13 @@ and records the existing page and Wiki subjects with the message.
 request dossiers with that page and Wiki subject. The scope follows the
 request when it proposes a new page or moves a fact. The page offers use the
 same Record and Undo commands as Proposed.
+
+On an open page, `placement: {page_id, section}` limits the open proposals
+to ordinary facts explicitly placed in that Wiki section. It uses the same
+cursor as the full queue. An optional `fact_id` finds one row at that placement
+when opening Proposed from the page. Request placement and request dossier
+scopes are independent. `knowledge_wiki_sections` with `proposed: true`
+also lists sections with pending placements before their first fact is recorded.
 
 Wiki Contents reports `has_set_aside` when the pending count is zero and
 there are set-aside facts the reader can recover.

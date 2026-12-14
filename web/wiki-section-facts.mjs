@@ -1,6 +1,75 @@
 const pinReads = new WeakMap();
 const factKey = ({ thread_count, ...fact }) => JSON.stringify(fact);
 const hasOpenEnd = words => !/[.!?…:;]["”’)]*$/.test(words.trim());
+const validationLabels = { unchecked: 'Not checked', disputed: 'Disputed' };
+const escapePattern = text => text.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&');
+
+function markWikiFact(words, fact, opener = words) {
+  const label = validationLabels[fact.validation_status];
+  if (!label) return;
+  words.dataset.wikiValidation = fact.validation_status;
+  opener.setAttribute('aria-description', label);
+}
+
+export function wikiFactNames(frame, fact, opener) {
+  const names = (fact.names ?? []).filter(name => name.page_id).sort((a, b) => b.name.length - a.name.length);
+  if (names.length) {
+    const pattern = names.map(({ name }) => '(' + name.trim().split(/\s+/u).map(escapePattern).join('\\s+') + ')').join('|');
+    const matches = [...fact.words.matchAll(new RegExp('(?<![\\p{L}\\p{M}\\p{N}])(?:' + pattern +
+      ')(?![\\p{L}\\p{M}\\p{N}])', 'giu'))];
+    if (matches.length) {
+      const line = frame.node('span', 'wiki-fact-with-names');
+      const parts = [];
+      let start = 0;
+      for (const match of matches) {
+        parts.push(fact.words.slice(start, match.index));
+        const name = names[match.slice(1).findIndex(part => part !== undefined)];
+        const link = frame.button(match[0], () => frame.followFactName(name, link), 'wiki-fact-name-link');
+        link.setAttribute('role', 'link');
+        link.dataset.namedPage = name.page_id;
+        parts.push(link);
+        start = match.index + match[0].length;
+      }
+      parts.push(fact.words.slice(start));
+      const firstWords = parts.findIndex(part => typeof part === 'string' && /[\p{L}\p{N}]/u.test(part));
+      opener.setAttribute('aria-label', 'View fact: ' + fact.words);
+      if (firstWords < 0) {
+        opener.textContent = 'View fact';
+        parts.push(' ', opener);
+      } else {
+        opener.textContent = parts[firstWords].trim();
+        parts[firstWords] = [parts[firstWords].match(/^\s*/u)[0], opener, parts[firstWords].match(/\s*$/u)[0]];
+      }
+      line.append(...parts.flat());
+      line.onclick = event => {
+        if (event.target === line && frame.doc.getSelection()?.isCollapsed !== false) opener.click();
+      };
+      markWikiFact(line, fact, opener);
+      return line;
+    }
+  }
+  markWikiFact(opener, fact);
+  return opener;
+}
+
+export function updateWikiValidationKey(frame, list) {
+  const reading = frame.fieldMode ? '.wiki-section-fields' : '.wiki-section-reading';
+  const visible = list.querySelector(':scope > ' + reading);
+  let key = list.querySelector(':scope > .wiki-validation-key');
+  if (!visible?.querySelector('[data-wiki-validation]')) {
+    key?.remove();
+    return;
+  }
+  if (!key) {
+    key = frame.node('p', 'wiki-validation-key');
+    for (const [status, label] of Object.entries(validationLabels)) {
+      const sample = frame.node('span', '', label);
+      sample.dataset.wikiValidation = status;
+      key.append(sample);
+    }
+  }
+  if (key !== list.lastElementChild) list.append(key);
+}
 
 // A button is a solid box in a line: it drops the spaces at its edges and can't wrap. Pressable text keeps both.
 function pressableWords(frame, fact, className, text) {
@@ -22,7 +91,7 @@ function pressableWords(frame, fact, className, text) {
 }
 
 // Facts read as one paragraph, and each sentence still opens its card.
-function addSentence(frame, fact, prose) {
+function addSentence(frame, fact, prose, mark = false) {
   const ownLines = fact.words.includes('\n');
   let paragraph = prose.lastElementChild;
   if (ownLines || !paragraph?.matches('.wiki-prose-paragraph:not([data-own-lines])')) {
@@ -30,7 +99,8 @@ function addSentence(frame, fact, prose) {
     paragraph.toggleAttribute('data-own-lines', ownLines);
     prose.append(paragraph);
   }
-  const sentence = pressableWords(frame, fact, 'wiki-prose-sentence', fact.words);
+  const words = pressableWords(frame, fact, 'wiki-prose-sentence', fact.words);
+  const sentence = mark ? wikiFactNames(frame, fact, words) : words;
   sentence.toggleAttribute('data-open-end', hasOpenEnd(fact.words));
   paragraph.append(sentence, ' ');
 }
@@ -69,6 +139,7 @@ export function revealWikiFieldFact(frame, list, section, fact) {
   sectionReading(frame, list, section);
   const row = fieldRow(frame, fact);
   list.querySelector(':scope > .wiki-section-fields').prepend(row);
+  updateWikiValidationKey(frame, list);
   return row;
 }
 
@@ -106,7 +177,7 @@ export function appendWikiSectionFacts(frame, list, section, facts, countedAt, r
       sentence.append(frame.factWords(fact, 'wiki-question-words'));
       mountQuestion(frame, fact, sentence, 'read');
       prose.append(sentence);
-    } else if (!fact.pinned) addSentence(frame, fact, prose);
+    } else if (!fact.pinned) addSentence(frame, fact, prose, true);
     if (present.has(fact.fact_id)) {
       if (fact.fact_id === retained?.dataset.factRow) before = null;
       frame.updateFactDiscussion(fact, countedAt);
@@ -134,7 +205,7 @@ export function resetWikiSectionFacts(frame, list, section, facts) {
     }
   }
   for (const child of [...list.children]) {
-    if (child !== reading && child !== fields) child.remove();
+    if (child !== reading && child !== fields && !child.matches('.wiki-inline-offers')) child.remove();
   }
   return keep ? row : null;
 }
@@ -220,6 +291,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     }
     frame.recoverQuestionActions(list);
     panel.hidden = !values.childElementCount && answer.next_cursor === null;
+    updateWikiValidationKey(frame, list);
     if (read && previous?.isConnected && !previous.disabled && JSON.stringify(panel.nextPage) === JSON.stringify(answer.next_cursor)) return;
     previous?.remove();
     panel.nextPage = answer.next_cursor;
@@ -234,6 +306,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     if (!await frame.canPaintWikiList(list, current) || !current()) return;
     if (cursor === null && frame.discussions?.closeIn(values) !== false) {
       values.replaceChildren();
+      updateWikiValidationKey(frame, list);
     }
     previous?.remove();
     panel.hidden = false;

@@ -1,6 +1,7 @@
 import { attemptOf } from './api.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { routeHref } from './topic-navigation.mjs';
+import { readPlacedProposals } from './wiki-inline-offers.mjs';
 import { newPageCount, newPageSuffix } from './wiki-proposal-count.mjs';
 import { WikiSuggestions } from './wiki-suggestions.mjs';
 
@@ -31,7 +32,8 @@ export class WikiProposed {
     this.selected = new Map();
     this.proposed = queueState();
     this.aside = queueState();
-    this.tonight = !options.showSetAside && !options.offerPage && !options.table;
+    this.tonight = !options.showSetAside && !options.offerPage && !options.table && !options.focus;
+    this.focusPending = Boolean(options.focus);
     this.asideOpen = Boolean(options.showSetAside);
 
     this.status = this.node('p', 'knowledge-status');
@@ -131,6 +133,8 @@ export class WikiProposed {
   filter(tonight) {
     if (tonight === this.tonight || this.pendingActions.has(this.pendingKey)) return;
     this.tonight = tonight;
+    this.focus = this.focusedGroup = null;
+    this.focusPending = false;
     this.selected.clear();
     this.proposed.groups.clear();
     this.paint(false);
@@ -155,6 +159,7 @@ export class WikiProposed {
     queue.controller?.abort();
     const controller = queue.controller = new AbortController();
     const current = () => this.current() && !controller.signal.aborted;
+    const press = (this.table || this.focus) && this.pressHold;
     const requested = more ? queue.cursor : null;
     // A held More press can reach us during a refresh. Keep its requested depth
     // and replay from the first page so a replaced proposal cannot leave a gap.
@@ -164,11 +169,21 @@ export class WikiProposed {
     queue.loading = true;
     if (this.table) queue.loadingMore ||= more;
     queue.error = null;
-    if (!this.table || !this.pressHold?.within(this.host)) this.updateControls();
+    if (!press?.within(this.host)) this.updateControls();
     try {
       let answer = await this.readPage(cursor, setAside, controller.signal, current);
       if (!current()) return;
       const groups = [...answer.groups];
+      if (!setAside && !cursor && this.focus) {
+        const { placement, factId } = this.focus;
+        this.focusedGroup = null;
+        if (!groups.some(group => group.facts.some(fact => fact.fact_id === factId))) {
+          const exact = await readPlacedProposals((name, args) => this.read(name, args, controller.signal, current),
+            this.wikiId, placement, { fact_id: factId, include_labels: true, limit: 1 });
+          if (!current()) return;
+          this.focusedGroup = exact.groups[0];
+        }
+      }
       if (this.table && !cursor) {
         // Retain any More press that a refresh interrupted before its read finished.
         while (pages < queue.requestedPages && answer.next_cursor) {
@@ -178,7 +193,7 @@ export class WikiProposed {
           pages += 1;
         }
       }
-      while (this.table && this.pressHold?.within(this.host)) await this.pressHold.over();
+      while (current() && press?.within(this.host)) await press.over();
       if (!current()) return;
       queue.loadedPages = pages;
       if (!cursor) queue.groups.clear();
@@ -195,6 +210,11 @@ export class WikiProposed {
       if (setAside && queue.count === 0) this.asideOpen = false;
       if (!setAside) {
         const visible = new Map([...queue.groups.values()].flatMap(group => group.facts.map(fact => [fact.fact_id, fact])));
+        if (this.focusedGroup) {
+          const fact = this.focusedGroup.facts[0];
+          if (visible.has(fact.fact_id)) this.focusedGroup = null;
+          else visible.set(fact.fact_id, fact);
+        }
         for (const [id, kept] of this.selected) {
           if (visible.get(id)?.fact_revision !== kept.fact_revision || visible.get(id)?.available === false) this.selected.delete(id);
         }
@@ -207,10 +227,16 @@ export class WikiProposed {
         this.selected.set(fact.fact_id, selection(fact));
       }
       this.paint(setAside);
+      if (!setAside && this.focusPending) {
+        this.focusPending = false;
+        const target = this.list.querySelector(`[data-proposal-id="${CSS.escape(this.focus.factId)}"]`);
+        if (target) target.focus();
+        else this.feedback = 'That fact is no longer proposed.';
+      }
     } catch (error) {
       const forbidden = error.details?.error?.code === 'FORBIDDEN';
       // A transient error can shift the button under a press when its text wraps.
-      while (!forbidden && current() && this.table && this.pressHold?.within(this.host)) await this.pressHold.over();
+      while (!forbidden && current() && press?.within(this.host)) await press.over();
       if (!current()) return;
       queue.error = error.message || 'Couldn’t read the Wiki proposals.';
       if (forbidden) {
@@ -218,7 +244,10 @@ export class WikiProposed {
         queue.loadedPages = 0;
         queue.requestedPages = 1;
         queue.cursor = null;
-        if (!setAside) this.selected.clear();
+        if (!setAside) {
+          this.selected.clear();
+          this.focusedGroup = null;
+        }
         this.paint(setAside);
       }
     } finally {
@@ -233,7 +262,9 @@ export class WikiProposed {
   paint(setAside) {
     const queue = setAside ? this.aside : this.proposed;
     const list = setAside ? this.asideList : this.list;
-    const snapshot = JSON.stringify([...queue.groups.values()]);
+    const shown = [...queue.groups.values()];
+    if (!setAside && this.focusedGroup) shown.unshift(this.focusedGroup);
+    const snapshot = JSON.stringify(shown);
     if (queue.snapshot === snapshot) return;
     queue.snapshot = snapshot;
     if (this.tablePanel) {
@@ -241,7 +272,7 @@ export class WikiProposed {
       return;
     }
     const focusKey = list.contains(this.doc.activeElement) && this.doc.activeElement.dataset.proposalFocus;
-    const groups = [...queue.groups.values()].flatMap(group => {
+    const groups = shown.flatMap(group => {
       const section = this.node('section', 'wiki-proposal-group');
       const header = this.node('header', 'wiki-proposal-group-head');
       const label = group.dossier_title || group.notebook?.title;
@@ -266,6 +297,9 @@ export class WikiProposed {
 
   factRow(fact, setAside) {
     const row = this.node('div', 'wiki-proposal-row');
+    row.dataset.proposalId = fact.fact_id;
+    row.tabIndex = -1;
+    row.dataset.proposalFocus = 'row-' + fact.fact_id;
     const copy = this.node('div', 'wiki-proposal-copy');
     const newPage = fact.page_id == null ? fact.new_page : null;
     const pageName = newPage ? 'New page · ' + newPage.name : fact.page_title || 'No page yet';

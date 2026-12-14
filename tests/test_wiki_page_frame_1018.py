@@ -91,6 +91,27 @@ class WikiPageFrameCase(ReaderCase):
         for name in ('knowledge_wiki_sections', 'knowledge_page'):
             self.rejected(view('agent-a', name, dict(args, page_id=shared)), 'FORBIDDEN')
 
+    def test_name_destination_stays_in_the_readable_source_pages_outcome(self):
+        wiki = self.make_wiki('Harbor records')
+        self.committed(self.command('workspace.create', {'id': 'w2', 'title': 'River', 'team': ['agent-a']}))
+        self.sql("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('t2','w2','River','owner',1)")
+        river = self.make_wiki('River records', 't2')
+        source = self.make_page('t2', 'River delta')
+        link = self.make_page('t2', 'Poplar Bend')
+        same_name = self.make_page('t1', 'Poplar Bend')
+        self.put_pages(wiki, [source, same_name])
+        self.put_pages(river, [source, link])
+
+        args = {'wiki_id': wiki, 'from_page_id': source, 'page_id': link}
+        view = self.store.view
+        self.assertEqual(view('agent-a', 'knowledge_page_destination', args)['page'],
+                         {'id': link, 'wiki_id': river, 'notes_page_id': None})
+        self.rejected(view('agent-a', 'knowledge_page_destination', dict(args, page_id=same_name)), 'FORBIDDEN')
+        self.put_pages(wiki, [link])
+        self.assertEqual(view('agent-a', 'knowledge_page_destination', args)['page']['wiki_id'], wiki)
+        self.sql("DELETE FROM workspace_members WHERE workspace_id='w2' AND actor_id='agent-a'")
+        self.rejected(view('agent-a', 'knowledge_page_destination', args), 'FORBIDDEN')
+
     def test_batch_discussion_counts_match_visible_joined_threads_and_resolve_location(self):
         wiki = self.make_wiki('Harbor Field Guide')
         page = self.make_page('t1', 'Harbor')

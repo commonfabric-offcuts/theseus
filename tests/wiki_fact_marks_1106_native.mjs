@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, engine = 'chromium'] = process.argv.slice(2);
+await mkdir(output, { recursive: true });
+const { [engine]: browserType } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-panels-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+const report = [];
+let browser;
+
+try {
+  const { origin } = await control({ method: 'ready' });
+  const seeded = await control({ method: 'wiki_panels_setup', marks: true });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const phone of [false, true]) for (const look of ['black', 'paper']) {
+    const width = phone ? 390 : 1280;
+    const page = await browser.newPage({
+      viewport: { width, height: 900 }, hasTouch: phone, isMobile: phone,
+      colorScheme: look === 'black' ? 'light' : 'dark',
+    });
+    page.setDefaultTimeout(12000);
+    const press = locator => phone ? locator.tap() : locator.click();
+    const reads = [], pageErrors = [];
+    const call = request => new URL(request.url()).pathname === '/api/view' ? request.postDataJSON() : null;
+    page.on('request', request => { if (call(request)) reads.push(call(request)); });
+    page.on('pageerror', error => pageErrors.push(error.message));
+    await page.addInitScript(mode => localStorage.setItem('theseus-look', mode), look);
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    await press(page.getByRole('tab', { name: /^Knowledge/ }));
+    await press(page.getByRole('button', { name: 'Harbor records', exact: true }));
+    const frame = page.locator('.wiki-page-frame');
+    const openHarbor = frame.getByRole('button', { name: /^Main Harbor/ });
+    await openHarbor.waitFor();
+    assert.ok(!reads.some(({ name, args }) =>
+      ['knowledge_page', 'knowledge_wiki_sections', 'knowledge_page_destination'].includes(name) ||
+      name === 'knowledge_proposed' && args.placement));
+
+    await press(openHarbor);
+    const prose = frame.locator('.wiki-section-prose');
+    const nameLink = prose.getByRole('link', { name: 'Outer Pier' });
+    const ownFact = prose.getByRole('button', { name: 'View fact: Outer Pier guides boats into harbor.' });
+    await nameLink.waitFor();
+    assert.equal(await nameLink.evaluate(node => getComputedStyle(node).textDecorationStyle), 'solid');
+    const underline = await prose.locator('[data-wiki-validation=unchecked]').first().evaluate(node => ({
+      line: getComputedStyle(node).textDecorationLine, style: getComputedStyle(node).textDecorationStyle,
+    }));
+    assert.deepEqual(underline, { line: 'underline', style: 'dotted' });
+    await press(ownFact);
+    const card = frame.getByRole('dialog', { name: 'Fact card' });
+    await card.getByText(/guides boats into harbor/).waitFor();
+    await press(card.getByRole('button', { name: 'Close', exact: true }));
+    const key = frame.locator('.wiki-validation-key');
+    assert.deepEqual(await key.locator('span').allTextContents(), ['Not checked', 'Disputed']);
+    if (phone) {
+      for (const target of [nameLink, ownFact]) {
+        const { width, height } = await target.boundingBox();
+        assert.ok(width >= 44 && height >= 44);
+      }
+    }
+    if (engine === 'chromium' && !phone && look === 'black') {
+      let answer;
+      const holdDestination = new Promise(resolve => { answer = resolve; });
+      const closingRead = async route => {
+        if (call(route.request())?.name !== 'knowledge_page_destination') return route.continue();
+        const response = await route.fetch();
+        await holdDestination;
+        return route.fulfill({ response });
+      };
+      await page.route('**/api/view', closingRead);
+      await nameLink.scrollIntoViewIfNeeded();
+      const original = await nameLink.elementHandle();
+      const rect = await nameLink.boundingBox();
+      await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      await page.mouse.down();
+      const revised = page.waitForResponse(response => {
+        const read = call(response.request());
+        return read?.name === 'knowledge_page' && read.args.page_id === seeded.page &&
+          read.args.section === 'About' && !read.args.pinned;
+      });
+      try {
+        assert.equal((await control({ method: 'wiki_panels_confirm', fact: seeded.named })).status, 'committed');
+        await (await revised).finished();
+        assert.equal(await original.evaluate(node => node.isConnected), true);
+        const followed = page.waitForRequest(request => call(request)?.name === 'knowledge_page_destination');
+        await page.mouse.up();
+        await followed;
+        await prose.locator('[data-wiki-validation=unchecked] .wiki-fact-name-link').waitFor({ state: 'detached' });
+        assert.equal(await original.evaluate(node => node.isConnected), false);
+      } finally {
+        answer();
+        await original.dispose();
+        await page.mouse.up();
+      }
+    } else await press(nameLink);
+    await frame.getByRole('heading', { name: 'Outer Pier', exact: true }).waitFor();
+    assert.equal(await card.isVisible(), false);
+
+    await press(openHarbor);
+    await press(frame.getByRole('tab', { name: 'Reports', exact: true }));
+    const disputed = prose.locator('[data-wiki-validation=disputed]');
+    await disputed.waitFor();
+    assert.equal(await disputed.textContent(), 'The first signal already sounded.');
+    assert.notEqual(await disputed.evaluate(node => getComputedStyle(node, '::before').backgroundColor), 'rgba(0, 0, 0, 0)');
+    await key.waitFor();
+    if (phone) await key.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(output, `${look}-${width}-disputed.png`), animations: 'disabled' });
+    await press(frame.getByRole('button', { name: 'Fields', exact: true }));
+    await frame.locator('.wiki-section-fields [data-wiki-validation=disputed]').waitFor();
+
+    await press(frame.getByRole('tab', { name: 'Offers', exact: true }));
+    const inline = frame.getByRole('button', { name: seeded.inline.words + ' proposed', exact: true });
+    await inline.waitFor();
+    assert.equal(await key.count(), 0);
+    const geometry = await inline.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      const words = node.querySelector('.wiki-inline-offer-words');
+      const surface = node.closest('.wiki-page-body').getBoundingClientRect();
+      return { width: rect.width, height: rect.height, ink: getComputedStyle(node).color,
+        underline: getComputedStyle(words).textDecorationStyle, fits: rect.right <= surface.right + 1 };
+    });
+    assert.equal(geometry.underline, 'dashed');
+    assert.ok(geometry.fits, JSON.stringify(geometry));
+    if (phone) assert.ok(geometry.width >= 44 && geometry.height >= 44, JSON.stringify(geometry));
+    if (phone) await inline.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(output, `${look}-${width}-offer.png`), animations: 'disabled' });
+    await press(inline);
+    const selected = frame.locator(`.wiki-proposal-row[data-proposal-id="${seeded.inline.id}"]`);
+    await selected.waitFor();
+    assert.equal(await selected.evaluate(node => node === document.activeElement), true);
+    assert.ok(reads.some(({ name, args }) => name === 'knowledge_proposed' && args.fact_id === seeded.inline.id));
+    assert.ok(reads.filter(({ name }) => name === 'knowledge_page' || name === 'knowledge_wiki_sections')
+      .every(({ args }) => args.disputed));
+    assert.deepEqual(pageErrors, []);
+    report.push({ engine, look, width, reads, geometry });
+    await page.close();
+  }
+  console.log(engine + ': Wiki fact marks, name links, and exact inline offers passed.');
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  await exit;
+  await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+  if (errors()) await writeFile(join(output, 'fixture.stderr'), errors());
+}

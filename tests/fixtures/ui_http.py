@@ -1259,6 +1259,25 @@ def main():
                             placed("desk", 15, page, "Operations", "Desk", "The desk is upstairs.", "Upstairs")
                             placed("visitor", 16, page, "Operations", "Visitor", "Lena Grove arrives tomorrow.",
                                    "Lena Grove", names=["Lena Grove"])
+                        if request.get("marks"):
+                            named = placed("named", 17, page, "About", "Route",
+                                           "Outer  Pier guides boats into harbor.", "Outer Pier", names=["Outer Pier"])
+                            disputed = placed("disputed", 18, page, "Reports", "Signal",
+                                              "The first signal already sounded.", "Already sounded")
+                            committed("knowledge.mark_wrong", "dispute", {}, {"fact_id": disputed["fact_id"]},
+                                      {"fact_revision": disputed["fact_revision"]})
+                            for index in range(27):
+                                args = {"subject": "Harbor route", "words": "Harbor proposal %d." % index,
+                                        "why": "From the harbor report", "source": source}
+                                if index == 0:
+                                    args.update(words=("Harbor workers will finish repainting the warning signs "
+                                                       "between Outer Pier and the harbor entrance before the next survey."),
+                                                placement={"page_id": page, "section": "Offers", "field": "Route"})
+                                with patch("aim_next.wiki_proposals._now_ms", return_value=20 + index):
+                                    proposed = committed("knowledge.propose", "inline-%d" % index, args,
+                                                         {"wiki_id": wiki, **topic}, sender=keeper)
+                                if index == 0:
+                                    inline = {"id": proposed["fact_id"], "words": args["words"]}
                         linked = [placed("lantern", 13, other, "About", "Light", "The pier lantern flashes twice.", "Two flashes",
                                          pin=True)]
                         for index in range(20):
@@ -1304,6 +1323,12 @@ def main():
                         }, {"item_id": log_note, "owner_scope": {"kind": "topic", "id": log}}, {"item_revision": 0})
                         answer = {"page": page, "other": other, "message": message, "note": item, "log": log, "log_note": log_note,
                                   "keeper_name": store().view(actor, "knowledge_wiki_contents", {"wiki_id": wiki})["wiki"]["keeper"]["name"]}
+                        if request.get("marks"):
+                            answer.update(named=named, inline=inline)
+                    elif "--wiki-panels-fixture" in sys.argv and request["method"] == "wiki_panels_confirm":
+                        target = request["fact"]
+                        answer = command("knowledge.confirm", "wiki-panels-mark-confirm", {},
+                                         {"fact_id": target["fact_id"]}, {"fact_revision": target["fact_revision"]})
                     elif request["method"] == "wiki_panels_neighbor" and (
                             "--wiki-panels-fixture" in sys.argv or "--wiki-frame-fixture" in sys.argv):
                         key, place, words = (request[field] for field in ("key", "place", "words"))
