@@ -338,7 +338,10 @@ test('902 actual tree arrows and Command arrows keep their expansion and child-f
 });
 
 test('1128 the arrow keys reach both paginated closed-topic groups’ More buttons', async t => {
-  const f = await fixture(t), outcome = f.outcome('w1'), rail = outcome.rail;
+  const f = await fixture(t), outcome = f.outcome('w1');
+  f.outline.setOpen(outcome, true);
+  await f.flush();
+  const rail = outcome.rail;
   const [active, done, archived] = rail.lists;
   const page = { instance_id: active.pages.instanceId, next_cursor: null };
   active.pages.accept({ ...page, items: [], groups: { done: 2, archived: 2 } });
