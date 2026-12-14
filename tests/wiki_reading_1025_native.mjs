@@ -14,6 +14,7 @@ const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '-
 const { control, exit, errors } = fixtureControl(fixture);
 const report = { engine, checks: [], errors: [] };
 let browser;
+let reviewPage;
 try {
   const { origin, actor } = await control({ method: 'ready' });
   const view = (name, args) => control({ method: 'agent_view', actor, name, args });
@@ -28,9 +29,10 @@ try {
   const mode = () => view('knowledge_reading_mode', { topic_id: 't1', keeper_id: keeper });
   const nightly = (operation_id, body) => control({ method: 'wiki_nightly_ask', wiki, keeper, operation_id, body });
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
+  const desktop = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
+  await desktop.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
+  const page = await desktop.newPage();
   page.setDefaultTimeout(12000);
-  await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
   page.on('pageerror', error => report.errors.push(error.message));
   const reads = [], commands = [];
   page.on('request', request => {
@@ -64,17 +66,25 @@ try {
 
   const ask = await nightly('nightly-review', `${keeperName} · tonight\n\nOne new fact to review.`);
   assert.ok(ask);
-  const cover = page.locator(`.reply-stack[data-stack="${ask}"] > .dossier-cover`);
+  const askSource = (await view('topic_messages', { topic_id: 't1', message_ids: [ask] })).items[0];
+  assert.equal(askSource.id, ask);
+  assert.equal(askSource.question.choice_rows[0].can_choose, true, JSON.stringify(askSource.question));
+  reviewPage = await desktop.newPage();
+  reviewPage.setDefaultTimeout(12000);
+  reviewPage.on('pageerror', error => report.errors.push(error.message));
+  reviewPage.on('request', request => { if (request.url().endsWith('/api/command')) commands.push(request.postDataJSON().kind); });
+  await landing(reviewPage);
+  const cover = reviewPage.locator(`#messages .reply-stack[data-stack="${ask}"] > .dossier-cover`);
   await cover.getByRole('button', { name: /^Review/ }).click();
-  const queue = page.locator('.wiki-proposal-queue');
+  const queue = reviewPage.locator('.wiki-proposal-queue');
   await queue.getByRole('button', { name: 'Tonight', exact: true, pressed: true }).waitFor();
   await queue.getByRole('checkbox', { name: 'Select Sam drove to the coast.' }).waitFor();
   assert.equal(await queue.getByRole('checkbox', { name: 'Select The earlier trip took a train.' }).count(), 0);
   assert.equal(commands.filter(kind => kind === 'message.choose').length, 1);
   report.checks.push('Review uses the native Ask and opens the matched Wiki’s Tonight queue');
 
-  await page.getByRole('complementary', { name: 'Wiki Contents' }).getByRole('button', { name: 'Rivera household' }).click();
-  const keeps = page.locator('.wiki-keeps');
+  await reviewPage.getByRole('complementary', { name: 'Wiki Contents' }).getByRole('button', { name: 'Rivera household' }).click();
+  const keeps = reviewPage.locator('.wiki-keeps');
   const edit = keeps.getByRole('button', { name: 'Edit Keeps' });
   await edit.click();
   const input = keeps.getByRole('textbox', { name: 'What this Wiki keeps' });
@@ -88,11 +98,11 @@ try {
   await input.waitFor({ state: 'detached' });
   assert.equal((await settings()).wiki.keeps, 'Road trips and car service');
   assert.equal(commands.filter(kind => kind === 'wiki.update').length, 1);
-  await page.screenshot({ path: join(output, 'keeps-1280.png') });
+  await reviewPage.screenshot({ path: join(output, 'keeps-1280.png') });
   report.checks.push('Keeps saves on Enter, cancels on Escape, and names the configured keeper');
 
   const readerAsk = await nightly('nightly-reader', `${keeperName} · tonight\n\nReview from the Reader.`);
-  const readerPage = await page.context().newPage();
+  const readerPage = await desktop.newPage();
   readerPage.setDefaultTimeout(12000);
   readerPage.on('pageerror', error => report.errors.push(error.message));
   await readerPage.goto(`${origin}/?topic=t1&message=${readerAsk}`);
@@ -120,6 +130,11 @@ try {
   assert.deepEqual(report.errors, []);
 } catch (error) {
   report.failure = error.stack;
+  if (reviewPage) {
+    report.controls = await reviewPage.locator('#messages .ask-choice-group').allTextContents();
+    report.feed = (await reviewPage.locator('#messages').textContent())?.slice(0, 5000);
+    await reviewPage.screenshot({ path: join(output, 'native-failure.png') });
+  }
   throw error;
 } finally {
   try { await browser?.close(); }
