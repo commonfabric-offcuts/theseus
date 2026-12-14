@@ -1,0 +1,46 @@
+.wiki-table-view { color: var(--knowledge-ink); min-width: 0; }
+.wiki-table-count { margin: 0 0 .55rem; color: var(--knowledge-muted); font-size: .875rem; }
+.wiki-table-scroll {
+  max-width: 100%;
+  overflow: auto;
+  border: 1px solid var(--knowledge-line);
+  border-radius: .75rem;
+}
+.wiki-table-scroll:focus-visible { outline: 2px solid var(--knowledge-accent); outline-offset: 2px; }
+.wiki-table-view table { border-collapse: collapse; width: 100%; text-align: start; }
+.wiki-table-view :is(th, td) {
+  min-width: 6rem;
+  padding: .7rem .8rem;
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.wiki-table-view thead th {
+  font-size: .8rem;
+  font-variant: all-small-caps;
+  letter-spacing: .045em;
+  color: var(--knowledge-muted);
+}
+.wiki-table-view :is(th, td) + :is(th, td) { border-inline-start: 1px solid var(--knowledge-line); }
+.wiki-table-view tbody tr { border-block-start: 1px solid var(--knowledge-line); }
+.wiki-table-page { font: 600 1rem / 1.4 var(--knowledge-serif); }
+.wiki-table-values { display: grid; justify-items: start; gap: .3rem; }
+.wiki-table-view :is(.wiki-table-fact, .wiki-table-status) {
+  width: fit-content;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+}
+.wiki-table-fact { padding: 0; border: none; text-decoration: underline dotted; text-underline-offset: .2em; }
+.wiki-table-status { padding: .15rem .5rem; border: 1px solid currentColor; border-radius: 1em; }
+.wiki-table-status[data-status=shortlisted] { color: var(--knowledge-accent); }
+.wiki-table-status[data-status=quote-requested] {
+  color: var(--knowledge-amber);
+  background: color-mix(in srgb, var(--knowledge-amber) 16%, var(--knowledge-paper));
+  border-color: transparent;
+}
+.wiki-table-status[data-status=over-budget] { color: var(--knowledge-muted); text-decoration: line-through; }
+.wiki-table-view button:focus-visible { outline: 2px solid var(--knowledge-accent); outline-offset: 2px; }
+.wiki-table-more-values { color: var(--knowledge-muted); font-size: .8rem; }
