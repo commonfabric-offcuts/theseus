@@ -170,6 +170,7 @@ test('1164 child Topic Conversation and dossier unread nodes survive outcome rep
   const child = owner.links.get(topic.id), { control: chat, badge: chatBadge } = f.outcome.conversationControl;
   assert.equal(owner.links.has(conversation.id), false, 'Conversation is outside the topic list');
   assert.equal(chat.getAttribute('aria-label'), 'Conversation, 2 new');
+  assert.equal(owner.unreadDestination().topic.id, topic.id, 'the first unread topic precedes the footer');
   const dossier = f.node('a'); dossier.className = 'dossier-row'; dossier.textContent = 'Kept dossier';
   paintUnread(dossier, { unread: 5, addressed: 1 }); f.outcome.topics.append(dossier);
   const childBadge = child.querySelector('.unread-count'), dossierBadge = dossier.querySelector('.unread-count');
@@ -182,6 +183,10 @@ test('1164 child Topic Conversation and dossier unread nodes survive outcome rep
   assert.equal(chat.contains(chatBadge), true); assert.equal(chatBadge.textContent, '2');
   assert.equal(dossier.querySelector('.unread-count') === dossierBadge, true); assert.equal(dossierBadge.textContent, '5');
   assert.equal(JSON.stringify(owner.pages.items), facts, 'outcome paint never consumes child unread facts');
+  owner.pages.accept({ instance_id: '1164-fixture', items: [{ ...topic, unread: 0 }],
+    conversation_topic: conversation, next_cursor: null });
+  owner.paint();
+  assert.equal(owner.unreadDestination().topic.id, conversation.id, 'the footer remains an unread destination');
 });
 
 test('1164 disclosure preserves focused outcome name navigation and its pencil', async t => {

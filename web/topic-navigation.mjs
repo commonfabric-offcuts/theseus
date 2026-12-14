@@ -694,13 +694,13 @@ export class TopicRail {
   unreadDestination() {
     for (const list of this.shownLists()) {
       if (list.details && !list.details.open) continue;
-      if (list.name === 'active' && this.outline && hasUnread(this.pages.conversation))
-        return { topic: this.pages.conversation };
       const row = this.shownRows(list).find(({ item }) => hasUnread(item));
       if (row) return { topic: row.item };
       // Exhaust this list before choosing from a later one or falling back
       // to the outcome. The same bounded pages supply the rail's More rows.
       if (!list.pages.started || list.pages.next !== null) return { more: list };
+      if (list.name === 'active' && this.outline && hasUnread(this.pages.conversation))
+        return { topic: this.pages.conversation };
     }
     return {};
   }
