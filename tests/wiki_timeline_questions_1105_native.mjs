@@ -180,6 +180,14 @@ try {
   await editor.waitFor();
   assert.equal(await editor.evaluate(node => node.ownerDocument.activeElement === node), true);
   await question.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const [sent] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      response.request().postDataJSON().kind === 'message.post'),
+    askKeeper.click(),
+  ]);
+  assert.equal((await sent.json()).status, 'committed');
+  assert.deepEqual(sent.request().postDataJSON().args.addressees, [keeper]);
+  await question.getByText('Asked ' + keeperName + '.', { exact: true }).waitFor();
   await control({ method: 'wiki_timeline_remove_keeper', wiki });
   const missingKeeper = question.getByRole('button', { name: 'Ask keeper', exact: true });
   await missingKeeper.waitFor();
