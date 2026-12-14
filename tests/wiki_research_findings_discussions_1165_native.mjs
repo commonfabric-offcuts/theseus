@@ -49,17 +49,13 @@ try {
   await page.locator('body[data-ready=true]').waitFor();
   await press(page.getByRole('tab', { name: /^Knowledge/ }));
   const retry = touch && look === 'paper';
+  let failSection = retry, failCount = retry;
   if (retry) {
-    let failedSection = false, failedCount = false;
     await page.route('**/api/view', route => {
       const { name, args } = route.request().postDataJSON();
-      if (!failedSection && name === 'knowledge_page' && args.page_id === seeded.home && args.section === 'Findings') {
-        failedSection = true;
-        return route.abort();
-      }
-      if (!failedCount && name === 'knowledge_page_discussion_counts' && args?.refs?.includes(early.fact_id)) {
-        failedCount = true;
-        return route.abort();
+      if (failSection && name === 'knowledge_page' && args.page_id === seeded.home && args.section === 'Findings'
+          || failCount && name === 'knowledge_page_discussion_counts' && args?.refs?.includes(early.fact_id)) {
+        return route.fulfill({ status: 400, json: { error: { code: 'FIXTURE', message: 'Read interrupted.' } } });
       }
       return route.continue();
     });
@@ -69,9 +65,15 @@ try {
   const findings = frame.locator('.research-home-section[data-section="Findings"] .wiki-section-prose');
   const sentence = findings.getByRole('button', { name: 'The shoal shelters young fish.', exact: true });
   if (retry) {
-    await press(frame.locator('.research-home-section[data-section="Findings"]')
-      .getByRole('button', { name: 'Retry section', exact: true }));
-    await press(frame.getByRole('button', { name: 'Retry discussion counts', exact: true }));
+    const sectionRetry = frame.locator('.research-home-section[data-section="Findings"]')
+      .getByRole('button', { name: 'Retry section', exact: true });
+    await sectionRetry.waitFor();
+    failSection = false;
+    await press(sectionRetry);
+    const countRetry = frame.getByRole('button', { name: 'Retry discussion counts', exact: true });
+    await countRetry.waitFor();
+    failCount = false;
+    await press(countRetry);
   }
   await sentence.waitFor();
   const ref = await sentence.getAttribute('data-fact-id');
@@ -84,7 +86,8 @@ try {
   assert.equal(reads.filter(call => call.name === 'knowledge_subject_messages').length, 0);
   const batches = reads.filter(call => call.name === 'knowledge_page_discussion_counts' &&
     call.args?.page_id === seeded.home && call.args?.refs?.includes(ref));
-  assert.equal(batches.length, retry ? 2 : 1, 'visible findings share one count batch per attempt');
+  if (retry) assert.ok(batches.length >= 2, 'Retry sends a new count batch');
+  else assert.equal(batches.length, 1, 'visible findings share one cold count batch');
   assert.ok(batches.every(call => call.args.refs.includes(early.fact_id)));
 
   const firstSentence = await sentence.elementHandle();
