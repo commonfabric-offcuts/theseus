@@ -192,19 +192,6 @@ export class WikiNewPage {
     return field;
   }
 
-  imagePicker(photo) {
-    const pick = this.node('input');
-    pick.type = 'file';
-    pick.accept = [...imageTypes].join(',');
-    pick.multiple = !photo;
-    pick.hidden = true;
-    pick.onchange = () => {
-      this.addImages([...pick.files], photo);
-      pick.value = '';
-    };
-    return pick;
-  }
-
   async show() {
     const store = await notebookStore(this.binding, this.doc.defaultView);
     if (this.abort.signal.aborted) { await store.close(); return; }
@@ -232,6 +219,19 @@ export class WikiNewPage {
     this.visibility.textContent = 'Visible to everyone in ' + (title || 'this outcome') +
       (names?.length ? ' (' + names.join(', ') + (members.next_cursor ? ', …' : '') + ')' : '');
     this.otherHint.textContent = 'New kinds become chips for everyone in ' + (title || 'this outcome') + '.';
+  }
+
+  imagePicker(photo) {
+    const pick = this.node('input');
+    pick.type = 'file';
+    pick.accept = [...imageTypes].join(',');
+    pick.multiple = !photo;
+    pick.hidden = true;
+    pick.onchange = () => {
+      this.addImages([...pick.files], photo);
+      pick.value = '';
+    };
+    return pick;
   }
 
   paintKinds() {
