@@ -5619,8 +5619,9 @@ function readerAnswerCompletion(presentation) {
 function wikiTonightFollowUp(row, ordinal) {
   if (row.default !== 'Review' || row.options?.length !== 3 || row.options[ordinal] !== 'Review' ||
       !row.options.includes('Record all') || !row.options.includes('Skip tonight')) return;
-  const landing = landingSerial;
-  const current = () => landingSerial === landing && !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending();
+  const landing = landingSerial, gesture = readingGesture;
+  const current = () => landingSerial === landing && readingGesture === gesture && !retired && !topicUnavailable &&
+    !shell.peopleFenced && !authorityReviewPending();
   return async receipt => {
     if (!current()) return;
     const { topic_id: topicId, message_id: messageId } = receipt.result;

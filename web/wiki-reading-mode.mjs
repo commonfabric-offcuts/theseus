@@ -98,7 +98,10 @@ export async function showWikiReadingMode(host, topicId, controls, changed) {
         choice = result.mode;
         version = result.topic_revision;
       }
-      if (current()) changed();
+      if (current()) {
+        if (pending) await load();
+        changed();
+      }
     } catch (error) {
       if (error.recorded) pendingActions.delete(setupKey);
       if (current()) {

@@ -89,7 +89,11 @@ export async function showWikiKeeps(host, wiki, { read, envelope, send, pendingA
         snapshot.topic_revision = result.topic_revision;
         words.textContent = request.args.keeps || 'Add what this Wiki keeps';
         stop();
-        changed(request.args.keeps);
+        if (pending) {
+          try { await refresh(); }
+          catch (error) { if (active()) status.textContent = `Keeps saved. ${error.message}`; }
+        }
+        if (active()) changed(snapshot.wiki.keeps);
       } catch (error) {
         if (error.recorded) pendingActions.delete(key);
         if (!active()) return;

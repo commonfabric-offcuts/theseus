@@ -62,8 +62,8 @@ export class AskChoices {
       }
       const matchesChoice = confirmed && state.request && row.revision === state.request.expected.message_revision &&
         row.answer.ordinal === state.request.args.ordinal;
-      if (matchesChoice && state.reconcileArchive) {
-        void state.reconcileArchive(confirmed);
+      if (matchesChoice && state.reconcileChoice) {
+        void state.reconcileChoice(confirmed);
         return;
       }
       if (confirmed && state.busy) {
@@ -140,7 +140,7 @@ export class AskChoices {
       catch (error) { failure = error; receipt = attemptOf(error)?.details; }
     }
     // A refused retry can leave the result of the earlier attempt unknown.
-    const recoverable = pending.archive && (!receipt?.operation_id || failure && unconfirmed(failure) ||
+    const recoverable = (pending.archive || followUp) && (!receipt?.operation_id || failure && unconfirmed(failure) ||
       uncertain && !receipt.recorded);
     if (recoverable && current()) {
       const saved = await this.readChoiceReceipt(request);
@@ -160,7 +160,7 @@ export class AskChoices {
     };
     const keepUncertain = () => {
       const state = { request, archive: pending.archive, notice: ANSWER_UNCONFIRMED, anchor, feedback: pending.feedback };
-      if (recoverable) state.reconcileArchive = async seen => {
+      if (recoverable) state.reconcileChoice = async seen => {
         if (state.reconciling || !current()) return;
         state.reconciling = true;
         const saved = await this.readChoiceReceipt(request);
