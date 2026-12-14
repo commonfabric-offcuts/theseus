@@ -106,10 +106,11 @@ It creates or reuses the Wiki's Home at position zero and records each
 question as a current fact in Open questions. The page, facts and their
 history commit together.
 
-For Frontier, the outcome's configured research agent uses
+For Frontier, the Learns Wiki's available keeper uses
 `knowledge.propose` with `kind: "question"`, its source and a reason.
-Core places it on Home. The usual Record and Dismiss actions decide the
-proposal.
+Core places it on Home. A Learns Wiki with no keeper uses the outcome's
+configured research agent when available. The usual Record and Dismiss
+actions decide the proposal.
 
 `know link FACT --answers QUESTION` links a current answer to a current
 question in the same outcome. `know link QUESTION --find-out DOSSIER`

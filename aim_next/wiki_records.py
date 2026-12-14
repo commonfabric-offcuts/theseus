@@ -120,7 +120,11 @@ class WikiRecords:
         if set(envelope['target']) != {'wiki_id'} or envelope['args']:
             raise Refusal('INVALID_ARGUMENT', 'Name the Wiki that ran')
         wiki = self._wiki(db, actor, envelope['target']['wiki_id'])
-        if wiki['keeper_id'] != actor:
+        keeper = wiki['keeper_id']
+        if wiki['mode'] == 'learns':
+            researcher = self._wiki_researcher(db, wiki)
+            keeper = researcher['id'] if researcher is not None else None
+        if keeper != actor:
             raise Refusal('FORBIDDEN', 'Only this Wiki’s keeper can record its run')
         topic = self._wiki_topic(db, actor, wiki['topic_id'])
         last_run_ms = max(_now_ms(), wiki['last_run_ms'] or 0)

@@ -22,9 +22,9 @@ class ResearchWikiCase(ReaderCase):
         self.wiki = self.make_wiki()
         self.committed(self.command("knowledge.research_agent", {"agent_id": "agent-b"}, {"workspace_id": "w1"}))
 
-    def make_wiki(self, purpose="learns"):
+    def make_wiki(self, purpose="learns", *, keeper="agent-b"):
         return self.committed(self.command("wiki.create", {
-            "name": "Research", "purpose": purpose, "keeper_id": "agent-b", "cadence": "weekly",
+            "name": "Research", "purpose": purpose, "keeper_id": keeper, "cadence": "weekly",
         }, {"topic_id": "t1"}))["wiki_id"]
 
     def questions(self, *words, wiki=None, actor="owner", op=None):
@@ -88,6 +88,28 @@ class ResearchWikiCase(ReaderCase):
         self.assertEqual(after["frontier"], [])
         self.assertEqual([(q["id"], q["status"], q["revision"]) for q in after["open_questions"]],
                          [(fact, "open", 2)])
+
+    def test_frontier_prefers_the_set_keeper_with_or_without_an_outcome_default(self):
+        for default in ("agent-a", None):
+            with self.subTest(default=default):
+                self.committed(self.command("knowledge.research_agent", {"agent_id": default},
+                                            {"workspace_id": "w1"}))
+                self.assertEqual(self.home()["header"]["research_agent_id"], "agent-b")
+                question = self.committed(self.propose())["fact_id"]
+                self.rejected(self.propose(actor="agent-a"), "FORBIDDEN")
+                self.assertIn(question, [row["id"] for row in self.home()["frontier"]])
+
+    def test_keeperless_learns_wiki_uses_the_outcome_researcher_to_finish_a_run(self):
+        self.wiki = self.make_wiki(keeper=None)
+        target = {"wiki_id": self.wiki}
+        self.assertEqual(self.home()["header"]["research_agent_id"], "agent-b")
+        self.committed(self.propose())
+        self.rejected(self.command("wiki.ran", target=target, actor="agent-a"), "FORBIDDEN")
+        result = self.committed(self.command("wiki.ran", target=target, actor="agent-b"))
+        self.assertEqual(self.home()["header"]["last_run_ms"], result["last_run_ms"])
+        records = self.make_wiki("keeps", keeper="agent-a")
+        self.rejected(self.command("wiki.ran", target={"wiki_id": records}, actor="agent-b"), "FORBIDDEN")
+        self.committed(self.command("wiki.ran", target={"wiki_id": records}, actor="agent-a"))
 
     def find_out(self, question, *, actor="owner", workspace="w1", op=None):
         return self.command("knowledge.research", {"question_id": question}, {"workspace_id": workspace},
