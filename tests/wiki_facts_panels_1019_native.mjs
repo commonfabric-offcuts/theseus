@@ -244,6 +244,7 @@ try {
           if (!viewMatches) return false;
           return (await response.json().catch(() => ({}))).items?.some(item => item.words === words);
         });
+        void completed.catch(() => {});
         await page.mouse.move(point.x, point.y);
         await page.mouse.down();
         try {
@@ -274,7 +275,7 @@ try {
       assert.equal(await prose.locator('.wiki-discussion-button').count(), 0);
 
       const namedSentence = prose.getByRole('button', { name: 'Lena Grove arrives tomorrow.', exact: true });
-      await pressThrough(namedSentence, 'prose', 'A new fact arrived during the named sentence press.');
+      await pressThrough(namedSentence, 'named-sentence', 'A new fact arrived during the named sentence press.');
       await factCard.getByText('Lena Grove arrives tomorrow.', { exact: true }).waitFor();
       await closeCard.click();
       await factCard.waitFor({ state: 'hidden' });
