@@ -879,7 +879,7 @@ def main():
                             "name": "Unstaffed records", "purpose": "keeps",
                         }, {"topic_id": "t1"})["result"]["wiki_id"]
                         pages = {}
-                        for name, target in [("Sam Rivera", wiki), ("Alex Rivera", unstaffed)]:
+                        for name, target in [("Sam Rivera", wiki), ("Jordan Rivera", wiki), ("Alex Rivera", unstaffed)]:
                             page = command("knowledge.wiki_page_create", "archivist-page-" + name.split()[0], {
                                 "name": name, "kind": "Person", "allow_duplicate": False,
                                 "instructions": "", "attachments": [], "photo_ref": None,

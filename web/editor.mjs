@@ -5,12 +5,11 @@ const copy = value => structuredClone(value);
 const emptyWriting = () => ({ body: '', attachments: [], quotes: [], addressees: [], caret: { start: 0, end: 0 } });
 // Older pending sends can be confirmed without these visible-draft fields.
 const visibleDossier = item => item.sourceRef?.kind === 'topic' && Number.isSafeInteger(item.snapshot?.reply_through);
-// The writing: every field a person's input changes, each as it is when
-// nothing is written. edit takes exactly these, and moving or emptying the
-// writing (outcome-conversation.mjs) goes by the same list, so no field the
-// editor holds as writing can be left out of either.
-const NO_WRITING = { body: '', attachments: [], quotes: [], addressees: [], intent: null, whisper: null, wiki_subject: null, caret: { start: 0, end: 0 } };
+// Writing that can move to another editor, with the values used to empty it.
+// The Wiki subject belongs to its original topic draft.
+const NO_WRITING = { body: '', attachments: [], quotes: [], addressees: [], intent: null, whisper: null, caret: { start: 0, end: 0 } };
 export const WRITING_FIELDS = Object.freeze(Object.keys(NO_WRITING));
+const DRAFT_FIELDS = [...WRITING_FIELDS, 'wiki_subject'];
 export const noWriting = () => copy(NO_WRITING);
 
 // Keep the chosen way to send in the two fields Core reads from a draft.
@@ -181,7 +180,7 @@ export class Editor {
     // An edit to already saved or recovered writing keeps its original start.
     if (editsReply) this.startReplyWriting();
     // Only writing fields may be changed by user input, never its identity.
-    for (const field of WRITING_FIELDS) {
+    for (const field of DRAFT_FIELDS) {
       if (Object.hasOwn(patch, field)) this.draft[field] = copy(patch[field]);
     }
     if (offered.length && holdsWriting(this.draft)) {
@@ -328,7 +327,7 @@ export class Editor {
     if (item.status !== 'refused' || item.detached || !item.snapshot || this.localVersion !== item.localVersion ||
         holdsWriting(this.draft) || this.imageReservation || this.imageBusy || this.uploadOpaque ||
         (visibleDossier(item) ? this.sendConflict : this.conflict) || this.authorityRecovery) return false;
-    for (const field of WRITING_FIELDS) if (Object.hasOwn(item.snapshot, field)) this.draft[field] = copy(item.snapshot[field]);
+    for (const field of DRAFT_FIELDS) if (Object.hasOwn(item.snapshot, field)) this.draft[field] = copy(item.snapshot[field]);
     this.replyEdit = this.visibleReply && item.snapshot.reply_through === this.draft.reply_through &&
       Number.isSafeInteger(item.replyEditCommit) ? { through: this.draft.reply_through, commit: item.replyEditCommit } : null;
     this.localVersion++;

@@ -53,7 +53,8 @@ export class WikiProposed {
     if (this.offerPage) root.append(heading, this.status, this.list, this.more, this.retryRead, actions);
     else root.append(this.node('p', 'knowledge-small-caps', 'Wiki'), heading,
       this.node('p', 'wiki-proposal-intro',
-        'Facts found in dossiers and in topics it follows. Nothing joins a page until you tick it.'),
+        (this.keeperName ? this.keeperName + ' finds facts in dossiers and in topics they follow.'
+          : 'Facts found in dossiers and followed topics.') + ' Nothing joins a page until you tick it.'),
       filter, this.status, this.list, this.more, this.retryRead, this.asideToggle, this.asidePanel, actions);
     this.host.replaceChildren(root);
     this.updateControls();

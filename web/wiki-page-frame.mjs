@@ -364,7 +364,7 @@ export class WikiPageFrame {
       const { WikiProposed } = await import('./wiki-proposed.mjs');
       if (!current()) return;
       this.proposalQueue = new WikiProposed({
-        ...this.proposals, host: this.pageBody, wikiId: this.wiki.id, current, showSetAside,
+        ...this.proposals, host: this.pageBody, wikiId: this.wiki.id, current, showSetAside, keeperName: this.wiki.keeper?.name,
         topicId: this.wiki.topic_id, pendingKey: this.proposalKey,
         read: this.read, wikiCurrent: () => this.active(),
         countChanged: count => this.setProposedCount(count),

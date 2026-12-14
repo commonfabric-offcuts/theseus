@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import io
+from pathlib import Path
 from unittest.mock import patch
 
+from aim_next import cli
 from aim_next import store as core
+from aim_next.profile import write_profile
 from reader_fixture import ReaderCase
 
 
@@ -91,6 +94,30 @@ class DataSubjectCase(ReaderCase):
         self.committed(self.command("message.retract", target={"message_id": one}))
         self.assertEqual([item["message_id"] for item in self.about(subject, actor="agent-a")["items"]], [root])
         self.assertNotIn("subjects", self.feed()[one])
+
+    def test_keeper_reads_the_page_and_wiki_names_and_ids_in_the_cli(self):
+        wiki = self.committed(self.command("wiki.create", {
+            "name": "Household", "purpose": "keeps", "keeper_id": "agent-a",
+        }, {"topic_id": "t1"}))["wiki_id"]
+        page = self.committed(self.command("knowledge.wiki_page_create", {
+            "name": "Sam Rivera", "kind": "Person", "allow_duplicate": False, "instructions": "",
+            "attachments": [], "photo_ref": None,
+        }, {"wiki_id": wiki}))["page_id"]
+        message = self.committed(self.post([{"kind": "page", "ref": page}, {"kind": "wiki", "ref": wiki}],
+                                           intent="tell", addressees=["agent-a"]))["message_id"]
+        self.participation("other-reader", True)
+        printed = "  (about page Sam Rivera %s, in wiki Household %s)\n" % (page, wiki)
+        for actor in ("agent-a", "other-reader"):
+            profile = Path(self.temp.name) / (actor + ".json")
+            write_profile(profile, self.path, "test-instance", actor, binding=self.binding)
+            out, err = io.StringIO(), io.StringIO()
+            self.assertEqual(cli.main(["--profile", str(profile), "read", "t1"], stdout=out, stderr=err),
+                             0, err.getvalue())
+            self.assertIn(message, out.getvalue())
+            self.assertEqual(printed in out.getvalue(), actor == "agent-a")
+            if actor == "other-reader":
+                self.assertNotIn(page, out.getvalue())
+                self.assertNotIn(wiki, out.getvalue())
 
     def test_topic_participant_without_workspace_access_cannot_post_or_see_fact_subject(self):
         subject = {"kind": "fact", "ref": self.add_fact()}

@@ -29,7 +29,7 @@ import { messagePreview } from './message-preview.mjs';
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   clientX >= left && clientX < right && clientY >= top && clientY < bottom;
 
-const imageSendFields = WRITING_FIELDS.filter(field => field !== 'attachments' && field !== 'caret');
+const imageSendFields = [...WRITING_FIELDS, 'wiki_subject'].filter(field => field !== 'attachments' && field !== 'caret');
 
 function draftNames(editor, firstOfferEditor) {
   if (!editor) return [];
@@ -50,6 +50,11 @@ function agentDayWritingIsEmpty(editor, draft = editor.draft) {
   return !(holdsWriting(draft) || currentImages(editor).length || imageBarrier(editor));
 }
 
+function wikiMessageHasContent(editor) {
+  return written(editor.draft) || editor.draft.quotes.length > 0 ||
+    currentImages(editor).length > 0 || imageBarrier(editor);
+}
+
 // The inline DOM adapter shares the existing registry/session/upload owners.
 // It has no source body, note editor or retry scheduler of its own.
 export class InlineComposer {
@@ -62,20 +67,20 @@ export class InlineComposer {
       this.coverQuoteLabel.hidden = true;
       this.field.before(this.coverQuoteLabel);
     }
-    if (!cardReply && !outcome) {
-      const chip = this.wikiSubjectChip = root.ownerDocument.createElement('button');
-      chip.className = 'person-pill wiki-subject-chip';
-      chip.type = 'button';
-      chip.hidden = true;
+    const chip = !cardReply && !outcome ? this.$('wiki-subject') : null;
+    if (chip) {
+      this.wikiSubjectChip = chip;
       chip.onclick = () => {
         const editor = this.editor;
         if (!this.admits() || this.state().readOnly || !editor?.draft.wiki_subject) return;
-        editor.edit({ wiki_subject: null });
-        this.callbacks.edit(editor, this.presentation);
+        if (this.discardEmptyWikiMessage()) this.paintRecipients();
+        else {
+          editor.edit({ wiki_subject: null });
+          this.callbacks.edit(editor, this.presentation);
+        }
         this.paintStatus();
         this.field.focus();
       };
-      this.$('pending').before(chip);
     }
     this.kind = this.defaultKind(); this.notebookJobs = new WeakMap();
     this.noteTarget = ''; this.notePages = [];
@@ -205,7 +210,8 @@ export class InlineComposer {
       const popped = this.popped; this.popped = false; this.opening = Symbol(); this.mode = this.kind = this.defaultKind(); this.noteTarget = '';
       const returnFocus = this.popReturnFocus; this.popReturnFocus = null;
       this.popSent = null;
-      if (this.firstOfferEditor && this.clearFirstOffer()) this.paintRecipients();
+      const discardedWikiMessage = !sending && this.discardEmptyWikiMessage();
+      if ((this.firstOfferEditor && this.clearFirstOffer()) || discardedWikiMessage) this.paintRecipients();
       if (returnFocus === headerPencil || returnFocus === callbacks.headerNote) returnFocus?.setAttribute('aria-expanded', 'false');
       if (sending) sent.closedOpening = this.opening;
       this.paintStatus();
@@ -725,11 +731,15 @@ export class InlineComposer {
     keep();
     this.sheetResize.observe(root, { box: 'border-box' });
   }
-  pop(kind, { returnFocus = null, sent = null } = {}) {
+  pop(kind, { returnFocus = null, sent = null, wikiMessage = false } = {}) {
     if (this.agentDay && !this.agentDay.leave()) return;
     if (!this.sheet || this.sheet.open || this.root.hidden) return;
     const headerNote = this.callbacks.headerNote;
     if (headerNote && returnFocus === headerNote && (headerNote.hidden || headerNote.disabled || this.waitingImageSend())) return;
+    if (!wikiMessage && this.discardEmptyWikiMessage()) {
+      this.drawEditor();
+      this.paintRecipients();
+    }
     this.resetSheetHeight();
     // At rest it is among the dossiers (item 465): a holder keeps its place there, so the feed does not move behind it.
     holdPlace(this.sheet);
@@ -754,18 +764,20 @@ export class InlineComposer {
   }
   popWikiMessage(wiki, page, { prefill = '', opener } = {}) {
     const editor = this.editor;
-    if (!wiki.keeper || !this.admits() || !this.pop('message', { returnFocus: opener })) return;
-    if (this.state().readOnly || editor.conflict || editor.unavailable || editor.authorityRecovery || editor.dossierSendPending) return;
-    this.wikiSubjectPage = page;
+    if (!wiki.keeper || !this.admits() || this.state().readOnly || editor.conflict ||
+        editor.unavailable || editor.authorityRecovery || editor.dossierSendPending) return;
+    if (this.sheet?.open ? (this.mode ?? this.kind) !== 'message'
+      : !this.pop('message', { returnFocus: opener, wikiMessage: true })) return;
     const subject = editor.draft.wiki_subject;
-    if (subject?.wiki_id === wiki.id && subject.page_id === page.id) {
-      this.paintStatus();
+    const samePage = subject?.wiki_id === wiki.id && subject.page_id === page.id;
+    if (wikiMessageHasContent(editor)) {
+      if (samePage) {
+        this.wikiSubjectPage = page;
+        this.paintStatus();
+      } else this.notice('Your existing draft is open. Finish it before starting this Wiki message.');
       return;
     }
-    if (written(editor.draft) || editor.draft.quotes.length || subject || currentImages(editor).length || imageBarrier(editor)) {
-      this.notice('Your existing draft is open. Finish it before starting this Wiki message.');
-      return;
-    }
+    this.wikiSubjectPage = page;
     editor.edit({ wiki_subject: { wiki_id: wiki.id, page_id: page.id }, addressees: [wiki.keeper.id],
       intent: 'tell', whisper: false, ...(prefill ? { body: prefill, caret: { start: prefill.length, end: prefill.length } } : {}) });
     this.callbacks.edit(editor, this.presentation);
@@ -773,6 +785,17 @@ export class InlineComposer {
     this.paintRecipients();
     this.paintStatus();
     this.paintChoice();
+  }
+
+  discardEmptyWikiMessage() {
+    const editor = this.editor;
+    if (!editor?.draft.wiki_subject || wikiMessageHasContent(editor) || !this.admits() || this.state().readOnly ||
+        editor.conflict || editor.dossierSendPending) return false;
+    editor.edit({ wiki_subject: null, addressees: [], intent: null, whisper: null,
+      body: '', caret: { start: 0, end: 0 } });
+    this.wikiSubjectPage = null;
+    this.callbacks.edit(editor, this.presentation);
+    return true;
   }
 
   popFirstMessage(addressees, returnFocus, sent) {
@@ -820,6 +843,7 @@ export class InlineComposer {
   }
   show(p, { keepOpen = false } = {}) {
     if (this.presentation !== p && !keepOpen) {
+      this.discardEmptyWikiMessage();
       this.mode = this.kind = this.defaultKind(); this.opening = Symbol(); this.noteTarget = ''; this.notePages = [];
       if (this.sheet?.open) this.sheet.close();
     }
@@ -1285,6 +1309,10 @@ export class InlineComposer {
       if (!await this.waitForImageSend(imageWork, p, editor, opening)) return;
       const ready = this.state();
       if (ready.sendDisabled || ready.readOnly) return;
+    }
+    if (editor.draft.wiki_subject && (this.mode ?? this.kind) !== 'message') {
+      this.notice('Remove the Wiki page subject in Dossier before using this writing somewhere else.');
+      return;
     }
     if (this.mode === 'conversation') return this.sendToConversation(p, editor);
     if (this.kind && this.kind !== 'message') return this.startPage();
