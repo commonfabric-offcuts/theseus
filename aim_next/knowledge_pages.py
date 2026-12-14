@@ -54,6 +54,36 @@ def _label(value, title):
     return " ".join(_knowledge_text(value, title, required=True).split())
 
 
+def wiki_record_key(subject):
+    return name_key(" ".join(subject.split()))
+
+
+def wiki_record_sections(db, page_id):
+    return tuple(row[0] for row in db.execute(
+        "SELECT section FROM knowledge_page_views WHERE page_id=? "
+        "AND json_extract(config,'$.record_section')=1", (page_id,),
+    ))
+
+
+def wiki_value_slot(sections, name, section, subject):
+    if section in sections:
+        key = wiki_record_key(subject)
+        if key != wiki_record_key(name):
+            return section, key
+    return ()
+
+
+def wiki_value_condition(sections, name, slot):
+    if slot:
+        return " AND f.section=? AND wiki_record_key(f.subject)=?", slot
+    if sections:
+        return (
+            " AND (f.section IS NULL OR f.section NOT IN (SELECT value FROM json_each(?))"
+            " OR wiki_record_key(f.subject)=?)", (_json(sections), wiki_record_key(name)),
+        )
+    return "", ()
+
+
 def _wiki_date(value):
     if value is not None and (type(value) is not int or not 0 <= value < 2**63):
         raise Refusal("INVALID_ARGUMENT", "Use a nonnegative Wiki date in milliseconds or null")
@@ -209,6 +239,19 @@ class WikiPages(WikiNotes, WikiFactLinks):
         name = _label(envelope["args"]["name"], "Name")
         if page["name"] == name:
             return {"page_id": page["id"], "changed": False}, []
+        if wiki_record_key(page["name"]) != wiki_record_key(name):
+            sections = wiki_record_sections(db, page["id"])
+            if sections:
+                condition, params = wiki_value_condition(sections, name, ())
+                if db.execute(
+                    "SELECT 1 FROM knowledge_facts f INDEXED BY knowledge_page_facts "
+                    "CROSS JOIN knowledge_fields k ON k.topic_id=? AND k.name_key=f.field AND k.cardinality='one' "
+                    "WHERE f.about=? AND f.state='current' AND f.workspace_id=? AND f.kind<>'question'"
+                    + condition + " GROUP BY f.field HAVING count(*)>1 "
+                    "AND max(f.section IN (SELECT value FROM json_each(?)) AND wiki_record_key(f.subject)=?) LIMIT 1",
+                    (page["topic_id"], page["id"], page["workspace_id"], *params, _json(sections), wiki_record_key(name)),
+                ).fetchone():
+                    raise Refusal("FIELD_OCCUPIED", "This name would merge separate one-value fields. Choose another page name")
         db.execute("UPDATE knowledge_pages SET name=?,name_key=? WHERE id=?", (name, name_key(name), page["id"]))
         return self._wiki_page_change(db, page["workspace_id"], page["id"])
 
@@ -273,7 +316,9 @@ class WikiPages(WikiNotes, WikiFactLinks):
         now = _now_ms()
         replaced = []
         if cardinality == "one" and fact["kind"] != "question":
-            replaced = self._replace_wiki_value(db, actor, envelope, page, field, fact["id"], now)
+            sections = wiki_record_sections(db, page["id"])
+            slot = wiki_value_slot(sections, page["name"], section, fact["subject"])
+            replaced = self._replace_wiki_value(db, actor, envelope, page, field, fact["id"], now, sections, slot)
         db.execute("UPDATE knowledge_facts SET about=?,field=?,section=?,value=?,date_ms=?,revision=revision+1 WHERE id=?",
                    (page["id"], field, section, value, date, fact["id"]))
         result, affected = self._change_knowledge_fact(db, actor, envelope, fact, "placed",
@@ -282,22 +327,38 @@ class WikiPages(WikiNotes, WikiFactLinks):
             self._signal_wiki_page(db, page["id"], page["workspace_id"])
         return result, replaced + affected
 
-    def _check_wiki_correction(self, db, fact):
+    def _check_wiki_correction(self, db, fact, subject, *, renamed=False):
         # A disputed value can already have been followed by a newer current value.
-        if db.execute(
-            "SELECT 1 FROM knowledge_pages p "
+        page = db.execute(
+            "SELECT p.id,p.workspace_id,p.name FROM knowledge_pages p "
             "JOIN knowledge_fields k ON k.topic_id=p.topic_id AND k.name_key=? AND k.cardinality='one' "
-            "WHERE p.id=? AND EXISTS (SELECT 1 FROM knowledge_facts f "
-            "WHERE f.about=p.id AND f.state='current' AND f.field=k.name_key AND f.kind<>'question')",
+            "WHERE p.id=?",
             (fact["field"], fact["about"]),
+        ).fetchone()
+        if page is None:
+            return
+        sections = wiki_record_sections(db, page["id"])
+        if renamed and fact["section"] not in sections:
+            return
+        slot = wiki_value_slot(sections, page["name"], fact["section"], subject)
+        condition, params = wiki_value_condition(sections, page["name"], slot)
+        if db.execute(
+            "SELECT 1 FROM knowledge_facts f INDEXED BY knowledge_page_facts "
+            "WHERE f.about=? AND f.state='current' AND f.workspace_id=? AND f.field=? "
+            "AND f.id<>? AND f.kind<>'question'" + condition + " LIMIT 1",
+            (page["id"], page["workspace_id"], fact["field"], fact["id"], *params),
         ).fetchone():
             raise Refusal("FIELD_OCCUPIED", "This one-value field already has a current fact. Correct that fact instead")
 
-    def _replace_wiki_value(self, db, actor, envelope, page, field, fact_id, now):
+    def _replace_wiki_value(self, db, actor, envelope, page, field, fact_id, now, sections, slot):
         # Questions can stay open beside a value until someone answers them.
-        rows = db.execute("SELECT id,workspace_id,topic_id,revision,about FROM knowledge_facts "
-                          "WHERE about=? AND state='current' AND field=? AND id<>? AND kind<>'question' LIMIT 2",
-                          (page["id"], field, fact_id)).fetchall()
+        condition, params = wiki_value_condition(sections, page["name"], slot)
+        rows = db.execute(
+            "SELECT f.id,f.workspace_id,f.topic_id,f.revision,f.about "
+            "FROM knowledge_facts f INDEXED BY knowledge_page_facts WHERE f.about=? AND f.state='current' "
+            "AND f.workspace_id=? AND f.field=? AND f.id<>? AND f.kind<>'question'" + condition + " LIMIT 2",
+            (page["id"], page["workspace_id"], field, fact_id, *params),
+        ).fetchall()
         if not rows:
             return []
         if len(rows) != 1:
