@@ -7,7 +7,7 @@ const options = { duration: 6000, stack: 'wiki-undo-tray' };
 
 // Hold the latest discard for each sheet for the same six-second window as
 // the toast. The regular journal stays clear until the reader presses Undo.
-export function offerWikiDraftUndo(doc, binding, draft, reopen, navigation) {
+export function offerWikiDraftUndo(doc, binding, draft, reopen, navigation, words = 'Page draft discarded') {
   const scoped = notices.get(doc) ?? new Map();
   notices.set(doc, scoped);
   const scope = JSON.stringify(binding);
@@ -19,7 +19,7 @@ export function offerWikiDraftUndo(doc, binding, draft, reopen, navigation) {
     if (scoped.get(scope) === clear) scoped.delete(scope);
   };
   const clear = () => { dismiss?.(); forget(); };
-  dismiss = showDossierUndo(doc, 'Page draft discarded', async () => {
+  dismiss = showDossierUndo(doc, words, async () => {
     const snapshot = draft;
     const open = reopen;
     forget();
