@@ -1392,6 +1392,19 @@ def main():
                         revision = store().view(actor, "knowledge_wiki", target)["topic_revision"]
                         answer = command("wiki.update", "1142-rename-wiki", {"name": request["name"]},
                                          target, {"topic_revision": revision})
+                    elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_answer":
+                        opening = store().view(actor, "knowledge_research", {"wiki_id": request["wiki"]})
+                        current = opening["opening_question"]["answer"]
+                        fact = {"fact_id": current["id"]}
+                        expected = {"fact_revision": current["revision"]}
+                        if request.get("disputed"):
+                            answer = command("knowledge.mark_wrong", "1147-dispute", {}, fact, expected)
+                        else:
+                            sources = [{"kind": source["kind"], "ref": source["ref"], "label": source["label"]}
+                                       for source in current["sources"]]
+                            answer = command("knowledge.supersede", "1147-answer-" + request["version"],
+                                             {"subject": current["subject"], "words": request["words"],
+                                              "sources": sources}, fact, expected)
                     elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_other_topic":
                         origin = command("knowledge.research", "1142-origin-topic", {"query": "Survey the other inlet"},
                                          {"workspace_id": "w1"})["result"]
