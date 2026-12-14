@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from contextlib import closing
 from unittest.mock import patch
 
-from reader_fixture import ReaderCase
 from aim_next import wiki_views
+from aim_next.store import _connect
+from reader_fixture import ReaderCase
 
 
 class WikiViewsCase(ReaderCase):
@@ -168,8 +170,9 @@ class WikiViewsCase(ReaderCase):
     def test_chart_selects_its_indexed_page_section_and_offer_link(self):
         params = dict(page=self.page, workspace="w1", section="Prices", wiki=self.wiki, field="price",
                       from_ms=0, through_ms=1000)
-        plan = " ".join(row[-1] for row in self.sql(
-            "EXPLAIN QUERY PLAN SELECT f.id,f.value " + wiki_views.CHART_FACTS, params))
+        with closing(_connect(self.path)[0]) as db:
+            plan = " ".join(row[-1] for row in db.execute(
+                "EXPLAIN QUERY PLAN SELECT f.id,f.value " + wiki_views.CHART_FACTS, params))
         self.assertIn("SEARCH f USING INDEX knowledge_page_facts (about=? AND state=? AND section=?)", plan)
         self.assertIn("SEARCH l USING COVERING INDEX", plan)
         self.assertNotIn("SCAN f", plan)
