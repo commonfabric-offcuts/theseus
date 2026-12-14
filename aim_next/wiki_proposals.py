@@ -476,9 +476,10 @@ class WikiProposals:
         task_owners = self._visible_task_owners(db, wiki["workspace_id"],
                                                [row["fact_id"] for row in rows[:limit] if row["kind"] == "task"])
         labels = {} if include_labels else None
+        notebook_titles = {} if include_labels else None
         return _bounded_page(
             answer,
-            rows, limit, lambda row: self._proposal_item(db, actor, actor_kind, row, task_owners, labels),
+            rows, limit, lambda row: self._proposal_item(db, actor, actor_kind, row, task_owners, labels, notebook_titles),
             lambda fact: [fact["created_ms"], fact["fact_id"]],
             pack=lambda page: self._group_proposals(page, labels),
         )
@@ -489,17 +490,22 @@ class WikiProposals:
         for row in page.pop("items"):
             fact = dict(row)
             dossier = fact.pop("dossier_id")
-            groups.setdefault(dossier, []).append(fact)
+            notebook = fact.pop("notebook", None)
+            key = (notebook["ref"], notebook["revision"]) if notebook else dossier
+            group = groups.setdefault(key, {"dossier_id": dossier, "facts": [], **((labels or {}).get(dossier) or {})})
+            if notebook:
+                group["notebook"] = notebook
+            group["facts"].append(fact)
         page["groups"] = [
-            {"dossier_id": dossier, "facts": facts, **((labels or {}).get(dossier) or {}), "new_page_count": len({
+            {**group, "new_page_count": len({
                 (fact["new_page"]["name_key"], fact["new_page"]["kind"])
-                for fact in facts if fact["page_id"] is None and "new_page" in fact
+                for fact in group["facts"] if fact["page_id"] is None and "new_page" in fact
             })}
-            for dossier, facts in groups.items()
+            for group in groups.values()
         ]
         return page
 
-    def _proposal_item(self, db, actor, actor_kind, row, task_owners, labels):
+    def _proposal_item(self, db, actor, actor_kind, row, task_owners, labels, notebook_titles):
         source = db.execute("SELECT kind,ref,label,revision,line_start,line_end FROM knowledge_sources "
                             "WHERE fact_id=? ORDER BY kind,ref LIMIT 1", (row["fact_id"],)).fetchone()
         visible = self._knowledge_source(db, actor, actor_kind, source) if source else None
@@ -513,6 +519,13 @@ class WikiProposals:
         elif kind == "question":
             item["kind"] = kind
         dossier = item["dossier_id"]
+        if notebook_titles is not None and dossier is None and visible and visible["kind"] == "page" and "revision" in visible:
+            key = (visible["ref"], visible["revision"])
+            if key not in notebook_titles:
+                notebook_titles[key] = db.execute(
+                    "SELECT title FROM memory_revisions WHERE item_id=? AND revision=?", key,
+                ).fetchone()[0]
+            item["notebook"] = {"ref": key[0], "revision": key[1], "title": notebook_titles[key]}
         if dossier is not None:
             if labels is None:
                 try:

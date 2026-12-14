@@ -15,8 +15,6 @@ export class WikiProposed {
     this.proposed = queueState();
     this.aside = queueState();
     this.tonight = !options.showSetAside;
-    const binding = this.envelope({ expected: {} });
-    this.pendingKey = JSON.stringify(['wiki-proposed', binding.instance_id, binding.expected.authority, this.wikiId]);
 
     const heading = this.node('h2', 'wiki-page-title', 'Proposed');
     heading.tabIndex = -1;
@@ -31,29 +29,12 @@ export class WikiProposed {
     this.more = this.button('More proposals', () => this.load(this.proposed, false, true));
     this.retryRead = this.button('Retry proposals', () => this.load(this.proposed));
     this.record = this.button('Record selected', () => this.start('record'));
-    this.dismiss = this.button('Dismiss', () => this.askReason([...this.selected.values()]));
+    this.dismiss = this.button('Dismiss', () => this.start('dismiss'));
     this.retry = this.button('Retry same change', () => this.save());
     const actions = this.node('div', 'wiki-proposal-actions');
     actions.append(this.record, this.dismiss, this.retry);
 
-    this.dismissForm = this.node('form', 'wiki-proposal-dismiss');
-    this.reason = this.node('input');
-    this.reason.type = 'text';
-    this.reason.required = true;
-    const label = this.node('label', '', 'Reason for setting aside');
-    label.append(this.reason);
-    const confirm = this.node('button', 'wiki-control', 'Set aside');
-    confirm.type = 'submit';
-    this.dismissForm.append(label, confirm, this.button('Cancel', () => this.cancelReason(true)));
-    this.dismissForm.addEventListener('submit', event => {
-      event.preventDefault();
-      const reason = this.reason.value.trim();
-      if (!reason) return this.reason.focus();
-      this.start('dismiss', this.dismissal, reason);
-    });
-    this.dismissForm.hidden = true;
-
-    this.asideToggle = this.button('', () => this.toggleAside());
+    this.asideToggle = this.button('', () => this.toggleAside(), 'wiki-proposal-aside-toggle');
     this.asideToggle.setAttribute('aria-expanded', 'false');
     this.asidePanel = this.node('section', 'wiki-proposal-aside');
     this.asidePanel.hidden = true;
@@ -67,7 +48,7 @@ export class WikiProposed {
     root.append(this.node('p', 'knowledge-small-caps', 'Wiki'), heading,
       this.node('p', 'wiki-proposal-intro',
         'Facts archivist found in dossiers and in topics it follows. Nothing joins a page until you tick it.'),
-      filter, this.status, this.list, this.more, this.retryRead, actions, this.dismissForm, this.asideToggle, this.asidePanel);
+      filter, this.status, this.list, this.more, this.retryRead, this.asideToggle, this.asidePanel, actions);
     this.host.replaceChildren(root);
     this.updateControls();
     heading.focus({ preventScroll: true });
@@ -93,6 +74,8 @@ export class WikiProposed {
   }
 
   async open() {
+    const attempt = this.pendingActions.get(this.pendingKey);
+    if (attempt?.flight || attempt?.terminal) void this.save();
     await this.refresh();
     if (this.showSetAside && this.current() && this.aside.count && this.asidePanel.hidden) this.toggleAside();
   }
@@ -105,7 +88,6 @@ export class WikiProposed {
     if (tonight === this.tonight || this.pendingActions.has(this.pendingKey)) return;
     this.tonight = tonight;
     this.selected.clear();
-    this.cancelReason();
     this.proposed.groups.clear();
     this.paint(false);
     void this.load(this.proposed);
@@ -129,10 +111,11 @@ export class WikiProposed {
       if (answer.wiki_id !== this.wikiId || answer.partial) throw Error('Couldn’t read the Wiki proposals.');
       if (!cursor) queue.groups.clear();
       for (const group of answer.groups) {
-        const previous = queue.groups.get(group.dossier_id)?.facts ?? [];
+        const key = group.notebook ? JSON.stringify([group.notebook.ref, group.notebook.revision]) : group.dossier_id;
+        const previous = queue.groups.get(key)?.facts ?? [];
         const facts = new Map(previous.map(fact => [fact.fact_id, fact]));
         for (const fact of group.facts) facts.set(fact.fact_id, fact);
-        queue.groups.set(group.dossier_id, { ...group, facts: [...facts.values()] });
+        queue.groups.set(key, { ...group, facts: [...facts.values()] });
       }
       queue.count = answer.count;
       queue.cursor = answer.next_cursor;
@@ -164,19 +147,23 @@ export class WikiProposed {
   paint(setAside) {
     const queue = setAside ? this.aside : this.proposed;
     const list = setAside ? this.asideList : this.list;
+    const snapshot = JSON.stringify([...queue.groups.values()]);
+    if (queue.snapshot === snapshot) return;
+    queue.snapshot = snapshot;
     const focusKey = list.contains(this.doc.activeElement) && this.doc.activeElement.dataset.proposalFocus;
-    const groups = [...queue.groups.values()].map(group => {
+    const groups = [...queue.groups.values()].flatMap(group => {
       const section = this.node('section', 'wiki-proposal-group');
       const header = this.node('header', 'wiki-proposal-group-head');
-      const title = group.dossier_title ? 'From ' + group.dossier_title : 'Proposals';
+      const label = group.dossier_title || group.notebook?.title;
+      const title = label ? 'From ' + label : 'Proposals';
       header.append(this.node('h3', 'knowledge-small-caps', title + ' · ' + group.facts.length.toLocaleString()));
       if (group.dossier_id && group.topic_id) {
         const link = this.node('a', 'knowledge-link', 'open dossier ↗');
         link.href = routeHref({ kind: 'topic', id: group.topic_id, message: group.dossier_id });
         header.append(link);
       }
-      section.append(header, ...group.facts.map(fact => this.factRow(fact, setAside)));
-      return section;
+      section.append(...group.facts.map(fact => this.factRow(fact, setAside)));
+      return [header, section];
     });
     list.replaceChildren(...groups);
     if (focusKey) [...list.querySelectorAll('[data-proposal-focus]')]
@@ -187,13 +174,13 @@ export class WikiProposed {
     const row = this.node('div', 'wiki-proposal-row');
     const copy = this.node('div', 'wiki-proposal-copy');
     const destination = [fact.page_title || fact.new_page?.name || 'No page yet', fact.section].filter(Boolean).join(' › ');
-    const words = this.node('p', 'wiki-proposal-words', fact.words);
+    const words = this.node('span', 'wiki-proposal-words', fact.words);
     if (fact.kind === 'question') words.prepend('Question · ');
     if (fact.kind === 'move') {
       const from = [fact.move?.from?.page_title, fact.move?.from?.section].filter(Boolean).join(' › ');
       words.prepend(from ? 'Move from ' + from + ' · ' : 'Move · ');
     }
-    copy.append(this.node('p', 'knowledge-small-caps', destination), words);
+    copy.append(this.node('span', 'knowledge-small-caps wiki-proposal-destination', destination), ' ', words);
     const evidence = this.node('div', 'wiki-proposal-evidence');
     const why = setAside ? fact.aside_reason : fact.why;
     if (why) evidence.append(this.node('span', 'wiki-proposal-why', why));
@@ -202,21 +189,27 @@ export class WikiProposed {
       source.href = routeHref({ kind: 'topic', id: fact.topic_id, page: fact.source.ref, revision: String(fact.source.revision) });
       evidence.append(source);
     } else if (fact.source?.kind === 'message') {
-      const source = this.button('from this message ↗', () => this.openSource(fact.source, source), 'knowledge-link');
-      evidence.append(source);
+      if (fact.topic_id === this.topicId) {
+        const source = this.button('from this message ↗', () => this.openSource(fact.source, source), 'knowledge-link');
+        evidence.append(source);
+      } else {
+        const source = this.node('a', 'knowledge-link', 'from this message ↗');
+        source.href = routeHref({ kind: 'topic', id: fact.topic_id, message: fact.source.ref });
+        evidence.append(source);
+      }
     }
     if (setAside) {
       const keep = this.button('Keep this', () => this.start('keep', [selection(fact)]));
       keep.dataset.proposalAction = keep.dataset.proposalFocus = 'keep-' + fact.fact_id;
       evidence.append(keep);
     } else if (fact.available === false) {
-      const dismiss = this.button('Dismiss', () => this.askReason([selection(fact)]));
+      const dismiss = this.button('Dismiss', () => this.start('dismiss', [selection(fact)]));
       dismiss.dataset.proposalAction = dismiss.dataset.proposalFocus = 'dismiss-' + fact.fact_id;
       evidence.append(dismiss);
     } else {
       const checkbox = this.node('input');
       checkbox.type = 'checkbox';
-      checkbox.checked = this.selected.has(fact.fact_id);
+      checkbox.value = fact.fact_id;
       checkbox.setAttribute('aria-label', 'Select ' + fact.words);
       checkbox.dataset.proposalFocus = 'select-' + fact.fact_id;
       checkbox.onchange = () => {
@@ -226,8 +219,7 @@ export class WikiProposed {
       };
       row.append(checkbox);
     }
-    copy.append(evidence);
-    row.append(copy);
+    row.append(copy, evidence);
     return row;
   }
 
@@ -235,23 +227,6 @@ export class WikiProposed {
     this.asidePanel.hidden = !this.asidePanel.hidden;
     this.asideToggle.setAttribute('aria-expanded', String(!this.asidePanel.hidden));
     this.updateControls();
-  }
-
-  askReason(facts) {
-    if (!facts.length) return;
-    this.dismissal = facts;
-    this.reasonOpener = this.doc.activeElement;
-    this.dismissForm.hidden = false;
-    this.reason.focus();
-  }
-
-  cancelReason(focus = false) {
-    const opener = this.reasonOpener;
-    this.dismissForm.hidden = true;
-    this.dismissal = null;
-    this.reasonOpener = null;
-    this.reason.value = '';
-    if (focus && opener?.isConnected) opener.focus();
   }
 
   updateControls() {
@@ -269,7 +244,8 @@ export class WikiProposed {
     this.moreAside.disabled = this.aside.loading;
     this.retryRead.hidden = !this.proposed.error;
     this.retryAside.hidden = !this.aside.error;
-    this.retry.hidden = !pending || this.saving;
+    const saving = this.saving || Boolean(pending?.flight);
+    this.retry.hidden = !pending || saving;
     const setAside = this.aside.count;
     this.asideToggle.hidden = !setAside && !this.aside.error;
     if (this.asideToggle.hidden) {
@@ -280,11 +256,15 @@ export class WikiProposed {
       ? setAside.toLocaleString() + ' set aside · ' + (this.asidePanel.hidden ? 'show' : 'hide')
       : 'Set-aside facts';
     this.asideStatus.textContent = this.aside.error || (this.aside.loading ? 'Reading set-aside facts…' : '');
-    this.status.textContent = pending ? (this.saving ? 'Saving…' : 'The change was not confirmed. Retry the same request.')
-      : this.feedback || this.proposed.error || (this.proposed.loading ? 'Reading proposals…'
-        : this.proposed.count === 0 ? 'No proposals in this view.' : '');
+    const unconfirmed = pending?.kind === 'dismiss' && pending.completed
+      ? 'Dismissed ' + amount(pending.completed, 'fact') + '. The next dismissal was not confirmed.'
+      : 'The change was not confirmed. Retry the same request.';
+    this.status.textContent = pending ? (saving ? 'Saving…' : unconfirmed)
+      : this.feedback || this.proposed.error || (this.proposed.loading && this.proposed.count === null ? 'Reading proposals…'
+        : this.proposed.count === 0 ? (this.tonight ? 'Nothing new tonight.' : 'No proposals.') : '');
     for (const checkbox of this.list.querySelectorAll('input')) {
-      checkbox.disabled = locked || this.proposed.loading || (selected >= LIMIT && !checkbox.checked);
+      checkbox.checked = this.selected.has(checkbox.value);
+      checkbox.disabled = locked || (selected >= LIMIT && !checkbox.checked);
     }
     for (const button of this.host.querySelectorAll('[data-proposal-action]')) button.disabled = locked;
   }
@@ -298,13 +278,13 @@ export class WikiProposed {
     });
   }
 
-  start(kind, facts = [...this.selected.values()], reason = '') {
+  start(kind, facts = [...this.selected.values()]) {
     if (!this.current() || !facts.length || this.pendingActions.has(this.pendingKey)) return;
+    if (kind !== 'keep' && this.proposed.loading) return;
     const requests = kind === 'record' ? [this.command('record_proposed', { facts })] :
-      facts.map(fact => kind === 'dismiss' ? this.command('dismiss_proposed', { reason }, fact)
+      facts.map(fact => kind === 'dismiss' ? this.command('dismiss_proposed', { reason: 'dismissed' }, fact)
         : this.command('keep_set_aside', {}, fact));
-    this.pendingActions.set(this.pendingKey, { requests, kind, completed: 0 });
-    this.cancelReason();
+    this.pendingActions.set(this.pendingKey, { requests, kind, completed: 0, results: [] });
     void this.save();
   }
 
@@ -323,7 +303,7 @@ export class WikiProposed {
       const receipt = await this.receipt(attempt.requests[attempt.completed]);
       if (receipt?.status !== 'committed') return receipt;
       attempt.completed += 1;
-      attempt.result = receipt.result;
+      attempt.results.push(receipt.result);
     }
     return { status: 'committed' };
   }
@@ -332,6 +312,7 @@ export class WikiProposed {
     const attempt = this.pendingActions.get(this.pendingKey);
     if (!attempt || this.saving || !this.current()) return;
     this.saving = true;
+    attempt.observer = this;
     this.feedback = '';
     this.updateControls();
     if (!attempt.terminal) {
@@ -342,41 +323,48 @@ export class WikiProposed {
       await attempt.flight;
     }
     this.saving = false;
-    if (!this.current() || this.pendingActions.get(this.pendingKey) !== attempt) return;
+    if (attempt.observer !== this || this.pendingActions.get(this.pendingKey) !== attempt) return;
     if (attempt.terminal) {
       this.pendingActions.delete(this.pendingKey);
       this.selected.clear();
       if (attempt.terminal.status === 'rejected') {
-        const done = attempt.completed ? 'Set aside ' + amount(attempt.completed, 'fact') + '. ' : '';
-        this.feedback = done + (attempt.terminal.error?.message || 'Theseus refused the change.');
-        if (attempt.kind === 'dismiss') this.reason.value = attempt.requests[attempt.completed].args.reason;
-      } else if (attempt.kind === 'record') {
-        const count = (attempt.result?.facts?.length ?? 0) + (attempt.result?.moved?.length ?? 0);
-        this.recordNotice(count, attempt.requests[0].operation_id);
-      } else {
-        this.feedback = attempt.kind === 'keep' ? 'Returned to Proposed.' : 'Set aside ' + amount(attempt.completed, 'fact') + '.';
+        this.feedback = attempt.terminal.error?.message || 'Theseus refused the change.';
+        if (!this.current() && this.wikiCurrent()) showDossierUndo(this.doc, this.feedback);
       }
-      await Promise.all([this.refresh(), this.changed()]);
+      if (attempt.completed && this.wikiCurrent()) {
+        if (attempt.kind === 'record') {
+          const result = attempt.results[0];
+          const count = (result?.facts?.length ?? 0) + (result?.moved?.length ?? 0);
+          this.undoNotice('Recorded', count, [this.command('record_undo', {}, null, attempt.requests[0].operation_id)]);
+        } else if (attempt.kind === 'dismiss') {
+          const requests = attempt.results.map(result => this.command('keep_set_aside', {}, result));
+          this.undoNotice('Dismissed', attempt.completed, requests);
+        } else {
+          this.feedback = 'Returned to Proposed.';
+        }
+      }
+      if (this.wikiCurrent()) await this.changed();
     }
-    this.updateControls();
+    if (this.current()) this.updateControls();
   }
 
-  recordNotice(count, operationId) {
-    const request = this.command('record_undo', {}, null, operationId);
+  undoNotice(verb, count, requests) {
+    const attempt = { requests, completed: 0, results: [] };
     const undo = async () => {
-      if (!this.wikiCurrent()) return;
-      const receipt = await this.receipt(request);
-      if (!this.wikiCurrent()) return;
+      const receipt = await this.run(attempt);
+      if (this.wikiCurrent()) await this.changed();
       if (receipt?.status === 'committed') {
         showDossierUndo(this.doc, 'Returned ' + amount(count, 'fact') + ' to Proposed');
-        if (this.current()) await this.refresh();
-        await this.changed();
-      } else if (receipt) {
-        showDossierUndo(this.doc, receipt.error?.message || 'Recording could not be undone.');
       } else {
-        showDossierUndo(this.doc, 'Undo was not confirmed.', undo, undefined, 'Retry Undo');
+        const progress = requests.length > 1 && attempt.completed
+          ? 'Returned ' + amount(attempt.completed, 'fact') + ' to Proposed. ' : '';
+        if (receipt) {
+          showDossierUndo(this.doc, progress + (receipt.error?.message || 'Could not undo that change.'));
+        } else {
+          showDossierUndo(this.doc, progress + 'Undo was not confirmed.', undo, undefined, 'Retry Undo');
+        }
       }
     };
-    showDossierUndo(this.doc, 'Recorded ' + amount(count, 'fact'), undo, undefined, 'Undo');
+    showDossierUndo(this.doc, verb + ' ' + amount(count, 'fact'), undo, undefined, 'Undo');
   }
 }

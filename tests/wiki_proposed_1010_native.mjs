@@ -21,7 +21,7 @@ try {
   const pageSource = await control({ method: 'agent_page', operation_id: notebook, item_id: notebook,
     topic_id: 't1', title: 'Travel notes', body: 'Planning\nThe earlier trip took a train.' });
   assert.equal(pageSource.status, 'committed');
-  const { wiki, source, facts } = await control({ method: 'wiki_proposed_setup', notebook });
+  const { wiki, source, facts, keeper } = await control({ method: 'wiki_proposed_setup', notebook });
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
   page.setDefaultTimeout(10000);
@@ -64,6 +64,7 @@ try {
     '?topic=t1&message=' + source);
   await queue.getByRole('button', { name: 'All', exact: true }).click();
   await selectEarlier.waitFor();
+  await queue.getByRole('heading', { name: 'From Travel notes · 1' }).waitFor();
   assert.equal(await queue.getByRole('link', { name: 'from this page ↗' }).getAttribute('href'),
     '?topic=t1&page=' + notebook + '&revision=1');
   await queue.getByRole('button', { name: '1 set aside · show', exact: true }).click();
@@ -73,11 +74,40 @@ try {
   await badge(3).waitFor();
   await queue.getByRole('button', { name: /set aside ·/ }).waitFor({ state: 'hidden' });
 
-  await selectRecord.check();
-  await queue.getByRole('button', { name: 'Record selected', exact: true }).click();
+  const pageName = rail.getByRole('button', { name: /^Sam Rivera/ });
+  const routePattern = '**/api/command';
+  const arrived = Promise.withResolvers();
+  const allow = Promise.withResolvers();
+  const resumed = Promise.withResolvers();
+  let intercepted = false;
+  const deferRecord = async route => {
+    if (route.request().postDataJSON().kind !== 'knowledge.record_proposed') return route.fallback();
+    intercepted = true;
+    arrived.resolve();
+    await allow.promise;
+    try {
+      await route.continue();
+    } finally {
+      resumed.resolve();
+    }
+  };
+  await page.route(routePattern, deferRecord);
+  try {
+    await selectRecord.check();
+    await queue.getByRole('button', { name: 'Record selected', exact: true }).click();
+    await arrived.promise;
+    await rail.getByRole('button', { name: 'Rivera household', exact: true }).click();
+    await queue.waitFor({ state: 'detached' });
+    await badge(3).click();
+    await queue.getByText('Saving…', { exact: true }).waitFor();
+    assert.equal(await queue.getByRole('button', { name: 'Retry same change' }).count(), 0);
+  } finally {
+    allow.resolve();
+    if (intercepted) await resumed.promise;
+    await page.unroute(routePattern, deferRecord);
+  }
   await badge(2).waitFor();
   await selectRecord.waitFor({ state: 'detached' });
-  const pageName = rail.getByRole('button', { name: /^Sam Rivera/ });
   await pageName.click();
   const frame = page.locator('.wiki-page-body');
   await frame.getByRole('button', { name: 'Sam drove to the coast.', exact: true }).waitFor();
@@ -86,6 +116,8 @@ try {
   assert(!recorded.groups.some(group => group.facts.some(fact => fact.fact_id === facts.record)));
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await badge(3).waitFor();
+  await frame.getByRole('button', { name: 'Sam drove to the coast.', exact: true }).waitFor({ state: 'detached' });
+  await frame.getByText('This page is no longer available.', { exact: true }).waitFor();
   await badge(3).click();
   await queue.getByRole('button', { name: 'All', exact: true }).click();
   await selectRecord.waitFor();
@@ -94,31 +126,20 @@ try {
   await badge(2).waitFor();
   await selectRecord.waitFor({ state: 'detached' });
 
-  await selectEarlier.check();
-  await queue.getByRole('button', { name: 'Dismiss', exact: true }).click();
-  const dismissal = 'Duplicate of the field notes. ' + 'The archived survey already records this observation. '.repeat(3).trim();
-  const reason = queue.getByRole('textbox', { name: 'Reason for setting aside' });
-  await reason.pressSequentially(dismissal);
-  assert.equal(await reason.inputValue(), dismissal);
-  await queue.getByRole('button', { name: 'Set aside', exact: true }).click();
-  await badge(1).waitFor();
-  await selectEarlier.waitFor({ state: 'detached' });
+  const dismissEarlier = async () => {
+    await selectEarlier.check();
+    await queue.getByRole('button', { name: 'Dismiss', exact: true }).click();
+    await badge(1).waitFor();
+    await selectEarlier.waitFor({ state: 'detached' });
+  };
+  await dismissEarlier();
+  await page.getByText('Dismissed 1 fact', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Undo', exact: true }).last().click();
+  await selectEarlier.waitFor();
+  await badge(2).waitFor();
+  await dismissEarlier();
   await queue.getByRole('button', { name: '1 set aside · show', exact: true }).click();
-  await queue.getByText(dismissal, { exact: true }).waitFor();
-
-  await page.evaluate(() => window.scrollTo(0, 0));
-  const layout = () => queue.evaluate(node => {
-    const box = node.getBoundingClientRect();
-    const wide = node.scrollWidth > node.clientWidth;
-    return { x: box.x, width: box.width, wide };
-  });
-  const black = await layout();
-  await page.screenshot({ path: join(output, 'proposed-black.png'), fullPage: true });
-  await page.evaluate(() => { document.documentElement.dataset.look = 'paper'; });
-  const paper = await layout();
-  assert.deepEqual(paper, black);
-  assert.equal(paper.wide, false);
-  await page.screenshot({ path: join(output, 'proposed-paper.png'), fullPage: true });
+  await queue.getByText('dismissed', { exact: true }).waitFor();
 
   await selectAside.check();
   await queue.getByRole('button', { name: 'Record selected', exact: true }).click();
@@ -127,16 +148,88 @@ try {
   await pageName.click();
   await queue.waitFor({ state: 'detached' });
   await setAsideEntry.click();
-  await queue.getByText(dismissal, { exact: true }).waitFor();
+  await queue.getByText('dismissed', { exact: true }).waitFor();
   await queue.getByRole('button', { name: 'Keep this' }).click();
   await selectEarlier.waitFor();
   await badge(1).waitFor();
   await setAsideEntry.waitFor({ state: 'hidden' });
 
+  const retried = [];
+  const loseFirstReceipt = async route => {
+    const request = route.request().postDataJSON();
+    if (request.kind !== 'knowledge.record_proposed') return route.fallback();
+    retried.push(request.operation_id);
+    if (retried.length !== 1) return route.continue();
+    const response = await route.fetch();
+    assert.equal((await response.json()).status, 'committed');
+    await route.abort();
+  };
+  await page.route(routePattern, loseFirstReceipt);
+  try {
+    await selectEarlier.check();
+    await queue.getByRole('button', { name: 'Record selected', exact: true }).click();
+    const retry = queue.getByRole('button', { name: 'Retry same change' });
+    await retry.waitFor();
+    const unnumbered = rail.getByRole('button', { name: '✦ Proposed', exact: true });
+    await unnumbered.waitFor();
+    await rail.getByRole('button', { name: 'Rivera household', exact: true }).click();
+    await queue.waitFor({ state: 'detached' });
+    await unnumbered.click();
+    await retry.click();
+    await retry.waitFor({ state: 'hidden' });
+    assert.equal(retried.length, 2);
+    assert.equal(retried[0], retried[1]);
+    await page.getByRole('button', { name: 'Undo', exact: true }).last().click();
+    await badge(1).waitFor();
+    if (!(await queue.isVisible())) await badge(1).click();
+    await queue.getByRole('button', { name: 'All', exact: true }).click();
+    await selectEarlier.waitFor();
+  } finally {
+    await page.unroute(routePattern, loseFirstReceipt);
+  }
+
+  const contents = await control({ method: 'agent_view', actor, name: 'knowledge_wiki_contents', args: { wiki_id: wiki } });
+  await control({ method: 'wiki_proposed_crowd', wiki, source, keeper, page: contents.items[0].id });
+  await badge(14).waitFor();
+  await select('Recorded trip 1 in Sam’s travel log.').waitFor();
+  assert.equal(await queue.getByRole('checkbox').count(), 14);
+  await select('Recorded trip 1 in Sam’s travel log.').check();
+  const buttons = queue.locator('.wiki-proposal-actions');
+  const assertSticky = async height => {
+    const box = await buttons.boundingBox();
+    assert(box.y >= 0 && box.y + box.height <= height + 1, 'actions remain inside the viewport');
+    assert(box.y + box.height >= height - 16, 'actions are pinned to the viewport foot');
+    return box;
+  };
+
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const layout = () => queue.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    const wide = node.scrollWidth > node.clientWidth;
+    return { x: box.x, width: box.width, wide };
+  });
+  const black = await layout();
+  await assertSticky(900);
+  await page.screenshot({ path: join(output, 'proposed-black.png'), fullPage: false });
+  await page.evaluate(() => { document.documentElement.dataset.look = 'paper'; });
+  const paper = await layout();
+  assert.deepEqual(paper, black);
+  assert.equal(paper.wide, false);
+  await page.screenshot({ path: join(output, 'proposed-paper.png'), fullPage: false });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const phone = await layout();
+  assert.equal(phone.wide, false);
+  const phoneTarget = await selectEarlier.boundingBox();
+  assert(phoneTarget.height >= 44, 'phone checkboxes have a 44 px target');
+  await page.evaluate(() => window.scrollTo(0, document.querySelector('.wiki-proposal-queue').getBoundingClientRect().top + window.scrollY - 75));
+  await assertSticky(844);
+  await page.screenshot({ path: join(output, 'proposed-phone.png') });
+
   await page.getByRole('tab', { name: /^Feed/ }).click();
   await queue.waitFor({ state: 'detached' });
   assert.deepEqual(pageErrors, []);
-  report.layout = { black, paper };
+  report.layout = { black, paper, phone };
 } catch (error) {
   report.failure = error.stack;
   throw error;

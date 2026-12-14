@@ -38,6 +38,10 @@ export class WikiPageFrame {
     this.doc = host.ownerDocument;
     this.contents = new Map();
     this.abort = new AbortController();
+    if (proposals) {
+      const binding = proposals.envelope({ expected: {} });
+      this.proposalKey = JSON.stringify(['wiki-proposed', binding.instance_id, binding.expected.authority, wiki.id]);
+    }
     this.article = this.node('section', 'wiki-page');
     this.rail = this.node('aside', 'wiki-contents');
     this.rail.setAttribute('aria-label', 'Wiki Contents');
@@ -253,7 +257,8 @@ export class WikiPageFrame {
   setProposedCount(count, hasSetAside = this.hasSetAside) {
     this.proposedCount = count;
     this.hasSetAside = hasSetAside;
-    this.proposed.hidden = !count && !hasSetAside && !this.proposalOpening;
+    const pending = this.proposals?.pendingActions.has(this.proposalKey);
+    this.proposed.hidden = !count && !hasSetAside && !pending && !this.proposalOpening;
     this.proposed.textContent = count ? '✦ Proposed · ' + count.toLocaleString()
       : hasSetAside ? 'Set-aside facts' : '✦ Proposed';
   }
@@ -264,7 +269,7 @@ export class WikiPageFrame {
     this.proposalQueue?.dispose();
     this.proposalQueue = null;
     this.proposed.removeAttribute('aria-current');
-    this.proposed.hidden = !this.proposedCount && !this.hasSetAside;
+    this.setProposedCount(this.proposedCount);
   }
 
   async openProposed() {
@@ -283,9 +288,10 @@ export class WikiPageFrame {
       if (!current()) return;
       this.proposalQueue = new WikiProposed({
         ...this.proposals, host: this.pageBody, wikiId: this.wiki.id, current, showSetAside,
+        topicId: this.wiki.topic_id, pendingKey: this.proposalKey,
         read: this.read, wikiCurrent: () => this.active(),
         countChanged: count => this.setProposedCount(count),
-        changed: () => { if (this.active()) return this.loadContents(); },
+        changed: () => this.refreshAfterProposalChange(),
       });
       await this.proposalQueue.open();
     } catch (error) {
@@ -293,6 +299,17 @@ export class WikiPageFrame {
       this.closeProposed();
       status.textContent = error.message || 'Couldn’t open Proposed.';
       this.pageBody.replaceChildren(status, this.button('Retry Proposed', () => this.openProposed()));
+    }
+  }
+
+  async refreshAfterProposalChange() {
+    if (!this.active()) return;
+    try {
+      await this.refresh();
+    } catch {
+      if (this.active()) {
+        this.contentsStatus.replaceChildren(this.button('Retry Wiki refresh', () => this.refreshAfterProposalChange()));
+      }
     }
   }
 

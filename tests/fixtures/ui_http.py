@@ -895,7 +895,18 @@ def main():
                                 }, {"wiki_id": wiki, **topic}, sender=agent)["result"]["fact_id"]
                         command("knowledge.dismiss_proposed", "wiki-proposed-aside", {"reason": "Outside Keeps"},
                                 {"wiki_id": wiki, "fact_id": facts["aside"]}, {"fact_revision": 1})
-                        answer = {"wiki": wiki, "source": source, "facts": facts}
+                        answer = {"wiki": wiki, "source": source, "facts": facts, "keeper": agent}
+                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_crowd":
+                        agent = request["keeper"]
+                        for number in range(13):
+                            result = command("knowledge.propose", f"wiki-proposed-crowd-{number}", {
+                                "subject": "Sam Rivera", "words": f"Recorded trip {number + 1} in Sam’s travel log.",
+                                "why": "Fits Keeps", "source": {"kind": "message", "ref": request["source"]},
+                                "placement": {"page_id": request["page"], "field": "Observation", "section": "Travel"},
+                            }, {"wiki_id": request["wiki"], "topic_id": "t1"}, sender=agent)
+                            if result["status"] != "committed":
+                                raise ValueError(result)
+                        answer = {"count": 13}
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-frame-create", {

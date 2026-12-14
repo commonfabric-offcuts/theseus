@@ -185,6 +185,10 @@ class WikiProposalsCase(ReaderCase):
         result = self.queue()["groups"][0]["facts"][0]
         self.assertEqual(result["fact_id"], first)
         self.assertEqual({k: result["source"][k] for k in source}, source)
+        self.committed(self.memory(revision=1, title="Renamed Notebook"))
+        group = self.queue(include_labels=True)["groups"][0]
+        self.assertEqual(group["notebook"], {"ref": "memory-one", "revision": 1, "title": "Notebook"})
+        self.assertNotIn("notebook", self.queue()["groups"][0])
         self.committed(self.record([(first, 1)]))
         recorded = self.store.view("owner", "knowledge_fact", {"fact_id": first})["fact"]
         self.assertEqual({k: recorded["sources"][0][k] for k in source}, source)
