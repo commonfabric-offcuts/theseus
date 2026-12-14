@@ -691,7 +691,7 @@ def compare_selected(settings, folder, receipts, spec):
 
 
 def lane_command(label, tool, *args):
-    return [sys.executable, "-I", str(KIT.parent / "lane_lock.py"), "run", "--label", label, "--",
+    return [sys.executable, "-I", str(KIT.parent / "lane_lock.py"), "run", "--priority", "--label", label, "--",
             sys.executable, "-I", str(KIT / tool), *map(str, args)]
 
 
@@ -774,7 +774,7 @@ def _probe_admission(label, seat=None):
     if seat and not previous_seat:
         os.environ["THESEUS_LANE_SEAT"] = seat
     try:
-        slot, running = lane_lock.admit(directory, label, lane_lock.SLOTS, waits)
+        slot, running = lane_lock.admit(directory, label, lane_lock.SLOTS, waits, priority=True)
     finally:
         if seat and not previous_seat:
             os.environ.pop("THESEUS_LANE_SEAT", None)
