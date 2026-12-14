@@ -18,7 +18,7 @@ const committed = receipt => {
 };
 let browser, page;
 try {
-  const { actor, origin } = await control({ method: 'ready' });
+  const { actor, agent, origin } = await control({ method: 'ready' });
   const other = 'rail-exit-other';
   (await control({ method: 'navigation_topics', topics: [{ id: other, title: 'Other topic' }] })).forEach(committed);
   const { folder } = committed(await control({ method: 'folder', kind: 'folder.create',
@@ -439,6 +439,27 @@ try {
   await topicRow(savedInFold).waitFor();
   await outcome.locator('.rail-topic-pending').waitFor({ state: 'detached' });
   report.verified.push('folded list keeps the pending slot until the saved row is shown');
+
+  const freshTopic = 'folder-name-only-new';
+  const [freshOpening] = (await control({ method: 'navigation_topics', topics: [
+    { id: freshTopic, title: 'Unread topic in this folder' },
+  ] })).map(committed);
+  committed(await control({ method: 'folder', kind: 'folder.place', operation_id: '1127-only-new-placement',
+    target: { workspace_id: 'w1' }, args: { topic_ids: [freshTopic], dest: folder.id, mode: 'move' } }));
+  committed(await control({ method: 'agent_message', operation_id: '1127-only-new-badge', topic_id: freshTopic,
+    join: true, sender: agent, reply_to: freshOpening.message_id, body: 'Unread reply in the folder.',
+    reply_without_quote: 'Isolated unread fixture.' }));
+  await page.reload();
+  await ready();
+  const onlyNew = page.locator('#outline-only-new');
+  await onlyNew.click();
+  assert.equal(await onlyNew.getAttribute('aria-pressed'), 'true');
+  await openFolderMenu(folderRow(folder.id), 'Rename folder');
+  await name.waitFor();
+  assert.equal(await name.evaluate(input => input === document.activeElement), true);
+  await name.press('Escape');
+  await name.waitFor({ state: 'detached' });
+  report.verified.push('folder rename stays focused under Only New');
   assert.deepEqual(report.pageErrors, []);
   report.passed = true;
 } catch (error) {
