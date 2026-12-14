@@ -42,6 +42,7 @@ try {
       heldRefresh = null;
       refresh.started.resolve();
       await refresh.release.promise;
+      if (refresh.fail) return route.abort('failed');
       if (route.request().failure()) return;
     }
     return route.continue({ postData: JSON.stringify({ ...request, args: { ...request.args, limit: 1 } }) });
@@ -152,17 +153,29 @@ try {
     background.release.resolve();
   }
   await offer.locator('dd').nth(1).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
   await more.scrollIntoViewIfNeeded();
   const { x, y, width, height } = await more.boundingBox();
-  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.move(x + width / 2, y + Math.min(8, height / 2));
+  const offerStatus = offer.locator('[role=status]').first();
+  const priorStatus = await offerStatus.textContent();
   await page.mouse.down();
-  const refresh = heldRefresh = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+  const refresh = heldRefresh = { started: Promise.withResolvers(), release: Promise.withResolvers(), fail: true };
   let releasedAt;
   try {
     const rename = await control({ method: 'wiki_table_rename', step: 'held-more', page_id: setup.vendor,
       name: 'Cedar Tools Co.' });
     assert.equal(rename.status, 'committed');
     await readStarted(refresh);
+    const failed = page.waitForEvent('requestfailed', request => {
+      if (!request.url().endsWith('/api/view')) return false;
+      const read = request.postDataJSON();
+      return read.name === 'knowledge_proposed' && read.args.table?.section === 'Quotes' && !read.args.cursor;
+    });
+    refresh.release.resolve();
+    await failed;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await offerStatus.textContent(), priorStatus, 'a read error leaves the status steady during the press');
     assert.equal(await more.isDisabled(), false, 'More proposals stays enabled when a refresh crosses its press');
     releasedAt = report.reads.length;
   } finally {
@@ -170,6 +183,7 @@ try {
     refresh.release.resolve();
   }
   await offer.locator('dd').nth(2).waitFor();
+  await page.setViewportSize({ width: 1280, height: 900 });
   const firstReplay = report.reads.slice(releasedAt).find(read => read.name === 'knowledge_proposed');
   assert.ok(firstReplay && !firstReplay.args.cursor, 'a held More replays the pending first-page refresh');
 

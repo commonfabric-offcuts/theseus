@@ -153,7 +153,7 @@ export class WikiProposed {
     const requested = more ? queue.cursor : null;
     // A held More press can reach us during a refresh. Keep its requested depth
     // and replay from the first page so a replaced proposal cannot leave a gap.
-    const cursor = this.table && queue.loading ? null : requested;
+    const cursor = this.table && (queue.loading || queue.error) ? null : requested;
     let pages = cursor ? queue.loadedPages + 1 : 1;
     if (this.table && requested) queue.requestedPages = Math.max(queue.requestedPages, queue.loadedPages + 1);
     queue.loading = true;
@@ -203,9 +203,12 @@ export class WikiProposed {
       }
       this.paint(setAside);
     } catch (error) {
+      const forbidden = error.details?.error?.code === 'FORBIDDEN';
+      // A transient error can shift the button under a press when its text wraps.
+      while (!forbidden && current() && this.table && this.pressHold?.within(this.host)) await this.pressHold.over();
       if (!current()) return;
       queue.error = error.message || 'Couldn’t read the Wiki proposals.';
-      if (error.details?.error?.code === 'FORBIDDEN') {
+      if (forbidden) {
         queue.groups.clear();
         queue.loadedPages = 0;
         queue.requestedPages = 1;
