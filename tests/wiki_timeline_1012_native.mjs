@@ -162,7 +162,7 @@ try {
   await field.waitFor();
   const unrelatedDraft = 'Leave this ordinary topic draft as written.';
   await field.fill(unrelatedDraft);
-  await page.keyboard.press('Escape');
+  await press(sheet.locator('#new-message-close'));
   await sheet.waitFor({ state: 'hidden' });
   await showTimeline();
   await press(gear);
@@ -172,7 +172,7 @@ try {
   assert.equal(await sheet.locator('#inline-wiki-subject').isVisible(), false);
   assert(!(await sheet.locator('#inline-who-chip').innerText()).includes(keeper));
   await field.fill('');
-  await page.keyboard.press('Escape');
+  await press(sheet.locator('#new-message-close'));
   await sheet.waitFor({ state: 'hidden' });
   report.checkedComposer.preservedUnrelatedDraft = true;
   await showTimeline();
