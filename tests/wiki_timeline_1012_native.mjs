@@ -177,8 +177,11 @@ try {
   await milestones.click();
   await newFact.waitFor();
   await frame.getByRole('button', { name: 'Fields', exact: true }).click();
-  await frame.locator('.wiki-field-row').filter({ hasText: 'Site survey' }).waitFor();
+  const fieldRows = frame.locator('.wiki-field-row');
+  await fieldRows.filter({ hasText: 'Permit signed' }).waitFor();
   assert.equal(await timeline.count(), 0, 'Fields shows the facts instead of the configured Timeline');
+  await frame.getByRole('button', { name: 'More facts', exact: true }).click();
+  await fieldRows.filter({ hasText: 'Site survey' }).waitFor();
   await frame.getByRole('button', { name: 'Read', exact: true }).click();
   await newFact.waitFor();
   await notes.click();
