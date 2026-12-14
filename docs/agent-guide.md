@@ -32,7 +32,8 @@ person’s own words. Use the commands in this order.
    with `aim-next wiki contents WIKI`. For a collection, use the categories
    the person gave you. For example, keep have, sold, and want separate in
    each page’s Status field. Create pages for named things as they arrive.
-3. Write one sourced claim at a time with `aim-next know add TOPIC`, then
+3. Write one sourced claim at a time with
+   `aim-next know add TOPIC --subject SUBJECT --sources JSON WORDS`, then
    file it with `aim-next fact place FACT --page PAGE --section SECTION --field FIELD --value VALUE --expected REVISION`.
    `--value` is the short answer a page and its tables show under the field, such as
    `--field Year --value '1990?'`. Without it they show the whole sentence. Put key
