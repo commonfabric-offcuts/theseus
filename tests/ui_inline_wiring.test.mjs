@@ -351,7 +351,11 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
 // that owner beside the actual app initializer for the checks which follow
 // its reads; the generic inline fixture otherwise mounts no shell rail.
 function mountOutcomeOutline(f) {
-  f.get('new-message').append(f.document.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+  for (const drawing of ['pencilGlyph', 'folderPlusGlyph']) {
+    const svg = f.document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.dataset[drawing] = '';
+    f.get('new-message').append(svg);
+  }
   f.get('topic-navigation').append(f.get('topics'), f.get('topics-status'), f.get('retry-topics'));
   return f.runObservation(`(() => {
     const outline = new OutlineRail({ host: document.getElementById('outline'),
@@ -6964,6 +6968,28 @@ function receipt894(request) {
   return { instance_id: request.instance_id, operation_id: request.operation_id, kind: request.kind, status: 'committed', recorded: true,
     result: { item_id: request.target.item_id, revision: 1, owner_scope: request.target.owner_scope } };
 }
+
+test('1007 supplies a new prefill to an empty Tell and preserves writing already underway', () => {
+  const f = pencil894(null, { popped: false });
+  f.write('');
+  const wiki = { id: 'wiki-records', topic_id: 't1', keeper: { id: 'keeper' } };
+  const sam = { id: 'kp-sam', name: 'Sam Rivera', topic_id: 't1' };
+  const jordan = { id: 'kp-jordan', name: 'Jordan Rivera', topic_id: 't1' };
+  f.inline.popWikiMessage(wiki, { ...sam, topic_id: 'other-topic' });
+  assert.equal(f.sheet.open, false, 'a caller cannot open a Tell for a page from another topic');
+  f.inline.popWikiMessage(wiki, sam);
+  f.inline.popWikiMessage(wiki, jordan, { prefill: 'What should go on this page?' });
+  assert.deepEqual(f.editor.draft.wiki_subject, { wiki_id: wiki.id, page_id: jordan.id });
+  assert.equal(f.editor.draft.body, 'What should go on this page?');
+  f.inline.popWikiMessage(wiki, jordan, { prefill: 'Do not overwrite this draft.' });
+  assert.equal(f.editor.draft.body, 'What should go on this page?');
+  f.write('');
+  f.inline.popWikiMessage(wiki, jordan, { prefill: 'Ask about Jordan.' });
+  assert.equal(f.editor.draft.body, 'Ask about Jordan.');
+  f.sheet.close();
+  assert.equal(f.editor.draft.body, 'Ask about Jordan.');
+  assert.deepEqual(f.editor.draft.addressees, [wiki.keeper.id]);
+});
 
 function target911(f, value) {
   const select = f.get('inline-note-page'); select.value = value;
