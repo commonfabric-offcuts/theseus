@@ -200,14 +200,17 @@ export class WikiNoteMentions {
 
   messageChanged(read, id) {
     const cards = this.rows.filter(row => row.recipient_kind === 'agent');
-    if (id ? cards.some(row => row.message_id === id || row.answer?.message_id === id) : cards.length) {
+    if (id ? cards.some(row => row.message_id === id || row.answer?.message_id === id) : this.observesMessages()) {
       return this.load(read);
     }
   }
 
+  observesMessages() {
+    return this.rows.some(row => row.recipient_kind === 'agent') || this.source()?.body.includes('@');
+  }
+
   queueMessageChange() {
-    if (this.messageTimer || this.doc.visibilityState === 'hidden' ||
-        !this.rows.some(row => row.recipient_kind === 'agent')) return;
+    if (this.messageTimer || this.doc.visibilityState === 'hidden' || !this.observesMessages()) return;
     this.messageTimer = this.doc.defaultView.setTimeout(() => {
       this.messageTimer = null;
       void this.messageChanged(this.read);
@@ -272,10 +275,8 @@ export class WikiNoteMentions {
       const at = start + match.index + match[0].length - match[1].length;
       const range = this.locate(at, at + token.length)?.range;
       const pill = range && markMention(range, plain);
-      if (pill) {
-        this.pills.push(pill);
-        return;
-      }
+      if (pill) this.pills.push(pill);
+      return;
     }
   }
 

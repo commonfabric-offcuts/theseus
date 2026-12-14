@@ -49,6 +49,16 @@ try {
     const text = () => editor.getByRole('button', { name: 'Text', exact: true }).click();
     const writing = editor.getByLabel('Notebook writing', { exact: true });
     await editor.locator('.deck-opening').getByText('The survey ends here.').waitFor();
+    const watcher = width === 1280 ? await browser.newPage() : null;
+    if (watcher) {
+      await watcher.goto(origin + '/?topic=t1');
+      await watcher.locator('body[data-ready=true]').waitFor();
+      await watcher.getByRole('tab', { name: /^Knowledge/ }).click();
+      await watcher.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
+      await watcher.getByRole('button', { name: seed.project_name + ' New ✓ done' }).click();
+      await watcher.locator('.wiki-notes-editor .deck-opening').getByText('The survey ends here.').waitFor();
+      assert.equal(await watcher.locator('.wiki-notes-mention').count(), 0);
+    }
     const before = (await note()).body;
     const pause = () => page.waitForResponse(response => response.url().endsWith('/api/command') &&
       response.request().postDataJSON().kind === 'knowledge.page_notes_pause').then(response => response.json());
@@ -92,6 +102,7 @@ try {
     assert.ok(agent);
     const url = new URL(await row.getByRole('link', { name: 'Open thread ›' }).getAttribute('href'), origin);
     assert.equal(url.searchParams.get('message'), agent.message_id);
+    if (watcher) await watcher.locator('.wiki-notes-mention').getByText('working…', { exact: true }).waitFor({ timeout: 12000 });
 
     await control({ method: 'agent_message', operation_id: 'wiki-notes-mentions-answer',
       reply_to: agent.message_id, body: 'The pier opens at dawn.', reply_without_quote: 'Answer from the harbor guide.' });
@@ -100,6 +111,10 @@ try {
     assert.match(await folded.textContent(), /answered/);
     const answer = row.getByText('The pier opens at dawn.', { exact: true });
     await answer.waitFor();
+    if (watcher) {
+      await watcher.locator('.wiki-notes-mention').getByText('The pier opens at dawn.', { exact: true }).waitFor({ timeout: 12000 });
+      await watcher.close();
+    }
     await folded.click();
     await answer.waitFor({ state: 'hidden' });
     await folded.click();
