@@ -1272,12 +1272,18 @@ export class OutlineRail {
         const handles = this.handles, run = this.run, selected = choice, submittedEdit = edits;
         if (!handles || outcome.folders.rows.get(folderId) !== row) throw Error('This folder is no longer available.');
         const navigationCurrent = handles.navigationCurrent?.() ?? (() => false);
-        const current = () => choice === selected && edits === submittedEdit && this.handles === handles && this.run === run &&
+        const showsSubmission = () => edits === submittedEdit && this.handles === handles && this.run === run &&
           line.root.isConnected && navigationCurrent();
+        const current = () => choice === selected && showsSubmission();
         starter ??= new TopicStart({ api: handles.api, bootstrap: handles.bootstrap, workspace: outcome.id, folderId });
         let id;
         try { id = await starter.start(title); }
-        catch (error) { if (current()) throw error; return; }
+        catch (error) {
+          if (current()) throw error;
+          if (showsSubmission()) line.show(error.message, error.links ?? []);
+          else if (edits === submittedEdit) line.show('');
+          return false;
+        }
         starter = null;
         if (current()) {
           // An in-place arrival can retain this projection. Read the committed topic
@@ -1285,7 +1291,7 @@ export class OutlineRail {
           row.rail ??= this.folderRail(outcome, row);
           await row.rail.load(false, true);
         }
-        if (edits !== submittedEdit) return;
+        if (edits !== submittedEdit) return false;
         line.input.value = '';
         if (choice !== selected) return;
         if (!current()) {
@@ -1296,7 +1302,7 @@ export class OutlineRail {
         close(!inBackground);
         if (!inBackground) await this.open({ kind: 'topic', id, act: 'topic-write' }, title);
       } });
-    line.input.addEventListener('input', () => { edits++; });
+    line.input.addEventListener('input', () => { edits++; line.show(''); });
     const close = lineFromButton({ button: row.newTopic, after: row.button, line });
     const toggle = row.newTopic.onclick;
     row.newTopic.onclick = () => {

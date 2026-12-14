@@ -183,7 +183,9 @@ export class OneLine {
   async go() {
     if (this.busy) return;
     this.busy = true; this.input.setAttribute('aria-busy', 'true'); this.show('Starting…', [], true);
-    try { await this.submit(this.input.value); this.show('Saved', [], true); }
+    try {
+      if (await this.submit(this.input.value) !== false) this.show('Saved', [], true);
+    }
     catch (error) { this.show(error.message, error.links ?? []); this.input.focus(); }
     finally { this.busy = false; this.input.removeAttribute('aria-busy'); }
   }

@@ -18,9 +18,17 @@ const committed = body => {
 };
 let browser;
 try {
-  const { origin, actor } = await control({ method: 'ready' });
+  const { origin, actor, agent } = await control({ method: 'ready' });
   const parent = committed(await control({ method: 'folder', kind: 'folder.create', args: { name: 'Projects' },
     target: { workspace_id: 'w1' }, operation_id: '1048-projects' })).folder.id;
+  const spacingTopic = '1048-spacing-topic', spacingName = 'Long folder name for the resting title and unread count';
+  for (const receipt of await control({ method: 'navigation_topics', topics: [{ id: spacingTopic, title: 'Unread folder topic' }] })) committed(receipt);
+  const spacingFolder = committed(await control({ method: 'folder', kind: 'folder.create',
+    args: { name: spacingName, topic_ids: [spacingTopic] }, target: { workspace_id: 'w1' },
+    operation_id: '1048-spacing-folder' })).folder.id;
+  committed(await control({ method: 'agent_message', operation_id: '1048-unread', sender: agent, topic_id: spacingTopic,
+    join: true, whole_topic: true, post_args: { divergence_reason: 'A separate message for the unread fixture.' },
+    body: 'An unread message inside the long-named folder.' }));
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.version = browser.version();
   for (const width of [1280, 390]) {
@@ -68,6 +76,30 @@ try {
         assert.deepEqual(await Promise.all(labels.map(label => button(label).getAttribute('title'))), ['New folder', 'New topic']);
         assert.deepEqual(await Promise.all(labels.map(label => button(label).locator('svg').getAttribute('data-glyph'))), ['folder-plus', 'pencil']);
       };
+      const checkRestingFolder = async () => {
+        const name = box(spacingFolder).locator(':scope > .ol-folder-name');
+        await name.locator('.unread-count').waitFor();
+        const measure = () => name.evaluate(el => {
+          const title = el.querySelector('.ol-folder-title'), marks = el.querySelector('.ol-folder-marks');
+          const right = el.getBoundingClientRect().right, titleBox = title.getBoundingClientRect();
+          return { inset: right - marks.getBoundingClientRect().right, titleWidth: titleBox.width,
+            maxTitleWidth: right - 8 - titleBox.left - marks.getBoundingClientRect().width - parseFloat(getComputedStyle(el).gap),
+            clipped: title.scrollWidth > title.clientWidth };
+        });
+        const check = async density => {
+          const facts = await measure();
+          assert(Math.abs(facts.inset - 8) < 0.5, `${density} unread count sits 8 px from the row end`);
+          assert(facts.clipped && Math.abs(facts.titleWidth - facts.maxTitleWidth) < 0.5,
+            `${density} long title uses the space up to the count`);
+          await checkControls([`New folder inside ${spacingName}`, `New topic in ${spacingName}`], '0');
+          return { density, ...facts };
+        };
+        const desktop = page.locator('html');
+        run.spacing = [await check('Compact')];
+        await desktop.evaluate(el => el.setAttribute('data-rail-regular', ''));
+        try { run.spacing.push(await check('Regular')); await shot('folder-regular-at-rest'); }
+        finally { await desktop.evaluate(el => el.removeAttribute('data-rail-regular')); }
+      };
       const command = async (kind, act) => {
         const result = page.waitForResponse(response => response.url().endsWith('/api/command') &&
           response.request().postDataJSON().kind === kind).then(async response => committed(await response.json()));
@@ -104,14 +136,17 @@ try {
         await folder.locator(`:scope > .ol-folder-body .ol-folder-topics a[data-topic-id="${result.topic.id}"][aria-current=page]`).waitFor();
         return result.topic.id;
       };
-      const reopenDuringPublish = async nextTitle => {
-        const title = nextTitle ? 'Published while a new title was typed' : 'Published while the pencil was reopened';
+      const reopenDuringPublish = async (nextTitle, refused = false) => {
+        const title = `${refused ? 'Refused' : 'Published'} while ${nextTitle ? 'a new title was typed' : 'the pencil was reopened'}`;
         const held = Promise.withResolvers(), release = Promise.withResolvers();
         const intercept = async route => {
           if (route.request().postDataJSON().kind !== 'opening.publish') return route.continue();
           try {
-            const response = await route.fetch({ timeout: 8000 });
-            held.resolve(committed(await response.json()).topic.id);
+            const request = route.request().postDataJSON();
+            const response = await route.fetch({ timeout: 8000, ...(refused ? {
+              postData: { ...request, expected: { ...request.expected, opening_revision: 0 } },
+            } : {}) });
+            held.resolve(await response.json());
             await release.promise;
             await route.fulfill({ response });
           } catch (error) {
@@ -129,16 +164,26 @@ try {
               request.postDataJSON().kind === 'opening.publish'),
             topicTitle.press('Enter'),
           ]);
-          const created = await held.promise;
+          const receipt = await held.promise;
+          if (refused) {
+            assert.equal(receipt.recorded, true);
+            assert.equal(receipt.error?.code, 'REVISION_CONFLICT');
+          }
           await activate(button(controls.folder[1]));
           await topicTitle.waitFor({ state: 'detached' });
           await activate(button(controls.folder[1]));
           if (nextTitle) await topicTitle.fill(nextTitle);
           release.resolve();
           await topicTitle.and(page.locator('input:not([aria-busy])')).waitFor();
-          assert.equal(await topicTitle.inputValue(), nextTitle);
+          assert.equal(await topicTitle.inputValue(), nextTitle || (refused ? title : ''));
           assert.equal(new URL(page.url()).search, before, 'a stale publication leaves the reopened editor in place');
-          if (!nextTitle) {
+          const status = folder.locator(':scope > .rail-line .one-line-state');
+          if (refused && !nextTitle) {
+            assert.equal(await status.textContent(), receipt.error.message);
+            await status.waitFor();
+          } else if (nextTitle) {
+            await status.waitFor({ state: 'hidden' });
+          } else {
             const publishes = run.commands.filter(cmd => cmd.kind === 'opening.publish').length;
             await topicTitle.press('Enter');
             await folder.getByRole('status').filter({ hasText: 'Type the topic’s title' }).waitFor();
@@ -146,7 +191,8 @@ try {
           }
           const read = await control({ method: 'agent_view', actor, name: 'workspace_topics',
             args: { workspace_id: 'w1', folder_id: parent, limit: 30 } });
-          assert.deepEqual(read.items.filter(item => item.title === title).map(item => item.id), [created]);
+          const created = read.items.filter(item => item.title === title).map(item => item.id);
+          assert.deepEqual(created, refused ? [] : [committed(receipt).topic.id]);
           await topicTitle.fill('');
           await topicTitle.press('Escape');
           await topicTitle.waitFor({ state: 'detached' });
@@ -197,9 +243,11 @@ try {
       if (phone) {
         await checkControls(controls.outcome, '1');
         await checkControls(controls.folder, '1');
+        assert.equal(await folderName.evaluate(el => getComputedStyle(el).paddingInlineEnd), '88px');
         await shot('always-visible');
       } else {
         await page.mouse.move(650, 180);
+        await checkRestingFolder();
         await checkControls(controls.outcome, '0');
         await checkControls(controls.folder, '0');
         await outcomeName.hover();
@@ -238,6 +286,8 @@ try {
       if (!phone) {
         await reopenDuringPublish('');
         await reopenDuringPublish('Different title kept in the reopened line');
+        await reopenDuringPublish('', true);
+        await reopenDuringPublish('Keep a newer title after a refusal', true);
       }
 
       await activate(disclosure);

@@ -57,7 +57,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-topics .topic-group{margin:.2rem 0}
 .ol-topics .topic-group>summary{cursor:pointer;color:var(--muted);font-size:.85rem;padding:.35rem .2rem}
 .ol-folder{position:relative;--folder-header-height:2rem;--folder-action-width:1.65rem}
-.ol-folder-name{display:flex;align-items:center;gap:.35rem;width:100%;min-height:var(--folder-header-height);padding:.2rem .5rem;padding-inline-end:calc(2 * var(--folder-action-width));border:0;border-radius:.5rem;background:transparent;color:var(--ink);text-align:start;font:inherit;font-size:.85rem;font-weight:600}
+.ol-folder-name{display:flex;align-items:center;gap:.35rem;width:100%;min-height:var(--folder-header-height);padding:.2rem .5rem;border:0;border-radius:.5rem;background:transparent;color:var(--ink);text-align:start;font:inherit;font-size:.85rem;font-weight:600}
 .ol-folder-actions{position:absolute;inset:0 0 auto auto;display:flex;pointer-events:none}
 .ol-folder-actions>.ol-pencil{width:var(--folder-action-width);height:var(--folder-header-height);min-height:0}
 .ol-folder-name[hidden]~.ol-folder-actions{display:none}
@@ -83,7 +83,11 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-alias-arrow{color:var(--accent);font-size:.85em;font-style:normal}
 .outline[data-only=new] .ol-folder:not([data-folder-fresh]):has(>.ol-folder-body[hidden]){display:none}
 .outline[data-only=waiting] .ol-folder:not([data-folder-waiting])>.ol-folder-name[aria-expanded=false]{opacity:.55}
-@media(max-width:760px),(pointer:coarse){.ol-folder{--folder-header-height:2.75rem;--folder-action-width:2.75rem}.ol-topics .ol-folder-foot>.topic-group>summary{min-height:44px}}
+@media(max-width:760px),(pointer:coarse),(hover:none){
+  .ol-folder{--folder-header-height:2.75rem;--folder-action-width:2.75rem}
+  .ol-folder-name{padding-inline-end:calc(2 * var(--folder-action-width))}
+  .ol-topics .ol-folder-foot>.topic-group>summary{min-height:44px}
+}
 /* Creation icons are quiet until their row has the pointer or keys. Touch always shows both. */
 .ol-pencil{display:inline-grid;place-items:center;width:2.75rem;height:2.75rem;min-height:2.75rem;padding:0;border:0;border-radius:.5rem;background:transparent;color:var(--muted);opacity:0}
 .ol-pencil svg{width:1.1rem;height:1.1rem}
@@ -99,6 +103,10 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-folder-actions:focus-within>.ol-pencil{opacity:1;pointer-events:auto}
 @media(hover:hover){
   .ol-folder:has(>.ol-folder-name:hover,>.ol-folder-actions:hover)>.ol-folder-actions>.ol-pencil{opacity:1;pointer-events:auto}
+}
+@media(hover:hover) and (pointer:fine) and (min-width:761px){
+  .ol-folder-actions>.ol-pencil{background:var(--rail-hover,var(--row-hover))}
+  .ol-folder-actions>.ol-pencil:hover{background:var(--soft)}
 }
 @media(pointer:coarse){.ol-pencil{opacity:1}}
 @media(hover:none),(pointer:coarse),(max-width:760px){.ol-folder-actions>.ol-pencil{pointer-events:auto}}
