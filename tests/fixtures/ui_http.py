@@ -1024,6 +1024,9 @@ def main():
                         from fixtures.wiki_table_1013 import offer
                         answer = offer(command, request["wiki"], request["table"], request["agent"],
                                        request["topic"], request["dossier"], request["name"])
+                    elif "--wiki-table-fixture" in sys.argv and request["method"] == "wiki_table_rename":
+                        answer = command("knowledge.page_rename", "table-rename-vendor", {"name": request["name"]},
+                                         {"page_id": request["page_id"]})
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_add":
                         from fixtures.wiki_timeline_1012 import add_fact
                         answer = add_fact(command, request["page"], "permit", "Permit signed", request["day"])

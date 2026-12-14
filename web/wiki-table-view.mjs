@@ -44,7 +44,7 @@ function renderCell(doc, column, cell, openFact) {
   return td;
 }
 
-export function renderView({ host, view, items, hasMore, openFact }) {
+export function renderView({ host, view, items, hasMore, openFact, openPage }) {
   const doc = host.ownerDocument;
   loadStyle(doc);
   const section = node(doc, 'div', '', 'wiki-table-view');
@@ -56,7 +56,7 @@ export function renderView({ host, view, items, hasMore, openFact }) {
   scroller.setAttribute('aria-label', 'Wiki table');
   const table = node(doc, 'table');
   const head = node(doc, 'thead'), headings = node(doc, 'tr');
-  for (const label of ['Page', ...view.columns]) {
+  for (const label of [view.filter?.page_kind || 'Page', ...view.columns]) {
     const heading = node(doc, 'th', label);
     heading.scope = 'col';
     headings.append(heading);
@@ -66,8 +66,13 @@ export function renderView({ host, view, items, hasMore, openFact }) {
   const body = node(doc, 'tbody');
   for (const item of items) {
     const row = node(doc, 'tr');
-    const name = node(doc, 'th', item.name, 'wiki-table-page');
+    const name = node(doc, 'th', '', 'wiki-table-page');
     name.scope = 'row';
+    const link = node(doc, 'button', item.name, 'wiki-table-link');
+    link.type = 'button';
+    link.dataset.pageId = item.page_id;
+    link.onclick = () => openPage(item.page_id);
+    name.append(link);
     row.append(name);
     const cells = new Map(item.cells.map(cell => [cell.column, cell]));
     for (const column of view.columns) row.append(renderCell(doc, column, cells.get(column), openFact));

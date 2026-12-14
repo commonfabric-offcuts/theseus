@@ -6,7 +6,7 @@
   --knowledge-accent: #6cc3b0;
   --knowledge-amber: #e2b45f;
 }
-:root[data-look=paper] .topic-knowledge .wiki-page-frame { --knowledge-amber: #b27a17; color-scheme: light; }
+:root[data-look=paper] .topic-knowledge .wiki-page-frame { color-scheme: light; }
 :root[data-look=paper] .wiki-page-frame input[type=checkbox]{color-scheme:light}
 /* The page paints its own surface, so shared controls inside it take its colors too. */
 .topic-knowledge .wiki-page-frame {

@@ -11,27 +11,32 @@ function fixture() {
   const gear = doc.createElement('button');
   host.append(gear);
   const opened = [];
-  const render = (columns, items) => renderView({
-    host, view: { columns }, items,
+  const pages = [];
+  const render = (columns, items, filter) => renderView({
+    host, view: { columns, filter }, items,
     openFact: (id, opener) => opened.push({ id, opener }),
+    openPage: id => pages.push(id),
   });
-  return { doc, gear, host, opened, render };
+  return { doc, gear, host, opened, pages, render };
 }
 
 test('Table follows configured field order and opens the existing sourced fact', () => {
-  const { render, opened } = fixture();
+  const { render, opened, pages } = fixture();
   const section = render(['Status', 'Vendor'], [{
+    page_id: 'page-patio',
     name: 'Patio option',
     cells: [
       { column: 'Vendor', values: [{ fact_id: 'fact-vendor', value: 'Garden Workshop' }], more: true },
       { column: 'Status', values: [{ fact_id: 'fact-status', value: 'Quote requested' }] },
       { column: 'Private notes', values: [{ fact_id: 'fact-notes', value: 'Outside the configured columns' }] },
     ],
-  }]);
+  }], { page_kind: 'Supplier' });
   const header = section.querySelector('thead');
-  assert.deepEqual(header.querySelectorAll('th').map(cell => cell.text), ['Page', 'Status', 'Vendor']);
+  assert.deepEqual(header.querySelectorAll('th').map(cell => cell.text), ['Supplier', 'Status', 'Vendor']);
   const body = section.querySelector('tbody');
   assert.equal(body.querySelector('th').scope, 'row');
+  body.querySelector('.wiki-table-link').onclick();
+  assert.deepEqual(pages, ['page-patio']);
   assert.deepEqual(body.querySelectorAll('td').map(cell => cell.text), ['Quote requested', 'Garden WorkshopMore values']);
   assert.equal(body.querySelector('.wiki-table-status').dataset.status, 'quote-requested');
   const vendor = body.querySelector('.wiki-table-fact');
@@ -51,6 +56,7 @@ test('Refreshing replaces the Table and preserves the frame controls', () => {
   assert.equal(section.querySelectorAll('td').at(-1).text, '—');
   const empty = render(['Vendor'], []);
   assert.equal(host.querySelectorAll('.wiki-table-view').length, 1);
+  assert.equal(empty.querySelector('th').text, 'Page');
   assert.deepEqual(host.children, [gear, empty]);
   assert.equal(doc.head.querySelectorAll('link').length, 1);
   assert.equal(empty.querySelector('td').colSpan, 2);

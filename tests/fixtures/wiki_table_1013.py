@@ -22,6 +22,8 @@ def setup(command, agent):
     page = make_page("Supplier comparison", "Project", "comparison")
     vendor = make_page("Cedar Tools", "Vendor", "cedar")
     place(vendor, "Quote", "Status", "Shortlisted", "status")
+    place(vendor, "Quote", "Status", "Awaiting quote", "status-wait")
+    place(vendor, "Quote", "Status", "Over budget", "status-over")
     place(vendor, "Quote", "Price", "$680", "price")
     for section, columns in (("Quotes", ["Status", "Price"]), ("Alternatives", ["Price"])):
         place(page, section, "Context", "Suppliers for the pier", section.lower())
@@ -35,7 +37,7 @@ def setup(command, agent):
         "query": "Find an alternate supplier", "table": {"wiki_id": wiki, **alternatives},
     }, workspace)["result"]
     offer(command, wiki, alternatives, agent, other["topic"]["id"], other["message_id"], "Brook Supply")
-    return {"wiki": wiki, "page": page, "agent": agent, "topic": "t1", "workspace": "w1"}
+    return {"wiki": wiki, "page": page, "vendor": vendor, "agent": agent, "topic": "t1", "workspace": "w1"}
 
 
 def offer(command, wiki, table, agent, topic, dossier, name):

@@ -24,7 +24,7 @@ try {
   assert.equal(agent.id, setup.agent);
 
   browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, hasTouch: true, colorScheme: 'dark' });
   page.setDefaultTimeout(12000);
   page.on('pageerror', error => report.pageErrors.push(error.message));
   page.on('request', request => {
@@ -53,9 +53,50 @@ try {
   await quotes.click();
   const grid = frame.getByRole('table');
   await grid.getByRole('rowheader', { name: 'Cedar Tools' }).waitFor();
-  assert.deepEqual(await grid.getByRole('columnheader').allTextContents(), ['Page', 'Status', 'Price']);
+  assert.deepEqual(await grid.getByRole('columnheader').allTextContents(), ['Vendor', 'Status', 'Price']);
   assert.equal(await grid.getByRole('button', { name: 'Shortlisted' }).getAttribute('data-status'), 'shortlisted');
   assert.equal(await grid.getByRole('rowheader', { name: 'Supplier comparison' }).count(), 0);
+
+  const vendor = grid.getByRole('button', { name: 'Cedar Tools', exact: true });
+  assert.equal(await vendor.evaluate(button => getComputedStyle(button).textDecorationStyle), 'dotted');
+  const status = grid.getByRole('button', { name: 'Shortlisted', exact: true });
+  const chipHeight = (await status.boundingBox()).height;
+  assert.ok(chipHeight >= 20 && chipHeight <= 26, 'desktop status chip is compact');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const pressHeight = await status.evaluate(button => {
+    const target = getComputedStyle(button, '::after');
+    return button.getBoundingClientRect().height - parseFloat(target.top) - parseFloat(target.bottom);
+  });
+  assert.ok(pressHeight >= 42, 'phone status chip has an expanded press area');
+  const statusCell = status.locator('..');
+  const statusButtons = statusCell.getByRole('button');
+  assert.equal(await statusButtons.count(), 3);
+  for (const button of await statusButtons.all()) {
+    await button.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await button.boundingBox();
+    const factId = await button.getAttribute('data-fact-id');
+    const [opened] = await Promise.all([
+      page.waitForRequest(request => {
+        if (!request.url().endsWith('/api/view')) return false;
+        const input = request.postDataJSON();
+        return input.name === 'knowledge_fact';
+      }),
+      page.touchscreen.tap(x + width / 2, y + height - 2),
+    ]);
+    assert.equal(opened.postDataJSON().args.fact_id, factId, 'touch opens this value at the edge of its chip');
+    await frame.locator('.knowledge-card').getByRole('button', { name: 'Close', exact: true }).click();
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await vendor.focus();
+  const renamed = await control({ method: 'wiki_table_rename', page_id: setup.vendor, name: 'Cedar Toolworks' });
+  assert.equal(renamed.status, 'committed');
+  const renamedVendor = grid.getByRole('button', { name: 'Cedar Toolworks', exact: true });
+  await renamedVendor.waitFor();
+  assert.equal(await renamedVendor.evaluate(button => button === document.activeElement), true);
+  await renamedVendor.press('Enter');
+  await frame.getByRole('heading', { name: 'Cedar Toolworks', exact: true }).waitFor();
+  await frame.getByRole('button', { name: /^Supplier comparison/ }).click();
+  await quotes.click();
 
   const research = frame.getByRole('button', { name: '✦ Research with ' + agent.name + '…', exact: true });
   await research.click();
@@ -100,7 +141,11 @@ try {
   assert.deepEqual(new Set(recorded.args.facts.map(fact => fact.fact_id)),
     new Set(proposed.facts.map(fact => fact.fact_id)));
   await grid.getByRole('rowheader', { name: 'Atlas Supply' }).waitFor();
-  assert.equal(await grid.getByRole('button', { name: 'Quote requested' }).getAttribute('data-status'), 'quote-requested');
+  const quoted = grid.getByRole('button', { name: 'Quote requested' });
+  assert.equal(await quoted.getAttribute('data-status'), 'quote-requested');
+  await page.locator('html').evaluate(html => { html.dataset.look = 'paper'; });
+  assert.equal(await quoted.evaluate(button => getComputedStyle(button).color), 'rgb(142, 89, 9)');
+  await page.locator('html').evaluate(html => { html.dataset.look = 'black'; });
   await offer.getByText(agent.name + ' found 1 more option · Review', { exact: true }).waitFor();
   await addDelta.and(page.locator(':enabled')).waitFor();
   for (const proposedFact of proposed.facts) {

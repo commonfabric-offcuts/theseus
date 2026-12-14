@@ -713,7 +713,7 @@ export class WikiPageFrame {
         host: list, render: renderView, page, section, card: this.card,
         tellArchivist: this.tellArchivist.bind(this), canTellArchivist: this.canTellArchivist(page),
         tellUnavailable: page.topic_id !== this.wiki.topic_id ? sharedPageTellHint : null,
-        more: next => this.loadSection(next),
+        more: next => this.loadSection(next), openPage: id => this.openPage(id, true),
         refresh: () => this.loadSection(null, this.view.bind(this)),
         controls: createControls && this.proposals && (slots => createControls({
           ...this.proposals, ...slots, wiki: this.wiki, page, section, writing: this.writing,
