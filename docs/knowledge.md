@@ -360,6 +360,22 @@ that cite a readable revision of that source. A Notebook source with multiple
 readable revisions names the newest cited one. The list uses a nonempty label
 from a readable citation when one is available.
 
+File sources include `name`, `content_type`, and `size_bytes`. A cited
+message stays one source even when it carries several files. It includes an
+`attachment_count` and an ordered `attachments` list with `media_id`,
+`name`, `content_type`, and `size_bytes` for each available file. Pending
+and removed files are excluded.
+
+`knowledge_page_source_facts` takes `page_id`, `kind`, and `ref` from a
+cited source, with optional `cursor` and `limit`. It returns current facts
+on that page that cite a readable version of the source. Each item includes
+`fact_id`, `fact_revision`, `topic_id`, `subject`, `words`, `state`,
+`section`, and `created_ms`. The view checks source access again and returns
+an empty result for an unreadable source. A null or omitted cursor starts the
+read. It examines a bounded window of
+the page's current facts. Follow `next_cursor` even if the window has no
+matching facts.
+
 `knowledge_page_duplicates`
 takes `workspace_id` and `name` and returns matching `pages` and current
 `facts` mentioning the name. It records no recall. A `partial` response
