@@ -94,7 +94,7 @@ import { TopicHeaderBar } from './topic-header-bar.mjs';
 import { outcomeColors } from './outcome-colors.mjs';
 import { TopicSettings } from './topic-settings.mjs';
 import { repaintTimes, timeNode, watchDays } from './times.mjs';
-import { PeoplePanel, CoordinatorChoice, fillNames, markSeatEnded, readDirectory, readMembers } from './people.mjs';
+import { followTopicLabel, followTopicDescription, PeoplePanel, CoordinatorChoice, fillNames, markSeatEnded, readDirectory, readMembers } from './people.mjs';
 import { rememberActorHistory, rememberActorStatus, retiredName } from './retired-actors.mjs';
 import { NotebookCreate } from './notebook-create.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton, firstSentence } from './quick-create.mjs';
@@ -226,7 +226,7 @@ const button = (label, action) => { const element = node('button', label); eleme
 const status = what => showLine($('app-status'), what);
 const failed = error => { status(error); return null; };
 const run = action => { try { return Promise.resolve(action()).catch(failed); } catch (error) { return Promise.resolve(failed(error)); } };
-let healthLight = null;
+let healthLight = null, releaseToasts = null, offeredBuild = null;
 let api, bootstrap, journal, registry, reader, inline, cardReplies, topic, opening = 0, freshness, views, updateState, live = null, attention = null, topicState = null, waitingHost = null;
 let cardReplyRequest = 0;
 let localEffectVersion = 0;
@@ -5118,7 +5118,7 @@ function openTopicPillMenu(name) {
       fallback?.focus({ preventScroll: true });
     };
     items.push(visiting ? {
-      label: 'Add to topic', glyph: 'person-add',
+      label: followTopicLabel(label), description: followTopicDescription, glyph: 'person-add',
       act: go(() => panel.changeTopic(person, true, { settled })),
     } : {
       label: 'Remove from topic', glyph: 'drop', separator: true,
@@ -5352,7 +5352,7 @@ function whisperPeople() {
     if (person.kind && person.actor_id !== bootstrap.actor) kinds.set(person.actor_id, person.kind);
   }
   const everyone = (views?.participants ?? []).map(person => person.actor_id).filter(id => id !== bootstrap.actor).sort();
-  // Who a leading @name can name (at-names.mjs), as Core reads them (aim_next/addressing.py):
+  // Who a prose @name can name (at-names.mjs), as Core reads them (aim_next/addressing.py):
   // the topic's participants and the outcome's team, switched on, never the reader. Writing
   // moved to the outcome's conversation goes to its team.
   // Until the announced changes have been read, a new member could claim the name.
@@ -8238,6 +8238,7 @@ function placeUpdateStatus(dialog) {
   const home = inReader ? $('reader-updates') : $('page-notices');
   if (notice.parentElement !== home) home.insertBefore(notice, inReader ? null : $('topic-navigation-status'));
   repaintChoiceNotices(document);
+  releaseToasts?.place();
 }
 function updateStatus(state) {
   if (state.kind === 'authority') {
@@ -8248,7 +8249,7 @@ function updateStatus(state) {
     ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); openDossiers?.clear();
   }
   updateState = state;
-  const quiet = state.kind === 'current' || state.kind === 'defer' || state.kind === 'retry' && state.message === '';
+  const quiet = state.kind === 'current' || state.kind === 'defer' || state.kind === 'retry' && state.message === '' || state.unreached && Boolean(releaseToasts?.gap);
   $('updates-status').hidden = quiet;
   $('updates-message').textContent = state.kind === 'retry' ? 'Updates delayed. Your writing is kept. '
     : state.kind === 'authority' ? 'The runtime changed. Review your saved writing before reconnecting. '
@@ -8727,6 +8728,7 @@ async function pausePeopleSession(reason) {
   delete document.body.dataset.peopleChecking;
   api.peopleChecking = false;
   if (first) {
+    releaseToasts?.dispose();
     live?.stop();
     freshness?.dispose();
   }
@@ -8739,10 +8741,12 @@ async function reconnect() {
   await resumeSession(result);
   return true;
 }
+let resumedToken;
 async function resumeSession(result) {
   reached();
   if (shell.reloadHiddenBuild()) return;
-  if (result === 'renewed') {
+  if (result === 'renewed' && resumedToken !== api.token) {
+    resumedToken = api.token;
     live?.reopen(); attention?.refresh();
     for (const { editor } of registry?.sessions.values() ?? []) {
       if (editor.dirty && !editor.authorityRecovery && !editor.conflict && !editor.unavailable) registry.schedule(editor);
@@ -8941,14 +8945,35 @@ async function initialize() {
     changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); },
     paintWindowUpdate: () => { if (menu?.lit?.closest('.message-window')) menu.paintBar(); } }));
   shareLinksFrom(bootstrap.links?.origin);
+  releaseToasts = releaseToastsFor(document, bootstrap.instance_id, bootstrap.actor, () => {
+    live?.wake();
+    return run(reconnect);
+  });
+  window.addEventListener('pagehide', () => releaseToasts.dispose());
   if (liveOffered(bootstrap) && !live) {
-    live = new Live({ token, initialSeq: bootstrap.transport.live.seq });
+    shell.connectionGate = api.connectionGate = () => releaseToasts.gap?.proven && releaseToasts.gap.ready;
+    const connectionDown = (stopped, proven = stopped) => {
+      if (stopped || proven && !releaseToasts.gap?.proven) api.connectionFence = {};
+      releaseToasts.start(stopped, proven);
+    };
+    api.connectionMissed = () => connectionDown(false, true);
+    api.connectionAnswered = (answer, connection) => {
+      // A response buffered before a stop cannot reopen the gate.
+      if (connection !== api.connectionFence || answer?.instance_id !== bootstrap.instance_id) return;
+      recoverToast();
+    };
+    live = new Live({ token, initialSeq: bootstrap.transport.live.seq, renewing: () => renewal?.running });
     live.listen(event => {
       if (refreshesContent(event) || refreshesReading(event)) api.invalidateViews?.();
       if (event.kind === 'refused') {
         if (asked.kind === 'people' && bootstrap.people_admin === true && bootstrap.person) return;
         run(reconnect);
-      } else if (event.state === 'live') reached();
+      } else if (event.state === 'down') {
+        connectionDown(event.stopped === true);
+      } else if (event.state === 'live') {
+        reached();
+        if (releaseToasts.gap) recoverToast();
+      }
     });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') live.wake(); });
     window.addEventListener('online', () => live.wake());
@@ -8976,11 +9001,11 @@ async function initialize() {
     // without it, the page opening and the page coming back into view read
     // it, and it says it could not check while the feed is down
     // (health-light.mjs).
-    const releaseToasts = releaseToastsFor(document, bootstrap.instance_id, bootstrap.actor);
-    healthLight = new HealthLight({ link: $('health-link'), feed: () => live?.state ?? null,
+    healthLight = new HealthLight({ link: $('health-link'),
+      feed: () => live?.state === 'down' && !releaseToasts.gap ? null : live?.state ?? null,
+      held: () => Boolean(releaseToasts.gap),
       observe: answer => { if (!retired) releaseToasts.observe(answer); },
       read: async () => checkedView(await api.view('health_light', {}, { readClass: 'background' }), bootstrap.instance_id) });
-    window.addEventListener('pagehide', () => releaseToasts.dispose());
     live?.listen(event => run(() => healthLight.heard(event)));
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') run(() => healthLight.load()); });
     run(() => healthLight.load());
@@ -9006,6 +9031,7 @@ async function initialize() {
   });
   guide.offer($('instance-label'));
   document.addEventListener('focusin', event => {
+    if (releaseToasts.host) releaseToasts.place();
     const list = event.target?.getAttribute?.('list');
     if (list === 'directory-names') refreshDirectory();
     if (list === 'addressable-names') refreshMembers();
@@ -10476,7 +10502,7 @@ function paintParticipants(current, participants) {
   // A disabled person cannot be sent to, so they are not offered.
   fillNames($('addressable-names'), [...outcomeMembers ?? [], ...participants].filter(person => person.enabled !== false)
     .map(person => ({ id: person.actor_id, name: person.name, kind: person.kind })), personChoice);
-  // Who may be addressed changed: repaint both the chips and the inline Add.
+  // Who may be addressed changed: repaint the recipient chips and choice.
   paintVisitorRecipients();
   coverAsks?.paintRecipients(current.id);
 }
@@ -10514,13 +10540,9 @@ function recipientReach(name, topicId = topic?.id) {
   const known = [...present, ...outcomeMembers ?? []].find(person => person.actor_id === name);
   if (known?.enabled === false) return { reachable: false, disabled: true };
   if (present.some(person => person.actor_id === name)) return { reachable: true };
-  const visitor = topicVisitingAgents().find(person => person.actor_id === name);
-  if (visitor) return { reachable: true, visiting: true, scope: topicId,
-    add: manage && panel ? async control => {
-      if (topic?.id !== topicId || participantsPanel !== panel) return null;
-      const committed = await panel.changeTopic(visitor, true, { dialog: control.closest('dialog[open]') });
-      return committed ? { status: 'committed' } : { error: { message: panel.error || undefined } };
-    } : null };
+  if (known?.kind === 'agent' && outcomeMembers?.some(person => person.actor_id === name)) {
+    return { reachable: true, visiting: true };
+  }
   if ([topic.owner_id, topic.creator_id].includes(name)) return { reachable: true };
   if (outcomeMembers === null) return null;
   return { reachable: outcomeMembers.some(person => person.actor_id === name), add, scope: topic.id };
@@ -10976,23 +10998,31 @@ async function openDestination(target, title, from = null, writtenQuery = false,
 }
 // Why the page stayed, said by the topic line: for a move the guard refused,
 // and for one the shell refused once it had read the build (in-place-navigation.mjs, decide).
-function stayedWhy(error) {
-  const notice=$('topic-navigation-status');
-  showLine(notice,error);
-  // Said where the person is looking: the Reader or the New message sheet,
-  // open over the page, covers the rail's notice, so it says why it stayed too.
-  const near=$('reader').open?'reader-notice':$('new-message-sheet').open?'inline-notice':null;
-  if(near)showLine($(near),error);else notice.scrollIntoView({block:'nearest'});
-}
-// A move found Theseus updated while writing here was not yet safe, or changed as the move waited
-// (in-place-navigation.mjs, updated): the page stays, and says so where a refused move says why, with Reload,
-// which goes through the browser's own guard, so words not yet kept are asked about first.
-function updatedNotice(reload) {
-  const said = () => { const again = node('button', 'Reload'); again.type = 'button'; again.className = 'updated-reload'; again.title = 'Reload Theseus'; again.onclick = reload; return ['Theseus updated.', again]; };
+function stayedWhy(error, said = () => error) {
   const notice = $('topic-navigation-status');
   showLine(notice, said());
+  // The open Reader or New message sheet covers the topic line.
   const near = $('reader').open ? 'reader-notice' : $('new-message-sheet').open ? 'inline-notice' : null;
   if (near) showLine($(near), said()); else notice.scrollIntoView({ block: 'nearest' });
+}
+function updatedNotice(reload) {
+  if (releaseToasts) return releaseToasts.offerReload(reload, shell.confirmedBuild);
+  stayedWhy(null, () => {
+    const again = node('button', 'Reload'); again.type = 'button'; again.className = 'updated-reload';
+    again.title = 'Reload Theseus'; again.onclick = reload; return ['Theseus updated.', again];
+  });
+}
+function recoverToast() {
+  const build = shell.confirmedBuild;
+  const newer = shell.build && build !== shell.build && build !== offeredBuild;
+  if (!releaseToasts.gap && !newer || shell.reloadHiddenBuild()) return;
+  if (newer) {
+    offeredBuild = build;
+    void shell.prefetchBuild(build);
+    updatedNotice(() => shell.leave());
+  }
+  releaseToasts.recovered();
+  healthLight?.paint();
 }
 // painted hears the outcome rows after each read (the outcome page's "Also waiting on you" line).
 // Home rows offer the owner's Bring back action.
@@ -11179,10 +11209,23 @@ async function initializeOutcomePage(route) {
       search: pencilSearchOptions(route.id) });
     outcomePencil.available();
     shell.guard(() => outcomePencil?.hasUnprotectedWriting === true);
-    const changes = new OutcomeChanges({ api, bootstrap, workspaceId: route.id, outcomesKey: live?.outcomes ?? null, current: () => !retired && shell.page === thisRun, onMemoryStars: typeof observeOpenNotebookStars === 'function' ? observeOpenNotebookStars : null });
+    const changes = new OutcomeChanges({
+      api, bootstrap, workspaceId: route.id, outcomesKey: live?.outcomes ?? null,
+      current: () => !retired && shell.page === thisRun,
+      onMemoryStars: typeof observeOpenNotebookStars === 'function' ? observeOpenNotebookStars : null,
+      onActorChanges: items => {
+        if (!forYouWindow) return;
+        if (!items) return forYouWindow.sourceChanged(null);
+        for (const { resource_kind: kind, resource_id: id } of items) {
+          if (kind === 'file_carriers') forYouWindow.sourceChanged(null, id);
+          if (kind === 'edit' || kind === 'removal' || kind === 'withdrawal') forYouWindow.sourceChanged(id);
+        }
+      },
+    });
     const before = changes.baseline().catch(() => false);
     const refresh=async(dirty=null, outlineReturn=false)=>{
       if (retired) return false;
+      if (!dirty) forYouWindow?.sourceChanged(null);
       dirty = dirty && permitted ? dirty : outcomeReads();
       const serial=++refreshSerial;
       status('');
@@ -12392,9 +12435,11 @@ async function openForYouWindow() {
     },
     read: (args, signal, foreground, owns) => read('for_you', args, signal, foreground, owns),
     readSource: (id, signal, owns) => read('source', { source_ref: { kind: 'message', id } }, signal, false, owns),
-    watchSourceChanges: changed => shell.follow({
-      messageEdited: changed, filesChanged: id => { if (id === null) changed(null); },
-    }),
+    watchSourceChanges: (changed, filesChanged) => shell.follow({ messageEdited: changed, filesChanged }),
+    paintAttachments: (strip, files, source, owns, line) => {
+      paintSentAttachmentTiles(strip, files, { source: source.source_ref, topicId: source.topic_id, api,
+        instanceId: bootstrap.instance_id, current: owns, notice: failure => showLine(line, failure || ''), later: true });
+    },
     boundary: () => {
       const inline = $('inline-composer'), column = $('messages');
       const box = inline.getBoundingClientRect();
