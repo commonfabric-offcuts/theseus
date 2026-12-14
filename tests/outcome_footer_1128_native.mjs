@@ -102,6 +102,7 @@ try {
           await chat.waitFor();
         };
         const revealAfterNavigation = async () => {
+          await page.locator('body[data-ready=true]').waitFor();
           if (phone) await page.locator('#rail-open[aria-expanded="false"]').waitFor();
           await reveal();
         };
