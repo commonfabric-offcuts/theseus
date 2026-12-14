@@ -77,6 +77,9 @@ try {
   assert.equal(await queue.getByText('Nothing new tonight.', { exact: true }).count(), 0);
   const show = suggestions.getByRole('button', { name: '5 more possible wikis · show', exact: true });
   await show.waitFor();
+  await suggestions.getByText('1 fact doesn’t fit Household records’ Keeps', { exact: true }).waitFor();
+  await queue.getByText('No facts to review tonight.', { exact: true }).waitFor();
+  assert.equal(await queue.getByRole('button', { name: 'Record selected', exact: true }).isVisible(), false);
   await page.screenshot({ path: join(output, 'banner.png') });
   await press(show);
   await press(suggestions.getByRole('button', { name: 'More possible wikis', exact: true }));
@@ -86,6 +89,28 @@ try {
   await press(show);
   await press(suggestions.getByRole('button', { name: 'Shorebirds · 1 fact', exact: true }));
   await banner('Shorebirds').waitFor();
+
+  const holdAcrossRefresh = async (button, otherSuggestion, others) => {
+    await button.scrollIntoViewIfNeeded();
+    const original = await button.elementHandle();
+    const box = await button.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    try {
+      await control({ method: 'wiki_suggestions_park', name: otherSuggestion, wiki: managed.wiki });
+      await suggestions.getByRole('button', { name: others + ' more possible wikis · show', exact: true }).waitFor();
+      assert(await button.evaluate((node, initial) => node === initial, original),
+        'The current action stayed in place while a different suggestion was dismissed');
+    } finally {
+      await page.mouse.up();
+      await original.dispose();
+    }
+  };
+  await holdAcrossRefresh(start, 'Garden', 4);
+  await name.waitFor();
+  assert.equal(await name.inputValue(), 'Shorebirds');
+  await press(dialog.getByRole('button', { name: 'Cancel', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
 
   const late = Promise.withResolvers();
   const addLateFact = async route => {
@@ -102,7 +127,7 @@ try {
   await page.route('**/api/command', addLateFact);
   let lateFact;
   try {
-    await press(later);
+    await holdAcrossRefresh(later, 'Trail maps', 3);
     lateFact = await bounded(late.promise, 'the late fact');
   } finally {
     await page.unroute('**/api/command', addLateFact);
@@ -110,7 +135,7 @@ try {
   const firstDismiss = commands.find(command => command.kind === 'knowledge.dismiss_wiki_suggestion');
   const firstFact = managed.facts.at(-1);
   assert.deepEqual(firstDismiss.args.open_facts, [{ fact_id: firstFact.fact_id, fact_revision: 1 }]);
-  await suggestions.getByText('2 facts', { exact: true }).waitFor();
+  await suggestions.getByText('2 facts don’t fit Household records’ Keeps', { exact: true }).waitFor();
   await banner('Shorebirds').waitFor();
   let shorebirds = (await reading()).items[0];
   assert.equal(shorebirds.count, 2);

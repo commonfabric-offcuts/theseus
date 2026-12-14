@@ -62,33 +62,43 @@ export class WikiSuggestions {
     const pending = queue.pendingActions.get(this.id);
     const suggestion = this.items.find(item => item.id === this.selected) ?? this.items[0];
     const snapshot = JSON.stringify([this.items, this.selected, this.count, this.expanded, this.cursor,
-      this.canCreate, this.canDismiss, this.error, this.loading, Boolean(pending), Boolean(pending?.flight), Boolean(this.refreshing)]);
+      queue.wikiName, this.canCreate, this.canDismiss, this.error, this.loading, Boolean(pending), Boolean(pending?.flight), Boolean(this.refreshing)]);
     if (snapshot === this.snapshot) return;
     this.snapshot = snapshot;
     this.root.hidden = !suggestion && !pending && !this.error;
-    this.root.replaceChildren();
-    if (suggestion) {
-      const banner = queue.node('div', 'wiki-suggestion-banner');
+    const locked = Boolean(pending || this.refreshing);
+    const drawn = suggestion && JSON.stringify([suggestion, queue.wikiName, this.canCreate, this.canDismiss, locked]);
+    // An unchanged banner stays in the page: rebuilding it under a press would lose the press.
+    if (drawn !== this.drawn) this.banner = null;
+    this.drawn = drawn;
+    for (const child of [...this.root.children]) if (child !== this.banner) child.remove();
+    if (suggestion && !this.banner) {
+      const banner = this.banner = queue.node('div', 'wiki-suggestion-banner');
       const heading = queue.node('h3', 'wiki-suggestion-name', suggestion.name);
       heading.tabIndex = -1;
-      banner.append(queue.node('p', 'knowledge-small-caps', 'Possible new wiki'), heading,
-        queue.node('p', 'wiki-suggestion-count', amount(suggestion.count, 'fact', 'facts')));
+      const words = queue.node('div', 'wiki-suggestion-words');
+      const keeps = queue.wikiName + (/s$/i.test(queue.wikiName) ? '’' : '’s') + ' Keeps';
+      words.append(queue.node('p', 'knowledge-small-caps', 'Possible new wiki'), heading,
+        queue.node('p', 'wiki-suggestion-count',
+          amount(suggestion.count, 'fact doesn’t fit', 'facts don’t fit') + ' ' + keeps));
+      banner.append(words);
       const actions = queue.node('div', 'wiki-suggestion-actions');
       if (this.canDismiss) {
         const later = queue.button('Not now', () => this.dismiss(suggestion));
-        later.disabled = Boolean(pending || this.refreshing);
+        later.disabled = locked;
         actions.append(later);
       }
       if (this.canCreate && queue.startWiki) {
         const start = queue.button('Start a wiki…', () => queue.startWiki(suggestion, start));
-        start.disabled = Boolean(pending || this.refreshing);
+        start.classList.add('wiki-suggestion-start');
+        start.disabled = locked;
         actions.append(start);
       }
       if (actions.childElementCount) banner.append(actions);
       this.root.append(banner);
       this.heading = heading;
-      this.paintOthers(suggestion);
     }
+    if (suggestion) this.paintOthers(suggestion);
     if (pending || this.error) {
       const status = queue.node('p', 'knowledge-status', pending ?
         (pending.flight ? 'Saving…' : 'The decision was not confirmed.') : this.error);

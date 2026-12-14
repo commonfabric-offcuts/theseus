@@ -351,21 +351,32 @@ body:has(.wiki-proposal-queue) .wiki-proposal-notice { bottom: calc(4.5rem + env
   .wiki-proposal-queue button[hidden] { display: none; }
 }
 
+.wiki-proposal-actions[hidden] { display: none; }
 .wiki-suggestion-banner {
-  padding: .8rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem .9rem;
+  padding: .65rem .8rem;
   border: 1px solid var(--knowledge-line);
   border-radius: .5rem;
   overflow-wrap: anywhere;
 }
 
-.wiki-suggestion-name { margin-block: .25rem; }
-.wiki-suggestion-count { color: var(--knowledge-muted); }
+.wiki-suggestion-words { flex: 1 1 14rem; min-width: 0; }
+.wiki-suggestion-words > * { margin: 0; }
+.wiki-suggestion-words > .wiki-suggestion-name { margin-block: .15rem; }
+.wiki-suggestion-count { color: var(--knowledge-muted); font-size: .85rem; line-height: 1.4; }
+.topic-knowledge .wiki-suggestion-start:enabled {
+  border-color: var(--knowledge-accent);
+  background: var(--knowledge-accent);
+  color: var(--knowledge-paper);
+}
 
 .wiki-suggestion-actions {
   display: flex;
   flex-wrap: wrap;
   gap: .4rem;
-  margin-block-start: .65rem;
 }
 
 .wiki-suggestions { margin-block: .75rem; }

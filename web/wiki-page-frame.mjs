@@ -194,6 +194,7 @@ export class WikiPageFrame {
       if (this.proposalQueue) {
         this.proposalQueue.hasSuggestions = this.hasSuggestions;
         this.proposalQueue.keeperName = result.wiki.keeper_name;
+        this.proposalQueue.wikiName = result.wiki.name;
       }
       this.setProposedCount(result.proposed_count, result.has_set_aside);
       if (!this.pageId && !this.proposalOpening &&
@@ -366,7 +367,7 @@ export class WikiPageFrame {
         ...this.proposals, host: this.pageBody, wikiId: this.wiki.id, current, showSetAside,
         topicId: this.wiki.topic_id, pendingKey: this.proposalKey, suggestionKey: this.suggestionKey,
         read: this.read, wikiCurrent: () => this.active(),
-        hasSuggestions: this.hasSuggestions, keeperName: this.wiki.keeper_name,
+        hasSuggestions: this.hasSuggestions, keeperName: this.wiki.keeper_name, wikiName: this.wiki.name,
         startWiki: this.proposals.startWiki && ((suggestion, opener) =>
           this.proposals.startWiki({ wikiId: this.wiki.id, suggestion, opener, current,
             failed: words => this.proposalQueue.notice(words),

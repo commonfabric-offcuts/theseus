@@ -32,7 +32,7 @@ export class WikiProposed {
     this.record = this.button('Record selected', () => this.start('record'));
     this.dismiss = this.button('Dismiss', () => this.start('dismiss'));
     this.retry = this.button('Retry same change', () => this.save());
-    const actions = this.node('div', 'wiki-proposal-actions');
+    const actions = this.actionBar = this.node('div', 'wiki-proposal-actions');
     actions.append(this.record, this.dismiss, this.retry);
 
     this.asideToggle = this.button('', () => this.toggleAside(), 'wiki-proposal-aside-toggle');
@@ -245,6 +245,8 @@ export class WikiProposed {
       button.disabled = locked;
     });
     this.record.disabled = this.dismiss.disabled = locked || !selected;
+    // With nothing to tick, the bar would only cover the page on a phone.
+    this.actionBar.hidden = this.proposed.count === 0 && !locked;
     this.more.hidden = !this.proposed.cursor;
     this.more.disabled = this.proposed.loading;
     this.moreAside.hidden = !this.aside.cursor;
@@ -268,7 +270,9 @@ export class WikiProposed {
       : 'The change was not confirmed. Retry the same request.';
     this.status.textContent = pending ? (saving ? 'Saving…' : unconfirmed)
       : this.feedback || this.proposed.error || (this.proposed.loading && this.proposed.count === null ? 'Reading proposals…'
-        : this.proposed.count === 0 && !this.hasSuggestions ? (this.tonight ? 'Nothing new tonight.' : 'No proposals.') : '');
+        : this.proposed.count !== 0 ? ''
+          : this.hasSuggestions ? (this.tonight ? 'No facts to review tonight.' : 'No facts to review.')
+            : (this.tonight ? 'Nothing new tonight.' : 'No proposals.'));
     for (const checkbox of this.list.querySelectorAll('input')) {
       checkbox.checked = this.selected.has(checkbox.value);
       checkbox.disabled = locked || (selected >= LIMIT && !checkbox.checked);

@@ -901,6 +901,13 @@ def main():
                                     }, {"wiki_id": wiki, **topic}, sender=agent)["result"])
                             result[key] = {"wiki": wiki, "source": source, "facts": facts, **topic}
                         answer = result
+                    elif "--wiki-suggestions-fixture" in sys.argv and request["method"] == "wiki_suggestions_park":
+                        wiki = request["wiki"]
+                        shown = store().view(actor, "knowledge_wiki_suggestions", {"wiki_id": wiki})
+                        group = next(item for item in shown["items"] if item["name"] == request["name"])
+                        answer = command("knowledge.dismiss_wiki_suggestion", "fixture-park-" + group["id"],
+                                         {"open_facts": group["open_facts"]},
+                                         {"wiki_id": wiki, "suggestion_id": group["id"]})["result"]
                     elif "--wiki-suggestions-fixture" in sys.argv and request["method"] == "wiki_suggestions_late":
                         answer = command("knowledge.propose", "wiki-suggestions-late", {
                             "subject": "Shorebirds", "words": "The next survey counted five shorebirds.",
