@@ -23,8 +23,11 @@ export class WikiPageFooter {
     details.append(summary, list, status);
     const group = { label, view, noun, details, summary, list, status, loaded: false, pages: 1, wantedPages: 1 };
     details.ontoggle = () => {
-      if (!details.open) { group.loaded = false; group.pages = group.wantedPages = 1; }
-      else if (!group.loaded && !group.pending) this.load(group);
+      if (!details.open) {
+        group.loaded = false;
+        group.pages = group.wantedPages = 1;
+        if (group !== this.dossiers || group.pending?.cursor != null) group.pending = null;
+      } else if (!group.loaded && !group.pending) this.load(group);
     };
     this.root.append(details);
     return group;
@@ -37,7 +40,7 @@ export class WikiPageFooter {
 
   async load(group, cursor = null, read = null) {
     if (!this.current()) return;
-    const request = group.pending = {};
+    const request = group.pending = { cursor };
     const current = () => this.current() && group.pending === request;
     const { frame, page } = this;
     const args = { page_id: page.id, limit, ...(cursor !== null && { cursor }) };
@@ -61,6 +64,7 @@ export class WikiPageFooter {
         items.push(...result.items);
       }
       if (!current()) return;
+      if (read && !await frame.canPaintWikiList(group.details, current)) return;
       group.pages = pages;
       if (group === this.dossiers && cursor === null) {
         const count = result.dossier_count;

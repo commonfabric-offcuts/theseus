@@ -729,6 +729,12 @@ export class WikiPageFrame {
     }
   }
 
+  async canPaintWikiList(list, current) {
+    const press = this.proposals?.pressHold;
+    while (current() && press?.within(list)) await press.over();
+    return current();
+  }
+
   async loadSection(cursor = null, read = null) {
     const refresh = Boolean(read);
     const cancelledMore = this.sectionPaging;

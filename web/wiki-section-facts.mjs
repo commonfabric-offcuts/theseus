@@ -133,6 +133,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       items.push(...answer.items);
     }
     if (!current()) return;
+    if (read && !await frame.canPaintWikiList(panel, current)) return;
     panel.pages = pages;
     const oldQuestions = new Map([...values.children]
       .filter(row => row.dataset.questionKey)
