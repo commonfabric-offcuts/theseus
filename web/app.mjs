@@ -6547,7 +6547,7 @@ async function addDoneFiling({ notice, root, title, wikiOffer, current }) {
   if (bootstrap.actor_kind !== 'human') return;
   const scope = wikiFilingScope();
   const active = () => notice.isConnected && current() && scope.current();
-  const read = () => scope.read('wiki_dossier_wikis', { message_id: root, done_only: true, include_named_pages: false });
+  const read = () => scope.read('wiki_dossier_wikis', { message_id: root, done_only: true });
   try {
     if (!active()) return;
     let page = await read();

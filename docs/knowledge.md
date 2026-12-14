@@ -398,10 +398,15 @@ The cursor contains the owning topic ID and Wiki ID. With `done_only: true`, it 
 only the Wikis with a current Mark done offer and includes their proposed
 fact counts. This view runs on demand.
 Pass `include_named_pages: false` to count only proposals without a named
-page specification. The filing sheet uses this scope until it can show
-which selected facts would create pages.
+page specification. File to wiki includes named proposals. Its Record
+button counts the distinct new pages in the selected facts, and Mark done
+counts all pending facts in the eligible Wikis.
 
-The keeper makes a nightly review with an ordinary Ask. Its choices are
+The keeper makes a nightly review with an ordinary Ask. Use the full
+`new_page_count` from `knowledge_proposed` with `tonight: true` for its
+new-page count. Show “1 new page” or “N new pages” when the count is
+positive. Use the same wording in Proposed groups and File to wiki.
+The Ask's choices are
 Review (default), Record all and Skip tonight. Choosing Skip tonight
 answers the Ask and leaves the facts Proposed. Existing Record commands
 record the person's selection. The keeper uses `wiki.ran` and sets its next

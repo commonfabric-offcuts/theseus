@@ -916,6 +916,12 @@ def main():
                             }, {"topic_id": "t1"}, sender=keeper)["result"]["message_id"]
                         else:
                             answer = None
+                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_refresh":
+                        topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
+                        run = request["run"]
+                        answer = command("wiki.update", f"wiki-proposed-refresh-{run}",
+                                         {"keeps": f"Travel records {run}"}, {"wiki_id": request["wiki"]},
+                                         {"topic_revision": topic["version"]})
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_crowd":
                         agent = request["keeper"]
                         for number in range(13):
@@ -1229,8 +1235,8 @@ def main():
                             for index, (words, placed) in enumerate(item["facts"]):
                                 args = {"subject": "Field notes", "words": words, "why": "Fits Keeps",
                                         "source": {"kind": "message", "ref": item["root"]}}
-                                if placed == "named":
-                                    args["placement"] = {"new_page": {"name": "Cliff trail", "kind": "Trail"},
+                                if isinstance(placed, str):
+                                    args["placement"] = {"new_page": {"name": placed, "kind": "Trail"},
                                                          "field": "Detail", "section": "Observations"}
                                 elif placed:
                                     args["placement"] = {"page_id": page, "field": "Detail", "section": "Observations"}
