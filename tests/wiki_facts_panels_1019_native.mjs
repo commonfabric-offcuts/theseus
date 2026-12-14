@@ -115,6 +115,14 @@ try {
     await press(card.getByRole('button', { name: 'Close', exact: true }));
     await press(frame.getByRole('button', { name: /^Outer Pier/ }));
     await frame.getByRole('heading', { name: 'Outer Pier', exact: true }).waitFor();
+    await about.getByRole('button', { name: 'Two flashes', exact: true }).waitFor();
+    const olderSentence = frame.locator('.wiki-section-prose').getByRole('button', {
+      name: 'The pier lantern flashes twice.', exact: true,
+    });
+    assert.equal(await olderSentence.count(), 0);
+    await press(frame.getByRole('button', { name: 'More facts', exact: true }));
+    await olderSentence.waitFor();
+    assert.equal(await about.locator('.wiki-pinned-row').count(), 1);
     assert.equal(await frame.locator('.wiki-page-footer').getByText('Notebook harbor survey', { exact: true }).count(), 0);
     await frame.locator('.wiki-page-footer').getByText('Work on this (0 dossiers ↗)', { exact: true }).waitFor();
     await press(frame.getByRole('button', { name: /^Main Harbor/ }));

@@ -2,7 +2,7 @@ import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { WikiKeeper } from './wiki-keeper.mjs';
 import { WikiPageFooter } from './wiki-page-footer.mjs';
 import { wikiInitials } from './wiki-page-name.mjs';
-import { appendWikiSectionFacts } from './wiki-section-facts.mjs';
+import { appendWikiPinnedFacts, appendWikiSectionFacts } from './wiki-section-facts.mjs';
 
 const firstKinds = ['people', 'pets', 'places', 'things', 'projects', 'organizations', 'money'];
 const kinds = {
@@ -625,13 +625,15 @@ export class WikiPageFrame {
     if (!refresh) list.append(status);
     try {
       const args = { wiki_id: this.wiki.id, page_id: page.id, section, ...(cursor ? { cursor } : {}) };
-      const answer = await (read ? read('knowledge_page', args)
-        : this.view('knowledge_page', args, controller.signal, current));
+      const readFacts = input => read ? read('knowledge_page', input)
+        : this.view('knowledge_page', input, controller.signal, current);
+      const pinArgs = { ...args, pinned: true };
+      const [answer, pins] = await Promise.all([readFacts(args), cursor ? null : readFacts(pinArgs)]);
       if (!current()) return;
-      if (answer.page.id !== page.id) throw Error('The facts belong to a different page.');
+      if (answer.page.id !== page.id || (pins && pins.page.id !== page.id)) throw Error('The facts belong to a different page.');
       if (placed && !cursor) placed.hidden = !answer.items.length;
       if (!cursor) {
-        const snapshot = JSON.stringify([answer.items, answer.next_cursor]);
+        const snapshot = JSON.stringify([answer.items, answer.next_cursor, pins.items, pins.next_cursor]);
         if (refresh && !cancelledMore && !this.sectionHasLaterPage && snapshot === this.sectionSnapshot) {
           if (this.card.cardSnapshot) await this.card.rereadCard(read);
           return;
@@ -642,6 +644,7 @@ export class WikiPageFrame {
       } else this.sectionHasLaterPage = true;
       status.remove();
       if (answer.items.length) appendWikiSectionFacts(this, list, section, answer.items);
+      if (pins?.items.length) appendWikiPinnedFacts(this, list, pinArgs, pins);
       if (answer.next_cursor) {
         const more = this.button('More facts', () => { more.remove(); this.loadSection(answer.next_cursor); });
         list.append(more);
@@ -735,13 +738,14 @@ export class WikiPageFrame {
       }
       if (changed) this.paintPage();
       else if (tabsChanged) this.paintTabs(this.tabs.contains(this.doc.activeElement));
+      const footer = this.footer.read(read);
       if (changed || this.section !== selected || this.section === section) {
         if (changed || this.section !== selected) {
           this.sectionSnapshot = null;
           this.closeFact();
         }
-        await Promise.all([this.loadSection(null, read), this.footer.read(read)]);
-      }
+        await Promise.all([this.loadSection(null, read), footer]);
+      } else await footer;
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code !== 'FORBIDDEN') throw error;

@@ -989,9 +989,10 @@ def main():
                         source = {"kind": "message", "ref": message}
 
                         def placed(key, at, target, section, field, words, value, pin=False, sources=()):
-                            fact = committed("knowledge.add", key, {
-                                "subject": field, "words": words, "sources": list(sources),
-                            }, topic)
+                            with patch("aim_next.knowledge._now_ms", return_value=at):
+                                fact = committed("knowledge.add", key, {
+                                    "subject": field, "words": words, "sources": list(sources),
+                                }, topic)
                             fact_target = {"fact_id": fact["fact_id"]}
                             with patch("aim_next.knowledge_pages._now_ms", return_value=at):
                                 row = committed("knowledge.place", "place-" + key, {
@@ -1006,7 +1007,12 @@ def main():
                                pin=True, sources=[source])
                         placed("fuel", 11, page, "About", "Fuel", "Spare fuel is stored inland.", "Inland", sources=[source])
                         placed("clinic", 12, page, "Safety", "Clinic", "The clinic is open on weekdays.", "Weekdays", pin=True)
-                        linked = [placed("lantern", 13, other, "About", "Light", "The pier lantern flashes twice.", "Two flashes")]
+                        linked = [placed("lantern", 13, other, "About", "Light", "The pier lantern flashes twice.", "Two flashes",
+                                         pin=True)]
+                        for index in range(20):
+                            field = "Survey marker %02d" % index
+                            placed("marker-%d" % index, 30 + index, other, "About", field,
+                                   field + " is in place.", "In place")
                         for index in range(12):
                             fact = committed("knowledge.add", "linked-%d" % index, {
                                 "subject": "Harbor references", "words": "Harbor reference %02d." % index, "sources": [],

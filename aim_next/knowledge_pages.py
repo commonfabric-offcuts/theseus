@@ -47,6 +47,14 @@ DUPLICATE_FACTS = """
     WHERE search_fts MATCH ? AND d.source='knowledge' AND f.workspace_id=? AND f.state='current'
     ORDER BY search_fts.rowid DESC LIMIT ?
 """
+ANSWERED_QUESTIONS = """
+    SELECT DISTINCT wanted.value
+    FROM json_each(:questions) wanted
+    CROSS JOIN knowledge_links link INDEXED BY knowledge_link_target
+    CROSS JOIN knowledge_facts answer ON answer.id=link.fact_id
+    WHERE link.target_kind='fact' AND link.target_id=wanted.value AND link.rel='answers'
+      AND answer.workspace_id=:workspace AND answer.kind<>'question' AND answer.state IN ('current','wrong')
+"""
 
 
 def _label(value, title):
@@ -320,11 +328,17 @@ class WikiPages(WikiNotes, WikiFactLinks):
         sources = args.get("sources", False)
         if type(sources) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Sources must be true or false")
+        pinned = args.get("pinned")
+        if "pinned" in args and type(pinned) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Pinned must be true or false")
         limit = _page_size({"limit": 20, **args})
         params = {"page": page["id"], "topic": page["topic_id"],
                   "workspace": page["workspace_id"], "limit": limit + 1}
         state_filter = " AND f.state IN ('current','superseded','retired','wrong','set_aside')" if history else " AND f.state='current'"
         query = PAGE_VALUES + state_filter + " AND f.workspace_id=:workspace"
+        if pinned is not None:
+            params["pinned"] = pinned
+            query += " AND f.pinned=:pinned"
         if "section" in args:
             section = _knowledge_text(args["section"], "Wiki section", required=True)
             params["section_name"] = section
@@ -337,10 +351,19 @@ class WikiPages(WikiNotes, WikiFactLinks):
         rows = db.execute(query + " ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit", params).fetchall()
         names = resolve_fact_names(db, page["workspace_id"], rows[:limit])
         actor_kind = self._actor_kind(db, actor) if sources else None
+        wiki_page = "wiki_id" in args
+        fieldless = [row["fact_id"] for row in rows[:limit]
+                     if wiki_page and row["kind"] == "question" and row["state"] == "current" and not row["field"]]
+        answered = set()
+        if fieldless:
+            answered = {row[0] for row in db.execute(
+                ANSWERED_QUESTIONS, dict(params, questions=json.dumps(fieldless)))}
 
         def project(row):
             item = dict(row, names=names.get(row["fact_id"], []))
             del item["marked_names"]
+            if wiki_page and item["kind"] == "question" and item["state"] == "current":
+                item["open_question"] = item["fact_id"] not in answered
             if sources:
                 readable = self._knowledge_read_sources(db, actor, actor_kind, row["fact_id"], 1)
                 item["source"] = readable[0] if readable else None

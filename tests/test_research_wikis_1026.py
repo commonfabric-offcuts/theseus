@@ -330,8 +330,13 @@ class ResearchWikiCase(ReaderCase):
     def test_linking_an_existing_answer_closes_a_newly_placed_question(self):
         query = self.committed(self.questions("What happened?"))
         question = query["facts"][0]["fact_id"]
+        args = {"wiki_id": self.wiki, "page_id": query["home_page_id"]}
+        before = self.store.view("owner", "knowledge_page", args)["items"][0]
+        self.assertTrue(before["open_question"])
         answer = self.add_answer()
         self.committed(self.link(answer, question))
+        after = self.store.view("owner", "knowledge_page", args)["items"][0]
+        self.assertEqual((after["fact_id"], after["state"], after["open_question"]), (question, "current", False))
         self.assertEqual(self.home()["open_questions"][0]["answer"]["id"], answer)
         page = self.committed(self.command("knowledge.page_create", {"name": "Findings", "kind": "Record"},
                                            {"topic_id": "t1"}))["page_id"]
