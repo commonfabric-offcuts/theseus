@@ -2,7 +2,8 @@
 import { DimChoices, valid } from './dim-choices.mjs';
 import { DimmingSync } from './dimming-sync.mjs';
 
-const folderRow = '.ol-folder > button.ol-folder-name';
+const folderRow = 'button.ol-folder-name';
+const folderId = row => row.closest('.ol-folder[data-folder-id]')?.dataset.folderId;
 
 export class RailDimming {
   constructor({ host, storage, enabled = () => true, doc = host.ownerDocument }) {
@@ -41,7 +42,7 @@ export class RailDimming {
     if (!row || !this.host.contains(row) || row.closest('[inert]')) return null;
     const workspace = row.closest('.ol-outcome')?.dataset.workspaceId;
     if (!valid(workspace)) return null;
-    const folder = row.matches(folderRow) ? row.parentElement.dataset.folderId : null;
+    const folder = row.classList?.contains('ol-folder-name') ? folderId(row) : null;
     if (folder !== null && !valid(folder)) return null;
     return { row, workspace, folder, topic: row.dataset.topicId ?? null };
   }
@@ -74,8 +75,8 @@ export class RailDimming {
       const workspace = li.dataset.workspaceId;
       li.dataset.dimmed = String(this.choices.dimmed(workspace) || waiting && !li.hasAttribute('data-waiting'));
       for (const row of li.querySelectorAll(`a.nav-item[data-topic-id], ${folderRow}`)) {
-        if (row.matches(folderRow)) {
-          row.dataset.dimmed = String(this.choices.folderDimmed(workspace, row.parentElement.dataset.folderId));
+        if (row.classList?.contains('ol-folder-name')) {
+          row.dataset.dimmed = String(this.choices.folderDimmed(workspace, folderId(row)));
           continue;
         }
         const matches = row.hasAttribute('data-cover-waiting') || Boolean(row.querySelector('.topic-state.mine'));
