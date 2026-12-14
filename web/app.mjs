@@ -8,6 +8,7 @@ let actionTimings = null;
 const appStarted = globalThis.performance?.now() ?? 0;
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
 import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, pendingSendOf, adoptPendingSend, reconcilePlacedSend, clearPendingSends, hasPendingSendCards, keepPendingSendPlace } from './pending-sends.mjs';
+import { notSentLabel, sendAttemptTime, sendFailureDetail, sendFailureReason } from './send-failure.mjs';
 import { paintAnswerLinks, paintCardWords, cardWordOptions } from './message-card-content.mjs';
 import { clearDesignedCard, paintDesignedCard, placeDesignedCard } from './designed-card.mjs';
 import { openCardRedesign } from './card-redesign.mjs';
@@ -196,7 +197,7 @@ import { showLine, lineText } from './lines.mjs';
 // Each page is one run of this module (in-place-navigation.mjs). A run that a
 // move in place has ended finds its own elements still, so work it had under
 // way lands there and never on the page that followed it.
-let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitle = null, mentionNotices = null, dossierTags = null;
+let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitle = null, mentionNotices = null, dossierTags = null, wikiFiling = null;
 let notebookWindows = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
@@ -209,7 +210,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(); wikiFiling?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.things?.links?.hasUnprotectedWriting);
@@ -269,7 +270,7 @@ let laidOut = false;
 const listLoads = new Map();
 const candidates = new Map(), mediaURLs = new Set(), readerFileDownloads = new Set();
 const review = $('version-review');
-let comparison = null, reviewSerial = 0, reviewOpener = null;
+let comparison = null, reviewSerial = 0, reviewOpener = null, redrawPendingReview = null;
 // Whether each agent's wakes are getting through, said on its name where it is not.
 const wakeLights = new WakeLights({ read: async () => checkedView(await api.view('wakes', {}, { readClass: 'background' }), bootstrap.instance_id),
   painted: () => { const words = wakeLights.notice(); $('wakes-status').textContent = words ?? ''; $('wakes-status').hidden = !words; finishPageNotice($('wakes-status')); } });
@@ -306,7 +307,7 @@ const paintVersionButton = (button, editor) => {
   const state = reviewState(editor); button.hidden = state.hidden; button.textContent = state.text; button.title = state.title;
 };
 function closeReview() {
-  ++reviewSerial; comparison = null; review.close();
+  ++reviewSerial; comparison = null; redrawPendingReview = null; review.close();
   if (reviewOpener?.isConnected) reviewOpener.focus({ preventScroll: true });
 }
 $('review-close').onclick = closeReview; $('review-keep').onclick = closeReview;
@@ -315,7 +316,7 @@ closeOnOutsideClick(review, closeReview, window);
 // The version review covers the page while open; what it hides is read once it closes.
 review.addEventListener('close', () => noteRead());
 function beginReview(title, opener) {
-  comparison = null; const serial = ++reviewSerial;
+  comparison = null; redrawPendingReview = null; const serial = ++reviewSerial;
   review.classList.remove('reply-draft-history');
   $('review-clear-history').hidden = $('review-clear-history').disabled = true;
   $('review-clear-history').onclick = null;
@@ -1033,6 +1034,16 @@ async function handoffReaderSend(p, editor, item, current, owns) {
   if (!registry.current && !registry.pendingOpen && available() && owns(false)) focusPendingSend(item);
   return true;
 }
+function refusalWords(item, error) {
+  return sendFailureReason(error, {
+    body: item.snapshot?.body ?? registry.pendingDetails?.get(item.id)?.body,
+    topicName: knownTopicName,
+    actorName: id => {
+      const name = displayActor(id);
+      return name === 'Someone' ? id : name;
+    },
+  });
+}
 function paintSubmittedWriting() {
   if (!registry || !views || !topic) return;
   const editors = [...registry.sessions.values()].map(session => session.editor);
@@ -1054,6 +1065,12 @@ function paintSubmittedWriting() {
     nameOf: displayActor, displayRules: displayRules(), end: $('new-message-sheet'),
     readImage: (editor, item, attachment) => registry.sessionFor(editor).uploads.previewSubmission(item, attachment),
     underway: (editor, item) => registry.sessionFor(editor).underWay(item.id),
+    hidden: (editor, item) => editor.isSetAside?.(item.id),
+    errorOf: (editor, item) => item.status === 'refused' || item.blocked?.code === 'REVISION_CONFLICT'
+      ? registry.pendingError(editor, item) : null,
+    failureReason: refusalWords,
+    review: (editor, control) => run(() => showPending(editor.key, control)),
+    retargetReview: (old, replacement) => { if (review.open && reviewOpener === old) reviewOpener = replacement; },
     checking: (editor, item) => registry.placingSubmissions?.has(item) || registry.checkingConfirmation?.(editor, item),
     target: pendingSendTarget,
     windowTarget: item => sendWindows.get(item),
@@ -1202,10 +1219,12 @@ function reviewControl(host, entry) {
 // The replies in doubt of the writing registered under this key, read again
 // from the registry at each draw and each act.
 async function showPending(key, opener) {
-  const serial = beginReview('Your replies', opener), current = () => serial === reviewSerial && review.open;
+  const serial = beginReview('Review replies', opener), current = () => serial === reviewSerial && review.open;
   const writing = () => registry.sessions.get(key)?.editor;
   const host = $('review-content');
-  const names = { preparing: 'Preparing — writing kept', prepared: 'Confirmation unknown', confirmed: 'Sent to Theseus', refused: 'Not sent — writing kept', unknown: 'Confirmation unknown', committed: 'Sent to Theseus', rejected: 'Not sent — writing kept' };
+  const names = { preparing: 'Preparing — writing kept', prepared: 'Confirmation unknown', confirmed: 'Sent to Theseus', unknown: 'Confirmation unknown', committed: 'Sent to Theseus' };
+  const toTopic = id => `To ${knownTopicName(id) ?? 'a topic'}`;
+  const requested = new Set();
   // The replies in doubt, and those that were while the list is open, so a
   // reply checked as sent says so in place.
   const shown = new Set();
@@ -1225,7 +1244,7 @@ async function showPending(key, opener) {
   // writing or on this line, after a reload too.
   const asideCard = (aside, editor) => {
     const card = node('section', undefined, 'pending-card'); card.dataset.id = aside.id; card.dataset.state = 'aside';
-    card.append(node('h3', 'Set aside'), node('p', `To ${aside.topic_id}`, 'muted'));
+    card.append(node('h3', 'Set aside'), node('p', toTopic(aside.topic_id), 'muted'));
     if (aside.restored) card.append(node('p', 'Its words are back in your writing.', 'muted'));
     else {
       if (aside.body) card.append(node('pre', aside.body));
@@ -1240,12 +1259,16 @@ async function showPending(key, opener) {
   };
   const makeCard = (item, editor, local, statusKey) => {
     const card = node('section', undefined, 'pending-card'); card.dataset.id = item.id;
-    card.append(node('h3'), node('p', `To ${item.topicId ?? item.topic_id}`, 'muted'));
+    const reason = node('p', '', 'pending-send-reason');
+    reason.dataset.refusal = ''; reason.hidden = true;
+    const detail = node('p', '', 'pending-send-reason');
+    detail.dataset.refusalDetail = ''; detail.hidden = true;
+    card.append(node('h3'), node('p', toTopic(item.topicId ?? item.topic_id), 'muted'), reason, detail);
     card.dataset.state = 'doubt';
     if (local.has(item.id)) { card.append(node('pre', item.snapshot.body));
       if (item.snapshot.attachments.length) card.append(node('p', 'Included in this reply · ' + imageSummary(editor, item.snapshot.attachments), 'muted')); }
     else card.append(button('Read submitted writing', async () => {
-      const detail = await registry.inspectPending(writing(), item.id);
+      const detail = registry.pendingDetails?.get(item.id) ?? await registry.inspectPending(writing(), item.id);
       if (current() && !card.querySelector('pre')) card.append(node('pre', detail.body));
       draw();
     }));
@@ -1269,6 +1292,7 @@ async function showPending(key, opener) {
     if (!current() || !editor) return;
     for (const id of registry.doubt(editor).ids) shown.add(id);
     const local = new Map(editor.submissions.map(item => [item.id, item]));
+    for (const item of local.values()) if (item.presentPending && item.status === 'refused') shown.add(item.id);
     const asides = new Map(registry.asidesOf(editor).map(item => [item.id, item]));
     const listed = [...local.values(), ...registry.pending(editor).items.filter(item => !local.has(item.id))].filter(item => shown.has(item.id) && !asides.has(item.id));
     for (const item of [...listed, ...asides.values()]) {
@@ -1282,20 +1306,43 @@ async function showPending(key, opener) {
         card = made;
       }
       if (aside) continue;
-      card.querySelector('h3').textContent = (item.detached ? 'Earlier runtime · ' : '') + (names[statusKey] ?? 'Confirmation unknown');
+      const error = registry.pendingError(editor, item), refused = Boolean(error) || ['refused', 'rejected'].includes(statusKey);
+      const time = refused && sendAttemptTime(item);
+      const label = (item.detached ? 'Earlier runtime · ' : '') + (refused ? notSentLabel(item) : names[statusKey] ?? 'Confirmation unknown');
+      const title = card.querySelector('h3');
+      title.textContent = label;
+      if (time) title.append(node('span', ` · ${time}`, 'muted pending-send-time'));
       card.querySelector('[data-check-confirmation]').hidden =
-        ['confirmed', 'committed', 'refused', 'rejected'].includes(statusKey) || Boolean(registry.checkingConfirmation?.(editor, item));
-      const reason = registry.pendingReason(editor, item);
-      let explanation = card.querySelector('[data-refusal]');
-      if (reason && !explanation) { explanation = node('p', '', 'muted'); explanation.dataset.refusal = ''; card.append(explanation); }
-      if (explanation) { explanation.textContent = reason ?? ''; explanation.hidden = !reason; }
+        refused || ['confirmed', 'committed'].includes(statusKey) || Boolean(registry.checkingConfirmation?.(editor, item));
+      const explanation = card.querySelector('[data-refusal]');
+      explanation.textContent = refused ? refusalWords(item, error) : '';
+      explanation.hidden = !refused;
+      const detail = card.querySelector('[data-refusal-detail]');
+      detail.textContent = sendFailureDetail(error);
+      detail.hidden = !detail.textContent;
+      // Rejected rows from another device carry only their status in the list.
+      // Read their saved refusal once, while Review is open.
+      if (statusKey === 'rejected' && !error && !requested.has(item.id)) {
+        requested.add(item.id);
+        void registry.inspectPending(editor, item.id).then(draw, () => {});
+      }
     }
-    host.querySelector('[data-more]')?.remove();
-    if (registry.pending(editor).next_cursor !== null) {
-      const more = button('More pending replies', async () => { more.disabled = true; await registry.morePending(writing()); draw(); });
-      more.dataset.more = ''; host.append(more);
+    let more = host.querySelector('[data-more]');
+    if (registry.pending(editor).next_cursor === null) more?.remove();
+    else {
+      if (!more) {
+        more = button('More pending replies', async () => {
+          more.disabled = true;
+          try { await registry.morePending(writing()); }
+          finally { more.disabled = false; draw(); }
+        });
+        more.dataset.more = '';
+        host.append(more);
+      } else if (more !== host.lastElementChild) host.append(more);
     }
-  }; draw();
+  };
+  redrawPendingReview = editorKey => { if (editorKey === key) draw(); };
+  draw();
 }
 
 // The registry tells the page of every change. The Review buttons are drawn
@@ -1305,6 +1352,7 @@ const checkedReplacedReplies = new WeakSet();
 function changed(editor) {
   paintReview();
   if (registry.sessions.get(editor.key)?.editor !== editor) return;
+  redrawPendingReview?.(editor.key);
   if (reader?.sessions && Object.values(reader.sessions).includes(editor)) {
     reader.paintStatus();
     paintVersionButton($('review-versions'), reader.editor);
@@ -4151,6 +4199,8 @@ function feedOf() {
     tagSwitches: bootstrap.actor_kind === 'human' && topic?.id
       ? { choose: chooseRailTag, picked: () => railTag, learnCount: learnRailTagCount } : null,
     dossierNotice: topic?.kind === 'topic' ? showOpenDossierUndo : null,
+    doneFiling: addDoneFiling,
+    archiveFiling: (item, at, title) => wikiFilingChoice(item, at, title),
     focusOpenHeading: topic?.kind === 'topic' ? () => openDossiers?.focusHeading() : null,
     keptDossierRow: root => openDossiers?.visibleRailRow(root),
     keptSwipeArrival: root => openDossiers?.beginKeptSwipe(root),
@@ -6068,6 +6118,8 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
     items.push(dossierReplyMenuItem(() => run(() => openDossierReply(item, anchor, presentation))));
   }
   items.push(...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id, say)) });
+  const filing = available && !ended && (remote || !topic?.archived) && wikiFilingChoice(item, anchor);
+  if (filing) items.push(filing);
   const replyTopic = presentation?.editors?.reply?.context?.topicId ?? item.topic_id;
   if (!remote && available && bootstrap.actor_kind === 'human' && !item.removal && !item.withheld &&
       (item.yours?.discarded_reply_topics?.includes(replyTopic) || presentation?.replyDraftHistory)) {
@@ -6115,6 +6167,14 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   }
   return [...items, ...stack.last].map(choice => ({ ...choice, key: choice.key ?? choice.label,
     ...(remote ? { act: () => remote.choose(choice.key ?? choice.label, choice.label) } : {}) }));
+}
+function wikiFilingChoice(item, anchor, title) {
+  const position = item?.stack_position;
+  if (bootstrap.actor_kind !== 'human' || !item || item.whisper || item.withheld || item.removal ||
+      item.withdrawal || position?.trashed || (position?.root_id ?? item.dossier?.root_id) !== item.id) return null;
+  return { label: 'File to wiki…', glyph: 'dossier', act: () => run(() => openWikiFilingFrom({
+    root: item.id, anchor, title: title || position?.name?.text || item.dossier?.name?.text || messagePreview(item) || 'Dossier',
+  })) };
 }
 // The card toolbar needs only Edit. Share its descriptor with the menus
 // without building choices that measure the card or inspect its stack.
@@ -6418,6 +6478,54 @@ function moveDossier(id, anchor) {
     binding: () => ({ instanceId: bootstrap.instance_id, authority: registry.runtime.current }),
     moved: () => { openDossiers?.invalidate(); freshness?.invalidate('dossier_move', 0, true); freshness?.request(); }
   });
+}
+
+function wikiFilingScope() {
+  const page = shell.page, owner = registry, authority = owner.runtime.current, client = api;
+  const instanceId = bootstrap.instance_id;
+  const current = () => !retired && !topicUnavailable && !outcomeReached && !shell.peopleFenced &&
+    !authorityReviewPending() && shell.page === page && owner === registry && !owner.disposed &&
+    samePin(authority, owner.runtime.current);
+  return {
+    current, binding: { instanceId, authority, actorId: bootstrap.actor },
+    read: async (name, args) => checkedView(await client.view(name, args, { readClass: 'foreground', whileBusy: current }), instanceId),
+    send: request => client.command(request, { whileBusy: current }),
+  };
+}
+
+async function openWikiFilingFrom({ root, title, anchor, doneOnly = false }) {
+  if (wikiFiling?.open) return;
+  const scope = wikiFilingScope();
+  if (!scope.current()) return;
+  const { openWikiFiling } = await import('./wiki-filing.mjs');
+  if (!scope.current() || wikiFiling?.open) return;
+  wikiFiling = openWikiFiling({ root, title, anchor, doneOnly, ...scope, changed: () => freshness?.request() });
+}
+
+async function addDoneFiling({ notice, root, title, wikiOffer, current }) {
+  if (bootstrap.actor_kind !== 'human') return;
+  const scope = wikiFilingScope();
+  const active = () => notice.isConnected && current() && scope.current();
+  const read = () => scope.read('wiki_dossier_wikis', { message_id: root, done_only: true, include_named_pages: false });
+  try {
+    if (!active()) return;
+    let page = await read();
+    // Core publishes the keeper notice after committing Mark done.
+    if (!page.expires_ms && active()) {
+      await new Promise(resolve => setTimeout(resolve, 300));
+      if (active()) page = await read();
+    }
+    if (!active() || page.dossier_id !== root || page.expires_ms !== wikiOffer.expires_ms ||
+        page.partial || !Number.isSafeInteger(page.proposal_count)) return;
+    const action = button(`File to wiki (${page.proposal_count})`, () => {
+      if (active()) return openWikiFilingFrom({ root, title, anchor: action, doneOnly: true });
+    });
+    const divider = node('span', '·', 'wiki-filing-divider');
+    divider.setAttribute('aria-hidden', 'true');
+    notice.querySelector('button')?.previousSibling?.replaceWith(divider.cloneNode(true));
+    notice.firstChild.after(divider, action);
+    notice.classList.add('wiki-filing-done-notice');
+  } catch { /* Mark done and its Undo remain available after a refused offer read. */ }
 }
 // The rail reads one source; it does not open it to construct this list.
 function railDossierMenu(item, anchor, choose, notice) {
@@ -7560,11 +7668,12 @@ function trashOpenDossier(root, row) {
   });
 }
 
-function showOpenDossierUndo(words, undo, dossierTitle, dockNotice = false) {
+function showOpenDossierUndo(words, undo, dossierTitle, dockNotice = false, onNotice) {
   if (!undo || !openDossiers || !canReadOpenDossiers()) return;
   const roster = openDossiers;
   const notice = roster.showUndo(words, undo, { host: reader.dialog.open ? reader.dialog : undefined, dossierTitle });
   if (dockNotice) notice.classList.add('dossier-done-notice');
+  onNotice?.(notice);
   return () => { if (roster.toast === notice) roster.dismissUndo(); };
 }
 
@@ -7666,6 +7775,7 @@ function openKeptDossierMenu(item, projection, row, at) {
       showUndo(`${action} “${title}”`, undo);
     } }] : []),
     { label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(item, { anchor: row }) },
+    wikiFilingChoice(item, row, title),
     { label: 'Copy link', glyph: 'link', act: () => run(() => copyLink(topic_id, id, null)) },
     ...(!item.stack_position.aside_done ? [markDoneMenuItem(() => {
       if (openDossiers !== roster || topicUnavailable || topic?.id !== topic_id) return;
@@ -7673,7 +7783,7 @@ function openKeptDossierMenu(item, projection, row, at) {
     })] : []),
     { label: 'Move to Trash', glyph: 'trash', keys: '⌘⌫', act: () => trashOpenDossier(id, row) },
   ];
-  return openMessageMenu({ anchor: row, at, items, label: 'Kept dossier', sheet: true, selectRow: false });
+  return openMessageMenu({ anchor: row, at, items: items.filter(Boolean), label: 'Kept dossier', sheet: true, selectRow: false });
 }
 
 async function menuOpenDossier(root, row, at, current, projection) {
@@ -7924,6 +8034,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     closeWindowAgentCard();
     closeTopicAgents(false, true);
     closeTopicKnowledge();
+    wikiFiling?.close();
     desktopTopicBar?.setAvailable(false);
     topicUnavailable = true; ++listAccessEpoch;
     imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
@@ -9318,6 +9429,7 @@ async function initialize() {
     }, reading: id => reading('reaction:' + id) });
   const askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority: () => reactionRegistry.runtime.current,
     removed: id => questionStates.removed.has(id),
+    doneFiling: addDoneFiling,
     prepareArchive: (row, group, current) => stackFeed?.prepareDoneChoice(row.ask_id, group, current),
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed && !authorityReviewPending(),
     refresh: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); freshness?.invalidate('acts', 0, true); freshness?.request(); attention?.refresh(); if (commitReload) run(commitReload); },
@@ -10432,10 +10544,14 @@ openLinksWith((target, title, link, writtenQuery) => openDestination(target, tit
 // reader may not see stays unnamed; a read that failed is tried again the
 // next time a message names it.
 const topicNames = new Map();
-function topicName(id) {
+function knownTopicName(id) {
   if (topic?.id === id) return topic.title || null;
   const listed = topicRail?.title(id);
-  if (listed && listed !== id) return listed;
+  return listed && listed !== id ? listed : null;
+}
+function topicName(id) {
+  const known = knownTopicName(id);
+  if (known) return known;
   if (!api || !bootstrap) return null;
   if (!topicNames.has(id)) {
     topicNames.set(id, api.view('topic', { topic_id: id }, { readClass: 'background' }).then(answer => {

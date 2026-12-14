@@ -258,7 +258,7 @@ export class Editor {
     // A whisper neither asks nor tells.
     if (this.draft.addressees?.length && this.draft.whisper !== true && !['ask', 'tell', 'reply_default'].includes(this.draft.intent)) this.edit({ intent: 'tell' });
     const submission = {
-      id: submissionId, prepareOperationId, sendOperationId,
+      id: submissionId, prepareOperationId, sendOperationId, attemptedMs: Date.now(),
       sourceRef: copy(this.sourceRef), topicId: this.context.topicId,
       snapshot: copy(this.draft), localVersion: this.localVersion,
       ...(this.replyEdit?.through === this.draft.reply_through && Number.isSafeInteger(this.replyEdit?.commit)

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
+from shlex import quote
 
 from .contract import _json
 
@@ -37,6 +39,23 @@ def register(verb):
     scope.add_argument("--all", dest="everywhere", action="store_true", default=None)
     search.add_argument("--limit", type=int)
     search.add_argument("--operation")
+
+    questions = commands.add_parser("questions")
+    questions.add_argument("wiki_id")
+    questions.add_argument("--question", action="append", required=True)
+    questions.add_argument("--operation")
+    research = commands.add_parser("research")
+    research.add_argument("wiki_id")
+    research.add_argument("--section", choices=("open_questions", "frontier", "concepts", "reading_list"))
+    research.add_argument("--cursor", type=json.loads)
+    link = commands.add_parser("link")
+    link.add_argument("fact_id")
+    target = link.add_mutually_exclusive_group(required=True)
+    target.add_argument("--answers")
+    target.add_argument("--find-out")
+    link.add_argument("--off", action="store_true")
+    link.add_argument("--expected", type=int)
+    link.add_argument("--operation")
 
     wiki = verb("wiki").add_subparsers(dest="wiki_action", required=True)
     wiki.add_parser("show").add_argument("wiki_id")
@@ -115,6 +134,16 @@ class KnowledgeVerbs:
         action = options.knowledge_action
         if action == "search":
             return self._recall_knowledge()
+        if action == "research":
+            return self._read_research_wiki()
+        if action == "questions":
+            result = self.command("knowledge.wiki_questions", {"wiki_id": options.wiki_id},
+                                  {"questions": options.question}, operation=self.operation_of())
+            for fact in result["facts"]:
+                self.out.plain(f"Added question {fact['fact_id']} on {result['home_page_id']}")
+            return
+        if action == "link":
+            return self._link_knowledge()
         if action == "add":
             target, expected = {"topic_id": options.topic_id}, None
         else:
@@ -135,6 +164,66 @@ class KnowledgeVerbs:
         self.out.plain("%s %s revision %d" % (
             {"add": "Added", "supersede": "Replacement", "retire": "Retired"}[action],
             result["fact_id"], result["fact_revision"]))
+
+    def _read_research_wiki(self):
+        request = {"wiki_id": self.options.wiki_id}
+        if self.options.section is not None:
+            request["section"] = self.options.section
+        if self.options.cursor is not None:
+            request["cursor"] = self.options.cursor
+        home = self.view("knowledge_research", request)
+        if "header" in home:
+            header = home["header"]
+            self.out.plain(f"{home['wiki_id']} · keeper {header['keeper_id'] or 'unset'} · "
+                           f"{header['cadence'] or 'cadence unset'} · {header['recorded_last_week']} facts this week")
+            researcher = header["research_agent_name"]
+            if researcher:
+                self.out.plain(f"Research agent · {researcher} ({header['research_agent_id']})")
+            if header["approve_first"]:
+                self.out.plain("Approval required before recording")
+            last_run = header["last_run_ms"]
+            if last_run:
+                self.out.plain(f"Last run · {datetime.fromtimestamp(last_run / 1000, timezone.utc).isoformat()}")
+        for key, title in (("open_questions", "Open questions"), ("frontier", "Frontier"),
+                           ("concepts", "What we know"), ("reading_list", "Reading list")):
+            if key not in home:
+                continue
+            self.out.plain(title)
+            for item in home[key]:
+                self.out.plain(f"  {item['id']} · {item.get('subject', item.get('name'))}")
+                for field in ("status", "words", "why", "year", "summary"):
+                    if item.get(field):
+                        self.out.plain(f"    {field.replace('_', ' ')} · {item[field]}")
+                if item.get("find_out"):
+                    self.out.plain(f"    Find out · {item['find_out']['id']}")
+                answer = item.get("answer")
+                if answer is not None:
+                    self.out.plain(f"    Answer {answer['id']} · {answer['words']}")
+                    for source in answer["sources"]:
+                        carrier = source.get("source_ref")
+                        via = f" via {carrier['id']}" if carrier else ""
+                        self.out.plain(f"      {source['number']}. {source['kind']} · {source['ref']}{via}")
+            if home["partial"][key]:
+                cursor = quote(_json(home["next_cursor"][key]))
+                self.out.plain(f"  More · --section {key} --cursor {cursor}")
+
+    def _link_knowledge(self):
+        options = self.options
+        target = {"fact_id": options.fact_id}
+        expected = options.expected
+        if expected is None:
+            fact = self.store.view(self.actor, "knowledge_fact", target)
+            if "error" in fact:
+                self.fail(fact["error"])
+            expected = fact["fact"]["fact_revision"]
+        if options.answers is not None:
+            rel, kind, target_id = "answers", "fact", options.answers
+        else:
+            rel, kind, target_id = "find_out", "dossier", options.find_out
+        result = self.command("knowledge.link", target, {
+            "rel": rel, "target_kind": kind, "target_id": target_id, "linked": not options.off,
+        }, {"fact_revision": expected}, operation=self.operation_of())
+        self.out.plain(f"{result['fact_id']} revision {result['fact_revision']}")
 
     def _recall_knowledge(self):
         args = {key: getattr(self.options, key) for key in ("query", "workspace_id", "everywhere", "limit")

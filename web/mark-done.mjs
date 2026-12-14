@@ -32,7 +32,7 @@ export async function restoreDone({ write, read, revision, root, done, current }
 
 // The Reader, For You and popped-out covers can show an Ask whose feed
 // isn't drawn. Capture the Core position there, even without a card to fly.
-export async function prepareDetachedDone({ api, instanceId, authority, current, refresh, row, group }) {
+export async function prepareDetachedDone({ api, instanceId, authority, current, refresh, row, group, doneFiling }) {
   const read = (name, args) => api.view(name, args, { readClass: 'foreground' });
   let source, before;
   try {
@@ -46,7 +46,7 @@ export async function prepareDetachedDone({ api, instanceId, authority, current,
   if (!current() || !before || before.below || before.trashed) return null;
   const doc = group?.ownerDocument, root = before.root_id, topicId = source.topic_id;
   const latestPosition = () => readDonePosition(read, instanceId, topicId, root);
-  return async ({ archived, choice, topic_id: topic }) => {
+  return async ({ archived, choice, topic_id: topic, wiki_offer: wikiOffer }) => {
     if (!doc || !current() || topic !== topicId || archived.root_id !== root ||
         !Number.isSafeInteger(archived.aside_revision) || archived.aside_revision <= before.aside_revision) return;
     const done = { ask_id: row.ask_id, reply_id: choice.reply_id };
@@ -55,6 +55,7 @@ export async function prepareDetachedDone({ api, instanceId, authority, current,
     if (!current() || !matchesDone(latest, done)) return;
     const title = before.name?.text || (source.dossier?.first && messagePreview(source.dossier.first)) ||
       messagePreview(source) || 'Dossier';
+    const onNotice = wikiOffer && doneFiling ? notice => doneFiling({ notice, root, title, wikiOffer, current }) : undefined;
     showDossierUndo(doc, `Marked done “${title}”`, async () => {
       const write = async revision => {
         const { authority_id, authority_epoch } = authority();
@@ -74,6 +75,6 @@ export async function prepareDetachedDone({ api, instanceId, authority, current,
           refresh(row.ask_id);
         }
       }
-    }, title);
+    }, title, undefined, { onNotice });
   };
 }

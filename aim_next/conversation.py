@@ -4,6 +4,8 @@ from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
 from . import delegation, dossier_exchanges, mail_delivery, message_design
 from . import agent_tldr, reply_passages
 from .dossier_positions import pack_positions
+from . import data_subjects
+from .wiki_notes import NOTES_PREFIX, visible_notes_quote
 
 import json
 import uuid
@@ -443,8 +445,8 @@ class Conversation:
             dossier_exchanges.write_label(db, result["message_id"], actor, exchange)
         if subjects is not None:
             # A post's subjects are written with it, so an ask and its subject never come apart (pipeline.py).
-            workspace_id = db.execute("SELECT workspace_id FROM topics WHERE id=?", (target["topic_id"],)).fetchone()[0]
-            self._record_subjects(db, workspace_id, result["message_id"], subjects)
+            topic = db.execute("SELECT id,workspace_id FROM topics WHERE id=?", (topic_id,)).fetchone()
+            self._record_subjects(db, actor, topic, result["message_id"], subjects)
         if blocks is not None:
             # What an ask holds is written with it, so the ask and the piece or release it holds never come apart (blocking.py).
             result = dict(result, blocks=self._record_blocks(db, result["message_id"], blocks))
@@ -596,7 +598,8 @@ class Conversation:
 
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False,
-                 supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None):
+                 supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
+                 message_id=None):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -718,7 +721,9 @@ class Conversation:
             counts = private is None or self._actor(db, actor)["kind"] == "human"
         done_aside = (self._done_aside_for_acknowledgement(db, actor, parent, topic)
                       if intent == "tell" and private is None and parent is not None and not record_only else None)
-        message_id, sent_ms = "m-" + uuid.uuid4().hex, _now_ms()
+        reserved_root = message_id is not None and internal_notice and record_only and parent is None and private is None
+        message_id = message_id or "m-" + uuid.uuid4().hex
+        sent_ms = _now_ms()
         advisory = {}
         if (actor != HEALTH_ACTOR and (len(authored) > agent_tldr.BODY_LIMIT or "no_tldr" in snapshot)
                 and self._actor_kind(db, writer) == "agent"):
@@ -753,7 +758,7 @@ class Conversation:
             covered, superseded = self._supersede_questions(db, actor, topic, message_id)
         covered += self._link_ask_cover(db, actor, topic, message_id, linked)
         # Positions are part of publication, not a browser observation (item 731).
-        from .dossier_order import published
+        from .dossier_order import published, published_root
         answers = parent["author_id"] if parent else None
         positioned = {"id": message_id, "topic_id": topic_id, "seq": sequence, "author_id": actor, "private_to": private,
                       "addressees": snapshot["addressees"], "answers": answers}
@@ -768,7 +773,10 @@ class Conversation:
             cover_affected.append({"kind": "acts", "id": topic_id, "version": version})
             readers.discard(answers)
             settled_for = (*settled_for, answers)
-        published(db, readers, positioned)
+        if reserved_root:
+            published_root(db, readers, topic_id, message_id, sequence)
+        else:
+            published(db, readers, positioned)
         db.executemany("INSERT INTO message_addressees VALUES (?,?,?)", [(topic_id, recipient, sequence) for recipient in snapshot["addressees"]])
         # The first post of a release that holds item 475 says where its waiting dots begin (stacks.py).
         record_wait_start(db, sequence)
@@ -1005,6 +1013,11 @@ class Conversation:
             source = kept.get("source") if isinstance(kept, dict) else None
             from .removal import unsent
             if isinstance(source, dict) and source.get('kind') in ('message', 'cover') and unsent(db, source.get('id')):
+                continue
+            if (isinstance(source, dict) and source.get("kind") == "memory"
+                    and isinstance(source.get("id"), str) and source["id"].startswith(NOTES_PREFIX)
+                    and not visible_notes_quote(db, actor, source["id"])):
+                quotes.append(dict(quote, source=None, excerpt="", withheld=True))
                 continue
             if not isinstance(quote, dict) or not isinstance(source, dict) or source.get("kind") != "message":
                 quotes.append(quote)
@@ -1248,7 +1261,8 @@ class Conversation:
                    "CASE WHEN m.reply_to IS NOT NULL AND m.quotes<>'[]' THEN "
                    "(SELECT json_extract(q.value,'$.section') FROM json_each(m.quotes) q "
                    "WHERE json_extract(q.value,'$.source.kind')='cover' AND json_extract(q.value,'$.source.id')=m.reply_to "
-                   "AND json_type(q.value,'$.section')='text' LIMIT 1) END AS reply_cover_section")
+                   "AND json_type(q.value,'$.section')='text' LIMIT 1) END AS reply_cover_section,"
+                   + data_subjects.FEED_SUBJECTS)
         parent = (" JOIN actors w ON w.id=m.author_id LEFT JOIN messages p ON p.id=m.reply_to"
                   " LEFT JOIN actors pw ON pw.id=p.author_id LEFT JOIN message_withdrawals px ON px.message_id=p.id")
         # Every form reads only what the reader may see (whispers.VISIBLE), so a
@@ -1259,8 +1273,8 @@ class Conversation:
         exchanges = None
         if dossier_preview_ids is not None:
             records = db.execute("SELECT " + columns + " FROM messages m" + parent +
-                                 " WHERE m.id IN (SELECT value FROM json_each(?))",
-                                 (json.dumps(dossier_preview_ids),))
+                                 " WHERE m.id IN (SELECT value FROM json_each(:ids))",
+                                 {"ids": _json(dossier_preview_ids), "actor": actor})
             by_id = {record["id"]: record for record in records}
             rows, limit = [by_id[mid] for mid in dossier_preview_ids], len(dossier_preview_ids)
         elif dossier is not None:
@@ -1276,9 +1290,9 @@ class Conversation:
                 dossier_context = {"roots": roots}
                 ids, exchanges, limit = dossier_exchanges.page(
                     self, db, actor, topic, dossier, args.get("cursor"), limit + 1, layout=args.get("exchange_layout", False))
-                rows = db.execute("SELECT " + columns + " FROM json_each(?) window "
+                rows = db.execute("SELECT " + columns + " FROM json_each(:ids) window "
                                   "CROSS JOIN messages m ON m.id=window.value" + parent +
-                                  " ORDER BY window.key", (_json(ids),)).fetchall()
+                                  " ORDER BY window.key", {"ids": _json(ids), "actor": actor}).fetchall()
             else:
                 # Admit the root even when the newest members fill the rest of
                 # the page. Unrelated topic messages never enter the walk.
@@ -1321,6 +1335,7 @@ class Conversation:
             # A message its author has open in Edit is held from agents: its item stays, without its words or images,
             # and a reply to it says so in place of its line (docs/message-edit.md).
             item["withheld"] = withheld(item["id"])
+            data_subjects.feed_fields(item)
             item["reply_to_withheld"] = not hidden and item["reply_to"] is not None and withheld(item["reply_to"])
             if item["reply_to_withheld"]:
                 item["reply_to_excerpt"] = None

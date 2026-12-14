@@ -202,6 +202,16 @@ try {
       await page.evaluate(() => window.scrollTo(0, 0));
     }],
     ['dossier cover', today + '&message=' + root + '&land=dossier', '#messages .dossier-cover'],
+    ['File to wiki sheet', async () => {
+      await fixture.control({ method: 'prepare_wiki_filing' });
+      return today + '&message=' + root + '&land=dossier';
+    }, '#messages .dossier-cover', async page => {
+      const menu = page.locator(`#messages [data-stack="${root}"] > .stack-tools > [data-tool="menu"]`);
+      await menu.scrollIntoViewIfNeeded();
+      await menu.evaluate(node => node.click());
+      await page.getByRole('menuitem', { name: 'File to wiki…', exact: true }).tap();
+      await page.locator('.wiki-filing[open] .wiki-filing-fact').waitFor();
+    }],
     ['Agents grid', today, '#topic-team-link', agentCards],
     ['Agent Day', today, '#topic-team-link', async page => {
       await agentCards(page);

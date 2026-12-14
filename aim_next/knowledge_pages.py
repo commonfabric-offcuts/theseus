@@ -9,6 +9,7 @@ from .delivery import _now_ms
 from .invite import name_key
 from .knowledge import RECALL_SECONDS, _knowledge_result, _knowledge_text
 from .search_query import _words
+from .wiki_notes import WikiNotes
 
 
 PAGE_COLUMNS = "id,workspace_id,topic_id,name,kind,state,notes_page_id,photo_ref,done_ms,created_ms"
@@ -38,6 +39,12 @@ def _label(value, title):
     return " ".join(_knowledge_text(value, title, required=True).split())
 
 
+def _wiki_date(value):
+    if value is not None and (type(value) is not int or not 0 <= value < 2**63):
+        raise Refusal("INVALID_ARGUMENT", "Use a nonnegative Wiki date in milliseconds or null")
+    return value
+
+
 def _placement(row):
     return {"page_id": row["about"], "field": row["field"], "section": row["section"], "value": row["value"]}
 
@@ -53,7 +60,7 @@ def page_cursor(view, cursor):
         _identifier(cursor[3], "fact_id")
 
 
-class WikiPages:
+class WikiPages(WikiNotes):
     def _wiki_page(self, db, actor, page_id, *, checked_workspace=None):
         page = db.execute("SELECT " + PAGE_COLUMNS + " FROM knowledge_pages WHERE id=?",
                           (_identifier(page_id, "page_id"),)).fetchone()
@@ -67,6 +74,13 @@ class WikiPages:
         self._change(db, "workspace", workspace_id, "knowledge_page", page_id, 1)
         return {"page_id": page_id, "changed": True}, [{"kind": "knowledge_page", "id": page_id, "version": 1}]
 
+    @staticmethod
+    def _insert_wiki_page(db, workspace_id, topic_id, name, kind, now):
+        page_id = "kp-" + uuid.uuid4().hex
+        db.execute("INSERT INTO knowledge_pages(id,workspace_id,topic_id,name,name_key,kind,created_ms) "
+                   "VALUES (?,?,?,?,?,?,?)", (page_id, workspace_id, topic_id, name, name_key(name), kind, now))
+        return page_id
+
     def _command_knowledge_page_create(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         if set(target) != {"topic_id"} or set(args) != {"name", "kind"}:
@@ -74,9 +88,7 @@ class WikiPages:
         topic = self._topic(db, actor, target["topic_id"])
         workspace_id = self._workspace(db, actor, topic["workspace_id"])["id"]
         name, kind = _label(args["name"], "Name"), _label(args["kind"], "Kind")
-        page_id = "kp-" + uuid.uuid4().hex
-        db.execute("INSERT INTO knowledge_pages(id,workspace_id,topic_id,name,name_key,kind,created_ms) "
-                   "VALUES (?,?,?,?,?,?,?)", (page_id, workspace_id, topic["id"], name, name_key(name), kind, _now_ms()))
+        page_id = self._insert_wiki_page(db, workspace_id, topic["id"], name, kind, _now_ms())
         return self._wiki_page_change(db, workspace_id, page_id)
 
     def _wiki_edit_page(self, db, actor, envelope, arguments, *, allow_retired=False):
@@ -130,7 +142,7 @@ class WikiPages:
         fact = self._knowledge_write_target(db, actor, envelope, ("current",))
         args = envelope["args"]
         required = {"page_id", "field", "section"}
-        if required - args.keys() or args.keys() - required - {"cardinality", "value"}:
+        if required - args.keys() or args.keys() - required - {"cardinality", "value", "date_ms"}:
             raise Refusal("INVALID_ARGUMENT", "Give the page, field and section for this fact")
         page = self._wiki_page(db, actor, args["page_id"])
         if page["workspace_id"] != fact["workspace_id"]:
@@ -143,17 +155,20 @@ class WikiPages:
         if "cardinality" in args and cardinality not in ("one", "many"):
             raise Refusal("INVALID_ARGUMENT", "Wiki field cardinality must be one or many")
         before = _placement(fact)
+        date = _wiki_date(args.get("date_ms", fact["date_ms"]))
         value = args.get("value", before["value"])
         if value is not None:
             value = _knowledge_text(value, "Field value")
         field, cardinality = self._wiki_field(db, page["topic_id"], label, cardinality)
         after = {"page_id": page["id"], "field": field, "section": section, "value": value}
+        if date != fact["date_ms"]:
+            before["date_ms"], after["date_ms"] = fact["date_ms"], date
         if before == after:
             return _knowledge_result(fact["id"], fact["revision"], False), []
         now = _now_ms()
         replaced = self._replace_wiki_value(db, actor, envelope, page, field, fact["id"], now) if cardinality == "one" else []
-        db.execute("UPDATE knowledge_facts SET about=?,field=?,section=?,value=?,revision=revision+1 WHERE id=?",
-                   (page["id"], field, section, value, fact["id"]))
+        db.execute("UPDATE knowledge_facts SET about=?,field=?,section=?,value=?,date_ms=?,revision=revision+1 WHERE id=?",
+                   (page["id"], field, section, value, date, fact["id"]))
         result, affected = self._change_knowledge_fact(db, actor, envelope, fact, "placed",
                                                        {"before": before, "after": after}, now=now)
         return result, replaced + affected

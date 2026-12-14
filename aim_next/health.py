@@ -762,7 +762,7 @@ class Health:
         row = db.execute("SELECT enabled, " + ACTOR_SEAT_ENDED + " FROM actors AS a WHERE id=? AND kind='agent'", (agent,)).fetchone()
         return {"actor_id": agent, "enabled": bool(row and row[0]), "seat_ended": bool(row and row[1])}
 
-    def _health_commit(self, db, now, always=True, *, content_unchanged=False, read_through=None, owner_notice_posted=False):
+    def _health_commit(self, db, now, always=True, *, content_unchanged=False, read_through=None, notice_posted=False):
         """The last step of every act's transaction: post what the team is told now and was not, then
         advance the commit and keep what is red at it, read after every other write.
 
@@ -790,7 +790,7 @@ class Health:
         if watcher_posted:
             asks = health_watchers.owner_asks(db, release_workspace)
         every = self._health_reds(db, now, routes, asks)
-        posted = self._health_tell(db, now, routes, every) or clock_posted or watcher_posted or owner_notice_posted
+        posted = self._health_tell(db, now, routes, every) or clock_posted or watcher_posted or notice_posted
         if posted:
             every = self._health_reds(db, now, routes, asks)
         red, due = sorted(every), self._health_due(db, now, every, asks, notice_started)

@@ -195,7 +195,7 @@ export class StackFeed {
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, replyToDossier = null, canReplyToDossier = () => true, menu = () => {},
     earlierReplies = null, readCoverRevisions = null, readCoverRevision = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
-    keepArchivedStarred = false, dockShortcuts = false, unsent = () => false, dossierNotice = null,
+    keepArchivedStarred = false, dockShortcuts = false, unsent = () => false, dossierNotice = null, doneFiling = null, archiveFiling = null,
     focusOpenHeading = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
     openCover = null, canOpenLoadedDossier = null, openLoadedDossier = null, coverSlot = null, floatingEntry = null,
     writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
@@ -208,6 +208,8 @@ export class StackFeed {
     this.dockShortcuts = dockShortcuts;
     this.unsent = unsent;
     this.dossierNotice = dossierNotice;
+    this.doneFiling = doneFiling;
+    this.archiveFiling = archiveFiling;
     this.pendingEdit = pendingEdit;
     this.showPendingCard = showPendingCard;
     this.focusOpenHeading = focusOpenHeading;
@@ -1908,7 +1910,7 @@ export class StackFeed {
         if (page.topic_id !== topicId) throw Error('Could not confirm the topic’s tags.');
         return confirmTagPage(page, { previous: cursor });
       } : null,
-      tagFailed: this.status, tagArchived: this.tagArchived, tagSwitches: this.tagSwitches,
+      tagFailed: this.status, tagArchived: this.tagArchived, tagSwitches: this.tagSwitches, filingItem: this.archiveFiling,
       readTrash: this.archiveTopic && this.readNamed ? async cursor => {
         const topicId = this.archiveTopic, limit = TRASH_PAGE_SIZE;
         const page = checkedView(await this.readNamed('dossier_trash', {
@@ -2030,7 +2032,7 @@ export class StackFeed {
         void this.undoDoneChoice(stack, before, done, archived.aside_revision, at, current);
         return false;
       });
-      this.showDossierUndo(`Marked done “${title}”`, undo, title, root);
+      this.showDossierUndo(`Marked done “${title}”`, undo, title, root, false, result.wiki_offer);
     };
   }
 
@@ -2198,7 +2200,7 @@ export class StackFeed {
             (!this.keepArchivedStarred || !latest.starred?.length);
           if (below && (done ? matchesDone(latest, doneMark) || unconfirmed
                            : archived || unconfirmed && !kept)) {
-            dismiss = this.showDossierUndo(`${done ? 'Marked done' : 'Archived'} “${title}”`, undo, title, root, done);
+            dismiss = this.showDossierUndo(`${done ? 'Marked done' : 'Archived'} “${title}”`, undo, title, root, done, result.wiki_offer);
           } else if (!below && this.dossierNoticeRoot === root) {
             this.dismissDossierNotice?.();
           }
@@ -2303,11 +2305,13 @@ export class StackFeed {
     };
     return Object.assign(act, { drag, horizontal: true });
   }
-  showDossierUndo(words, undo, title, root = null, dockNotice = false) {
+  showDossierUndo(words, undo, title, root = null, dockNotice = false, wikiOffer = null) {
     this.dismissDossierNotice?.();
+    const onNotice = wikiOffer && this.doneFiling
+      ? notice => this.doneFiling({ notice, root, title, wikiOffer, current: () => !this.gone }) : undefined;
     const dismiss = this.dossierNotice
-      ? this.dossierNotice(words, undo, title, dockNotice)
-      : showDossierUndo(this.doc, words, undo, title);
+      ? this.dossierNotice(words, undo, title, dockNotice, onNotice)
+      : showDossierUndo(this.doc, words, undo, title, undefined, { onNotice });
     this.dismissDossierNotice = dismiss;
     this.dossierNoticeRoot = root;
     return dismiss;

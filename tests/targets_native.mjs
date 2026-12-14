@@ -471,8 +471,9 @@ export async function targetsChecks({ check, page, until, control, view, facts, 
     assert.ok(!(await messages()).includes(words), 'nothing was sent');
     await p.point('#inline-pending button');
     const card = await until(() => p.evaluate(`(()=>{const c=[...document.querySelectorAll('#review-content .pending-card')].find(c=>c.querySelector('pre')?.textContent===${JSON.stringify(words)});
-      const why=c?.querySelector('[data-refusal]');return c&&why&&!why.hidden?{head:c.querySelector('h3').textContent,why:why.textContent}:null})()`), 'the review shows the writing and why');
-    assert.deepEqual(card, { head: 'Not sent — writing kept', why: 'Door frame is archived; bring it back to change anything in it.' }, 'in Core\'s words, which say who brings it back');
+      const why=c?.querySelector('[data-refusal-detail]');return c&&why&&!why.hidden?{head:c.querySelector('h3').textContent,why:why.textContent}:null})()`), 'the review shows the writing and why');
+    assert.match(card.head, /^Not sent — your words are (?:kept here|back in the box) · /);
+    assert.equal(card.why, 'Door frame is archived; bring it back to change anything in it.', 'Review keeps Core\'s words');
     assert.ok(await sideways(p) <= 0, 'no sideways scroll at 390');
     await shot(p, 'targets-end-topic-refused');
     await p.key('Escape');
