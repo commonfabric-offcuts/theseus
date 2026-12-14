@@ -50,12 +50,12 @@ try {
   await rail.getByRole('button', { name: /^Alex Rivera/ }).click();
   const frame = page.locator('.wiki-page-body');
   await frame.getByText('No one keeps this wiki yet', { exact: true }).waitFor();
-  assert(await frame.getByRole('button', { name: 'Tell about Alex Rivera…' }).isDisabled());
+  assert(await frame.getByRole('button', { name: '✦ Tell keeper about Alex Rivera…' }).isDisabled());
   await rail.getByRole('button', { name: '‹ Wikis' }).click();
   await page.getByRole('button', { name: 'Rivera household', exact: true }).click();
   const goToSam = () => rail.getByRole('button', { name: /^Sam Rivera/ }).click();
   await goToSam();
-  const tell = frame.getByRole('button', { name: 'Tell ' + contents.wiki.keeper.name + ' about Sam Rivera…', exact: true });
+  const tell = frame.getByRole('button', { name: '✦ Tell ' + contents.wiki.keeper.name + ' about Sam Rivera…', exact: true });
   await tell.click();
   const sheet = page.locator('#new-message-sheet');
   const subject = sheet.getByRole('button', { name: 'Remove subject: Sam Rivera' });
@@ -130,7 +130,10 @@ try {
   await rail.getByRole('button', { name: 'Rivera household', exact: true }).click();
   await goToSam();
   await rows.nth(2).waitFor();
-  for (const row of await rows.all()) await row.check();
+  for (const row of await rows.all()) assert(await row.isChecked());
+  await rows.nth(0).uncheck();
+  await card.getByRole('button', { name: 'Record 2', exact: true }).waitFor();
+  await rows.nth(0).check();
   await page.screenshot({ path: join(output, 'offer.png'), animations: 'disabled' });
   await card.getByRole('button', { name: 'Record 3', exact: true }).click();
   await travel.waitFor();

@@ -112,7 +112,7 @@ try {
   assert.equal(layout.long, true);
   assert.ok(layout.title.height > 90 && layout.title.bottom < layout.actions.top &&
     layout.actions.right <= layout.available + 1 && layout.titleWidth <= Math.ceil(layout.title.width), JSON.stringify(layout));
-  assert.equal(await frame.getByRole('button', { name: /Tell archivist/ }).isDisabled(), true);
+  assert.equal(await frame.getByRole('button', { name: /Tell keeper/ }).isDisabled(), true);
   const tabs = frame.getByRole('tablist', { name: 'Page sections' });
   assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['Health', 'About', 'Notes']);
   await frame.getByRole('button', { name: 'Harbor health facts' }).waitFor();
@@ -139,7 +139,7 @@ try {
     return { line: style.borderBottomWidth, color: style.borderBottomColor, ring: style.outlineStyle };
   });
   assert.deepEqual(selectedStyle, { line: '2px', color: 'rgb(108, 195, 176)', ring: 'none' });
-  assert.ok((await frame.getByRole('button', { name: /Tell archivist/ }).boundingBox()).height < 50);
+  assert.ok((await frame.getByRole('button', { name: /Tell keeper/ }).boundingBox()).height < 50);
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await page.screenshot({ path: join(output, 'wiki-long-title-black.png'), fullPage: true });
 

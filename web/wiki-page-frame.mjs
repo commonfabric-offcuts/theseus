@@ -498,7 +498,7 @@ export class WikiPageFrame {
     if (!this.tellButton || !this.page) return;
     const keeper = this.wiki.keeper;
     const button = this.tellButton;
-    button.textContent = keeper ? 'Tell ' + keeper.name + ' about ' + this.page.name + '…' : 'Tell about ' + this.page.name + '…';
+    button.textContent = '✦ Tell ' + (keeper?.name ?? 'keeper') + ' about ' + this.page.name + '…';
     button.disabled = !keeper || !this.writing?.tell || keeper.id === this.writing.bootstrap.actor;
     button.title = keeper ? button.textContent : this.tellHint.textContent;
     this.tellHint.hidden = Boolean(keeper);

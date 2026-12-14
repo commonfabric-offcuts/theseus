@@ -36,6 +36,8 @@ export class WikiProposed {
     const actions = this.node('div', 'wiki-proposal-actions');
     if (this.offerPage) {
       this.defer = this.button('Not now', this.notNow);
+      this.record.classList.add('wiki-offer-record');
+      this.offered = new Set();
       actions.append(this.defer, this.record, this.retry);
     } else actions.append(this.record, this.dismiss, this.retry);
 
@@ -136,6 +138,12 @@ export class WikiProposed {
         }
         if (!this.tonight) this.countChanged(queue.count);
       }
+      // The person asked for these, so each row starts ticked. A row they untick stays that way.
+      if (this.offerPage) for (const group of queue.groups.values()) for (const fact of group.facts) {
+        if (this.offered.has(fact.fact_id) || fact.available === false || this.selected.size >= LIMIT) continue;
+        this.offered.add(fact.fact_id);
+        this.selected.set(fact.fact_id, selection(fact));
+      }
       this.paint(setAside);
     } catch (error) {
       if (!current()) return;
@@ -166,7 +174,10 @@ export class WikiProposed {
       const header = this.node('header', 'wiki-proposal-group-head');
       const label = group.dossier_title || group.notebook?.title;
       const title = label ? 'From ' + label : 'Proposals';
-      header.append(this.node('h3', 'knowledge-small-caps', title + ' · ' + group.facts.length.toLocaleString()));
+      const heading = this.node('h3', this.offerPage ? 'wiki-offer-source' : 'knowledge-small-caps',
+        this.offerPage ? title : title + ' · ' + group.facts.length.toLocaleString());
+      if (this.offerPage) heading.title = title;
+      header.append(heading);
       if (group.dossier_id && group.topic_id) {
         const link = this.node('a', 'knowledge-link', 'open dossier ↗');
         link.href = routeHref({ kind: 'topic', id: group.topic_id, message: group.dossier_id });
@@ -195,7 +206,7 @@ export class WikiProposed {
       const place = [page, fact.field].filter(Boolean).join(' · ');
       const value = fact.kind === 'fact' ? fact.value ?? words.textContent : words.textContent;
       words.textContent = value + (fact.section ? ' → ' + fact.section : '');
-      copy.append(this.node('span', 'knowledge-small-caps wiki-proposal-destination', place + ' · '), words);
+      copy.append(this.node('span', 'knowledge-small-caps wiki-proposal-destination', place), ' ', words);
       if (!fact.page_id && fact.new_page) copy.append(this.node('span', 'knowledge-small-caps', ' · new page'));
     } else copy.append(this.node('span', 'knowledge-small-caps wiki-proposal-destination', destination), ' ', words);
     const evidence = this.node('div', 'wiki-proposal-evidence');
