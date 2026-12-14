@@ -161,6 +161,29 @@ try {
         await sheet.getByRole('button', { name: '＋ Add', exact: true }).click();
         await buttons(sheet, 'New wiki Learns');
         await shot('new-wiki');
+        await sheet.getByLabel('Name', { exact: true }).fill('Field observations ' + pairing);
+
+        // Keep the real request in flight so the browser renders the disabled controls.
+        let releaseCreate;
+        const createHeld = new Promise(resolve => { releaseCreate = resolve; });
+        await page.route('**/api/command', async route => {
+          if (route.request().postDataJSON().kind === 'wiki.create') await createHeld;
+          await route.continue();
+        });
+        const create = sheet.getByRole('button', { name: 'Create wiki', exact: true });
+        try {
+          const createRequest = page.waitForRequest(request => request.method() === 'POST' &&
+            request.url().endsWith('/api/command') && request.postDataJSON().kind === 'wiki.create');
+          await create.click();
+          await createRequest;
+          assert.equal(await create.isDisabled(), true);
+          assert.equal(await sheet.getByRole('button', { name: '＋ Add', exact: true }).isDisabled(), true);
+          await buttons(sheet, 'New wiki while saving');
+        } finally {
+          releaseCreate();
+        }
+        await sheet.waitFor({ state: 'hidden' });
+        await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
       } finally {
         await page.context().close();
       }
