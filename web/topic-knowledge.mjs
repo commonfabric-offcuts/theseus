@@ -248,10 +248,15 @@ export class TopicKnowledge {
         current: () => this.active() && this.newWikiSheet === sheet && (!from || from.current()),
         openWiki: (wiki, pageId, source) => from && source?.wiki_id === from.wikiId && source.suggestion_id === from.suggestion.id
           ? from.created(wiki) : this.openWiki(wiki, pageId, Boolean(pageId)),
+        reopen: async () => {
+          const reopened = await this.newWiki(from?.current() ? from : null);
+          return Boolean(reopened?.dialog?.open);
+        },
         closed: () => { if (this.newWikiSheet === sheet) this.newWikiSheet = null; },
       });
       this.newWikiSheet = sheet;
       await sheet.show();
+      return sheet;
     } catch (error) {
       this.newWikiSheet?.dispose();
       if (from) {
@@ -269,6 +274,7 @@ export class TopicKnowledge {
   }
 
   async openWiki(wiki, pageId = null, refreshContents = false) {
+    if (!this.active()) return;
     const existing = this.wikiFrame;
     if (existing?.wiki.id === wiki.id && existing.active()) {
       if (pageId) {

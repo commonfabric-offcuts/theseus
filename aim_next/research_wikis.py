@@ -18,13 +18,22 @@ QUESTION_SECTION = "Open questions"
 WEEK_MS = 7 * 24 * 60 * 60 * 1000
 HOME_LIMIT = 100
 
-HOME_PAGE = """
-    SELECT p.id FROM knowledge_wiki_pages member INDEXED BY knowledge_wiki_contents
+HOME_MEMBERSHIP = """
+    FROM knowledge_wiki_pages member INDEXED BY knowledge_wiki_contents
     CROSS JOIN knowledge_pages p ON p.id=member.page_id
+    {picture_join}
     WHERE member.wiki_id=? AND member.position=0 AND p.workspace_id=?
       AND p.kind='home' AND p.state='current'
     ORDER BY member.page_id LIMIT 1
 """
+HOME_PAGE = "SELECT p.id " + HOME_MEMBERSHIP.format(picture_join="")
+HOME_PAGE_WITH_PICTURE = (
+    "SELECT p.id,p.workspace_id,p.state,picture.config AS picture_config "
+    + HOME_MEMBERSHIP.format(picture_join="""
+        LEFT JOIN knowledge_page_views picture
+          ON picture.page_id=p.id AND picture.section='' AND picture.kind='picture'
+    """)
+)
 
 QUESTION_WIKIS = """
     SELECT wiki.* FROM knowledge_pages p
@@ -347,9 +356,11 @@ class ResearchWikis:
         answer = {"instance_id": self.instance_id, "wiki_id": wiki["id"], "partial": {}, "next_cursor": {}}
         params = {"wiki": wiki["id"], "workspace": wiki["workspace_id"], "actor": actor, "section": QUESTION_SECTION,
                   "limit": HOME_LIMIT + 1, "after": after, "after_id": after_id}
-        if section is None or section in ("open_questions", "frontier"):
-            params["home"] = self._research_home(db, wiki)
-            answer["home_page_id"] = params["home"]
+        if section is None:
+            home = db.execute(HOME_PAGE_WITH_PICTURE, (wiki["id"], wiki["workspace_id"])).fetchone()
+            params["home"] = answer["home_page_id"] = home["id"] if home else None
+        elif section in ("open_questions", "frontier"):
+            params["home"] = answer["home_page_id"] = self._research_home(db, wiki)
         if section is None or section == "open_questions":
             current = reading.get()
             now = current.now if current else _now_ms()
@@ -358,6 +369,8 @@ class ResearchWikis:
         if section is None:
             answer["header"] = self._research_header(
                 db, wiki, dict(params, since=_now_ms() - WEEK_MS))
+            if home is not None and home["picture_config"] is not None:
+                answer.update(self._page_picture(db, actor, home, wiki["id"], config=home["picture_config"]))
         # Count the real envelope before dividing space among its sections,
         # then account for each section's actual continuation as it grows.
         for key in sections:
