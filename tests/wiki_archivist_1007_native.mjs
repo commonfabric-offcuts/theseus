@@ -76,7 +76,11 @@ try {
   assert.equal(await sheet.locator('#inline-wiki-subject').isVisible(), false);
   assert(!((await sheet.locator('#inline-who-chip').innerText()).includes(contents.wiki.keeper.name)));
   await sheet.locator('#new-message-close').click();
-  await sheet.waitFor({ state: 'hidden' });
+  await page.locator('#new-message-sheet[open]').waitFor({ state: 'detached' });
+  if (!await rail.isVisible()) {
+    await page.getByRole('tab', { name: /^Knowledge/ }).click();
+    await page.getByRole('button', { name: 'Rivera household', exact: true }).click();
+  }
   await rail.getByRole('button', { name: /^Jordan Rivera/ }).click();
   await frame.getByRole('button', { name: / about Jordan Rivera…$/ }).click();
   await sheet.getByRole('button', { name: 'Remove subject: Jordan Rivera' }).waitFor();
