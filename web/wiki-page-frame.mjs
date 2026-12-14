@@ -653,8 +653,9 @@ export class WikiPageFrame {
     this.tabs = this.node('div', 'wiki-section-tabs');
     this.tabs.setAttribute('role', 'tablist');
     this.tabs.setAttribute('aria-label', 'Page sections');
-    const keepNotes = this.section === 'Notes' && this.notesTab && this.notesTab.page.notes_page_id === page.notes_page_id;
-    if (!keepNotes) this.sectionList = this.node('section', 'wiki-section-facts');
+    const keepSection = this.sectionList?.parentElement === this.pageBody &&
+      (this.section !== 'Notes' || this.notesTab?.page.notes_page_id === page.notes_page_id);
+    if (!keepSection) this.sectionList = this.node('section', 'wiki-section-facts');
     this.sectionList.id = 'wiki-section-facts';
     this.sectionList.setAttribute('role', 'tabpanel');
     this.offerHost ??= this.node('div', 'wiki-page-offers');
@@ -663,7 +664,7 @@ export class WikiPageFrame {
       const signal = this.pageAbort.signal;
       this.footer = new WikiPageFooter(this, page, () => this.active() && !signal.aborted, signal);
     }
-    if (keepNotes) {
+    if (keepSection) {
       this.sectionList.previousElementSibling.replaceWith(this.tabs);
       this.pageBody.firstElementChild.replaceWith(header);
     } else this.pageBody.replaceChildren(header, this.offerHost, this.tabs, this.sectionList, this.footer.root);
@@ -817,11 +818,13 @@ export class WikiPageFrame {
   }
 
   setFields(fields) {
-    if (this.discussions?.canLeave() === false) return;
+    const changed = this.fieldMode !== fields;
+    if (changed && this.discussions?.canLeave() === false) return;
     this.fieldMode = fields;
     this.readMode.setAttribute('aria-pressed', String(!fields));
     this.fieldsMode.setAttribute('aria-pressed', String(fields));
     this.sectionList.toggleAttribute('data-fields', fields);
+    if (!changed) return;
     this.discussions?.closeIn(this.sectionList);
     const mode = fields ? 'fields' : 'read';
     for (const host of this.sectionList.querySelectorAll('[data-question-mode="' + mode + '"]')) {
@@ -918,6 +921,14 @@ export class WikiPageFrame {
     }
   }
 
+  restoreFactOpener(list, opener) {
+    if (!opener || opener.isConnected || !list) return;
+    const ref = CSS.escape(opener.dataset.factId ?? '');
+    const replacement = [...list.querySelectorAll(`[data-fact-id="${ref}"]`)]
+      .find(button => button.getClientRects().length);
+    if (replacement) this.card.reanchorWikiFact(opener, replacement);
+  }
+
   async loadSection(cursor = null, read = null) {
     const refresh = Boolean(read);
     if (refresh && this.discussions?.unprotected) return;
@@ -961,8 +972,9 @@ export class WikiPageFrame {
         : this.view('knowledge_page', args, controller.signal, current));
       if (!current()) return;
       if (answer.page.id !== page.id) throw Error('The facts belong to a different page.');
-      let questionFocus;
+      let questionFocus, opener, openerList;
       if (!cursor) {
+        if (refresh && !await this.canPaintWikiList(list, current)) return;
         const keeper = this.wiki.keeper;
         const snapshot = JSON.stringify([answer.items.map(({ thread_count, ...fact }) => fact),
           answer.next_cursor, keeper?.id, keeper?.name]);
@@ -972,7 +984,6 @@ export class WikiPageFrame {
           if (this.card.cardSnapshot) await this.card.rereadCard(read);
           return;
         }
-        if (refresh && !await this.canPaintWikiList(list, current)) return;
         if (refresh && this.discussions?.unprotected) return;
         this.sectionSnapshot = snapshot;
         this.sectionHasLaterPage = false;
@@ -982,12 +993,15 @@ export class WikiPageFrame {
           const fields = list.querySelector('.wiki-section-fields');
           if (fields) this.discussions?.closeIn(fields);
           this.closeName?.();
+          opener = this.card.cardOpener;
+          if (list.contains(opener)) openerList = opener.closest('.wiki-section-prose, .wiki-section-fields');
           resetWikiSectionFacts(list, section);
         }
       } else this.sectionHasLaterPage = true;
       status.remove();
       if (answer.items.length) appendWikiSectionFacts(this, list, section, answer.items, countedAt);
       this.recoverQuestionActions(list);
+      this.restoreFactOpener(openerList, opener);
       if (placed && !cursor) placed.hidden = !list.childElementCount;
       if (questionFocus?.isConnected) questionFocus.focus({ preventScroll: true });
       if (answer.next_cursor) {
@@ -1180,24 +1194,29 @@ export class WikiPageFrame {
         for (const item of next.items) if (!sections.includes(item.name)) sections.push(item.name);
         cursor = next.next_cursor;
       }
-      const selected = this.section;
-      if (cursor && selected !== 'Notes' && !sections.includes(selected)) sections.push(selected);
       const changed = JSON.stringify(first.page) !== JSON.stringify(this.page);
       const tabsChanged = JSON.stringify(sections) !== JSON.stringify(this.sections)
         || Boolean(cursor) !== Boolean(this.sectionCursor);
+      if ((changed || tabsChanged) && !await this.canPaintWikiList(this.pageBody, current)) return;
+      if (this.discussions?.unprotected) return;
+      const selected = this.section;
+      if (cursor && selected !== 'Notes' && !sections.includes(selected)) sections.push(selected);
       this.page = first.page;
       this.sections = sections;
       this.sectionCursor = cursor;
       if (!sections.includes(this.section) && this.section !== 'Notes') {
         this.section = sections.find(name => name !== 'Notes') ?? 'Notes';
       }
-      if (changed) { this.discussions?.close(); this.paintPage(); }
-      else if (tabsChanged) this.paintTabs(this.tabs.contains(this.doc.activeElement));
+      if (changed) {
+        const oldList = this.sectionList;
+        this.paintPage();
+        if (oldList !== this.sectionList) this.discussions?.closeIn(oldList);
+      } else if (tabsChanged) this.paintTabs(this.tabs.contains(this.doc.activeElement));
       await this.refreshOffer();
       if (!current()) return;
       const footer = this.footer.read(read);
       if (changed || this.section !== selected || this.section === section) {
-        if (changed || this.section !== selected) {
+        if (this.section !== selected) {
           this.sectionSnapshot = null;
           this.closeFact();
         }
@@ -1231,7 +1250,7 @@ export class WikiPageFrame {
         const answer = await read('knowledge_page_discussion_counts', {
           wiki_id: this.wiki.id, page_id: page.id, refs: refs.slice(start, start + batchSize),
         });
-        if (!current() || answer.page_id !== page.id) return;
+        if (answer.page_id !== page.id || !await this.canPaintWikiList(list, current)) return;
         for (const [ref, count] of Object.entries(answer.counts)) {
           for (const row of rows.get(ref) ?? []) {
             if (!list.contains(row)) continue;

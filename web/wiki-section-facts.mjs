@@ -184,7 +184,9 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       if (active && values.contains(active.host) && !rows.some(row => row.contains(active.host))) {
         frame.discussions.close();
       }
+      const opener = frame.card.cardOpener;
       replaceChanged(values, rows);
+      frame.restoreFactOpener(values, opener);
     }
     for (const [index, fact] of items.entries()) {
       mountQuestion(frame, fact, rows[index].lastElementChild, 'read');

@@ -75,7 +75,11 @@ export class WikiPageFooter {
       group.loaded = true;
       const rows = items.map(entry => this.row(group, entry));
       if (cursor !== null) group.list.append(...rows);
-      else replaceChanged(group.list, rows);
+      else {
+        const opener = frame.card.cardOpener;
+        replaceChanged(group.list, rows);
+        frame.restoreFactOpener(group.list, opener);
+      }
       if (read && group.more?.isConnected && JSON.stringify(group.next) === JSON.stringify(result.next_cursor)) return;
       group.status.replaceChildren();
       group.more = null;

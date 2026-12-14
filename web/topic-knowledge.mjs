@@ -676,6 +676,12 @@ export class TopicKnowledge {
     this.cardOpener = null;
   }
 
+  reanchorWikiFact(opener, replacement) {
+    if (this.cardOpener !== opener || this.cardId !== replacement.dataset.factId) return;
+    this.cardOpener = replacement;
+    this.detail?.layout?.reanchor(replacement);
+  }
+
   restoreCardFocus() {
     if (!this.cardOpener || this.cardOpener.isConnected) return;
     this.cardOpener = this.replacementButton(this.cardOpener);
