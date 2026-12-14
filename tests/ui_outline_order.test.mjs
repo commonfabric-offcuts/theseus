@@ -6,7 +6,7 @@
 // native rail checks (tests/outcome_rail_native.mjs) press the real keys.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { placeIn, arrangeItems, entriesOf, levelScope, moved, toSave, orderOf, movedWords, scopeOf, OrderBook } from '../web/outline-order.mjs';
+import { placeIn, placeLevel, arrangeItems, entriesOf, levelScope, moved, toSave, orderOf, movedWords, scopeOf, OrderBook } from '../web/outline-order.mjs';
 import { keyAction, writing, KEY_WORDS, MESSAGE_KEY_WORDS, DOSSIER_RAIL_KEY_WORDS } from '../web/pane-keys.mjs';
 
 test('what the person placed keeps their order; what they never placed goes where Core lists it, after the one before it', () => {
@@ -53,6 +53,17 @@ test('mixed orders keep a folder and topic with the same id distinct, in a scope
   assert.deepEqual(book.ids(levelScope('one', null)), order.ids);
   assert.deepEqual(book.ids(levelScope('one', 'two')), []);
   assert.deepEqual(book.ids(scopeOf('one')), []);
+});
+
+test('new topics lead a personally ordered level and keep their saved position after a move', () => {
+  const folder = 'folder:projects', existing = 'topic:existing', older = 'topic:older';
+  const first = 'topic:first', latest = 'topic:latest';
+  const topics = [latest, first, existing, older];
+  assert.deepEqual(placeLevel([folder], topics, [existing, folder]), [latest, first, existing, older, folder]);
+  assert.deepEqual(placeLevel([folder], topics, [existing, first, folder]), [latest, existing, older, first, folder]);
+  assert.deepEqual(placeLevel([folder], [first], [folder]), [first, folder]);
+  assert.deepEqual(placeLevel([folder], topics, [existing]), [folder, latest, first, existing, older]);
+  assert.deepEqual(placeLevel([folder], topics, []), [folder, latest, first, existing, older]);
 });
 
 test('a move trades places with the neighbour on screen, and is refused at either end', () => {

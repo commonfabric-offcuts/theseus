@@ -7,7 +7,10 @@ with ⌘↑ and ⌘↓ (docs/interaction.md, "Keys across the panes"). The order
 they make is theirs alone: Core keeps it, so it holds on every device they
 sign in on and survives a reload, and nobody else sees it. Nothing else
 moves a row: a new message changes counts and lights, never the order.
-A topic new to the reader follows the stable position from Core. A topic
+At a level with personal folder ranks, a topic new to the reader appears
+first once and stays in the reader's order until they move it. The default
+draws folders in their shared positions and puts new topics first among
+the topic rows. A topic
 created from an outcome's pencil starts at the top level under that outcome.
 A folder created inside a folder starts just below the parent folder's row.
 
@@ -133,8 +136,9 @@ From what Core lists and what the reader placed (`placeIn`):
 
 - What they placed keeps their order.
 - What they never placed follows whatever Core lists just before it, or
-  goes first when nothing is. Folders follow their shared default position
-  and topics follow their stable position until the reader places them.
+  goes first when nothing is. When a folder has a personal rank, newly
+  arrived topics lead the mixed list in Core's stable topic order.
+  Moving one of them saves its new position with the rest of the level.
   Loading an older page keeps those topics in their existing places.
 - What Core no longer lists simply drops out; an id the page does not know
   is passed over.

@@ -5,7 +5,7 @@ import { currentImages, imageBarrier, uploadWork } from './upload-state.mjs';
 import { holdsWriting } from './editor.mjs';
 import { equalWritingValue, writingValue } from './writing-comparison.mjs';
 import { activeAskFor, paintState, paintWork, stateTitle, waitingQuestion, waitsOn } from './topic-state.mjs';
-import { arrangeItems, book, levelScope, orderOf, placeIn, rowKey, scopeOf } from './outline-order.mjs';
+import { arrangeItems, book, levelScope, orderOf, placeLevel, rowKey, scopeOf } from './outline-order.mjs';
 import { menuRouteHash, menuRouteRead, menuRouteValid } from './menu-route.mjs';
 import { oldestFirst, presses } from './waiting-questions.mjs';
 import { reportScriptFault } from './page-notices.mjs';
@@ -755,9 +755,10 @@ export class TopicRail {
         }
         const folders = index === 0 ? folderRows : [];
         if (mixed) {
-          const byKey = new Map(folders.map(({ folder, box }) => [rowKey('folder', folder.id), box]));
-          for (const node of nodes) byKey.set(rowKey('topic', node.dataset.topicId), node);
-          nodes = placeIn([...byKey.keys()], saved).map(id => byKey.get(id));
+          const folderNodes = new Map(folders.map(({ folder, box }) => [rowKey('folder', folder.id), box]));
+          const topicNodes = new Map(nodes.map(node => [rowKey('topic', node.dataset.topicId), node]));
+          nodes = placeLevel([...folderNodes.keys()], [...topicNodes.keys()], saved)
+            .map(id => folderNodes.get(id) ?? topicNodes.get(id));
         } else if (folders.length) nodes = [...folders.map(({ box }) => box), ...nodes];
         // The outline's star rows belong to their topic. Keep their elements
         // in place when the refreshed topic page confirms the same parent.

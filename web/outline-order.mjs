@@ -27,6 +27,20 @@ export function placeIn(listed, saved = []) {
   return out;
 }
 
+// Once folders have personal ranks, a newly arrived topic has no preceding
+// topic to attach to. Keep that leading run ahead of the mixed order.
+export function placeLevel(folders, topics, saved) {
+  if (folders.length && saved.length) {
+    const placed = new Set(saved);
+    if (folders.some(id => placed.has(id))) {
+      const firstPlacedTopic = topics.findIndex(id => placed.has(id));
+      const arrivals = firstPlacedTopic === -1 ? topics.length : firstPlacedTopic;
+      return placeIn([...topics.slice(0, arrivals), ...folders, ...topics.slice(arrivals)], saved);
+    }
+  }
+  return placeIn([...folders, ...topics], saved);
+}
+
 // Items (each with an id) in the order to show.
 export function arrangeItems(items, saved) {
   const byId = new Map(items.map(item => [item.id, item]));
