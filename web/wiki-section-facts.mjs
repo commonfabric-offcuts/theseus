@@ -30,13 +30,18 @@ function attachReadDiscussion(frame, fact, words, thread) {
   if (!active || active.host.parentElement !== thread) return;
   active.button = button;
   button.setAttribute('aria-expanded', 'true');
-  if (thread.dataset.focus) button.focus({ preventScroll: true });
+  if (thread.dataset.focus || frame.doc.activeElement === active.offPageClose) button.focus({ preventScroll: true });
+  active.offPageClose?.remove();
   delete thread.dataset.focus;
 }
 
 // A thread held across a refresh stays attached while its paragraph is drawn again.
 function appendWikiSentences(frame, prose, facts) {
   let held = prose.querySelector(':scope > [data-held]');
+  if (held?.matches(':empty')) {
+    held.remove();
+    held = null;
+  }
   let paragraph = held ? held.previousElementSibling : prose.lastElementChild;
   while (paragraph?.matches(proseThread)) paragraph = paragraph.previousElementSibling;
   for (const fact of facts) {
@@ -144,7 +149,7 @@ export function appendWikiSectionFacts(frame, list, section, facts, countedAt, r
   }
 }
 
-export function resetWikiSectionFacts(frame, list, section, facts) {
+export function resetWikiSectionFacts(frame, list, section, facts, nextCursor) {
   const reading = list.querySelector(':scope > .wiki-section-reading');
   const fields = list.querySelector(':scope > .wiki-section-fields');
   if (!reading || reading.dataset.section !== section) {
@@ -155,11 +160,19 @@ export function resetWikiSectionFacts(frame, list, section, facts) {
   const prose = reading.querySelector('.wiki-section-prose');
   const talk = frame.discussions?.active;
   const open = talk?.host.closest(proseThread);
-  const held = open?.parentElement === prose && facts.some(fact => !fact.pinned && fact.fact_id === open.dataset.thread)
-    ? open : null;
+  const present = open && facts.some(fact => !fact.pinned && fact.fact_id === open.dataset.thread);
+  const held = open?.parentElement === prose && (present || nextCursor) ? open : null;
   if (held) {
     held.dataset.held = held.dataset.thread;
-    if (frame.doc.activeElement === talk.button) held.dataset.focus = 'true';
+    const restoreFocus = frame.doc.activeElement === talk.button;
+    if (present) {
+      if (restoreFocus) held.dataset.focus = 'true';
+    } else {
+      // A first-page refresh should leave the active discussion reachable while its fact is on a later page.
+      talk.offPageClose ??= frame.button('Close discussion', () => frame.discussions.fold(), 'wiki-control');
+      if (!talk.offPageClose.isConnected) talk.host.prepend(talk.offPageClose);
+      if (restoreFocus) talk.offPageClose.focus({ preventScroll: true });
+    }
   } else frame.discussions?.closeIn(prose);
   for (const child of [...prose.children]) if (child !== held) child.remove();
   const row = frame.discussions?.active?.button.closest('.wiki-field-row');

@@ -149,6 +149,60 @@ try {
     await press(inline);
     await thread.waitFor({ state: 'detached' });
     await inline.filter({ hasText: '💬 1' }).waitFor();
+
+    const section = 'Draft boundary ' + round;
+    const addFact = async index => {
+      const words = `Pier marker ${round}.${index}.`;
+      assert.equal((await control({ method: 'wiki_panels_neighbor', key: `read-boundary-${round}-${index}`,
+        place: 'prose', section, words, page: project })).status, 'committed');
+      return words;
+    };
+    for (let index = 1; index <= 20; index++) await addFact(index);
+    const pageFacts = await control({ method: 'agent_view', actor, name: 'knowledge_page',
+      args: { wiki_id: seeded.wiki, page_id: project, section } });
+    assert.equal(pageFacts.items.length, 20);
+    assert.equal(pageFacts.next_cursor, null);
+    const oldest = pageFacts.items.at(-1);
+    await press(frame.getByRole('tab', { name: section, exact: true }));
+    await prose.getByRole('button', { name: oldest.words, exact: true }).waitFor();
+
+    // The empty fact starts its discussion in the card. Post once so it also has an inline button.
+    await press(prose.getByRole('button', { name: oldest.words, exact: true }));
+    await press(card.getByRole('button', { name: 'Discuss Neighbor', exact: true }));
+    const cardEditor = card.getByRole('textbox', { name: 'Reply about Neighbor…', exact: true });
+    await cardEditor.fill('Was this marker surveyed?');
+    await cardEditor.press('Meta+Enter');
+    await card.getByText('Was this marker surveyed?', { exact: true }).waitFor();
+    await press(card.getByRole('button', { name: 'Close', exact: true }));
+    await card.waitFor({ state: 'hidden' });
+    const oldestButton = prose.locator(`[data-fact-id="${oldest.fact_id}"] + .wiki-discussion-button`);
+    await press(oldestButton);
+    const heldEditor = prose.getByRole('textbox', { name: 'Reply about Neighbor…', exact: true });
+    await heldEditor.waitFor();
+    const boundaryDraft = 'Keep this reply when the fact moves to page two.';
+    const saved = page.waitForResponse(response => {
+      if (!response.url().endsWith('/api/command')) return false;
+      const request = response.request().postDataJSON();
+      return request.kind === 'draft.save' && request.args.body === boundaryDraft;
+    });
+    await heldEditor.fill(boundaryDraft);
+    assert.equal((await (await saved).json()).status, 'committed');
+    const beforeBoundary = await heldEditor.elementHandle();
+    const newest = await addFact(21);
+    await prose.getByRole('button', { name: newest, exact: true }).waitFor();
+    await oldestButton.waitFor({ state: 'detached' });
+    const moreFacts = frame.getByRole('button', { name: 'More facts', exact: true });
+    await moreFacts.waitFor();
+    assert.equal(await beforeBoundary.evaluate(node => node.isConnected), true, 'refresh keeps the saved reply editor across the page boundary');
+    assert.equal(await heldEditor.inputValue(), boundaryDraft);
+    await press(moreFacts);
+    await oldestButton.waitFor();
+    assert.equal(await heldEditor.evaluate((node, before) => node === before, beforeBoundary), true);
+    assert.equal(await oldestButton.getAttribute('aria-expanded'), 'true');
+    await heldEditor.fill('');
+    await press(oldestButton);
+    await heldEditor.waitFor({ state: 'detached' });
+
     assert.deepEqual(pageErrors, []);
     console.log(`${engine} ${width} ${look} passed`);
     await page.close();

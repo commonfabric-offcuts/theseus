@@ -1012,7 +1012,7 @@ export class WikiPageFrame {
           if (focus?.closest('.wiki-question-controls') && list.contains(focus)) questionFocus = focus;
           opener = this.card.cardOpener;
           if (list.contains(opener)) openerList = opener.closest('.wiki-section-prose, .wiki-section-fields');
-          retained = resetWikiSectionFacts(this, list, section, answer.items);
+          retained = resetWikiSectionFacts(this, list, section, answer.items, answer.next_cursor);
         }
       } else this.sectionHasLaterPage = true;
       status.remove();
