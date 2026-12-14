@@ -81,9 +81,10 @@ def register(verb):
 
     wiki = verb("wiki").add_subparsers(dest="wiki_action", required=True)
     wiki.add_parser("show").add_argument("wiki_id")
-    ran = wiki.add_parser("ran")
-    ran.add_argument("wiki_id")
-    ran.add_argument("--operation")
+    for action in ("ran", "tell"):
+        command = wiki.add_parser(action)
+        command.add_argument("wiki_id")
+        command.add_argument("--operation")
     mine = wiki.add_parser("mine")
     mine.add_argument("--section", choices=("wikis", "topics"))
     contents = wiki.add_parser("contents")
@@ -158,6 +159,12 @@ class KnowledgeVerbs:
             self.out.plain(f"{wiki['id']} · {wiki['name']} · {wiki['purpose']}")
             if wiki["keeps"]:
                 self.out.plain(wiki["keeps"])
+            return
+        if self.options.wiki_action == "tell":
+            result = self.command("wiki.tell_keeper", target, {}, operation=self.operation_of())
+            receipt = result["keeper_tell"]
+            words = "Told" if result["changed"] else "Already told"
+            self.out.plain(f"{words} {receipt['keeper_id']} about {result['wiki_id']} · {receipt['message_id']}")
             return
         result = self.command("wiki.ran", target, {}, operation=self.operation_of())
         self.out.plain(f"Recorded run for {result['wiki_id']}")

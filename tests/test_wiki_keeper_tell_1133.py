@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from aim_next.profile import write_profile
+
+from test_agent_verbs import AgentVerbCase
+
+
+class WikiKeeperTellCase(AgentVerbCase):
+    def setUp(self):
+        super().setUp()
+        owner_profile = Path(self.temp.name) / "owner.json"
+        write_profile(owner_profile, str(self.path.resolve()), "test-instance", "owner", binding=self.binding)
+        self.profiles["owner"] = owner_profile
+        self.participation("agent-a", True)
+        self.participation("agent-b", True)
+        wiki = self.committed(self.command("wiki.create", {
+            "name": "Tide calendar", "purpose": "learns", "keeper_id": "agent-a",
+        }, {"topic_id": "t1"}))
+        self.target = {"wiki_id": wiki["wiki_id"]}
+
+    def read(self):
+        return self.store.view("owner", "knowledge_wiki", self.target)
+
+    def tell(self, *, op=None, actor="owner", **args):
+        return self.command("wiki.tell_keeper", args, self.target, actor=actor, op=op)
+
+    def assert_tell(self, receipt, keeper):
+        message = receipt["message_id"]
+        [(topic, author, body, recipients, intent, sent_ms)] = self.sql(
+            "SELECT topic_id,author_id,body,addressees,intent,sent_ms FROM messages WHERE id=?", (message,),
+        )
+        self.assertEqual((topic, author, json.loads(recipients), intent), ("t1", "owner", [keeper], "tell"))
+        self.assertEqual(sent_ms, receipt["told_ms"])
+        self.assertIn("aim-next know research " + self.target["wiki_id"] + " --section open_questions", body)
+        self.assertEqual(self.sql("SELECT kind,ref FROM message_data_subjects WHERE message_id=?", (message,)),
+                         [("wiki", self.target["wiki_id"])])
+        self.assertEqual(self.sql("SELECT recipient_id FROM deliveries WHERE message_id=? AND state='pending'", (message,)),
+                         [(keeper,)])
+        self.assertEqual(self.read()["wiki"]["keeper_tell"], receipt)
+        contents = self.store.view("owner", "knowledge_wiki_contents", self.target)
+        self.assertEqual(contents["wiki"]["keeper_tell"], receipt)
+
+    def test_cli_tells_only_keeper_and_retries_after_starting_questions(self):
+        self.assertIsNone(self.read()["wiki"]["keeper_tell"])
+        self.committed(self.command("knowledge.wiki_questions", {"questions": ["How high is the tide?"]}, self.target))
+        self.rejected(self.tell(actor="agent-b"), "FORBIDDEN")
+        before = self.sql("SELECT count(*) FROM messages WHERE topic_id='t1'")[0][0]
+
+        def cli_tell(op):
+            code, output, error = self.run_cli("--json", "wiki", "tell", self.target["wiki_id"],
+                                               "--operation", op, actor="owner")
+            self.assertEqual(code, 0, (output, error))
+            return json.loads(output.splitlines()[-1])
+
+        sent = cli_tell("tell-keeper")
+        result = self.committed(sent)
+        self.assertTrue(result["changed"])
+        self.assert_tell(result["keeper_tell"], "agent-a")
+        self.assertEqual(cli_tell("tell-keeper"), sent)
+        already = self.committed(cli_tell("tell-keeper-new"))
+        self.assertFalse(already["changed"])
+        self.assertEqual(already["keeper_tell"], result["keeper_tell"])
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE topic_id='t1'"), [(before + 1,)])
+        questions = self.store.view("agent-a", "knowledge_research", dict(self.target, section="open_questions"))
+        self.assertEqual([item["words"] for item in questions["open_questions"]], ["How high is the tide?"])
+
+    def test_keeper_change_wakes_the_new_keeper_and_preserves_receipt_on_retry(self):
+        original = self.committed(self.tell())["keeper_tell"]
+        expected = {"topic_revision": self.read()["topic_revision"]}
+        change = self.command("wiki.update", {"keeper_id": "agent-b"}, self.target, expected, op="keeper-change")
+        result = self.committed(change)
+        self.assertEqual(result["topic_revision"], self.read()["topic_revision"])
+        replacement = self.read()["wiki"]["keeper_tell"]
+        self.assertNotEqual(replacement["message_id"], original["message_id"])
+        self.assert_tell(replacement, "agent-b")
+        self.assertEqual(self.command("wiki.update", {"keeper_id": "agent-b"}, self.target, expected,
+                                      op="keeper-change"), change)
+        self.rejected(self.tell(keeper_id="agent-a"), "REVISION_CONFLICT")
+        self.assertFalse(self.committed(self.tell(keeper_id="agent-b"))["changed"])
+        self.assertEqual(self.sql("SELECT count(*) FROM metadata WHERE key=?", (
+            "wiki-keeper-tell:" + self.target["wiki_id"],)), [(1,)])
+        self.assertEqual(self.sql("SELECT count(*) FROM message_data_subjects WHERE kind='wiki' AND ref=?",
+                                  (self.target["wiki_id"],)), [(2,)])
+
+        expected = {"topic_revision": self.read()["topic_revision"]}
+        self.committed(self.command("wiki.update", {"keeper_id": None}, self.target, expected))
+        self.assertIsNone(self.read()["wiki"]["keeper_tell"])
+        self.rejected(self.tell(), "INVALID_RECIPIENT")

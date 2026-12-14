@@ -428,6 +428,23 @@ uses this view. `aim-next wiki ran WIKI` records the current server time
 through `wiki.ran` only when written by that Wiki's keeper or the effective
 research agent of a Learns Wiki.
 
+`wiki.tell_keeper` takes `{wiki_id}` and optional `keeper_id` in its arguments.
+The topic manager can use `aim-next wiki tell WIKI` to send it to the Wiki's
+current keeper, including the effective research agent of a Learns Wiki.
+The browser passes the chosen keeper as a guard when it tells the keeper
+after saving any starting questions. If the keeper has changed, Core refuses
+that guarded request. A change to a different assigned keeper through
+`wiki.update` publishes the same Tell in the keeper change transaction.
+Removing an assignment does not send a Tell.
+
+The Tell appears in the Wiki's topic from the writer, names the Wiki as
+its subject and directs a Learns Wiki's keeper to its open questions.
+Only the keeper receives pending delivery. Core remembers
+`keeper_tell: {keeper_id, told_ms, message_id}` for the current keeper.
+A repeat returns the existing receipt. `knowledge_wiki` and
+`knowledge_wiki_contents` show `keeper_tell: null` when there is no Tell
+for the current keeper and include `last_run_ms` for comparing when work ran.
+
 `knowledge_wiki_setup` takes a readable `topic_id` in an outcome the reader
 can access. It returns `instance_id`, `topic_id`, `can_create`,
 `research_agent`, `keepers` and `researchers`. `can_create` follows the topic manage check

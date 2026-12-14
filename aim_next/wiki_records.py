@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 
 from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size, _revision, organises
@@ -12,6 +13,7 @@ CADENCES = ('nightly', 'weekly', 'on_request', 'paused')
 READING_MODES = ('off', 'nightly', 'live')
 SETTINGS = {'name', 'keeps', 'keeper_id', 'cadence', 'approve_first'}
 SETUP_KEEPER_LIMIT = 10
+KEEPER_TELL_KEY = "wiki-keeper-tell:"
 
 READY_AGENT = """a.kind='agent' AND a.enabled=1
     AND (s.id IS NULL OR (s.state='ready' AND s.end_state IS NULL))"""
@@ -140,6 +142,12 @@ class WikiRecords:
                 raise
             return None
 
+    def _wiki_keeper_id(self, db, wiki):
+        keeper = wiki['keeper_id']
+        if keeper is None and wiki['mode'] == 'learns':
+            return self._research_agent(db, wiki['workspace_id'])
+        return keeper
+
     def _wiki_researcher(self, db, wiki):
         keeper = wiki['keeper_id']
         if keeper is None:
@@ -147,9 +155,7 @@ class WikiRecords:
         return self._available_wiki_keeper(db, keeper, wiki['workspace_id'])
 
     def _wiki_message_keeper(self, db, wiki):
-        if wiki["mode"] == "learns":
-            return self._wiki_researcher(db, wiki)
-        return self._available_wiki_keeper(db, wiki["keeper_id"], wiki["workspace_id"])
+        return self._available_wiki_keeper(db, self._wiki_keeper_id(db, wiki), wiki['workspace_id'])
 
     def _wiki_settings(self, db, topic, args, wiki=None):
         values = {
@@ -167,10 +173,13 @@ class WikiRecords:
             self._wiki_keeper(db, values['keeper_id'], topic['workspace_id'])
         return values
 
-    def _wiki_changed(self, db, topic, wiki_id):
-        version = self._touch_topic(db, topic)
+    def _signal_wiki_record(self, db, topic, wiki_id, version):
         self._change(db, 'workspace', topic['workspace_id'], 'knowledge_wiki', wiki_id, version)
         self._signal_knowledge_topic(db, topic['id'])
+
+    def _wiki_changed(self, db, topic, wiki_id):
+        version = self._touch_topic(db, topic)
+        self._signal_wiki_record(db, topic, wiki_id, version)
         return version, [{'kind': 'topic', 'id': topic['id'], 'version': version}]
 
     def _command_wiki_create(self, db, actor, envelope):
@@ -208,13 +217,65 @@ class WikiRecords:
         values = self._wiki_settings(db, topic, args, wiki)
         if all(wiki[key] == value for key, value in values.items()):
             return {'wiki_id': wiki['id'], 'topic_revision': topic['version']}, []
+        keeper_changed = values['keeper_id'] != wiki['keeper_id']
+        previous = self._wiki_keeper_id(db, wiki) if keeper_changed else None
         db.execute(
             "UPDATE knowledge_wikis SET name=:name,purpose=:purpose,keeper_id=:keeper_id,"
             "cadence=:cadence,approve_first=:approve_first WHERE id=:id",
             dict(values, id=wiki['id']),
         )
+        if keeper_changed:
+            current = dict(wiki, keeper_id=values['keeper_id'])
+            if previous != self._wiki_keeper_id(db, current):
+                db.execute("DELETE FROM metadata WHERE key=?", (KEEPER_TELL_KEY + wiki['id'],))
+                if current['keeper_id'] not in (None, actor):
+                    result, affected = self._tell_wiki_keeper(db, actor, envelope['operation_id'],
+                                                              topic, current, current['keeper_id'])
+                    return {'wiki_id': wiki['id'], 'topic_revision': result['topic_revision']}, affected
         version, affected = self._wiki_changed(db, topic, wiki['id'])
         return {'wiki_id': wiki['id'], 'topic_revision': version}, affected
+
+    @staticmethod
+    def _wiki_keeper_tell(db, wiki_id, keeper_id):
+        if keeper_id is None:
+            return None
+        row = db.execute("SELECT value FROM metadata WHERE key=?", (KEEPER_TELL_KEY + wiki_id,)).fetchone()
+        receipt = json.loads(row['value']) if row else None
+        return receipt if receipt and receipt['keeper_id'] == keeper_id else None
+
+    def _tell_wiki_keeper(self, db, actor, operation, topic, wiki, keeper_id):
+        wiki_id = wiki['id']
+        receipt = self._wiki_keeper_tell(db, wiki_id, keeper_id)
+        if receipt is not None:
+            return dict(wiki_id=wiki_id, topic_revision=topic['version'], keeper_tell=receipt, changed=False), []
+        if wiki['mode'] == 'learns':
+            body = f"Please research this Wiki's open questions. Read them with `aim-next know research {wiki_id} --section open_questions`."
+        else:
+            body = f"Please keep this Wiki up to date. Open its Contents with `aim-next wiki contents {wiki_id}`."
+        snapshot = self._writing({'body': body, 'addressees': [keeper_id], 'intent': 'tell'})
+        message, affected = self._publish(db, actor, operation, topic['id'], snapshot, record_only=True)
+        message_id = message['message_id']
+        self._record_subjects(db, actor, topic, message_id, [{'kind': 'wiki', 'ref': wiki_id}])
+        told = db.execute("SELECT sent_ms FROM messages WHERE id=?", (message_id,)).fetchone()[0]
+        receipt = {'keeper_id': keeper_id, 'told_ms': told, 'message_id': message_id}
+        db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                   (KEEPER_TELL_KEY + wiki_id, _json(receipt)))
+        version = message['topic']['version']
+        self._signal_wiki_record(db, topic, wiki_id, version)
+        return dict(wiki_id=wiki_id, topic_revision=version, keeper_tell=receipt, changed=True), affected
+
+    def _command_wiki_tell_keeper(self, db, actor, envelope):
+        target, args = envelope['target'], envelope['args']
+        if set(target) != {'wiki_id'} or set(args) - {'keeper_id'}:
+            raise Refusal('INVALID_ARGUMENT', 'Name the Wiki whose keeper should receive the Tell')
+        wiki = self._wiki(db, actor, target['wiki_id'])
+        topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
+        keeper = self._wiki_message_keeper(db, wiki)
+        if keeper is None or keeper['id'] == actor:
+            raise Refusal('INVALID_RECIPIENT', 'Choose an available keeper other than yourself')
+        if 'keeper_id' in args and _identifier(args['keeper_id'], 'keeper_id') != keeper['id']:
+            raise Refusal('REVISION_CONFLICT', 'The Wiki keeper changed before the Tell was sent')
+        return self._tell_wiki_keeper(db, actor, envelope['operation_id'], topic, wiki, keeper['id'])
 
     def _command_wiki_ran(self, db, actor, envelope):
         if set(envelope['target']) != {'wiki_id'} or envelope['args']:
@@ -279,6 +340,7 @@ class WikiRecords:
         wiki = self._wiki(db, actor, args.get('wiki_id'))
         topic = self._wiki_topic(db, actor, wiki['topic_id'])
         keeper = self._available_wiki_keeper(db, wiki['keeper_id'], wiki['workspace_id'])
+        keeper_id = self._wiki_keeper_id(db, wiki)
         return {
             'instance_id': self.instance_id,
             'wiki': {
@@ -287,6 +349,7 @@ class WikiRecords:
                 'keeper_id': wiki['keeper_id'], 'keeper_name': self._wiki_keeper_name(db, wiki['keeper_id']),
                 'cadence': wiki['cadence'], 'last_run_ms': wiki['last_run_ms'],
                 'approve_first': bool(wiki['approve_first']),
+                'keeper_tell': self._wiki_keeper_tell(db, wiki['id'], keeper_id),
             },
             'topic_revision': topic['version'],
             'can_update': self._wiki_may_create(db, topic, actor),

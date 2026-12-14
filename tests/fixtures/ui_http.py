@@ -954,8 +954,9 @@ def main():
                         answer = {'keeps': keeps, 'learns': learns, 'reader_topic': reader_topic}
                     elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_touch_topic':
                         revision = store().view(actor, 'topic', {'topic_id': 't1'})['topic']['version']
-                        answer = command('participation.set', 'wiki-keeper-unrelated-participation',
-                                         {'actor_id': 'fixture-keeper-a', 'present': True},
+                        keeper = request.get('keeper', 'fixture-keeper-a')
+                        answer = command('participation.set', 'wiki-keeper-participation-' + keeper,
+                                         {'actor_id': keeper, 'present': True},
                                          {'topic_id': 't1'}, {'topic_revision': revision})
                     elif '--wiki-keeper-fixture' in sys.argv and request['method'] == 'wiki_keeper_long_name':
                         wiki_id = request['wiki_id']
