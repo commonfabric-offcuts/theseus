@@ -1,5 +1,6 @@
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { openMessageMenu } from './message-menu.mjs';
+import { wikiReceipt } from './wiki-receipt.mjs';
 
 export function wikiKeeperChoices(setup, learns) {
   const team = setup.researchers ?? [];
@@ -118,7 +119,6 @@ export class WikiKeeper {
     attempt.sending = true;
     this.status.textContent = 'Saving keeper…';
     try {
-      const { wikiReceipt } = await import('./wiki-new-page.mjs');
       const result = await wikiReceipt(command => this.writing.api.command(command), attempt.request);
       if (result?.wiki_id !== this.wiki.id || !Number.isInteger(result.topic_revision)) {
         throw Error('The keeper change could not be confirmed.');
@@ -133,6 +133,7 @@ export class WikiKeeper {
       const words = `${id ? name : 'No one'} ${verb} this wiki now`;
       const undo = attempt.previous && (() => this.change(attempt.previous, result.topic_revision));
       this.notice = showDossierUndo(this.doc, words, undo, undefined, 'Undo');
+      if (this.wiki.purpose === 'keeps') void this.refresh();
     } catch (error) {
       if (error.recorded) this.pending.delete(this.key);
       if (!this.current()) return;

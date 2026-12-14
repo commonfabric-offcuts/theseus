@@ -249,7 +249,7 @@ export class Uploads {
     return committed;
   }
   async run(e, { retry = false } = {}) {
-    if (this.localDraft?.leaving?.() || this.stoppingReplyUploads) return;
+    if (this.retired || this.localDraft?.leaving?.() || this.stoppingReplyUploads) return;
     if (this.running.has(e.selection_id)) return this.running.get(e.selection_id);
     const abort = new AbortController();
     this.aborters.set(e.selection_id, abort);
@@ -261,7 +261,7 @@ export class Uploads {
     const a = e.attempts[e.choice];
     if (!this.selected(e) || !this.pinned(e) || !a) throw Error('This image cannot upload in the current writing cycle.');
     if (['begin-unknown', 'publish-unknown'].includes(a.phase) && (!retry || !a.retry_allowed)) throw Error('Check the original image confirmation before retrying.');
-    const allowed = () => !signal.aborted && this.selected(e) && this.pinned(e);
+    const allowed = () => !this.retired && !signal.aborted && this.selected(e) && this.pinned(e);
     try {
       await this.prepare(e, a);
       if (!allowed()) return;

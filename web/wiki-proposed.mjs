@@ -2,6 +2,7 @@ import { attemptOf } from './api.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { routeHref } from './topic-navigation.mjs';
 import { newPageCount, newPageSuffix } from './wiki-proposal-count.mjs';
+import { WikiSuggestions } from './wiki-suggestions.mjs';
 
 const LIMIT = 25;
 const amount = (count, word) => count.toLocaleString() + ' ' + word + (count === 1 ? '' : 's');
@@ -18,7 +19,7 @@ export class WikiProposed {
     this.tonight = !options.showSetAside && !options.offerPage;
     this.asideOpen = Boolean(options.showSetAside);
 
-    const heading = this.offerPage
+    const heading = this.heading = this.offerPage
       ? this.node('h3', 'knowledge-small-caps', this.keeperName ? this.keeperName + '’s offer' : 'Wiki offer')
       : this.node('h2', 'wiki-page-title', 'Proposed');
     heading.tabIndex = -1;
@@ -35,7 +36,7 @@ export class WikiProposed {
     this.record = this.button('Record selected', () => this.start('record'));
     this.dismiss = this.button('Dismiss', () => this.start('dismiss'));
     this.retry = this.button('Retry same change', () => this.save());
-    const actions = this.node('div', 'wiki-proposal-actions');
+    const actions = this.actionBar = this.node('div', 'wiki-proposal-actions');
     if (this.offerPage) {
       this.defer = this.button('Not now', this.notNow);
       this.record.classList.add('wiki-offer-record');
@@ -55,11 +56,12 @@ export class WikiProposed {
     this.asidePanel.append(this.asideStatus, this.asideList, this.moreAside, this.retryAside);
     const root = this.node('section', this.offerPage ? 'wiki-page-offer' : 'wiki-proposal-queue');
     if (this.offerPage) root.append(heading, this.status, this.list, this.more, this.retryRead, actions);
-    else root.append(this.node('p', 'knowledge-small-caps', 'Wiki'), heading,
-      this.node('p', 'wiki-proposal-intro',
-        (this.keeperName ? this.keeperName + ' finds facts in dossiers and in topics they follow.'
-          : 'Facts found in dossiers and followed topics.') + ' Nothing joins a page until you tick it.'),
-      filter, this.status, this.list, this.more, this.retryRead, this.asideToggle, this.asidePanel, actions);
+    else {
+      this.intro = this.node('p', 'wiki-proposal-intro');
+      this.suggestions = new WikiSuggestions(this);
+      root.append(this.node('p', 'knowledge-small-caps', 'Wiki'), heading, this.intro, this.suggestions.root,
+        filter, this.status, this.list, this.more, this.retryRead, this.asideToggle, this.asidePanel, actions);
+    }
     this.host.replaceChildren(root);
     this.updateControls();
     if (!this.offerPage) heading.focus({ preventScroll: true });
@@ -80,6 +82,7 @@ export class WikiProposed {
   }
 
   dispose() {
+    this.suggestions?.dispose();
     this.proposed.controller?.abort();
     this.aside.controller?.abort();
   }
@@ -87,11 +90,17 @@ export class WikiProposed {
   async open() {
     const attempt = this.pendingActions.get(this.pendingKey);
     if (attempt?.flight || attempt?.terminal) void this.save();
+    const suggestion = this.suggestions && this.pendingActions.get(this.suggestions.id);
+    if (suggestion?.flight) void this.suggestions.save(suggestion);
     await this.refresh();
   }
 
   refresh() {
-    return this.offerPage ? this.load(this.proposed) : Promise.all([this.load(this.proposed), this.load(this.aside, true)]);
+    if (this.offerPage) return this.load(this.proposed);
+    const words = (this.keeperName ? 'Facts ' + this.keeperName + ' found in dossiers and in topics they follow. '
+      : 'Facts offered for this Wiki. ') + 'Nothing joins a page until you tick it.';
+    if (this.intro.textContent !== words) this.intro.textContent = words;
+    return Promise.all([this.load(this.proposed), this.load(this.aside, true), this.suggestions.load()]);
   }
 
   filter(tonight) {
@@ -214,6 +223,9 @@ export class WikiProposed {
       copy.append(this.node('span', 'knowledge-small-caps wiki-proposal-destination', place), ' ', words);
       if (!fact.page_id && fact.new_page) copy.append(this.node('span', 'knowledge-small-caps', ' · new page'));
     } else copy.append(this.node('span', 'knowledge-small-caps wiki-proposal-destination', destination), ' ', words);
+    if (fact.answers?.words) {
+      copy.append(this.node('span', 'wiki-proposal-answer', 'Answers: ' + fact.answers.words));
+    }
     const evidence = this.node('div', 'wiki-proposal-evidence');
     const why = setAside ? fact.aside_reason : fact.why;
     if (why) evidence.append(this.node('span', 'wiki-proposal-why', why));
@@ -276,6 +288,8 @@ export class WikiProposed {
       button.disabled = locked;
     });
     this.record.disabled = this.dismiss.disabled = locked || !selected;
+    // With nothing to tick, the bar would only cover the page on a phone.
+    if (!this.offerPage) this.actionBar.hidden = this.proposed.count === 0 && !locked;
     this.more.hidden = !this.proposed.cursor;
     this.more.disabled = this.proposed.loading;
     this.moreAside.hidden = !this.aside.cursor;
@@ -298,7 +312,9 @@ export class WikiProposed {
       : 'The change was not confirmed. Retry the same request.';
     this.status.textContent = pending ? (saving ? 'Saving…' : unconfirmed)
       : this.feedback || this.proposed.error || (this.proposed.loading && this.proposed.count === null ? 'Reading proposals…'
-        : this.proposed.count === 0 ? (this.tonight ? 'Nothing new tonight.' : 'No proposals.') : '');
+        : this.proposed.count !== 0 ? ''
+          : this.hasSuggestions ? (this.tonight ? 'No facts to review tonight.' : 'No facts to review.')
+            : (this.tonight ? 'Nothing new tonight.' : 'No proposals.'));
     for (const checkbox of this.list.querySelectorAll('input')) {
       checkbox.checked = this.selected.has(checkbox.value);
       checkbox.disabled = locked || (selected >= LIMIT && !checkbox.checked);
