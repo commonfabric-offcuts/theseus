@@ -31,8 +31,8 @@ export function folderCounts(answer, workspaceId, instanceId) {
 }
 
 export class OutlineFolders {
-  constructor({ host, opened, makeRail, changed, outcomeTitle, dragEnabled }) {
-    Object.assign(this, { host, opened, makeRail, changed, outcomeTitle, dragEnabled });
+  constructor({ host, opened, makeRail, changed, rename, outcomeTitle, dragEnabled }) {
+    Object.assign(this, { host, opened, makeRail, changed, rename, outcomeTitle, dragEnabled });
     this.rows = new Map();
     this.counts = null;
   }
@@ -55,7 +55,15 @@ export class OutlineFolders {
     name.className = 'ol-folder-title'; marks.className = 'ol-folder-marks';
     button.append(name, marks); body.append(children); box.append(button, body);
     const row = { folder, box, button, body, children, name, marks, rail: null };
-    button.onclick = () => this.setOpen(row, row.body.hidden);
+    let startedOnName = false;
+    button.onclick = event => {
+      const plain = event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+      const rename = plain && event.detail === 2 && startedOnName;
+      // Folding can put an unread badge under the pointer for the second click.
+      startedOnName = plain && event.detail === 1 && name.contains(event.target);
+      this.setOpen(row, row.body.hidden);
+      if (rename) this.rename(row);
+    };
     return row;
   }
   project(folders) {
