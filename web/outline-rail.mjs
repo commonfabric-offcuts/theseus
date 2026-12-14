@@ -779,6 +779,7 @@ export class OutlineRail {
     outcome = { id, item, li, row, disclosure, name, title, standing, waiting: null, topics, own, newTopic, conversation: null, conversationRead: false, rail: null,
       parts: { host, foldButton, more, retry, message, done, archived } };
     outcome.folders = new OutlineFolders({ host, opened: this.folderOpened,
+      selectFolder: (row, event) => this.folderSelection?.click(outcome, row.folder, row.button, event, { folder: true }),
       makeRail: row => this.folderRail(outcome, row),
       rename: row => this.folderSelection.changeFolder('rename', outcome, row),
       changed: row => {
@@ -1337,7 +1338,10 @@ export class OutlineRail {
       pages, ...parts, titleLimit: this.bootstrap.limits?.topic_list_title_chars, storage: this.storage, area, outline: !cards,
       rootScope: !folderId, readOwner, levelOrder: true,
       foldersAtLevel: cards ? null : (pages, asked) => {
-        if (!folderId && outcome.folders.project(pages.folders ?? null, asked)) this.refreshFolders(outcome);
+        if (!folderId && outcome.folders.project(pages.folders ?? null, asked)) {
+          if (Array.isArray(pages.folders)) this.folderSelection?.foldersChanged(outcome);
+          this.refreshFolders(outcome);
+        }
         return outcome.folders.atLevel(folderId);
       },
       orderHost: cards ? null : parts.host,
@@ -1350,7 +1354,6 @@ export class OutlineRail {
       },
       painted: () => {
         if (cards) { this.publishTopics(); return; }
-        if (this.folderSelection?.outcome === outcome) this.folderSelection.paint();
         if (!folderId) {
           if (outcome.pendingTopic && this.pendingTopicRow(outcome)?.isConnected) outcome.fold.measure();
           else outcome.fold.soon();
@@ -1359,6 +1362,7 @@ export class OutlineRail {
             outcome.folders.dispose();
           }
         }
+        if (this.folderSelection?.outcome === outcome) this.folderSelection.paint();
         this.tree.soon();
         this.scheduleSnapshot();
       },
