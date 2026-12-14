@@ -449,8 +449,6 @@ try {
   committed(await control({ method: 'agent_message', operation_id: '1127-only-new-badge', topic_id: freshTopic,
     join: true, sender: agent, reply_to: freshOpening.message_id, body: 'Unread reply in the folder.',
     reply_without_quote: 'Isolated unread fixture.' }));
-  await page.reload();
-  await ready();
   const onlyNew = page.locator('#outline-only-new');
   await onlyNew.click();
   assert.equal(await onlyNew.getAttribute('aria-pressed'), 'true');
