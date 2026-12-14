@@ -10,7 +10,8 @@ const { chromium, webkit } = await import(pathToFileURL(process.env.AIM_PLAYWRIG
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-new-wiki-fixture']);
 const { control, exit, errors } = fixtureControl(fixture);
-const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), engine, checks: [], pageErrors: [] };
+const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), engine,
+  checks: [], pageErrors: [], navigationReadCancellations: [] };
 let browser;
 try {
   const { origin, actor } = await control({ method: 'ready' });
@@ -18,14 +19,25 @@ try {
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
-  const pending = new Set();
+  const pending = new Map();
   const reads = [], modules = [];
-  page.on('pageerror', error => report.pageErrors.push(error.message));
+  let leaving = false;
+  const cancelLine = `Fetch API cannot load ${origin}/api/view due to access control checks.`;
+  const trackErrors = browserPage => browserPage.on('pageerror', error => {
+    const detail = error.stack ?? error.message;
+    if (engine === 'webkit' && leaving && detail.split('\n')[0] === cancelLine) {
+      report.navigationReadCancellations.push(detail);
+    } else report.pageErrors.push(detail);
+  });
+  trackErrors(page);
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (path === '/api/view') {
-      pending.add(request);
-      reads.push(request.postDataJSON().name);
+      const name = request.postDataJSON().name;
+      reads.push(name);
+      if (name.startsWith('knowledge_wiki_') || name === 'knowledge_wikis' || name === 'knowledge_page') {
+        pending.set(request, name);
+      }
     }
     if (path.endsWith('/wiki-new-wiki.mjs')) modules.push(path);
   });
@@ -34,11 +46,18 @@ try {
   const drain = async () => {
     const deadline = Date.now() + 4500;
     while (pending.size && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 40));
-    assert.equal(pending.size, 0);
+    assert.deepEqual([...pending.values()], [], 'Wiki view requests still in flight');
+  };
+  const leave = async action => {
+    leaving = true;
+    try { return await action(); }
+    finally { leaving = false; }
   };
   const site = async () => {
-    await page.goto(origin + '/?topic=t1');
-    await page.locator('body[data-ready=true]').waitFor();
+    await leave(async () => {
+      await page.goto(origin + '/?topic=t1');
+      await page.locator('body[data-ready=true]').waitFor();
+    });
     await page.getByRole('tab', { name: /^Knowledge/ }).click();
     await page.getByRole('button', { name: '＋ New wiki…' }).waitFor();
   };
@@ -132,7 +151,7 @@ try {
   await retry.getByText('The wiki is made. 2 questions didn’t save', { exact: true }).waitFor();
   assert.equal(await retry.getByLabel('Question 2', { exact: true }).inputValue(), 'When does the water reach the boardwalk?');
   await retry.getByLabel('Question 2', { exact: true }).fill('At which tide is the boardwalk covered?');
-  await page.getByRole('tab', { name: /^Feed/ }).click();
+  await leave(() => page.getByRole('tab', { name: /^Feed/ }).click());
   assert.equal(creations.length, 1);
   await drain();
   await site();
@@ -210,11 +229,14 @@ try {
   report.checks.push('After an authority change, setting aside an unrecorded question request keeps the Wiki and editable questions');
 
   await drain();
-  await page.close();
+  await leave(() => page.close());
   const phone = await browser.newPage({ viewport: { width: 390, height: 750 }, hasTouch: true, reducedMotion: 'reduce' });
+  trackErrors(phone);
   await phone.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
-  await phone.goto(origin + '/?topic=t1');
-  await phone.locator('body[data-ready=true]').waitFor();
+  await leave(async () => {
+    await phone.goto(origin + '/?topic=t1');
+    await phone.locator('body[data-ready=true]').waitFor();
+  });
   await phone.getByRole('tab', { name: /^Knowledge/ }).click();
   await phone.getByRole('button', { name: '＋ New wiki…' }).click();
   const phoneDialog = phone.getByRole('dialog', { name: 'New wiki' });

@@ -142,8 +142,10 @@ Work each Learns Wiki whose Research Home names you as its research agent.
 On each wake, read its Home with `aim-next --json know research WIKI`.
 Check that you are a member and the header's `research_agent_id` is your
 actor ID. If the Wiki is paused, record nothing, post nothing, and keep
-your usual next wake schedule. Otherwise, while a section is partial,
-read on with its `next_cursor` until the section is complete.
+your usual next wake schedule. Otherwise read `aim-next --json wiki show WIKI`
+and use the optional research instructions in its `keeps` field to guide
+the run. While a section is partial, read on with its `next_cursor` until
+the section is complete.
 
 For an open question without a Find out link, check whether a person
 already started a Find out dossier for it. Reuse that dossier if present.
