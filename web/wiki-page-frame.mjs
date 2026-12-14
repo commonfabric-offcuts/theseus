@@ -5,7 +5,9 @@ import { wikiInitials } from './wiki-page-name.mjs';
 import { showWikiKeeps } from './wiki-keeps.mjs';
 import { WikiQuestionRow } from './wiki-question-row.mjs';
 import { wikiReceipt } from './wiki-receipt.mjs';
-import { appendWikiSectionFacts, loadWikiPinnedFacts, resetWikiSectionFacts, revealWikiFieldFact } from './wiki-section-facts.mjs';
+import {
+  appendWikiSectionFacts, appendWikiSentences, loadWikiPinnedFacts, resetWikiSectionFacts, revealWikiFieldFact,
+} from './wiki-section-facts.mjs';
 
 import { WikiFactCard } from './wiki-fact-card.mjs';
 import { WikiDiscussions } from './wiki-discussions.mjs';
@@ -868,7 +870,7 @@ export class WikiPageFrame {
     this.sectionView = null;
   }
 
-  async loadConfiguredSection({ page, section, list, cursor, read, current, status }) {
+  async loadConfiguredSection({ page, section, list, cursor, read, backgroundRead, current, status }) {
     const args = { wiki_id: this.wiki.id, page_id: page.id, section, ...(cursor ? { cursor } : {}) };
     const answer = await read('knowledge_page_view', args);
     if (!current()) return true;
@@ -897,7 +899,7 @@ export class WikiPageFrame {
     const opener = list.contains(this.card.cardOpener) ? this.card.cardOpener : null;
     if (modules) {
       if (this.discussions?.closeIn(list) === false) return true;
-      const [{ WikiSectionView }, { renderView, createControls }] = modules;
+      const [{ WikiSectionView }, { renderView, createControls, createSentences }] = modules;
       this.clearSectionView();
       this.sectionSnapshot = null;
       this.sectionView = new WikiSectionView({
@@ -908,6 +910,12 @@ export class WikiPageFrame {
         more: next => this.loadSection(next), openPage: id => this.openPage(id, true),
         refresh: () => this.loadSection(null, this.view.bind(this)),
         pressHold: answer.view.kind === 'table' ? this.proposals?.pressHold : null,
+        sentences: createSentences && (host => createSentences({
+          host, page, section, wiki: this.wiki, pressHold: this.proposals?.pressHold,
+          renderSentences: (prose, facts) => appendWikiSentences(this, prose, facts),
+          readPage: (args, current) => this.view('knowledge_page', args, this.pageAbort.signal, current),
+          unavailable: () => this.pageUnavailable(),
+        })),
         controls: createControls && this.proposals && (slots => createControls({
           ...this.proposals, ...slots, wiki: this.wiki, page, section, writing: this.writing,
           read: this.read,
@@ -920,8 +928,8 @@ export class WikiPageFrame {
     }
     status.remove();
     this.sectionView.page = this.page;
-    this.sectionView.update(answer, Boolean(cursor), current);
-    this.restoreFactOpener(list, opener);
+    await this.sectionView.update(answer, Boolean(cursor), current, backgroundRead);
+    if (current()) this.restoreFactOpener(list, opener);
     return true;
   }
 
@@ -991,7 +999,9 @@ export class WikiPageFrame {
       const readSection = read ?? ((name, args) => this.view(name, args, controller.signal, current));
       const canPaint = () => current() && !(refresh && this.discussions?.unprotected);
       if ((!cursor || this.sectionView) &&
-          await this.loadConfiguredSection({ page, section, list, cursor, read: readSection, current: canPaint, status })) {
+          await this.loadConfiguredSection({
+            page, section, list, cursor, read: readSection, backgroundRead: read, current: canPaint, status,
+          })) {
         if (canPaint()) {
           if (placed) placed.hidden = false;
           if (refresh && this.card.cardSnapshot) await this.card.rereadCard(read);

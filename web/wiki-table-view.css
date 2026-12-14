@@ -89,3 +89,70 @@
 .wiki-table-offer-option dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .25rem .6rem; }
 .wiki-table-offer-option dt { color: var(--knowledge-muted); }
 .wiki-table-offer-option dd { margin: 0; overflow-wrap: anywhere; }
+
+.wiki-table-prose[hidden], .wiki-table-prose :is(p, button)[hidden] { display: none; }
+.wiki-table-sentences { margin: 0 0 .65rem; }
+
+@media (max-width: 480px) {
+  .wiki-records-table table, .wiki-records-table :is(thead, tbody) { display: block; }
+  .wiki-records-table tr {
+    display: grid;
+    grid-template-columns: minmax(7rem, 1.35fr);
+    grid-auto-columns: minmax(4.5rem, 1fr);
+    grid-auto-flow: column;
+  }
+  .wiki-records-table :is(th, td) { min-width: 0; padding: .35rem .5rem; }
+  .wiki-records-table thead th { grid-row: 1; }
+  .wiki-records-table thead th:nth-child(2) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .wiki-records-table thead th:nth-child(3) { border-inline-start: 1px solid var(--knowledge-line); }
+  .wiki-records-table tbody th { grid-area: 1 / 1; padding-block-end: 0; }
+  .wiki-records-table tbody td:nth-child(2) {
+    grid-area: 2 / 1;
+    padding-block-start: 0;
+    border-inline-start: 0;
+    color: var(--knowledge-muted);
+    font-size: .875rem;
+  }
+  .wiki-records-table tbody td:nth-child(n + 3) { grid-row: 1 / span 2; }
+  .wiki-records-table .wiki-table-values { row-gap: .2rem; }
+  .topic-knowledge .wiki-records-table :is(.wiki-table-link, .wiki-table-fact, .wiki-table-status) {
+    min-height: 44px;
+    min-width: min(44px, 100%);
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .topic-knowledge .wiki-records-table :is(.wiki-table-link, .wiki-table-fact, .wiki-table-status)::after {
+    content: none;
+  }
+}
+
+.topic-knowledge .wiki-records-table .wiki-table-status[data-status=record-status] {
+  color: var(--knowledge-muted);
+  border-color: var(--knowledge-line);
+}
+
+@media (max-width: 480px) {
+  .wiki-records-with-status :is(th, td):nth-child(n + 3):not(.wiki-record-status-column) { display: none; }
+  .wiki-records-with-status .wiki-record-status-column { border-inline-start: 1px solid var(--knowledge-line); }
+}
+
+.wiki-table-missing { color: var(--knowledge-muted); }
+
+.wiki-records-table, .wiki-table-prose { max-inline-size: 610px; }
+.wiki-records-table :is(th, td) { min-width: 0; overflow-wrap: break-word; }
+.topic-knowledge .wiki-records-table :is(.wiki-table-link, .wiki-table-fact, .wiki-table-status) {
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+.wiki-record-from-label { display: none; }
+@media (max-width: 480px) {
+  .wiki-records-table td:nth-child(2) .wiki-record-from-label { display: inline; }
+}

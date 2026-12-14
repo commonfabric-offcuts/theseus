@@ -502,6 +502,12 @@ class WikiPages(WikiNotes, WikiFactLinks):
         else:
             state_filter = "f.state='current'"
         query = PAGE_VALUES + f" AND {state_filter} AND f.workspace_id=:workspace"
+        page_subject = args.get("page_subject", False)
+        if type(page_subject) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Page subject must be true or false")
+        if page_subject:
+            params["page_subject"] = wiki_record_key(page["name"])
+            query += " AND wiki_record_key(f.subject)=:page_subject"
         if "fact_id" in args:
             params["fact"] = _identifier(args["fact_id"], "fact_id")
             query += " AND f.id=:fact"
