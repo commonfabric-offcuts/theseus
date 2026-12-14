@@ -392,7 +392,7 @@ main::after{content:"";display:block;height:var(--line-room,0px)}
 /* Topic settings: a dialog by the live conventions, sized to its few fields. */
 dialog#topic-settings{width:min(34rem,calc(100vw - 3rem));height:fit-content;max-height:calc(100dvh - 3rem);overflow:auto}
 .settings-body{min-height:100%;padding:1rem 1.25rem 1.25rem}.settings-header{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin-bottom:.75rem}.settings-header h2:focus{outline:none}
-.settings-section h3{font-size:.8rem;font-weight:600;color:var(--muted);margin:1rem 0 .4rem}.settings-section h3:first-child{margin-top:0}
+.settings-section h3{font-size:.8rem;font-weight:600;color:var(--muted);margin:1rem 0 .4rem}.settings-section h3:first-child{margin-top:0}.settings-section[data-wiki-reading]{margin-bottom:1.4rem}
 .settings-section .notice{margin:.75rem 0 0}.settings-section .notice.quiet{padding:0;background:none;border:0;color:var(--muted);font-size:.8rem}
 /* On the topic's own page its state is never cut short: in the subtitle its words wrap in a box. */
 .topic-subtitle .topic-state{margin-left:0;max-width:none;overflow:visible;white-space:normal;border-radius:.5rem}

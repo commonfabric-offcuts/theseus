@@ -40,6 +40,7 @@ export async function showWikiKeeps(host, wiki, { read, envelope, send, pendingA
     const form = doc.createElement('form');
     const input = doc.createElement('input');
     const save = doc.createElement('button');
+    const cancel = doc.createElement('button');
     input.type = 'text';
     input.setAttribute('aria-label', 'What this Wiki keeps');
     const pending = pendingActions.get(key);
@@ -48,8 +49,17 @@ export async function showWikiKeeps(host, wiki, { read, envelope, send, pendingA
     save.type = 'submit';
     save.className = 'wiki-control';
     save.textContent = pending ? 'Retry save' : 'Save';
+    // A phone has no Escape key.
+    cancel.type = 'button';
+    cancel.className = 'wiki-control';
+    cancel.textContent = 'Cancel';
+    cancel.disabled = Boolean(pending);
+    cancel.onclick = stop;
     form.className = 'wiki-keeps-line';
-    form.append(input, save);
+    const actions = doc.createElement('span');
+    actions.className = 'wiki-keeps-actions';
+    actions.append(save, cancel);
+    form.append(input, actions);
     line.hidden = true;
     line.after(form);
     input.focus();
@@ -77,7 +87,7 @@ export async function showWikiKeeps(host, wiki, { read, envelope, send, pendingA
       const request = pending ?? envelope({ operation_id: crypto.randomUUID(), kind: 'wiki.update',
         target: { wiki_id: wiki.id }, expected: { topic_revision: snapshot.topic_revision }, args: { keeps: input.value } });
       pendingActions.set(key, request);
-      busy = save.disabled = input.readOnly = true;
+      busy = save.disabled = cancel.disabled = input.readOnly = true;
       status.textContent = 'Saving Keeps…';
       try {
         const result = await wikiSettingReceipt(send, request);
@@ -104,7 +114,7 @@ export async function showWikiKeeps(host, wiki, { read, envelope, send, pendingA
         }
       } finally {
         busy = save.disabled = false;
-        input.readOnly = pendingActions.has(key);
+        input.readOnly = cancel.disabled = pendingActions.has(key);
       }
     };
   }

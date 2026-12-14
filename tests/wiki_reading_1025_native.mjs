@@ -123,6 +123,15 @@ try {
   await dialog.getByRole('button', { name: 'Off', exact: true, pressed: true }).waitFor();
   await phone.screenshot({ path: join(output, 'reading-390.png') });
   assert.equal((await mode()).mode, 'off');
+  await dialog.getByRole('button', { name: 'Close topic settings' }).tap();
+  await phone.getByRole('tab', { name: /^Knowledge/ }).tap();
+  await phone.getByRole('button', { name: /Rivera household/ }).first().tap();
+  const phoneKeeps = phone.locator('.wiki-keeps');
+  await phoneKeeps.getByRole('button', { name: 'Edit Keeps' }).tap();
+  await phoneKeeps.getByRole('textbox').fill('A draft to cancel');
+  await phoneKeeps.getByRole('button', { name: 'Cancel' }).tap();
+  await phoneKeeps.getByRole('textbox').waitFor({ state: 'detached' });
+  assert.equal((await settings()).wiki.keeps, 'Road trips and car service');
   const topic = await view('topic', { topic_id: 't1' });
   assert.equal(topic.participants.some(entry => (entry.actor_id ?? entry) === keeper), false);
   assert.equal(await nightly('nightly-after-off', 'A second nightly card.'), null);
