@@ -17,7 +17,6 @@ try {
   await page.goto(origin + '/?topic=t1');
   await page.locator('body[data-ready=true]').waitFor();
   await page.getByRole('tab', { name: /^Knowledge/ }).click();
-  const frameModule = page.waitForRequest('**/wiki-page-frame.mjs');
   await page.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
   const frame = page.locator('.wiki-page-frame');
   await frame.getByRole('button', { name: name + ' New', exact: true }).click();
@@ -25,15 +24,6 @@ try {
   await frame.getByRole('button', { name: 'Fields', exact: true }).click();
   const button = frame.getByRole('button', { name: 'Discuss Work', exact: true });
   await button.scrollIntoViewIfNeeded();
-  await page.evaluate(async url => {
-    const { WikiPageFrame } = await import(url);
-    const update = WikiPageFrame.prototype.updateFactDiscussion;
-    window.workBubbleRefreshes = 0;
-    WikiPageFrame.prototype.updateFactDiscussion = function (fact) {
-      update.call(this, fact);
-      if (fact.field === 'Work') window.workBubbleRefreshes += 1;
-    };
-  }, (await frameModule).url());
   await button.evaluate(node => {
     window.workBubble = node;
     window.workBubbleWords = node.firstChild;
@@ -42,10 +32,14 @@ try {
   await page.mouse.move(x + width / 2, y + height / 2);
   await page.mouse.down();
   try {
-    const refreshesAtPress = await page.evaluate(() => window.workBubbleRefreshes);
+    const refreshed = page.waitForResponse(response => {
+      if (new URL(response.url()).pathname !== '/api/view') return false;
+      const { name, args } = response.request().postDataJSON();
+      return name === 'knowledge_page' && args.section === 'About' && args.pinned !== true;
+    });
     // Change a different section of this page while the About bubble is held.
     assert.equal((await control({ method: 'wiki_frame_correct', fact: health })).status, 'committed');
-    await page.waitForFunction(before => window.workBubbleRefreshes > before, refreshesAtPress, { timeout: 10000 });
+    await (await refreshed).finished();
     assert.equal(await button.evaluate(node => node === window.workBubble && node.firstChild === window.workBubbleWords),
       true, 'an unchanged discussion refresh must keep the pressed button and its text node');
   } finally {

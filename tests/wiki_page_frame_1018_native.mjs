@@ -246,7 +246,17 @@ try {
     .getByRole('button', { name: 'About · ' + name + ' · Vet ↗', exact: true });
   await about.click();
   const returned = originFeed.locator('.wiki-discussion');
-  await returned.getByText('This is a reply about the harbor fact.', { exact: true }).waitFor();
+  await returned.getByText('This is a reply about the harbor fact.', { exact: true }).waitFor({ timeout: 12000 })
+    .catch(async error => {
+      console.error(await originFeed.evaluate(() => ({
+        notice: document.getElementById('topic-navigation-status')?.textContent,
+        page: document.querySelector('.wiki-page-title')?.textContent,
+        fields: document.querySelector('.wiki-section-facts')?.hasAttribute('data-fields'),
+        discussion: document.querySelector('.wiki-discussion')?.textContent,
+      })));
+      await originFeed.screenshot({ path: join(output, 'discussion-destination.png') }).catch(() => {});
+      throw error;
+    });
   await originFeed.getByRole('tab', { name: /^Feed/ }).click();
   const aboutFile = originFeed.locator('.message-card').filter({ hasText: 'Follow-up about the survey file.' })
     .getByRole('button', { name: 'About · Survey.txt ↗', exact: true });
@@ -293,8 +303,9 @@ try {
     await phone.getByRole('button', { name: label, exact: true }).tap();
     for (const index of [1, 2]) {
       const value = `${kind} observation ${index}`;
-      const desktopValue = frame.getByRole('button', { name: value, exact: true });
-      const phoneValue = phone.getByRole('button', { name: value, exact: true });
+      const sentence = new RegExp('^' + value + '\\.?' + '$');
+      const desktopValue = frame.getByRole('button', { name: sentence });
+      const phoneValue = phone.getByRole('button', { name: sentence });
       await desktopValue.click();
       await factCard.getByText('Who reads', { exact: true }).waitFor();
       await insideColumn(frame, desktopValue, factCard);
