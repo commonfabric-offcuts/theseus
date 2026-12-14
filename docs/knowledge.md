@@ -170,6 +170,9 @@ first. The header gives the set keeper, cadence, approval setting, last
 run and the effective research agent's ID and name when available. The
 weekly count includes facts the set keeper recorded on the Wiki's pages,
 or the configured researcher for a keeperless Wiki.
+Each returned open question includes its `topic_id` and `thread_count`
+for the same discussion control used on Wiki pages. The count comes from
+the reader's visible discussion roots and is batched with the Home read.
 Open questions show the latest linked current or
 disputed answer, up to three numbered readable sources, and the latest
 readable linked Find out dossier. A disputed answer is contested, a current

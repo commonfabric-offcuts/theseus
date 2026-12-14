@@ -4,6 +4,7 @@ import json
 import uuid
 
 from .contract import LIMITS, READABLE, Refusal, _identifier, _json
+from .data_subjects import fact_thread_counts
 from .delivery import _now_ms
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .invite import name_key
@@ -92,7 +93,7 @@ SOURCE_VISIBLE = """
 """
 
 QUESTION_ROWS = """
-    SELECT q.id,q.revision,q.subject,q.words,q.created_ms FROM knowledge_facts q INDEXED BY knowledge_page_facts
+    SELECT q.id,q.revision,q.subject,q.words,q.created_ms,q.topic_id FROM knowledge_facts q INDEXED BY knowledge_page_facts
     WHERE q.about=:home AND q.state='current' AND q.section=:section
       AND q.workspace_id=:workspace AND q.kind='question'
 """
@@ -176,7 +177,7 @@ RECORDED_BY_KEEPER = """
 
 
 def _question_view(row):
-    item = {key: row[key] for key in ("id", "revision", "subject", "words")}
+    item = {key: row[key] for key in ("id", "revision", "subject", "words", "topic_id")}
     answer = None
     if row["answer_id"] is not None:
         sources = []
@@ -364,11 +365,14 @@ class ResearchWikis:
         for key, (first_sql, after_sql, order_key, kind) in sections.items():
             sql = after_sql if after_id is not None else first_sql
             rows = db.execute(sql, dict(params, kind=kind)).fetchall()
+            counts = fact_thread_counts(db, actor, wiki["workspace_id"], [row["id"] for row in rows[:HOME_LIMIT]]) \
+                if key == "open_questions" else {}
             items, remaining = answer[key], section_bytes
             position = [wiki["id"], key, after, after_id]
             for row in rows[:HOME_LIMIT]:
                 if key == "open_questions":
                     item = _question_view(row)
+                    item["thread_count"] = counts.get(row["id"], 0)
                 else:
                     item = {name: value for name, value in dict(row).items() if name != order_key}
                 size = len(_json(item).encode("utf-8")) + bool(items)

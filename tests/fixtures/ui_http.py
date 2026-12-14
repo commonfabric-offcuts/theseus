@@ -1196,6 +1196,17 @@ def main():
                     elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_setup":
                         from wiki_research_home_1028 import research_home_fixture
                         answer = research_home_fixture(command, store, path, actor, sources[0]["id"])
+                    elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_questions":
+                        batch = request["batch"]
+                        answer = command("knowledge.wiki_questions", f"1142-questions-{batch}",
+                                         {"questions": [f"Survey question {batch}-{index}?"
+                                                        for index in range(request["count"])]},
+                                         {"wiki_id": request["wiki"]})
+                    elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_rename":
+                        target = {"wiki_id": request["wiki"]}
+                        revision = store().view(actor, "knowledge_wiki", target)["topic_revision"]
+                        answer = command("wiki.update", "1142-rename-wiki", {"name": request["name"]},
+                                         target, {"topic_revision": revision})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-frame-create", {

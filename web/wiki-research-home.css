@@ -52,7 +52,7 @@
   border-radius: 12px;
   overflow-wrap: anywhere;
 }
-.research-home-row > a {
+:is(.research-home-row, .research-home-open-card) > a {
   display: inline-block;
   margin-block-start: .4rem;
   font-size: .83rem;
@@ -82,6 +82,13 @@
 .research-home-chip[data-status=contested] {
   color: color-mix(in srgb, var(--knowledge-amber) 70%, var(--knowledge-ink));
 }
+.research-home-question-status {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+}
+.research-home-question-status > .wiki-discussion-button[data-quiet] { opacity: .75; }
+.research-home-open-card + .wiki-discussion { margin-block-start: .65rem; }
 
 .research-home-answer {
   margin: .4rem 0 0;
@@ -118,7 +125,7 @@
   gap: .45rem;
   margin-block-start: .65rem;
 }
-.research-home .research-home-row > .wiki-control { margin-block-start: .5rem; }
+.research-home :is(.research-home-row, .research-home-open-card) > .wiki-control { margin-block-start: .5rem; }
 
 /* A page or source: the whole row opens it. */
 .research-home-link {
