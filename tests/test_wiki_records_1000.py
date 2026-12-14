@@ -36,12 +36,16 @@ class WikiRecordsCase(ReaderCase):
         return self.store.view(actor, 'knowledge_wiki_setup', {'topic_id': 't1'})
 
     def test_setup_matches_wiki_create_access_and_allows_the_first_wiki(self):
-        self.assertEqual(self.setup(), {
-            'instance_id': 'test-instance', 'topic_id': 't1', 'can_create': True,
-            'research_agent': None, 'keepers': [],
-        })
-        self.assertTrue(self.setup('agent-a')['can_create'])
-        self.assertFalse(self.setup('agent-b')['can_create'])
+        setup = self.setup()
+        self.assertIsNone(setup['research_agent'])
+        self.assertEqual(setup['keepers'], [])
+        self.assertEqual([agent['id'] for agent in setup['researchers']], ['agent-a', 'agent-b'])
+        for actor, can_create in [('owner', True), ('agent-a', True), ('agent-b', False)]:
+            wikis = self.store.view(actor, 'knowledge_wikis', {'topic_id': 't1'})
+            self.assertEqual(wikis['items'], [])
+            self.assertIs(wikis['can_create'], can_create)
+            self.assertIs(self.setup(actor)['can_create'], can_create)
+        self.assertEqual(self.setup('agent-b')['researchers'], [])
         self.participation('outsider', True)
         self.rejected(self.setup('outsider'), 'FORBIDDEN')
         args = {'name': 'First Wiki', 'purpose': 'keeps'}
@@ -49,6 +53,22 @@ class WikiRecordsCase(ReaderCase):
         wiki = self.committed(self.command('wiki.create', args, {'topic_id': 't1'}))['wiki_id']
         self.assertIsNone(self.wiki(wiki)['wiki']['keeper_id'])
         self.assertEqual(self.setup()['keepers'], [])
+
+    def test_contents_names_keeper_and_reports_manager_access(self):
+        wiki = self.make_wiki(keeper=None)
+        args = {'wiki_id': wiki}
+        for actor, manages in [('owner', True), ('agent-a', True), ('agent-b', False)]:
+            view = self.store.view(actor, 'knowledge_wiki_contents', args)
+            self.assertIs(view['can_manage'], manages)
+            self.assertIsNone(view['wiki']['keeper_id'])
+            self.assertIsNone(view['wiki']['keeper_name'])
+        revision = self.topic_revision()
+        written = self.committed(self.command('wiki.update', {'keeper_id': 'agent-b'}, args,
+                                              {'topic_revision': revision}))
+        contents = self.store.view('agent-b', 'knowledge_wiki_contents', args)
+        self.assertEqual(contents['topic_revision'], written['topic_revision'])
+        self.assertEqual(contents['wiki']['keeper_id'], 'agent-b')
+        self.assertEqual(contents['wiki']['keeper_name'], self.setup()['keepers'][0]['name'])
 
     def test_setup_prefers_this_topic_and_rechecks_availability(self):
         self.sql("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('other','w1','Elsewhere','owner',1)")
@@ -65,6 +85,7 @@ class WikiRecordsCase(ReaderCase):
         self.assertEqual(set(before['research_agent']), {'id', 'name'})
         self.sql("UPDATE hosted_seats SET end_state='ended' WHERE id='setup-seat'")
         self.assertEqual(self.setup()['keepers'], [before['research_agent']])
+        self.assertEqual(self.setup()['researchers'], [before['research_agent']])
         self.sql("DELETE FROM workspace_members WHERE workspace_id='w1' AND actor_id='agent-a'")
         after = self.setup()
         self.assertEqual(after['keepers'], [])

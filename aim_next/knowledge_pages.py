@@ -4,11 +4,12 @@ import json
 import sqlite3
 import time
 import uuid
+from itertools import groupby
 
 from .contract import Refusal, _bounded_page, _identifier, _json, _page_size
 from .delivery import _now_ms
 from .invite import name_key
-from .knowledge import RECALL_SECONDS, _knowledge_result, _knowledge_text
+from .knowledge import RECALL_SECONDS, SOURCE_KINDS, SOURCE_REF_BYTES, _knowledge_result, _knowledge_text
 from .search_query import _words
 from .wiki_fact_links import PAGE_HAS_FACT_LINK, WikiFactLinks, resolve_fact_names
 from .wiki_notes import NOTES_PREFIX, WikiNotes
@@ -28,6 +29,15 @@ AFTER_VALUE = """
       AND (f.state>:state OR (f.state=:state AND
            (f.section>:section OR (f.section IS NOT NULL AND :section IS NULL) OR
             (f.section IS :section AND (f.created_ms<:created OR (f.created_ms=:created AND f.id>:id))))))
+"""
+PAGE_SOURCES = """
+    SELECT s.kind,s.ref,s.revision,coalesce(min(nullif(s.label,'')),'') AS label,count(*) AS uses
+    FROM knowledge_facts f INDEXED BY knowledge_page_facts
+    CROSS JOIN knowledge_sources s ON s.fact_id=f.id
+    WHERE f.about=:page AND f.state='current' AND f.workspace_id=:workspace
+      AND (s.kind,s.ref)>(:kind,:ref)
+    GROUP BY s.kind,s.ref,s.revision
+    ORDER BY s.kind,s.ref,s.revision DESC
 """
 DUPLICATE_FACTS = """
     SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.subject,f.words
@@ -54,7 +64,12 @@ def _placement(row):
 
 
 def page_cursor(view, cursor):
-    if view == "knowledge_page_kinds":
+    if view == "knowledge_page_sources":
+        if (not isinstance(cursor, list) or len(cursor) != 2 or cursor[0] not in SOURCE_KINDS
+                or not isinstance(cursor[1], str) or not cursor[1]
+                or len(cursor[1].encode("utf-8")) > SOURCE_REF_BYTES):
+            raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding Wiki sources response")
+    elif view == "knowledge_page_kinds":
         _knowledge_text(cursor, "Wiki kind cursor", required=True)
     elif (not isinstance(cursor, list) or len(cursor) != 4 or not isinstance(cursor[0], str)
           or (cursor[1] is not None and not isinstance(cursor[1], str))
@@ -255,7 +270,9 @@ class WikiPages(WikiNotes, WikiFactLinks):
         if before == after:
             return _knowledge_result(fact["id"], fact["revision"], False), []
         now = _now_ms()
-        replaced = self._replace_wiki_value(db, actor, envelope, page, field, fact["id"], now) if cardinality == "one" else []
+        replaced = []
+        if cardinality == "one" and fact["kind"] != "question":
+            replaced = self._replace_wiki_value(db, actor, envelope, page, field, fact["id"], now)
         db.execute("UPDATE knowledge_facts SET about=?,field=?,section=?,value=?,date_ms=?,revision=revision+1 WHERE id=?",
                    (page["id"], field, section, value, date, fact["id"]))
         result, affected = self._change_knowledge_fact(db, actor, envelope, fact, "placed",
@@ -270,14 +287,15 @@ class WikiPages(WikiNotes, WikiFactLinks):
             "SELECT 1 FROM knowledge_pages p "
             "JOIN knowledge_fields k ON k.topic_id=p.topic_id AND k.name_key=? AND k.cardinality='one' "
             "WHERE p.id=? AND EXISTS (SELECT 1 FROM knowledge_facts f "
-            "WHERE f.about=p.id AND f.state='current' AND f.field=k.name_key)",
+            "WHERE f.about=p.id AND f.state='current' AND f.field=k.name_key AND f.kind<>'question')",
             (fact["field"], fact["about"]),
         ).fetchone():
             raise Refusal("FIELD_OCCUPIED", "This one-value field already has a current fact. Correct that fact instead")
 
     def _replace_wiki_value(self, db, actor, envelope, page, field, fact_id, now):
+        # Questions can stay open beside a value until someone answers them.
         rows = db.execute("SELECT id,workspace_id,topic_id,revision,about FROM knowledge_facts "
-                          "WHERE about=? AND state='current' AND field=? AND id<>? LIMIT 2",
+                          "WHERE about=? AND state='current' AND field=? AND id<>? AND kind<>'question' LIMIT 2",
                           (page["id"], field, fact_id)).fetchall()
         if not rows:
             return []
@@ -299,6 +317,9 @@ class WikiPages(WikiNotes, WikiFactLinks):
         history = args.get("history", False)
         if type(history) is not bool:
             raise Refusal("INVALID_ARGUMENT", "History must be true or false")
+        sources = args.get("sources", False)
+        if type(sources) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Sources must be true or false")
         limit = _page_size({"limit": 20, **args})
         params = {"page": page["id"], "topic": page["topic_id"],
                   "workspace": page["workspace_id"], "limit": limit + 1}
@@ -315,14 +336,45 @@ class WikiPages(WikiNotes, WikiFactLinks):
             query += AFTER_VALUE
         rows = db.execute(query + " ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit", params).fetchall()
         names = resolve_fact_names(db, page["workspace_id"], rows[:limit])
+        actor_kind = self._actor_kind(db, actor) if sources else None
 
         def project(row):
             item = dict(row, names=names.get(row["fact_id"], []))
             del item["marked_names"]
+            if sources:
+                readable = self._knowledge_read_sources(db, actor, actor_kind, row["fact_id"], 1)
+                item["source"] = readable[0] if readable else None
             return item
 
         return _bounded_page({"instance_id": self.instance_id, "page": dict(page)}, rows, limit, project,
                              lambda row: [row["state"], row["section"], row["created_ms"], row["fact_id"]])
+
+    def _view_knowledge_page_sources(self, db, actor, args):
+        page = self._wiki_page(db, actor, args.get("page_id"))
+        actor_kind = self._actor_kind(db, actor)
+        limit = _page_size(args)
+        kind, ref = args.get("cursor") or ("", "")
+        rows = db.execute(PAGE_SOURCES, dict(page=page["id"], workspace=page["workspace_id"], kind=kind, ref=ref))
+        sources = []
+        # Count each cited revision only after checking its own access.
+        for _, revisions in groupby(rows, lambda row: (row["kind"], row["ref"])):
+            source, count = None, 0
+            for row in revisions:
+                uses = row["uses"]
+                fields = {key: row[key] for key in ("kind", "ref", "label", "revision")}
+                readable = self._knowledge_source(db, actor, actor_kind, fields)
+                if readable is not None:
+                    count += uses
+                    if source is None:
+                        source = readable
+                    elif not source["label"] and readable["label"]:
+                        source["label"] = readable["label"]
+            if source is not None:
+                sources.append(dict(source, count=count))
+                if len(sources) > limit:
+                    break
+        return _bounded_page({"instance_id": self.instance_id, "page_id": page["id"]}, sources, limit, dict,
+                             lambda row: [row["kind"], row["ref"]])
 
     def _view_knowledge_page_kinds(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))

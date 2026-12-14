@@ -95,6 +95,35 @@ class WikiViews:
         return {"kind": row["kind"], **_config(row["kind"], data),
                 "set_by": data.get("set_by"), "view_revision": data.get("view_revision", 1)}
 
+    @staticmethod
+    def _require_table_membership(db, wiki_id, page_id):
+        if not db.execute("SELECT 1 FROM knowledge_wiki_pages WHERE wiki_id=? AND page_id=?",
+                          (wiki_id, page_id)).fetchone():
+            raise Refusal("PAGE_STATE", "Choose a current page in this Wiki")
+
+    def _wiki_table_scope(self, db, actor, wiki, table):
+        if not isinstance(table, dict) or table.keys() != {"page_id", "section"}:
+            raise Refusal("INVALID_ARGUMENT", "Give the Table's page and section")
+        page = self._wiki_page(db, actor, table["page_id"], checked_workspace=wiki["workspace_id"])
+        if page["state"] != "current":
+            raise Refusal("PAGE_STATE", "Choose a current page in this Wiki")
+        self._require_table_membership(db, wiki["id"], page["id"])
+        section = _label(table["section"], "Section")
+        setting = self._page_view_setting(db, page["id"], section)
+        if setting is None or setting["kind"] != "table":
+            raise Refusal("INVALID_ARGUMENT", "Choose a section with a Table view")
+        return page, section, setting
+
+    def _table_research_agent(self, db, actor, wiki, page):
+        workspace = wiki["workspace_id"]
+        if page["workspace_id"] != workspace:
+            return None
+        researcher = (self._wiki_researcher(db, wiki) if wiki["mode"] == "learns"
+                      else self._eligible_research_agent(db, workspace))
+        if researcher is None or researcher["id"] == actor or self._closed(db, workspace) is not None:
+            return None
+        return dict(researcher)
+
     def _command_knowledge_page_view_set(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         required = {"section", "kind"}
@@ -221,7 +250,10 @@ class WikiViews:
             raise Refusal("REVISION_CONFLICT", "The Wiki view settings changed. Read its first page again.")
         after = cursor[1:] if cursor is not None else None
         if setting["kind"] == "table":
-            rows, project, key = self._read_page_table(db, actor, page, setting, args.get("wiki_id"), after, limit)
+            wiki = self._wiki(db, actor, args.get("wiki_id"))
+            self._require_table_membership(db, wiki["id"], page["id"])
+            answer["research_agent"] = self._table_research_agent(db, actor, wiki, page)
+            rows, project, key = self._read_page_table(db, actor, setting, wiki["id"], after, limit)
         else:
             rows, project, key = self._read_page_fact_view(db, actor, page, setting, section, after, limit)
         return _bounded_page(answer, rows, limit, project, lambda item: [setting["view_revision"], *key(item)])
@@ -264,7 +296,7 @@ class WikiViews:
 
         def project(row):
             item = dict(row, owner_id=owners.get(row["id"]),
-                        sources=self._knowledge_read_sources(db, actor, actor_kind, row, 1))
+                        sources=self._knowledge_read_sources(db, actor, actor_kind, row["id"], 1))
             item["fact_id"] = item.pop("id")
             return item
 
@@ -274,11 +306,7 @@ class WikiViews:
 
         return rows, project, key
 
-    def _read_page_table(self, db, actor, page, setting, wiki_id, cursor, limit):
-        wiki = self._wiki(db, actor, wiki_id)
-        if not db.execute(
-                "SELECT 1 FROM knowledge_wiki_pages WHERE wiki_id=? AND page_id=?", (wiki["id"], page["id"])).fetchone():
-            raise Refusal("PAGE_STATE", "Choose a current page in this Wiki")
+    def _read_page_table(self, db, actor, setting, wiki_id, cursor, limit):
         by_name = setting["order"] == "name"
         sort = "p.name_key" if by_name else "m.position"
         query = (f"SELECT p.id,p.name,p.kind,p.topic_id,p.workspace_id,{sort} AS sort_key "
@@ -286,7 +314,7 @@ class WikiViews:
                  "CROSS JOIN knowledge_pages p ON p.id=m.page_id "
                  "CROSS JOIN workspaces w ON w.id=p.workspace_id "
                  "WHERE m.wiki_id=:wiki AND p.state='current' AND " + RECALL_READABLE)
-        params = {"wiki": wiki["id"], "actor": actor}
+        params = {"wiki": wiki_id, "actor": actor}
         if "page_kind" in setting["filter"]:
             params["page_kind"] = name_key(setting["filter"]["page_kind"])
             query += " AND actor_name_key(p.kind)=:page_kind"
@@ -298,6 +326,7 @@ class WikiViews:
                 values = db.execute(
                     "SELECT id AS fact_id,coalesce(value,words) AS value FROM knowledge_facts "
                     "INDEXED BY knowledge_page_facts WHERE about=? AND state='current' AND workspace_id=? AND field=? "
+                    "AND kind<>'question' "
                     "ORDER BY section,created_ms DESC,id LIMIT ?",
                     (row["id"], row["workspace_id"], name_key(column), CELL_VALUES + 1),
                 ).fetchall()

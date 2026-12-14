@@ -1,0 +1,307 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { fixtureControl } from './fixture_control.mjs';
+
+const output = process.argv[2], engine = process.env.AIM_ENGINE ?? 'chromium';
+const { chromium, webkit } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
+await mkdir(output, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-new-wiki-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), engine,
+  checks: [], pageErrors: [], navigationReadCancellations: [] };
+let browser;
+try {
+  const { origin, actor } = await control({ method: 'ready' });
+  const view = (name, args) => control({ method: 'agent_view', actor, name, args });
+  browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  const desktop = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  const page = await desktop.newPage();
+  await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
+  const reads = [], modules = [];
+  let leaving = false;
+  const cancelLine = `Fetch API cannot load ${origin}/api/view due to access control checks.`;
+  const trackErrors = browserPage => browserPage.on('pageerror', error => {
+    const detail = error.stack ?? error.message;
+    if (engine === 'webkit' && leaving && detail.split('\n')[0] === cancelLine) {
+      report.navigationReadCancellations.push(detail);
+    } else report.pageErrors.push(detail);
+  });
+  trackErrors(page);
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/view') reads.push(request.postDataJSON().name);
+    if (path.endsWith('/wiki-new-wiki.mjs')) modules.push(path);
+  });
+  const leave = async action => {
+    leaving = true;
+    try { return await action(); }
+    finally { leaving = false; }
+  };
+  const site = async (target = page) => {
+    await leave(async () => {
+      await target.goto(origin + '/?topic=t1');
+      await target.locator('body[data-ready=true]').waitFor();
+    });
+    await target.getByRole('tab', { name: /^Knowledge/ }).click();
+    await target.getByRole('button', { name: '＋ New wiki…' }).waitFor();
+  };
+  page.setDefaultTimeout(12000);
+  await site();
+  assert.equal(reads.includes('knowledge_wiki_setup'), false);
+  assert.deepEqual(modules, []);
+  const open = page.getByRole('button', { name: '＋ New wiki…' });
+  const dialog = page.getByRole('dialog', { name: 'New wiki' });
+  const create = dialog.getByRole('button', { name: 'Create wiki' });
+  const frame = page.locator('.wiki-page-frame');
+  const openList = () => frame.getByRole('button', { name: '‹ Wikis' }).click();
+  const list = async () => (await view('knowledge_wikis', { topic_id: 't1' })).items;
+
+  await open.click();
+  await dialog.waitFor();
+  assert.equal(modules.length, 1);
+  assert.equal(reads.filter(name => name === 'knowledge_wiki_setup').length, 1);
+  assert.equal(await dialog.getByLabel('Name').evaluate(input => input === input.ownerDocument.activeElement), true);
+  assert.equal(await dialog.getByRole('status').evaluate(el => getComputedStyle(el).display), 'block');
+  assert.equal(await dialog.getByLabel('Who keeps it').inputValue(), '');
+  await dialog.getByRole('radio', { name: /Learns a subject/ }).check();
+  assert.equal(await dialog.getByLabel('Who researches').inputValue(), '');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const setup = await control({ method: 'wiki_new_researcher' });
+  assert.ok(setup.research_agent?.id);
+  assert.deepEqual(setup.keepers, []);
+  await open.click();
+  const keeper = dialog.getByLabel('Who keeps it');
+  assert.equal(await keeper.locator('option:checked').textContent(), 'No one yet');
+  assert.deepEqual(await keeper.selectOption(setup.research_agent.id), [setup.research_agent.id]);
+  await dialog.getByLabel('Name').fill('Household records');
+  await dialog.getByLabel('Keeps', { exact: true }).fill('Service dates and repair notes');
+  await page.screenshot({ path: join(output, 'keeps-1280.png') });
+  await create.click();
+  await frame.getByRole('heading', { name: 'Household records', exact: true }).waitFor();
+  const keeps = (await list()).find(wiki => wiki.name === 'Household records');
+  assert.equal(keeps.purpose, 'keeps');
+  const settings = (await view('knowledge_wiki', { wiki_id: keeps.id })).wiki;
+  assert.equal(settings.keeper_id, setup.research_agent.id);
+  assert.equal(settings.keeps, 'Service dates and repair notes');
+  report.checks.push('The first Keeps Wiki starts with No one yet and can save a ready teammate as keeper');
+
+  await openList();
+  await open.click();
+  assert.equal(await keeper.inputValue(), setup.research_agent.id);
+  await dialog.getByRole('radio', { name: /Learns a subject/ }).check();
+  assert.equal(await dialog.getByLabel('Who researches').inputValue(), setup.research_agent.id);
+  assert.equal(await dialog.getByLabel('Who researches').locator('option:checked').textContent(), setup.research_agent.name);
+  assert.equal(await dialog.getByLabel('Who researches').locator('option[value=""]').count(), 0);
+  assert.equal(await dialog.getByLabel('Question 1', { exact: true }).getAttribute('placeholder'), 'Ask a question');
+  await dialog.getByLabel('Name').fill('Tidal habitats');
+  await dialog.getByLabel('Question 1', { exact: true }).fill('Which grasses survive the spring tide?');
+  await dialog.getByRole('button', { name: '＋ Add', exact: true }).click();
+  await dialog.getByLabel('Question 2', { exact: true }).fill('When does the water reach the boardwalk?');
+  await dialog.getByLabel('How often').selectOption('nightly');
+  await dialog.getByLabel('Recording').selectOption('ask');
+  await dialog.getByLabel(/^Tell .* what to look into/).fill('Start with last year’s survey.');
+  assert.equal(await dialog.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(23, 29, 32)');
+  assert.equal(await dialog.getByLabel('Who researches').evaluate(el => getComputedStyle(el).appearance), 'none');
+  const actionBounds = await create.boundingBox();
+  const sheetBounds = await dialog.boundingBox();
+  assert.ok(actionBounds.y + actionBounds.height <= sheetBounds.y + sheetBounds.height);
+  await page.screenshot({ path: join(output, 'learns-1280.png') });
+
+  const creations = [], questionOps = [];
+  let rejectFirst = true, loseCreate = false, loseQuestions = false, interruptQuestions = false;
+  const lostReceipt = async (route, command) => {
+    const forwarded = await route.fetch();
+    const answer = await forwarded.json();
+    assert.equal(answer.status, 'committed', JSON.stringify(answer));
+    await route.fulfill({ response: forwarded, json: {
+      instance_id: command.instance_id, operation_id: command.operation_id, kind: command.kind,
+      status: 'unknown', recorded: false, error: { message: 'The confirmation was interrupted.' },
+    } });
+  };
+  await page.route('**/api/command', async route => {
+    const outgoing = route.request().postDataJSON();
+    if (outgoing.kind === 'wiki.create') {
+      creations.push(outgoing.operation_id);
+      if (loseCreate) {
+        loseCreate = false;
+        return lostReceipt(route, outgoing);
+      }
+    }
+    if (outgoing.kind !== 'knowledge.wiki_questions') return route.continue();
+    questionOps.push(outgoing.operation_id);
+    if (loseQuestions) {
+      loseQuestions = false;
+      return lostReceipt(route, outgoing);
+    }
+    if (interruptQuestions) {
+      interruptQuestions = false;
+      await route.fulfill({ json: { instance_id: outgoing.instance_id, operation_id: outgoing.operation_id,
+        kind: outgoing.kind, status: 'unknown', recorded: false, error: { message: 'The questions did not reach Theseus.' } } });
+      return;
+    }
+    if (!rejectFirst) return route.continue();
+    rejectFirst = false;
+    await route.fulfill({ json: { instance_id: outgoing.instance_id, operation_id: outgoing.operation_id,
+      kind: outgoing.kind, status: 'rejected', recorded: true, error: { message: 'The questions need a correction.' } } });
+  });
+  await create.click();
+  const retry = frame.getByRole('region', { name: 'Unsaved starting questions' });
+  const retryHeading = retry.getByRole('heading', { name: 'The wiki is made. 2 questions didn’t save' });
+  await retryHeading.waitFor();
+  assert.equal(await retryHeading.evaluate(el => getComputedStyle(el).color), 'rgb(235, 230, 222)');
+  await page.screenshot({ path: join(output, 'questions-retry-1280.png') });
+  assert.equal(await retry.getByLabel('Question 2', { exact: true }).inputValue(), 'When does the water reach the boardwalk?');
+  await retry.getByLabel('Question 2', { exact: true }).fill('At which tide is the boardwalk covered?');
+  await leave(() => page.getByRole('tab', { name: /^Feed/ }).click());
+  assert.equal(creations.length, 1);
+  await site();
+  await open.click();
+  assert.equal(await retry.getByLabel('Question 2', { exact: true }).inputValue(), 'At which tide is the boardwalk covered?');
+  const correctedQuestion = retry.getByLabel('Question 2', { exact: true });
+  await correctedQuestion.evaluate(input => {
+    input.addEventListener('input', () => {
+      const key = Object.keys(sessionStorage).find(name => name.startsWith('theseus-wiki-draft:'));
+      window.capturedWikiDraft = { key, value: sessionStorage.getItem(key) };
+    }, { once: true });
+  });
+  await correctedQuestion.fill('Which tides reach the boardwalk?');
+  const staleDraft = await page.evaluate(() => window.capturedWikiDraft);
+  assert.ok(staleDraft?.value);
+  await openList();
+  await page.waitForFunction(async key => {
+    const lock = 'theseus-notebook-writing:' + key.slice('theseus-wiki-draft:'.length);
+    return !(await navigator.locks.query()).held.some(entry => entry.name === lock);
+  }, staleDraft.key);
+
+  const secondTab = await desktop.newPage();
+  trackErrors(secondTab);
+  await site(secondTab);
+  await secondTab.getByRole('button', { name: '＋ New wiki…' }).click();
+  const otherRetry = secondTab.getByRole('region', { name: 'Unsaved starting questions' });
+  await otherRetry.getByLabel('Question 2', { exact: true }).fill('At which tide is the boardwalk covered?');
+  await secondTab.waitForFunction(key => sessionStorage.getItem(key) === null, staleDraft.key);
+  await leave(() => secondTab.close());
+
+  // Deliberately restore the tab backup that would survive an interrupted write.
+  await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), staleDraft);
+  await open.click();
+  assert.equal(await correctedQuestion.inputValue(), 'At which tide is the boardwalk covered?');
+  await retry.getByRole('button', { name: 'Try again' }).click();
+  await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  assert.equal(creations.length, 1);
+  assert.equal(questionOps.length, 2);
+  assert.notEqual(questionOps[0], questionOps[1]);
+  const research = (await list()).find(wiki => wiki.name === 'Tidal habitats');
+  assert.equal((await list()).filter(wiki => wiki.name === research.name).length, 1);
+  const researchSettings = (await view('knowledge_wiki', { wiki_id: research.id })).wiki;
+  assert.equal(researchSettings.keeper_id, setup.research_agent.id);
+  assert.equal(researchSettings.cadence, 'nightly');
+  assert.equal(researchSettings.approve_first, true);
+  assert.equal(researchSettings.keeps, 'Start with last year’s survey.');
+  const answers = await view('knowledge_research', { wiki_id: research.id, section: 'open_questions' });
+  assert.deepEqual(answers.open_questions.map(question => question.words).sort(),
+    ['At which tide is the boardwalk covered?', 'Which grasses survive the spring tide?']);
+  report.checks.push('Learns keeps corrected questions on reload, prefers a newer saved edit from another tab, and retries without a second Wiki');
+
+  await openList();
+  await open.click();
+  await dialog.getByRole('radio', { name: /Learns a subject/ }).check();
+  await dialog.getByLabel('Name').fill('Estuary seasons');
+  await dialog.getByLabel('Question 1', { exact: true }).fill('When do the plovers return?');
+  loseCreate = true;
+  loseQuestions = true;
+  await create.click();
+  const createFailure = dialog.getByRole('status').filter({ hasText: 'The confirmation was interrupted.' });
+  await createFailure.waitFor();
+  const failureBounds = await createFailure.boundingBox();
+  const retryActionBounds = await dialog.getByRole('button', { name: 'Try Create again' }).boundingBox();
+  assert.ok(failureBounds.y + failureBounds.height <= retryActionBounds.y);
+  assert.ok(failureBounds.y >= (await dialog.locator('footer').boundingBox()).y - 48);
+  await site();
+  await open.click();
+  await dialog.getByRole('button', { name: 'Try Create again' }).click();
+  await retry.getByText('The wiki is made. Check whether the questions saved.').waitFor();
+  assert.equal(await retry.getByLabel('Question 1', { exact: true }).isDisabled(), true);
+  await retry.getByRole('button', { name: 'Try again' }).click();
+  await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  assert.equal(creations.length, 3);
+  assert.equal(creations[1], creations[2]);
+  assert.equal(questionOps.length, 4);
+  assert.equal(questionOps[2], questionOps[3]);
+  const season = (await list()).filter(wiki => wiki.name === 'Estuary seasons');
+  assert.equal(season.length, 1);
+  const seasonQuestions = await view('knowledge_research', { wiki_id: season[0].id, section: 'open_questions' });
+  assert.deepEqual(seasonQuestions.open_questions.map(question => question.words), ['When do the plovers return?']);
+  report.checks.push('Lost Create and question receipts replay the exact original IDs and write each record once');
+
+  await openList();
+  await open.click();
+  await dialog.getByRole('radio', { name: /Learns a subject/ }).check();
+  await dialog.getByLabel('Name').fill('Marsh crossings');
+  await dialog.getByLabel('Question 1', { exact: true }).fill('Which bridges flood first?');
+  interruptQuestions = true;
+  await create.click();
+  await retry.getByText('The questions did not reach Theseus.').waitFor();
+  await control({ method: 'epoch', epoch: 'wiki-1027-restored', complete: false });
+  await site();
+  await open.click();
+  await retry.getByRole('button', { name: 'Try again' }).click();
+  await retry.getByRole('button', { name: 'Set aside saved questions' }).click();
+  const editable = retry.getByLabel('Question 1', { exact: true });
+  await editable.fill('Which footbridges flood during winter?');
+  await retry.getByRole('button', { name: 'Try again' }).click();
+  await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  assert.equal(creations.length, 4);
+  assert.equal(questionOps.length, 6);
+  assert.notEqual(questionOps[4], questionOps[5]);
+  const marsh = (await list()).filter(wiki => wiki.name === 'Marsh crossings');
+  assert.equal(marsh.length, 1);
+  const marshQuestions = await view('knowledge_research', { wiki_id: marsh[0].id, section: 'open_questions' });
+  assert.deepEqual(marshQuestions.open_questions.map(question => question.words), ['Which footbridges flood during winter?']);
+  report.checks.push('After an authority change, setting aside an unrecorded question request keeps the Wiki and editable questions');
+
+  await leave(() => page.close());
+  const phone = await browser.newPage({ viewport: { width: 390, height: 750 }, hasTouch: true, reducedMotion: 'reduce' });
+  trackErrors(phone);
+  await phone.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
+  await leave(async () => {
+    await phone.goto(origin + '/?topic=t1');
+    await phone.locator('body[data-ready=true]').waitFor();
+  });
+  await phone.getByRole('tab', { name: /^Knowledge/ }).click();
+  await phone.getByRole('button', { name: '＋ New wiki…' }).click();
+  const phoneDialog = phone.getByRole('dialog', { name: 'New wiki' });
+  await phoneDialog.getByRole('radio', { name: /Learns a subject/ }).check();
+  await phoneDialog.getByLabel('Name').fill('Tidal habitats');
+  await phoneDialog.getByLabel('Question 1', { exact: true }).fill('Which grasses survive the spring tide?');
+  const bounds = await phoneDialog.boundingBox();
+  assert.ok(Math.abs(bounds.width - 390) < 1 && Math.abs(bounds.height - 750) < 1, JSON.stringify(bounds));
+  assert.equal(await phoneDialog.locator('footer').evaluate(el => getComputedStyle(el).position), 'sticky');
+  await phone.screenshot({ path: join(output, 'learns-390.png') });
+  await phoneDialog.getByLabel('Name').press('Escape');
+  await phoneDialog.waitFor({ state: 'hidden' });
+  report.checks.push('The phone sheet fills the viewport with sticky actions and closes with Escape');
+  const paper = await browser.newPage({ viewport: { width: 900, height: 700 }, colorScheme: 'dark' });
+  await paper.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
+  trackErrors(paper);
+  await site(paper);
+  await paper.getByRole('button', { name: '＋ New wiki…' }).click();
+  const paperDialog = paper.getByRole('dialog', { name: 'New wiki' });
+  assert.equal(await paperDialog.evaluate(el => getComputedStyle(el).colorScheme), 'light');
+  await paper.screenshot({ path: join(output, 'keeps-paper-900.png') });
+  report.checks.push('The Paper sheet keeps its light controls with a dark system appearance');
+  assert.deepEqual(report.pageErrors, []);
+  report.passed = true;
+} catch (error) {
+  report.error = error.stack;
+  throw error;
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  report.fixture = await exit;
+  report.fixtureErrors = errors();
+  await writeFile(join(output, 'native.json'), JSON.stringify(report, null, 2));
+}
