@@ -63,6 +63,9 @@ try {
     await tableFrame.elementHandle());
   const desktopWidth = (await tableFrame.boundingBox()).width;
   assert.ok(desktopWidth <= 610, 'the visible desktop table is ' + desktopWidth + 'px wide');
+  const desktopOverflow = await tableFrame.locator('.wiki-table-scroll').evaluate(element =>
+    element.scrollWidth - element.clientWidth);
+  assert.ok(desktopOverflow <= 1, 'the sample records need ' + desktopOverflow + 'px of horizontal scrolling');
   await page.screenshot({ path: join(output, 'desktop-black.png') });
   const look = name => page.getByRole('button', { name, exact: true });
   await look('Paper').click();
