@@ -1021,8 +1021,8 @@ def main():
                         from fixtures.wiki_timeline_1012 import add_fact
                         answer = add_fact(command, request["page"], "permit", "Permit signed", request["day"])
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_rename":
-                        answer = command("knowledge.page_rename", "timeline-rename", {"name": request["name"]},
-                                         {"page_id": request["page"]})
+                        answer = command("knowledge.page_rename", "timeline-rename-" + request["step"],
+                                         {"name": request["name"]}, {"page_id": request["page"]})
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_remove_keeper":
                         topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
                         answer = command("wiki.update", "timeline-clear-keeper", {"keeper_id": None},

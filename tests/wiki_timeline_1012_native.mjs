@@ -89,7 +89,11 @@ try {
   await newFact.click();
   const card = frame.locator('.wiki-fact-card-host .knowledge-card');
   await card.getByRole('button', { name: 'Close' }).click();
-  await control({ method: 'wiki_timeline_rename', page: wikiPage, name: 'Pier redevelopment' });
+  const renamePage = async (step, name) => {
+    const result = await control({ method: 'wiki_timeline_rename', page: wikiPage, step, name });
+    assert.equal(result.status, 'committed');
+  };
+  await renamePage('milestones', 'Pier redevelopment');
   await frame.getByRole('heading', { name: 'Pier redevelopment' }).waitFor();
   await newFact.waitFor();
 
@@ -111,7 +115,7 @@ try {
     await Promise.all([
       page.waitForRequest(request => request.url().endsWith('/api/view') &&
         request.postDataJSON().name === 'knowledge_page_note_facts'),
-      control({ method: 'wiki_timeline_rename', page: wikiPage, name: 'Pier notes and milestones' }),
+      renamePage('notes', 'Pier notes and milestones'),
     ]);
     await frame.getByRole('heading', { name: 'Pier notes and milestones' }).waitFor();
     await Promise.all([page.waitForRequest(pagingRead), more.click()]);
@@ -133,7 +137,7 @@ try {
   await today.waitFor();
   assert.equal(await today.getAttribute('data-timeline-status'), 'next');
   await page.clock.setFixedTime(new Date(day + 86_400_000));
-  await control({ method: 'wiki_timeline_rename', page: wikiPage, name: 'Pier redevelopment' });
+  await renamePage('utc-rollover', 'Pier redevelopment');
   await frame.getByRole('heading', { name: 'Pier redevelopment' }).waitFor();
   await today.and(timeline.locator('li[data-timeline-status=done]')).waitFor();
   assert.equal(await tomorrow.getAttribute('data-timeline-status'), 'next');
