@@ -34,6 +34,10 @@ NOT_HELD = (
 )
 
 
+def _notes_pause_key(note_id, revision):
+    return f'wiki-notes-pause:{note_id}:{revision}'
+
+
 def write_page_links(db, actor, item_id, revision, body):
     if '?wiki_page=' not in body:
         return
@@ -205,7 +209,7 @@ class WikiNotes:
         )]
         affected = []
         if recipients:
-            key = 'wiki-notes-pause:' + note['id'] + ':' + str(note['revision'])
+            key = _notes_pause_key(note['id'], note['revision'])
             messages, affected = self._wiki_notes_notice(
                 db, actor, topic, page['id'], key, 'Writing paused on a Wiki Notes page.', recipients, [],
             )
@@ -229,13 +233,37 @@ class WikiNotes:
             db.execute('RELEASE wiki_notes_mentions')
         return result, affected
 
-    def _wiki_notes_notice(self, db, actor, topic, page_id, key, body, recipients, quotes):
+    def _tell_keeper_of_description(self, db, actor, wiki, topic, page_id, notes_id, revision):
+        if topic['archived'] or self._actor_kind(db, actor) != 'human':
+            return [], []
+        keeper = self._wiki_message_keeper(db, wiki)
+        if keeper is None or keeper['id'] == actor:
+            return [], []
+        db.execute('SAVEPOINT wiki_page_description')
+        try:
+            return self._wiki_notes_notice(
+                db, actor, topic, page_id, _notes_pause_key(notes_id, revision),
+                'Made this page from a description. Please offer facts from its Notes.',
+                [keeper['id']], [], wiki_id=wiki['id'],
+            )
+        except Refusal as error:
+            if error.code not in ('REPLY_PATH_UNAVAILABLE', 'INVALID_RECIPIENT'):
+                raise
+            db.execute('ROLLBACK TO wiki_page_description')
+            return [], []
+        finally:
+            db.execute('RELEASE wiki_page_description')
+
+    def _wiki_notes_notice(self, db, actor, topic, page_id, key, body, recipients, quotes, *, wiki_id=None):
         identity = 'm-' + hashlib.sha256(key.encode('utf-8')).hexdigest()[:32]
         if db.execute('SELECT 1 FROM messages WHERE id=?', (identity,)).fetchone():
             return [], []
         snapshot = self._writing(dict(body=body, addressees=recipients, intent='tell', quotes=quotes))
         message, affected = self._publish(db, actor, key, topic['id'], snapshot, record_only=True, message_id=identity)
-        self._record_subjects(db, actor, topic, message['message_id'], [{'kind': 'page', 'ref': page_id}])
+        subjects = [{'kind': 'page', 'ref': page_id}]
+        if wiki_id is not None:
+            subjects.append({'kind': 'wiki', 'ref': wiki_id})
+        self._record_subjects(db, actor, topic, message['message_id'], subjects)
         return [message['message_id']], affected
 
     def _publish_wiki_notes_mentions(self, db, actor, topic, page, note):

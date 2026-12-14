@@ -1,6 +1,7 @@
 import { replaceChanged } from './replace-changed.mjs';
 
 const pinReads = new WeakMap();
+const hasOpenEnd = words => !/[.!?…:;]["”’)]*$/.test(words.trim());
 
 // Facts read as one paragraph, and each sentence still opens its card. A button can't wrap inside a line.
 function addSentence(frame, fact, prose) {
@@ -11,12 +12,18 @@ function addSentence(frame, fact, prose) {
     paragraph.toggleAttribute('data-own-lines', ownLines);
     prose.append(paragraph);
   }
+  const marked = frame.factWords(fact, 'wiki-prose-sentence');
+  if (marked.matches('.wiki-fact-words')) {
+    marked.toggleAttribute('data-open-end', hasOpenEnd(fact.words));
+    paragraph.append(marked, ' ');
+    return;
+  }
   const sentence = frame.node('span', 'wiki-prose-sentence', fact.words);
   sentence.tabIndex = 0;
   sentence.setAttribute('role', 'button');
   sentence.setAttribute('aria-controls', frame.card.card.id);
   sentence.dataset.factId = fact.fact_id;
-  sentence.toggleAttribute('data-open-end', !/[.!?…:;]["”’)]*$/.test(fact.words.trim()));
+  sentence.toggleAttribute('data-open-end', hasOpenEnd(fact.words));
   sentence.onclick = () => {
     if (frame.doc.getSelection()?.isCollapsed !== false) frame.card.showCard(fact.fact_id, sentence);
   };
@@ -47,7 +54,7 @@ function fieldRow(frame, fact) {
   row.dataset.factRow = fact.fact_id;
   const field = frame.node('dt', 'wiki-field-label knowledge-small-caps', fact.field ?? fact.subject);
   const entry = frame.node('dd');
-  entry.append(frame.card.factButton({ ...fact, words: fact.value ?? fact.words }));
+  entry.append(frame.factWords({ ...fact, words: fact.value ?? fact.words }, 'wiki-value-words'));
   mountQuestion(frame, fact, entry, 'fields');
   frame.attachFactDiscussion(entry, fact);
   row.append(field, entry);
@@ -91,7 +98,7 @@ export function appendWikiSectionFacts(frame, list, section, facts, countedAt) {
   for (const fact of facts) {
     if (!fact.pinned && fact.answer_options) {
       const sentence = frame.node('div', 'wiki-section-fact wiki-prose-fact');
-      sentence.append(frame.card.factButton(fact));
+      sentence.append(frame.factWords(fact, 'wiki-question-words'));
       mountQuestion(frame, fact, sentence, 'read');
       prose.append(sentence);
     } else if (!fact.pinned) addSentence(frame, fact, prose);
@@ -164,7 +171,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       const key = frame.node('dt', 'wiki-field-label knowledge-small-caps', fact.field ?? fact.subject);
       key.prepend(mark);
       const entry = frame.node('dd');
-      entry.append(frame.card.factButton({ ...fact, words: fact.value ?? fact.words }));
+      entry.append(frame.factWords({ ...fact, words: fact.value ?? fact.words }, 'wiki-value-words'));
       frame.attachFactDiscussion(entry, fact);
       row.append(key, entry);
       if (fact.answer_options) row.classList.add('wiki-section-fact');

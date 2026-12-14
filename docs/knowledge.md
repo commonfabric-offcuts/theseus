@@ -335,6 +335,14 @@ the same placement and current revision changes nothing.
 Creating from Wiki Contents adds the page to that Wiki and makes its Notes in
 the same command. The Notes start with the optional instructions and their
 attachments. The photo, if present, must name an image in those attachments.
+A person's Create with text or an instruction attachment tells the Wiki's
+available keeper to propose facts from the saved Notes. This Tell records the
+Wiki and page as subjects and commits with the page. It uses the Notes pause
+identity for the saved revision, so a Live pause cannot tell the keeper twice.
+Create does not send Notebook mentions. A missing or unreachable keeper, an
+empty description, and an agent's Create leave out the Tell. The receipt
+reports whether the Tell was sent as `description_requested`. Review uses the
+existing Notes proposals for that description before the Notes change.
 An exact current name or a current name that begins with the same whole words
 requires `allow_duplicate: true`. Undo names the creator's recorded operation
 and retires both the page and its Notes together if they still match what was

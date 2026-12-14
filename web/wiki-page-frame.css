@@ -260,6 +260,7 @@
   clip-path: polygon(28% 3%, 75% 3%, 65% 37%, 83% 57%, 83% 65%, 56% 65%, 50% 100%, 44% 65%, 17% 65%, 17% 57%, 35% 37%);
 }
 .wiki-section-prose { padding-block: .15rem; }
+.wiki-section-prose .wiki-prose-sentence { font: inherit; white-space: inherit; }
 .wiki-prose-paragraph {
   max-width: 68ch;
   margin: 0 0 .9rem;
@@ -315,6 +316,50 @@
   .wiki-footer-summary { display: list-item; align-content: center; box-sizing: border-box; min-block-size: 44px; }
   .topic-knowledge .wiki-footer-items :is(a, .knowledge-fact-words) { min-height: 44px; align-content: center; }
 }
+.wiki-fact-words {
+  font: 1.0625rem/1.4 var(--knowledge-serif);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.topic-knowledge .wiki-fact-words .knowledge-fact-words,
+.topic-knowledge .wiki-fact-name {
+  display: inline;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  white-space: inherit;
+}
+.topic-knowledge .wiki-fact-name {
+  background: transparent;
+  color: var(--knowledge-accent);
+  text-decoration: underline dotted;
+  text-underline-offset: .2em;
+}
+.wiki-fact-name-anchor { position: relative; }
+.wiki-fact-name-popover {
+  position: absolute;
+  z-index: 2;
+  inset-inline-start: 0;
+  inset-block-start: 100%;
+  width: max-content;
+  max-inline-size: min(17rem, 70vw);
+  padding: .5rem .65rem;
+  border: 1px solid var(--knowledge-line);
+  border-radius: 8px;
+  background: var(--knowledge-paper);
+  color: var(--knowledge-ink);
+  font: .875rem/1.4 system-ui, sans-serif;
+  white-space: normal;
+}
+.wiki-create-links {
+  margin-block: .75rem;
+  padding: .7rem .85rem;
+  border: 1px solid var(--knowledge-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--knowledge-accent) 6%, var(--knowledge-paper));
+}
+.wiki-create-links[hidden] { display: none; }
+.wiki-create-links p { margin: 0 0 .35rem; }
 
 .wiki-notes-meta, .wiki-notes-intro {
   color: var(--knowledge-muted);
