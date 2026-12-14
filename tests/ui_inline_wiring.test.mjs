@@ -227,7 +227,10 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
       if (s === '[data-unreached]') return [...elements.values()].filter(el => 'unreached' in el.dataset);
       if (s === '[data-answer-feedback]') return [...new Set([...elements.values()].flatMap(el => el.querySelectorAll(s)))];
       return [];
-    }, querySelector: s => s.startsWith('meta') ? { content: 'fixture-session' } : get(s.slice(1)),
+    }, querySelector: s => {
+      if (s === 'dialog:modal') return null;
+      return s.startsWith('meta') ? { content: 'fixture-session' } : get(s.slice(1));
+    },
     addEventListener(name, fn, options) { events.push(['document-handler', name, fn, options]); },
     removeEventListener(name, fn) { const at = events.findIndex(([kind, n, f]) => kind === 'document-handler' && n === name && f === fn); if (at >= 0) events.splice(at, 1); },
     // The page's window, as a test may replace it, with the size watch the message bar keeps (message-menu.mjs).
