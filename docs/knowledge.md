@@ -460,6 +460,14 @@ fact list with `wiki_id` and an optional section. Core checks active
 membership and both outcomes each time the frame reads. Each of these reads
 runs only after entering Knowledge or opening a wiki.
 
+The Read mode of each Wiki tab starts with its pinned values, followed by
+the section's fact sentences. Fields is the complete field/value list for
+that section, including unpinned facts. Both presentations follow the
+same section cursor. The page footer counts readable dossiers when the page
+opens. Its Linked from and Mentioned in lists read on expansion, and all
+three lists follow their own view cursors. Mention links name the returned
+Notebook revision and dossier links name the returned topic and dossier.
+
 ## Dossiers into the Wiki
 
 `wiki.file_dossier` takes `{wiki_id, message_id}`, naming a Wiki and a

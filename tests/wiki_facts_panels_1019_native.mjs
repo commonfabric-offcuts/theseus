@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, engine = 'chromium'] = process.argv.slice(2);
+await mkdir(output, { recursive: true });
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-panels-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+const footerViews = new Set(['knowledge_page_dossiers', 'knowledge_page_linked_from', 'knowledge_page_mentions_in']);
+const report = {};
+let browser, page;
+try {
+  const { origin } = await control({ method: 'ready' });
+  const seeded = await control({ method: 'wiki_panels_setup' });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  const phone = engine === 'webkit';
+  for (const look of phone ? ['paper'] : ['black', 'paper']) {
+    page = await browser.newPage({
+      viewport: { width: phone ? 390 : 1280, height: 900 },
+      hasTouch: phone, isMobile: phone, colorScheme: look === 'black' ? 'dark' : 'light',
+    });
+    page.setDefaultTimeout(12000);
+    await page.addInitScript(mode => localStorage.setItem('theseus-look', mode), look);
+    const reads = [], modules = [], pageErrors = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname;
+      if (path === '/api/view') reads.push(request.postDataJSON());
+      if (path.endsWith('.mjs')) modules.push(path);
+    });
+    const press = locator => phone ? locator.tap() : locator.click();
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    assert.ok(!reads.some(call => call.name.startsWith('knowledge_')));
+    assert.ok(!modules.some(path => /wiki-(page-(frame|footer)|section-facts)/.test(path)));
+
+    await press(page.getByRole('tab', { name: /^Knowledge/ }));
+    await press(page.getByRole('button', { name: 'Harbor records', exact: true }));
+    const frame = page.locator('.wiki-page-frame');
+    await frame.getByRole('complementary', { name: 'Wiki Contents' }).waitFor();
+    assert.ok(!reads.some(call => footerViews.has(call.name)));
+    await press(frame.getByRole('button', { name: /^Main Harbor/ }));
+    const about = frame.getByRole('region', { name: 'About pinned facts' });
+    const prose = frame.locator('.wiki-section-prose');
+    const footer = frame.locator('.wiki-page-footer');
+    const dossiers = footer.getByText('Work on this (1 dossier ↗)', { exact: true });
+    await about.getByRole('button', { name: 'Every hour', exact: true }).waitFor();
+    assert.equal(await about.locator('.wiki-pinned-row').count(), 1);
+    assert.equal(await about.locator('.wiki-pin-mark').count(), 1);
+    await prose.getByRole('button', { name: 'Harbor ferries cross every hour.', exact: true }).waitFor();
+    await prose.getByRole('button', { name: 'Spare fuel is stored inland.', exact: true }).waitFor();
+    await dossiers.waitFor();
+    assert.deepEqual(reads.filter(call => footerViews.has(call.name)).map(call => call.name), ['knowledge_page_dossiers']);
+    report[look] = await about.evaluate(panel => {
+      const row = panel.querySelector('.wiki-pinned-row');
+      const outer = getComputedStyle(panel), inner = getComputedStyle(row);
+      return { radius: outer.borderRadius, padding: outer.paddingInlineStart, gap: inner.columnGap,
+        layout: inner.display, background: outer.backgroundColor, surface: getComputedStyle(panel.closest('.wiki-page-frame')).backgroundColor };
+    });
+    if (phone) await about.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(output, look + '-read.png'), animations: 'disabled' });
+
+    await press(about.getByRole('button', { name: 'All fields ›' }));
+    await about.waitFor({ state: 'hidden' });
+    const fields = frame.locator('.wiki-section-fields');
+    await fields.getByRole('button', { name: 'Every hour', exact: true }).waitFor();
+    await fields.getByRole('button', { name: 'Inland', exact: true }).waitFor();
+    assert.equal(await fields.locator('.wiki-field-row').count(), 2);
+    await press(frame.getByRole('tab', { name: 'Safety', exact: true }));
+    await fields.getByRole('button', { name: 'Weekdays', exact: true }).waitFor();
+    assert.equal(await fields.getByRole('button', { name: 'Every hour', exact: true }).count(), 0);
+    await press(frame.getByRole('button', { name: 'Read', exact: true }));
+    const safety = frame.getByRole('region', { name: 'Safety pinned facts' });
+    await safety.getByRole('button', { name: 'Weekdays', exact: true }).waitFor();
+    await prose.getByRole('button', { name: 'Who issues the storm warnings?', exact: true }).waitFor();
+    await prose.getByText('Not known yet', { exact: true }).waitFor();
+    await prose.getByRole('button', { name: 'Ask archivist', exact: true }).waitFor();
+    assert.equal(await safety.locator('.wiki-pinned-row').count(), 1);
+
+    await press(footer.getByText('Linked from', { exact: true }));
+    const more = footer.getByRole('button', { name: 'More linked facts', exact: true });
+    await more.waitFor();
+    assert.equal(await footer.getByRole('listitem').count(), 12);
+    await press(more);
+    await more.waitFor({ state: 'detached' });
+    const linkedFact = footer.getByRole('button', { name: 'The pier lantern flashes twice.', exact: true });
+    await linkedFact.waitFor();
+    assert.equal(await footer.getByRole('listitem').count(), 13);
+    await footer.getByText('Outer Pier', { exact: true }).waitFor();
+
+    await press(footer.getByText('Mentioned in', { exact: true }));
+    const mention = footer.getByRole('link', { name: 'Notebook harbor survey', exact: true });
+    const mentionURL = new URL(await mention.getAttribute('href'), origin);
+    assert.equal(mentionURL.searchParams.get('page'), seeded.note);
+    assert.equal(mentionURL.searchParams.get('revision'), '1');
+    await press(dossiers);
+    const dossier = footer.getByRole('link', { name: 'Read here', exact: true });
+    assert.equal(new URL(await dossier.getAttribute('href'), origin).searchParams.get('message'), seeded.message);
+    assert.equal(await footer.getByRole('link', { name: 'Read here', exact: true }).count(), 1);
+    await page.screenshot({ path: join(output, look + '-footer.png'), animations: 'disabled' });
+
+    await press(linkedFact);
+    const card = frame.getByRole('complementary', { name: 'Fact card' });
+    await card.getByText('The pier lantern flashes twice.', { exact: true }).waitFor();
+    await press(card.getByRole('button', { name: 'Close', exact: true }));
+    await press(frame.getByRole('button', { name: /^Outer Pier/ }));
+    await frame.getByRole('heading', { name: 'Outer Pier', exact: true }).waitFor();
+    assert.equal(await frame.locator('.wiki-page-footer').getByText('Notebook harbor survey', { exact: true }).count(), 0);
+    await frame.locator('.wiki-page-footer').getByText('Work on this (0 dossiers ↗)', { exact: true }).waitFor();
+    assert.deepEqual(pageErrors, []);
+    await page.close();
+  }
+  if (!phone) {
+    const { background: black, surface: blackSurface, ...blackLayout } = report.black;
+    const { background: paper, surface: paperSurface, ...paperLayout } = report.paper;
+    assert.deepEqual(blackLayout, paperLayout);
+    assert.notEqual(black, paper);
+    assert.notEqual(blackSurface, paperSurface);
+  }
+  await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+  console.log(engine + ': pinned panels, all section fields, question copy and all three footer reads passed.');
+} catch (error) {
+  console.error(errors());
+  await page?.screenshot({ path: join(output, 'failure.png'), timeout: 2000 }).catch(() => {});
+  throw error;
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  await exit;
+}
