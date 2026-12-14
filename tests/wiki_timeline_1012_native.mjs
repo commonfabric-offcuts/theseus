@@ -18,7 +18,7 @@ try {
   const day = Date.parse(new Date().toISOString().slice(0, 10));
   const { page: wikiPage, wiki, keeper } = await control({ method: 'wiki_timeline_setup', day });
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, hasTouch: engine === 'webkit', colorScheme: 'dark' });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, hasTouch: engine === 'webkit', colorScheme: 'dark', timezoneId: 'UTC' });
   page.setDefaultTimeout(12000);
   page.on('pageerror', error => report.pageErrors.push(error.message));
   page.on('request', request => {
@@ -54,6 +54,25 @@ try {
   assert.equal(await timeline.getByRole('link', { name: 'Survey plans' }).getAttribute('href'), 'https://example.com/survey');
   assert.equal(await timeline.getByText('Undated item').count(), 0);
   assert.equal(report.modules.length, 2);
+
+  const localPage = await browser.newPage({ timezoneId: 'America/Los_Angeles' });
+  try {
+    // At 6 or 7 PM in Los Angeles, it is already the next UTC day.
+    await localPage.clock.setFixedTime(new Date(day + 3 * 86_400_000 + 2 * 3_600_000));
+    await localPage.goto(origin + '/?topic=t1');
+    await localPage.locator('body[data-ready=true]').waitFor();
+    await localPage.getByRole('tab', { name: /^Knowledge/ }).click();
+    await localPage.getByRole('button', { name: 'Harbor Plan', exact: true }).click();
+    await localPage.getByRole('button', { name: /^Pier renovation/ }).click();
+    const marker = localPage.locator('.wiki-timeline li').filter({
+      has: localPage.getByRole('button', { name: 'Prepare the pier', exact: true }),
+    });
+    await marker.waitFor();
+    assert.equal(await marker.getAttribute('data-timeline-status'), 'next');
+    report.losAngelesEveningKeepsToday = true;
+  } finally {
+    await localPage.close();
+  }
   const more = frame.getByRole('button', { name: 'More rows', exact: true });
   const newFact = timeline.getByRole('button', { name: 'Permit signed' });
   const releasePage = Promise.withResolvers();
