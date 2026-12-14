@@ -41,7 +41,7 @@ try {
   const tabs = frame.getByRole('tablist', { name: 'Page sections' }).getByRole('tab');
   assert.deepEqual(await tabs.allTextContents(), ['What it is', 'Evidence', 'Sources', 'Notes']);
   const panel = frame.getByRole('tabpanel');
-  await panel.getByText('Tidal flow is the movement of water with the tides.').waitFor();
+  await panel.locator('.wiki-section-prose').getByText('Tidal flow is the movement of water with the tides.').waitFor();
   await press(tabs.getByText('Evidence', { exact: true }));
   const evidence = panel.getByRole('table');
   await evidence.waitFor();
@@ -60,15 +60,17 @@ try {
   await press(tabs.getByText('Evidence', { exact: true }));
   await claim.waitFor();
 
-  await page.goto(origin + '/?topic=t1&message=' + seeded.digest);
-  const review = page.getByRole('button', { name: 'Review contested', exact: true }).filter({ visible: true });
+  await page.goto(origin + '/?topic=t1');
+  const digest = page.locator('.message-card').filter({ hasText: '2 facts recorded' });
+  const review = digest.getByRole('button', { name: 'Review contested', exact: true });
   await review.waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Pause research', exact: true }).filter({ visible: true }).count(), 1);
+  assert.equal(await digest.getByRole('button', { name: 'Pause research', exact: true }).count(), 1);
   await press(review);
   const disputed = frame.locator(`[data-question-id="${seeded.contested}"]`)
     .getByRole('heading', { name: 'Did the inlet change?' });
   await disputed.waitFor();
-  assert.equal(await disputed.evaluate(heading => heading === document.activeElement), true);
+  await page.waitForFunction(id => document.activeElement.closest('[data-question-id]')?.dataset.questionId === id,
+    seeded.contested);
   assert.deepEqual(faults, []);
   await page.screenshot({ path: join(output, 'digest-contested.png') });
   console.log(`Concept links, four tabs and digest choice passed in ${engine} at ${width} ${look}.`);
