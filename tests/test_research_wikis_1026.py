@@ -4,6 +4,7 @@ import sqlite3
 from unittest.mock import patch
 
 from aim_next.contract import LIMITS, Refusal
+from aim_next.data_subjects import _FACT_THREAD_COUNTS
 from aim_next.research_wikis import (
     FRONTIER, FRONTIER_AFTER, HOME_PAGE, OPEN_QUESTIONS, OPEN_QUESTIONS_AFTER, READING_FIELDS,
     RECORDED_BY_KEEPER, RESEARCH_PAGES,
@@ -411,6 +412,20 @@ class ResearchWikiCase(ReaderCase):
         self.assertIsNone(self.home("agent-a")["open_questions"][0]["find_out"])
         self.rejected(self.store.view("outsider", "knowledge_research", {"wiki_id": self.wiki}), "FORBIDDEN")
 
+    def test_open_questions_report_scoped_discussion_counts(self):
+        first, second = [row["fact_id"] for row in self.committed(self.questions("Why?", "Where?"))["facts"]]
+        subjects = [{"kind": "fact", "ref": first}]
+        opening = self.committed(self.command("message.post", {
+            "body": "What evidence supports that answer?", "subjects": subjects,
+        }, {"topic_id": "t1"}))["message_id"]
+        self.committed(self.command("message.post", {
+            "body": "The survey explains it.", "subjects": subjects, "reply_to": opening,
+        }, {"topic_id": "t1"}))
+        for args in ({}, {"section": "open_questions"}):
+            rows = {item["id"]: item for item in self.home(**args)["open_questions"]}
+            self.assertEqual((rows[first]["topic_id"], rows[first]["thread_count"]), ("t1", 1))
+            self.assertEqual(rows[second]["thread_count"], 0)
+
     def test_sections_stay_bounded_and_read_through_existing_indexes(self):
         with sqlite3.connect(self.path) as db:
             db.row_factory = sqlite3.Row
@@ -424,7 +439,9 @@ class ResearchWikiCase(ReaderCase):
             many = []
             db.set_trace_callback(many.append)
             research = self.store._view_knowledge_research(db, "owner", {"wiki_id": self.wiki})
-            self.assertEqual(len(many), len(no_home))
+            self.assertEqual(len(many), len(no_home) + 1)
+            count_reads = [sql for sql in many if "ancestors(ref,id,parent)" in sql]
+            self.assertEqual(len(count_reads), 1)
             self.assertLessEqual(len(research["open_questions"]), 100)
             self.assertTrue(research["partial"]["open_questions"])
             args = {"actor": "owner", "agent": False, "home": home, "section": "Open questions", "workspace": "w1",
@@ -440,11 +457,15 @@ class ResearchWikiCase(ReaderCase):
                 ("SELECT p.id," + READING_FIELDS + RESEARCH_PAGES, {**args, "kind": "source"},
                  ["knowledge_wiki_contents", "knowledge_page_facts"]),
                 (RECORDED_BY_KEEPER, args, ["knowledge_history_actor"]),
+                (_FACT_THREAD_COUNTS, {**args, "kind": "fact", "refs": '["question"]', "held_after": None},
+                 ["message_data_subject_ref"]),
             ):
                 with self.subTest(query=query[:80]):
                     details = "\n".join(row["detail"] for row in db.execute("EXPLAIN QUERY PLAN " + query, parameters))
                     for index in indexes:
                         self.assertRegex(details, r"SEARCH .*" + index, details)
+                    if query == _FACT_THREAD_COUNTS:
+                        self.assertNotRegex(details, r"SCAN (?:f|s|m|p|h)\b", details)
 
     def test_byte_and_row_cuts_keep_every_question_in_key_order(self):
         seeded = self.committed(self.questions(*(f"Question {idx}?" for idx in range(100))))["facts"]

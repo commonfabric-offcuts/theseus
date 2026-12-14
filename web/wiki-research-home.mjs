@@ -31,9 +31,9 @@ export function loadResearchHomeStyle(doc) {
 
 export class ResearchHome {
   constructor({ host, wikiId, workspaceId, read, current, envelope, send, pendingActions,
-    openSource, openPage, refreshContents }) {
+    openSource, openPage, refreshContents, discussions }) {
     Object.assign(this, { host, wikiId, workspaceId, read, current, envelope, send, pendingActions,
-      openSource, openPage, refreshContents });
+      openSource, openPage, refreshContents, discussions });
     this.doc = host.ownerDocument;
     const binding = envelope({ expected: {} });
     this.pendingKey = JSON.stringify(['research-home', binding.instance_id, binding.expected.authority, wikiId]);
@@ -59,7 +59,7 @@ export class ResearchHome {
       panel.append(heading, rows, more);
       panel.hidden = true;
       this.host.append(panel);
-      this.groups.set(key, { panel, rows, more, empty, items: new Map(), cursor: null });
+      this.groups.set(key, { panel, rows, more, empty, items: new Map(), cursor: null, pages: 1 });
     }
     const attempt = this.pendingActions.get(this.pendingKey);
     if (attempt?.promise) {
@@ -110,9 +110,30 @@ export class ResearchHome {
   async loadHome(read) {
     if (!this.snapshot) this.loadStatus.textContent = 'Loading Research Home…';
     const request = this.request = Symbol();
+    const current = () => this.active() && request === this.request;
+    const countedAt = this.discussions?.nextCountRead();
     try {
       const result = await this.view({ wiki_id: this.wikiId }, read);
-      if (!this.active() || request !== this.request) return;
+      if (!current()) return;
+      const questions = this.groups.get('open_questions');
+      const active = this.discussions?.active;
+      const openQuestion = active && questions.rows.contains(active.host) ? active.subject.ref : null;
+      const questionMissing = () => openQuestion && !result.open_questions.some(question => question.id === openQuestion);
+      let pages = 1;
+      while (result.next_cursor.open_questions && (pages < questions.pages ||
+          (pages === questions.pages && questionMissing()))) {
+        const cursor = result.next_cursor.open_questions;
+        const next = await this.view({ wiki_id: this.wikiId, section: 'open_questions', cursor }, read);
+        if (!current()) return;
+        result.open_questions.push(...next.open_questions);
+        const returned = next.next_cursor.open_questions;
+        result.next_cursor.open_questions = JSON.stringify(returned) === JSON.stringify(cursor) ? null : returned;
+        pages++;
+      }
+      if (result.next_cursor.open_questions && questionMissing() && this.discussions.active === active) {
+        if (!await this.discussions.fold(false) || !current()) return;
+      }
+      questions.pages = pages;
       const snapshot = JSON.stringify(result);
       this.loadStatus.textContent = '';
       if (snapshot === this.snapshot) return;
@@ -124,19 +145,21 @@ export class ResearchHome {
         for (const [key, group] of this.groups) {
           group.items = new Map(result[key].map(row => [row.id, row]));
           group.cursor = result.next_cursor[key];
-          this.paintGroup(key, group);
+          this.paintGroup(key, group, countedAt);
         }
       });
       this.paintAction();
     } catch (error) {
       if (!this.active() || request !== this.request) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
+        this.discussions?.closeIn(this.host, true);
         this.header.replaceChildren();
         this.headerDrawn = null;
         this.snapshot = null;
         for (const group of this.groups.values()) {
           group.items.clear();
           group.drawn = null;
+          group.pages = 1;
           group.rows.replaceChildren();
           group.panel.hidden = true;
         }
@@ -185,18 +208,26 @@ export class ResearchHome {
     return node;
   }
 
-  paintGroup(key, group) {
+  get discussionRows() { return this.groups.get('open_questions').rows; }
+
+  paintGroup(key, group, countedAt) {
     group.panel.hidden = false;
     // An unchanged row stays in the page: rebuilding it under a press would lose the press.
     const drawn = group.drawn;
     group.drawn = new Map([...group.items.values()].map(item => {
-      const words = JSON.stringify([item, this.hasResearcher]), kept = drawn?.get(item.id);
+      const kept = drawn?.get(item.id);
+      if (key === 'open_questions') return [item.id, this.drawQuestion(item, kept, countedAt)];
+      const words = JSON.stringify([item, this.hasResearcher]);
       return [item.id, kept?.words === words ? kept : { words, row: this.item(key, item) }];
     }));
     const rows = [...group.drawn.values()].map(entry => entry.row);
     if (!rows.length && !group.cursor) rows.push(this.node('li', 'research-home-empty', group.empty));
     const remaining = new Set(rows);
-    for (const row of [...group.rows.children]) if (!remaining.has(row)) row.remove();
+    for (const row of [...group.rows.children]) {
+      if (remaining.has(row)) continue;
+      this.discussions?.closeIn(row, true);
+      row.remove();
+    }
     rows.forEach((row, index) => {
       if (group.rows.children[index] !== row) group.rows.insertBefore(row, group.rows.children[index] ?? null);
     });
@@ -221,34 +252,71 @@ export class ResearchHome {
     const head = this.node('div', 'research-home-question-head');
     head.append(this.node('h4', 'research-home-question', words));
     row.append(head);
-    if (key === 'frontier') {
-      row.classList.add('research-home-frontier');
-      if (item.why) head.append(this.node('p', 'research-home-description', item.why));
-      const actions = this.node('div', 'research-home-actions');
-      actions.append(this.actionButton('Drop', 'drop', item), this.actionButton('Keep', 'keep', item));
-      row.append(actions);
-      return row;
+    row.classList.add('research-home-frontier');
+    if (item.why) head.append(this.node('p', 'research-home-description', item.why));
+    const actions = this.node('div', 'research-home-actions');
+    actions.append(this.actionButton('Drop', 'drop', item), this.actionButton('Keep', 'keep', item));
+    row.append(actions);
+    return row;
+  }
+
+  drawQuestion(item, kept, countedAt) {
+    const { thread_count, message_count, unread_count, ...card } = item;
+    const words = JSON.stringify([card, this.hasResearcher]);
+    const label = item.words || item.subject;
+    const count = message_count ?? thread_count ?? 0;
+    const entry = kept ?? { row: this.node('li', 'research-home-row'), content: null };
+    if (!kept) {
+      entry.row.dataset.questionId = entry.row.dataset.factRow = item.id;
+      entry.subject = {
+        kind: 'fact', ref: item.id, topicId: item.topic_id, label, count, unread: unread_count,
+      };
+      entry.button = this.discussions?.attach(entry.row, entry.subject);
+      if (entry.button) entry.button.dataset.researchFocus = 'question-discussion:' + item.id;
     }
+    if (entry.item !== item) {
+      entry.subject.label = label;
+      if (entry.button) this.discussions.paintCount(entry.button, count, label, countedAt);
+      entry.item = item;
+    }
+    if (entry.words !== words) {
+      const content = this.questionContent(item, label, entry.button);
+      if (entry.content) entry.content.replaceWith(content);
+      else entry.row.prepend(content);
+      entry.content = content;
+      entry.words = words;
+    }
+    return entry;
+  }
+
+  questionContent(item, words, discussion) {
+    const content = this.node('div', 'research-home-open-card');
+    const head = this.node('div', 'research-home-question-head');
+    head.append(this.node('h4', 'research-home-question', words));
+    content.append(head);
     const count = item.answer?.source_count;
     const answered = Number.isInteger(count)
       ? `Answered · ${count.toLocaleString()} ${count === 1 ? 'source' : 'sources'}` : 'Answered';
     const status = { answered, contested: 'Contested', in_progress: 'In progress', open: 'Open' }[item.status];
     const chip = this.node('span', 'research-home-chip', status);
     chip.dataset.status = item.status;
-    head.append(chip);
+    const actions = this.node('div', 'research-home-question-status');
+    actions.append(chip);
+    if (discussion) actions.append(discussion);
+    head.append(actions);
     if (item.answer) {
       const answer = this.node('p', 'research-home-answer', item.answer.words);
       for (const source of item.answer.sources) answer.append(this.sourceNumber(source));
       const others = count - item.answer.sources.length;
       if (others > 0) answer.append(this.node('sup', 'research-home-source', '+' + others));
-      row.append(answer);
+      content.append(answer);
     }
     if (item.find_out) {
-      row.append(this.dossier('Find out dossier ↗', item.find_out));
+      content.append(this.dossier('Find out dossier ↗', item.find_out));
     } else if (item.status === 'open' && this.hasResearcher) {
-      row.append(this.actionButton('Find out', 'find', item));
+      content.append(this.actionButton('Find out', 'find', item));
     }
-    return row;
+    return content;
   }
 
   sourceNumber(source) {
@@ -281,13 +349,15 @@ export class ResearchHome {
     if (!cursor || group.more.disabled) return;
     group.more.disabled = true;
     const snapshot = this.snapshot;
+    const countedAt = this.discussions?.nextCountRead();
     try {
       const next = await this.view({ wiki_id: this.wikiId, section: key, cursor });
       if (!this.active() || snapshot !== this.snapshot) return;
       for (const row of next[key]) group.items.set(row.id, row);
+      group.pages++;
       const returned = next.next_cursor[key];
       group.cursor = JSON.stringify(returned) === JSON.stringify(cursor) ? null : returned;
-      this.preserveFocus(() => this.paintGroup(key, group));
+      this.preserveFocus(() => this.paintGroup(key, group, countedAt));
       this.paintAction();
     } catch (error) {
       if (!this.active() || snapshot !== this.snapshot) return;
