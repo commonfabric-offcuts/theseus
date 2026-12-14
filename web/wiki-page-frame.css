@@ -538,6 +538,14 @@ body:has(.wiki-proposal-queue, .wiki-page-offer) .wiki-proposal-notice { bottom:
 }
 :root[data-look=black] .wiki-view-edit :is(input, select) { color-scheme: dark; }
 :root[data-look=paper] .wiki-view-edit :is(input, select) { color-scheme: light; }
+/* Safari gives a native menu its own height, so draw the arrow here. */
+.wiki-view-edit select {
+  appearance: none;
+  padding-inline-end: 1.75rem;
+  background:
+    linear-gradient(45deg, transparent 50%, currentColor 50%) calc(100% - .9rem) 50% / .3rem .3rem no-repeat,
+    linear-gradient(-45deg, transparent 50%, currentColor 50%) calc(100% - .6rem) 50% / .3rem .3rem no-repeat;
+}
 .wiki-view-edit :is(input, select):focus-visible { outline: 2px solid var(--knowledge-accent); outline-offset: 1px; }
 .wiki-view-edit option { color: CanvasText; background: Canvas; }
 .wiki-view-edit .wiki-view-actions { justify-content: flex-end; }

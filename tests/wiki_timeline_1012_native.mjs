@@ -201,10 +201,21 @@ try {
 
   await page.evaluate(() => { document.documentElement.dataset.look = 'paper'; });
   await press(editView);
-  assert.ok(await viewForm.locator('input, select').evaluateAll(fields => fields.every(field => {
+  const phoneFields = await viewForm.locator('input, select').evaluateAll(fields => fields.map(field => {
     const style = getComputedStyle(field);
-    return field.getBoundingClientRect().height >= 44 && style.fontSize === '16px' && style.colorScheme === 'light';
-  })));
+    return {
+      name: field.name,
+      height: field.getBoundingClientRect().height,
+      fontSize: style.fontSize,
+      colorScheme: style.colorScheme,
+    };
+  }));
+  assert.deepEqual(phoneFields.map(field => field.name), ['order', 'field', 'from', 'through']);
+  for (const { name, height, fontSize, colorScheme } of phoneFields) {
+    assert.ok(height >= 44, `${name} touch target is ${height}px tall`);
+    assert.equal(fontSize, '16px', name);
+    assert.equal(colorScheme, 'light', name);
+  }
   await page.screenshot({ path: join(output, 'timeline-edit-phone.png') });
   await press(viewForm.getByRole('button', { name: 'Cancel', exact: true }));
   const ask = frame.getByRole('button', { name: 'Ask ' + keeperName + ' to change it…', exact: true });
