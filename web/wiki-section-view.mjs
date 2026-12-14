@@ -10,8 +10,10 @@ const dateInput = value => {
 };
 
 export class WikiSectionView {
-  constructor({ host, render, more, page, section, card, tellArchivist, canTellArchivist, keeperName, tellUnavailable, refresh }) {
-    Object.assign(this, { host, render, more, page, section, card, tellArchivist, refresh });
+  constructor({ host, render, beforePaint, questionControls, recoverQuestions, more, page, section, card,
+    tellArchivist, canTellArchivist, keeperName, tellUnavailable, refresh }) {
+    Object.assign(this, { host, render, beforePaint, questionControls, recoverQuestions, more, page, section,
+      card, tellArchivist, refresh });
     const bar = this.node('div', 'wiki-view-bar');
     this.heading = this.node('h3', 'knowledge-small-caps', section);
     this.gear = this.node('div', 'wiki-view-gear');
@@ -77,28 +79,30 @@ export class WikiSectionView {
     return button;
   }
 
-  update(answer, append) {
+  update(answer, append, day) {
     const { view, items, next_cursor } = answer;
     const changed = this.view?.view_revision !== view.view_revision;
     const rows = append ? [...this.items, ...items] : items;
-    const now = view.kind === 'timeline' ? new Date() : null;
-    const today = now && Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const today = this.timelineDay = view.kind === 'timeline' ? day : null;
     const snapshot = JSON.stringify([view, rows, next_cursor, today]);
     if (snapshot !== this.snapshot) {
       this.snapshot = snapshot;
       this.view = view;
       this.items = rows;
       this.cursor = next_cursor;
-      const focused = this.body.contains(this.host.ownerDocument.activeElement)
-        ? this.host.ownerDocument.activeElement.dataset.factId : null;
+      const active = this.host.ownerDocument.activeElement;
+      const focused = this.body.contains(active) ? active : null;
       this.render({
         host: this.body, view, items: rows, hasMore: Boolean(next_cursor), today,
         openFact: (id, opener) => this.card.showCard(id, opener),
         openSource: (source, opener) => this.card.openSource(source, opener),
         addSources: (host, sources) => this.card.addSources(host, sources),
+        questionControls: this.questionControls,
       });
-      if (focused) [...this.body.querySelectorAll('[data-fact-id]')]
-        .find(button => button.dataset.factId === focused)?.focus({ preventScroll: true });
+      this.recoverQuestions?.(this.body);
+      if (focused?.isConnected) focused.focus({ preventScroll: true });
+      else if (focused?.dataset.factId) [...this.body.querySelectorAll('[data-fact-id]')]
+        .find(button => button.dataset.factId === focused.dataset.factId)?.focus({ preventScroll: true });
     }
     if (changed) this.showSettings();
     this.moreButton.hidden = !next_cursor;

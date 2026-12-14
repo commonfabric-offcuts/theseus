@@ -759,7 +759,11 @@ export class WikiPageFrame {
   }
 
   async loadConfiguredSection({ page, section, list, cursor, read, current, status }) {
-    const args = { wiki_id: this.wiki.id, page_id: page.id, section, ...(cursor ? { cursor } : {}) };
+    const now = new Date();
+    const today = (cursor ? this.sectionView?.timelineDay : null) ??
+      Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const args = { wiki_id: this.wiki.id, page_id: page.id, section, timeline_day_ms: today,
+      ...(cursor ? { cursor } : {}) };
     const answer = await read('knowledge_page_view', args);
     if (!current()) return true;
     if (answer.page_id !== page.id || answer.section !== section) {
@@ -781,11 +785,15 @@ export class WikiPageFrame {
       this.clearSectionView();
     }
     if (!this.sectionView) {
-      const [{ WikiSectionView }, { renderView }] = await Promise.all([import('./wiki-section-view.mjs'), renderer()]);
+      const [{ WikiSectionView }, { renderView, beforeViewPaint }] = await Promise.all([import('./wiki-section-view.mjs'), renderer()]);
       if (!current() || this.discussions?.closeIn(list) === false) return true;
       this.sectionSnapshot = null;
       this.sectionView = new WikiSectionView({
-        host: list, render: renderView, page, section, card: this.card,
+        host: list, render: renderView, beforePaint: beforeViewPaint, page, section, card: this.card,
+        ...(answer.view.kind === 'timeline' && {
+          questionControls: fact => this.questionControls(fact, true),
+          recoverQuestions: host => this.recoverQuestionActions(host, true),
+        }),
         tellArchivist: this.tellArchivist.bind(this), canTellArchivist: this.canTellArchivist(page),
         keeperName: this.wiki.keeper?.name,
         tellUnavailable: page.topic_id !== this.wiki.topic_id ? sharedPageTellHint : null,
@@ -793,9 +801,12 @@ export class WikiPageFrame {
         refresh: () => this.loadSection(null, this.view.bind(this)),
       });
     }
+    const view = this.sectionView;
+    if (view.beforePaint) await view.beforePaint(this.doc);
+    if (!current() || this.sectionView !== view) return true;
     status.remove();
-    this.sectionView.page = page;
-    this.sectionView.update(answer, Boolean(cursor));
+    view.page = page;
+    view.update(answer, Boolean(cursor), today);
     return true;
   }
 
@@ -959,15 +970,18 @@ export class WikiPageFrame {
     this.discussions?.attach(item, {
       kind: 'fact', ref: fact.fact_id, topicId: fact.topic_id, label: fact.field ?? fact.subject, count: fact.thread_count,
     });
-    if (fact.answer_options && this.proposals) {
-      let row = this.questionRows.get(fact.fact_id);
-      if (!row) {
-        row = new WikiQuestionRow(this, fact);
-        this.questionRows.set(fact.fact_id, row);
-      } else row.update(fact, false);
-      item.append(row.root);
-    }
+    if (fact.answer_options && this.proposals) item.append(this.questionControls(fact));
     return item;
+  }
+
+  questionControls(fact, timeline = false) {
+    if (!this.proposals) return null;
+    let row = this.questionRows.get(fact.fact_id);
+    if (!row) {
+      row = new WikiQuestionRow(this, fact, timeline);
+      this.questionRows.set(fact.fact_id, row);
+    } else row.update(fact, false, timeline);
+    return row.root;
   }
 
   updateFactDiscussion(fact, countedAt) {
@@ -1025,11 +1039,12 @@ export class WikiPageFrame {
     return true;
   }
 
-  recoverQuestionActions(list) {
+  recoverQuestionActions(list, timeline = false) {
     for (const { question, scope } of this.proposals?.pendingActions.values() ?? []) {
-      if (scope?.wiki !== this.wiki.id || scope.page !== this.pageId) continue;
+      if (scope?.wiki !== this.wiki.id || scope.page !== this.pageId ||
+          (timeline && question.section !== this.section)) continue;
       if (!this.questionRows.has(question.fact_id)) {
-        this.questionRows.set(question.fact_id, new WikiQuestionRow(this, question));
+        this.questionRows.set(question.fact_id, new WikiQuestionRow(this, question, timeline));
       }
     }
     for (const [id, row] of this.questionRows) {

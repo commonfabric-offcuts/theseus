@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { fixtureControl } from './fixture_control.mjs';
+
+const { chromium, webkit } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
+const engine = process.env.AIM_ENGINE ?? 'chromium';
+const output = process.argv[2];
+await mkdir(output, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-timeline-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+const day = Date.parse(new Date().toISOString().slice(0, 10));
+const days = 86_400_000;
+const report = { engine, pageErrors: [], wikiReads: [], modules: [], contrast: {}, phoneWidths: [] };
+let browser;
+
+function contrast(first, second) {
+  const luminance = rgb => rgb.match(/[\d.]+/g).slice(0, 3).map(value => Number(value) / 255)
+    .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+    .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+  const levels = [luminance(first), luminance(second)].sort((a, b) => b - a);
+  return (levels[0] + 0.05) / (levels[1] + 0.05);
+}
+
+try {
+  const { origin, actor } = await control({ method: 'ready' });
+  const { page: wikiPage, wiki, keeper } = await control({ method: 'wiki_timeline_setup', day, long_rows: true });
+  await control({ method: 'wiki_timeline_question', wiki, page: wikiPage, keeper });
+  const wikiInfo = await control({ method: 'agent_view', actor, name: 'knowledge_wiki_contents', args: { wiki_id: wiki } });
+  const keeperName = wikiInfo.wiki.keeper.name;
+  browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 900 }, hasTouch: true, colorScheme: 'dark', timezoneId: 'UTC', locale: 'en-US',
+  });
+  page.setDefaultTimeout(12000);
+  await page.clock.setFixedTime(new Date(day + days / 2));
+  page.on('pageerror', error => report.pageErrors.push(error.message));
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/view' && request.postDataJSON().name.startsWith('knowledge')) {
+      report.wikiReads.push(request.postDataJSON().name);
+    }
+    if (path.includes('wiki-timeline-view') || path.includes('wiki-section-view')) report.modules.push(path);
+  });
+  await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
+  await page.goto(origin + '/?topic=t1');
+  await page.locator('body[data-ready=true]').waitFor();
+  assert.deepEqual(report.modules, []);
+  assert.deepEqual(report.wikiReads, []);
+  await page.getByRole('tab', { name: /^Knowledge/ }).click();
+  await page.getByRole('button', { name: 'Harbor Plan', exact: true }).click();
+  assert.deepEqual(report.modules, []);
+  const frame = page.locator('.wiki-page-frame');
+  await frame.getByRole('button', { name: /^Pier renovation/ }).click();
+
+  const timeline = frame.locator('.wiki-timeline');
+  const rows = timeline.locator(':scope > li');
+  const facts = timeline.locator('.wiki-timeline-fact');
+  const question = rows.filter({ has: page.getByRole('button', { name: 'When does the bridge open?', exact: true }) });
+  const survey = rows.filter({ has: page.getByRole('button', { name: 'Site survey', exact: true }) });
+  const prepare = timeline.getByRole('button', { name: 'Prepare the pier', exact: true });
+  const answer = question.getByRole('button', { name: 'Answer', exact: true });
+  const askKeeper = question.getByRole('button', { name: 'Ask ' + keeperName, exact: true });
+  const surveySource = survey.getByRole('link', { name: 'Survey plans', exact: true });
+  const status = survey.getByText('Not checked', { exact: true });
+  await answer.waitFor();
+  assert.equal(await rows.count(), 20);
+  const firstEvents = ['Site survey', 'When does the bridge open?', 'Collect keys', 'Prepare the pier', 'Open the pier'];
+  assert.deepEqual((await facts.allTextContents()).slice(0, 5), firstEvents);
+  assert.equal(await question.locator('.wiki-timeline-when').textContent(), 'Not known yet');
+  assert.equal(await question.getByText('Not known yet', { exact: true }).count(), 1);
+  assert.equal(await askKeeper.isEnabled(), true);
+  assert.equal(await question.locator('.wiki-timeline-marker').evaluate(dot => getComputedStyle(dot).borderWidth), '2px');
+  assert.equal(await survey.locator('.wiki-timeline-sources').evaluate(node => node.firstElementChild.textContent), 'Not checked');
+  assert.equal(await surveySource.evaluate(node => getComputedStyle(node).textDecorationStyle), 'dotted');
+  assert.equal(await surveySource.evaluate(node => getComputedStyle(node).borderWidth), '0px');
+  assert.equal(await prepare.evaluate(node => getComputedStyle(node).fontWeight), '700');
+  assert.equal(await prepare.evaluate(node => getComputedStyle(node).fontSize), '16.5px');
+  assert.equal(await rows.first().evaluate(row => getComputedStyle(row).borderBottomWidth), '0px');
+  assert.equal(await rows.first().evaluate(row => getComputedStyle(row, '::before').width), '1px');
+  assert.deepEqual(report.modules.map(path => path.split('/').at(-1)).sort(),
+    ['wiki-section-view.mjs', 'wiki-timeline-view.mjs']);
+  const bounds = await question.locator('.wiki-timeline-when').boundingBox();
+  assert.equal(bounds.width, 112);
+  assert.ok(bounds.x < (await answer.boundingBox()).x);
+
+  for (const colorScheme of ['dark', 'light']) {
+    await page.emulateMedia({ colorScheme });
+    for (const look of ['black', 'paper']) {
+      await page.evaluate(value => { document.documentElement.dataset.look = value; }, look);
+      const background = await frame.evaluate(node => getComputedStyle(node).backgroundColor);
+      const samples = [survey.locator('time'), question.locator('.wiki-timeline-when'), prepare, status, surveySource];
+      const ratios = [];
+      for (const sample of samples) {
+        const color = await sample.evaluate(node => getComputedStyle(node).color);
+        const ratio = contrast(color, background);
+        assert.ok(ratio >= 4.5, JSON.stringify({ color, background, look, colorScheme, ratio }));
+        ratios.push(Number(ratio.toFixed(2)));
+      }
+      report.contrast[look + '-' + colorScheme] = ratios;
+      if (colorScheme === 'dark') await page.screenshot({ path: join(output, 'timeline-' + look + '-1280.png') });
+    }
+  }
+
+  await page.evaluate(() => { document.documentElement.dataset.look = 'black'; });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await answer.scrollIntoViewIfNeeded();
+  assert.ok((await question.locator('.wiki-timeline-when').boundingBox()).y < (await question.locator('.wiki-timeline-fact').boundingBox()).y);
+  await page.screenshot({ path: join(output, 'timeline-black-390.png') });
+  await frame.getByRole('button', { name: 'More rows', exact: true }).tap();
+  await timeline.getByRole('button', { name: /^Follow-up 19/ }).waitFor();
+  assert.equal(await rows.count(), 25);
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const longRows = facts.filter({ hasText: /^Follow-up \d\d/ });
+    assert.equal(await longRows.count(), 20);
+    assert.equal(await longRows.evaluateAll(nodes => nodes.every(node => {
+      const rect = node.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= window.innerWidth && node.scrollWidth <= node.clientWidth;
+    })), true);
+    for (const target of [answer, askKeeper, surveySource, prepare]) {
+      const hit = await target.boundingBox();
+      assert.ok(hit.width >= 44 && hit.height >= 44, JSON.stringify(hit));
+    }
+    report.phoneWidths.push(width);
+  }
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await answer.scrollIntoViewIfNeeded();
+  const hit = await answer.boundingBox();
+  await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2);
+  await page.mouse.down();
+  try {
+    await Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/api/view') &&
+        response.request().postDataJSON().name === 'knowledge_page_view'),
+      control({ method: 'wiki_timeline_add', page: wikiPage, day: day - 2 * days }),
+    ]);
+    assert.equal(await timeline.getByRole('button', { name: 'Permit signed', exact: true }).count(), 0);
+  } finally {
+    await page.mouse.up();
+  }
+  await question.getByRole('textbox', { name: 'Answer value' }).fill('Bridge opens');
+  await question.getByLabel('Date', { exact: true }).fill(new Date(day + 3 * days).toISOString().slice(0, 10));
+  await timeline.getByRole('button', { name: 'Permit signed' }).waitFor();
+  await question.getByRole('button', { name: 'Save answer', exact: true }).click();
+  const replacement = rows.filter({ has: page.getByRole('button', { name: 'Bridge opens', exact: true }) });
+  await replacement.waitFor();
+  await question.waitFor({ state: 'detached' });
+  assert.equal(await replacement.locator('time').getAttribute('datetime'), new Date(day + 3 * days).toISOString().slice(0, 10));
+  const ordered = await facts.allTextContents();
+  assert.equal(ordered.indexOf('Bridge opens'), ordered.indexOf('Prepare the pier') + 1);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await answer.waitFor();
+  assert.equal(await replacement.count(), 0);
+  assert.equal(await question.locator('.wiki-timeline-when').textContent(), 'Not known yet');
+  assert.deepEqual(report.pageErrors, []);
+  report.answerAndUndo = true;
+  report.heldPressSurvivedRefresh = true;
+  report.passed = true;
+} catch (error) {
+  report.error = String(error.stack || error);
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2));
+  await browser?.close();
+  fixture.stdin.end();
+  const status = await exit;
+  assert.equal(status.code, 0, errors());
+}

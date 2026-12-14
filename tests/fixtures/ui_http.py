@@ -1178,7 +1178,11 @@ def main():
                         answer = {"count": 13}
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_setup":
                         from fixtures.wiki_timeline_1012 import setup
-                        answer = setup(command, path, request["day"], on_team("wiki-timeline"), actor)
+                        answer = setup(command, path, request["day"], on_team("wiki-timeline"), actor,
+                                       long_rows=request.get("long_rows", False))
+                    elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_question":
+                        from fixtures.wiki_timeline_1012 import add_question
+                        answer = add_question(command, request["wiki"], request["page"], request["keeper"])
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_add":
                         from fixtures.wiki_timeline_1012 import add_fact
                         answer = add_fact(command, request["page"], "permit", "Permit signed", request["day"])
