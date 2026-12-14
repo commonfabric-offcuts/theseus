@@ -11126,10 +11126,23 @@ async function initializeOutcomePage(route) {
       search: pencilSearchOptions(route.id) });
     outcomePencil.available();
     shell.guard(() => outcomePencil?.hasUnprotectedWriting === true);
-    const changes = new OutcomeChanges({ api, bootstrap, workspaceId: route.id, outcomesKey: live?.outcomes ?? null, current: () => !retired && shell.page === thisRun, onMemoryStars: typeof observeOpenNotebookStars === 'function' ? observeOpenNotebookStars : null });
+    const changes = new OutcomeChanges({
+      api, bootstrap, workspaceId: route.id, outcomesKey: live?.outcomes ?? null,
+      current: () => !retired && shell.page === thisRun,
+      onMemoryStars: typeof observeOpenNotebookStars === 'function' ? observeOpenNotebookStars : null,
+      onActorChanges: items => {
+        if (!forYouWindow) return;
+        if (!items) return forYouWindow.sourceChanged(null);
+        for (const { resource_kind: kind, resource_id: id } of items) {
+          if (kind === 'file_carriers') forYouWindow.sourceChanged(null, id);
+          if (kind === 'edit' || kind === 'removal' || kind === 'withdrawal') forYouWindow.sourceChanged(id);
+        }
+      },
+    });
     const before = changes.baseline().catch(() => false);
     const refresh=async(dirty=null, outlineReturn=false)=>{
       if (retired) return false;
+      if (!dirty) forYouWindow?.sourceChanged(null);
       dirty = dirty && permitted ? dirty : outcomeReads();
       const serial=++refreshSerial;
       status('');
@@ -12334,9 +12347,11 @@ async function openForYouWindow() {
     },
     read: (args, signal, foreground, owns) => read('for_you', args, signal, foreground, owns),
     readSource: (id, signal, owns) => read('source', { source_ref: { kind: 'message', id } }, signal, false, owns),
-    watchSourceChanges: changed => shell.follow({
-      messageEdited: changed, filesChanged: id => { if (id === null) changed(null); },
-    }),
+    watchSourceChanges: (changed, filesChanged) => shell.follow({ messageEdited: changed, filesChanged }),
+    paintAttachments: (strip, files, source, owns, line) => {
+      paintSentAttachmentTiles(strip, files, { source: source.source_ref, topicId: source.topic_id, api,
+        instanceId: bootstrap.instance_id, current: owns, notice: failure => showLine(line, failure || ''), later: true });
+    },
     boundary: () => {
       const inline = $('inline-composer'), column = $('messages');
       const box = inline.getBoundingClientRect();
