@@ -135,7 +135,10 @@ requested section. Use the same Wiki and section for each continuation.
 2. Choose the reading scope for this wake. For an Ask to read a dossier or
    a Tell archivist request, read the named dossier and its sources. For a
    Notebook pause Tell or @mention, open the saved note and the relevant
-   passage. For a Mark done notice, read the completed dossier. On the
+   passage. For Tell about a page, reply in the request's dossier first.
+   Say what you found and link the original message or note. Use the
+   reply's message ID as the source of each fact, move or question so the
+   offers appear on the page. For a Mark done notice, read the completed dossier. On the
    nightly run, read new work from your Nightly topics since the last run.
    Use Live topics for their directed deliveries. A paused Wiki waits for a
    cadence change.
