@@ -243,6 +243,10 @@ export class TopicKnowledge {
         read: this.view.bind(this), envelope: this.envelope, send: this.send,
         current: () => this.active() && this.newWikiSheet === sheet,
         openWiki: (wiki, pageId) => this.openWiki(wiki, pageId, Boolean(pageId)),
+        reopen: async () => {
+          await this.newWiki();
+          return this.newWikiSheet?.dialog?.open;
+        },
         closed: () => { if (this.newWikiSheet === sheet) this.newWikiSheet = null; },
       });
       this.newWikiSheet = sheet;
@@ -262,6 +266,7 @@ export class TopicKnowledge {
   }
 
   async openWiki(wiki, pageId = null, refreshContents = false) {
+    if (!this.active()) return;
     const existing = this.wikiFrame;
     if (existing?.wiki.id === wiki.id && existing.active()) {
       if (pageId) {

@@ -1,6 +1,7 @@
 import { wikiKeeperChoices } from './wiki-keeper.mjs';
 import { authorityPair } from './creation.mjs';
 import { notebookStore } from './notebook-writing.mjs';
+import { offerWikiDraftUndo } from './wiki-draft-undo.mjs';
 
 const styles = new WeakMap();
 const maxQuestions = 100;
@@ -29,8 +30,8 @@ export function loadNewWikiStyle(doc) {
 }
 
 export class NewWikiSheet {
-  constructor({ host, opener, topic, bootstrap, read, send, envelope, current, openWiki, closed }) {
-    Object.assign(this, { host, opener, topic, bootstrap, read, send, envelope, current, openWiki, closed });
+  constructor({ host, opener, topic, bootstrap, read, send, envelope, current, openWiki, reopen, closed }) {
+    Object.assign(this, { host, opener, topic, bootstrap, read, send, envelope, current, openWiki, reopen, closed });
     this.doc = host.ownerDocument;
     this.binding = { instance_id: bootstrap.instance_id, actor_id: bootstrap.actor, kind: 'wiki-create', topic_id: topic.id };
     this.editKey = 'theseus-wiki-draft:' + JSON.stringify(this.binding);
@@ -486,9 +487,16 @@ export class NewWikiSheet {
 
   closeDialog() {
     this.run(async () => {
-      if (!this.row.create) await this.clear();
+      const draft = !this.row.create && this.row.editRevision ? structuredClone(this.row) : null;
+      if (!this.row.create) {
+        await this.clear();
+        const store = this.store;
+        this.store = null;
+        await store.close();
+      }
       this.dispose();
       this.opener.focus();
+      if (draft) offerWikiDraftUndo(this.doc, this.binding, draft, this.reopen);
     });
   }
 

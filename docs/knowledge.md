@@ -261,6 +261,12 @@ created. An edited page, edited Notes, or a page used by another Wiki, a fact,
 or a current Notebook revision keeps its work. Undo also preserves a page
 and its Notes when a fact cites those Notes.
 
+Esc and Cancel discard local writing from New page and New wiki. Opening a
+matching page from New page also discards that draft. An edited sheet offers
+**Page draft discarded · Undo** for six seconds. Undo reopens the sheet with
+its fields and any local images. An untouched sheet closes quietly. A sent
+Create awaiting confirmation stays in the device journal for readback.
+
 `knowledge_page` takes `page_id` and returns `page` plus paged `items`
 with the readable fact values and their revisions. Pass `history: true` to
 include replaced, retired and disputed facts. `knowledge_page_duplicates`

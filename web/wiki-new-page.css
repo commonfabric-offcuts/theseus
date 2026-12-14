@@ -81,6 +81,8 @@
 .wiki-new-page .wiki-new-photo-circle {
   width: 2.5rem;
   height: 2.5rem;
+  min-height: 0;
+  flex: none;
   padding: 0;
   border-radius: 50%;
   overflow: hidden;
