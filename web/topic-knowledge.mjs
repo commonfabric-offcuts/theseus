@@ -290,6 +290,7 @@ export class TopicKnowledge {
         writing: this.wikiWriting && { ...this.wikiWriting, workspaceId: this.topic.workspace_id, envelope: this.envelope },
         openWiki: (destination, id) => this.openWiki(destination, id),
         back: () => this.closeWiki(),
+        proposals: { envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions },
         factCard: (host, current) => new TopicKnowledge({
           host, current, read: this.read, envelope: this.envelope, send: this.send,
           openSource: this.openSource, actorName: this.actorName, pendingActions: this.pendingActions,

@@ -37,6 +37,26 @@ class WikiProposalsCase(ReaderCase):
     def undo(self, forward, *, op=None):
         return self.command("knowledge.record_undo", {}, {"wiki_id": "wiki-main", "operation_id": forward}, op=op)
 
+    def propose_move(self, fact, placement):
+        return self.command("knowledge.propose", {
+            "kind": "move", "move": {"fact_id": fact}, "placement": placement, "why": "Fits Travel",
+            "source": {"kind": "message", "ref": self.opening["id"]},
+        }, {"wiki_id": "wiki-main", "topic_id": "t1"}, actor="agent-a")
+
+    def wiki_page(self, name, position):
+        page = self.committed(self.command("knowledge.page_create", {"name": name, "kind": "Record"},
+                                           {"topic_id": "t1"}))["page_id"]
+        self.sql("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES ('wiki-main',?,?)", (page, position))
+        return page
+
+    def current_fact(self, placement, *, cardinality="many"):
+        fact = self.committed(self.command("knowledge.add", {
+            "subject": "Passport", "words": "Passport is current.", "sources": [],
+        }, {"topic_id": "t1"}))["fact_id"]
+        self.committed(self.command("knowledge.place", {**placement, "cardinality": cardinality},
+                                    {"fact_id": fact}, {"fact_revision": 1}))
+        return fact
+
     @staticmethod
     def named_page(name, kind="Project", field="Observation"):
         return {"new_page": {"name": name, "kind": kind}, "field": field, "section": "Research", "value": "Local"}
@@ -158,6 +178,22 @@ class WikiProposalsCase(ReaderCase):
         self.rejected(self.store.view("outsider", "knowledge_proposed", {"wiki_id": "wiki-main"}), "FORBIDDEN")
         self.rejected(self.record([(fact, 1)], actor="agent-a"), "FORBIDDEN")
 
+    def test_proposed_labels_supply_the_page_and_readable_dossier(self):
+        before = self.committed(self.propose(placement=self.named_page("Birds")))["fact_id"]
+        page, = self.committed(self.record([(before, 1)]))["created_page_ids"]
+        self.committed(self.propose(placement={"page_id": page, "section": "Health", "field": "Diet"}))
+        self.committed(self.command("stack.name", {"name": "Mice in cars"}, {"message_id": self.opening["id"]},
+                                    {"name_revision": 0}))
+        regular = self.queue()["groups"][0]
+        labeled = self.queue(include_labels=True)["groups"][0]
+        self.assertNotIn("dossier_title", regular)
+        self.assertNotIn("page_title", regular["facts"][0])
+        self.assertEqual((labeled["dossier_title"], labeled["topic_id"]), ("Mice in cars", "t1"))
+        self.assertEqual(labeled["facts"][0]["page_title"], "Birds")
+        self.rejected(self.store.view("outsider", "knowledge_proposed", {
+            "wiki_id": "wiki-main", "include_labels": True,
+        }), "FORBIDDEN")
+
     def test_exact_notebook_revision_and_tonight_filter(self):
         self.committed(self.memory(body="First\nSecond\nThird"))
         source = {"kind": "page", "ref": "memory-one", "revision": 1, "line_start": 2, "line_end": 3}
@@ -169,6 +205,10 @@ class WikiProposalsCase(ReaderCase):
         result = self.queue()["groups"][0]["facts"][0]
         self.assertEqual(result["fact_id"], first)
         self.assertEqual({k: result["source"][k] for k in source}, source)
+        self.committed(self.memory(revision=1, title="Renamed Notebook"))
+        group = self.queue(include_labels=True)["groups"][0]
+        self.assertEqual(group["notebook"], {"ref": "memory-one", "revision": 1, "title": "Notebook"})
+        self.assertNotIn("notebook", self.queue()["groups"][0])
         self.committed(self.record([(first, 1)]))
         recorded = self.store.view("owner", "knowledge_fact", {"fact_id": first})["fact"]
         self.assertEqual({k: recorded["sources"][0][k] for k in source}, source)
@@ -332,9 +372,12 @@ class WikiProposalsCase(ReaderCase):
         self.assertEqual(first["count"], 2)
         self.assertEqual(first["set_aside_counts"], counts)
         self.assertIsNotNone(first["next_cursor"])
-        second = self.queue(set_aside=True, set_by="agent", limit=1, cursor=first["next_cursor"])
+        self.assertNotIn("page_title", first["groups"][0]["facts"][0])
+        second = self.queue(set_aside=True, set_by="agent", include_labels=True,
+                            limit=1, cursor=first["next_cursor"])
         self.assertEqual(second["set_aside_counts"], counts)
         self.assertIsNone(second["next_cursor"])
+        self.assertIn("page_title", second["groups"][0]["facts"][0])
         self.assertCountEqual(facts(first) + facts(second), agent_facts)
         dismissed = self.queue(set_aside=True, set_by="person", limit=1)
         self.assertEqual(facts(dismissed), [person_fact])
@@ -419,6 +462,295 @@ class WikiProposalsCase(ReaderCase):
         current = self.store.view("owner", "knowledge_page", {"page_id": page})
         self.assertEqual([row["fact_id"] for row in current["items"]], [fact])
         self.assertEqual(self.queue()["count"], 1)
+
+    def test_keeps_question_records_and_undoes_without_becoming_a_table_value(self):
+        page = self.committed(self.command("knowledge.page_create", {"name": "Travel", "kind": "Record"},
+                                           {"topic_id": "t1"}))["page_id"]
+        self.sql("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES ('wiki-main',?,0)", (page,))
+        placement = {"page_id": page, "field": "Passport", "section": "Documents"}
+        question = self.committed(self.propose(kind="question", words="When does it expire?",
+                                               placement=placement))["fact_id"]
+        passport = self.committed(self.propose(words="Passport is current.", placement={
+            **placement, "value": "Current",
+        }))["fact_id"]
+        offered = {fact["fact_id"]: fact for group in self.queue()["groups"] for fact in group["facts"]}
+        self.assertEqual(offered[question]["kind"], "question")
+        self.assertTrue(offered[question]["available"])
+        self.committed(self.command("knowledge.page_view_set", {
+            "kind": "table", "section": "Documents", "columns": ["Passport"],
+        }, {"page_id": page}, {"view_revision": 0}))
+        self.committed(self.record([(question, 1), (passport, 1)], op="record-travel-question"))
+        documents = self.store.view("owner", "knowledge_page", {"page_id": page, "section": "Documents"})
+        self.assertEqual({fact["fact_id"] for fact in documents["items"]}, {question, passport})
+        table = self.store.view("owner", "knowledge_page_view", {
+            "wiki_id": "wiki-main", "page_id": page, "section": "Documents",
+        })
+        self.assertEqual(table["items"][0]["cells"][0]["values"], [{"fact_id": passport, "value": "Current"}])
+        self.committed(self.undo("record-travel-question"))
+        self.assertEqual(self.queue()["count"], 2)
+
+    def test_keeps_question_cannot_displace_an_existing_single_value(self):
+        page = self.committed(self.command("knowledge.page_create", {"name": "Travel", "kind": "Record"},
+                                           {"topic_id": "t1"}))["page_id"]
+        self.sql("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES ('wiki-main',?,0)", (page,))
+        original = self.committed(self.command("knowledge.add", {"subject": "Passport", "words": "Current",
+                                                                "sources": []}, {"topic_id": "t1"}))["fact_id"]
+        placement = {"page_id": page, "field": "Passport", "section": "Documents"}
+        self.committed(self.command("knowledge.place", {**placement, "cardinality": "one"},
+                                    {"fact_id": original}, {"fact_revision": 1}))
+        question = self.committed(self.propose(kind="question", placement=placement))["fact_id"]
+        second = self.committed(self.propose())["fact_id"]
+        offered = {fact["fact_id"]: fact for group in self.queue()["groups"] for fact in group["facts"]}
+        self.assertFalse(offered[question]["available"])
+        self.rejected(self.record([(second, 1), (question, 1)]), "FIELD_OCCUPIED")
+        self.assertEqual(self.queue()["count"], 2)
+        self.assertEqual(self.sql("SELECT state,revision FROM knowledge_facts WHERE id=?", (original,)),
+                         [("current", 2)])
+        self.rejected(self.propose(kind="question", placement={**placement, "value": "Current"}), "INVALID_ARGUMENT")
+        self.rejected(self.propose(kind="question", placement=placement, task={}), "INVALID_ARGUMENT")
+
+    def test_recording_or_moving_a_non_answer_preserves_the_open_question(self):
+        for position, action in enumerate(("record", "move")):
+            with self.subTest(action=action):
+                page = self.wiki_page("Travel " + action, position)
+                placement = {"page_id": page, "field": "Loyalty program", "section": "Accounts"}
+                seed = self.current_fact(placement, cardinality="one")
+                self.committed(self.command("knowledge.retire", {}, {"fact_id": seed}, {"fact_revision": 2}))
+                question = self.committed(self.propose(kind="question", words="What is the United account number?",
+                                                       placement=placement))["fact_id"]
+                self.committed(self.record([(question, 1)]))
+                if action == "move":
+                    value = self.committed(self.command("knowledge.add", {
+                        "subject": "Loyalty program", "words": "Delta Gold", "sources": [],
+                    }, {"topic_id": "t1"}))["fact_id"]
+                    proposal = self.committed(self.propose_move(value, placement))["fact_id"]
+                else:
+                    value = self.committed(self.propose(words="Delta Gold", placement=placement))["fact_id"]
+                    proposal = value
+                operation = "non-answer-" + action
+                receipt = self.committed(self.record([(proposal, 1)], op=operation))
+                self.assertEqual(receipt["displaced"], [])
+                current = self.store.view("owner", "knowledge_page", {"page_id": page, "section": "Accounts"})
+                self.assertEqual({row["fact_id"]: row["fact_revision"] for row in current["items"]},
+                                 {question: 2, value: 2})
+                self.committed(self.undo(operation))
+                current = self.store.view("owner", "knowledge_page", {"page_id": page, "section": "Accounts"})
+                self.assertEqual([(row["fact_id"], row["fact_revision"]) for row in current["items"]], [(question, 2)])
+
+    def test_move_undo_restores_a_value_beside_an_open_question(self):
+        old, new = self.wiki_page("Identity", 0), self.wiki_page("Travel", 1)
+        origin = {"page_id": old, "field": "Passport", "section": "ID"}
+        value = self.current_fact(origin, cardinality="one")
+        move = self.committed(self.propose_move(value, {**origin, "page_id": new}))["fact_id"]
+        self.committed(self.record([(move, 1)], op="move-before-question"))
+        question = self.committed(self.propose(kind="question", placement=origin))["fact_id"]
+        self.committed(self.record([(question, 1)]))
+        self.committed(self.undo("move-before-question"))
+        current = self.store.view("owner", "knowledge_page", {"page_id": old, "section": "ID"})
+        self.assertEqual({row["fact_id"]: row["fact_revision"] for row in current["items"]}, {value: 4, question: 2})
+
+    def test_direct_placement_and_correction_distinguish_questions_from_values(self):
+        page = self.wiki_page("Travel", 0)
+        placement = {"page_id": page, "field": "Loyalty program", "section": "Accounts"}
+        value = self.current_fact(placement, cardinality="one")
+        question = self.committed(self.propose(kind="question", words="What is the account number?",
+                                               placement={**placement, "field": "Open items"}))["fact_id"]
+        self.committed(self.record([(question, 1)]))
+        self.committed(self.command("knowledge.place", placement, {"fact_id": question}, {"fact_revision": 2}))
+        current = self.store.view("owner", "knowledge_page", {"page_id": page, "section": "Accounts"})
+        self.assertEqual({row["fact_id"] for row in current["items"]}, {value, question})
+        correction = {"kind": "fact", "subject": "Loyalty program", "words": "Delta Gold", "sources": []}
+        self.rejected(self.command("knowledge.supersede", correction, {"fact_id": question},
+                                   {"fact_revision": 3}), "FIELD_OCCUPIED")
+        self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": value}, {"fact_revision": 2}))
+        new_value = self.committed(self.command("knowledge.supersede", correction, {"fact_id": value},
+                                                {"fact_revision": 3}))["fact_id"]
+        current = self.store.view("owner", "knowledge_page", {"page_id": page, "section": "Accounts"})
+        self.assertEqual({row["fact_id"]: row["fact_revision"] for row in current["items"]},
+                         {new_value: 1, question: 3})
+
+    def test_travel_move_and_questions_record_and_undo_together(self):
+        old, new = self.wiki_page("Identity", 0), self.wiki_page("Travel", 1)
+        origin = {"page_id": old, "field": "Passport", "section": "ID"}
+        destination = {"page_id": new, "field": "Passport", "section": "Documents"}
+        fact = self.current_fact({**origin, "value": "Current", "date_ms": 23})
+        self.committed(self.command("knowledge.pin", {"pinned": True}, {"fact_id": fact}, {"fact_revision": 2}))
+        move = self.committed(self.propose_move(fact, destination))["fact_id"]
+        questions = [self.committed(self.propose(kind="question", words=words, placement=destination))["fact_id"]
+                     for words in ("Where is it stored?", "When does it expire?")]
+        offered = {row["fact_id"]: row for group in self.queue()["groups"] for row in group["facts"]}
+        self.assertEqual(offered[move]["words"], "Passport is current.")
+        self.assertTrue(offered[move]["available"])
+        self.assertEqual(offered[move]["move"], {"fact_id": fact, "from": {
+            "page_id": old, "page_title": "Identity", "field": "Passport", "section": "ID",
+        }})
+        with patch.object(self.store, "_signal_wiki_page", wraps=self.store._signal_wiki_page) as signal:
+            result = self.committed(self.record([(questions[0], 1), (move, 1), (questions[1], 1)], op="record-travel"))
+            self.assertEqual(sorted(call.args[1] for call in signal.call_args_list), sorted([old, new]))
+        self.assertEqual(result["moved"], [{
+            "proposal_id": move, "proposal_revision": 2, "fact_id": fact, "fact_revision": 4,
+            "before": {**origin, "field": "passport"}, "after": {**destination, "field": "passport"},
+        }])
+        self.assertEqual([answer["fact_id"] for answer in result["facts"]], questions)
+        self.assertEqual(self.queue()["count"], 0)
+        documents = self.store.view("owner", "knowledge_page", {"page_id": new, "section": "Documents"})
+        self.assertEqual({row["fact_id"] for row in documents["items"]}, {fact, *questions})
+        self.assertEqual(self.sql(
+            "SELECT about,field,section,value,pinned,date_ms FROM knowledge_facts WHERE id=?", (fact,),
+        ), [(new, "passport", "Documents", "Current", 1, 23)])
+        self.assertEqual(self.sql("SELECT act FROM knowledge_history WHERE target_id=? AND operation_id='record-travel'",
+                                  (fact,)), [("placed",)])
+        with patch.object(self.store, "_signal_wiki_page", wraps=self.store._signal_wiki_page) as signal:
+            self.committed(self.undo("record-travel"))
+            self.assertEqual(sorted(call.args[1] for call in signal.call_args_list), sorted([old, new]))
+        self.assertEqual(self.queue()["count"], 3)
+        self.assertEqual(self.sql("SELECT about,section,revision FROM knowledge_facts WHERE id=?", (fact,)), [(old, "ID", 5)])
+        self.assertFalse(self.store.view("owner", "knowledge_page", {"page_id": new, "section": "Documents"})["items"])
+
+    def test_duplicate_and_crossing_moves_refuse_before_changing_facts(self):
+        old, new = self.wiki_page("Identity", 0), self.wiki_page("Travel", 1)
+        origin = {"page_id": old, "field": "Passport", "section": "ID"}
+        destination = {"page_id": new, "field": "Passport", "section": "Travel"}
+        fact = self.current_fact(origin, cardinality="one")
+        other_fact = self.current_fact(destination, cardinality="one")
+        first = self.committed(self.propose_move(fact, destination))["fact_id"]
+        other = self.committed(self.propose_move(fact, {**destination, "field": "Other"}))["fact_id"]
+        crossing = self.committed(self.propose_move(other_fact, origin))["fact_id"]
+        replaces = self.committed(self.propose(placement=origin))["fact_id"]
+        self.rejected(self.record([(first, 1), (other, 1)]), "FACT_STATE")
+        self.rejected(self.record([(first, 1), (crossing, 1)]), "FIELD_OCCUPIED")
+        self.assertEqual(self.sql("SELECT about,revision FROM knowledge_facts WHERE id=?", (fact,)), [(old, 2)])
+        self.assertEqual(self.queue()["count"], 4)
+        self.committed(self.command("knowledge.retire", {}, {"fact_id": fact}, {"fact_revision": 2}))
+        offered = {row["fact_id"]: row for group in self.queue()["groups"] for row in group["facts"]}
+        self.assertFalse(offered[first]["available"])
+        self.rejected(self.record([(replaces, 1), (first, 1)]), "FACT_STATE")
+        self.committed(self.record([(replaces, 1)]))
+        self.assertEqual(self.queue()["count"], 3)
+
+    def test_record_can_fill_the_slot_a_move_vacates(self):
+        page = self.wiki_page("Medical", 0)
+        dentist = {"page_id": page, "field": "Dentist", "section": "Contacts"}
+        old = self.current_fact(dentist, cardinality="one")
+        move = self.committed(self.propose_move(old, {**dentist, "field": "Past dentists"}))["fact_id"]
+        new = self.committed(self.propose(words="Dr. B", placement=dentist))["fact_id"]
+        result = self.committed(self.record([(new, 1), (move, 1)], op="change-dentist"))
+        self.assertEqual(result["displaced"], [])
+        self.assertEqual(self.sql("SELECT field FROM knowledge_facts WHERE id=?", (old,)), [("past dentists",)])
+        self.committed(self.undo("change-dentist"))
+        self.assertEqual(self.sql("SELECT field FROM knowledge_facts WHERE id=?", (old,)), [("dentist",)])
+        self.assertEqual(self.queue()["count"], 2)
+
+    def test_moving_a_question_cannot_replace_an_existing_answer(self):
+        old, new = self.wiki_page("Identity", 0), self.wiki_page("Travel", 1)
+        placement = {"page_id": old, "field": "Expiry", "section": "ID"}
+        question = self.committed(self.propose(kind="question", placement=placement))["fact_id"]
+        self.committed(self.record([(question, 1)]))
+        target = {"page_id": new, "field": "Passport", "section": "Documents"}
+        answer = self.current_fact(target, cardinality="one")
+        move = self.committed(self.propose_move(question, target))["fact_id"]
+        self.assertFalse(self.queue()["groups"][0]["facts"][0]["available"])
+        self.rejected(self.record([(move, 1)]), "FIELD_OCCUPIED")
+        self.assertEqual(self.sql("SELECT state,revision FROM knowledge_facts WHERE id=?", (answer,)), [("current", 2)])
+        self.assertEqual(self.sql("SELECT about,revision FROM knowledge_facts WHERE id=?", (question,)), [(old, 2)])
+
+    def test_frontier_questions_cannot_be_proposed_or_recorded_as_moves(self):
+        page = self.wiki_page("Travel", 0)
+        learns = self.committed(self.command("wiki.create", {"name": "Research", "purpose": "learns"},
+                                             {"topic_id": "t1"}))["wiki_id"]
+        frontier = self.committed(self.command("knowledge.wiki_questions", {"questions": ["What is up next?"]},
+                                               {"wiki_id": learns}))
+        placement = {"page_id": page, "field": "Research", "section": "Travel"}
+        self.rejected(self.propose_move(frontier["facts"][0]["fact_id"], placement), "FACT_STATE")
+        question = self.committed(self.propose(kind="question", placement=placement))["fact_id"]
+        self.committed(self.record([(question, 1)]))
+        move = self.committed(self.propose_move(question, {**placement, "section": "Another section"}))["fact_id"]
+        self.committed(self.command("knowledge.place", {
+            "page_id": frontier["home_page_id"], "field": "Questions", "section": "Open questions",
+        }, {"fact_id": question}, {"fact_revision": 2}))
+        self.assertFalse(self.queue()["groups"][0]["facts"][0]["available"])
+        self.rejected(self.record([(move, 1)]), "FACT_STATE")
+        self.assertEqual(self.sql("SELECT about,section FROM knowledge_facts WHERE id=?", (question,)),
+                         [(frontier["home_page_id"], "Open questions")])
+
+    def test_a_move_to_a_retired_page_is_unavailable(self):
+        old, new = self.wiki_page("Identity", 0), self.wiki_page("Travel", 1)
+        fact = self.current_fact({"page_id": old, "field": "Passport", "section": "ID"})
+        move = self.committed(self.propose_move(fact, {"page_id": new, "field": "Passport", "section": "Documents"}))
+        self.committed(self.command("knowledge.page_retire", {}, {"page_id": new}))
+        self.assertFalse(self.queue()["groups"][0]["facts"][0]["available"])
+        self.rejected(self.record([(move["fact_id"], 1)]), "PAGE_STATE")
+
+    def test_move_undo_refuses_when_the_previous_field_has_been_filled(self):
+        old, new = self.wiki_page("Identity", 0), self.wiki_page("Travel", 1)
+        origin = {"page_id": old, "field": "Passport", "section": "ID"}
+        destination = {"page_id": new, "field": "Details", "section": "Travel"}
+        fact = self.current_fact(origin, cardinality="one")
+        moved = self.committed(self.propose_move(fact, destination))["fact_id"]
+        question = self.committed(self.propose(kind="question", placement=destination))["fact_id"]
+        self.committed(self.record([(moved, 1), (question, 1)], op="record-and-fill"))
+        self.current_fact(origin, cardinality="one")
+        self.rejected(self.undo("record-and-fill"), "FIELD_OCCUPIED")
+        self.assertEqual(self.sql("SELECT state,about,revision FROM knowledge_facts WHERE id=?", (fact,)),
+                         [("current", new, 3)])
+        self.assertEqual(self.sql("SELECT state,revision FROM knowledge_facts WHERE id=?", (question,)), [("current", 2)])
+        self.assertEqual(self.queue()["count"], 0)
+
+    def test_move_undo_refuses_a_changed_fact_or_retired_old_page(self):
+        for action in ("changed", "retired"):
+            with self.subTest(action=action):
+                offset = 0 if action == "changed" else 2
+                old = self.wiki_page("Identity " + action, offset)
+                new = self.wiki_page("Travel " + action, offset + 1)
+                fact = self.current_fact({"page_id": old, "field": "Passport", "section": "ID"})
+                moved = self.committed(self.propose_move(fact, {
+                    "page_id": new, "field": "Passport", "section": "Travel",
+                }))["fact_id"]
+                operation = "record-before-" + action
+                self.committed(self.record([(moved, 1)], op=operation))
+                if action == "changed":
+                    self.committed(self.command("knowledge.pin", {"pinned": True},
+                                                {"fact_id": fact}, {"fact_revision": 3}))
+                    self.rejected(self.undo(operation), "REVISION_CONFLICT")
+                else:
+                    self.committed(self.command("knowledge.page_retire", {}, {"page_id": old}))
+                    self.rejected(self.undo(operation), "PAGE_STATE")
+                self.assertEqual(self.sql("SELECT about FROM knowledge_facts WHERE id=?", (fact,)), [(new,)])
+                self.assertEqual(self.queue()["count"], 0)
+
+    def test_undo_unplaces_a_linked_fact_and_keeps_its_preexisting_page(self):
+        page = self.wiki_page("Travel", 0)
+        fact = self.committed(self.command("knowledge.add", {
+            "subject": "Passport", "words": "Passport is current.", "sources": [],
+        }, {"topic_id": "t1"}))["fact_id"]
+        placement = {"new_page": {"name": " travel ", "kind": "Record"}, "field": "Passport", "section": "Documents"}
+        move = self.committed(self.propose_move(fact, placement))["fact_id"]
+        offer = self.queue()["groups"][0]["facts"][0]
+        self.assertEqual(offer["page_id"], page)
+        self.assertEqual(offer["move"]["from"], {"page_id": None, "page_title": None, "field": None, "section": None})
+        recorded = self.committed(self.record([(move, 1)], op="place-linked-fact"))
+        self.assertNotIn("created_page_ids", recorded)
+        self.assertEqual(recorded["moved"][0]["after"]["page_id"], page)
+        self.committed(self.undo("place-linked-fact"))
+        self.assertEqual(self.sql("SELECT about,field,section FROM knowledge_facts WHERE id=?", (fact,)), [(None, None, None)])
+        self.assertEqual(self.sql("SELECT state FROM knowledge_pages WHERE id=?", (page,)), [("current",)])
+
+    def test_move_and_undo_restore_the_destination_value(self):
+        old, new = self.wiki_page("Old", 0), self.wiki_page("New", 1)
+        initial = {"page_id": old, "field": "Passport", "section": "ID"}
+        destination = {"page_id": new, "field": "Passport", "section": "Documents"}
+        fact = self.current_fact(initial, cardinality="one")
+        displaced = self.current_fact(destination, cardinality="one")
+        move = self.committed(self.propose_move(fact, destination))["fact_id"]
+        recorded = self.committed(self.record([(move, 1)], op="move-displaces-fact"))
+        self.assertEqual(recorded["displaced"], [{"fact_id": displaced, "fact_revision": 3, "replacement": fact}])
+        self.assertEqual(self.sql("SELECT state,superseded_by FROM knowledge_facts WHERE id=?", (displaced,)),
+                         [("superseded", fact)])
+        self.committed(self.undo("move-displaces-fact"))
+        self.assertEqual(self.sql("SELECT about,state,revision FROM knowledge_facts WHERE id=?", (fact,)),
+                         [(old, "current", 4)])
+        self.assertEqual(self.sql("SELECT about,state,revision FROM knowledge_facts WHERE id=?", (displaced,)),
+                         [(new, "current", 4)])
 
     def test_record_batch_preserves_selection_refusals_and_their_order(self):
         good = self.committed(self.propose())["fact_id"]
