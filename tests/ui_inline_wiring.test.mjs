@@ -351,9 +351,9 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
 // that owner beside the actual app initializer for the checks which follow
 // its reads; the generic inline fixture otherwise mounts no shell rail.
 function mountOutcomeOutline(f) {
-  for (const drawing of ['pencil', 'folder-plus']) {
+  for (const drawing of ['pencilGlyph', 'folderPlusGlyph']) {
     const svg = f.document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute(`data-${drawing}-glyph`, '');
+    svg.dataset[drawing] = '';
     f.get('new-message').append(svg);
   }
   f.get('topic-navigation').append(f.get('topics'), f.get('topics-status'), f.get('retry-topics'));
