@@ -1,5 +1,4 @@
 import { attemptOf } from './api.mjs';
-import { wikiReceipt } from './wiki-new-page.mjs';
 
 const modes = [
   ['off', 'Off', name => `${name} doesn’t follow this topic.`],
@@ -7,7 +6,8 @@ const modes = [
   ['live', 'As it happens', name => `${name} follows the topic as messages arrive.`],
 ];
 
-export function wikiSettingReceipt(send, request) {
+export async function wikiSettingReceipt(send, request) {
+  const { wikiReceipt } = await import('./wiki-new-page.mjs');
   return wikiReceipt(async command => {
     try { return await send(command); }
     catch (error) {
@@ -53,7 +53,7 @@ export async function showWikiReadingMode(host, topicId, controls, changed) {
       version = data.topic_revision;
       paint(keeper);
     } catch (error) {
-      if (current() && serial === reading) status.textContent = error.message;
+      if (current() && serial === reading) return status.textContent = error.message;
     }
   }
 
@@ -99,7 +99,7 @@ export async function showWikiReadingMode(host, topicId, controls, changed) {
         version = result.topic_revision;
       }
       if (current()) {
-        if (pending) await load();
+        if (pending) issue = await load();
         changed();
       }
     } catch (error) {

@@ -154,7 +154,7 @@ for (const learnedFirst of [true, false]) {
     const ran = new Promise(resolve => { notify = resolve; });
     const choices = new AskChoices({
       instanceId: 'fixture', authority: () => ({ authority_id: 'fixture-authority', authority_epoch: 2 }),
-      choiceFollowUp: () => saved => { followed.push(saved.operation_id); notify(); },
+      choiceFollowUp: () => saved => () => { followed.push(saved.operation_id); notify(); },
       api: {
         command: request => { sent.push(request); return new Promise((_, fail) => { reject = fail; }); },
         view: async (name, args) => {

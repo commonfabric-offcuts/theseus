@@ -97,7 +97,11 @@ export class AskChoices {
     if (!this.current() || row.can_choose !== true || this.staleState(row)?.request || previous?.busy || previous?.reply ||
         !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= row.options.length) return;
     const followUp = this.choiceFollowUp?.(row, ordinal);
-    const complete = followUp ? async receipt => { await answered?.(receipt); return followUp(receipt); } : answered;
+    const complete = followUp ? async receipt => {
+      const follow = await followUp(receipt);
+      await answered?.(receipt, { followUp: Boolean(follow) });
+      return follow?.();
+    } : answered;
     const uncertain = previous?.request ?? (shared?.phase === 'uncertain' ? shared.request : null);
     let request = uncertain;
     if (request && !samePin(request.expected.authority, this.authority())) {

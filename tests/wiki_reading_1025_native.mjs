@@ -91,6 +91,17 @@ try {
   await page.screenshot({ path: join(output, 'keeps-1280.png') });
   report.checks.push('Keeps saves on Enter, cancels on Escape, and names the configured keeper');
 
+  const readerAsk = await nightly('nightly-reader', `${keeperName} · tonight\n\nReview from the Reader.`);
+  const readerPage = await page.context().newPage();
+  readerPage.setDefaultTimeout(12000);
+  readerPage.on('pageerror', error => report.errors.push(error.message));
+  await readerPage.goto(`${origin}/?topic=t1&message=${readerAsk}`);
+  const reader = readerPage.locator('#reader');
+  await reader.getByRole('button', { name: /^Review/ }).click();
+  await reader.waitFor({ state: 'hidden' });
+  await readerPage.locator('.wiki-proposal-queue').getByRole('button', { name: 'Tonight', exact: true, pressed: true }).waitFor();
+  report.checks.push('Review in the Reader closes that Reader and opens Tonight');
+
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: 'light' });
   phone.setDefaultTimeout(12000);
   phone.on('pageerror', error => report.errors.push(error.message));

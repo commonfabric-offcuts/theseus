@@ -5608,10 +5608,10 @@ function thumbFromReader(closeOnGive = true, expected = null) {
 // presentation and reading gesture captured at the press.
 function readerAnswerCompletion(presentation) {
   const gesture = readingGesture;
-  return receipt => {
+  return (receipt, { followUp = false } = {}) => {
     if (receipt?.status !== 'committed' || gesture !== readingGesture) return;
     const messageId = ['message.choose', 'message.answer'].includes(receipt.kind) ? receipt.result?.message_id : null;
-    return closeReaderAfterAction(presentation, { messageId, topicId: receipt.result?.topic_id,
+    return closeReaderAfterAction(presentation, { messageId: followUp ? null : messageId, topicId: receipt.result?.topic_id,
       current: () => gesture === readingGesture });
   };
 }
@@ -5634,8 +5634,11 @@ function wikiTonightFollowUp(row, ordinal) {
       if (!subject || ask.revision !== row.revision || ask.author_kind !== 'agent' || ask.withdrawal || ask.removal) return;
       const { wiki } = await read('knowledge_wiki', { wiki_id: subject.ref });
       if (!current() || wiki.id !== subject.ref || wiki.topic_id !== topicId || wiki.purpose !== 'keeps' || wiki.keeper_id !== ask.author_id) return;
-      if (topic?.id === topicId) await openWikiTonight(wiki);
-      else await openDestination({ ...topicTarget(topicId), act: 'wiki-tonight', choice: wiki.id }, wiki.name);
+      return async () => {
+        if (!current() || reader?.dialog.open) return;
+        if (topic?.id === topicId) await openWikiTonight(wiki);
+        else await openDestination({ ...topicTarget(topicId), act: 'wiki-tonight', choice: wiki.id }, wiki.name);
+      };
     } catch (error) {
       if (current()) stayedWhy(error.message || 'Couldn’t open the Wiki’s Tonight queue.');
     }

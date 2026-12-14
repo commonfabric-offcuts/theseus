@@ -192,7 +192,8 @@ export class WikiPageFrame {
       this.contentsCount.textContent = result.page_count.toLocaleString();
       this.setProposedCount(result.proposed_count, result.has_set_aside);
       if (!this.pageId && !this.proposalOpening && !this.pageBody.querySelector('.wiki-keeps[data-editing=true]') &&
-          (!this.overviewDrawn || previous.name !== this.wiki.name || previous.keeper_id !== this.wiki.keeper_id ||
+          (!this.overviewDrawn || previous.name !== this.wiki.name ||
+            (Object.hasOwn(previous, 'keeper_id') && previous.keeper_id !== this.wiki.keeper_id) ||
             this.overviewKeeps !== this.wiki.keeps)) {
         this.showOverview();
       }
@@ -411,9 +412,11 @@ export class WikiPageFrame {
     if (this.wiki.purpose === 'keeps' && this.proposals) {
       const host = this.node('div', 'wiki-keeps');
       this.pageBody.append(host);
-      void showWikiKeeps(host, this.wiki, { ...this.proposals, read: this.view.bind(this),
-        current: () => this.active() && !this.pageId && !this.proposalOpening,
-        changed: keeps => { this.wiki.keeps = this.overviewKeeps = keeps; },
+      queueMicrotask(() => {
+        const current = () => this.active() && host.isConnected && !this.pageId && !this.proposalOpening;
+        if (current()) void showWikiKeeps(host, this.wiki, { ...this.proposals, read: this.view.bind(this), current,
+          changed: keeps => { this.wiki.keeps = this.overviewKeeps = keeps; },
+        });
       });
     } else if (this.wiki.keeps) this.pageBody.append(this.node('p', 'wiki-page-subtitle', this.wiki.keeps));
   }

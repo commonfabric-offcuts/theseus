@@ -35,7 +35,7 @@ export async function showWikiKeeps(host, wiki, { read, envelope, send, pendingA
   }
 
   function start() {
-    if (!snapshot?.can_update || !active() || host.dataset.editing === 'true') return;
+    if (busy || !snapshot?.can_update || !active() || host.dataset.editing === 'true') return;
     host.dataset.editing = 'true';
     const form = doc.createElement('form');
     const input = doc.createElement('input');
