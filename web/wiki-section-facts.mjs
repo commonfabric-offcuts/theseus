@@ -51,6 +51,7 @@ function sectionReading(frame, list, section) {
   let reading = list.querySelector(':scope > .wiki-section-reading');
   if (!reading) {
     reading = frame.node('div', 'wiki-section-reading');
+    reading.dataset.section = section;
     const panel = frame.node('section', 'wiki-pinned-facts');
     panel.setAttribute('aria-label', section + ' pinned facts');
     panel.hidden = true;
@@ -73,6 +74,20 @@ export function appendWikiSectionFacts(frame, list, section, facts) {
   const prose = reading.querySelector('.wiki-section-prose');
   const fields = list.querySelector(':scope > .wiki-section-fields');
   for (const fact of facts) addFact(frame, fact, prose, fields);
+}
+
+export function resetWikiSectionFacts(list, section) {
+  const reading = list.querySelector(':scope > .wiki-section-reading');
+  const fields = list.querySelector(':scope > .wiki-section-fields');
+  if (!reading || reading.dataset.section !== section) {
+    list.replaceChildren();
+    return;
+  }
+  reading.querySelector('.wiki-section-prose').replaceChildren();
+  fields.replaceChildren();
+  for (const child of [...list.children]) {
+    if (child !== reading && child !== fields) child.remove();
+  }
 }
 
 export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor = null) {

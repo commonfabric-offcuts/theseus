@@ -147,6 +147,20 @@ try {
     await olderField.waitFor({ state: 'attached' });
     assert.equal(await frame.locator('.wiki-section-prose').getByText('The pier lantern flashes twice.').count(), 0);
     assert.equal(await about.locator('.wiki-pinned-row').count(), 1);
+    const pagedPin = about.getByRole('button', { name: 'Two flashes', exact: true });
+    await pagedPin.focus();
+    await pagedPin.evaluate(button => { window.reviewedPin = button; });
+    const refreshedPins = page.waitForResponse(response => {
+      if (new URL(response.url()).pathname !== '/api/view') return false;
+      const input = response.request().postDataJSON();
+      return input.name === 'knowledge_page' && input.args.pinned === true;
+    });
+    const changedAfterPage = await control({ method: 'wiki_panels_unrelated_fact', other: seeded.page,
+      operation_id: 'after-paging-panels-refresh-' + engine + '-' + look });
+    assert.equal(changedAfterPage.status, 'committed', JSON.stringify(changedAfterPage));
+    await (await refreshedPins).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await pagedPin.evaluate(button => button === window.reviewedPin && button === document.activeElement), true);
     assert.equal(await frame.locator('.wiki-page-footer').getByText('Notebook harbor survey', { exact: true }).count(), 0);
     await frame.locator('.wiki-page-footer').getByText('Work on this (0 dossiers ↗)', { exact: true }).waitFor();
     if (look === 'black') {

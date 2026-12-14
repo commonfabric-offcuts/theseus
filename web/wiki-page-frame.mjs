@@ -4,7 +4,7 @@ import { WikiPageFooter } from './wiki-page-footer.mjs';
 import { wikiInitials } from './wiki-page-name.mjs';
 import { WikiQuestionRow } from './wiki-question-row.mjs';
 import { wikiReceipt } from './wiki-receipt.mjs';
-import { appendWikiSectionFacts, loadWikiPinnedFacts } from './wiki-section-facts.mjs';
+import { appendWikiSectionFacts, loadWikiPinnedFacts, resetWikiSectionFacts } from './wiki-section-facts.mjs';
 
 const firstKinds = ['people', 'pets', 'places', 'things', 'projects', 'organizations', 'money'];
 const kinds = {
@@ -754,7 +754,7 @@ export class WikiPageFrame {
         if (refresh) {
           const focus = this.doc.activeElement;
           if (focus?.closest('.wiki-question-controls') && list.contains(focus)) questionFocus = focus;
-          clear();
+          resetWikiSectionFacts(list, section);
         }
       } else this.sectionHasLaterPage = true;
       status.remove();
@@ -768,7 +768,13 @@ export class WikiPageFrame {
       } else if (!placed && !cursor && !answer.items.length && !list.childElementCount) {
         list.append(this.node('p', 'knowledge-status', 'No facts in this section.'));
       }
-      if (!cursor && answer.items.length) await loadWikiPinnedFacts(this, list, args, read);
+      if (!cursor && (answer.items.length || list.querySelector('.wiki-pinned-facts'))) {
+        await loadWikiPinnedFacts(this, list, args, read);
+        if (current() && !answer.items.length && !list.querySelector('.wiki-question-controls')) {
+          if (placed) placed.hidden = true;
+          else list.append(this.node('p', 'knowledge-status', 'No facts in this section.'));
+        }
+      }
       if (refresh && this.card.cardSnapshot) await this.card.rereadCard(read);
     } catch (error) {
       if (!current()) return;
