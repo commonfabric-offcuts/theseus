@@ -706,6 +706,10 @@ class GuardedPaths(unittest.TestCase):
         self.assertEqual(deploy.train_check.guarded(["aim_next/releases.py", "aim_next/admin.py", "tools/native.py",
                                                      "tests/test_tools_deploy.py", "docs/tools.md", "web/health.mjs"]), [])
 
+    def test_landing_runner_restart_scripts_require_judgment(self):
+        scripts = ["tools/landing/normalize_runner.py", "tools/landing/start_runner_with.py"]
+        self.assertEqual(deploy.train_check.guarded(scripts), scripts)
+
 
 class TrainDeployed(Repositories, deploys.Restarting):
     """The whole deploy of an ordinary merged train: the live stand-ins stopped by their PIDs, the checkout fast-forwarded
