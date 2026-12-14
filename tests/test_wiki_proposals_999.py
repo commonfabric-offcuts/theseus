@@ -38,10 +38,10 @@ class WikiProposalsCase(ReaderCase):
     def undo(self, forward, *, op=None):
         return self.command("knowledge.record_undo", {}, {"wiki_id": "wiki-main", "operation_id": forward}, op=op)
 
-    def propose_move(self, fact, placement):
+    def propose_move(self, fact, placement, **changes):
         return self.command("knowledge.propose", {
             "kind": "move", "move": {"fact_id": fact}, "placement": placement, "why": "Fits Travel",
-            "source": {"kind": "message", "ref": self.opening["id"]},
+            "source": {"kind": "message", "ref": self.opening["id"]}, **changes,
         }, {"wiki_id": "wiki-main", "topic_id": "t1"}, actor="agent-a")
 
     def wiki_page(self, name, position):
@@ -179,6 +179,22 @@ class WikiProposalsCase(ReaderCase):
         self.rejected(self.store.view("outsider", "knowledge_proposed", {"wiki_id": "wiki-main"}), "FORBIDDEN")
         self.rejected(self.record([(fact, 1)], actor="agent-a"), "FORBIDDEN")
 
+    def test_proposed_labels_supply_the_page_and_readable_dossier(self):
+        before = self.committed(self.propose(placement=self.named_page("Birds")))["fact_id"]
+        page, = self.committed(self.record([(before, 1)]))["created_page_ids"]
+        self.committed(self.propose(placement={"page_id": page, "section": "Health", "field": "Diet"}))
+        self.committed(self.command("stack.name", {"name": "Mice in cars"}, {"message_id": self.opening["id"]},
+                                    {"name_revision": 0}))
+        regular = self.queue()["groups"][0]
+        labeled = self.queue(include_labels=True)["groups"][0]
+        self.assertNotIn("dossier_title", regular)
+        self.assertNotIn("page_title", regular["facts"][0])
+        self.assertEqual((labeled["dossier_title"], labeled["topic_id"]), ("Mice in cars", "t1"))
+        self.assertEqual(labeled["facts"][0]["page_title"], "Birds")
+        self.rejected(self.store.view("outsider", "knowledge_proposed", {
+            "wiki_id": "wiki-main", "include_labels": True,
+        }), "FORBIDDEN")
+
     def test_exact_notebook_revision_and_tonight_filter(self):
         self.committed(self.memory(body="First\nSecond\nThird"))
         source = {"kind": "page", "ref": "memory-one", "revision": 1, "line_start": 2, "line_end": 3}
@@ -190,6 +206,10 @@ class WikiProposalsCase(ReaderCase):
         result = self.queue()["groups"][0]["facts"][0]
         self.assertEqual(result["fact_id"], first)
         self.assertEqual({k: result["source"][k] for k in source}, source)
+        self.committed(self.memory(revision=1, title="Renamed Notebook"))
+        group = self.queue(include_labels=True)["groups"][0]
+        self.assertEqual(group["notebook"], {"ref": "memory-one", "revision": 1, "title": "Notebook"})
+        self.assertNotIn("notebook", self.queue()["groups"][0])
         self.committed(self.record([(first, 1)]))
         recorded = self.store.view("owner", "knowledge_fact", {"fact_id": first})["fact"]
         self.assertEqual({k: recorded["sources"][0][k] for k in source}, source)
@@ -310,6 +330,74 @@ class WikiProposalsCase(ReaderCase):
         self.assertCountEqual([group["results"][0]["id"], second["groups"][0]["results"][0]["id"]], facts)
         self.rejected(self.store.view("owner", "search", {**scope, "more": cursor}), "INVALID_ARGUMENT")
         self.rejected(self.store.view("outsider", "search", {**scope, "include_set_aside": True}), "FORBIDDEN")
+
+    def test_agents_can_set_aside_at_proposal_time_and_people_can_keep_it(self):
+        offered = self.propose(aside="Repeated observation", op="aside-initial")
+        fact = self.committed(offered)["fact_id"]
+        self.assertEqual(offered, self.propose(aside="Repeated observation", op="aside-initial"))
+        self.assertEqual(offered["result"]["state"], "set_aside")
+        self.assertEqual(self.queue()["count"], 0)
+        self.rejected(self.record([(fact, 1)]), "FACT_STATE")
+        target = {"wiki_id": "wiki-main", "fact_id": fact}
+        result = self.queue(set_aside=True, query="Bend", set_by="agent")
+        self.assertEqual(result["set_aside_counts"], {"agent": 1, "person": 0})
+        row = result["groups"][0]["facts"][0]
+        self.assertEqual(row["aside_reason"], "Repeated observation")
+        self.assertEqual(row["source"]["ref"], self.opening["id"])
+        scope = {"wiki_id": "wiki-main", "query": "Bend", "kinds": ["knowledge"]}
+        default = self.store.view("owner", "search", scope)
+        self.assertEqual(default["groups"][0]["results"], [])
+        included = self.store.view("owner", "search", {**scope, "include_set_aside": True})
+        group = next(group for group in included["groups"] if group["kind"] == "knowledge_set_aside")
+        self.assertEqual([row["id"] for row in group["results"]], [fact])
+        self.rejected(self.command("knowledge.keep_set_aside", {}, target, {"fact_revision": 1},
+                                   actor="agent-a"), "FORBIDDEN")
+        self.committed(self.command("knowledge.keep_set_aside", {}, target, {"fact_revision": 1}))
+        self.assertEqual(self.queue()["count"], 1)
+        self.assertIsNone(self.queue()["groups"][0]["facts"][0]["aside_reason"])
+        self.committed(self.command("knowledge.dismiss_proposed", {"reason": "Duplicate"}, target,
+                                    {"fact_revision": 2}))
+        self.assertEqual(self.queue(set_aside=True)["set_aside_counts"], {"agent": 0, "person": 1})
+
+    def test_set_aside_counts_both_lists_while_each_pages_its_own_rows(self):
+        def facts(result):
+            return [row["fact_id"] for group in result["groups"] for row in group["facts"]]
+
+        agent_facts = [self.committed(self.propose(aside="Repeat"))["fact_id"] for _ in range(2)]
+        person_fact = self.committed(self.propose())["fact_id"]
+        self.committed(self.command("knowledge.dismiss_proposed", {"reason": "Duplicate"},
+                                    {"wiki_id": "wiki-main", "fact_id": person_fact}, {"fact_revision": 1}))
+        self.committed(self.propose(wiki="wiki-other", aside="Repeat"))
+        counts = {"agent": 2, "person": 1}
+        first = self.queue(set_aside=True, set_by="agent", limit=1)
+        self.assertEqual(first["count"], 2)
+        self.assertEqual(first["set_aside_counts"], counts)
+        self.assertIsNotNone(first["next_cursor"])
+        self.assertNotIn("page_title", first["groups"][0]["facts"][0])
+        second = self.queue(set_aside=True, set_by="agent", include_labels=True,
+                            limit=1, cursor=first["next_cursor"])
+        self.assertEqual(second["set_aside_counts"], counts)
+        self.assertIsNone(second["next_cursor"])
+        self.assertIn("page_title", second["groups"][0]["facts"][0])
+        self.assertCountEqual(facts(first) + facts(second), agent_facts)
+        dismissed = self.queue(set_aside=True, set_by="person", limit=1)
+        self.assertEqual(facts(dismissed), [person_fact])
+        self.assertEqual(dismissed["set_aside_counts"], counts)
+        self.assertIsNone(dismissed["next_cursor"])
+        self.rejected(self.propose(aside="   "), "INVALID_ARGUMENT")
+        for args in ({"set_by": "agent"}, {"set_aside": True, "set_by": "owner"}):
+            self.rejected(self.store.view("owner", "knowledge_proposed", {"wiki_id": "wiki-main", **args}),
+                          "INVALID_ARGUMENT")
+
+    def test_unsearched_set_aside_read_completes_without_search_deadline(self):
+        for _ in range(30):
+            self.committed(self.propose(aside="Repeated fact"))
+        with patch("aim_next.wiki_proposals.RECALL_SECONDS", -1):
+            unsearched = self.queue(set_aside=True, set_by="agent")
+            searched = self.queue(set_aside=True, set_by="agent", query="Bend")
+        self.assertEqual(unsearched["set_aside_counts"], {"agent": 30, "person": 0})
+        self.assertFalse(unsearched["partial"])
+        self.assertTrue(searched["partial"])
 
     def test_grouped_proposals_bound_the_final_response_with_a_cursor(self):
         fact_ids = [self.committed(self.propose(words="🧭" * 100 + str(index)))["fact_id"] for index in range(3)]
@@ -471,6 +559,109 @@ class WikiProposalsCase(ReaderCase):
         self.committed(self.undo("move-before-question"))
         current = self.store.view("owner", "knowledge_page", {"page_id": old, "section": "ID"})
         self.assertEqual({row["fact_id"]: row["fact_revision"] for row in current["items"]}, {value: 4, question: 2})
+
+    def open_question(self, placement):
+        question = self.committed(self.propose(kind="question", subject="United account",
+                                              words="What is the United account number?",
+                                              placement=placement))["fact_id"]
+        self.committed(self.record([(question, 1)]))
+        return question
+
+    def answer_link(self, answer, question, *, revision, linked=True):
+        return self.command("knowledge.link", {
+            "rel": "answers", "target_kind": "fact", "target_id": question, "linked": linked,
+        }, {"fact_id": answer}, {"fact_revision": revision})
+
+    def question_state(self, question):
+        return self.sql("SELECT state,superseded_by FROM knowledge_facts WHERE id=?", (question,))[0]
+
+    def test_explicit_links_reopen_only_after_the_last_answer_is_removed(self):
+        page = self.wiki_page("Travel", 0)
+        placement = {"page_id": page, "field": "Loyalty program", "section": "Accounts"}
+        question = self.open_question(placement)
+        answers = [self.current_fact(placement) for _ in range(2)]
+        for answer in answers:
+            self.committed(self.answer_link(answer, question, revision=2))
+        self.assertEqual(self.question_state(question), ("superseded", answers[0]))
+        self.committed(self.command("knowledge.retire", {}, {"fact_id": answers[0]}, {"fact_revision": 3}))
+        self.assertEqual(self.question_state(question), ("superseded", answers[1]))
+        self.committed(self.answer_link(answers[1], question, revision=3, linked=False))
+        self.assertEqual(self.question_state(question), ("current", None))
+
+    def test_disputed_answer_keeps_its_question_closed_when_another_answer_is_retired(self):
+        page = self.wiki_page("Travel", 0)
+        placement = {"page_id": page, "field": "Loyalty program", "section": "Accounts"}
+        question = self.open_question(placement)
+        first, disputed = [self.current_fact(placement) for _ in range(2)]
+        for answer in (first, disputed):
+            self.committed(self.answer_link(answer, question, revision=2))
+        self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": disputed}, {"fact_revision": 3}))
+        self.committed(self.command("knowledge.retire", {}, {"fact_id": first}, {"fact_revision": 3}))
+        self.assertEqual(self.question_state(question), ("superseded", disputed))
+        self.committed(self.command("knowledge.retire", {}, {"fact_id": disputed}, {"fact_revision": 4}))
+        self.assertEqual(self.question_state(question), ("current", None))
+
+    def test_inline_answer_reopens_on_retire_but_a_reworded_question_stays_closed(self):
+        page = self.wiki_page("Travel", 0)
+        placement = {"page_id": page, "field": "Loyalty program", "section": "Accounts"}
+        question = self.open_question(placement)
+        words = {"subject": "United", "words": "The account number is 123.", "sources": []}
+        answer = self.committed(self.command("knowledge.supersede", {**words, "kind": "fact"},
+                                            {"fact_id": question}, {"fact_revision": 2}))["fact_id"]
+        self.assertEqual(self.question_state(question), ("superseded", answer))
+        self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": answer}, {"fact_revision": 1}))
+        self.assertEqual(self.question_state(question), ("superseded", answer))
+        self.committed(self.command("knowledge.retire", {}, {"fact_id": answer}, {"fact_revision": 2}))
+        self.assertEqual(self.question_state(question), ("current", None))
+        reworded = self.committed(self.command("knowledge.supersede", words, {"fact_id": question},
+                                              {"fact_revision": 4}))["fact_id"]
+        self.committed(self.command("knowledge.retire", {}, {"fact_id": reworded}, {"fact_revision": 1}))
+        self.assertEqual(self.question_state(question), ("superseded", reworded))
+
+    def test_a_stale_offer_records_without_a_link(self):
+        page = self.wiki_page("Travel", 0)
+        placement = {"page_id": page, "field": "Loyalty program", "section": "Accounts"}
+        answer = self.current_fact(placement)
+        question = self.open_question(placement)
+        proposed = self.committed(self.propose(placement=placement, answers={"fact_id": question}))["fact_id"]
+        rows = self.queue()["groups"][0]["facts"]
+        self.assertEqual(rows[0]["answers"], {"fact_id": question, "words": "What is the United account number?"})
+        self.committed(self.answer_link(answer, question, revision=2))
+        self.assertNotIn("answers", self.queue()["groups"][0]["facts"][0])
+        receipt = self.committed(self.record([(proposed, 1)]))
+        self.assertEqual(receipt["displaced"], [])
+        self.assertNotIn("answer_links", receipt)
+        self.assertEqual(self.question_state(question), ("superseded", answer))
+        self.rejected(self.propose(answers={"fact_id": question}), "FACT_STATE")
+
+    def test_record_two_answers_closes_the_question_once_and_undo_removes_both_links(self):
+        page = self.wiki_page("Travel", 0)
+        placement = {"page_id": page, "field": "Loyalty program", "section": "Accounts"}
+        question = self.open_question(placement)
+        first = self.committed(self.propose(placement=placement, answers={"fact_id": question}))["fact_id"]
+        second = self.current_fact({"page_id": page, "field": "Alternate", "section": "Accounts"})
+        move = self.committed(self.propose_move(second, placement, answers={"fact_id": question}))["fact_id"]
+        operation = "record-two-answers"
+        receipt = self.committed(self.record([(first, 1), (move, 1)], op=operation))
+        self.assertEqual(receipt["displaced"], [{"fact_id": question, "fact_revision": 3, "replacement": first}])
+        self.assertEqual(set(self.sql("SELECT fact_id FROM knowledge_links WHERE rel='answers' AND target_id=?", (question,))),
+                         {(first,), (second,)})
+        self.committed(self.undo(operation))
+        self.assertEqual(self.question_state(question), ("current", None))
+        self.assertEqual(self.sql("SELECT fact_id FROM knowledge_links WHERE rel='answers'"), [])
+        self.assertEqual(self.queue()["count"], 2)
+
+    def test_question_can_move_and_close_in_one_record_and_return_open_on_undo(self):
+        old, new = self.wiki_page("Identity", 0), self.wiki_page("Travel", 1)
+        placement = {"page_id": old, "field": "Loyalty program", "section": "Accounts"}
+        question = self.open_question(placement)
+        move = self.committed(self.propose_move(question, {**placement, "page_id": new}))["fact_id"]
+        answer = self.committed(self.propose(placement=placement, answers={"fact_id": question}))["fact_id"]
+        receipt = self.committed(self.record([(move, 1), (answer, 1)], op="move-and-answer-question"))
+        self.assertEqual(receipt["displaced"], [{"fact_id": question, "fact_revision": 3, "replacement": answer}])
+        self.assertEqual(self.sql("SELECT about,state FROM knowledge_facts WHERE id=?", (question,)), [(new, "superseded")])
+        self.committed(self.undo("move-and-answer-question"))
+        self.assertEqual(self.sql("SELECT about,state FROM knowledge_facts WHERE id=?", (question,)), [(old, "current")])
 
     def test_direct_placement_and_correction_distinguish_questions_from_values(self):
         page = self.wiki_page("Travel", 0)

@@ -19,7 +19,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 #outline[hidden],#things[hidden],.things-backdrop[hidden],#things-open,#outline-elsewhere{display:none}
 
 /* ---- The outline ---- */
-.outline{margin-top:.2rem}
+.outline{margin-top:.2rem;--rail-selection-line:#488c83}
 .ol-sums{display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 1rem}
 .ol-sums .chip{min-height:2.25rem;padding:.2rem .7rem;font-size:.82rem;cursor:pointer}
 .ol-sums .chip .n{font-weight:700;margin-right:.25rem}
@@ -32,9 +32,10 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-list{list-style:none;margin:0;padding:0}
 .ol-outcome{margin:0 0 .15rem}
 .ol-outcome[hidden]{display:none}
-/* Disclosure stays separate from the name's navigation and the New topic pencil. */
-.ol-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start}
-.ol-row>.ol-disclosure{grid-column:1;grid-row:1}.ol-row>.ol-name{grid-column:2}.ol-row>.ol-new-topic{grid-column:3;grid-row:1}.ol-row>.ol-waiting{grid-column:2/-1}
+/* Disclosure, navigation and creation each have their own targets. */
+.ol-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:start}
+.ol-row>.ol-disclosure{grid-column:1;grid-row:1}.ol-row>.ol-name{grid-column:2}
+.ol-row>.ol-new-folder{grid-column:3;grid-row:1}.ol-row>.ol-new-topic{grid-column:4;grid-row:1}.ol-row>.ol-waiting{grid-column:2/-1}
 .ol-disclosure{display:inline-grid;place-items:center;width:2.75rem;height:2.75rem;min-height:2.75rem;padding:0;border:0;border-radius:.5rem;background:transparent;color:var(--muted)}
 .ol-disclosure:hover{color:var(--ink);background:var(--soft)}
 .ol-disclosure[aria-expanded=true] svg{transform:rotate(90deg)}
@@ -55,14 +56,22 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-topics .topic-list a.nav-item{display:block;width:100%;max-width:none;margin:.15rem 0}
 .ol-topics .topic-group{margin:.2rem 0}
 .ol-topics .topic-group>summary{cursor:pointer;color:var(--muted);font-size:.85rem;padding:.35rem .2rem}
-.ol-folder-name{display:flex;align-items:center;gap:.35rem;width:100%;min-height:2rem;padding:.2rem .5rem;border:0;border-radius:.5rem;background:transparent;color:var(--ink);text-align:start;font:inherit;font-size:.85rem;font-weight:600}
+.ol-folder{position:relative;--folder-header-height:2rem;--folder-action-width:1.65rem}
+.ol-folder-name{display:flex;align-items:center;gap:.35rem;width:100%;min-height:var(--folder-header-height);padding:.2rem .5rem;border:0;border-radius:.5rem;background:transparent;color:var(--ink);text-align:start;font:inherit;font-size:.85rem;font-weight:600}
+.ol-folder-actions{position:absolute;inset:0 0 auto auto;display:flex;align-items:center;pointer-events:none}
+.ol-folder-create-buttons{display:flex;border-radius:.4rem}
+.ol-folder-create-buttons>.ol-pencil{width:var(--folder-action-width);height:var(--folder-header-height);min-height:0}
+.ol-folder-marks.ol-folder-action-marks{display:none}
+.ol-folder-name[hidden]~.ol-folder-actions{display:none}
+.ol-folder>.rail-line{margin:.1rem .3rem .3rem 1.15rem}
 .ol-folder-name:hover{background:var(--rail-hover,var(--row-hover))}
 .ol-folder-name>.glyph{flex:none;color:var(--muted)}
 .ol-folder-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ol-folder-marks{display:inline-flex;align-items:center;gap:.2rem;flex:none}
 .ol-folder-marks .unread-count{color:var(--muted)}
+.ol-folder-name[aria-selected=true] .unread-count{color:var(--count-ink)}
 .ol-folder-marks .topic-state.mine{color:var(--highlight-text);font-weight:650}
-@media(pointer:fine) and (min-width:761px){:root:not([data-rail-roomy]) .ol-folder-name{min-height:1.5rem;padding-block:0}}
+@media(pointer:fine) and (hover:hover) and (min-width:761px){:root:not([data-rail-roomy]) .ol-folder{--folder-header-height:1.5rem;--folder-action-width:1.45rem}:root:not([data-rail-roomy]) .ol-folder-name{padding-block:0}}
 .ol-folder-body{margin-inline-start:.95rem;padding-inline-start:.35rem;border-inline-start:1px solid var(--line)}
 .ol-folder-body[hidden]{display:none}
 .ol-folder-foot{position:relative;display:flex;align-items:flex-start;gap:.25rem;flex-wrap:wrap}
@@ -76,12 +85,10 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-topics .nav-item[data-folder-alias] .topic-rail-title{color:var(--muted);font-style:italic}
 .ol-alias-arrow{color:var(--accent);font-size:.85em;font-style:normal}
 .outline[data-only=new] .ol-folder:not([data-folder-fresh]):has(>.ol-folder-body[hidden]){display:none}
-.outline[data-only=waiting] .ol-folder:not([data-folder-waiting])>.ol-folder-name[aria-expanded=false]{opacity:.55}
+.outline[data-only=waiting] .ol-folder:not([data-folder-waiting])>.ol-folder-name[aria-expanded=false]:not([aria-selected=true]){opacity:.55}
 @media(max-width:760px),(pointer:coarse){.ol-folder-name,.ol-topics .ol-folder-foot>.topic-group>summary{min-height:44px}}
 @media(max-width:760px){.ol-topics .topic-list .ol-folder-name{width:100%;max-width:none}}
-/* A pencil starts something new (item 305): a new topic beside an outcome's name, a new outcome beside the
-   heading, the same glyph as New message. Quiet until its row has the pointer or the keys, or its title line
-   is open; always shown where nothing hovers or on a phone's width; 44px to press everywhere. */
+/* Creation icons are quiet until their row has the pointer or keys. Touch always shows both. */
 .ol-pencil{display:inline-grid;place-items:center;width:2.75rem;height:2.75rem;min-height:2.75rem;padding:0;border:0;border-radius:.5rem;background:transparent;color:var(--muted);opacity:0}
 .ol-pencil svg{width:1.1rem;height:1.1rem}
 /* A finger's press leaves no lit square behind: only a pointer's hover tints a pencil. */
@@ -93,6 +100,42 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .rail-topic-pending{block-size:2.75rem;line-height:2.75rem;padding-inline:.55rem;font-size:.9rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(hover:hover){.ol-row:hover>.ol-pencil,.ol-heading:hover .ol-pencil{opacity:1}.ol-pencil:hover{color:var(--ink);background:var(--soft)}}
 @media(hover:none),(max-width:760px){.ol-pencil{opacity:1}}
+.ol-folder-create-buttons>.ol-pencil{pointer-events:none}
+.ol-row:has(>.ol-pencil:focus)>.ol-pencil,
+.ol-folder:has(>.ol-folder-name:focus-visible)>.ol-folder-actions .ol-pencil,
+.ol-folder-create-buttons>.ol-pencil[aria-expanded=true],
+.ol-folder-actions:focus-within .ol-pencil{opacity:1;pointer-events:auto}
+@media(hover:hover){
+  .ol-folder:has(>.ol-folder-name:hover,>.ol-folder-actions:hover)>.ol-folder-actions .ol-pencil{opacity:1;pointer-events:auto}
+}
+/* Match the selected folder's ink as well as its fill, including an open pencil. */
+#outline .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions .ol-pencil{color:#f5fffc}
+@media(hover:hover) and (pointer:fine) and (min-width:761px){
+  .ol-folder-actions{inset-inline-end:.5rem}
+  .ol-folder-action-marks:not(:empty){display:inline-flex;visibility:hidden;margin-inline-start:.25rem}
+  /* The invisible marks keep the same width as the real badges at the right edge. */
+  .ol-folder:has(>.ol-folder-name:is(:hover,:focus-visible),>.ol-folder-actions:is(:hover,:focus-within),
+    >.ol-folder-actions .ol-pencil[aria-expanded=true])>.ol-folder-name>.ol-folder-marks{margin-inline-start:auto}
+  .ol-folder:has(>.ol-folder-name:is(:hover,:focus-visible),>.ol-folder-actions:is(:hover,:focus-within))
+    >.ol-folder-actions>.ol-folder-create-buttons,
+  .ol-folder-create-buttons>.ol-pencil[aria-expanded=true]{background:var(--folder-create-fill,var(--rail-hover,var(--row-hover)))}
+  /* Keep the creation controls on the same fill as the selected rail row. */
+  .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions{--folder-create-fill:#164b48}
+  /* Continue the selected row's edge across the creation controls' fill. */
+  .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions>.ol-folder-create-buttons{position:relative}
+  .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions>.ol-folder-create-buttons::after{
+    content:"";position:absolute;inset:0;border-block:1px solid var(--rail-selection-line);pointer-events:none
+  }
+  .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions .ol-pencil:hover:not([aria-expanded=true]){
+    background:color-mix(in srgb,var(--folder-create-fill) 85%,currentColor)
+  }
+}
+@media(pointer:coarse){.ol-pencil{opacity:1}}
+@media(hover:none),(pointer:coarse),(max-width:760px){
+  .ol-folder{--folder-header-height:2.75rem;--folder-action-width:2.75rem}
+  .ol-folder-name{padding-inline-end:calc(2 * var(--folder-action-width))}
+  .ol-folder-create-buttons>.ol-pencil{pointer-events:auto}
+}
 .ol-key{display:none;font-size:.78rem;margin:.8rem 0 0}
 /* The keys move through the outline and the right rail as trees (key-tree.mjs): the row the keys are on wears the ring. */
 [role=tree] [role=treeitem]:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
@@ -475,12 +518,12 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 #outline .ol-outcome{--dim-ink:color-mix(in srgb,var(--ink) 15%,var(--paper))}
 #outline .ol-outcome[data-dimmed=true]>.ol-row:not(:hover):not(:has(>.ol-name[aria-current=page])) :is(.ol-name,.ol-title,.ol-disclosure){color:var(--dim-ink)}
 #outline .ol-outcome[data-dimmed=true]>.ol-row:not(:hover):not(:has(>.ol-name[aria-current=page])) .ol-title{font-weight:500}
-#outline .ol-outcome[data-dimmed=true]>.ol-row:not(:hover):not(:has(>.ol-name[aria-current=page])) :is(.outcome-light,.ol-new-topic){opacity:.15}
+#outline .ol-outcome[data-dimmed=true]>.ol-row:not(:hover):not(:has(>.ol-name[aria-current=page])) .outcome-light{opacity:.15}
 #outline .ol-outcome[data-dimmed=true]>.ol-row:not(:hover):not(:has(>.ol-name[aria-current=page])) :is(.unread-count,.ol-waiting,.topic-state){visibility:hidden}
 #rail #outline a.nav-item[data-dimmed=true]:not(:hover,[aria-current=page],[aria-selected=true]){color:var(--dim-ink)}
 #rail #outline a.nav-item[data-dimmed=true]:not(:hover,[aria-current=page],[aria-selected=true]) :is(.unread-count,.topic-state,.topic-work){visibility:hidden}
-#outline .ol-folder-name[data-dimmed=true]:not(:hover) :is(.ol-folder-title,.glyph){color:var(--dim-ink)}
-#outline .ol-folder-name[data-dimmed=true]:not(:hover)>.ol-folder-marks{visibility:hidden}
+#outline .ol-folder-name[data-dimmed=true]:not(:hover,[aria-selected=true]) :is(.ol-folder-title,.glyph){color:var(--dim-ink)}
+#outline .ol-folder-name[data-dimmed=true]:not(:hover,[aria-selected=true])>.ol-folder-marks{visibility:hidden}
 .rail-dim{display:inline-flex;align-items:center;gap:1px;padding:1px;border:1px solid var(--line);border-radius:.4rem;background:var(--panel)}
 .rail-dim>span{padding:0 .35rem;color:var(--muted);font-size:.68rem}
 .rail-foot .rail-dim button{min-height:2.75rem;min-width:2.75rem;padding:0 .45rem;border:0;border-radius:.3rem;background:transparent;color:var(--muted);font-size:.68rem}
@@ -612,9 +655,9 @@ body[data-people-session="other-person"] #main > :not(#people-signed-out),
 body[data-people-session="other-person"] > :not(.workspace-layout) { display: none !important; }
 
 /* A shared topic can be selected from any drawn home or alias. */
-#rail #outline .ol-topics .nav-item[aria-selected=true] {
+#rail #outline .ol-topics :is(.nav-item,.ol-folder-name)[aria-selected=true] {
   background:#164b48;
-  box-shadow:inset 0 0 0 1px #488c83;
+  box-shadow:inset 0 0 0 1px var(--rail-selection-line);
   color:#f5fffc;
   --muted:#b7dcd5;
 }

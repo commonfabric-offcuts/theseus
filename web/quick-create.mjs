@@ -89,8 +89,8 @@ export class NotebookStart {
 // and topic identities stay the same across every Return, so a request whose
 // answer was lost is sent again whole.
 export class TopicStart {
-  constructor({ api, bootstrap, workspace, participants = [], source = null, body = '' }) {
-    Object.assign(this, { api, bootstrap, workspace, participants, source, body });
+  constructor({ api, bootstrap, workspace, participants = [], source = null, body = '', folderId = null }) {
+    Object.assign(this, { api, bootstrap, workspace, participants, source, body, folderId });
     this.renew(); this.started = []; this.seen = [];
   }
   renew() {
@@ -102,6 +102,7 @@ export class TopicStart {
     if (this.savedTitle !== title) {
       if (this.save?.args.title !== title) this.save = envelope(this.bootstrap, 'opening.save', { opening_id: this.opening }, { opening_revision: this.revision },
         { workspace_id: this.workspace, topic_id: this.topic, title, participants: [...this.participants], body: this.body, attachments: [],
+          ...(this.folderId ? { folder_id: this.folderId } : {}),
           ...(this.source ? { source_message_id: this.source } : {}) });
       const request = this.save;
       let result;
@@ -213,8 +214,7 @@ export class OneLine {
     try {
       const write = Promise.resolve(this.submit(this.input.value, inBackground));
       if (inBackground) trackRailNameWrite(this.input.ownerDocument, write);
-      await write;
-      this.show('Saved', [], true);
+      if (await write !== false) this.show('Saved', [], true);
     }
     catch (error) {
       this.show(error.message, error.links ?? []);
