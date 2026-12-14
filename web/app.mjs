@@ -3632,9 +3632,10 @@ function wikiDiscussionControls(current) {
             api, bootstrap: opened, topicId, checkpoint: changesPage(answer, opened, topicId).checkpoint, live, read, binding,
             keys: item => item.resource_kind === 'topic' ? [{ key: 'discussion', version: item.seq }] : [],
             refresh, denied: refresh, rebuild: refresh,
-            refreshKeys: () => [{ key: 'discussion', version: 0 }],
           });
-          void watcher.setVisible(visible(), { refresh: true });
+          // Keep the initial refresh owed if the tab was hidden during the baseline read.
+          watcher.invalidate('discussion', 0, true);
+          void watcher.setVisible(visible());
         }).catch(error => {
           if (still() && readFailure(error).kind === 'forbidden') void refresh();
         }).finally(() => {
