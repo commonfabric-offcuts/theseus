@@ -1207,6 +1207,19 @@ def main():
                         revision = store().view(actor, "knowledge_wiki", target)["topic_revision"]
                         answer = command("wiki.update", "1142-rename-wiki", {"name": request["name"]},
                                          target, {"topic_revision": revision})
+                    elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_other_topic":
+                        origin = command("knowledge.research", "1142-origin-topic", {"query": "Survey the other inlet"},
+                                         {"workspace_id": "w1"})["result"]
+                        topic_id = origin["topic"]["id"]
+                        words = "Does the other inlet flood?"
+                        wiki = {"wiki_id": request["wiki"]}
+                        fact = command("knowledge.propose", "1142-remote-question", {
+                            "kind": "question", "subject": words, "words": words, "why": "Check the other inlet",
+                            "source": {"kind": "message", "ref": origin["message_id"]},
+                        }, dict(wiki, topic_id=topic_id), sender=request["keeper"])["result"]
+                        entry = {key: fact[key] for key in ("fact_id", "fact_revision")}
+                        command("knowledge.record_proposed", "1142-keep-remote-question", {"facts": [entry]}, wiki)
+                        answer = {"topic_id": topic_id, "ref": fact["fact_id"], "words": words}
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-frame-create", {

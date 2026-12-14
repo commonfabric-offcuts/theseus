@@ -13,6 +13,7 @@ let browser;
 try {
   const { origin, actor } = await control({ method: 'ready' });
   const seeded = await control({ method: 'wiki_research_home_setup' });
+  const remote = await control({ method: 'wiki_research_home_other_topic', wiki: seeded.wiki, keeper: seeded.keeper });
   const view = (name, args) => control({ method: 'agent_view', actor, name, args });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const question = 'Why did the eelgrass return?';
@@ -22,7 +23,7 @@ try {
       const touch = width === 390;
       const paged = touch && look === 'paper';
       if (paged) {
-        for (const count of [100, 98]) {
+        for (const count of [100, 97]) {
           const added = await control({ method: 'wiki_research_home_questions', wiki: seeded.wiki, batch: count, count });
           assert.equal(added.status, 'committed');
         }
@@ -119,6 +120,27 @@ try {
       await composer.press('Escape');
       await thread.waitFor({ state: 'detached' });
       assert.equal(await button.getAttribute('aria-expanded'), 'false');
+      if (width === 1280 && look === 'black') {
+        const cross = home.getByRole('button', { name: 'Discuss ' + remote.words, exact: true });
+        await cross.click();
+        const remoteThread = home.getByRole('region', { name: 'Discussion about ' + remote.words });
+        const remoteComposer = remoteThread.getByRole('textbox', { name: 'Reply about ' + remote.words + '…' });
+        await remoteComposer.waitFor();
+        const remoteWords = 'The other inlet floods in winter.';
+        const tagged = await control({ method: 'agent_message', operation_id: '1142-remote-reply', topic_id: remote.topic_id,
+          sender: seeded.keeper, whole_topic: true, body: remoteWords,
+          post_args: { subjects: [{ kind: 'fact', ref: remote.ref }], divergence_reason: 'Discuss the filed question.' } });
+        assert.equal(tagged.status, 'committed');
+        await remoteThread.getByText(remoteWords, { exact: true }).waitFor({ timeout: 6000 });
+        assert.equal(await cross.textContent(), '💬 1');
+        if (withCli) {
+          const reply = 'The other field team confirms the winter flood.';
+          await control({ method: 'wiki_frame_cli_reply', parent: tagged.result.message_id, body: reply });
+          await remoteThread.getByText(reply, { exact: true }).waitFor();
+        }
+        await remoteComposer.press('Escape');
+        await remoteThread.waitFor({ state: 'detached' });
+      }
       assert.deepEqual(pageErrors, []);
       await context.close();
       console.log(engine + ' ' + width + ' ' + look + (withCli ? ' with CLI reply' : '') + ' passed');

@@ -197,6 +197,7 @@ export class WikiDiscussions {
       event.stopPropagation();
       void this.fold();
     });
+    this.controls.watchTopic?.(subject.topicId, active.abort.signal, active.current, () => this.refresh());
     await this.load(active);
     if (!active.current()) return;
     try {
@@ -211,7 +212,22 @@ export class WikiDiscussions {
     }
   }
 
-  async load(active, cursor = null) {
+  load(active, cursor = null) {
+    const reading = this.readMessages(active, cursor).finally(() => {
+      if (active.reading === reading) active.reading = null;
+    });
+    active.reading = reading;
+    return reading;
+  }
+
+  async refresh() {
+    const active = this.active;
+    if (!active) return;
+    while (active.reading) await active.reading;
+    if (active.current()) await this.load(active);
+  }
+
+  async readMessages(active, cursor) {
     const { frame } = this;
     const { subject, abort, current, list, status, button } = active;
     const request = active.request = Symbol();

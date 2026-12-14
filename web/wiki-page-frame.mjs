@@ -1202,11 +1202,9 @@ export class WikiPageFrame {
     const refs = [...rows.keys()];
     const batchSize = this.discussions.countBatchSize;
     try {
-      // On releases before the shared refresh, the loader's request token lets the
-      // latest read win even if the first read has not finished opening the writer.
       const active = this.discussions.active;
-      if (home && !this.discussions.refresh && active && home.host.contains(active.host)) {
-        await this.discussions.load(active);
+      if (home && active && home.host.contains(active.host)) {
+        await this.discussions.refresh();
         if (!current()) return;
       }
       for (let start = 0; start < Math.max(1, refs.length); start += batchSize) {
