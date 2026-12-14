@@ -1064,6 +1064,9 @@ def main():
                         answer = {"wiki": wiki, "page": pages["Person"], "name": name, "project_name": project_name,
                                   "owner": actor, "health": facts["Health"]}
                         if request.get("create_offers"):
+                            keeper = on_team("wiki-create-offers")
+                            command("knowledge.research_agent", "wiki-create-researcher", {"agent_id": keeper},
+                                    {"workspace_id": "w1"})
                             marked = "Dr. Mira Lane"
                             fact = command("knowledge.add", "wiki-create-mention", {
                                 "subject": "Appointment", "words": "The appointment is with " + marked + ".",
@@ -1075,7 +1078,7 @@ def main():
                             extra = command("knowledge.add", "wiki-create-other-mention", {
                                 "subject": "Visit", "words": "Milo saw " + marked + ".", "sources": [],
                             }, topic)["result"]
-                            answer.update(marked=marked, original=pages["Pet"], mention=fact["fact_id"],
+                            answer.update(marked=marked, original=pages["Pet"], mention=fact["fact_id"], keeper=keeper,
                                           unplaced_mention=extra["fact_id"])
                         if request.get("notes"):
                             agent = on_team("wiki-notes-tab")
@@ -1096,6 +1099,14 @@ def main():
                                 }, {"wiki_id": wiki, "topic_id": "t1"}, sender=agent)
                                 assert result["status"] == "committed", result
                             answer.update(note=note, notes_page=page, line=line)
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_description_offer":
+                        source = {"kind": "page", "ref": request["note"], "revision": request["revision"],
+                                  "line_start": 1, "line_end": 1}
+                        answer = command("knowledge.propose", "wiki-create-description-fact", {
+                            "subject": "Office hours", "words": "Tuesday mornings", "why": "The saved description",
+                            "source": source,
+                            "placement": {"page_id": request["page"], "section": "About", "field": "Office hours"},
+                        }, {"wiki_id": request["wiki"], "topic_id": "t1"}, sender=request["keeper"])
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_correct":
                         answer = command("knowledge.supersede", "wiki-frame-correct", {
                             "subject": "Vet", "words": "Harbor health checked again", "sources": [],

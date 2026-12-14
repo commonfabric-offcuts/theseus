@@ -162,7 +162,7 @@ export class WikiPageFrame {
     });
     const links = this.node('section', 'wiki-create-links');
     links.hidden = true;
-    this.createdPage = { id: page.page_id, links };
+    this.createdPage = { id: page.page_id, links, draftRevision: page.description_requested ? page.notes_revision : null };
     await Promise.all([this.openPage(page.page_id, true, null, 'Notes'), this.loadContents(),
       this.showCreateLinks(page, links, confirm)]);
   }
@@ -919,10 +919,11 @@ export class WikiPageFrame {
       const { WikiNotesTab } = await import('./wiki-notes-tab.mjs');
       if (!current()) return;
       const active = () => this.active() && !pending.signal.aborted && this.section === 'Notes' && this.sectionList === list;
+      const created = this.createdPage?.id === page.id ? this.createdPage : null;
       const notes = new WikiNotesTab({
         host: list, page, wiki: this.wiki, writing: this.writing, current: active,
         read: (name, args) => this.view(name, args, pending.signal, active), refresh: () => this.refresh(),
-        createLinks: this.createdPage?.id === page.id ? this.createdPage.links : null,
+        createLinks: created?.links, draftRevision: created?.draftRevision,
       });
       this.notesTab = notes;
       await notes.open();

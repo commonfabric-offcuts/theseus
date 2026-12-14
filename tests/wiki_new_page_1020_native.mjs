@@ -24,7 +24,7 @@ const finishReads = async page => {
 };
 try {
   const { origin } = await control({ method: 'ready' });
-  const { wiki, owner, marked, original, mention, unplaced_mention: unplaced } =
+  const { wiki, owner, marked, original, mention, unplaced_mention: unplaced, keeper } =
     await control({ method: 'wiki_frame_setup', create_offers: process.env.AIM_CREATE_OFFERS === '1' });
   const view = (name, args) => control({ method: 'agent_view', actor: owner, name, args });
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
@@ -241,9 +241,13 @@ try {
     await nameOffer.getByRole('button', { name: 'Make a page for ' + marked }).click();
     await sheet.waitFor();
     assert.equal(await name.inputValue(), marked);
+    await note.fill('Office hours are Tuesday mornings.');
     const creation = receipt('knowledge.wiki_page_create');
     await create.click();
     const created = committed(await creation);
+    assert.equal(created.description_requested, true);
+    const { items: delivery } = await control({ method: 'agent_view', actor: keeper, name: 'deliveries', args: {} });
+    assert.ok(delivery.some(row => row.message.body.includes('Please offer facts from its Notes.')));
     await frame.getByRole('heading', { name: marked, exact: true }).waitFor();
     await page.getByText('Made page “' + marked + '”', { exact: true }).waitFor();
     await frame.getByText('Archivist found 2 facts that mention ' + marked + '. Link them to this page?').waitFor();
@@ -263,6 +267,14 @@ try {
     assert.deepEqual((await linkedFrom()).items, []);
     assert.equal((await view('knowledge_page', { page_id: created.page_id })).page.state, 'current');
     assert.equal((await view('knowledge_page', { page_id: original })).items.some(fact => fact.fact_id === mention), true);
+    const draft = committed(await control({ method: 'wiki_frame_description_offer', wiki, keeper, page: created.page_id,
+      note: created.notes_page_id, revision: created.notes_revision }));
+    const review = frame.getByRole('button', { name: 'Archivist drafted 1 fact from your description · Review', exact: true });
+    await review.click();
+    await page.getByRole('dialog').getByText('Tuesday mornings', { exact: true }).waitFor();
+    assert.equal((await view('knowledge_fact', { fact_id: draft.fact_id })).fact.state, 'proposed');
+    await page.keyboard.press('Escape');
+    report.verified.push('The keeper receives the saved description and its facts stay proposed when the reader opens Review');
     await finishReads(page);
     report.verified.push('An unlinked marked name prefills Create, and Link Undo keeps the new page and original placement');
   }
