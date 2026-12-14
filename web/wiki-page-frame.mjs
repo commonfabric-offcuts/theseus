@@ -66,7 +66,10 @@ export class WikiPageFrame {
     this.searchBox.addEventListener('input', () => this.search());
     this.proposed = this.button('✦ Proposed', () => this.openProposed(), 'wiki-proposed');
     this.proposed.hidden = true;
-    const newPage = this.button('＋ New page', writing && (() => this.newPage()), 'wiki-control wiki-contents-new');
+    const newPage = this.button('＋', writing && (() => this.newPage()), 'wiki-control wiki-contents-new');
+    // On a phone only ＋ shows. The words stay for a screen reader.
+    newPage.append(this.node('span', 'wiki-contents-clipped', ' New page'));
+    newPage.title = 'New page';
     this.newPageButton = newPage;
     const search = this.button('', () => this.toggleSearch(), 'wiki-search');
     search.setAttribute('aria-label', 'Search this wiki');
@@ -79,7 +82,13 @@ export class WikiPageFrame {
     this.contentsToggle.setAttribute('aria-controls', contentsPanel.id);
     const caret = this.node('span', 'wiki-contents-caret', '⌄');
     caret.setAttribute('aria-hidden', 'true');
-    this.contentsToggle.append('Contents', this.contentsToggleCount, caret);
+    // Closed Contents hides Proposed, so the line says what's waiting.
+    this.contentsToggleProposed = this.node('span', 'wiki-contents-toggle-proposed');
+    this.contentsToggleProposed.setAttribute('aria-hidden', 'true');
+    this.contentsToggleProposedWords = this.node('span', 'wiki-contents-clipped');
+    this.contentsToggleProposed.hidden = true;
+    this.contentsToggle.append('Contents', this.contentsToggleCount, this.contentsToggleProposed,
+      this.contentsToggleProposedWords, caret);
     const top = this.node('div', 'wiki-contents-top');
     top.append(this.button('‹ Wikis', back, 'wiki-control wiki-contents-back'), this.contentsToggle, search);
     const actions = this.node('div', 'wiki-contents-actions');
@@ -229,8 +238,9 @@ export class WikiPageFrame {
         this.contentsCursor = null;
         this.contentsList.replaceChildren();
         this.paintContentsCount(null);
-        this.proposed.hidden = true;
         this.closePage();
+        this.setProposedCount(0, false);
+        this.proposed.hidden = true;
         this.pageBody.replaceChildren();
         this.paintContentsStatus('This wiki is no longer available.', true);
       } else if (read) throw error;
@@ -408,6 +418,13 @@ export class WikiPageFrame {
     const label = count ? '✦ Proposed · ' + count.toLocaleString()
       : hasSetAside ? 'Set-aside facts' : '✦ Proposed';
     if (this.proposed.textContent !== label) this.proposed.textContent = label;
+    const total = count ? count.toLocaleString() : '';
+    const waiting = total ? '✦ ' + total : '';
+    this.contentsToggleProposed.hidden = !waiting;
+    if (this.contentsToggleProposed.textContent !== waiting) {
+      this.contentsToggleProposed.textContent = waiting;
+      this.contentsToggleProposedWords.textContent = total ? ' ' + total + ' proposed' : '';
+    }
   }
 
   closeProposed() {
