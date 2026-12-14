@@ -1007,7 +1007,9 @@ and section and stores a view kind and JSON configuration for filters,
 ordering and columns.
 
 `knowledge.page_view_set` names a current `page_id` and takes `section`,
-`kind`, and optional `filter`, `order`, and `columns`. The outcome's
+`kind`, and optional `filter`, `order`, and `columns`. For a Table,
+`rows: "records"` reads the selected section. Omit `rows` or set it to
+`"pages"` for the existing Wiki page rows. The outcome's
 people and agents can save a setting with `expected.view_revision`. Use
 revision zero when the section has no saved view. A saved setting identifies
 the actor who set it and advances its revision when its options change.
@@ -1015,7 +1017,7 @@ the actor who set it and advances its revision when its options change.
 | Kind | Rows | Filter | Order |
 | --- | --- | --- | --- |
 | `timeline` | Current dated facts in the page section, including dated tasks | `field`, `from_ms`, `through_ms` | `date` or `reverse_date` |
-| `table` | Current pages or records in the named Wiki | `page_kind` | `position` or `name` |
+| `table` | Current pages in the Wiki, or subject rows in the selected section | `page_kind` for page rows | `position` or `name` |
 | `checklist` | Current tasks in the page section | `owner_id`, `done` | Open first, then `due` or `recent` |
 
 `knowledge_page_view` takes `page_id`, `section`, and optional `limit` and
@@ -1028,6 +1030,17 @@ Setting and reading a view authorise the page's outcome. A Table also
 authorises its Wiki and checks each member's origin outcome before paging.
 Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
+
+A section records Table returns `name`, `subject_key`, `sort_key`, and
+the usual `cells` for each subject. Subject keys case-fold and collapse
+whitespace. A fact whose subject matches the page name stays in the page's
+sentences. In a records section, one-value fields occupy a slot within one
+subject and section. A page-subject sentence keeps the ordinary page field
+slot. A section configured for record rows keeps these separate slots if
+its display changes. A page Table uses the page's own values and leaves
+the section records out of its cells. A rename that would merge two
+occupied one-value slots is refused. `position` orders record rows by their
+earliest current fact, and `name` by normalized subject.
 The Wiki frame reads the saved view for the selected section only after a
 Wiki page is open. A Timeline loads its renderer on demand, keeps the
 server’s date order when paging, and rereads the first page when the
@@ -1040,7 +1053,9 @@ opening line.
 Table responses include `research_agent: {id, name}` when the configured
 researcher can be addressed and the Table's page is in the Wiki outcome.
 Tables on shared-origin pages remain readable with their existing access
-checks and return a null `research_agent`.
+checks and return a null `research_agent`. Research for a section records
+Table asks the agent to offer each field on the Table's existing page and
+section, using the option name as its subject.
 
 Date and completion order sort the indexed range of facts in the selected
 section. Table position uses the Wiki's membership order directly, and

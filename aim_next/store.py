@@ -107,7 +107,7 @@ from .emoji_reactions import EMOJI_UP
 from .message_design import DESIGN_UP
 from .topic_folders import FOLDER_SCHEMA, TopicFolders
 from .knowledge import Knowledge, KNOWLEDGE_HISTORY_UP, KNOWLEDGE_UP
-from .knowledge_pages import WikiPages
+from .knowledge_pages import WikiPages, wiki_record_key
 from .research_wikis import ResearchWikis
 from .wiki_proposals import WikiProposals
 from .knowledge_wiki import WIKI_PLACEMENT_INDEX_UP, WIKI_UP
@@ -181,6 +181,7 @@ def _connect(path, busy_ms=READ_BUSY_MS, *, write=False):
         register_dossier_author(db)
         # Reused names and fresh textual mentions use the same Unicode comparison.
         db.create_function('actor_name_key', 1, name_key, deterministic=True)
+        db.create_function('wiki_record_key', 1, wiki_record_key, deterministic=True)
         db.execute("PRAGMA synchronous=EXTRA")
         db.execute("PRAGMA fullfsync=ON")
         db.execute("PRAGMA foreign_keys=ON")
