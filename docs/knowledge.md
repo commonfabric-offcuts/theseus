@@ -391,6 +391,15 @@ sits on a readable page. Otherwise `original_page` is null. Follow the returned 
 when a page contains no current facts. Each read examines one bounded
 window of recorded links.
 
+Esc and Cancel discard local writing from New page and New wiki. Opening a
+matching page from New page also discards that draft. A sheet with writing
+or pictures offers **Page draft discarded · Undo** or **Wiki draft discarded ·
+Undo** for six seconds. Undo reopens the sheet with its fields and local
+images. When device storage is temporarily unavailable, Undo can be tried
+again within the original six seconds. A newer draft in the same sheet is
+kept. A blank sheet closes quietly. A sent Create awaiting confirmation stays
+in the device journal for readback.
+
 `knowledge_page` takes `page_id` and returns `page` plus paged `items`
 with the readable fact values and their revisions. Each item includes
 `date_ms` (milliseconds or null) and `validation_status` (`unchecked`,
