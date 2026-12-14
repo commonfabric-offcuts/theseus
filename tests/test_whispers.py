@@ -1055,6 +1055,7 @@ VIEW_PATHS = {
     "source": "_message_access applies visible(); quotes are redacted",
     "knowledge_citation": "fact outcome membership and _acted_message check current access and visibility before an indexed citation read",
     "knowledge_page_source_facts": "page outcome membership and readable source, including exact cited Notebook revisions, before any fact is returned",
+    "knowledge_question_answers": "Wiki membership and a readable current question on that page before returning current facts in its answer slot",
     "media": "goes through _source",
     "editor_state": "the reader's own drafts; a whisper source goes through _message_access",
     "submission": "the reader's own", "submissions": "the reader's own",
