@@ -17,7 +17,7 @@ let browser;
 try {
   const { origin, actor } = await control({ method: 'ready' });
   const first = 'fixture-keeper-a', second = 'fixture-keeper-b';
-  await control({ method: 'wiki_keeper_setup' });
+  const { fallback } = await control({ method: 'wiki_keeper_setup', fallback: true });
   for (const keeper of [first, second]) await control({ method: 'wiki_keeper_touch_topic', keeper });
   const view = (reader, name, args) => control({ method: 'agent_view', actor: reader, name, args });
   const inbox = async reader => (await view(reader, 'deliveries', {})).items.map(item => item.message_id);
@@ -131,6 +131,22 @@ try {
   await page.screenshot({ path: join(output, 'keeper-tell-refused.png') });
   await dialog.getByRole('button', { name: 'Open the wiki anyway', exact: true }).click();
   await frame.getByRole('heading', { name: 'Harbor observations', exact: true }).waitFor();
+
+  await frame.getByRole('button', { name: '‹ Wikis' }).click();
+  await page.getByRole('button', { name: 'Fallback research Learns', exact: true }).click();
+  const empty = frame.getByRole('button', { name: 'No one researches this wiki yet · Choose', exact: true });
+  await empty.click();
+  await page.getByRole('menuitemcheckbox', { name: 'Avery', exact: true }).click();
+  await frame.getByRole('button', { name: 'Researched by Avery', exact: true }).waitFor();
+  const undo = page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true });
+  await undo.click();
+  await empty.waitFor();
+  const restored = (await view(actor, 'knowledge_wiki', { wiki_id: fallback })).wiki;
+  assert.equal(restored.keeper_id, null);
+  assert.equal(restored.keeper_tell.keeper_id, second);
+  assert.ok((await inbox(second)).includes(restored.keeper_tell.message_id));
+  assert.ok(!(await inbox(first)).includes(restored.keeper_tell.message_id));
+  report.fallbackUndo = restored.keeper_tell.message_id;
   assert.deepEqual(report.pageErrors, []);
   report.passed = true;
 } catch (error) {

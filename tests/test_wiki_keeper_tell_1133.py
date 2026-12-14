@@ -187,3 +187,29 @@ class WikiKeeperTellCase(AgentVerbCase):
             self.sql("SELECT body FROM messages WHERE id=?", (result["keeper_tell"]["message_id"],)),
             [(r"Please look after the wiki **\~\~Tide\~\~ https\:\/\/example.com**.",)],
         )
+
+    def test_undo_assigning_a_keeper_tells_the_restored_fallback_once(self):
+        self.committed(self.command("knowledge.research_agent", {"agent_id": "agent-b"}, {"workspace_id": "w1"}))
+        wiki = self.committed(self.command("wiki.create", {
+            "name": "Harbor timing", "purpose": "learns",
+        }, {"topic_id": "t1"}))
+        self.target = {"wiki_id": wiki["wiki_id"]}
+        self.assertIsNone(self.read()["wiki"]["keeper_tell"])
+        assigned = self.committed(self.command("wiki.update", {"keeper_id": "agent-a"}, self.target,
+                                               {"topic_revision": self.read()["topic_revision"]}))
+        initial = self.read()["wiki"]["keeper_tell"]
+        self.assert_tell(initial, "agent-a")
+
+        expected = {"topic_revision": assigned["topic_revision"]}
+        undo = self.command("wiki.update", {"keeper_id": None}, self.target, expected, op="undo-to-fallback")
+        restored = self.committed(undo)
+        current = self.read()["wiki"]
+        self.assertIsNone(current["keeper_id"])
+        self.assertIsNotNone(current["keeper_tell"])
+        self.assertNotEqual(current["keeper_tell"]["message_id"], initial["message_id"])
+        self.assert_tell(current["keeper_tell"], "agent-b")
+        self.assertEqual(restored["topic_revision"], self.read()["topic_revision"])
+        self.assertEqual(self.command("wiki.update", {"keeper_id": None}, self.target, expected,
+                                      op="undo-to-fallback"), undo)
+        self.assertEqual(self.sql("SELECT count(*) FROM message_data_subjects WHERE kind='wiki' AND ref=?",
+                                  (self.target["wiki_id"],)), [(2,)])

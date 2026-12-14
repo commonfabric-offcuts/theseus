@@ -437,10 +437,11 @@ sheet has starting questions, it passes `defer_keeper_tell: true` to
 `wiki.create` and calls `wiki.tell_keeper` with `finish_setup: true` after
 saving the questions. That call finishes setup and looks up the keeper who
 holds the assignment at send time. The CLI offers `wiki tell WIKI --finish-setup`
-to finish a setup left waiting for the browser. A keeper change during this setup saves the new assignment
-for that final Tell. Other changes to a different assigned keeper through
-`wiki.update` publish the Tell in the change transaction. Removing an
-assignment does not send a Tell.
+to finish a setup left waiting for the browser. A keeper change during setup
+saves the new assignment for that final Tell. After setup, `wiki.update`
+publishes the Tell in the change transaction, including when Undo restores
+a Learns Wiki's available outcome research agent as its keeper. A Wiki
+without an available keeper receives no Tell.
 
 The Tell appears in the Wiki's topic from the writer, names the Wiki as
 its subject and directs a Learns Wiki's keeper to its Home questions.

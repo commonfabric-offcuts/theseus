@@ -236,11 +236,12 @@ class WikiRecords:
             current = dict(wiki, **values)
             pending = self._wiki_tell_record(db, wiki['id']).get('waiting_for_questions', False)
             if not pending:
-                if previous != self._wiki_keeper_id(db, current):
+                keeper_id = self._wiki_keeper_id(db, current)
+                if previous != keeper_id:
                     db.execute("DELETE FROM metadata WHERE key=?", (KEEPER_TELL_KEY + wiki['id'],))
-                if current['keeper_id'] not in (None, actor):
+                if keeper_id != actor and self._available_wiki_keeper(db, keeper_id, wiki['workspace_id']):
                     result, affected = self._tell_wiki_keeper(db, actor, envelope['operation_id'],
-                                                              topic, current, current['keeper_id'])
+                                                              topic, current, keeper_id)
                     if result['changed']:
                         return {'wiki_id': wiki['id'], 'topic_revision': result['topic_revision']}, affected
         version, affected = self._wiki_changed(db, topic, wiki['id'])
