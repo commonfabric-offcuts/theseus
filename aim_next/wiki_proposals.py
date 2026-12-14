@@ -167,8 +167,9 @@ class WikiProposals:
             if "placement" in args or "task" in args:
                 raise Refusal("INVALID_ARGUMENT", "A Frontier question belongs on the Wiki Home page")
             wiki = self._research_wiki(db, actor, wiki["id"])
-            if self._research_agent(db, wiki["workspace_id"]) != actor:
-                raise Refusal("FORBIDDEN", "Only the outcome’s research agent can propose Frontier questions")
+            researcher = self._wiki_researcher(db, wiki)
+            if researcher is None or researcher["id"] != actor:
+                raise Refusal("FORBIDDEN", "Only this Wiki’s research agent can propose Frontier questions")
             home, affected = self._ensure_research_home(db, wiki, now)
             placement = (home, None, QUESTION_SECTION, None)
         elif fact_kind == "fact":
