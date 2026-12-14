@@ -276,7 +276,8 @@
 }
 .wiki-prose-sentence[data-open-end]::after { content: '.'; }
 .wiki-prose-sentence:hover { background: color-mix(in srgb, var(--knowledge-accent) 14%, transparent); }
-.wiki-prose-sentence:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.wiki-fact-rest { border-radius: 3px; }
+:is(.wiki-prose-sentence, .wiki-fact-rest):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .wiki-prose-fact { margin-block: .35rem .8rem; }
 .wiki-page .wiki-prose-fact > .knowledge-fact-words { line-height: 1.5; white-space: pre-wrap; }
 .wiki-question-controls { margin-block-start: .16rem; color: var(--knowledge-muted); font-size: .84rem; }

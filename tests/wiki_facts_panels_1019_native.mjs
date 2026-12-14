@@ -279,6 +279,7 @@ try {
       await frame.getByRole('dialog', { name: 'Lena Grove', exact: true }).getByText('No page yet').waitFor();
       await name.press('Escape');
       await frame.getByRole('dialog', { name: 'Lena Grove', exact: true }).waitFor({ state: 'hidden' });
+      assert.match(await prose.innerText(), /Lena Grove arrives tomorrow\./, 'words beside a name keep their space');
       await press(prose.getByRole('button', { name: 'View fact: Lena Grove arrives tomorrow.', exact: true }));
       await factCard.getByText('Lena Grove arrives tomorrow.', { exact: true }).waitFor();
       await closeCard.click();

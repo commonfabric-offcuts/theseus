@@ -2,7 +2,26 @@ const pinReads = new WeakMap();
 const factKey = ({ thread_count, ...fact }) => JSON.stringify(fact);
 const hasOpenEnd = words => !/[.!?…:;]["”’)]*$/.test(words.trim());
 
-// Facts read as one paragraph, and each sentence still opens its card. A button can't wrap inside a line.
+// A button is a solid box in a line: it drops the spaces at its edges and can't wrap. Pressable text keeps both.
+function pressableWords(frame, fact, className, text) {
+  const words = frame.node('span', className, text);
+  words.tabIndex = 0;
+  words.setAttribute('role', 'button');
+  words.setAttribute('aria-controls', frame.card.card.id);
+  words.dataset.factId = fact.fact_id;
+  words.onclick = () => {
+    if (frame.doc.getSelection()?.isCollapsed !== false) frame.card.showCard(fact.fact_id, words);
+  };
+  words.onkeydown = event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    event.stopPropagation();
+    frame.card.showCard(fact.fact_id, words);
+  };
+  return words;
+}
+
+// Facts read as one paragraph, and each sentence still opens its card.
 function addSentence(frame, fact, prose) {
   const ownLines = fact.words.includes('\n');
   let paragraph = prose.lastElementChild;
@@ -15,27 +34,19 @@ function addSentence(frame, fact, prose) {
     ? frame.factWords(fact, 'wiki-prose-sentence') : null;
   if (marked?.matches('.wiki-fact-words')) {
     marked.toggleAttribute('data-open-end', hasOpenEnd(fact.words));
+    const button = marked.querySelector('.knowledge-fact-words');
+    const words = pressableWords(frame, fact, 'wiki-fact-rest', button.textContent);
+    words.setAttribute('aria-label', button.getAttribute('aria-label'));
+    button.replaceWith(words);
+    marked.onclick = event => { if (event.target === marked) words.click(); };
     marked.addEventListener('click', event => {
       if (event.detail && frame.doc.getSelection()?.isCollapsed === false) event.stopPropagation();
     }, true);
     paragraph.append(marked, ' ');
     return;
   }
-  const sentence = frame.node('span', 'wiki-prose-sentence', fact.words);
-  sentence.tabIndex = 0;
-  sentence.setAttribute('role', 'button');
-  sentence.setAttribute('aria-controls', frame.card.card.id);
-  sentence.dataset.factId = fact.fact_id;
+  const sentence = pressableWords(frame, fact, 'wiki-prose-sentence', fact.words);
   sentence.toggleAttribute('data-open-end', hasOpenEnd(fact.words));
-  sentence.onclick = () => {
-    if (frame.doc.getSelection()?.isCollapsed !== false) frame.card.showCard(fact.fact_id, sentence);
-  };
-  sentence.onkeydown = event => {
-    if (event.key !== 'Enter' && event.key !== ' ') return;
-    event.preventDefault();
-    event.stopPropagation();
-    frame.card.showCard(fact.fact_id, sentence);
-  };
   paragraph.append(sentence, ' ');
 }
 
