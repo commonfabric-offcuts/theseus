@@ -1037,7 +1037,7 @@ export class OutlineRail {
       if (!open) continue;
       for (const el of outcome.topics.querySelectorAll('a[href], button, summary')) {
         if (el.closest('.one-line, .ol-folder-actions')) continue;
-        const footer = el.parentElement.railFooter;
+        const footer = el.parentElement.classList.contains('ol-footer-glyphs') ? el.parentElement.railFooter : null;
         if (footer && el !== footer.current()) continue;
         const group = el.closest('details.topic-group');
         const summary = group?.querySelector(':scope > summary') ?? null;

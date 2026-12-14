@@ -337,6 +337,37 @@ test('902 actual tree arrows and Command arrows keep their expansion and child-f
   assert.deepEqual(f.moves, []);
 });
 
+test('1128 the arrow keys reach both paginated closed-topic groups’ More buttons', async t => {
+  const f = await fixture(t), outcome = f.outcome('w1'), rail = outcome.rail;
+  const [active, done, archived] = rail.lists;
+  const page = { instance_id: active.pages.instanceId, next_cursor: null };
+  active.pages.accept({ ...page, items: [], groups: { done: 2, archived: 2 } });
+  for (const list of [done, archived]) {
+    const topic = {
+      id: 't-' + list.name, title: list.name, workspace_id: outcome.id, list_position: 1,
+      state: list === done ? 'done' : 'active', archived: list === archived,
+    };
+    list.details.open = true;
+    list.pages.accept({ ...page, items: [topic], next_cursor: topicPosition(topic) });
+  }
+  rail.paint();
+  f.outline.tree.refresh();
+
+  const lastDone = done.host.querySelector('a[href]');
+  const lastArchived = archived.host.querySelector('a[href]');
+  assert.equal(done.more.hidden, false);
+  assert.equal(archived.more.hidden, false);
+  lastDone.focus();
+  f.key(lastDone, 'ArrowDown');
+  assert.ok(f.doc.activeElement === done.more, 'Down from the last Done topic reaches More Done');
+  f.key(done.more, 'ArrowDown');
+  assert.ok(f.doc.activeElement === lastArchived, 'Down from More Done reaches the first Archived topic');
+  f.key(lastArchived, 'ArrowDown');
+  assert.ok(f.doc.activeElement === archived.more, 'Down from the last Archived topic reaches More Archived');
+  f.key(archived.more, 'ArrowUp');
+  assert.ok(f.doc.activeElement === lastArchived, 'Up from More Archived returns to the last Archived topic');
+});
+
 test('921 Shift-Command sets the default for later outcomes and keeps subsequent fold exceptions', async t => {
   const f = await fixture(t);
   f.key(f.outcome('w2').name, 'ArrowRight', { metaKey: true, shiftKey: true }); await f.flush();
