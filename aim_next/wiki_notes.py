@@ -95,17 +95,14 @@ class WikiNoteExcerpts:
                 excerpt = ''.join(lines[start - 1:end - 1]) + lines[end - 1].splitlines()[0]
                 self.excerpts[revision, start, end] = (
                     excerpt[:1024], excerpt not in self.current['body'],
-                    self._line_now(words, start - 1, end, prefix, suffix))
+                    start if self._line_unmoved(words, end, prefix, suffix) else None)
 
-    def _line_now(self, lines, start, end, prefix, suffix):
-        shift = len(self.current_lines) - len(lines)
-        new_suffix = len(self.current_lines) - suffix
-
-        # A citation keeps its line only in the unchanged beginning of the
-        # note. Overlapping ends can assign one current copy to two saved lines.
-        if end <= prefix and (shift >= 0 or end <= new_suffix):
-            return start + 1
-        return None
+    def _line_unmoved(self, words, end, prefix, suffix):
+        # Keep a citation only when everything from the top through its last line
+        # is unchanged, so it cannot move to the same words under another heading.
+        # After a deletion, overlapping unchanged ends mean an equal copy may be gone.
+        now = len(self.current_lines)
+        return end <= prefix and (now >= len(words) or end <= now - suffix)
 
     def read(self, row):
         revision = row['note_revision']

@@ -150,29 +150,36 @@ class WikiNotesSourcesCase(ReaderCase):
         self.assertTrue(row['earlier'])
         self.assertEqual(row['source']['revision'], 2)
 
-    def test_source_follows_its_line_through_edits_but_never_guesses_between_copies(self):
-        lamp = 'The lantern is amber.'
-        saved = ['North pier', lamp, 'South pier', lamp, 'End.']
-        self.committed(self.memory(self.note, body='\n'.join(saved), revision=2, actor='owner'))
-        fact = self.offer('Lantern', revision=3, start=4, end=4)
-        unique = self.offer('End', revision=3, start=5, end=5)
-        green = 'The lantern is green.'
-        for revision, (body, expected, end) in enumerate([
-            (saved + ['More.'], 4, 5),
-            (saved[:4] + ['Edited ending.'], 4, None),
-            (['New first line.', ''] + saved, None, None),
-            (['North pier', green] + saved[2:], None, None),
-            (saved[:3] + [green, 'End.'], None, None),
-            (['North pier', lamp, 'More.', 'End.', 'South pier'], None, None),
-            (['Introduction.', lamp, 'South pier, moved', lamp, 'End.', 'More.'], None, None),
-        ], 3):
-            with self.subTest(body=body):
-                self.committed(self.memory(self.note, body='\n'.join(body), revision=revision, actor='owner'))
-                rows = {row['fact_id']: row['source'] for row in self.rows(self.queue())}
-                self.assertEqual((rows[fact]['revision'], rows[fact]['line_start']), (3, 4))
-                self.assertEqual(rows[fact]['now'],
-                                 expected and {'revision': revision + 1, 'line_start': expected})
-                self.assertEqual(rows[unique]['now'], end and {'revision': revision + 1, 'line_start': end})
+    def test_source_keeps_its_line_only_while_everything_through_it_is_unchanged(self):
+        amber, green = 'The lantern is amber.', 'The lantern is green.'
+        north, south, west, status = 'North pier', 'South pier', 'West pier', 'Status'
+        revision = 2
+        for saved, line, edited, kept in [
+            ([south, amber], 2, [south, amber, 'More.'], True),
+            ([north, amber, south, amber], 4, [north, amber, south, amber, west, amber], True),
+            ([north, amber, south, amber], 2, [north, amber, south, green], True),
+            ([north, amber, south, amber], 2, [north, amber, south], True),
+            ([north, amber, south, amber], 4, [north, amber, south, green], False),
+            ([north, amber, south, amber], 4, [north, amber], False),
+            ([south, amber], 2, [south, green, north, amber], False),
+            ([north, amber, south, amber], 4, [north, amber, south, green, west, amber], False),
+            ([south, status, amber], 3, [south, status, green, north, status, amber], False),
+            ([south, status, amber, 'End.'], 3,
+             [south, status, green, 'End.', north, status, amber, 'End.'], False),
+            ([south, amber], 2, ['New first line.', south, amber], False),
+        ]:
+            with self.subTest(saved=saved, edited=edited):
+                self.committed(self.memory(self.note, body='\n'.join(saved), revision=revision, actor='owner'))
+                proposed, recorded = (self.offer(name + str(revision), revision=revision + 1, start=line, end=line)
+                                      for name in ['Proposed ', 'Recorded '])
+                self.record([recorded], op='record-' + str(revision))
+                self.committed(self.memory(self.note, body='\n'.join(edited), revision=revision + 1, actor='owner'))
+                revision += 2
+                rows = {row['fact_id']: row['source']
+                        for row in self.rows(self.queue()) + self.marks(include_source=True)['items']}
+                for fact in [proposed, recorded]:
+                    self.assertEqual((rows[fact]['revision'], rows[fact]['line_start']), (revision - 1, line))
+                    self.assertEqual(rows[fact]['now'], {'revision': revision, 'line_start': line} if kept else None)
 
     def test_deleting_an_adjacent_copy_leaves_both_source_lines_ambiguous(self):
         self.committed(self.memory(self.note, body='Start\nAmber\nAmber\nEnd', revision=2, actor='owner'))
@@ -182,31 +189,6 @@ class WikiNotesSourcesCase(ReaderCase):
         rows = {row['fact_id']: row['source'] for row in self.rows(self.queue())}
         self.assertIsNone(rows[first]['now'])
         self.assertIsNone(rows[second]['now'])
-
-    def test_appending_a_copy_preserves_only_citations_in_the_unchanged_start(self):
-        lamp, green = 'The lantern is amber.', 'The lantern is green.'
-        cases = [
-            (['North', lamp, 'South', lamp], ['North', lamp, 'South', lamp, 'West', lamp], 4, True),
-            (['North', lamp, 'South', lamp], ['North', lamp], 4, False),
-            (['South', lamp], ['South', green, 'North', lamp], 2, False),
-            (['North', lamp, 'South', lamp], ['North', lamp, 'South', green, 'West', lamp], 4, False),
-            (['South', 'Status', lamp], ['South', 'Status', green, '', 'North', 'Status', lamp], 3, False),
-            (['South', 'Status', lamp, 'End'],
-             ['South', 'Status', green, 'End', 'North', 'Status', lamp, 'End'], 3, False),
-        ]
-        for case, (saved, edited, line, kept) in enumerate(cases):
-            with self.subTest(edited=edited):
-                revision = 2 + case * 2
-                self.committed(self.memory(self.note, body='\n'.join(saved), revision=revision, actor='owner'))
-                offered = self.offer(f'Offer {case}', revision=revision + 1, start=line, end=line)
-                recorded = self.offer(f'Record {case}', revision=revision + 1, start=line, end=line)
-                self.record([recorded], op=f'record-copied-note-{case}')
-                self.committed(self.memory(self.note, body='\n'.join(edited), revision=revision + 1, actor='owner'))
-                queues = {row['fact_id']: row['source'] for row in self.rows(self.queue())}
-                facts = {row['fact_id']: row['source'] for row in self.marks(include_source=True)['items']}
-                for citation in (queues[offered], facts[recorded]):
-                    self.assertEqual((citation['revision'], citation['line_start']), (revision + 1, line))
-                    self.assertEqual(citation['now'], {'revision': revision + 2, 'line_start': line} if kept else None)
 
     def test_notes_inputs_and_access_fail_closed(self):
         self.participation('other-reader', True)
