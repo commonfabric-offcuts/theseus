@@ -4,11 +4,14 @@ from pathlib import Path
 
 from aim_next.contract import Refusal
 from reader_fixture import ReaderCase
-from test_media import MediaCase
+import test_media
 
 
 class WikiNewPageCase(ReaderCase):
-    begin, publish, ready, read_all = MediaCase.begin, MediaCase.publish, MediaCase.ready, MediaCase.read_all
+    begin = test_media.MediaCase.begin
+    publish = test_media.MediaCase.publish
+    ready = test_media.MediaCase.ready
+    read_all = test_media.MediaCase.read_all
 
     def setUp(self):
         super().setUp()
