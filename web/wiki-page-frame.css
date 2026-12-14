@@ -913,7 +913,12 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   isolation: isolate;
   display: flow-root;
 }
-.wiki-picture-stage:has(.wiki-picture-pin) { min-inline-size: 44px; min-block-size: 44px; }
+.wiki-picture-stage:has(.wiki-picture-pin) {
+  display: grid;
+  align-content: center;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}
 .wiki-picture-stage > img {
   display: block;
   inline-size: 100%;

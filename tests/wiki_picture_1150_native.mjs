@@ -268,9 +268,17 @@ try {
   const bounds = await shallow.locator('..').evaluate(stage => {
     const frame = stage.getBoundingClientRect();
     const pin = stage.querySelector('.wiki-picture-pin').getBoundingClientRect();
-    return { stageBottom: frame.bottom, pinBottom: pin.bottom, pinHeight: pin.height };
+    const image = stage.querySelector('img').getBoundingClientRect();
+    const badgesOverlap = [...stage.querySelectorAll('.wiki-picture-pin-number > span')].every(badge => {
+      const box = badge.getBoundingClientRect();
+      const centre = box.top + box.height / 2;
+      const radius = parseFloat(getComputedStyle(badge).getPropertyValue('--pin-radius'));
+      return centre + radius > image.top && centre - radius < image.bottom;
+    });
+    return { stageBottom: frame.bottom, pinBottom: pin.bottom, pinHeight: pin.height, badgesOverlap };
   });
-  assert.ok(bounds.pinBottom <= bounds.stageBottom + 0.5 && bounds.pinHeight === 44, JSON.stringify(bounds));
+  assert.ok(bounds.pinBottom <= bounds.stageBottom + 0.5 && bounds.pinHeight === 44 &&
+    bounds.badgesOverlap, JSON.stringify(bounds));
   const legend = picture.getByText('W'.repeat(128), { exact: true });
   assert.ok((await legend.boundingBox()).height > 25);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
