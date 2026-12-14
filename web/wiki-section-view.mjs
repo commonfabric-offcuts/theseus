@@ -10,7 +10,7 @@ const dateInput = value => {
 };
 
 export class WikiSectionView {
-  constructor({ host, render, more, page, section, card, tellArchivist, canTellArchivist, tellUnavailable, refresh }) {
+  constructor({ host, render, more, page, section, card, tellArchivist, canTellArchivist, tellUnavailable, refresh, controls }) {
     Object.assign(this, { host, render, more, page, section, card, tellArchivist, refresh });
     const bar = this.node('div', 'wiki-view-bar');
     this.heading = this.node('h3', 'knowledge-small-caps', section);
@@ -39,7 +39,14 @@ export class WikiSectionView {
     this.status = this.node('p', 'knowledge-status');
     this.status.setAttribute('role', 'status');
     this.moreButton = this.button('More rows', () => this.loadMore());
-    this.host.replaceChildren(bar, this.body, this.status, this.moreButton);
+    const children = [bar, this.body, this.status, this.moreButton];
+    if (controls) {
+      const before = this.node('div'), after = this.node('div');
+      children.splice(1, 0, before);
+      children.push(after);
+      this.controls = controls({ before, after });
+    }
+    this.host.replaceChildren(...children);
     this.gear.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || this.popover.hidden) return;
       event.stopPropagation();
@@ -102,6 +109,7 @@ export class WikiSectionView {
     this.moreButton.hidden = !next_cursor;
     this.moreButton.disabled = false;
     this.status.textContent = '';
+    this.controls?.update(answer, append);
   }
 
   showSettings() {
@@ -268,5 +276,6 @@ export class WikiSectionView {
 
   dispose() {
     this.dismissal.abort();
+    this.controls?.dispose();
   }
 }

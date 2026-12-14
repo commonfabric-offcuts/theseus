@@ -1017,6 +1017,13 @@ def main():
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_setup":
                         from fixtures.wiki_timeline_1012 import setup
                         answer = setup(command, path, request["day"], on_team("wiki-timeline"), actor)
+                    elif "--wiki-table-fixture" in sys.argv and request["method"] == "wiki_table_setup":
+                        from fixtures.wiki_table_1013 import setup
+                        answer = setup(command, on_team("wiki-table"))
+                    elif "--wiki-table-fixture" in sys.argv and request["method"] == "wiki_table_offer":
+                        from fixtures.wiki_table_1013 import offer
+                        answer = offer(command, request["wiki"], request["table"], request["agent"],
+                                       request["topic"], request["dossier"], request["name"])
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_add":
                         from fixtures.wiki_timeline_1012 import add_fact
                         answer = add_fact(command, request["page"], "permit", "Permit signed", request["day"])

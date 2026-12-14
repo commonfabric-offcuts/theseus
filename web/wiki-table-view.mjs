@@ -3,6 +3,7 @@ const statusStyles = new Map([
   ['quote requested', 'quote-requested'],
   ['over budget', 'over-budget'],
 ]);
+export { createControls } from './wiki-table-controls.mjs';
 const styled = new WeakSet();
 
 function loadStyle(doc) {
@@ -33,6 +34,7 @@ function renderCell(doc, column, cell, openFact) {
     const style = column.toLowerCase() === 'status' && statusStyles.get(value.trim().toLowerCase());
     const button = node(doc, 'button', value, style ? 'wiki-table-status' : 'wiki-table-fact');
     button.type = 'button';
+    button.dataset.factId = fact_id;
     if (style) button.dataset.status = style;
     button.onclick = () => openFact(fact_id, button);
     values.append(button);
@@ -42,11 +44,11 @@ function renderCell(doc, column, cell, openFact) {
   return td;
 }
 
-export function renderView({ host, view, items, openFact }) {
+export function renderView({ host, view, items, hasMore, openFact }) {
   const doc = host.ownerDocument;
   loadStyle(doc);
   const section = node(doc, 'div', '', 'wiki-table-view');
-  const count = items.length === 1 ? '1 option shown' : items.length.toLocaleString() + ' options shown';
+  const count = items.length.toLocaleString() + (items.length === 1 ? ' option' : ' options') + (hasMore ? ' shown' : '');
   section.append(node(doc, 'p', count, 'wiki-table-count'));
   const scroller = node(doc, 'div', '', 'wiki-table-scroll');
   scroller.tabIndex = 0;

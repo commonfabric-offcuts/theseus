@@ -12,6 +12,7 @@ const styles = new WeakMap();
 const sharedPageTellHint = 'Tell is unavailable for pages from another topic.';
 const viewRenderers = {
   timeline: () => import('./wiki-timeline-view.mjs'),
+  table: () => import('./wiki-table-view.mjs'),
 };
 
 export function loadWikiFrameStyle(doc) {
@@ -705,7 +706,7 @@ export class WikiPageFrame {
       this.clearSectionView();
     }
     if (!this.sectionView) {
-      const [{ WikiSectionView }, { renderView }] = await Promise.all([import('./wiki-section-view.mjs'), renderer()]);
+      const [{ WikiSectionView }, { renderView, createControls }] = await Promise.all([import('./wiki-section-view.mjs'), renderer()]);
       if (!current()) return true;
       this.sectionSnapshot = null;
       this.sectionView = new WikiSectionView({
@@ -714,6 +715,14 @@ export class WikiPageFrame {
         tellUnavailable: page.topic_id !== this.wiki.topic_id ? sharedPageTellHint : null,
         more: next => this.loadSection(next),
         refresh: () => this.loadSection(null, this.view.bind(this)),
+        controls: createControls && this.proposals && (slots => createControls({
+          ...this.proposals, ...slots, wiki: this.wiki, page, section, writing: this.writing,
+          read: this.read,
+          pendingKey: JSON.stringify([this.proposalKey, answer.view.kind, page.id, section]),
+          current: () => this.active() && slots.after.isConnected,
+          wikiCurrent: () => this.active(),
+          changed: () => this.refreshAfterProposalChange(),
+        })),
       });
     }
     status.remove();
