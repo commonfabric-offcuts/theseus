@@ -50,20 +50,12 @@ export class RailDimming {
   }
   dimmed(row) {
     const target = this.target(row);
-    return target ? this.dimmedAt(target.workspace, target.topic) : null;
-  }
-  dimmedAt(workspace, topic = null) {
-    return valid(workspace) && this.enabled() && this.choices.key ? this.choices.dimmed(workspace, topic) : null;
+    return target && this.enabled() && this.choices.key ? this.choices.dimmed(target.workspace,target.topic) : null;
   }
   toggle(row, inverse = false) {
     const target = this.target(row);
-    return target ? this.toggleAt(target.workspace, target.topic, inverse) : false;
-  }
-  toggleAt(workspace, topic = null, inverse = false) {
-    if (!valid(workspace) || !this.enabled() || !this.choices.key) return false;
-    const changed = this.choices.toggle(workspace, topic, inverse);
-    this.paint();
-    return changed;
+    if (!target || !this.enabled() || !this.choices.key) return false;
+    const changed = this.choices.toggle(target.workspace,target.topic,inverse); this.paint(); return changed;
   }
   paintRows() {
     if (!this.enabled() || !this.choices.key) return;
@@ -108,5 +100,15 @@ export class RailDimming {
       } else retry?.remove();
     }
     this.paintRows();
+  }
+  // The title menu can use the outcome's kept choice with the rail drawer closed.
+  dimmedOutcome(workspace) {
+    return valid(workspace) && this.enabled() && this.choices.key ? this.choices.dimmed(workspace, null) : null;
+  }
+  toggleOutcome(workspace) {
+    if (!valid(workspace) || !this.enabled() || !this.choices.key) return false;
+    const changed = this.choices.toggle(workspace, null);
+    this.paint();
+    return changed;
   }
 }

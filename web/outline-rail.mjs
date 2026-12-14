@@ -173,11 +173,11 @@ function closedTopicGroup(doc, name, where) {
   details.append(label, host, more);
   return { details, label, host, more };
 }
-// A pencil means "new": the glyph of the page's New message (index.html), named and given its tooltip.
-function pencil(doc, { id, className, label, tip, drawing = 'pencil' }) {
+// A creation control borrows its drawing from the page's New message button.
+function creationButton(doc, { id, className, label, tip }, glyph) {
   const button = element(doc, 'button', { type: 'button', className: 'ol-pencil ' + className, id, title: tip, tabIndex: -1 });
   button.setAttribute('aria-label', label);
-  button.append(glyph(drawing, doc));
+  button.append(glyph);
   return button;
 }
 // A topic row's title, without its count and the words read out for it.
@@ -258,7 +258,7 @@ export class OutlineRail {
     watchAnswerFeedback(this.waitingCount, () => this.paintWaitingCount());
     sums.setAttribute('role', 'group'); sums.setAttribute('aria-label', 'Across every outcome');
     // New outcome is the heading's pencil, the first row of the outline's keys.
-    this.newOutcome = pencil(doc, { id: 'outline-new-outcome', className: 'ol-new-outcome', label: 'New outcome', tip: 'New outcome' });
+    this.newOutcome = creationButton(doc, { id: 'outline-new-outcome', className: 'ol-new-outcome', label: 'New outcome', tip: 'New outcome' }, glyph('pencil', doc));
     const heading = element(doc, 'div', { className: 'rail-heading ol-heading' }, element(doc, 'h2', { textContent: 'Outcomes', id: 'outline-heading' }),
       element(doc, 'span', { className: 'ol-heading-tools' }, this.newOutcome));
     this.list = element(doc, 'ul', { className: 'ol-list' });
@@ -745,9 +745,10 @@ export class OutlineRail {
     const disclosure = element(doc, 'button', { type: 'button', className: 'ol-disclosure', tabIndex: 0 }, glyph('chevron', doc));
     // The name still navigates; disclosure is an independent in-place action.
     // Creation beside the name leaves the disclosure under its own control.
-    const newFolder = pencil(doc, { id: `ol-folder-plus-${id}`, className: 'ol-new-folder',
-      label: `New folder in ${item.title}`, tip: 'New folder', drawing: 'folder-plus' });
-    const newTopic = pencil(doc, { id: `ol-pencil-${id}`, className: 'ol-new-topic', label: `New topic in ${item.title}`, tip: 'New topic' });
+    const newFolder = creationButton(doc, { id: `ol-folder-plus-${id}`, className: 'ol-new-folder',
+      label: `New folder in ${item.title}`, tip: 'New folder' }, glyph('folder-plus', doc));
+    const newTopic = creationButton(doc, { id: `ol-pencil-${id}`, className: 'ol-new-topic',
+      label: `New topic in ${item.title}`, tip: 'New topic' }, glyph('pencil', doc));
     const row = element(doc, 'div', { className: 'ol-row' }, disclosure, name, newFolder, newTopic);
     // The tree's rows are the names and the topics (key-tree.mjs); what holds them is no list of its own.
     row.setAttribute('role', 'none');
@@ -782,8 +783,8 @@ export class OutlineRail {
         const run = this.run;
         if (row && this.handles) void outcome.folders.load(row, () => run === this.run);
       },
-      outcomeTitle: () => outcome.item.title, dragEnabled: () => !this.phone,
-      createActions: row => this.folderCreationActions(outcome, row) });
+      outcomeTitle: () => outcome.item.title, dragEnabled: () => !this.phone });
+    outcome.folders.createActions = row => this.folderCreationActions(outcome, row);
     outcome.fold = new RailTopicFold({ area: own, host, footer, button: foldButton, workspaceId: id,
       scope: () => this.bootstrap ? JSON.stringify([this.bootstrap.instance_id, this.bootstrap.actor]) : null,
       storage: this.storage, doc, listen: this.listen });
@@ -930,10 +931,6 @@ export class OutlineRail {
   // writing, not a row.
   treeRows() {
     const rows = [{ el: this.newOutcome, level: 1, set: this.list, key: 'new-outcome', parent: null, outcome: null, aside: true }];
-    const addCreation = (owner, fields, pencilKey, folderKey) => {
-      rows.push({ ...fields, el: owner.newTopic, key: pencilKey, create: 'topic', byRight: true });
-      rows.push({ ...fields, el: owner.newFolder, key: folderKey, create: 'folder', byRight: true });
-    };
     for (const li of this.list.children) {
       const outcome = this.outcomes.get(li.dataset.workspaceId);
       if (!outcome || li.hidden) continue;
@@ -941,8 +938,11 @@ export class OutlineRail {
       const open = li.hasAttribute('data-open'), id = outcome.id;
       rows.push({ el: outcome.name, level: 1, set: this.list, key: 'outcome:' + id, parent: null, expanded: open, outcome });
       const pen = outcome.newTopic;
-      if (open || [pen, outcome.newFolder].includes(this.doc.activeElement) || pen.getAttribute('aria-expanded') === 'true') {
-        addCreation(outcome, { level: 2, set: outcome.li, parent: outcome.name, outcome }, 'pencil:' + id, 'folder-plus:' + id);
+      const fields = { level: 2, set: outcome.li, parent: outcome.name, outcome, byRight: true };
+      if (open || pen === this.doc.activeElement || pen.getAttribute('aria-expanded') === 'true') rows.push(
+        { ...fields, el: pen, key: 'pencil:' + id, create: 'topic' });
+      if (rows.at(-1).el === pen || outcome.newFolder === this.doc.activeElement) {
+        rows.push({ ...fields, el: outcome.newFolder, key: 'folder-plus:' + id, create: 'folder' });
       }
       if (outcome.waiting && !outcome.waiting.hidden && outcome.waiting.getClientRects().length) rows.push({el:outcome.waiting, level:2, set:outcome.li, key:'waiting:'+id, parent:outcome.name, outcome});
       if (!open) continue;
@@ -977,7 +977,9 @@ export class OutlineRail {
           folder: folderRow, outcome });
         if (folderRow) {
           const prefix = `${id}|${branchKey}|`;
-          addCreation(folderRow, { level: level + 1, set: folder, parent: el, outcome }, prefix + 'pencil', prefix + 'folder-plus');
+          const fields = { level: level + 1, set: folder, parent: el, outcome, byRight: true };
+          rows.push({ ...fields, el: folderRow.newTopic, key: prefix + 'pencil', create: 'topic' },
+            { ...fields, el: folderRow.newFolder, key: prefix + 'folder-plus', create: 'folder' });
         }
       }
     }
@@ -1244,6 +1246,67 @@ export class OutlineRail {
       undefined, folder.folder.id);
     return this.makeRail(outcome, { pages, host, more, retry, message, done, archived }, area);
   }
+  createFolder(workspaceId) {
+    return this.folderSelection.createFolder(this.outcomes.get(workspaceId));
+  }
+  folderCreationActions(outcome, row) {
+    const { doc } = this, { id, name } = row.folder;
+    row.newFolder = creationButton(doc, { id: `ol-folder-plus-${id}`, className: 'ol-new-folder',
+      label: `New folder inside ${name}`, tip: 'New folder' }, glyph('folder-plus', doc));
+    row.newTopic = creationButton(doc, { id: `ol-pencil-${id}`, className: 'ol-new-topic',
+      label: `New topic in ${name}`, tip: 'New topic' }, glyph('pencil', doc));
+    row.button.after(element(doc, 'div', { className: 'ol-folder-actions' }, row.newFolder, row.newTopic));
+    row.newFolder.onclick = () => this.folderSelection.createFolder(outcome, row);
+    row.newTopic.setAttribute('aria-expanded', 'false');
+    row.newTopic.onclick = () => {
+      this.folderTopicLine(outcome, row);
+      row.newTopic.onclick();
+    };
+  }
+  folderTopicLine(outcome, row) {
+    let starter = null, choice = 0, edits = 0;
+    const folderId = row.folder.id;
+    const label = () => `Title of the new topic in ${row.folder.name}`;
+    const line = new OneLine({ id: `ol-new-topic-${folderId}`, label: label(), placeholder: 'New topic title', className: 'rail-line',
+      submit: async (title, inBackground = false) => {
+        const handles = this.handles, run = this.run, selected = choice, submittedEdit = edits;
+        if (!handles || outcome.folders.rows.get(folderId) !== row) throw Error('This folder is no longer available.');
+        const navigationCurrent = handles.navigationCurrent?.() ?? (() => false);
+        const current = () => choice === selected && edits === submittedEdit && this.handles === handles && this.run === run &&
+          line.root.isConnected && navigationCurrent();
+        starter ??= new TopicStart({ api: handles.api, bootstrap: handles.bootstrap, workspace: outcome.id, folderId });
+        let id;
+        try { id = await starter.start(title); }
+        catch (error) { if (current()) throw error; return; }
+        starter = null;
+        if (current()) {
+          // An in-place arrival can retain this projection. Read the committed topic
+          // into its folder before the originating read lane is retired.
+          row.rail ??= this.folderRail(outcome, row);
+          await row.rail.load(false, true);
+        }
+        if (edits !== submittedEdit) return;
+        line.input.value = '';
+        if (choice !== selected) return;
+        if (!current()) {
+          line.root.remove(); row.newTopic.setAttribute('aria-expanded', 'false');
+          return;
+        }
+        outcome.folders.setOpen(row, true);
+        close(!inBackground);
+        if (!inBackground) await this.open({ kind: 'topic', id, act: 'topic-write' }, title);
+      } });
+    line.input.addEventListener('input', () => { edits++; });
+    const close = lineFromButton({ button: row.newTopic, after: row.button, line });
+    const toggle = row.newTopic.onclick;
+    row.newTopic.onclick = () => {
+      const wasOpen = line.root.isConnected;
+      line.input.setAttribute('aria-label', label());
+      toggle();
+      if (wasOpen !== line.root.isConnected) choice++;
+    };
+    line.cancel = () => { choice++; close(); };
+  }
   makeRail(outcome, { pages, ...parts }, area, cards = false) {
     const folderId = pages.folderId, cardRun = cards ? this.run : null;
     return new TopicRail({ reader: this.bootstrap.actor, nameOf: id => this.handles?.displayPerson?.(id) ?? nameForId(id), pageMax: this.pageMax,
@@ -1453,64 +1516,6 @@ export class OutlineRail {
   // An outcome's name opens its home.
   nameTarget(outcome) {
     return { kind: 'workspace', id: outcome.id };
-  }
-  createFolder(workspaceId) {
-    return this.folderSelection.createFolder(this.outcomes.get(workspaceId));
-  }
-  folderCreationActions(outcome, row) {
-    const { doc } = this, { id, name } = row.folder;
-    row.newFolder = pencil(doc, { id: `ol-folder-plus-${id}`, className: 'ol-new-folder',
-      label: `New folder inside ${name}`, tip: 'New folder', drawing: 'folder-plus' });
-    row.newTopic = pencil(doc, { id: `ol-pencil-${id}`, className: 'ol-new-topic',
-      label: `New topic in ${name}`, tip: 'New topic' });
-    row.button.after(element(doc, 'div', { className: 'ol-folder-actions' }, row.newFolder, row.newTopic));
-    row.newFolder.onclick = () => this.folderSelection.createFolder(outcome, row);
-    row.newTopic.setAttribute('aria-expanded', 'false');
-    row.newTopic.onclick = () => {
-      this.folderTopicLine(outcome, row);
-      row.newTopic.onclick();
-    };
-  }
-  folderTopicLine(outcome, row) {
-    let starter = null, choice = 0;
-    const folderId = row.folder.id;
-    const label = () => `Title of the new topic in ${row.folder.name}`;
-    const line = new OneLine({ id: `ol-new-topic-${folderId}`, label: label(), placeholder: 'New topic title', className: 'rail-line',
-      submit: async title => {
-        const handles = this.handles, run = this.run, selected = choice;
-        if (!handles || outcome.folders.rows.get(folderId) !== row) throw Error('This folder is no longer available.');
-        const navigationCurrent = handles.navigationCurrent?.() ?? (() => false);
-        const current = () => choice === selected && this.handles === handles && this.run === run &&
-          line.root.isConnected && navigationCurrent();
-        starter ??= new TopicStart({ api: handles.api, bootstrap: handles.bootstrap, workspace: outcome.id, folderId });
-        let id;
-        try { id = await starter.start(title); }
-        catch (error) { if (current()) throw error; return; }
-        starter = null;
-        if (current()) {
-          // An in-place arrival can retain this projection. Read the committed topic
-          // into its folder before the originating read lane is retired.
-          row.rail ??= this.folderRail(outcome, row);
-          await row.rail.load(false, true);
-        }
-        if (choice !== selected) return;
-        line.input.value = '';
-        if (!current()) {
-          line.root.remove(); row.newTopic.setAttribute('aria-expanded', 'false');
-          return;
-        }
-        outcome.folders.setOpen(row, true);
-        close();
-        await this.open({ kind: 'topic', id, act: 'topic-write' }, title);
-      } });
-    const close = lineFromButton({ button: row.newTopic, after: row.button, line });
-    const toggle = row.newTopic.onclick;
-    row.newTopic.onclick = () => {
-      choice++;
-      line.input.setAttribute('aria-label', label());
-      toggle();
-    };
-    line.cancel = () => { choice++; close(); };
   }
   // The outcome's pencil: one title line under its row, whether it is open or
   // folded; Return starts the topic and opens its writing (item 1165).

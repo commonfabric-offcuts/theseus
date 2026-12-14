@@ -10838,7 +10838,7 @@ async function initializeOutcomePage(route) {
     $('outcomes-status').hidden = true; $('retry-workspaces').hidden = true;
     // Where it stands, read with the page and again on every commit.
     const outcomeChoices = workspace => outcomeMenuItems(workspace, {
-      actor: bootstrap.actor, dimmed: panes.outline?.dimming?.dimmedAt(workspace?.id), act: key => {
+      actor: bootstrap.actor, dimmed: panes.outline?.dimming?.dimmedOutcome(workspace?.id), act: key => {
       if (key === 'rename') {
         if (shell.drawer?.isOpen()) shell.drawer.close();
         return outcomeTitle.edit();
@@ -10848,7 +10848,7 @@ async function initializeOutcomePage(route) {
         if (panes.outline?.phone) shell.drawer?.open();
         return panes.outline?.createFolder(workspace.id);
       }
-      if (key === 'dim') return panes.outline?.dimming?.toggleAt(workspace.id);
+      if (key === 'dim') return panes.outline?.dimming?.toggleOutcome(workspace.id);
       if (key === 'copy') return run(() => copyOutcomeLink(workspace.id));
       if (key === 'up' || key === 'down') return panes.outline?.moveOutcome(workspace.id, key === 'up' ? -1 : 1);
       if (key === 'onboarding') return onboarding.open();

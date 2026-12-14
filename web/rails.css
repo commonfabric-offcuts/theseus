@@ -89,17 +89,19 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-pencil svg{width:1.1rem;height:1.1rem}
 /* A finger's press leaves no lit square behind: only a pointer's hover tints a pencil. */
 .ol-pencil:hover{background:transparent}.ol-pencil{-webkit-tap-highlight-color:transparent}
-.ol-row>.ol-pencil,.ol-folder-actions>.ol-pencil{pointer-events:none}
-.ol-pencil:focus-visible,.ol-pencil[aria-expanded=true],
-.ol-row:has(>.ol-name:focus-visible,>.ol-pencil:focus)>.ol-pencil,
+.ol-pencil:focus-visible,.ol-pencil[aria-expanded=true],.ol-row:has(>.ol-name:focus-visible)>.ol-pencil{opacity:1}
+@media(hover:hover){.ol-row:hover>.ol-pencil,.ol-heading:hover .ol-pencil{opacity:1}.ol-pencil:hover{color:var(--ink);background:var(--soft)}}
+@media(hover:none),(max-width:760px){.ol-pencil{opacity:1}}
+.ol-folder-actions>.ol-pencil{pointer-events:none}
+.ol-row:has(>.ol-pencil:focus)>.ol-pencil,
 .ol-folder:has(>.ol-folder-name:focus-visible)>.ol-folder-actions>.ol-pencil,
+.ol-folder-actions>.ol-pencil[aria-expanded=true],
 .ol-folder-actions:focus-within>.ol-pencil{opacity:1;pointer-events:auto}
 @media(hover:hover){
-  .ol-row:hover>.ol-pencil,.ol-heading:hover .ol-pencil,
   .ol-folder:has(>.ol-folder-name:hover,>.ol-folder-actions:hover)>.ol-folder-actions>.ol-pencil{opacity:1;pointer-events:auto}
-  .ol-pencil:hover{color:var(--ink);background:var(--soft)}
 }
-@media(hover:none),(pointer:coarse),(max-width:760px){.ol-pencil{opacity:1}.ol-row>.ol-pencil,.ol-folder-actions>.ol-pencil{pointer-events:auto}}
+@media(pointer:coarse){.ol-pencil{opacity:1}}
+@media(hover:none),(pointer:coarse),(max-width:760px){.ol-folder-actions>.ol-pencil{pointer-events:auto}}
 .ol-key{display:none;font-size:.78rem;margin:.8rem 0 0}
 /* The keys move through the outline and the right rail as trees (key-tree.mjs): the row the keys are on wears the ring. */
 [role=tree] [role=treeitem]:focus-visible{outline:2px solid var(--focus);outline-offset:1px}

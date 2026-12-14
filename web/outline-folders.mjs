@@ -31,8 +31,8 @@ export function folderCounts(answer, workspaceId, instanceId) {
 }
 
 export class OutlineFolders {
-  constructor({ host, opened, makeRail, changed, outcomeTitle, dragEnabled, createActions }) {
-    Object.assign(this, { host, opened, makeRail, changed, outcomeTitle, dragEnabled, createActions });
+  constructor({ host, opened, makeRail, changed, outcomeTitle, dragEnabled }) {
+    Object.assign(this, { host, opened, makeRail, changed, outcomeTitle, dragEnabled });
     this.rows = new Map();
     this.counts = null;
   }
@@ -55,7 +55,6 @@ export class OutlineFolders {
     name.className = 'ol-folder-title'; marks.className = 'ol-folder-marks';
     button.append(name, marks); body.append(children); box.append(button, body);
     const row = { folder, box, button, body, children, name, marks, rail: null };
-    this.createActions?.(row);
     button.onclick = () => this.setOpen(row, row.body.hidden);
     return row;
   }
@@ -68,8 +67,15 @@ export class OutlineFolders {
     if (!folders?.length) { this.counts = null; this.projected = false; }
     const grouped = new Map([[null, []]]), keep = new Map();
     for (const folder of folders ?? []) {
-      const row = this.rows.get(folder.id) ?? this.make(folder);
-      if (row.folder.name !== folder.name) row.said = null;
+      let row = this.rows.get(folder.id);
+      if (!row) {
+        row = this.make(folder);
+        this.createActions?.(row);
+      } else if (row.folder.name !== folder.name) {
+        row.said = null;
+        row.newFolder?.setAttribute('aria-label', `New folder inside ${folder.name}`);
+        row.newTopic?.setAttribute('aria-label', `New topic in ${folder.name}`);
+      }
       row.folder = folder;
       keep.set(folder.id, row);
       grouped.get(folder.parent_id).push(row.box);
@@ -100,8 +106,6 @@ export class OutlineFolders {
       row.box.toggleAttribute('data-folder-waiting', waiting > 0);
       row.name.textContent = row.folder.name;
       row.button.title = row.folder.name;
-      row.newFolder?.setAttribute('aria-label', `New folder inside ${row.folder.name}`);
-      row.newTopic?.setAttribute('aria-label', `New topic in ${row.folder.name}`);
       if (row.button.firstElementChild?.matches('.glyph')) row.button.firstElementChild.remove();
       row.button.prepend(glyph(open ? 'dossier-open' : 'dossier-closed', this.host.ownerDocument, 15));
       row.marks.replaceChildren();

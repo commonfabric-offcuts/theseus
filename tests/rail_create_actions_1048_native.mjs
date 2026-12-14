@@ -44,6 +44,7 @@ try {
       const box = id => rail.locator(`.ol-folder[data-folder-id="${id}"]`);
       const folder = box(parent);
       const folderName = folder.locator(':scope > .ol-folder-name');
+      const topicTitle = folder.locator(':scope > .ol-folder-name + .rail-line input');
       const controls = {
         outcome: ['New folder in Isolated wiring', 'New topic in Isolated wiring'],
         folder: ['New folder inside Projects', 'New topic in Projects'],
@@ -85,7 +86,7 @@ try {
         await box(receipt.folder.id).getByRole('treeitem', { name, exact: true }).waitFor();
       };
       const publish = async (title, evidence) => {
-        const editor = folder.locator(':scope > .ol-folder-name + .rail-line input');
+        const editor = topicTitle;
         await editor.waitFor();
         assert.equal(await editor.getAttribute('aria-label'), 'Title of the new topic in Projects');
         assert(await editor.evaluate(el => el === document.activeElement));
@@ -102,6 +103,49 @@ try {
         await openRail();
         await folder.locator(`:scope > .ol-folder-body .ol-folder-topics a[data-topic-id="${result.topic.id}"][aria-current=page]`).waitFor();
         return result.topic.id;
+      };
+      const reopenDuringPublish = async nextTitle => {
+        const title = nextTitle ? 'Published while a new title was typed' : 'Published while the pencil was reopened';
+        const held = Promise.withResolvers(), release = Promise.withResolvers();
+        const intercept = async route => {
+          if (route.request().postDataJSON().kind !== 'opening.publish') return route.continue();
+          const response = await route.fetch();
+          held.resolve(committed(await response.json()).topic.id);
+          await release.promise;
+          await route.fulfill({ response });
+        };
+        await page.route('**/api/command', intercept);
+        try {
+          const before = page.url();
+          await folderName.hover();
+          await activate(button(controls.folder[1]));
+          await topicTitle.fill(title);
+          await topicTitle.press('Enter');
+          const created = await held.promise;
+          await activate(button(controls.folder[1]));
+          await topicTitle.waitFor({ state: 'detached' });
+          await activate(button(controls.folder[1]));
+          if (nextTitle) await topicTitle.fill(nextTitle);
+          release.resolve();
+          await topicTitle.and(page.locator('input:not([aria-busy])')).waitFor();
+          assert.equal(await topicTitle.inputValue(), nextTitle);
+          assert.equal(page.url(), before, 'a stale publication leaves the reopened editor in place');
+          if (!nextTitle) {
+            const publishes = run.commands.filter(cmd => cmd.kind === 'opening.publish').length;
+            await topicTitle.press('Enter');
+            await folder.getByRole('status').filter({ hasText: 'Type the topic’s title' }).waitFor();
+            assert.equal(run.commands.filter(cmd => cmd.kind === 'opening.publish').length, publishes);
+          }
+          const read = await control({ method: 'agent_view', actor, name: 'workspace_topics',
+            args: { workspace_id: 'w1', folder_id: parent, limit: 30 } });
+          assert.deepEqual(read.items.filter(item => item.title === title).map(item => item.id), [created]);
+          await topicTitle.fill('');
+          await topicTitle.press('Escape');
+          await topicTitle.waitFor({ state: 'detached' });
+        } finally {
+          release.resolve();
+          await page.unroute('**/api/command', intercept);
+        }
       };
       const menu = async (row, name) => {
         if (phone && engine === 'chromium') {
@@ -183,6 +227,10 @@ try {
       await shot('folder-menu');
       await activate(folderMenu.getByRole('menuitem', { name: 'New topic inside', exact: true }));
       await publish('From the folder menu ' + width);
+      if (!phone) {
+        await reopenDuringPublish('');
+        await reopenDuringPublish('Different title kept in the reopened line');
+      }
 
       await activate(disclosure);
       await folderName.waitFor({ state: 'hidden' });
