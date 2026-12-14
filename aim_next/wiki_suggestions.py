@@ -19,12 +19,12 @@ OUTSIDE_KEEPS = "outside Keeps"
 # Their origin indexes the open groups; their group indexes that group's
 # facts, including earlier Not now decisions.
 OPEN_GROUPS = """
-    FROM knowledge_facts f INDEXED BY knowledge_workspace_recent
-    CROSS JOIN knowledge_links origin ON origin.fact_id=f.id
-        AND origin.rel='suggested_for' AND origin.target_kind='wiki' AND origin.target_id=:wiki
+    FROM knowledge_links origin INDEXED BY knowledge_link_target
+    CROSS JOIN knowledge_facts f ON f.id=origin.fact_id
     CROSS JOIN knowledge_links group_link ON group_link.fact_id=f.id
         AND group_link.rel='suggestion_group' AND group_link.target_kind='wiki_suggestion'
-    WHERE f.workspace_id=:workspace AND f.state='suggested'
+    WHERE origin.target_kind='wiki' AND origin.target_id=:wiki AND origin.rel='suggested_for'
+      AND f.workspace_id=:workspace AND f.state='suggested'
 """
 GROUP_FACTS = """
     FROM knowledge_links membership INDEXED BY knowledge_link_target
@@ -32,7 +32,9 @@ GROUP_FACTS = """
     WHERE membership.target_kind='wiki_suggestion' AND membership.target_id=:group_id
       AND membership.rel IN ('suggestion_group','parked_suggestion_group') AND f.workspace_id=:workspace
       AND EXISTS (SELECT 1 FROM knowledge_links origin WHERE origin.fact_id=f.id
-          AND origin.rel='suggested_for' AND origin.target_kind='wiki' AND origin.target_id=:wiki)
+          AND origin.target_kind='wiki' AND origin.target_id=:wiki
+          AND origin.rel=CASE membership.rel WHEN 'suggestion_group' THEN 'suggested_for'
+                         ELSE 'parked_suggestion_for' END)
 """
 FACT_COLUMNS = "f.id AS fact_id,f.revision AS fact_revision,f.state,f.topic_id"
 GROUP_COUNT = """
@@ -83,7 +85,8 @@ class WikiSuggestions:
     @staticmethod
     def _unlink_wiki_suggestion(db, fact_id):
         db.execute("DELETE FROM knowledge_links WHERE fact_id=? "
-                   "AND rel IN ('suggested_for','suggestion_group','parked_suggestion_group','suggestion_name')",
+                   "AND rel IN ('suggested_for','parked_suggestion_for',"
+                   "'suggestion_group','parked_suggestion_group','suggestion_name')",
                    (fact_id,))
 
     def _view_knowledge_wiki_suggestions(self, db, actor, args):
@@ -131,7 +134,7 @@ class WikiSuggestions:
                 raise Refusal("INVALID_ARGUMENT", "Select each suggestion fact once")
             versions[fact_id] = target
         rows = db.execute("SELECT " + FACT_COLUMNS + GROUP_FACTS
-                          + " AND f.id IN (SELECT value FROM json_each(:ids)) ORDER BY f.id",
+                          + " AND membership.fact_id IN (SELECT value FROM json_each(:ids)) ORDER BY f.id",
                           dict(_group_params(wiki, group_id), ids=_json(list(versions)))).fetchall()
         if len(rows) != len(versions):
             raise Refusal("FORBIDDEN", "Choose facts from this Wiki suggestion")
@@ -142,10 +145,12 @@ class WikiSuggestions:
     def _update_suggestion_facts(self, db, actor, operation, wiki, rows, before, after):
         if any(row["state"] != before for row in rows):
             raise Refusal("FACT_STATE", "The suggestion changed. Read it again before deciding.")
-        open_link, parked_link = "suggestion_group", "parked_suggestion_group"
-        from_link, to_link = (open_link, parked_link) if after == "set_aside" else (parked_link, open_link)
-        db.executemany("UPDATE knowledge_links SET rel=? WHERE fact_id=? AND rel=? AND target_kind='wiki_suggestion'",
-                       [(to_link, row["fact_id"], from_link) for row in rows])
+        relations = (("suggested_for", "parked_suggestion_for"),
+                     ("suggestion_group", "parked_suggestion_group"))
+        for open_link, parked_link in relations:
+            before_link, after_link = (open_link, parked_link) if after == "set_aside" else (parked_link, open_link)
+            db.executemany("UPDATE knowledge_links SET rel=? WHERE fact_id=? AND rel=?",
+                           [(after_link, row["fact_id"], before_link) for row in rows])
         if after == "set_aside":
             db.executemany(
                 "INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'proposed_for','wiki',?)",
@@ -219,14 +224,17 @@ class WikiSuggestions:
             raise Refusal("FORBIDDEN", "Choose a Wiki suggestion in the same outcome")
         self._wiki_topic(db, actor, wiki["topic_id"], manage=True)
         params = _group_params(wiki, _identifier(source["suggestion_id"], "suggestion_id"))
-        rows = db.execute("SELECT " + FACT_COLUMNS + GROUP_FACTS
-                          + " AND f.state IN ('suggested','set_aside') ORDER BY f.id LIMIT :limit",
-                          dict(params, limit=MOVE_LIMIT + 1)).fetchall()
-        if len(rows) > MOVE_LIMIT:
-            raise Refusal("LIMIT", "Move up to 100 facts into a new Wiki")
-        if not any(row["state"] == "suggested" for row in rows):
+        sql = ("SELECT " + FACT_COLUMNS + GROUP_FACTS + " AND membership.rel=:relation AND f.state=:state"
+               " ORDER BY membership.fact_id LIMIT :limit")
+        open_facts = db.execute(sql, dict(params, relation="suggestion_group", state="suggested",
+                                          limit=OPEN_LIMIT)).fetchall()
+        if not open_facts:
             raise Refusal("FACT_STATE", "The suggestion has no open facts")
-        return wiki, rows
+        # Always move the facts that brought up the banner. Leave older
+        # parked facts beyond the transfer limit in the original Set aside.
+        parked = db.execute(sql, dict(params, relation="parked_suggestion_group", state="set_aside",
+                                      limit=MOVE_LIMIT - len(open_facts))).fetchall()
+        return wiki, open_facts + parked
 
     def _move_wiki_suggestion(self, db, actor, operation, wiki, rows, wiki_id):
         for row in rows:

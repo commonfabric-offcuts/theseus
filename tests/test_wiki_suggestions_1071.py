@@ -154,3 +154,18 @@ class WikiSuggestionsCase(ReaderCase):
         self.assertEqual(self.suggestions()["items"][0]["count"], 26)
         self.rejected(self.undo("park-a-full-group"), "LIMIT")
         self.assertEqual(self.queue(set_aside=True)["count"], 25)
+
+    def test_create_prioritizes_open_facts_when_older_decisions_exceed_the_transfer_limit(self):
+        for _ in range(4):
+            for _ in range(25):
+                self.committed(self.propose("Shorebirds"))
+            self.committed(self.not_now(self.suggestions()["items"][0]))
+        open_fact = self.committed(self.propose("Shorebirds"))
+        source = {"wiki_id": self.wiki, "suggestion_id": open_fact["suggestion_id"]}
+        result = self.committed(self.create("Birds", source))
+        moved = {entry["fact_id"] for entry in result["moved_facts"]}
+        self.assertEqual(len(moved), 100)
+        self.assertIn(open_fact["fact_id"], moved)
+        self.assertEqual(self.queue(wiki_id=result["wiki_id"])["count"], 100)
+        self.assertEqual(self.queue(set_aside=True)["count"], 1)
+        self.assertEqual(self.suggestions()["count"], 0)

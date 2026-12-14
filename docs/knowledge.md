@@ -446,13 +446,16 @@ For Not now, send `knowledge.dismiss_wiki_suggestion` with target
 those facts with the reason “outside Keeps” in one transaction. A newer fact
 keeps the suggestion visible. To undo, send
 `knowledge.undo_wiki_suggestion_dismiss` with target `{wiki_id, operation_id}`
-for your Not now receipt and empty args. Keep this on a parked fact returns
-it to the original Wiki's Proposed list and removes it from the suggestion.
+for your Not now receipt and empty args. Undo checks the current revisions
+and the 25-open-fact limit before restoring the batch. Keep this on a parked
+fact returns it to the original Wiki's Proposed list and removes it from the
+suggestion.
 
 `wiki.create` takes optional `from_suggestion: {wiki_id, suggestion_id}`.
-The manager can choose a different name. Create moves the open and earlier
-parked facts to the new Wiki's Proposed list in the same transaction, up to
-100 facts in the same outcome. The receipt includes `moved_facts`.
+The manager can choose a different name. Create moves up to 100 facts in
+the same outcome to the new Wiki's Proposed list in the Create transaction.
+Open facts move first. Any parked facts beyond the limit stay in the original
+Wiki's Set aside. The receipt includes `moved_facts`.
 
 ### Reading proposals
 
