@@ -370,8 +370,9 @@ A Keeps Wiki can also propose an open question or a move. For
 placement with no `value` or `task`. A Learns Wiki still proposes questions
 through its Frontier. For `kind: "move"`, give `move: {fact_id}`, source,
 reason and placement with no `value` or `task`. Core copies the subject
-and words from the current fact in the Wiki's outcome. The proposal keeps
-its own identity and leaves the original untouched until Record.
+and words from the current fact in the Wiki's outcome. Frontier questions
+stay on their research Wiki's Home page. The proposal keeps its own identity
+and leaves the original in place until Record.
 
 Each Record batch commits in one transaction. Record 50 as two batches of
 25. Record and Undo read their batches together and check the Wiki's outcome
@@ -394,8 +395,9 @@ reason. Keep returns it to Proposed and clears the reason.
 Record applies moves first. The original fact changes placement and
 retains its sources, pin, confirmation and date. Its proposal becomes
 `applied`, which removes it from the open queue. A batch cannot move the
-same fact twice or both move and replace it. A question cannot displace a
-value in a one-value field. A Record receipt with moves includes `moved`
+same fact twice or replace it with another move. A later fact can fill a
+field the move vacated. Questions can only enter clear one-value fields,
+including when moved. A Record receipt with moves includes `moved`
 items with `proposal_id`, `proposal_revision`, `fact_id`, `fact_revision`,
 and `before` and `after` placements with `page_id`, `field` and `section`.
 `facts` and `displaced` keep their existing shapes. Undo restores the move
@@ -431,8 +433,9 @@ that currently match an existing page.
 A move row includes `kind: "move"` and `move: {fact_id, from}`, with the
 current page ID, page title, field and section in `from`. Move and question
 rows include `available`. A move becomes unavailable if its source is
-no longer current or its placement already matches. A question becomes
-unavailable when its one-value field already holds a current value.
+no longer current, its placement already matches, or the destination has
+retired. A question becomes unavailable when its one-value field already
+holds another current value, including when moved.
 The standard `search` view with `wiki_id` searches member pages and their
 current facts. `include_set_aside: true` adds the
 `knowledge_set_aside` group, which searches proposals set aside for that
