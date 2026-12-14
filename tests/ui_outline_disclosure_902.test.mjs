@@ -1,3 +1,4 @@
+import { withReaderArchive } from './fixtures/reader_archive.mjs';
 // Actual outline, topic-list and key-tree owners. This adapter supplies DOM
 // structure/events, local storage and read answers only: no browser, geometry,
 // subprocess, Core, HTTP, application server or native-input claim.
@@ -91,6 +92,7 @@ async function fixture(t, { storage = memory(), actor = 'reader', instance = 'fi
   doc.createElementNS = (_ns, tag) => doc.createElement(tag);
   doc.body = doc.createElement('body'); doc.body.root = true; doc.activeElement = doc.body;
   doc.getElementById = id => [...doc.body.descendants()].find(node => node.id === id) ?? null;
+  withReaderArchive(doc);
   doc.querySelector = selector => selector === '#main > .topic-header' ? null : doc.body.querySelector(selector);
   doc.defaultView = { matchMedia: () => ({ matches: phone }), MutationObserver: class { observe() {} disconnect() {} } };
   const create = doc.createElement('button'); create.id = 'new-message';

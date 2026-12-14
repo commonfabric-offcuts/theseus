@@ -694,6 +694,8 @@ export class TopicRail {
   unreadDestination() {
     for (const list of this.shownLists()) {
       if (list.details && !list.details.open) continue;
+      if (list.name === 'active' && this.outline && hasUnread(this.pages.conversation))
+        return { topic: this.pages.conversation };
       const row = this.shownRows(list).find(({ item }) => hasUnread(item));
       if (row) return { topic: row.item };
       // Exhaust this list before choosing from a later one or falling back
@@ -726,7 +728,7 @@ export class TopicRail {
     // where the list read last puts it.
     const owner = new Map();
     for (const list of this.lists) for (const item of list.pages.items) {
-      if (list.moved?.has(item.id)) continue;
+      if (list.moved?.has(item.id) || this.outline && item.kind === 'conversation') continue;
       const held = owner.get(item.id);
       if (!held || list.pages.readAt > held.pages.readAt) owner.set(item.id, list);
     }
@@ -789,7 +791,15 @@ export class TopicRail {
       const items = list.pages.items, held = groups && !list.details.open ? items.filter(item => item.id === this.pages.current?.id).length : items.length;
       const count = Math.max(groups ? groups[list.name] : 0, held);
       list.details.hidden = this.denied || count === 0;
-      list.label.textContent = `${list.name === 'done' ? 'Done' : 'Archived'} (${count})`;
+      const title = list.name === 'done' ? 'Done' : 'Archived';
+      list.label.textContent = `${title} (${count})`;
+      if (list.control) {
+        list.control.hidden = list.details.hidden;
+        list.control.setAttribute('aria-label', `${title}, ${count} ${count === 1 ? 'topic' : 'topics'}`);
+        list.control.setAttribute('aria-expanded', String(list.details.open));
+        list.badge.textContent = count;
+        list.badge.hidden = false;
+      }
       // A local reveal can show the current topic before the first read.
       // More starts that read when the group may hold additional topics.
       const unstarted = list.details.open && !list.pages.started && (!groups || count > held);

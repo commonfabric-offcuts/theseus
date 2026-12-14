@@ -44,8 +44,9 @@ import { OutlineMenus } from './outline-menus.mjs';
 // it come from the run of the page that is up, and from nothing before it.
 // Each run's reads and drawing are its own: what a run read lands only while
 // it is still the page, and a run that has gone draws nothing.
-import { readTopicList, revealTopicGroup, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintUnread, landsOnUnread, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
+import { readTopicList, revealTopicGroup, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintUnread, landsOnUnread, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR, hasReaderWait, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
+import { waitingQuestion } from './topic-state.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
 import { Superseded } from './in-place-navigation.mjs';
 import { readFailure } from './freshness.mjs';
@@ -172,6 +173,45 @@ function closedTopicGroup(doc, name, where) {
   host.setAttribute('aria-label', `${title} topics in ${where}`);
   details.append(label, host, more);
   return { details, label, host, more };
+}
+function footerControl(doc, title, icon, tag = 'button') {
+  const badge = element(doc, 'span', { className: 'ol-footer-count', hidden: true });
+  badge.setAttribute('aria-hidden', 'true');
+  const control = element(doc, tag, { className: 'ol-footer-control', title, tabIndex: -1 },
+    glyph(icon, doc, 17), badge);
+  if (tag === 'button') control.type = 'button';
+  control.setAttribute('aria-label', title);
+  return { control, badge };
+}
+function topicFooter(doc, done, archived, pick, conversation = null) {
+  const controls = element(doc, 'div', { className: 'ol-footer-glyphs' });
+  const entries = conversation ? [conversation] : [];
+  for (const [group, title, icon] of [[done, 'Done', 'topics-done'], [archived, 'Archived', 'archive']]) {
+    Object.assign(group, footerControl(doc, title, icon));
+    group.label.hidden = true;
+    group.control.hidden = true;
+    group.control.setAttribute('aria-expanded', 'false');
+    group.control.addEventListener('click', () => { group.details.open = !group.details.open; });
+    entries.push(group);
+  }
+  controls.append(...entries.map(entry => entry.control));
+  const row = {
+    controls,
+    visible: () => entries.map(entry => entry.control).filter(control => control.getClientRects().length),
+    current() {
+      const visible = this.visible();
+      return visible.includes(this.selected) ? this.selected : visible[0];
+    },
+  };
+  for (const { control } of entries) {
+    control.addEventListener('click', event => {
+      if (plainClick(event)) pick(row, control);
+    });
+  }
+  controls.railFooter = row;
+  done.details.railFooter = row;
+  archived.details.railFooter = row;
+  return controls;
 }
 // A creation control borrows its drawing from the page's New message button.
 function creationButton(doc, { id, className, label, tip }, glyph) {
@@ -774,11 +814,20 @@ export class OutlineRail {
     const foldButton = part('button', { type: 'button', className: 'ol-topic-more', hidden: true });
     foldButton.dataset.foldToggle = 'true';
     const footer = part('div', { className: 'ol-topic-foot' });
-    footer.append(more, retry, done.details, archived.details);
+    const conversationControl = footerControl(doc, 'Conversation', 'conversation', 'a');
+    conversationControl.control.href = routeHref({ kind: 'conversation', id });
+    conversationControl.control.classList.add('ol-conversation-control');
+    const glyphs = topicFooter(doc, done, archived, (row, control) => this.pickFooter(row, control), conversationControl);
+    footer.append(more, retry, glyphs, done.details, archived.details);
     own.append(message, host, foldButton, footer);
     topics.append(own);
     outcome = { id, item, li, row, disclosure, name, title, standing, waiting: null, topics, own, newFolder, newTopic, conversation: null, conversationRead: false, rail: null,
-      parts: { host, foldButton, more, retry, message, done, archived } };
+      parts: { host, foldButton, more, retry, message, done, archived }, conversationControl };
+    conversationControl.control.addEventListener('click', event => {
+      if (!plainClick(event)) return;
+      event.preventDefault();
+      this.open(this.conversationTarget(outcome), 'Conversation');
+    });
     outcome.folders = new OutlineFolders({ host, opened: this.folderOpened,
       selectFolder: (row, event) => this.folderSelection?.click(outcome, row.folder, row.button, event, { folder: true }),
       makeRail: row => this.folderRail(outcome, row),
@@ -934,6 +983,38 @@ export class OutlineRail {
   // rail's, never a row here. A folded outcome's pencil is a row too while it
   // holds the focus or its title line. A title line being typed in is
   // writing, not a row.
+  conversationTarget(outcome) {
+    const topic = outcome.rail?.pages.conversation;
+    const id = topic?.id ?? outcome.conversation?.topic_id;
+    if (!id) return { kind: 'conversation', id: outcome.id };
+    if (count(topic?.unread)) return topicTarget(id, null, 'unread');
+    const question = waitingQuestion(topic, this.bootstrap.actor);
+    const land = question || hasReaderWait(topic, this.bootstrap.actor) ? 'waiting' : undefined;
+    return topicTarget(id, question, land);
+  }
+  paintConversation(outcome, pages, denied) {
+    const { control, badge } = outcome.conversationControl;
+    const topic = pages.conversation;
+    const unread = count(topic?.unread), waiting = hasReaderWait(topic, this.bootstrap.actor);
+    control.hidden = denied;
+    control.href = routeHref(this.conversationTarget(outcome));
+    control.toggleAttribute('data-fresh', unread > 0);
+    control.toggleAttribute('data-waiting', waiting);
+    const current = this.currentTopicIn(outcome.id);
+    const selected = current?.kind === 'conversation' ||
+      this.handles?.route?.kind === 'conversation' && this.here === outcome.id;
+    if (selected) control.setAttribute('aria-current', 'page');
+    else control.removeAttribute('aria-current');
+    control.setAttribute('aria-label', ['Conversation', unread && `${unread} new`, waiting && 'waits on you'].filter(Boolean).join(', '));
+    badge.hidden = !unread;
+    const words = unread ? String(unread) : '';
+    if (badge.textContent !== words) badge.textContent = words;
+  }
+  pickFooter(footer, control) {
+    footer.selected = control;
+    const row = this.tree.list().find(each => each.el === control);
+    if (row) this.tree.go(row);
+  }
   treeRows() {
     const rows = [{ el: this.newOutcome, level: 1, set: this.list, key: 'new-outcome', parent: null, outcome: null, aside: true }];
     for (const li of this.list.children) {
@@ -953,7 +1034,10 @@ export class OutlineRail {
       if (!open) continue;
       for (const el of outcome.topics.querySelectorAll('a[href], button, summary')) {
         if (el.closest('.one-line, .ol-folder-actions')) continue;
-        const group = el.closest('details.topic-group'), summary = group?.querySelector(':scope > summary') ?? null;
+        const footer = el.parentElement.railFooter;
+        if (footer && el !== footer.current()) continue;
+        const group = el.closest('details.topic-group');
+        const summary = group?.querySelector(':scope > summary') ?? null;
         if (group && el !== summary && !group.open) continue;
         const deep = Boolean(group) && el !== summary;
         if(el.hidden||el.closest('[inert]')||!el.getClientRects().length)continue;
@@ -970,16 +1054,16 @@ export class OutlineRail {
         let depth = 0;
         for (let branch = parentFolder; branch; branch = branch.parentElement.closest('.ol-folder')) depth++;
         const branchKey = folder ? `folder:${folder.dataset.folderId}` : 'root';
-        const rowKey = isFolder ? 'name' : dossiers ? (el.dataset.pageId ? 'page:' : 'dossier:') +
+        const rowKey = footer ? 'footer' : isFolder ? 'name' : dossiers ? (el.dataset.pageId ? 'page:' : 'dossier:') +
           (el.dataset.pageId ?? el.dataset.dossierId ?? el.textContent) : said;
         const level = 2 + depth + Number(deep) + Number(Boolean(dossiers));
         const folderRow = isFolder ? outcome.folders.rows.get(folder.dataset.folderId) : null;
         rows.push({ el, level,
           set: dossiers ?? (deep ? group : parentFolder ?? li),
           key: folder ? `${id}|${branchKey}|${rowKey}` : `${id}|${rowKey}`,
-          parent: parent ?? (deep ? summary : parentFolder?.firstElementChild ?? outcome.name),
+          parent: parent ?? (deep ? group.railFooter?.current() ?? summary : parentFolder?.firstElementChild ?? outcome.name),
           expanded: isFolder ? !folder.lastElementChild.hidden : el === summary ? group.open : undefined,
-          folder: folderRow, outcome });
+          footer, folder: folderRow, outcome });
         if (folderRow) {
           const prefix = `${id}|${branchKey}|`;
           const fields = { level: level + 1, set: folder, parent: el, outcome, byRight: true };
@@ -994,6 +1078,13 @@ export class OutlineRail {
   act(action, row, rows) {
     const open = each => (each.level === 1 ? this.setOpen(each.outcome, true) : each.el.parentElement.open = true);
     const fold = each => (each.level === 1 ? this.setOpen(each.outcome, false) : each.el.parentElement.open = false);
+    if (row.footer && (action === 'left' || action === 'right')) {
+      const controls = row.footer.visible();
+      const current = controls.indexOf(row.el);
+      const next = controls[current + (action === 'left' ? -1 : 1)];
+      if (next) this.pickFooter(row.footer, next);
+      return;
+    }
     if (row.folder && (action === 'open' || action === 'fold' ||
         (action === 'right' && !row.expanded) || (action === 'left' && row.expanded))) {
       row.outcome.folders.setOpen(row.folder, action === 'open' || action === 'right');
@@ -1020,6 +1111,11 @@ export class OutlineRail {
   // ⌘Return: a new message in the topic the keys are on, or in the
   // Conversation of the outcome they are on; on any other row, in the page's own place.
   write(row) {
+    if (row.el === row.outcome?.conversationControl?.control) {
+      const id = row.outcome.conversation?.topic_id;
+      if (id) panes.write?.({ kind: 'topic', id }, 'Conversation');
+      return;
+    }
     if (row.el.dataset.topicId) { panes.write?.({ kind: 'topic', id: row.el.dataset.topicId }, rowTitle(row.el) || 'the topic'); return; }
     if (row.level !== 1 || !row.outcome) { panes.write?.(null); return; }
     const id = row.outcome.conversation?.topic_id;
@@ -1040,7 +1136,7 @@ export class OutlineRail {
       if (folder?.box === child) id = rowKey('folder', folder.folder.id);
       else {
         const item = child.dataset.topicId ? this.loadedTopic(child) : null;
-        if (!hasPlacement(item) || item.kind === 'conversation') continue;
+        if (!hasPlacement(item)) continue;
         id = rowKey('topic', item.id);
       }
       rows.set(id, folder?.button ?? child);
@@ -1335,7 +1431,8 @@ export class OutlineRail {
     const message = element(doc, 'div', { className: 'notice', hidden: true });
     message.setAttribute('role', 'status');
     const done = closedTopicGroup(doc, 'done', folder.folder.name), archived = closedTopicGroup(doc, 'archived', folder.folder.name);
-    const footer = element(doc, 'div', { className: 'ol-folder-foot' }, done.details, archived.details);
+    const glyphs = topicFooter(doc, done, archived, (row, control) => this.pickFooter(row, control));
+    const footer = element(doc, 'div', { className: 'ol-folder-foot' }, glyphs, done.details, archived.details);
     const area = element(doc, 'div', { className: 'ol-folder-topics' }, message, host, more, retry, footer);
     folder.body.append(area);
     const pages = new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true,
@@ -1446,6 +1543,7 @@ export class OutlineRail {
       painted: () => {
         if (cards) { this.publishTopics(); return; }
         if (!folderId) {
+          this.paintConversation(outcome, pages, outcome.rail?.denied ?? false);
           if (outcome.pendingTopic && this.pendingTopicRow(outcome)?.isConnected) outcome.fold.measure();
           else outcome.fold.soon();
           if (outcome.rail?.denied) {
