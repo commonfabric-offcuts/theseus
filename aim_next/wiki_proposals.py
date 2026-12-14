@@ -198,6 +198,8 @@ class WikiProposals:
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'proposed_page','page_spec',?)",
                        (fact_id, _json(page_spec)))
         self._signal_knowledge_topic(db, topic["id"])
+        if wiki["topic_id"] != topic["id"]:
+            self._signal_knowledge_topic(db, wiki["topic_id"])
         return {"fact_id": fact_id, "fact_revision": 1, "state": "proposed"}, affected + [change]
 
     def _proposal_fact(self, db, actor, wiki, fact_id):
@@ -397,6 +399,8 @@ class WikiProposals:
         reason = _knowledge_text(args["reason"], "Set-aside reason", required=True) if dismiss else None
         db.execute("UPDATE knowledge_facts SET state=?,aside_reason=?,revision=revision+1 WHERE id=?",
                    (after, reason, fact["id"]))
+        if wiki["topic_id"] != fact["topic_id"]:
+            self._signal_knowledge_topic(db, wiki["topic_id"])
         return self._change_knowledge_fact(
             db, actor, envelope, fact, "set_aside" if dismiss else "kept",
             {"before": {"state": before}, "after": {"state": after, "aside_reason": reason}},

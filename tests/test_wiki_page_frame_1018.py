@@ -180,6 +180,41 @@ class WikiPageFrameCase(ReaderCase):
         self.assertEqual(original, revised)
         self.assertEqual(before, after, f'Unrelated placement history raised the VM step count from {before} to {after}')
 
+    def test_proposed_count_refreshes_the_wiki_when_the_fact_starts_in_another_topic(self):
+        wiki = self.make_wiki('Harbor Field Guide')
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('t2','w1','River','owner',1)")
+        note = self.committed(self.memory(body='The harbor marker is red.'))['item_id']
+        scope = {'scope': {'kind': 'topic', 'id': 't1'}, 'topic_knowledge': True}
+
+        def checkpoint():
+            return self.store.view('agent-a', 'changes', scope)['checkpoint']
+
+        def check_badge(cursor, expected):
+            result = self.store.view('agent-a', 'knowledge_wiki_contents', {'wiki_id': wiki})
+            self.assertEqual(result['proposed_count'], expected)
+            changes = self.store.view('agent-a', 'changes', dict(scope, cursor=cursor))
+            self.assertEqual([(item['resource_kind'], item['resource_id']) for item in changes['items']
+                              if item['resource_kind'] == 'topic_knowledge'], [('topic_knowledge', 't1')])
+
+        cursor = checkpoint()
+        fact = self.committed(self.command('knowledge.propose', {
+            'subject': 'Marker', 'words': 'The marker is red.', 'why': 'Observed from the dock',
+            'source': {'kind': 'page', 'ref': note, 'revision': 1, 'line_start': 1, 'line_end': 1},
+        }, {'wiki_id': wiki, 'topic_id': 't2'}, actor='agent-a'))
+        with self.subTest(action='propose'):
+            check_badge(cursor, 1)
+        target = {'wiki_id': wiki, 'fact_id': fact['fact_id']}
+        cursor = checkpoint()
+        self.committed(self.command('knowledge.dismiss_proposed', {'reason': 'Need a clearer photo.'}, target,
+                                    {'fact_revision': 1}))
+        with self.subTest(action='dismiss'):
+            check_badge(cursor, 0)
+        cursor = checkpoint()
+        self.committed(self.command('knowledge.keep_set_aside', {}, target, {'fact_revision': 2}))
+        with self.subTest(action='keep'):
+            check_badge(cursor, 1)
+
     def test_task_record_and_undo_refresh_a_wiki_sharing_the_page(self):
         self.committed(self.command('workspace.create', {'id': 'w2', 'title': 'Shared Wiki', 'team': ['agent-a']}))
         with sqlite3.connect(self.path) as db:
