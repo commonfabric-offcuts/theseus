@@ -88,7 +88,7 @@ export function renderView({ host, view, items, hasMore, today, openFact, addSou
   if (!items.length) {
     const empty = doc.createElement('p');
     empty.className = 'knowledge-status';
-    empty.textContent = 'No dated facts or tasks match this view.';
+    empty.textContent = 'No steps match this view.';
     host.append(empty);
   }
 }

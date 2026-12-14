@@ -209,6 +209,18 @@ export class WikiPageFrame {
       this.wiki = result.wiki;
       this.keeper.update(result.wiki, result.topic_revision, result.can_manage);
       this.paintTell();
+      if (previous.keeper?.id !== this.wiki.keeper?.id || previous.keeper?.name !== this.wiki.keeper?.name) {
+        const view = this.sectionView;
+        if (view?.beforePaint) {
+          await view.beforePaint(this.doc);
+          if (!current()) return;
+          if (this.sectionView === view) {
+            for (const row of this.questionRows.values()) {
+              if (view.host.contains(row.root)) row.update(row.question);
+            }
+          }
+        }
+      }
       if (!cursor) this.contents.clear();
       for (const page of result.items) this.contents.set(page.id, page);
       this.contentsCursor = result.next_cursor;
@@ -545,8 +557,11 @@ export class WikiPageFrame {
   paintPage() {
     const page = this.page;
     const keepNotes = this.section === 'Notes' && this.notesTab && this.notesTab.page.notes_page_id === page.notes_page_id;
-    // Keep the Notes renderer with its retained rows and paging control during refresh.
-    if (!keepNotes) this.clearSectionView();
+    const keepTimeline = this.sectionView?.view?.kind === 'timeline' && this.sectionView.page.id === page.id &&
+      this.sectionView.section === this.section && this.sectionView.host === this.sectionList;
+    // Keep retained rows, paging, and any open inline answer during a header refresh.
+    const keepSection = keepNotes || keepTimeline;
+    if (!keepSection) this.clearSectionView();
     else if (this.sectionView) this.sectionView.page = page;
     const header = this.node('header', 'wiki-page-header');
     header.toggleAttribute('data-long-title', [...page.name].length > 48);
@@ -578,12 +593,12 @@ export class WikiPageFrame {
     this.tabs = this.node('div', 'wiki-section-tabs');
     this.tabs.setAttribute('role', 'tablist');
     this.tabs.setAttribute('aria-label', 'Page sections');
-    if (!keepNotes) this.sectionList = this.node('section', 'wiki-section-facts');
+    if (!keepSection) this.sectionList = this.node('section', 'wiki-section-facts');
     this.sectionList.id = 'wiki-section-facts';
     this.sectionList.setAttribute('role', 'tabpanel');
     this.offerHost ??= this.node('div', 'wiki-page-offers');
     if (!this.pageOffer) this.offerHost.hidden = true;
-    if (keepNotes) {
+    if (keepSection) {
       this.sectionList.previousElementSibling.replaceWith(this.tabs);
       this.pageBody.firstElementChild.replaceWith(header);
     } else this.pageBody.replaceChildren(header, this.offerHost, this.tabs, this.sectionList);
@@ -1092,6 +1107,10 @@ export class WikiPageFrame {
       const changed = JSON.stringify(first.page) !== JSON.stringify(this.page);
       const tabsChanged = JSON.stringify(sections) !== JSON.stringify(this.sections)
         || Boolean(cursor) !== Boolean(this.sectionCursor);
+      if ((changed || tabsChanged) && this.sectionView?.beforePaint) {
+        await this.sectionView.beforePaint(this.doc);
+        if (!current() || this.discussions?.unprotected) return;
+      }
       this.page = first.page;
       this.sections = sections;
       this.sectionCursor = cursor;

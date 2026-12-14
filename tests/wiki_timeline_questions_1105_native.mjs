@@ -133,11 +133,13 @@ try {
   await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2);
   await page.mouse.down();
   try {
-    await Promise.all([
+    const [refresh] = await Promise.all([
       page.waitForResponse(response => response.url().endsWith('/api/view') &&
         response.request().postDataJSON().name === 'knowledge_page_view'),
       control({ method: 'wiki_timeline_add', page: wikiPage, day: day - 2 * days }),
     ]);
+    await refresh.finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await timeline.getByRole('button', { name: 'Permit signed', exact: true }).count(), 0);
   } finally {
     await page.mouse.up();
@@ -156,6 +158,34 @@ try {
   await answer.waitFor();
   assert.equal(await replacement.count(), 0);
   assert.equal(await question.locator('.wiki-timeline-when').textContent(), 'Not known yet');
+
+  await answer.scrollIntoViewIfNeeded();
+  const secondHit = await answer.boundingBox();
+  await page.mouse.move(secondHit.x + secondHit.width / 2, secondHit.y + secondHit.height / 2);
+  await page.mouse.down();
+  try {
+    const [refresh] = await Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/api/view') &&
+        response.request().postDataJSON().name === 'knowledge_wiki_sections'),
+      control({ method: 'wiki_timeline_rename', page: wikiPage, step: 'held-press', name: 'Harbor restoration' }),
+    ]);
+    await refresh.finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await frame.getByRole('heading', { name: 'Harbor restoration' }).count(), 0);
+  } finally {
+    await page.mouse.up();
+  }
+  await frame.getByRole('heading', { name: 'Harbor restoration' }).waitFor();
+  const editor = question.getByRole('textbox', { name: 'Answer value' });
+  await editor.waitFor();
+  assert.equal(await editor.evaluate(node => node.ownerDocument.activeElement === node), true);
+  await question.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await control({ method: 'wiki_timeline_remove_keeper', wiki });
+  const missingKeeper = question.getByRole('button', { name: 'Ask keeper', exact: true });
+  await missingKeeper.waitFor();
+  assert.equal(await missingKeeper.isDisabled(), true);
+  assert.equal(await askKeeper.count(), 0);
+  report.keeperRemovalRefreshed = true;
   assert.deepEqual(report.pageErrors, []);
   report.answerAndUndo = true;
   report.heldPressSurvivedRefresh = true;

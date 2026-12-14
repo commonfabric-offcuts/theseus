@@ -117,7 +117,7 @@ export class WikiSectionView {
     const filter = view.filter;
     const dates = [filter.from_ms == null ? '' : 'from ' + dateInput(filter.from_ms),
       filter.through_ms == null ? '' : 'through ' + dateInput(filter.through_ms)].filter(Boolean).join(' ');
-    const summary = [view.kind === 'timeline' ? 'Dated facts and tasks' : 'All rows',
+    const summary = [view.kind === 'timeline' ? 'Dated facts, tasks, and open questions' : 'All rows',
       filter.field, filter.page_kind, dates].filter(Boolean).join(' · ');
     const details = [['Shows', summary], ['Order', orders[view.order]], ['Columns', view.columns.join(', ') || '—']];
     this.details.replaceChildren(...details.flatMap(([label, value]) =>

@@ -207,7 +207,8 @@ export class WikiQuestionRow {
   }
 
   askKeeper(keeper) {
-    const { id, topic_id } = this.frame.wiki;
+    const { id, topic_id, keeper: currentKeeper } = this.frame.wiki;
+    if (currentKeeper?.id !== keeper.id) return;
     const { fact_id, words, topic_id: questionTopic } = this.question;
     const page = this.frame.page;
     const pageContext = page.topic_id === topic_id ? ' for ' + page.name.replace(/\s+/g, ' ').trim() : '';
