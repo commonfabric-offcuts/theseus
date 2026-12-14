@@ -11,6 +11,7 @@ import { topicFieldFences, topicUpdateEnvelope } from './topic-state.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { noteAt } from './press-note.mjs';
 
 import { menuDoor as railMenuDoor } from './menu-door.mjs';
 
@@ -46,7 +47,11 @@ export class OutlineMenus {
     this.dismissUndo?.();
     this.dismissUndo = null;
   }
-  notice(words) { this.outline.message.textContent = words; this.outline.message.hidden = !words; }
+  notice(words, anchor) {
+    if (anchor && noteAt(anchor, words)) return;
+    this.outline.message.textContent = words;
+    this.outline.message.hidden = !words;
+  }
   copyLink(link, handles, selectionHint = true) {
     return copyLinkWithNotice(link, { copy: text => this.copy(text), line: this.outline.message, notice: words => this.notice(words),
       current: () => this.outline.handles === handles, selectionHint });
