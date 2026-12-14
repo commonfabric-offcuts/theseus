@@ -102,6 +102,29 @@ page and section. Its offer card reads the originating Table's proposals.
 Add becomes available after all proposal pages have been read. Each Add
 records the fields for one option together and offers its own Undo.
 
+## Ask before recording
+
+A current Wiki can set `approve_first` (**Ask before recording**). An
+agent makes a sourced offer with `aim-next know propose WIKI TOPIC` and
+the person decides whether to record it. Use `--new-page` for a page the
+offer needs and `--answers QUESTION` for an answer. Core applies the setting
+whenever any current Wiki containing the page asks first, including shared pages.
+
+Core refuses direct agent changes that place, correct, or remove facts,
+add tasks or starting questions, link or unlink answers, or create, rename,
+or delete pages. The setting covers changes to answers even when the answer
+fact has no placement of its own. Ask a person to rename or remove an
+existing page or fact. Agents can still save unfiled facts, make offers,
+mark facts wrong, pin, tick tasks, set section layout, and record runs.
+Only a person can turn the setting off. People can continue to record
+directly and use Record all.
+
+`aim-next wiki show WIKI` reports the setting and `aim-next wiki guide`
+explains how to offer changes. On a Research Wiki, `aim-next wiki check WIKI`
+counts the Unicode characters on the opening answer’s first line against the
+160-character limit. It chooses a pinned opening question or the oldest
+saved one, keeping a reworded question in its original position.
+
 ## Research Wiki questions
 
 `know questions WIKI --question TEXT` adds starting questions to a learns

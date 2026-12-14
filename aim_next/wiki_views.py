@@ -7,6 +7,7 @@ from .delivery import _now_ms
 from .invite import name_key
 from .knowledge import RECALL_READABLE, TEXT_LIMIT, _knowledge_result, _knowledge_text
 from .knowledge_pages import _label, _wiki_date, wiki_record_key
+from .wiki_recording import require_page_recording
 
 
 VIEW_ORDERS = {"timeline": ("date", "reverse_date"), "table": ("position", "name"),
@@ -184,6 +185,7 @@ class WikiViews:
         self._topic(db, actor, page["topic_id"])
         section = _label(args["section"], "Section")
         date, owner = self._wiki_task_fields(db, page["workspace_id"], args)
+        require_page_recording(db, actor, page["id"])
         from_name = _label(args["from_name"], "From") if "from_name" in args else None
         fields, sources = self._knowledge_fields(db, actor, page["topic_id"], {
             key: args[key] for key in ("subject", "words", "sources", "dossier_id") if key in args

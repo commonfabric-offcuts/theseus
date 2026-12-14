@@ -12,6 +12,7 @@ from .knowledge import RECALL_READABLE, RESEARCH_UNAVAILABLE, _knowledge_text
 from .message_edit import reading
 from .removal import ACTIVE, VISIBLE as MESSAGE_NOT_UNSENT
 from .whispers import VISIBLE
+from .wiki_recording import require_page_recording, require_wiki_recording
 
 
 QUESTION_SECTION = "Open questions"
@@ -117,6 +118,36 @@ def _questions_after(selection):
     return f"SELECT * FROM ({same_time}) UNION ALL SELECT * FROM ({older})" + QUESTION_ORDER
 
 
+# The first question keeps its original position when someone rewords it.
+OPENING_QUESTION_ID = """
+    WITH RECURSIVE saved AS MATERIALIZED (
+        SELECT id,state,superseded_by,created_ms,pinned,rowid AS saved_order
+        FROM knowledge_facts INDEXED BY knowledge_page_facts
+        WHERE about=:home AND state IN ('current','superseded') AND section=:section
+          AND workspace_id=:workspace AND kind='question'
+    ), slots(id,created_ms,saved_order) AS (
+        SELECT id,created_ms,saved_order FROM saved
+        WHERE id NOT IN (SELECT superseded_by FROM saved
+                          WHERE state='superseded' AND superseded_by IS NOT NULL)
+        UNION ALL
+        SELECT replacement.id,slot.created_ms,slot.saved_order
+        FROM slots slot JOIN saved earlier ON earlier.id=slot.id
+        JOIN saved replacement ON replacement.id=earlier.superseded_by
+        WHERE earlier.state='superseded'
+    )
+    SELECT slot.id FROM slots slot JOIN saved question ON question.id=slot.id
+    WHERE question.state='current'
+    ORDER BY question.pinned DESC,slot.created_ms,slot.saved_order LIMIT 1
+"""
+
+RESEARCH_ANSWER_ID = """
+    SELECT answer.id FROM knowledge_links link INDEXED BY knowledge_link_target
+    CROSS JOIN knowledge_facts answer ON answer.id=link.fact_id
+    WHERE link.target_kind='fact' AND link.target_id=q.id AND link.rel='answers'
+      AND answer.workspace_id=:workspace AND answer.kind<>'question' AND answer.state IN ('current','wrong')
+    ORDER BY answer.created_ms DESC,answer.id LIMIT 1
+"""
+
 QUESTION_DETAILS = """
     SELECT q.*,a.id AS answer_id,a.revision AS answer_revision,a.subject AS answer_subject,
            a.words AS answer_words,a.state AS answer_state,
@@ -135,12 +166,7 @@ QUESTION_DETAILS = """
               AND m.private_to IS NULL AND """ + SOURCE_MESSAGE_READABLE + " AND " + MESSAGE_NOT_UNSENT + """
             ORDER BY m.seq DESC LIMIT 1) AS find_out
     FROM questions q
-    LEFT JOIN knowledge_facts a ON a.id=(
-        SELECT answer.id FROM knowledge_links link INDEXED BY knowledge_link_target
-        CROSS JOIN knowledge_facts answer ON answer.id=link.fact_id
-        WHERE link.target_kind='fact' AND link.target_id=q.id AND link.rel='answers'
-          AND answer.workspace_id=:workspace AND answer.kind<>'question' AND answer.state IN ('current','wrong')
-        ORDER BY answer.created_ms DESC,answer.id LIMIT 1)
+    LEFT JOIN knowledge_facts a ON a.id=(""" + RESEARCH_ANSWER_ID + """)
     ORDER BY q.created_ms DESC,q.id
 """
 
@@ -245,9 +271,11 @@ class ResearchWikis:
         row = db.execute(HOME_PAGE, (wiki["id"], wiki["workspace_id"])).fetchone()
         return row["id"] if row else None
 
-    def _ensure_research_home(self, db, wiki, now):
+    def _ensure_research_home(self, db, wiki, now, *, question_author=None):
         home = self._research_home(db, wiki)
         if home is not None:
+            if question_author is not None:
+                require_page_recording(db, question_author, home)
             return home, []
         home = "kp-" + uuid.uuid4().hex
         db.execute("INSERT INTO knowledge_pages(id,workspace_id,topic_id,name,name_key,kind,created_ms) "
@@ -268,7 +296,8 @@ class ResearchWikis:
         wiki = self._research_wiki(db, actor, target["wiki_id"])
         topic = self._wiki_topic(db, actor, wiki["topic_id"])
         now = _now_ms()
-        home, affected = self._ensure_research_home(db, wiki, now)
+        require_wiki_recording(db, actor, wiki)
+        home, affected = self._ensure_research_home(db, wiki, now, question_author=actor)
         facts = []
         for question in questions:
             fact, change = self._insert_knowledge_fact(
@@ -316,11 +345,13 @@ class ResearchWikis:
         if researcher is None or researcher["id"] == actor:
             raise Refusal("FORBIDDEN", RESEARCH_UNAVAILABLE)
         words = db.execute("SELECT words FROM knowledge_facts WHERE id=?", (question["id"],)).fetchone()[0]
-        instructions = (
-            f"Research this recorded question for Wiki {wiki['id']}. Reply here with sourced findings. "
-            "Follow the Wiki’s approval setting when recording findings, then link the current answer "
-            f"with `know link ANSWER --answers {question['id']}`."
-        )
+        if wiki["approve_first"]:
+            record = (f"Offer the answer with `know propose {wiki['id']} TOPIC --answers {question['id']} …`. "
+                      "Use this Find out topic and cite your findings reply. The person can record the offer.")
+        else:
+            record = f"Link the current answer with `know link ANSWER --answers {question['id']}`."
+        instructions = (f"Research this recorded question for Wiki {wiki['id']}. Reply here with sourced findings. "
+                        + record)
         result, affected = self._open_research_dossier(
             db, actor, envelope["operation_id"], workspace, researcher["id"], words, instructions,
             "The Wiki question has a sourced answer or a record of what is still open.",
@@ -350,6 +381,30 @@ class ResearchWikis:
                 "recorded_last_week": recorded, "research_agent_id": researcher_id,
                 "research_agent_name": researcher["name"] if researcher else None, "digest": digest,
                 "keeper_tell": self._wiki_keeper_tell_projection(db, wiki)}
+
+    def _view_knowledge_wiki_check(self, db, actor, args):
+        wiki = self._wiki(db, actor, args.get("wiki_id"))
+        result = {"instance_id": self.instance_id, "wiki_id": wiki["id"], "purpose": wiki["mode"],
+                  "opening_answer": None}
+        if wiki["mode"] != "learns":
+            return result
+        home = self._research_home(db, wiki)
+        if home is None:
+            return result
+        row = db.execute(
+            "WITH opening AS (" + OPENING_QUESTION_ID + ") "
+            "SELECT q.id AS question_id,a.id AS answer_id,a.words FROM opening q "
+            "LEFT JOIN knowledge_facts a ON a.id=(" + RESEARCH_ANSWER_ID + ")",
+            {"home": home, "section": QUESTION_SECTION, "workspace": wiki["workspace_id"]},
+        ).fetchone()
+        if row is not None:
+            limit = 160
+            words = row["words"]
+            length = len(words.replace("\r", "\n").partition("\n")[0]) if words is not None else None
+            result["opening_answer"] = {"question_id": row["question_id"], "fact_id": row["answer_id"],
+                                        "first_line_characters": length, "limit": limit,
+                                        "fits": length is not None and 0 < length <= limit}
+        return result
 
     def _view_knowledge_research(self, db, actor, args):
         wiki = self._research_wiki(db, actor, args.get("wiki_id"))

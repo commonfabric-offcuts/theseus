@@ -10,6 +10,13 @@ DAY_MS = 86_400_000
 
 GUIDE = """Make a Wiki from the person's request
 
+Run wiki show WIKI before recording. If it says Ask before recording,
+use know propose WIKI TOPIC with a source and a reason. The person records
+the offer. Use --new-page for a new Wiki page, --question for an open
+question, --answers QUESTION for an answer, or --task for a task. Ask the
+person to rename or remove an existing page or fact. The direct recording
+steps below apply to Wikis that allow it.
+
 1. Use the request's topic. Reuse the intended Wiki if one exists.
    When a person who manages the topic asks you to make a Wiki, use:
    wiki create TOPIC --name NAME --purpose keeps --asked-in MESSAGE
@@ -18,10 +25,11 @@ GUIDE = """Make a Wiki from the person's request
    --approve-first at creation when requested. A manager creating a Wiki
    directly can omit --asked-in. Verify creation before recording any
    facts. If Core refuses, ask the topic manager for a request there.
-   For a Learns Wiki, save the starting questions with:
+   For a Learns Wiki that allows direct recording, save the starting questions:
    know questions WIKI --question QUESTION
-   Core tells another named keeper to start once those questions are on Home.
-2. Give each thing its own page and check that it appears in Contents.
+   If it asks first, ask the person to save the starting questions. Core
+   tells another named keeper to start once those questions are on Home.
+2. When direct recording is allowed, give each thing its own page and check Contents.
    page new --wiki WIKI --name NAME --kind KIND
    wiki contents WIKI
    Use a short kind such as Bicycle. Use page kinds WORKSPACE to see
@@ -35,9 +43,8 @@ GUIDE = """Make a Wiki from the person's request
    fact place FACT --page PAGE --section About --field Year --value '1990?' --expected REVISION
    Cite the request in the first facts it supplied. Keep guesses attributed
    and use --unchecked "Owner's estimate" or another reason. Use --date
-   YYYY-MM-DD for a known date. If the Wiki asks before recording, use
-   know propose with a source and placement instead. Offer what nobody
-   knows yet as an open question with know propose --question.
+   YYYY-MM-DD for a known date. Offer what nobody knows yet as an open
+   question with know propose --question.
 4. Put work on the page for the thing it belongs to, in a section such
    as Someday.
    task add PAGE --section Someday --subject SUBJECT --sources JSON WORDS
@@ -46,7 +53,8 @@ GUIDE = """Make a Wiki from the person's request
 
 File existing Notebook material
 
-Read the source with note read ITEM. Create the Wiki pages in Contents.
+Read the source with note read ITEM. Read the destination in wiki contents WIKI.
+Use --new-page on the offer for a page the person still needs to create.
 Offer one claim at a time, citing a unique exact passage from the source.
 know propose WIKI TOPIC --note ITEM --quote QUOTE --subject SUBJECT --words WORDS --page PAGE --section SECTION --field FIELD --why REASON
 The offer links to the saved Notebook revision. Verify it with wiki proposed
@@ -62,8 +70,11 @@ REVISION to change it. Add --wiki WIKI when you want to read the rows.
 
 For a Wiki that learns a subject
 
-1. Answer each opening question first, in one sentence, and keep it current.
+1. Answer each opening question first and keep it current.
+   Put the one-sentence answer on the first line, details below.
+   Keep that line within 160 characters. Run wiki check WIKI to check it.
 2. Use one subject per thing, such as a place, product, or rule.
+   On a concept page, file each claim in Evidence with `--field Strength --value Strong`, or Moderate or Early.
 3. Use short values under the same labels. Keep explanations in the fact's words.
 4. Use the statuses open, being built, proposed, planned, and closed.
 5. Use a date when known. For a known event without a date, use Opens with

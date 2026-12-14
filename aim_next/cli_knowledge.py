@@ -84,6 +84,7 @@ def register(verb):
 
     wiki = verb("wiki").add_subparsers(dest="wiki_action", required=True)
     wiki.add_parser("show").add_argument("wiki_id")
+    wiki.add_parser("check", help="Check the Research Home opening answer").add_argument("wiki_id")
     wiki.add_parser("guide")
     create = wiki.add_parser("create")
     create.add_argument("topic_id")
@@ -226,9 +227,13 @@ class KnowledgeVerbs:
         if self.options.wiki_action == "show":
             wiki = self.view("knowledge_wiki", target)["wiki"]
             self.out.plain(f"{wiki['id']} · {wiki['name']} · {wiki['purpose']}")
+            if wiki["approve_first"]:
+                self.out.plain(f"Ask before recording · Offer changes with `know propose {wiki['id']} {wiki['topic_id']} …`.")
             if wiki["keeps"]:
                 self.out.plain(wiki["keeps"])
             return
+        if self.options.wiki_action == "check":
+            return self._check_wiki(target)
         if self.options.wiki_action == "tell":
             args = {"finish_setup": True} if self.options.finish_setup else {}
             result = self.command("wiki.tell_keeper", target, args, operation=self.operation_of())
@@ -241,6 +246,21 @@ class KnowledgeVerbs:
             return
         result = self.command("wiki.ran", target, {}, operation=self.operation_of())
         self.out.plain(f"Recorded run for {result['wiki_id']}")
+
+    def _check_wiki(self, target):
+        result = self.view("knowledge_wiki_check", target)
+        opening = result["opening_answer"]
+        if result["purpose"] != "learns":
+            self.out.plain("The opening answer check applies to Research Wikis.")
+        elif opening is None:
+            self.out.plain("No opening question recorded.")
+        elif opening["fact_id"] is None:
+            self.out.plain(f"Opening question {opening['question_id']} has no recorded answer.")
+        else:
+            length, limit = opening["first_line_characters"], opening["limit"]
+            self.out.plain(f"Opening answer {opening['fact_id']} · first line {length} characters · limit {limit}")
+            if not opening["fits"]:
+                self.out.plain("Put the one-sentence answer on the first line, details below.")
 
     def _wiki_more(self, cursor, section=None):
         if cursor is not None:
