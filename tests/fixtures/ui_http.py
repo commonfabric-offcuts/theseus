@@ -864,6 +864,12 @@ def main():
                                              {"fact_id": latest["fact_id"]},
                                              {"fact_revision": latest["fact_revision"]})["result"]
                         answer = {"latest": latest["fact_id"], "facts": facts}
+                    elif "--wiki-new-wiki-fixture" in sys.argv and request["method"] == "wiki_new_researcher":
+                        on_team("wiki-new-team")
+                        agent = "fixture-notebook-agent"
+                        command("knowledge.research_agent", "wiki-new-researcher", {"agent_id": agent},
+                                {"workspace_id": "w1"})
+                        answer = store().view(actor, "knowledge_wiki_setup", {"topic_id": "t1"})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-frame-create", {

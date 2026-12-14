@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { fixtureControl } from './fixture_control.mjs';
+
+const output = process.argv[2], engine = process.env.AIM_ENGINE ?? 'chromium';
+const { chromium, webkit } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
+await mkdir(output, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-new-wiki-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), engine, checks: [], pageErrors: [] };
+let browser;
+try {
+  const { origin, actor } = await control({ method: 'ready' });
+  const view = (name, args) => control({ method: 'agent_view', actor, name, args });
+  browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
+  const pending = new Set();
+  const reads = [], modules = [];
+  page.on('pageerror', error => report.pageErrors.push(error.message));
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/view') {
+      pending.add(request);
+      reads.push(request.postDataJSON().name);
+    }
+    if (path.endsWith('/wiki-new-wiki.mjs')) modules.push(path);
+  });
+  page.on('requestfinished', request => pending.delete(request));
+  page.on('requestfailed', request => pending.delete(request));
+  const drain = async () => {
+    const deadline = Date.now() + 4500;
+    while (pending.size && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(pending.size, 0);
+  };
+  const site = async () => {
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    await page.getByRole('tab', { name: /^Knowledge/ }).click();
+    await page.getByRole('button', { name: '＋ New wiki…' }).waitFor();
+  };
+  page.setDefaultTimeout(12000);
+  await site();
+  assert.equal(reads.includes('knowledge_wiki_setup'), false);
+  assert.deepEqual(modules, []);
+  const open = page.getByRole('button', { name: '＋ New wiki…' });
+  const dialog = page.getByRole('dialog', { name: 'New wiki' });
+  const create = dialog.getByRole('button', { name: 'Create wiki' });
+  const frame = page.locator('.wiki-page-frame');
+  const openList = () => frame.getByRole('button', { name: '‹ Wikis' }).click();
+  const list = async () => (await view('knowledge_wikis', { topic_id: 't1' })).items;
+
+  await open.click();
+  await dialog.waitFor();
+  assert.equal(modules.length, 1);
+  assert.equal(reads.filter(name => name === 'knowledge_wiki_setup').length, 1);
+  assert.equal(await dialog.getByLabel('Name').evaluate(input => input === input.ownerDocument.activeElement), true);
+  assert.equal(await dialog.getByLabel('Who keeps it').inputValue(), '');
+  await dialog.getByRole('radio', { name: /Learns a subject/ }).check();
+  assert.equal(await dialog.getByLabel('Who researches').inputValue(), '');
+  await dialog.getByRole('radio', { name: /Keeps records/ }).check();
+  await dialog.getByLabel('Name').fill('Household records');
+  await dialog.getByLabel('Keeps', { exact: true }).fill('Service dates and repair notes');
+  await page.screenshot({ path: join(output, 'keeps-1280.png') });
+  await create.click();
+  await frame.getByRole('heading', { name: 'Household records', exact: true }).waitFor();
+  const keeps = (await list()).find(wiki => wiki.name === 'Household records');
+  assert.equal(keeps.purpose, 'keeps');
+  const settings = (await view('knowledge_wiki', { wiki_id: keeps.id })).wiki;
+  assert.equal(settings.keeper_id, null);
+  assert.equal(settings.keeps, 'Service dates and repair notes');
+  report.checks.push('First Keeps Wiki creates from the lazily loaded sheet with no keeper');
+
+  const setup = await control({ method: 'wiki_new_researcher' });
+  assert.ok(setup.research_agent?.id);
+  await openList();
+  await open.click();
+  await dialog.getByRole('radio', { name: /Learns a subject/ }).check();
+  assert.equal(await dialog.getByLabel('Who researches').inputValue(), setup.research_agent.id);
+  assert.equal(await dialog.getByLabel('Who researches').locator('option:checked').textContent(), setup.research_agent.name);
+  await dialog.getByLabel('Name').fill('Tidal habitats');
+  await dialog.getByLabel('Question 1').fill('Which grasses survive the spring tide?');
+  await dialog.getByRole('button', { name: '＋ Add', exact: true }).click();
+  await dialog.getByLabel('Question 2').fill('When does the water reach the boardwalk?');
+  await dialog.getByLabel('How often').selectOption('nightly');
+  await dialog.getByLabel('Recording').selectOption('ask');
+  await dialog.getByLabel(/^Tell .* what to look into/).fill('Start with last year’s survey.');
+  await page.screenshot({ path: join(output, 'learns-1280.png') });
+
+  const creations = [], questionOps = [];
+  let rejectFirst = true;
+  await page.route('**/api/command', async route => {
+    const outgoing = route.request().postDataJSON();
+    if (outgoing.kind === 'wiki.create') creations.push(outgoing.operation_id);
+    if (outgoing.kind !== 'knowledge.wiki_questions') return route.continue();
+    questionOps.push(outgoing.operation_id);
+    if (!rejectFirst) return route.continue();
+    rejectFirst = false;
+    await route.fulfill({ json: { instance_id: outgoing.instance_id, operation_id: outgoing.operation_id,
+      kind: outgoing.kind, status: 'rejected', recorded: true, error: { message: 'The questions need a correction.' } } });
+  });
+  await create.click();
+  const retry = frame.getByRole('region', { name: 'Unsaved starting questions' });
+  await retry.getByText('The wiki is made. 2 questions didn’t save', { exact: true }).waitFor();
+  assert.equal(await retry.getByLabel('Question 2').inputValue(), 'When does the water reach the boardwalk?');
+  assert.equal(creations.length, 1);
+  await drain();
+  await site();
+  await open.click();
+  await retry.getByLabel('Question 2').fill('At which tide is the boardwalk covered?');
+  await retry.getByRole('button', { name: 'Try again' }).click();
+  await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  assert.equal(creations.length, 1);
+  assert.equal(questionOps.length, 2);
+  assert.notEqual(questionOps[0], questionOps[1]);
+  const research = (await list()).find(wiki => wiki.name === 'Tidal habitats');
+  assert.equal((await list()).filter(wiki => wiki.name === research.name).length, 1);
+  const researchSettings = (await view('knowledge_wiki', { wiki_id: research.id })).wiki;
+  assert.equal(researchSettings.keeper_id, setup.research_agent.id);
+  assert.equal(researchSettings.cadence, 'nightly');
+  assert.equal(researchSettings.approve_first, true);
+  assert.equal(researchSettings.keeps, 'Start with last year’s survey.');
+  const answers = await view('knowledge_research', { wiki_id: research.id, section: 'open_questions' });
+  assert.deepEqual(answers.open_questions.map(question => question.words).sort(),
+    ['At which tide is the boardwalk covered?', 'Which grasses survive the spring tide?']);
+  report.checks.push('Learns uses the recorded defaults and retries rejected questions after reload without creating another Wiki');
+
+  await drain();
+  await page.close();
+  const phone = await browser.newPage({ viewport: { width: 390, height: 750 }, hasTouch: true, reducedMotion: 'reduce' });
+  await phone.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
+  await phone.goto(origin + '/?topic=t1');
+  await phone.locator('body[data-ready=true]').waitFor();
+  await phone.getByRole('tab', { name: /^Knowledge/ }).click();
+  await phone.getByRole('button', { name: '＋ New wiki…' }).click();
+  const phoneDialog = phone.getByRole('dialog', { name: 'New wiki' });
+  await phoneDialog.getByRole('radio', { name: /Learns a subject/ }).check();
+  const bounds = await phoneDialog.boundingBox();
+  assert.ok(Math.abs(bounds.width - 390) < 1 && Math.abs(bounds.height - 750) < 1, JSON.stringify(bounds));
+  assert.equal(await phoneDialog.locator('footer').evaluate(el => getComputedStyle(el).position), 'sticky');
+  await phone.screenshot({ path: join(output, 'learns-390.png') });
+  await phoneDialog.getByLabel('Name').press('Escape');
+  await phoneDialog.waitFor({ state: 'hidden' });
+  report.checks.push('The phone sheet fills the viewport with sticky actions and closes with Escape');
+  assert.deepEqual(report.pageErrors, []);
+  report.passed = true;
+} catch (error) {
+  report.error = error.stack;
+  throw error;
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  report.fixture = await exit;
+  report.fixtureErrors = errors();
+  await writeFile(join(output, 'native.json'), JSON.stringify(report, null, 2));
+}

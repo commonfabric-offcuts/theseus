@@ -1,0 +1,368 @@
+import { authorityPair } from './creation.mjs';
+import { notebookStore } from './notebook-writing.mjs';
+
+const styles = new WeakMap();
+const maxQuestions = 100;
+const defaults = () => ({ name: '', purpose: 'keeps', keeps: '', instructions: '', questions: [''],
+  cadence: 'weekly', approveFirst: false });
+
+export function loadNewWikiStyle(doc) {
+  if (styles.has(doc)) return styles.get(doc);
+  const link = Object.assign(doc.createElement('link'), {
+    rel: 'stylesheet', href: new URL('./wiki-new-wiki.css', import.meta.url).href,
+  });
+  const ready = new Promise((resolve, reject) => {
+    link.onload = resolve;
+    link.onerror = () => {
+      link.remove();
+      styles.delete(doc);
+      reject(Error('Couldn’t load the New wiki sheet.'));
+    };
+  });
+  styles.set(doc, ready);
+  doc.head.append(link);
+  return ready;
+}
+
+export class NewWikiSheet {
+  constructor({ host, opener, topic, bootstrap, read, send, envelope, current, openWiki, closed }) {
+    Object.assign(this, { host, opener, topic, bootstrap, read, send, envelope, current, openWiki, closed });
+    this.doc = host.ownerDocument;
+    this.binding = { instance_id: bootstrap.instance_id, actor_id: bootstrap.actor, kind: 'wiki-create', topic_id: topic.id };
+    this.row = { v: 1, form: defaults(), create: null, wiki: null, questions: null, images: [] };
+  }
+
+  active() { return !this.disposed && this.current(); }
+
+  node(tag, classes, words = '') {
+    return Object.assign(this.doc.createElement(tag), { className: classes, textContent: words });
+  }
+
+  button(words, act, classes = '') {
+    return Object.assign(this.node('button', classes, words), { type: 'button', onclick: act });
+  }
+
+  field(tag, label, value = '') {
+    const element = this.node(tag, '');
+    element.value = value;
+    const host = this.node('label', 'new-wiki-field');
+    host.append(this.node('span', '', label), element);
+    return { element, host };
+  }
+
+  command(kind, target, args) {
+    return this.envelope({ kind, target, args, expected: {}, operation_id: crypto.randomUUID() });
+  }
+
+  async show() {
+    const setup = await this.read('knowledge_wiki_setup', { topic_id: this.topic.id });
+    if (!this.active()) return;
+    if (setup.topic_id !== this.topic.id || setup.can_create !== true) {
+      throw Error('Only a topic manager can create a Wiki here.');
+    }
+    this.setup = setup;
+    const store = await notebookStore(this.binding, this.doc.defaultView);
+    if (!this.active()) { await store.close(); return; }
+    this.store = store;
+    const saved = await store.get();
+    if (!this.active()) return;
+    if (saved) this.restore(saved);
+    if (this.row.wiki) await this.showQuestionRetry();
+    else this.showDialog();
+  }
+
+  restore(saved) {
+    const { create, wiki, questions, form } = saved;
+    const requestFor = (request, kind, target, id) => request?.kind === kind &&
+      request.instance_id === this.binding.instance_id && request.target?.[target] === id &&
+      typeof request.operation_id === 'string' && request.operation_id.length > 0;
+    if (saved.v !== 1 || !form || !['keeps', 'learns'].includes(form.purpose) ||
+        !Array.isArray(form.questions) || form.questions.length > maxQuestions ||
+        !form.questions.every(question => typeof question === 'string') ||
+        ![form.name, form.keeps, form.instructions].every(words => typeof words === 'string') ||
+        (create && !requestFor(create, 'wiki.create', 'topic_id', this.topic.id)) ||
+        (wiki && (!create || typeof wiki.id !== 'string' || wiki.topic_id !== this.topic.id ||
+          wiki.purpose !== create.args?.purpose || wiki.name !== create.args?.name)) ||
+        (questions && (!wiki || !requestFor(questions, 'knowledge.wiki_questions', 'wiki_id', wiki.id)))) {
+      throw Error('The saved Wiki request could not be verified. The saved copy was kept.');
+    }
+    this.row = saved;
+  }
+
+  showDialog() {
+    const { form } = this.row;
+    const dialog = this.dialog = this.node('dialog', 'new-wiki');
+    dialog.setAttribute('aria-label', 'New wiki');
+    const sheet = this.node('form', 'new-wiki-form');
+    sheet.onsubmit = event => { event.preventDefault(); this.run(() => this.createWiki()); };
+    const content = this.dialogContent = this.node('div', 'new-wiki-body');
+    const name = this.field('input', 'Name', form.name);
+    this.name = name.element;
+    this.name.required = true;
+    this.name.autofocus = true;
+    this.name.oninput = () => { form.name = this.name.value; };
+    const modes = this.node('fieldset', 'new-wiki-modes');
+    modes.append(this.node('legend', '', 'What is it for?'));
+    this.purposeInputs = [];
+    for (const [id, title, description] of [
+      ['keeps', 'Keeps records', 'List what this Wiki keeps.'],
+      ['learns', 'Learns a subject', 'List questions for an agent to research.'],
+    ]) {
+      const card = this.node('label', 'new-wiki-mode');
+      const choice = Object.assign(this.node('input', ''), { type: 'radio', name: 'wiki-purpose', value: id, checked: form.purpose === id });
+      choice.onchange = () => { form.purpose = id; this.paintMode(); };
+      this.purposeInputs.push(choice);
+      card.append(choice, this.node('strong', '', title), this.node('span', '', description));
+      modes.append(card);
+    }
+    this.modeFields = this.node('div', 'new-wiki-mode-fields');
+    this.dialogStatus = this.node('p', 'new-wiki-status');
+    this.dialogStatus.setAttribute('role', 'status');
+    this.dialogStatus.textContent = this.row.error ?? (this.row.create ? 'The original Create is saved. Try again to check it.' : '');
+    content.append(this.node('h2', 'new-wiki-title', 'New wiki'), name.host, modes, this.modeFields, this.dialogStatus);
+    const footer = this.node('footer', 'new-wiki-actions');
+    this.closeButton = this.button(this.row.create ? 'Close' : 'Cancel', () => this.dismiss());
+    this.createButton = this.node('button', 'new-wiki-primary', this.row.create ? 'Try Create again' : 'Create wiki');
+    this.createButton.type = 'submit';
+    footer.append(this.closeButton, this.createButton);
+    sheet.append(content, footer);
+    dialog.append(sheet);
+    dialog.oncancel = event => { event.preventDefault(); this.dismiss(); };
+    this.paintMode();
+    this.paintBusy();
+    this.host.append(dialog);
+    dialog.showModal();
+    (this.row.create ? this.createButton : this.name).focus();
+  }
+
+  paintMode() {
+    const { form } = this.row;
+    const learns = form.purpose === 'learns';
+    this.modeFields.replaceChildren();
+    const agents = learns ? this.setup.researchers : this.setup.keepers;
+    const key = learns ? 'researcher' : 'keeper';
+    const preferred = learns ? this.setup.research_agent?.id : agents[0]?.id;
+    const choices = this.field('select', learns ? 'Who researches' : 'Who keeps it');
+    const none = Object.assign(this.node('option', '', 'No one yet'), { value: '' });
+    const options = new Map((agents ?? []).map(agent => [agent.id, agent.name]));
+    if (learns && this.setup.research_agent) options.set(this.setup.research_agent.id, this.setup.research_agent.name);
+    choices.element.append(none, ...[...options].map(([id, name]) => Object.assign(this.node('option', '', name), { value: id })));
+    form[key] ??= preferred ?? '';
+    if (form[key] && !options.has(form[key])) form[key] = '';
+    choices.element.value = form[key];
+    choices.element.onchange = () => {
+      form[key] = choices.element.value;
+      if (learns) hint.textContent = instructionLabel();
+    };
+    if (!learns) {
+      const keeps = this.field('textarea', 'Keeps', form.keeps);
+      keeps.element.oninput = () => { form.keeps = keeps.element.value; };
+      this.modeFields.append(keeps.host, choices.host);
+      return;
+    }
+    this.modeFields.append(this.questionFields(form.questions), choices.host);
+    this.modeFields.append(
+      this.select('How often', [['nightly', 'Nightly'], ['weekly', 'Weekly'], ['on_request', 'When I ask']],
+        form.cadence, value => { form.cadence = value; }),
+      this.select('Recording', [['record', 'Record with sources, weekly digest'], ['ask', 'Ask before recording']],
+        form.approveFirst ? 'ask' : 'record', value => { form.approveFirst = value === 'ask'; }),
+    );
+    const instructionLabel = () => 'Tell ' + (options.get(form.researcher) || 'the researcher') + ' what to look into (optional)';
+    const instruct = this.field('textarea', instructionLabel(), form.instructions);
+    const hint = instruct.host.firstElementChild;
+    instruct.element.oninput = () => { form.instructions = instruct.element.value; };
+    this.modeFields.append(instruct.host);
+  }
+
+  select(label, options, value, change) {
+    const field = this.field('select', label);
+    field.element.append(...options.map(([id, text]) => Object.assign(this.node('option', '', text), { value: id })));
+    field.element.value = value;
+    field.element.onchange = () => change(field.element.value);
+    return field.host;
+  }
+
+  questionFields(values) {
+    const group = this.node('fieldset', 'new-wiki-questions');
+    const fields = this.node('div', 'new-wiki-question-list');
+    const paint = () => {
+      fields.replaceChildren(...values.map((value, index) => {
+        const question = this.field('input', 'Question ' + (index + 1), value);
+        question.element.oninput = () => { values[index] = question.element.value; };
+        const row = this.node('div', 'new-wiki-question');
+        row.append(question.host, this.button('Remove', () => {
+          values.splice(index, 1);
+          paint();
+          (fields.querySelectorAll('input')[Math.min(index, values.length - 1)] ?? add).focus();
+        }, 'new-wiki-remove'));
+        row.lastElementChild.setAttribute('aria-label', 'Remove question ' + (index + 1));
+        return row;
+      }));
+      add.disabled = values.length >= maxQuestions;
+    };
+    const add = this.button('＋ Add', () => {
+      values.push('');
+      paint();
+      fields.lastElementChild.querySelector('input').focus();
+    });
+    group.append(this.node('legend', '', 'Questions to start with'), fields, add);
+    paint();
+    return group;
+  }
+
+  paintBusy() {
+    if (this.dialog?.isConnected || this.dialogContent) {
+      const frozen = Boolean(this.row.create) || this.busy;
+      for (const control of this.dialogContent.querySelectorAll('input, select, textarea, button')) {
+        control.disabled = Boolean(frozen) || control.textContent === '＋ Add' && this.row.form.questions.length >= maxQuestions;
+      }
+      this.closeButton.disabled = Boolean(this.busy);
+      this.closeButton.textContent = this.row.create ? 'Close' : 'Cancel';
+      this.createButton.disabled = Boolean(this.busy);
+      this.createButton.textContent = this.row.create ? 'Try Create again' : 'Create wiki';
+    }
+    if (this.retryPanel) {
+      this.retryFields.disabled = Boolean(this.busy || this.row.questions);
+      this.retryButton.disabled = Boolean(this.busy);
+    }
+  }
+
+  run(action) {
+    if (this.busy || !this.active()) return;
+    this.busy = true;
+    this.paintBusy();
+    this.running = Promise.resolve().then(action).catch(error => {
+      if (this.active()) this.showStatus(error.message);
+    }).finally(() => {
+      this.busy = false;
+      this.running = null;
+      if (this.active()) this.paintBusy();
+    });
+  }
+
+  showStatus(message) {
+    const target = this.retryStatus ?? this.dialogStatus;
+    if (target) target.textContent = message;
+  }
+
+  async receipt(request) {
+    await this.store.put(this.row);
+    if (!this.active()) throw Error('The request is saved. Reopen the sheet to check it.');
+    const from = authorityPair(request.expected.authority);
+    const now = authorityPair(this.bootstrap.authority);
+    const answer = from.authority_id === now.authority_id && from.authority_epoch === now.authority_epoch
+      ? await this.send(request)
+      : await this.read('operation', { operation_id: request.operation_id });
+    if (answer?.instance_id !== request.instance_id || answer?.operation_id !== request.operation_id ||
+        answer?.kind !== request.kind || answer?.recorded !== true || !['committed', 'rejected'].includes(answer.status)) {
+      throw Error(answer?.error?.message ?? 'Theseus couldn’t confirm the original request. Try again to check it.');
+    }
+    return answer;
+  }
+
+  async createWiki() {
+    const { form } = this.row;
+    if (!this.row.create) {
+      const name = form.name.trim();
+      const learns = form.purpose === 'learns';
+      const description = (learns ? form.instructions : form.keeps).trim();
+      if (!name) throw Error('Give the Wiki a name.');
+      if ([name, description].some(words => [...words].length > 500)) throw Error('Use up to 500 characters for the name or description.');
+      this.row.create = this.command('wiki.create', { topic_id: this.topic.id }, {
+        name, purpose: form.purpose, keeps: description,
+        keeper_id: (learns ? form.researcher : form.keeper) || null,
+        cadence: learns ? form.cadence : null,
+        approve_first: learns && form.approveFirst,
+      });
+    }
+    const answer = await this.receipt(this.row.create);
+    if (answer.status === 'rejected') {
+      this.row.create = null;
+      this.row.error = answer.error?.message ?? 'Theseus refused to create the Wiki.';
+      await this.store.put(this.row);
+      throw Error(this.row.error);
+    }
+    if (typeof answer.result?.wiki_id !== 'string' || !answer.result.wiki_id) throw Error('Theseus did not confirm which Wiki was created.');
+    const { name, purpose, keeps } = this.row.create.args;
+    this.row.wiki = { id: answer.result.wiki_id, topic_id: this.topic.id, name, purpose, keeps };
+    this.row.error = null;
+    await this.store.put(this.row);
+    if (this.active()) await this.saveQuestions();
+  }
+
+  async saveQuestions() {
+    const { wiki, form } = this.row;
+    const questions = form.questions.map(question => question.trim()).filter(Boolean);
+    let home;
+    try {
+      if (wiki.purpose === 'learns' && (questions.length || this.row.questions)) {
+        if (!this.row.questions) {
+          if (questions.some(question => [...question].length > 500)) throw Error('Use up to 500 characters for each question.');
+          this.row.questions = this.command('knowledge.wiki_questions', { wiki_id: wiki.id }, { questions });
+        }
+        const answer = await this.receipt(this.row.questions);
+        if (answer.status === 'rejected') {
+          this.row.questions = null;
+          throw Error(answer.error?.message ?? 'Theseus refused the starting questions.');
+        }
+        if (answer.result?.wiki_id !== wiki.id || typeof answer.result?.home_page_id !== 'string' ||
+            answer.result?.facts?.length !== this.row.questions.args.questions.length) {
+          throw Error('Theseus did not confirm the starting questions.');
+        }
+        home = answer.result.home_page_id;
+      }
+      await this.store.delete();
+    } catch (error) {
+      this.row.error = error.message;
+      await this.store.put(this.row);
+      if (this.active()) await this.showQuestionRetry();
+      return;
+    }
+    if (!this.active()) return;
+    this.dismiss(true);
+    await this.openWiki(wiki, home);
+  }
+
+  async showQuestionRetry() {
+    const frame = await this.openWiki(this.row.wiki);
+    if (!this.active() || !frame?.active()) return;
+    this.frame = frame;
+    this.dialog?.close();
+    this.dialog?.remove();
+    this.dialog = this.dialogContent = null;
+    this.retryPanel?.remove();
+    this.retryPanel = this.node('section', 'new-wiki-retry');
+    this.retryPanel.setAttribute('aria-label', 'Unsaved starting questions');
+    this.retryStatus = this.node('p', 'new-wiki-status', this.row.error ?? '');
+    this.retryStatus.setAttribute('role', 'status');
+    this.retryFields = this.questionFields(this.row.form.questions);
+    const count = this.row.questions?.args.questions.length ??
+      this.row.form.questions.filter(question => question.trim()).length;
+    this.retryButton = this.button('Try again', () => this.run(() => this.saveQuestions()), 'new-wiki-primary');
+    const heading = this.row.questions ? 'The wiki is made. Check whether the questions saved.' :
+      'The wiki is made. ' + count + (count === 1 ? ' question didn’t save' : ' questions didn’t save');
+    this.retryPanel.append(this.node('h3', '', heading),
+      this.retryFields, this.retryStatus, this.retryButton);
+    frame.article.append(this.retryPanel);
+    this.paintBusy();
+    this.retryStatus.tabIndex = -1;
+    this.retryStatus.focus();
+  }
+
+  dismiss(force = false) {
+    if (this.busy && !force) return;
+    const returnFocus = this.dialog?.open;
+    this.dispose();
+    if (returnFocus && !force) this.opener.focus();
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.dialog?.close();
+    this.dialog?.remove();
+    this.retryPanel?.remove();
+    this.closed();
+    void Promise.resolve(this.running).finally(() => this.store?.close()).catch(() => {});
+  }
+}

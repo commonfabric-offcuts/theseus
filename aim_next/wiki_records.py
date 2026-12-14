@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from .contract import Refusal, _identifier, _revision
+from .contract import LIMITS, Refusal, _identifier, _revision, organises
 from .knowledge import _knowledge_text
 from .delivery import _now_ms
 
@@ -33,7 +33,22 @@ SETUP_KEEPERS = """
 """
 
 
+SETUP_RESEARCHERS = """
+    SELECT a.id,substr(a.name,1,128) AS name
+    FROM (SELECT actor_id FROM workspace_members WHERE workspace_id=:workspace
+          UNION SELECT :owner) team
+    CROSS JOIN actors a ON a.id=team.actor_id
+    LEFT JOIN hosted_seats s ON s.agent_id=a.id
+    WHERE """ + READY_AGENT + """
+    ORDER BY a.id LIMIT :limit
+"""
+
+
 class WikiRecords:
+    @staticmethod
+    def _wiki_may_create(topic, actor):
+        return topic['creator_id'] == actor or organises(topic, actor)
+
     def _wiki(self, db, actor, wiki_id):
         wiki = db.execute(
             "SELECT * FROM knowledge_wikis WHERE id=? AND state='current'",
@@ -209,22 +224,20 @@ class WikiRecords:
     def _view_knowledge_wiki_setup(self, db, actor, args):
         topic = self._wiki_topic(db, actor, args.get('topic_id'))
         workspace = topic['workspace_id']
-        try:
-            self._topic(db, actor, topic['id'], manage=True)
-            can_create = True
-        except Refusal as refusal:
-            if refusal.code != 'FORBIDDEN':
-                raise
-            can_create = False
+        can_create = self._wiki_may_create(topic, actor)
         researcher = self._available_wiki_keeper(db, self._research_agent(db, workspace), workspace)
         keepers = db.execute(SETUP_KEEPERS, {
             'workspace': workspace, 'owner': topic['owner_id'],
             'topic': topic['id'], 'limit': SETUP_KEEPER_LIMIT,
         })
+        researchers = db.execute(SETUP_RESEARCHERS, {
+            'workspace': workspace, 'owner': topic['owner_id'], 'limit': LIMITS['workspace_members'],
+        }).fetchall() if can_create else []
         return {
             'instance_id': self.instance_id, 'topic_id': topic['id'], 'can_create': can_create,
             'research_agent': dict(researcher) if researcher is not None else None,
             'keepers': [dict(keeper) for keeper in keepers],
+            'researchers': [dict(agent) for agent in researchers],
         }
 
     def _view_knowledge_reading_mode(self, db, actor, args):

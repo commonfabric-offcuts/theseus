@@ -11245,7 +11245,7 @@ function closeTopicKnowledge() {
 
 function knowledgeControls(current) {
   return {
-    current, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
+    current, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(), bootstrap,
     read: async (name, args, signal, whileBusy) => checkedView(
       await api.view(name, args, { readClass: 'foreground', signal, whileBusy }), bootstrap.instance_id),
     envelope: command => {

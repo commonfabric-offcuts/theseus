@@ -271,13 +271,16 @@ research agent of a Learns Wiki.
 
 `knowledge_wiki_setup` takes a readable `topic_id` in an outcome the reader
 can access. It returns `instance_id`, `topic_id`, `can_create`,
-`research_agent` and `keepers`. `can_create` follows the topic manage check
+`research_agent`, `keepers` and `researchers`. `can_create` follows the topic manage check
 used by `wiki.create`. `research_agent` is the available configured outcome
 research agent as `{id, name}`, or null. `keepers` is up to ten distinct
 `{id, name}` records from current Keeps Wikis. It lists the current topic's
 keepers first, then other keepers in the outcome, in actor ID order within
 each group. Both choices require an enabled agent with outcome access and a
-ready seat when hosted. With an empty list or a null researcher, a manager
+ready seat when hosted. `researchers` lists ready agents in the outcome for
+a topic manager, bounded by the workspace member limit. For a Learns Wiki,
+the sheet stores its research instructions as the Wiki's description.
+With an empty list or a null researcher, a manager
 can create a Wiki with no keeper. Read the setup when opening the New Wiki
 sheet or the reading-mode control.
 
@@ -299,7 +302,8 @@ Search requests without a Wiki scope keep their existing default kinds
 and results. Keeps text does not determine membership.
 ## Wiki page frame
 
-`knowledge_wikis` lists the current wikis in a readable topic. Open a wiki
+`knowledge_wikis` lists the current wikis in a readable topic, with
+`can_create` for the New wiki action. Open a wiki
 with `knowledge_wiki_contents` using its `wiki_id`. The response pages its
 current Contents by position and page ID. Each member is checked against its
 own outcome in the same query. The proposed count includes open proposals
