@@ -321,9 +321,11 @@ its sections, values, dates and first readable source. Use `--history` to
 include earlier values or `--cursor` to continue. `page rename PAGE --name NAME`,
 `page retire PAGE`, and `page done PAGE [--clear]` change the page.
 
-`page duplicates OUTCOME NAME` checks matching page names and current facts
-that mention the name before creation. `page kinds OUTCOME` lists the kinds
-already used. Making another page with the same name is permitted.
+`page duplicates WORKSPACE NAME` checks matching page names and current facts
+that mention the name before creation. `page kinds WORKSPACE` lists the kinds
+already used. Topic-only creation permits duplicate names. When
+`page new --wiki` finds a matching name, reuse the existing page or choose
+a distinct name.
 
 `fact place FACT --page PAGE --field FIELD --section SECTION --expected REVISION`
 places or moves the same fact. Use `--cardinality one` when first defining a

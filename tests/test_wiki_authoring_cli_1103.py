@@ -91,6 +91,9 @@ class WikiAuthoringCLICase(AgentVerbCase):
         task = self.act("task", "add", page, "--section", "Someday", "--subject", "Paint", "--from",
                         "Bicycle painter", "--sources", source, "Paint the bike green or strip it to bare steel.")
         self.assertEqual(task["from_name"], "Bicycle painter")
+        code, text, error = self.run_cli("page", "show", page)
+        self.assertEqual(code, 0, error)
+        self.assertIn("· Task · Paint the bike green or strip it to bare steel.", text)
         self.checked("page", "view", page, "--section", "Someday", "--kind", "checklist")
         task_row, = self.read("page", "view", page, "--section", "Someday", "--wiki", wiki)["items"]
         self.assertEqual(task_row["from_name"], "Bicycle painter")

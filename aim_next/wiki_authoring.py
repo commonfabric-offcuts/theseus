@@ -21,14 +21,18 @@ GUIDE = """Make a Wiki from the person's request
 2. Give each thing its own page and check that it appears in Contents.
    page new --wiki WIKI --name NAME --kind KIND
    wiki contents WIKI
+   Use a short kind such as Bicycle. Use page kinds WORKSPACE to see
+   kinds already in use.
 3. Put one claim in each fact. Repeat field labels such as Status, Cost, or
    Opens. Use the person's categories, such as have, sold, and want.
    know add TOPIC --subject SUBJECT --sources '[{"kind":"message","ref":"MESSAGE"}]' WORDS
    fact place FACT --page PAGE --section SECTION --field FIELD --expected REVISION
    Cite the request in the first facts it supplied. Keep guesses attributed
-   and give --unchecked when adding a guess. Use --date YYYY-MM-DD for a known date. If the Wiki asks before
-   recording, use know propose with a source and placement instead.
-4. Put work on its own page in a section such as Someday.
+   and use --unchecked "Owner's estimate" or another reason. Use --date
+   YYYY-MM-DD for a known date. If the Wiki asks before recording, use
+   know propose with a source and placement instead.
+4. Put work on the page for the thing it belongs to, in a section such
+   as Someday.
    task add PAGE --section Someday --subject SUBJECT --sources JSON WORDS
    Use --from NAME when the person says who can provide something. Use
    know propose --task for work that needs approval.
@@ -62,7 +66,8 @@ For a Wiki that learns a subject
 
 Facts for the front page go on Home.
 
-Describe what you made in the person's ordinary words."""
+Describe what you made in the person's ordinary words. To show the Wiki
+with your reply, add --subject wiki:WIKI to aim-next reply."""
 
 
 def iso_day(value):

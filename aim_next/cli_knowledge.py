@@ -476,7 +476,8 @@ class KnowledgeVerbs:
             page = answer["page"]
             self.out.plain("%s · %s (%s, %s)" % (page["id"], page["name"], page["kind"], page["state"]))
             for fact in answer["items"]:
-                section, field = fact["section"] or "About", fact["field"] or "Fact"
+                section = fact["section"] or "About"
+                field = fact["field"] or ("Task" if fact["kind"] == "task" else "Fact")
                 value = fact["words"] if fact["value"] is None else fact["value"]
                 source = fact["source"]
                 attribution = f"{source['kind']} {source['ref']}" if source else "No readable source"
