@@ -200,9 +200,10 @@ test('862 loaded topic delegates state/archive/rename to its current owner, and 
   f.handles.topicMenuAction = (topic, key) => { calls.push([topic.id, key]); return true; };
   for (const key of ['state', 'archive', 'rename', 'settings']) await f.menus.topicAction(f.record.topic, key, f.handles);
   f.outline.moveTopic = (...args) => calls.push(args);
-  await f.menus.topicAction(f.record.topic, 'up', f.handles);
-  await f.menus.topicAction(f.record.topic, 'down', f.handles);
-  assert.deepEqual(calls, [['t','state'],['t','archive'],['t','rename'],['t','settings'],['t',-1],['t',1]]);
+  const opener = { dataset: { topicId: 't', folderAlias: '' } };
+  await f.menus.topicAction(f.record.topic, 'up', f.handles, opener);
+  await f.menus.topicAction(f.record.topic, 'down', f.handles, opener);
+  assert.deepEqual(calls, [['t','state'],['t','archive'],['t','rename'],['t','settings'],['t',-1,opener],['t',1,opener]]);
   assert.equal(f.sent.length, 0);
 });
 

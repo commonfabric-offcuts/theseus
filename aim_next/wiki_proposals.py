@@ -198,6 +198,8 @@ class WikiProposals:
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'proposed_page','page_spec',?)",
                        (fact_id, _json(page_spec)))
         self._signal_knowledge_topic(db, topic["id"])
+        if wiki["topic_id"] != topic["id"]:
+            self._signal_knowledge_topic(db, wiki["topic_id"])
         return {"fact_id": fact_id, "fact_revision": 1, "state": "proposed"}, affected + [change]
 
     def _proposal_fact(self, db, actor, wiki, fact_id):
@@ -275,6 +277,7 @@ class WikiProposals:
         plans, new_pages = self._proposed_selection(db, actor, wiki, envelope["args"]["facts"])
         now = _now_ms()
         facts, displaced, affected, created = [], [], [], {}
+        changed_pages = set()
         if new_pages:
             start = db.execute("SELECT coalesce(max(position),-1)+1 FROM knowledge_wiki_pages WHERE wiki_id=?",
                                (wiki["id"],)).fetchone()[0]
@@ -291,6 +294,8 @@ class WikiProposals:
                 created[key] = page_id
         for fact, page_key, field, single in plans:
             page_id = created.get(page_key, page_key)
+            if page_id is not None and page_key not in created:
+                changed_pages.add(page_id)
             if single:
                 changes = self._replace_wiki_value(db, actor, envelope, {"id": page_id}, field, fact["id"], now)
                 displaced.extend({"fact_id": row["id"], "fact_revision": row["version"], "replacement": fact["id"]}
@@ -310,8 +315,10 @@ class WikiProposals:
                 {"before": before, "after": after},
             ))
             facts.append(recorded)
-        for topic in {fact["topic_id"] for fact, _, _, _ in plans}:
+        for topic in {wiki["topic_id"], *(fact["topic_id"] for fact, _, _, _ in plans)}:
             self._signal_knowledge_topic(db, topic)
+        for page_id in sorted(changed_pages):
+            self._signal_wiki_page(db, page_id, wiki["workspace_id"])
         result = {"wiki_id": wiki["id"], "facts": facts, "displaced": displaced}
         if created:
             result["created_page_ids"] = list(created.values())
@@ -331,7 +338,7 @@ class WikiProposals:
             raise Refusal("FORBIDDEN", "No committed Record batch of yours in this Wiki")
         facts = self._proposal_batch_facts(db, wiki, forward["facts"] + forward["displaced"])
         now = _now_ms()
-        affected, topics = [], set()
+        affected, topics, changed_pages = [], {wiki["topic_id"]}, set()
         for recorded in forward["facts"]:
             fact = self._checked_batch_fact(db, actor, wiki, facts, recorded["fact_id"])
             _revision(recorded, "fact_revision", fact["revision"])
@@ -346,6 +353,8 @@ class WikiProposals:
                 "record_undone", now, {"undo_of": forward_id, "before": before, "after": after},
             ))
             topics.add(fact["topic_id"])
+            if fact["about"] is not None:
+                changed_pages.add(fact["about"])
         for displaced in forward["displaced"]:
             fact = self._checked_batch_fact(db, actor, wiki, facts, displaced["fact_id"], proposed=False)
             _revision(displaced, "fact_revision", fact["revision"])
@@ -362,10 +371,13 @@ class WikiProposals:
             retired = db.execute(RETIRE_EMPTY_RECORDED_PAGES, {"ids": _json(forward["created_page_ids"]),
                                                              "wiki": wiki["id"], "workspace": wiki["workspace_id"]})
             for page in retired.fetchall():
+                changed_pages.discard(page["id"])
                 _, page_changes = self._wiki_page_change(db, wiki["workspace_id"], page["id"])
                 affected.extend(page_changes)
         for topic in topics:
             self._signal_knowledge_topic(db, topic)
+        for page_id in sorted(changed_pages):
+            self._signal_wiki_page(db, page_id, wiki["workspace_id"])
         return {"wiki_id": wiki["id"], "undo_of": forward_id}, affected
 
     def _command_knowledge_dismiss_proposed(self, db, actor, envelope):
@@ -387,6 +399,8 @@ class WikiProposals:
         reason = _knowledge_text(args["reason"], "Set-aside reason", required=True) if dismiss else None
         db.execute("UPDATE knowledge_facts SET state=?,aside_reason=?,revision=revision+1 WHERE id=?",
                    (after, reason, fact["id"]))
+        if wiki["topic_id"] != fact["topic_id"]:
+            self._signal_knowledge_topic(db, wiki["topic_id"])
         return self._change_knowledge_fact(
             db, actor, envelope, fact, "set_aside" if dismiss else "kept",
             {"before": {"state": before}, "after": {"state": after, "aside_reason": reason}},

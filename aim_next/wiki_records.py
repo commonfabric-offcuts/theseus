@@ -60,6 +60,7 @@ class WikiRecords:
     def _wiki_changed(self, db, topic, wiki_id):
         version = self._touch_topic(db, topic)
         self._change(db, 'workspace', topic['workspace_id'], 'knowledge_wiki', wiki_id, version)
+        self._signal_knowledge_topic(db, topic['id'])
         return version, [{'kind': 'topic', 'id': topic['id'], 'version': version}]
 
     def _command_wiki_create(self, db, actor, envelope):

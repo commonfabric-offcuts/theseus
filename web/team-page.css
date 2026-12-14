@@ -1780,6 +1780,17 @@ dialog.wiki-filing {
   color: var(--knowledge-muted);
 }
 .knowledge-summary { margin: .25rem 0 1rem; font-size: .9rem; }
+.topic-knowledge-home:not([hidden]) { display: contents; }
+.topic-wikis { margin-block: 0 1.25rem; }
+.topic-wiki-rows { display: grid; gap: .25rem; margin-block: .35rem; }
+.topic-wiki-choice {
+  width: 100%; min-height: 2.75rem; text-align: start; white-space: normal;
+  overflow-wrap: anywhere; color: var(--knowledge-ink); background: var(--knowledge-paper);
+  border: 1px solid var(--knowledge-line); border-radius: .5rem;
+}
+.topic-wiki-purpose {
+  margin-inline-start: .5rem; color: var(--knowledge-accent); font-size: .75rem;
+}
 .knowledge-section-head {
   display: flex;
   align-items: center;

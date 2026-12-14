@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+from .contract import Refusal, _bounded_page, _identifier, _page_size
+from .knowledge_pages import PAGE_COLUMNS
+from .knowledge import RECALL_READABLE, _knowledge_text
+
+
+MEMBERSHIP = """
+FROM knowledge_wiki_pages c
+CROSS JOIN knowledge_pages p ON p.id=c.page_id AND p.state='current'
+CROSS JOIN workspaces w ON w.id=p.workspace_id
+WHERE c.wiki_id=:wiki AND (w.owner_id=:actor OR EXISTS (
+    SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=:actor))
+"""
+PAGE_COLUMNS_WITH_POSITION = ','.join('p.' + name for name in PAGE_COLUMNS.split(',')) + ',c.position'
+PROPOSED = """
+SELECT count(*) FROM knowledge_facts f INDEXED BY knowledge_workspace_recent
+CROSS JOIN knowledge_links link ON link.fact_id=f.id
+WHERE f.workspace_id=:workspace AND f.state='proposed'
+  AND link.target_kind='wiki' AND link.target_id=:wiki AND link.rel='proposed_for'
+  AND (f.about IS NULL OR EXISTS (
+    SELECT 1 FROM knowledge_pages p JOIN workspaces w ON w.id=p.workspace_id
+    WHERE p.id=f.about AND """ + RECALL_READABLE + """ ))
+"""
+# Current facts determine visibility. The page's indexed placement history
+# preserves earlier use after a fact moves to another page.
+SECTIONS = """
+WITH visible AS (
+    SELECT coalesce(f.section,'About') AS name,min(coalesce((
+        SELECT min(h.at_ms) FROM knowledge_history h
+        WHERE h.target_kind='fact' AND h.target_id=f.id AND h.act='placed'
+          AND json_extract(h.detail,'$.after.page_id')=f.about
+          AND json_extract(h.detail,'$.after.section')=f.section
+    ),f.created_ms)) AS first_ms
+    FROM knowledge_facts f
+    WHERE f.about=:page AND f.workspace_id=:workspace AND f.state IN ('current','superseded','retired','wrong')
+    GROUP BY coalesce(f.section,'About')
+    HAVING max(f.state='current')
+),
+earlier AS (
+    SELECT json_extract(h.detail,'$.after.section') AS name,min(h.at_ms) AS first_ms
+    FROM knowledge_history h INDEXED BY knowledge_history_placement_page
+    WHERE h.workspace_id=:workspace AND json_extract(h.detail,'$.after.page_id')=:page
+      AND h.at_ms<(SELECT max(first_ms) FROM visible)
+      AND h.target_kind='fact' AND h.act='placed'
+    GROUP BY json_extract(h.detail,'$.after.section')
+)
+SELECT v.name,min(v.first_ms,coalesce(e.first_ms,v.first_ms)) AS first_ms
+FROM visible v LEFT JOIN earlier e ON e.name=v.name
+"""
+
+WIKI_PAGE_CHANGES = """
+WITH outcomes(id) AS (
+    SELECT DISTINCT wiki.workspace_id FROM knowledge_wiki_pages member
+    JOIN knowledge_wikis wiki ON wiki.id=member.wiki_id AND wiki.state='current'
+    WHERE member.page_id=:page
+),
+readers(id) AS (
+    SELECT owner_id FROM workspaces WHERE id=:source
+    UNION SELECT actor_id FROM workspace_members WHERE workspace_id=:source
+)
+INSERT INTO changes(scope_kind,scope_id,resource_kind,resource_id,version)
+SELECT 'actor',reader.id,'linked_knowledge',json_array(:source,w.id),1
+FROM outcomes JOIN workspaces w ON w.id=outcomes.id
+CROSS JOIN readers reader
+WHERE
+""" + RECALL_READABLE.replace(":actor", "reader.id")
+
+
+def frame_cursor(name, cursor):
+    if name == 'knowledge_wikis':
+        _identifier(cursor, 'wiki cursor')
+        return
+    if (not isinstance(cursor, list) or len(cursor) != 2 or type(cursor[0]) is not int
+            or not -(2**63) <= cursor[0] < 2**63):
+        raise Refusal('INVALID_ARGUMENT', 'Use the cursor from the preceding Wiki frame response')
+    if name == 'knowledge_wiki_sections':
+        _knowledge_text(cursor[1], 'Wiki section cursor', required=True)
+    else:
+        _identifier(cursor[1], 'page cursor')
+
+
+class WikiFrameViews:
+    def _signal_wiki_page(self, db, page_id, workspace_id):
+        # This reuses the linked Knowledge actor key. The changes reader
+        # rechecks both outcomes before sending it, just as for linked facts.
+        db.execute(WIKI_PAGE_CHANGES, {'page': page_id, 'source': workspace_id})
+
+    def _view_knowledge_wikis(self, db, actor, args):
+        topic = self._wiki_topic(db, actor, args.get('topic_id'))
+        limit = _page_size(args)
+        topic_id = topic['id']
+        cursor = args.get('cursor', '')
+        rows = db.execute(
+            "SELECT id,name,mode AS purpose FROM knowledge_wikis "
+            "WHERE topic_id=? AND id>? AND state='current' ORDER BY id LIMIT ?",
+            (topic_id, cursor, limit + 1),
+        ).fetchall()
+        return _bounded_page({'instance_id': self.instance_id, 'topic_id': topic_id},
+                             rows, limit, dict, 'id')
+
+    def _wiki_frame_page(self, db, actor, wiki_id, page_id):
+        wiki = self._wiki(db, actor, wiki_id)
+        page = self._wiki_page(db, actor, page_id)
+        if page['state'] != 'current' or db.execute(
+            "SELECT 1 FROM knowledge_wiki_pages WHERE wiki_id=? AND page_id=?",
+            (wiki['id'], page['id']),
+        ).fetchone() is None:
+            raise Refusal('FORBIDDEN', 'No access to this page in the Wiki')
+        return page
+
+    def _view_knowledge_wiki_contents(self, db, actor, args):
+        wiki = self._wiki(db, actor, args.get('wiki_id'))
+        limit = _page_size(args)
+        params = {'wiki': wiki['id'], 'actor': actor, 'limit': limit + 1}
+        page_count = db.execute("SELECT count(*) " + MEMBERSHIP, params).fetchone()[0]
+        proposed_count = db.execute(PROPOSED, dict(params, workspace=wiki['workspace_id'])).fetchone()[0]
+        query = 'SELECT ' + PAGE_COLUMNS_WITH_POSITION + MEMBERSHIP
+        if 'cursor' in args:
+            position, page = args['cursor']
+            params.update(position=position, page=page)
+            query += ' AND (c.position,c.page_id) > (:position,:page)'
+        rows = db.execute(query + ' ORDER BY c.position,c.page_id LIMIT :limit', params).fetchall()
+        info = {key: wiki[key] for key in ('id', 'name', 'topic_id')}
+        info.update(purpose=wiki['mode'], keeps=wiki['purpose'])
+        return _bounded_page({'instance_id': self.instance_id, 'wiki': info,
+                              'page_count': page_count, 'proposed_count': proposed_count},
+                             rows, limit, dict, lambda row: [row['position'], row['id']])
+
+    def _view_knowledge_wiki_sections(self, db, actor, args):
+        page = self._wiki_frame_page(db, actor, args.get('wiki_id'), args.get('page_id'))
+        limit = _page_size(args)
+        params = {'page': page['id'], 'workspace': page['workspace_id'], 'limit': limit + 1}
+        sql = 'SELECT * FROM (' + SECTIONS + ')'
+        if 'cursor' in args:
+            first, name = args['cursor']
+            sql += ' WHERE (first_ms,name) > (:first,:name)'
+            params.update(first=first, name=name)
+        rows = db.execute(sql + ' ORDER BY first_ms,name LIMIT :limit', params).fetchall()
+        topic_title = db.execute("SELECT title FROM topics WHERE id=?", (page['topic_id'],)).fetchone()
+        return _bounded_page({'instance_id': self.instance_id,
+                              'page': dict(page, topic_title=topic_title['title'])},
+                             rows, limit, dict, lambda row: [row['first_ms'], row['name']])

@@ -323,7 +323,7 @@ VIEWS = {
     "knowledge_fact": {"fact_id", "source_offset"},
     "knowledge_research": {"wiki_id", "section", "cursor"},
     "knowledge_subject_messages": {"topic_id", "kind", "ref", "cursor", "limit"},
-    "knowledge_page": {"page_id", "history", "cursor", "limit"},
+    "knowledge_page": {"page_id", "wiki_id", "section", "history", "cursor", "limit"},
     "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit"},
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
     "knowledge_page_mentions_in": {"page_id", "cursor", "limit"},
@@ -337,6 +337,9 @@ VIEWS = {
     "knowledge_citation": {"fact_id", "dossier_id"},
     "knowledge_recall": {"operation_id"},
     "knowledge_wiki": {"wiki_id"},
+    "knowledge_wikis": {"topic_id", "cursor", "limit"},
+    "knowledge_wiki_contents": {"wiki_id", "cursor", "limit"},
+    "knowledge_wiki_sections": {"wiki_id", "page_id", "cursor", "limit"},
     "knowledge_reading_mode": {"topic_id", "keeper_id"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
     "workspace_team_card_day": {"workspace_id", "actor_id", "date", "time_zone"},
@@ -650,6 +653,9 @@ def _view_arguments(name, args):
                 _identifier(cursor, "cursor")
             elif not isinstance(cursor, str):
                 raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
+        elif name in ("knowledge_wikis", "knowledge_wiki_contents", "knowledge_wiki_sections"):
+            from .wiki_frame import frame_cursor
+            frame_cursor(name, cursor)
         elif name in ("knowledge_page", "knowledge_page_kinds"):
             from .knowledge_pages import page_cursor
             page_cursor(name, cursor)

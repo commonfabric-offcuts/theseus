@@ -864,6 +864,61 @@ def main():
                                              {"fact_id": latest["fact_id"]},
                                              {"fact_revision": latest["fact_revision"]})["result"]
                         answer = {"latest": latest["fact_id"], "facts": facts}
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
+                        topic = {"topic_id": "t1"}
+                        wiki = command("wiki.create", "wiki-frame-create", {
+                            "name": "Harbor Field Guide", "purpose": "learns", "keeps": "Life by the harbor",
+                        }, topic)["result"]["wiki_id"]
+                        name = "Harbor " + "F" * 293
+                        command("workspace.create", "wiki-frame-source", {
+                            "id": "wiki-frame-origin", "title": "Harbor survey", "team": [],
+                        })
+                        with sqlite3.connect(str(path)) as fixture_db:
+                            fixture_db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) "
+                                               "VALUES ('wiki-origin-topic','wiki-frame-origin','Field notes',?,1)", (actor,))
+                            fixture_db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) "
+                                               "VALUES ('wiki-long-subtitle','w1',?,?,1)",
+                                               ("West Pier source " + "with extensive provenance " * 12, actor))
+                        source = {"topic_id": "wiki-origin-topic"}
+                        page_topics = {"Person": source, "Place": {"topic_id": "wiki-long-subtitle"}}
+                        pages = {}
+                        for index, (kind, label) in enumerate([
+                            ("Project", "Restore the pier"), ("Plant", "Harbor grass"), ("Person", name),
+                            ("Pet", "Milo"), ("Place", "West Pier"), ("constructor", "Harbor form"),
+                        ]):
+                            pages[kind] = command("knowledge.page_create", "wiki-frame-page-%d" % index, {
+                                "name": label, "kind": kind,
+                            }, page_topics.get(kind, topic))["result"]["page_id"]
+                        facts = {}
+                        for index, (section, field, words, value) in enumerate([
+                            ("Health", "Vet", "Harbor health facts", "Dr. Marlowe"),
+                            ("About", "Work", "Coordinates the harbor survey", "Survey lead"),
+                            ("Notes", "Date", "The harbor notes were filed", "December"),
+                        ]):
+                            fact = command("knowledge.add", "wiki-frame-fact-%d" % index, {
+                                "subject": field, "words": words, "sources": [],
+                            }, source)["result"]
+                            facts[section] = fact["fact_id"]
+                            # Make the fixture's placement order independent of machine speed.
+                            from unittest.mock import patch
+                            with patch("aim_next.knowledge_pages._now_ms", return_value=index + 1):
+                                command("knowledge.place", "wiki-frame-place-%d" % index, {
+                                    "page_id": pages["Person"], "field": field, "section": section, "value": value,
+                                }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+                        with sqlite3.connect(str(path)) as fixture_db:
+                            fixture_db.executemany(
+                                "INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,?)",
+                                [(wiki, page, index) for index, page in enumerate(pages.values())])
+                            fixture_db.execute("UPDATE knowledge_pages SET done_ms=1 WHERE id=?", (pages["Project"],))
+                        answer = {"wiki": wiki, "page": pages["Person"], "name": name,
+                                  "owner": actor, "health": facts["Health"]}
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_correct":
+                        answer = command("knowledge.supersede", "wiki-frame-correct", {
+                            "subject": "Vet", "words": "Harbor health checked again", "sources": [],
+                        }, {"fact_id": request["fact"]}, {"fact_revision": 2})
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_rename":
+                        answer = command("knowledge.page_rename", "wiki-frame-rename", {"name": request["name"]},
+                                         {"page_id": request["page"]})
                     elif "--research-fixture" in sys.argv and request["method"] == "research_setup":
                         store().register_actor("researcher", "agent", "Fixture researcher")
                         command("workspace.create", "fixture-research-outcome", {
@@ -1173,19 +1228,24 @@ def main():
                             {"topic_id": topic_id}, {"draft_revision": 1})
                         answer = command("topic.create_and_send", prefix + "-send", {"submission_id": prefix + "-submission"}, {"topic_id": topic_id})
                     elif freshness and request["method"] == "order_as":
-                        # The order one viewer keeps (outline_order.py): with "ids", placed
+                        # The order one viewer keeps (outline_order.py): with "ids" or folder "entries", placed
                         # through the real Store as them ("actor", the person by default), at
                         # the revision they hold; then read back as they read it.
                         who = request.get("actor") or actor
                         within = request.get("workspace_id")
+                        folder_id = request.get("folder_id")
+                        target = {"workspace_id": within} if within else {}
+                        view_args = {**target, "limit": 1}
+                        if folder_id:
+                            target["folder_id"] = folder_id
+                            view_args.update(folder_id=folder_id, order_scope="level")
 
                         def held():
-                            if within:
-                                return store().view(who, "workspace_topics", {"workspace_id": within, "limit": 1})["order"]
-                            return store().view(who, "workspaces", {"limit": 1})["order"]
-                        if "ids" in request:
-                            command("outline.order_set", request["operation_id"], {"ids": request["ids"]},
-                                    {"workspace_id": within} if within else {}, {"order_revision": held()["revision"]}, sender=who)
+                            return store().view(who, "workspace_topics" if within else "workspaces", view_args)["order"]
+                        key = "entries" if folder_id else "ids"
+                        if key in request:
+                            command("outline.order_set", request["operation_id"], {key: request[key]},
+                                    target, {"order_revision": held()["revision"]}, sender=who)
                         answer = held()
                     elif freshness and request["method"] == "navigation_workspaces":
                         answer = [command("workspace.create", "navigation-workspace-" + item["id"], item)

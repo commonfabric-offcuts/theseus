@@ -275,6 +275,24 @@ outcomes. Every result checks the source outcome's current access.
 `knowledge_page` is a Wiki page search kind, separate from Notebook pages.
 Search requests without a Wiki scope keep their existing default kinds
 and results. Keeps text does not determine membership.
+## Wiki page frame
+
+`knowledge_wikis` lists the current wikis in a readable topic. Open a wiki
+with `knowledge_wiki_contents` using its `wiki_id`. The response pages its
+current Contents by position and page ID. Each member is checked against its
+own outcome in the same query. The proposed count includes open proposals
+linked to this wiki, including unplaced proposals. Keeps text is a description.
+
+`knowledge_wiki_sections` takes a wiki and page ID and pages the current
+sections in first-use order from the facts’ placement history, with creation
+time for facts that have no placement act. A section stays visible while it
+has a current fact. Its first placement still counts after the fact that
+opened it has moved to another section or page. The placement history index
+seeks the page in its origin outcome before applying the time cutoff. The
+frame uses the existing `knowledge_page`
+fact list with `wiki_id` and an optional section. Core checks active
+membership and both outcomes each time the frame reads. Each of these reads
+runs only after entering Knowledge or opening a wiki.
 
 ## Dossiers into the Wiki
 

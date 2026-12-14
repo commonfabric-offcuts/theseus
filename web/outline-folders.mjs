@@ -34,6 +34,7 @@ export class OutlineFolders {
   constructor({ host, opened, makeRail, changed, rename, outcomeTitle, dragEnabled }) {
     Object.assign(this, { host, opened, makeRail, changed, rename, outcomeTitle, dragEnabled });
     this.rows = new Map();
+    this.levels = new Map();
     this.counts = null;
   }
   aliasOf(item, folder) {
@@ -49,7 +50,7 @@ export class OutlineFolders {
     button.className = 'ol-folder-name'; button.type = 'button'; button.tabIndex = -1;
     button.draggable = this.dragEnabled?.() ?? false;
     body.className = 'ol-folder-body'; body.setAttribute('role', 'group');
-    children.className = 'ol-folder-children';
+    children.className = 'topic-list ol-folder-children';
     body.id = `ol-folder-body-${folder.id}`;
     button.setAttribute('aria-controls', body.id);
     name.className = 'ol-folder-title'; marks.className = 'ol-folder-marks';
@@ -66,7 +67,7 @@ export class OutlineFolders {
     };
     return row;
   }
-  project(folders) {
+  project(folders, asked = false) {
     if (this.folders === folders) return false;
     this.folders = folders;
     const signature = JSON.stringify(folders);
@@ -79,19 +80,27 @@ export class OutlineFolders {
       if (row.folder.name !== folder.name) row.said = null;
       row.folder = folder;
       keep.set(folder.id, row);
-      grouped.get(folder.parent_id).push(row.box);
+      grouped.get(folder.parent_id).push(row);
       grouped.set(folder.id, []);
     }
     for (const [key, row] of this.rows) if (!keep.has(key)) {
       row.rail?.invalidate();
       row.rail?.disposeProjection();
+      row.box.remove();
     }
     this.rows = keep;
-    arrange(this.host, grouped.get(null));
-    for (const [key, row] of keep) arrange(row.children, grouped.get(key));
+    const previous = this.levels;
+    this.levels = grouped;
     this.paint();
+    for (const [key, row] of keep) {
+      const children = grouped.get(key), before = previous.get(key);
+      if (before?.length === children.length && children.every((child, index) => child === before[index])) continue;
+      if (row.rail) row.rail.paint(asked);
+      else arrange(row.children, children.map(({ box }) => box));
+    }
     return true;
   }
+  atLevel(parentId) { return this.levels.get(parentId) ?? []; }
   paint() {
     let needsRead = false;
     for (const row of this.rows.values()) {

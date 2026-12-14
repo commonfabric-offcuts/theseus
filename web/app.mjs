@@ -11313,7 +11313,7 @@ function showTopicKnowledge() {
       updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
     });
     topicKnowledge = shown;
-    return shown.load();
+    return Promise.all([shown.load(), shown.loadWikis()]);
   }).catch(error => {
     if (!stillOpening()) return;
     if (topicKnowledge) throw error;

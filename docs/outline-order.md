@@ -2,16 +2,21 @@
 
 The outline on the left of a topic or a Conversation (docs/rails.md) lists
 every outcome the reader is on, and under the outcome being read its topics.
-The reader may move an outcome, or a topic within its outcome, up or down
+The reader may move an outcome, or a folder or topic among its siblings, up or down
 with ⌘↑ and ⌘↓ (docs/interaction.md, "Keys across the panes"). The order
 they make is theirs alone: Core keeps it, so it holds on every device they
 sign in on and survives a reload, and nobody else sees it. Nothing else
 moves a row: a new message changes counts and lights, never the order.
-A topic new to the reader appears at the top of its outcome once, and stays
-there until the reader moves it.
+At a level with personal folder ranks, a topic new to the reader appears
+first once and stays in the reader's order until they move it. The default
+draws folders in their shared positions and puts new topics first among
+the topic rows. A topic
+created from an outcome's pencil starts at the top level under that outcome.
+A folder created inside a folder starts just below the parent folder's row.
 
-Dragging a topic or selection between rows in the same list uses the same
-personal order. The Undo toast and ⌘Z put back the same drop, once. Undo
+Dragging a folder, topic, or topic selection between siblings uses the same
+personal order. Dropping onto a destination still moves the folder or
+places the topics there. The Undo toast and ⌘Z put back the same drop, once. Undo
 later moves in that list first. The drop can be undone when the saved order
 and revision still match, including when a confirmed local Undo restored
 that exact order.
@@ -131,9 +136,10 @@ From what Core lists and what the reader placed (`placeIn`):
 
 - What they placed keeps their order.
 - What they never placed follows whatever Core lists just before it, or
-  goes first when nothing is. A newly created topic has the newest stable
-  position, so enters at the top once; activity cannot move it around saved
-  rows. Loading an older page keeps those topics in their existing places.
+  goes first when nothing is. When a folder has a personal rank, newly
+  arrived topics lead the mixed list in Core's stable topic order.
+  Moving one of them saves its new position with the rest of the level.
+  Loading an older page keeps those topics in their existing places.
 - What Core no longer lists simply drops out; an id the page does not know
   is passed over.
 
@@ -166,6 +172,8 @@ pages.
   out as it is read, and that nothing else changes.
 - The merge, the move, what is saved, reading the shape and the sending:
   `tests/ui_outline_order.test.mjs`.
+- In a browser, mixed siblings, drag, creation, and reload:
+  `tests/mixed_rail_order_1050_native.mjs`.
 - In a browser, by the real keys: `tests/outcome_rail_native.mjs` ("rail ⌘↑
   ⌘↓ move an outcome, and a topic within its outcome, …"), in Chrome for
   Testing and Safari's engine.

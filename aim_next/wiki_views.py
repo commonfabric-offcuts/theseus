@@ -137,6 +137,7 @@ class WikiViews:
         )
         self._set_wiki_task_fields(db, fact_id, date, owner)
         self._signal_knowledge_topic(db, page["topic_id"])
+        self._signal_wiki_page(db, page["id"], page["workspace_id"])
         return dict(_knowledge_result(fact_id, 1), date_ms=date, owner_id=owner), [change]
 
     def _wiki_task_fields(self, db, workspace, args):
