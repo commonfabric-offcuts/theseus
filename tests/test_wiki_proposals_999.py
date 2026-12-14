@@ -567,6 +567,37 @@ class WikiProposalsCase(ReaderCase):
         self.committed(self.record([(question, 1)]))
         return question
 
+    def test_question_controls_use_the_field_across_sections(self):
+        page = self.wiki_page("Travel identity", 0)
+        outside = self.wiki_page("Another identity", 1)
+        one = {"page_id": page, "field": "Passport", "section": "Documents"}
+        many = {"page_id": page, "field": "Account", "section": "Documents"}
+        retired = self.current_fact(one, cardinality="one")
+        self.committed(self.command("knowledge.retire", {}, {"fact_id": retired}, {"fact_revision": 2}))
+        question = self.open_question(one)
+        other_question = self.open_question(many)
+        answer = self.current_fact(dict(one, section="Other"), cardinality="one")
+        with patch("aim_next.knowledge._now_ms", return_value=100):
+            earlier = self.current_fact(dict(many, section="Old"))
+        with patch("aim_next.knowledge._now_ms", return_value=200):
+            later = self.current_fact(dict(many, section="Latest"))
+        args = {"wiki_id": "wiki-main", "page_id": page}
+        panel = self.store.view("owner", "knowledge_page", dict(args, section="Documents"))
+        options = {row["fact_id"]: row["answer_options"] for row in panel["items"]}
+        self.assertEqual(options, {question: {"inline": False, "existing": True},
+                                   other_question: {"inline": True, "existing": True}})
+        with_sources = self.store.view("owner", "knowledge_page", dict(args, section="Documents", sources=True))
+        self.assertEqual({item["fact_id"]: item["answer_options"] for item in with_sources["items"]}, options)
+        self.assertTrue(all("source" in item for item in with_sources["items"]))
+        view = "knowledge_question_answers"
+        one_answer = self.store.view("owner", view, dict(args, fact_id=question))
+        self.assertEqual([item["fact_id"] for item in one_answer["items"]], [answer])
+        first = self.store.view("owner", view, dict(args, fact_id=other_question, limit=1))
+        second = self.store.view("owner", view, dict(args, fact_id=other_question, limit=1, cursor=first["next_cursor"]))
+        self.assertEqual([item["fact_id"] for item in first["items"] + second["items"]], [later, earlier])
+        self.rejected(self.store.view("owner", view, dict(args, page_id=outside, fact_id=question)), "FORBIDDEN")
+        self.rejected(self.store.view("outsider", view, dict(args, fact_id=question)), "FORBIDDEN")
+
     def answer_link(self, answer, question, *, revision, linked=True):
         return self.command("knowledge.link", {
             "rel": "answers", "target_kind": "fact", "target_id": question, "linked": linked,
