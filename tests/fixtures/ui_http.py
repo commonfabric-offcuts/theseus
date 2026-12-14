@@ -1323,6 +1323,16 @@ def main():
                         answer = command("knowledge.place", key + "-place", {
                             "page_id": request["other"], "field": "News", "section": "Other",
                         }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+                    elif "--wiki-research-sections-fixture" in sys.argv and request["method"] == "wiki_research_sections_setup":
+                        from fixtures.research_home_sections_1153 import setup
+                        answer = setup(command, store, path, actor, sources[0]["id"])
+                    elif "--wiki-research-sections-fixture" in sys.argv and request["method"] == "wiki_research_sections_add":
+                        from fixtures.research_home_sections_1153 import add_section_fact
+                        answer = add_section_fact(command, request["page"], "agent", "Water levels",
+                                                  "The marker reads 34 cm at ebb.", sender=request["keeper"])
+                    elif "--wiki-research-sections-fixture" in sys.argv and request["method"] == "wiki_research_sections_note":
+                        from fixtures.research_home_sections_1153 import save_note
+                        answer = save_note(command, request["page"])
                     elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_setup":
                         from wiki_research_home_1028 import research_home_fixture
                         answer = research_home_fixture(command, store, path, actor, sources[0]["id"])
