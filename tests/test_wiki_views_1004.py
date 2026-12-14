@@ -145,6 +145,14 @@ class WikiViewsCase(ReaderCase):
                                    {"workspace_id": "w1"}, actor="outsider"), "FORBIDDEN")
         invalid_request["table"]["section"] = "No Table"
         self.rejected(self.command("knowledge.research", invalid_request, {"workspace_id": "w1"}), "INVALID_ARGUMENT")
+        question = self.committed(self.command("knowledge.propose", {
+            "kind": "question", "subject": "Price", "words": "How much is an Atlas quote?",
+            "why": "Current supplier quote is missing", "source": {"kind": "message", "ref": self.opening["id"]},
+            "placement": {"page_id": self.page, "field": "Price", "section": "Quotes"},
+        }, {"wiki_id": self.wiki, "topic_id": "t1"}, actor="agent-b"))["fact_id"]
+        self.committed(self.command("knowledge.record_proposed", {
+            "facts": [{"fact_id": question, "fact_revision": 1}],
+        }, {"wiki_id": self.wiki}))
         offers = {}
         for table, name in ((quotes, "Atlas"), (alternatives, "Brook")):
             request = self.committed(self.command("knowledge.research", {
@@ -168,10 +176,13 @@ class WikiViewsCase(ReaderCase):
                 "placement": {"new_page": {"name": name, "kind": "Vendor"}, "field": "Price", "section": "Pricing"},
             }
             target = {"wiki_id": self.wiki, "topic_id": topic}
+            if table == quotes:
+                proposal["answers"] = {"fact_id": question}
             option_fields = [self.committed(self.command("knowledge.propose", proposal, target, actor="agent-b"))["fact_id"]]
             if table == quotes:
                 quote_status = dict(proposal, words="Quote is open",
                                     placement=dict(proposal["placement"], field="Status"))
+                quote_status.pop("answers")
                 option_fields.append(self.committed(self.command("knowledge.propose", quote_status,
                                                                  target, actor="agent-b"))["fact_id"])
             offers[table["section"]] = option_fields, source
@@ -198,6 +209,9 @@ class WikiViewsCase(ReaderCase):
             "wiki_id": self.wiki, "table": quotes, "dossier_id": self.opening["id"],
         }), "INVALID_ARGUMENT")
 
+        self.rejected(self.store.view("owner", "knowledge_proposed", {
+            "wiki_id": self.wiki, "table": quotes, "notes_page_id": self.page,
+        }), "INVALID_ARGUMENT")
         fields, source = offers["Quotes"]
         page, = self.committed(self.command("knowledge.record_proposed", {
             "facts": [{"fact_id": fact, "fact_revision": 1} for fact in fields],
@@ -207,9 +221,13 @@ class WikiViewsCase(ReaderCase):
             self.assertEqual(self.sql("SELECT about FROM knowledge_facts WHERE id=?", (fact,)), [(page,)])
         scope = {"wiki_id": self.wiki, "table": quotes}
         self.assertEqual(self.store.view("owner", "knowledge_proposed", scope)["count"], 0)
+        self.assertEqual(self.sql("SELECT state FROM knowledge_facts WHERE id=?", (question,)), [("superseded",)])
+        self.assertEqual(self.sql("SELECT target_id FROM knowledge_links WHERE fact_id=? AND rel='answers'",
+                                  (fields[0],)), [(question,)])
         self.committed(self.command("knowledge.record_undo", {}, {"wiki_id": self.wiki,
                                                                   "operation_id": "record-table-option"}))
         self.assertEqual(self.sql("SELECT state FROM knowledge_pages WHERE id=?", (page,)), [("retired",)])
+        self.assertEqual(self.sql("SELECT state FROM knowledge_facts WHERE id=?", (question,)), [("current",)])
         queue = self.store.view("owner", "knowledge_proposed", scope)
         self.assertEqual((queue["count"], queue["new_page_count"]), (2, 1))
         self.assertEqual({row["source"]["ref"] for row in queue["groups"][0]["facts"]}, {source})

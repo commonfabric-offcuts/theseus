@@ -133,7 +133,7 @@ try {
     await heading.locator('.ol-folder-title').getByText(longName, { exact: true }).waitFor();
     if (!phone) {
       assert.equal(await selection.getByText('Saving…', { exact: true }).isVisible(), false);
-      await selection.getByRole('button', { name: 'Clear topic selection', exact: true }).click();
+      await selection.getByRole('button', { name: 'Clear selection', exact: true }).click();
     }
 
     await openMenu();

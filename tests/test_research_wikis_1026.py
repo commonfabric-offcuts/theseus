@@ -22,9 +22,9 @@ class ResearchWikiCase(ReaderCase):
         self.wiki = self.make_wiki()
         self.committed(self.command("knowledge.research_agent", {"agent_id": "agent-b"}, {"workspace_id": "w1"}))
 
-    def make_wiki(self, purpose="learns"):
+    def make_wiki(self, purpose="learns", *, keeper="agent-b"):
         return self.committed(self.command("wiki.create", {
-            "name": "Research", "purpose": purpose, "keeper_id": "agent-b", "cadence": "weekly",
+            "name": "Research", "purpose": purpose, "keeper_id": keeper, "cadence": "weekly",
         }, {"topic_id": "t1"}))["wiki_id"]
 
     def questions(self, *words, wiki=None, actor="owner", op=None):
@@ -71,7 +71,7 @@ class ResearchWikiCase(ReaderCase):
                          [("question", "current", home, "Open questions")] * 3)
         self.assertEqual(self.sql("SELECT count(*) FROM knowledge_history WHERE act='added'"), [(3,)])
 
-    def test_frontier_is_for_the_outcome_researcher_and_uses_record_dismiss(self):
+    def test_frontier_is_for_the_wiki_researcher_and_uses_record_dismiss(self):
         self.rejected(self.propose(actor="agent-a"), "FORBIDDEN")
         self.rejected(self.propose(wiki=self.make_wiki("keeps")), "WIKI_MODE")
         fact = self.committed(self.propose())["fact_id"]
@@ -88,6 +88,48 @@ class ResearchWikiCase(ReaderCase):
         self.assertEqual(after["frontier"], [])
         self.assertEqual([(q["id"], q["status"], q["revision"]) for q in after["open_questions"]],
                          [(fact, "open", 2)])
+
+    def test_selected_researcher_owns_frontier_and_home(self):
+        self.wiki = self.make_wiki(keeper="agent-a")
+        self.rejected(self.propose(actor="agent-b"), "FORBIDDEN")
+        self.rejected(self.propose(actor="outsider"), "FORBIDDEN")
+        fact = self.committed(self.propose(actor="agent-a"))["fact_id"]
+        home = self.home()
+        self.assertEqual(home["header"]["research_agent_id"], "agent-a")
+        self.assertEqual([row["id"] for row in home["frontier"]], [fact])
+        self.sql("DELETE FROM workspace_members WHERE workspace_id='w1' AND actor_id='agent-a'")
+        self.assertIsNone(self.home()["header"]["research_agent_id"])
+        self.rejected(self.propose(actor="agent-a"), "FORBIDDEN")
+        self.rejected(self.propose(actor="agent-b"), "FORBIDDEN")
+        self.sql("INSERT INTO workspace_members(workspace_id,actor_id) VALUES ('w1','agent-a')")
+        self.committed(self.command("knowledge.research_agent", {"agent_id": None}, {"workspace_id": "w1"}))
+        self.assertEqual(self.home()["header"]["research_agent_id"], "agent-a")
+        self.committed(self.propose(actor="agent-a"))
+
+    def test_keeperless_research_uses_the_configured_agent_while_available(self):
+        self.wiki = self.make_wiki(keeper=None)
+        self.assertIsNone(self.home()["header"]["keeper_id"])
+        self.assertEqual(self.home()["header"]["research_agent_id"], "agent-b")
+        self.rejected(self.propose(actor="agent-a"), "FORBIDDEN")
+        self.committed(self.propose())
+        self.committed(self.command("wiki.ran", target={"wiki_id": self.wiki}, actor="agent-b"))
+        self.assertGreater(self.home()["header"]["last_run_ms"], 0)
+        self.committed(self.command("knowledge.research_agent", {"agent_id": None}, {"workspace_id": "w1"}))
+        self.assertIsNone(self.home()["header"]["research_agent_id"])
+        self.rejected(self.propose(), "FORBIDDEN")
+
+    def test_starting_questions_recover_after_create_without_a_second_wiki(self):
+        args = {"name": "New research", "purpose": "learns"}
+        create = self.command("wiki.create", args, {"topic_id": "t1"}, op="make-one-wiki")
+        wiki = self.committed(create)["wiki_id"]
+        self.rejected(self.questions("  ", wiki=wiki, op="rejected-questions"), "INVALID_ARGUMENT")
+        self.assertIsNone(self.store.view("owner", "knowledge_research", {"wiki_id": wiki})["home_page_id"])
+        self.assertEqual(create, self.command("wiki.create", args, {"topic_id": "t1"}, op="make-one-wiki"))
+        saved = self.questions("Why?", wiki=wiki, op="save-starting-questions")
+        home = self.committed(saved)["home_page_id"]
+        self.assertEqual(saved, self.questions("Why?", wiki=wiki, op="save-starting-questions"))
+        self.assertEqual(self.sql("SELECT id FROM knowledge_wikis WHERE name='New research'"), [(wiki,)])
+        self.assertEqual(self.sql("SELECT words FROM knowledge_facts WHERE about=?", (home,)), [("Why?",)])
 
     def test_status_and_numbered_readable_sources(self):
         open_q, working, answered, contested = [q["fact_id"] for q in self.committed(
@@ -151,6 +193,21 @@ class ResearchWikiCase(ReaderCase):
         renewed = self.sql("SELECT renewed_ms FROM message_edit_sessions WHERE message_id=?", (message,))[0][0]
         with patch("aim_next.delivery._now_ms", return_value=renewed + LIMITS["edit_hold_ms"] + 1):
             self.assertEqual(self.home("agent-a")["open_questions"][0]["answer"]["sources"][0]["ref"], message)
+
+    def test_linking_an_existing_answer_closes_a_newly_placed_question(self):
+        query = self.committed(self.questions("What happened?"))
+        question = query["facts"][0]["fact_id"]
+        answer = self.add_answer()
+        self.committed(self.link(answer, question))
+        self.assertEqual(self.home()["open_questions"][0]["answer"]["id"], answer)
+        page = self.committed(self.command("knowledge.page_create", {"name": "Findings", "kind": "Record"},
+                                           {"topic_id": "t1"}))["page_id"]
+        self.committed(self.command("knowledge.place", {"page_id": page, "field": "Findings", "section": "Notes"},
+                                    {"fact_id": question}, {"fact_revision": 1}))
+        self.assertTrue(self.committed(self.link(answer, question, revision=2))["changed"])
+        self.assertEqual(self.sql("SELECT state,superseded_by FROM knowledge_facts WHERE id=?", (question,)),
+                         [("superseded", answer)])
+        self.assertFalse(self.committed(self.link(answer, question, revision=2))["changed"])
 
     def test_superseding_a_question_or_disputed_answer_keeps_its_links(self):
         question = self.committed(self.questions("Why?"))["facts"][0]["fact_id"]

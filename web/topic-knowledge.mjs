@@ -26,8 +26,8 @@ function pathReference(words) {
 const messageReference = words => /^m-[a-zA-Z0-9_-]+$/.test(words) ? words : messageOf(words)?.messageId;
 
 export class TopicKnowledge {
-  constructor({ host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations }) {
-    Object.assign(this, { host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail });
+  constructor({ host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting }) {
+    Object.assign(this, { host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, wikiWriting });
     this.doc = host.ownerDocument;
     this.destinations = destinations ?? detail?.destinations;
     this.groups = new Map();
@@ -74,7 +74,11 @@ export class TopicKnowledge {
     this.wikis.hidden = true;
     this.wikiRows = this.node('div', 'topic-wiki-rows');
     this.wikiMore = this.button('More wikis', () => this.loadWikis(this.wikiCursor), 'knowledge-more');
-    this.wikis.append(this.node('h2', 'knowledge-small-caps', 'Wikis'), this.wikiRows, this.wikiMore);
+    this.newWikiButton = this.button('＋ New wiki…', () => this.newWiki(), 'knowledge-outline');
+    this.newWikiButton.hidden = true;
+    const wikiHeading = this.node('div', 'knowledge-section-head');
+    wikiHeading.append(this.node('h2', 'knowledge-small-caps', 'Wikis'), this.newWikiButton);
+    this.wikis.append(wikiHeading, this.wikiRows, this.wikiMore);
     this.home.append(eyebrow, this.summary, this.wikis, section);
     host.replaceChildren(this.home);
     this.phone = this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)');
@@ -190,7 +194,7 @@ export class TopicKnowledge {
         const focused = this.doc.activeElement?.dataset.wikiId;
         if (!cursor) this.wikiRows.replaceChildren();
         for (const wiki of answer.items) {
-          const open = this.button(wiki.name, () => this.openWiki(wiki), 'topic-wiki-choice');
+          const open = this.button(wiki.name, () => this.openWiki({ ...wiki, topic_id: answer.topic_id }), 'topic-wiki-choice');
           open.dataset.wikiId = wiki.id;
           if (wiki.purpose === 'learns') {
             open.append(this.doc.createTextNode(' '), this.node('span', 'topic-wiki-purpose', 'Learns'));
@@ -201,12 +205,14 @@ export class TopicKnowledge {
         this.wikiCursor = answer.next_cursor;
         this.wikiMore.hidden = !this.wikiCursor;
         this.wikiMore.textContent = 'More wikis';
-        this.wikis.hidden = !this.wikiRows.childElementCount;
+        this.newWikiButton.hidden = answer.can_create !== true || !this.wikiWriting?.bootstrap;
+        this.wikis.hidden = this.newWikiButton.hidden && !this.wikiRows.childElementCount;
       } catch (error) {
         if (!this.active()) return;
         if (error.details?.error?.code === 'FORBIDDEN') {
           this.closeWiki(false);
           this.wikiRows.replaceChildren();
+          this.newWikiButton.hidden = true;
           this.wikis.hidden = true;
         } else if (read) throw error;
         else {
@@ -223,8 +229,48 @@ export class TopicKnowledge {
     return this.loadingWikis;
   }
 
-  async openWiki(wiki) {
-    if (this.wikiOpening?.id === wiki.id || this.wikiFrame?.wiki.id === wiki.id) return;
+  async newWiki() {
+    if (!this.active() || this.newWikiButton.hidden || this.openingNewWiki || this.newWikiSheet) return;
+    this.openingNewWiki = true;
+    this.newWikiButton.disabled = true;
+    try {
+      const { NewWikiSheet, loadNewWikiStyle } = await import('./wiki-new-wiki.mjs');
+      if (!this.active()) return;
+      await loadNewWikiStyle(this.doc);
+      if (!this.active()) return;
+      const sheet = new NewWikiSheet({
+        host: this.host, opener: this.newWikiButton, topic: this.topic, bootstrap: this.wikiWriting.bootstrap,
+        read: this.view.bind(this), envelope: this.envelope, send: this.send,
+        current: () => this.active() && this.newWikiSheet === sheet,
+        openWiki: (wiki, pageId) => this.openWiki(wiki, pageId, Boolean(pageId)),
+        closed: () => { if (this.newWikiSheet === sheet) this.newWikiSheet = null; },
+      });
+      this.newWikiSheet = sheet;
+      await sheet.show();
+    } catch (error) {
+      this.newWikiSheet?.dispose();
+      if (this.active()) {
+        this.wikis.querySelector('[role=status]')?.remove();
+        const status = this.node('p', 'knowledge-status', error.message || 'Couldn’t open the New wiki sheet.');
+        status.setAttribute('role', 'status');
+        this.wikis.append(status);
+      }
+    } finally {
+      this.openingNewWiki = false;
+      if (this.active()) this.newWikiButton.disabled = false;
+    }
+  }
+
+  async openWiki(wiki, pageId = null, refreshContents = false) {
+    const existing = this.wikiFrame;
+    if (existing?.wiki.id === wiki.id && existing.active()) {
+      if (pageId) {
+        if (refreshContents) await existing.loadContents();
+        if (existing.active()) await existing.openPage(pageId, true);
+      }
+      return existing;
+    }
+    if (this.wikiOpening?.id === wiki.id) return;
     const opening = this.wikiOpening = { id: wiki.id };
     const current = () => this.active() && this.wikiOpening === opening;
     const status = this.node('p', 'knowledge-status', 'Opening wiki…');
@@ -241,7 +287,11 @@ export class TopicKnowledge {
       const host = this.node('div', 'wiki-page-frame');
       const frame = new WikiPageFrame({
         host, wiki, read: this.read, current: () => this.active() && this.wikiFrame === frame,
+        writing: this.wikiWriting && { ...this.wikiWriting, workspaceId: this.topic.workspace_id,
+          envelope: this.envelope, pendingActions: this.pendingActions },
+        openWiki: (destination, id) => this.openWiki(destination, id),
         back: () => this.closeWiki(),
+        proposals: { envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions },
         factCard: (host, current) => new TopicKnowledge({
           host, current, read: this.read, envelope: this.envelope, send: this.send,
           openSource: this.openSource, actorName: this.actorName, pendingActions: this.pendingActions,
@@ -255,6 +305,8 @@ export class TopicKnowledge {
       frame.pageBody.querySelector('h2')?.focus({ preventScroll: true });
       status.remove();
       await frame.loadContents();
+      if (pageId && frame.active()) await frame.openPage(pageId, true);
+      return frame;
     } catch (error) {
       if (current()) status.textContent = error.message || 'Couldn’t open this wiki.';
       else status.remove();
@@ -269,6 +321,7 @@ export class TopicKnowledge {
     const frame = this.wikiFrame;
     if (!frame) return;
     this.wikiFrame = null;
+    if (this.newWikiSheet?.frame === frame) this.newWikiSheet.dispose();
     frame.dispose();
     frame.host.remove();
     this.home.hidden = false;
@@ -993,6 +1046,7 @@ export class TopicKnowledge {
   }
 
   dispose() {
+    this.newWikiSheet?.dispose();
     this.closeWiki(false);
     this.abort.abort();
     this.factMenu?.close(false);

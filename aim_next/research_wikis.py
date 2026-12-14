@@ -249,11 +249,14 @@ class ResearchWikis:
         return {"wiki_id": wiki["id"], "home_page_id": home, "facts": facts}, affected
 
     def _research_header(self, db, wiki, params):
-        recorded = db.execute(RECORDED_BY_KEEPER, params).fetchone()[0]
-        researcher = self._eligible_research_agent(db, wiki["workspace_id"])
-        return {"keeper_id": wiki["keeper_id"], "cadence": wiki["cadence"],
+        researcher = self._wiki_researcher(db, wiki)
+        researcher_id = researcher["id"] if researcher is not None else None
+        keeper_id = wiki["keeper_id"]
+        recorded_by = keeper_id if keeper_id is not None else researcher_id
+        recorded = db.execute(RECORDED_BY_KEEPER, dict(params, keeper=recorded_by)).fetchone()[0]
+        return {"keeper_id": keeper_id, "cadence": wiki["cadence"],
                 "approve_first": bool(wiki["approve_first"]), "last_run_ms": wiki["last_run_ms"],
-                "recorded_last_week": recorded, "research_agent_id": researcher["id"] if researcher else None,
+                "recorded_last_week": recorded, "research_agent_id": researcher_id,
                 "research_agent_name": researcher["name"] if researcher else None}
 
     def _view_knowledge_research(self, db, actor, args):
@@ -274,7 +277,7 @@ class ResearchWikis:
             params["agent"] = self._actor(db, actor)["kind"] == "agent"
         if section is None:
             answer["header"] = self._research_header(
-                db, wiki, dict(params, keeper=wiki["keeper_id"], since=_now_ms() - WEEK_MS))
+                db, wiki, dict(params, since=_now_ms() - WEEK_MS))
         # Count the real envelope before dividing space among its sections,
         # then account for each section's actual continuation as it grows.
         for key in sections:
