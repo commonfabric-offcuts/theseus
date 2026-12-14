@@ -35,7 +35,8 @@ export class ResearchHome {
     Object.assign(this, { host, wikiId, workspaceId, read, current, envelope, send, pendingActions,
       openSource, openPage, refreshContents });
     this.doc = host.ownerDocument;
-    this.pendingKey = 'research-home:' + wikiId;
+    const binding = envelope({ expected: {} });
+    this.pendingKey = JSON.stringify(['research-home', binding.instance_id, binding.expected.authority, wikiId]);
     this.abort = new AbortController();
     this.header = this.node('div', 'research-home-meta');
     this.status = this.node('p', 'knowledge-status');
@@ -110,6 +111,7 @@ export class ResearchHome {
       if (this.status.textContent === 'Loading Research Home…') this.status.textContent = '';
       if (snapshot === this.snapshot) return;
       this.snapshot = snapshot;
+      this.homePageId = result.home_page_id;
       this.hasResearcher = Boolean(result.header?.research_agent_id);
       this.preserveFocus(() => {
         this.paintHeader(result.header);

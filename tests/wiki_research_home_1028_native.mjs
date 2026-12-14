@@ -117,6 +117,20 @@ try {
   await panel.getByRole('heading', { name: 'Open questions', exact: true }).waitFor();
   assert.deepEqual(pageErrors, []);
 
+  if (process.env.AIM_1028_NEW_WIKI === '1') {
+    await panel.getByRole('button', { name: '‹ Wikis' }).click();
+    await panel.getByRole('button', { name: '＋ New wiki…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'New wiki' });
+    await dialog.getByRole('radio', { name: /Learns a subject/ }).check();
+    await dialog.getByLabel('Name').fill('New marsh questions');
+    await dialog.getByLabel('Question 1', { exact: true }).fill('When does the marsh flood?');
+    await dialog.getByRole('button', { name: 'Create wiki' }).click();
+    await panel.getByRole('heading', { name: 'New marsh questions', exact: true }).waitFor();
+    await panel.locator('.research-home').getByRole('heading', { name: 'When does the marsh flood?' }).waitFor();
+    assert.equal(await panel.locator('.wiki-page-body > .wiki-page-header').count(), 0,
+      'New Wiki stays on the Research Home instead of opening its backing page');
+  }
+
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   await phone.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
   await phone.goto(origin + '/?topic=t1');

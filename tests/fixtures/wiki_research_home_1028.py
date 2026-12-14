@@ -10,6 +10,7 @@ def research_home_fixture(command, store, path, person, source):
     version = store().view(person, "workspace", workspace)["workspace"]["version"]
     command("workspace.member_set", "1028-keeper-member", {"actor_id": keeper, "present": True},
             workspace, {"workspace_revision": version})
+    command("knowledge.research_agent", "1028-default-researcher", {"agent_id": keeper}, workspace)
     topic = {"topic_id": "t1"}
     wiki = command("wiki.create", "1028-create", {
         "name": "Tidal ecology", "purpose": "learns", "keeper_id": keeper, "cadence": "weekly",

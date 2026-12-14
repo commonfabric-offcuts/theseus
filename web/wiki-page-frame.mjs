@@ -174,7 +174,7 @@ export class WikiPageFrame {
     const key = this.contentsList.contains(focused) ? focused.dataset.pageKey : undefined;
     const groups = new Map();
     for (const page of this.contents.values()) {
-      if (this.wiki.purpose === 'learns' && page.position === 0 && page.kind === 'home') continue;
+      if (this.isResearchHomePage(page)) continue;
       const kind = categoryOf(page.kind);
       if (!groups.has(kind)) groups.set(kind, []);
       groups.get(kind).push(page);
@@ -311,7 +311,17 @@ export class WikiPageFrame {
     }
   }
 
+  isResearchHomePage(page) {
+    return this.wiki.purpose === 'learns' && page?.position === 0 && page.kind === 'home';
+  }
+
   async openPage(id, focus = false, read = null) {
+    if (this.research && this.isResearchHomePage(this.contents.get(id))) {
+      if (!this.researchOpening) this.openOverview();
+      else if (this.researchHome?.snapshot && this.researchHome.homePageId !== id) await this.researchHome.load(read);
+      if (this.active() && focus) this.pageBody.querySelector('h2')?.focus({ preventScroll: true });
+      return;
+    }
     this.closePage();
     this.page = null;
     this.pageId = id;
