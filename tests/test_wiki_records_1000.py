@@ -228,8 +228,13 @@ class WikiRecordsCase(ReaderCase):
     def test_all_wikis_count_and_group_matches_without_returning_unreadable_wikis(self):
         self.committed(self.command('workspace.create', {'id': 'w2', 'title': 'River', 'team': ['agent-b']}))
         self.committed(self.command('workspace.create', {'id': 'w3', 'title': 'Private'}))
-        self.sql("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES "
-                 "('t2','w2','River','owner',1),('t3','w3','Private','owner',1)")
+        for topic, workspace, title in (('t2', 'w2', 'River'), ('t3', 'w3', 'Private')):
+            opening = {'opening_id': 'open-' + topic}
+            self.committed(self.command('opening.save', {
+                'workspace_id': workspace, 'topic_id': topic, 'title': title,
+                'participants': [], 'body': '', 'attachments': [],
+            }, opening, {'opening_revision': 0}))
+            self.committed(self.command('opening.publish', target=opening, expected={'opening_revision': 1}))
         primary = self.make_wiki(name='Harbor Wiki', keeper=None)
         second = self.make_wiki(name='River Wiki', keeper=None, topic='t2')
         self.make_wiki(name='Empty Wiki', keeper=None)
