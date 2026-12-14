@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { WikiDiscussions } from '../web/wiki-discussions.mjs';
 import { WikiPageFrame } from '../web/wiki-page-frame.mjs';
+import { WikiQuestionRow } from '../web/wiki-question-row.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
 
 test('fold keeps the discussion if sending starts while the draft is being saved', async () => {
   const discussion = new WikiDiscussions({}, {});
@@ -137,4 +139,23 @@ test('an older discussion read cannot reset a newer fact badge', async () => {
   await loading;
   assert.equal(button.textContent, '💬 1');
   assert.equal(active.status.textContent, '');
+});
+
+test('the first unchanged question refresh leaves an open actions menu in place', () => {
+  const frame = Object.assign(Object.create(WikiPageFrame.prototype), {
+    doc: miniDocument(), wiki: { id: 'wiki-1' }, pageId: 'page-1',
+    proposals: { pendingActions: new Map() },
+  });
+  const question = { fact_id: 'question-1', fact_revision: 1, answer_options: { inline: false, existing: true } };
+  const row = new WikiQuestionRow(frame, question);
+  const trigger = row.bar.querySelector('[aria-label="Question actions"]');
+  let closes = 0;
+  row.menu = { close: () => { closes += 1; } };
+
+  row.update(question, false);
+  assert.equal(closes, 0);
+  assert.equal(row.bar.querySelector('[aria-label="Question actions"]'), trigger);
+
+  row.update({ ...question, answer_options: { inline: true, existing: false } }, false);
+  assert.equal(closes, 1, 'a changed action closes the old menu');
 });

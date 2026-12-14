@@ -137,6 +137,31 @@ research agent if the Wiki has no keeper. Learns Tables use the same
 agent for their Research action and `research_agent` read. Keeps Tables
 and the Pencil’s unscoped Research use the outcome’s research agent.
 
+When a proposal's `answers` includes the words of a still-open question,
+Proposed and File to wiki show those words beneath the proposed answer.
+
+On a Wiki page, each current question in `knowledge_page` has an
+`answer_options` object. `inline` is false when its one-value field already
+has a current answer candidate, and `existing` says whether that field has
+any current facts to choose from. The picker reads
+`knowledge_question_answers` with `wiki_id`, `page_id`, `fact_id` (the
+question), and optional `limit` and `cursor`. It pages current non-question
+facts from the question's field on that page, newest first. When the page
+has record sections, both reads follow the value's slot. A question in a
+record uses its normalized subject and section. Questions in the ordinary
+page slot exclude record subjects, and changing the display does not merge
+existing record slots.
+
+Saving an inline answer uses `knowledge.supersede` with `kind: "fact"`.
+Its Undo retires only the fact returned by that receipt. Choosing an
+existing answer uses the versioned `knowledge.link` with relation
+`answers`; its Undo removes that relationship. `knowledge_wiki_contents`
+supplies the available Wiki keeper in `wiki.keeper`, including the outcome's
+research agent for a Learns Wiki with no keeper set. On a page from the
+Wiki's outcome, Ask posts to that keeper in the Wiki's topic. The public
+Ask includes the question's words on one line when it comes from that
+topic. An Ask about a question from another topic uses its ID alone.
+
 `know research WIKI` reads `knowledge_research` with `wiki_id`. The
 Wiki outcome's members can read the header, Open questions, Frontier,
 What we know (Concept pages) and the Reading list (Source pages with Year
