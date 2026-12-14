@@ -364,7 +364,11 @@ try {
     };
     outline.refreshFolders(outcome);
   }, folder.id);
-  await page.waitForFunction(() => window.foldedFolderCountsHeld === true);
+  const countsDeadline = performance.now() + 7000;
+  while (!await page.evaluate(() => window.foldedFolderCountsHeld === true)) {
+    assert.ok(performance.now() < countsDeadline, 'the folder count read reached the hold');
+    await pause(25);
+  }
   const visibleTopic = outcome.locator('.ol-topic-list a[data-topic-id]:visible:not([aria-current=page])').first();
   const foldedDest = await visibleTopic.getAttribute('data-topic-id');
   const foldedTarget = topicRow(foldedDest), pendingTitle = 'Saved while the topic list is folded';
