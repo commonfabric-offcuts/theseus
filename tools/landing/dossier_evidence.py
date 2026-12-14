@@ -55,7 +55,8 @@ if schema[0] != schema[1]:
 items = spec.get('items')
 group = 'source_piece_ids' in spec
 if not (isinstance(spec.get('piece'), str) and (group or isinstance(spec.get('approved_head'), str))
-        and isinstance(items, list) and len(items) in (1, 2) and all(type(number) is int for number in items)
+        and isinstance(items, list) and ((2 <= len(items) <= 8) if group else len(items) in (1, 2))
+        and all(type(number) is int and number > 0 for number in items)
         and len(set(items)) == len(items) and items[0] == int(item)):
     refuse('SPEC.json does not name this landing with its piece and approved head')
 out = subprocess.run(AN + ['item', config.get('workspace'), item, '--json'], capture_output=True, text=True)
@@ -132,7 +133,9 @@ def read_group_proofs():
             refuse(f'item {number} no longer names its checked source approval')
         exact = {'piece': source['piece_id'], 'approved_head': source['frozen_head'], 'carry': source['carry']}
         proofs.append(f"{number} ({member['title']}) {decisions.proof(exact, source_piece)}")
-    return ', and '.join(proofs)
+    if len(proofs) == 2:
+        return ', and '.join(proofs)
+    return ', '.join(proofs[:-1]) + ', and ' + proofs[-1]
 
 
 if len(items) == 2 and not group:

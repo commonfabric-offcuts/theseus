@@ -9,8 +9,16 @@ The target or stage decision clears the wait that belongs to that record.
 """
 
 import json
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from .standing_conversation import is_conversation
+
+_RECORD_PIECE_LIMIT = 8192
+_RECORD_STAGE_LIMIT = 8192
+_RECORD_TARGET_LIMIT = 1024
+_record_asks_read = ContextVar("record_asks_read", default=None)
+
 
 
 def held_ask(db, topic_id, writer):
@@ -30,12 +38,59 @@ def held_ask(db, topic_id, writer):
     return None
 
 
+class _RecordAskRead:
+    def __init__(self, db):
+        self.db = db
+        self.small_piece_table = None
+        self.by_workspace = {}
+
+    def receipts(self, workspace_id):
+        if self.small_piece_table is None:
+            # There is no workspace-leading piece index. Bound the table scan
+            # even for a workspace with few or no stage entries.
+            self.small_piece_table = self.db.execute(
+                "SELECT 1 FROM pipeline_pieces LIMIT 1 OFFSET ?", (_RECORD_PIECE_LIMIT,),
+            ).fetchone() is None
+        if not self.small_piece_table:
+            return None
+        if workspace_id not in self.by_workspace:
+            stages = self.db.execute(
+                "SELECT e.ask_message_id FROM pipeline_pieces p "
+                "CROSS JOIN pipeline_stage_entries e INDEXED BY piece_entries ON e.piece_id=p.id "
+                "WHERE p.workspace_id=? LIMIT ?", (workspace_id, _RECORD_STAGE_LIMIT + 1),
+            ).fetchall()
+            targets = self.db.execute(
+                "SELECT ask_message_id FROM outcome_target_revisions "
+                "WHERE workspace_id=? LIMIT ?", (workspace_id, _RECORD_TARGET_LIMIT + 1),
+            ).fetchall()
+            self.by_workspace[workspace_id] = (
+                {row[0] for row in stages + targets if row[0] is not None}
+                if len(stages) <= _RECORD_STAGE_LIMIT and len(targets) <= _RECORD_TARGET_LIMIT else None
+            )
+        return self.by_workspace[workspace_id]
+
+
+@contextmanager
+def record_asks_read(db):
+    """Share outcome receipt lookups inside one Team read transaction."""
+    token = _record_asks_read.set(_RecordAskRead(db))
+    try:
+        yield
+    finally:
+        _record_asks_read.reset(token)
+
+
 def record_ask(db, message_id, workspace_id, topic_id):
     """Whether a record names message_id as its ask, open or settled: a target wording's (D8) or an
     owner-gated stage entry's (D24). Its record answers it, so a thumbs-up never does (item 239).
 
-    A target's revisions are read by their outcome; a stage entry's ask is in its piece's topic, so only
-    the entries of that topic's pieces are read."""
+    Scope to the outcome because a piece can move away from its earlier Ask's topic.
+    """
+    selected = _record_asks_read.get()
+    if selected is not None and selected.db is db:
+        receipts = selected.receipts(workspace_id)
+        if receipts is not None:
+            return message_id in receipts
     return db.execute(
         "SELECT 1 FROM outcome_target_revisions WHERE workspace_id=? AND ask_message_id=? "
         "UNION ALL SELECT 1 FROM pipeline_pieces p CROSS JOIN pipeline_stage_entries e INDEXED BY piece_entries ON e.piece_id=p.id "

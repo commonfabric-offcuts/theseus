@@ -707,7 +707,7 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
 }
 .message-menu-list.menu-sheet[aria-label="Move folder to"] { left:50%;right:auto;transform:translateX(-50%) }
 .message-menu-list[aria-label="Move folder to"] .menu-description { min-width:0;flex:1 }
-.message-menu-list[aria-label="Move folder to"] .menu-description > * {
+.message-menu-list[aria-label="Move folder to"] .menu-description > .menu-description-line {
   overflow:hidden;
   text-overflow:ellipsis;
   white-space:nowrap;

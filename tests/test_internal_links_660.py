@@ -81,6 +81,85 @@ class InternalLinkCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual(result[0], 0, result[2])
         self.assertEqual(self.source({"kind": "message", "id": sent})["body"], "[Open](?topic=t1)")
 
+    def limited_destination(self, team):
+        self.committed(self.command("workspace.create", {
+            "id": "w-shared-link", "title": "Shared link destination", "team": team,
+        }))
+        destination = self.new_topic("w-shared-link", "t-shared-link", "Shared link topic")
+        self.committed(self.memory(item="n-shared-link", actor="owner",
+                                   scope={"kind": "topic", "id": "t-shared-link"}))
+        return destination["message_id"]
+
+    def test_person_can_share_and_edit_links_with_an_unreadable_bystander(self):
+        destination = self.limited_destination(["agent-a"])
+        self.participation("agent-b", True)
+        links = ("[Topic](/?topic=t-shared-link) "
+                 f"[Message](/?topic=t-shared-link&message={destination}) "
+                 "[Page](/?topic=t-shared-link&page=n-shared-link)")
+        normalized = links.replace("(/?", "(?")
+        first = self.committed(self.command("message.post", {"body": links}, {"topic_id": "t1"}))["message_id"]
+        second = self.send(links, addressees=["agent-a"])["id"]
+        third = self.send(links, addressees=["agent-b"])["id"]
+        for mid in (first, second, third):
+            with self.subTest(mid=mid):
+                self.assertEqual(self.source({"kind": "message", "id": mid}, actor="agent-b")["body"], normalized)
+                target = {"message_id": mid}
+                self.rejected(self.command("message.edit", {"body": "[Missing](?topic=missing)"},
+                                           target, {"message_revision": 1}), "LINK_UNOPENABLE")
+                self.committed(self.command("message.edit", {"body": "Updated " + links},
+                                            target, {"message_revision": 1}))
+                self.assertEqual(self.source({"kind": "message", "id": mid}, actor="agent-b")["body"],
+                                 "Updated " + normalized)
+        self.rejected(self.command("message.post", {"body": "[Missing](?topic=missing)"},
+                                   {"topic_id": "t1"}), "LINK_UNOPENABLE")
+        self.rejected(self.store.view("agent-b", "topic", {"topic_id": "t-shared-link"}), "FORBIDDEN")
+        self.rejected(self.store.view("agent-b", "source", {"source_ref": {"kind": "message", "id": destination}}),
+                      "FORBIDDEN")
+        self.rejected(self.store.view("agent-b", "source", {"source_ref": self.memory_ref("n-shared-link")}),
+                      "FORBIDDEN")
+
+    def test_agent_can_reply_and_edit_for_an_addressee_who_can_open_the_destination(self):
+        self.limited_destination(["agent-a", "agent-b"])
+        self.participation("outsider", True)
+        opening = self.opening["id"]
+        quote = self.source({"kind": "message", "id": opening})["body"]
+        words = "[Notes](/?topic=t-shared-link&page=n-shared-link)"
+        for intent in ("--tells", "--asks"):
+            with self.subTest(intent=intent):
+                target = [intent, "agent-b"]
+                if intent == "--asks":
+                    target.append("--no-go-ahead")
+                code, _, err = self.run_cli("reply", opening, "--quote", quote, *target, words)
+                self.assertEqual(code, 0, err)
+                sent, _, _, body, *_ = self.latest()
+                self.assertIn("[Notes](?topic=t-shared-link&page=n-shared-link)", body)
+                prefix, _ = body.split("\n\n", 1)
+                updated = prefix + "\n\n" + "Updated " + words
+                code, _, err = self.run_cli("edit", sent, "--expected", "1", updated)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(self.source({"kind": "message", "id": sent}, actor="outsider")["body"],
+                                 updated.replace("(/?", "(?"))
+        self.rejected(self.store.view("outsider", "topic", {"topic_id": "t-shared-link"}), "FORBIDDEN")
+
+    def test_unaddressed_agent_post_and_edit_still_check_active_subscribers(self):
+        self.limited_destination(["agent-a"])
+        self.participation("agent-b", True)
+        words = "[Notes](?topic=t-shared-link&page=n-shared-link)"
+        code, _, err = self.post(words)
+        self.assertEqual(code, 2, err)
+        self.assertIn("Recipient agent-b cannot open the destination", err)
+
+        code, _, err = self.post("Public words")
+        self.assertEqual(code, 0, err)
+        sent = self.latest()[0]
+        code, _, err = self.run_cli("edit", sent, "--expected", "1", words)
+        self.assertEqual(code, 2, err)
+        self.assertIn("Recipient agent-b cannot open the destination", err)
+        self.participation("agent-b", False)
+        self.participation("agent-b", True)
+        code, _, err = self.run_cli("edit", sent, "--expected", "1", words)
+        self.assertEqual(code, 0, err)
+
     def test_validates_internal_routes_and_keeps_external_and_literal_words(self):
         name = "[Named](?topic=topic)"
         other = ("[Outside](https://example.invalid/?topic=missing) [File](</tmp/file.md:2>) "

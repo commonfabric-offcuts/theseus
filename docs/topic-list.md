@@ -152,8 +152,9 @@ The result contains `workspace_id`, `dest`, `changes`, `unchanged`, and
 (whether the destination held an alias). The lists retain request order.
 An unchanged batch has no change signal and a null `undo`.
 
-In the rail, Command-click (Control-click on other platforms) toggles a
-topic. Shift-click selects the range of drawn topics from the last anchor.
+In the rail, Command-click (Control-click on other platforms) toggles only
+the clicked topic. Opening a topic does not select it. Shift-click selects
+the range of drawn topics from the last clicked anchor.
 Each topic has one selection even when several aliases are visible.
 A plain click with a selection clears it. The selection bar offers Move to,
 Alias in, New folder and Clear. Its Undo appears for six seconds after a

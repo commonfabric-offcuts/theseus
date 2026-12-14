@@ -321,7 +321,8 @@ export class ThingsRail {
       if (this.tagShortcut(event)) return;
       if (!this.dossierShortcut(event) && !this.dossierSelection.key(event)) this.gridKey(event);
     }, true);
-    this.tree = new KeyTree({ root: this.host, doc, label: 'The topic\'s things', column: this.host, rows: () => this.treeRows(), fallback: (...args) => this.missingRow(...args), act: (action, row, rows) => this.act(action, row, rows) });
+    this.tree = new KeyTree({ root: this.host, doc, label: 'The topic\'s things', column: this.host, rows: () => this.treeRows(false), syncRows: rows => this.dossierSelection?.sync(rows),
+      fallback: (...args) => this.missingRow(...args), act: (action, row, rows) => this.act(action, row, rows) });
     // The sheet closes with Escape, its ✕ and a tap beside it; the shell keeps these across moves.
     listen(doc, 'keydown', event => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return;
@@ -612,7 +613,7 @@ export class ThingsRail {
       .filter(row => !open || row.key.startsWith(prefix)).map(row => present.get(row.key)).find(Boolean) ?? heading ?? null;
   }
   // Each section shown, and under an open one what can be pressed in it.
-  treeRows() {
+  treeRows(syncSelection = true) {
     const rows = [];
     for (const [key, part] of this.sections) {
       if (part.details.hidden) continue;
@@ -654,7 +655,7 @@ export class ThingsRail {
         }
       }
     }
-    this.dossierSelection?.sync(rows);
+    if (syncSelection) this.dossierSelection?.sync(rows);
     return rows;
   }
   act(action, row, rows) {

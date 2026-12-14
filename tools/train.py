@@ -84,6 +84,9 @@ def _sha(value):
     return isinstance(value, str) and SHA.fullmatch(value) is not None
 
 
+MAX_ORDINARY_GROUP_ITEMS = 8
+
+
 def _number(value):
     return type(value) is int and value > 0
 
@@ -121,8 +124,10 @@ def load(path):
             raise Refused("each item is {item, approved_head, review}: a number, a full commit and the review that "
                           "approved it, not %r" % (item,))
     if "ordinary_group" in train and (train["ordinary_group"] is not True or train["kind"] != "ordinary"
-                                      or len(items) != 2 or items[0]["item"] == items[1]["item"]):
-        raise Refused("ordinary_group is true for two distinct approved ordinary items in group order")
+                                      or not (2 <= len(items) <= MAX_ORDINARY_GROUP_ITEMS)
+                                      or len({item["item"] for item in items}) != len(items)):
+        raise Refused("ordinary_group is true for 2 to %d distinct approved ordinary items in group order"
+                      % MAX_ORDINARY_GROUP_ITEMS)
     if train["hosted_run"] is not None and not _number(train["hosted_run"]):
         raise Refused("hosted_run is the merged head's run id, or null until GitHub lists it, not %r" % (train["hosted_run"],))
     judgment = train["judgment"]
@@ -296,10 +301,13 @@ def judge(path, sha, live, release_branch, repository, git, github):
     if train.get("ordinary_group"):
         group_head = merged_pull["head"]["sha"]
         carries = parents_of(git, group_head)
-        if len(carries) != 2 or not all(_contains(git, item["approved_head"], carry, "group carry")
-                                       for item, carry in zip(train["items"], carries)):
-            raise Refused("the group candidate must join both approved sources in group order")
-        if merge != live and (parents_of(git, merge)[0] != live or tree_of(git, group_head) != tree):
+        if (len(carries) != len(train["items"]) or len(set(carries)) != len(carries)
+                or not all(_contains(git, item["approved_head"], carry, "group carry")
+                           for item, carry in zip(train["items"], carries))):
+            raise Refused("the group candidate must join all approved sources in group order")
+        if merge != live and (parents_of(git, merge)[0] != live or tree_of(git, group_head) != tree
+                              or not all(_contains(git, live, carry, "group carry descends from live")
+                                         for carry in carries)):
             raise Refused("an ordinary group merge must join the live predecessor and the unchanged pull request tree")
     hosted = None
     if train["hosted_run"] is not None:
