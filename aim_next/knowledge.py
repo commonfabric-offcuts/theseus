@@ -552,7 +552,7 @@ class Knowledge:
     def _knowledge_fact(self, db, actor, fact_id):
         row = db.execute(
             "SELECT id,workspace_id,topic_id,kind,state,pinned,revision,confirmed_by,confirmed_ms,wrong_by,wrong_ms,"
-            "about,field,section,value,date_ms "
+            "about,field,section,value,date_ms,superseded_by "
             "FROM knowledge_facts WHERE id=?",
             (_identifier(fact_id, "fact_id"),)).fetchone()
         if row is None:
@@ -653,6 +653,8 @@ class Knowledge:
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
                        "SELECT fact_id,rel,target_kind,? FROM knowledge_links WHERE target_kind='fact' "
                        "AND target_id=? AND rel='answers'", (new_id, fact["id"]))
+        elif fact["kind"] == "question" and fields[1] == "fact":
+            self._insert_answer_link(db, new_id, fact["id"])
         elif fact["kind"] != "question" and fields[1] != "question":
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
                        "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
@@ -691,8 +693,66 @@ class Knowledge:
         if fact["state"] == "retired":
             return _knowledge_result(fact["id"], fact["revision"], False), []
         db.execute("UPDATE knowledge_facts SET state='retired',revision=revision+1 WHERE id=?", (fact["id"],))
-        return self._change_knowledge_fact(db, actor, envelope, fact, "retired",
-                                           {"before": {"state": fact["state"]}, "after": {"state": "retired"}})
+        result, changes = self._change_knowledge_fact(
+            db, actor, envelope, fact, "retired",
+            {"before": {"state": fact["state"]}, "after": {"state": "retired"}},
+        )
+        questions = db.execute(
+            "SELECT q.id,q.kind,q.state,q.revision,q.superseded_by,q.workspace_id,q.topic_id,q.about,q.field "
+            "FROM knowledge_links link CROSS JOIN knowledge_facts q ON q.id=link.target_id "
+            "WHERE link.fact_id=? AND link.rel='answers' AND link.target_kind='fact' AND q.workspace_id=?",
+            (fact["id"], fact["workspace_id"]),
+        ).fetchall()
+        for question in questions:
+            changes.extend(self._answer_removed(db, actor, envelope, question,
+                                                self._question_closed_by_answer(db, question)))
+        return result, changes
+
+    @staticmethod
+    def _insert_answer_link(db, answer_id, question_id):
+        return db.execute(
+            "INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,'answers','fact',?) "
+            "ON CONFLICT(fact_id,rel,target_kind,target_id) DO NOTHING", (answer_id, question_id),
+        ).rowcount
+
+    @staticmethod
+    def _question_closed_by_answer(db, question):
+        if question["kind"] != "question" or question["state"] != "superseded":
+            return False
+        return db.execute(
+            "SELECT 1 FROM knowledge_links WHERE fact_id=? AND rel='answers' AND target_kind='fact' AND target_id=?",
+            (question["superseded_by"], question["id"]),
+        ).fetchone() is not None
+
+    def _answer_removed(self, db, actor, envelope, question, was_closed):
+        if was_closed:
+            other = db.execute(
+                "SELECT f.id FROM knowledge_links link INDEXED BY knowledge_link_target "
+                "CROSS JOIN knowledge_facts f ON f.id=link.fact_id "
+                "WHERE link.target_kind='fact' AND link.target_id=? AND link.rel='answers' "
+                "AND f.workspace_id=? AND f.state='current' ORDER BY f.id LIMIT 1",
+                (question["id"], question["workspace_id"]),
+            ).fetchone()
+            if other is None or question["superseded_by"] != other["id"]:
+                return self._set_question_answer(db, actor, envelope, question, other["id"] if other else None)
+        self._signal_question_answer(db, question)
+        return []
+
+    def _signal_question_answer(self, db, question):
+        self._signal_knowledge_topic(db, question["topic_id"])
+        if question["about"] is not None:
+            self._signal_wiki_page(db, question["about"], question["workspace_id"])
+
+    def _set_question_answer(self, db, actor, envelope, question, answer_id, *, now=None):
+        state = "superseded" if answer_id is not None else "current"
+        db.execute("UPDATE knowledge_facts SET state=?,superseded_by=?,revision=revision+1 WHERE id=?",
+                   (state, answer_id, question["id"]))
+        _, changes = self._change_knowledge_fact(
+            db, actor, envelope, question, "superseded" if answer_id is not None else "restored",
+            {"before": {"state": question["state"], "superseded_by": question["superseded_by"]},
+             "after": {"state": state, "superseded_by": answer_id}}, now=now,
+        )
+        return changes
 
     def _command_knowledge_recall(self, db, actor, envelope):
         args = envelope["args"]
@@ -773,19 +833,21 @@ class Knowledge:
         rel, target_kind = args["rel"], args["target_kind"]
         target_id = _identifier(args["target_id"], "target_id")
         linked = args.get("linked", True)
-        states = ("current", "wrong") if (rel, target_kind) == ("answers", "fact") and not linked else ("current",)
+        answers = (rel, target_kind) == ("answers", "fact")
+        states = ("current", "wrong", "superseded") if answers and not linked else ("current",)
         fact = self._knowledge_write_target(db, actor, envelope, states)
         if (rel, target_kind) == ("related", "fact") and target_id != fact["id"]:
             target = self._knowledge_fact(db, actor, target_id)
             if linked and target["state"] != "current":
                 raise Refusal("FACT_STATE", "Only current facts can be related")
-        elif (rel, target_kind) == ("answers", "fact"):
+        elif answers:
             target = self._knowledge_fact(db, actor, target_id)
             if target["workspace_id"] != fact["workspace_id"]:
                 raise Refusal("FORBIDDEN", "An answer and its question must be in the same outcome")
             if fact["kind"] == "question" or target["kind"] != "question":
                 raise Refusal("INVALID_ARGUMENT", "Link an answer to a question")
-            if linked and target["state"] != "current":
+            was_closed = self._question_closed_by_answer(db, target)
+            if linked and target["state"] != "current" and not was_closed:
                 raise Refusal("FACT_STATE", "An answer needs a current question")
         elif (rel, target_kind) == ("find_out", "dossier"):
             if fact["kind"] != "question":
@@ -810,9 +872,25 @@ class Knowledge:
             return _knowledge_result(fact["id"], fact["revision"], False), []
         db.execute("UPDATE knowledge_facts SET revision=revision+1 WHERE id=?", (fact["id"],))
         detail = {"rel": rel, "target_kind": target_kind, "target_id": target_id}
-        return self._change_knowledge_fact(
+        result, changes = self._change_knowledge_fact(
             db, actor, envelope, fact, "linked" if linked else "unlinked", detail,
             unlinked=target_id if not linked and rel == "linked_into" else None)
+        if answers:
+            if not linked:
+                changes.extend(self._answer_removed(db, actor, envelope, target, was_closed))
+            elif not was_closed and target["field"] is not None:
+                changes.extend(self._set_question_answer(db, actor, envelope, target, fact["id"]))
+            elif was_closed:
+                # Mark the new relationship so an earlier Record cannot undo it.
+                db.execute("UPDATE knowledge_facts SET revision=revision+1 WHERE id=?", (target_id,))
+                _, question_changes = self._change_knowledge_fact(
+                    db, actor, envelope, target, "linked",
+                    {"rel": "answers", "target_kind": "fact", "target_id": fact["id"]},
+                )
+                changes.extend(question_changes)
+            else:
+                self._signal_question_answer(db, target)
+        return result, changes
 
     def _command_knowledge_confirm(self, db, actor, envelope):
         if envelope["args"]:
