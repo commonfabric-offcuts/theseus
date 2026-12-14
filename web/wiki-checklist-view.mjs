@@ -69,45 +69,41 @@ function taskRow(doc, task, controls) {
   status.setAttribute('role', 'status');
   const retry = button(doc, 'wiki-control', 'Retry task change',
     () => save(controls.pendingTick?.(task.fact_id)?.command.args.done, true));
-  retry.hidden = !controls.pendingTick?.(task.fact_id);
   // Keep a held row in place, and let readers change their mind before Core replies.
   const saving = make(doc, 'span', 'wiki-task-saving');
   saving.setAttribute('role', 'status');
-  let busy = false;
-  let requested;
   const show = checked => {
     checkbox.checked = checked;
     row.toggleAttribute('data-done', checked);
   };
+  const updatePending = () => {
+    const pending = controls.pendingTick?.(task.fact_id);
+    retry.hidden = !pending || pending.sending;
+    checkbox.disabled = !controls.setDone || !retry.hidden;
+    if (pending?.sending) show(pending.desiredDone);
+  };
   const save = async (checked, retrying = false) => {
     if (!controls.setDone || checked === undefined) return;
     const pending = controls.pendingTick?.(task.fact_id);
-    // The receipt can be lost after Core commits. A refresh may then rebuild the row
-    // before Retry, so keep any reversal with the operation whose receipt is still due.
-    if (retrying) requested = pending?.desiredDone ?? checked;
-    else {
-      requested = checked;
-      if (pending) pending.desiredDone = checked;
+    if (pending?.sending) {
+      if (!retrying) {
+        pending.desiredDone = checked;
+        show(checked);
+      }
+      return;
     }
-    show(requested);
-    if (busy) return;
+    show(retrying ? pending.desiredDone : checked);
     const focused = doc.activeElement === checkbox;
-    busy = retry.disabled = true;
+    retry.disabled = true;
     status.textContent = '';
     const slow = setTimeout(() => {
       saving.textContent = 'Saving…';
       metadata.append(saving);
     }, 800);
     try {
-      let next = checked;
-      while (true) {
-        const result = await controls.setDone(task, next);
-        task = { ...task, done_ms: result.done_ms, fact_revision: result.fact_revision };
-        if (!row.isConnected) return;
-        if (requested === (task.done_ms != null)) break;
-        next = requested;
-      }
-      requested = undefined;
+      const result = await controls.setDone(task, checked);
+      if (!row.isConnected) return;
+      task = { ...task, done_ms: result.done_ms, fact_revision: result.fact_revision };
       show(task.done_ms != null);
       const label = dateLabel(doc, task, Date.now());
       if (date && label) date.replaceWith(label);
@@ -122,17 +118,15 @@ function taskRow(doc, task, controls) {
     } finally {
       clearTimeout(slow);
       saving.remove();
-      busy = retry.disabled = false;
+      retry.disabled = false;
       if (row.isConnected) {
-        retry.hidden = !controls.pendingTick?.(task.fact_id);
-        checkbox.disabled = !retry.hidden;
-        if (retry.hidden) requested = undefined;
+        updatePending();
         if (focused && doc.activeElement === doc.body) (retry.hidden ? checkbox : retry).focus({ preventScroll: true });
       }
     }
   };
   checkbox.onchange = () => save(checkbox.checked);
-  if (!retry.hidden) checkbox.disabled = true;
+  updatePending();
   const hit = make(doc, 'label', 'wiki-task-hit');
   hit.append(checkbox);
   content.append(open, metadata, status, retry);
@@ -206,11 +200,15 @@ function heading(items, hasMore) {
 }
 
 export function renderView({ host, items, hasMore, openFact, openSource, actorName = () => '',
-  setDone, addTask, pendingTick, showHeading = true, now = Date.now() }) {
+  setDone, addTask, pendingTick, pendingRows, showHeading = true, now = Date.now() }) {
   const doc = host.ownerDocument;
   stylesheet(doc);
   const list = make(doc, 'ul', 'wiki-checklist');
-  for (const item of items) list.append(taskRow(doc, item, { openFact, openSource, actorName, setDone, pendingTick, now }));
+  const visible = new Set(items.map(task => task.fact_id));
+  const waiting = (pendingRows?.() ?? []).filter(task => !visible.has(task.fact_id));
+  for (const task of [...items, ...waiting]) {
+    list.append(taskRow(doc, task, { openFact, openSource, actorName, setDone, pendingTick, now }));
+  }
   const title = showHeading ? [make(doc, 'h4', 'knowledge-small-caps wiki-checklist-count', heading(items, hasMore))] : [];
   host.replaceChildren(...title, list);
   if (addTask) host.append(taskEntry(doc, addTask));
@@ -224,22 +222,24 @@ export function createControls({ host, page, section, writing, envelope, send, p
   if (!writing || !envelope || !pendingActions) return { heading, holding, renderProps };
   const doc = host.ownerDocument;
   const scope = envelope({ expected: {} });
-  const keyOf = name => JSON.stringify(['wiki-task', scope.instance_id, scope.expected.authority, page.id, section, name]);
+  const scopeParts = ['wiki-task', scope.instance_id, writing.bootstrap.actor, scope.expected.authority, page.id, section];
+  const scopeKey = JSON.stringify(scopeParts);
+  const keyOf = name => JSON.stringify([...scopeParts, name]);
+  const makeCommand = (kind, target, args, expected = {}) => ({
+    ...scope, operation_id: doc.defaultView.crypto.randomUUID(), kind, target, args,
+    expected: { ...scope.expected, ...expected },
+  });
+  const tickCommand = (task, done) => makeCommand('knowledge.task_done_set', { fact_id: task.fact_id },
+    { done }, { fact_revision: task.fact_revision });
+  const pendingTicks = () => [...pendingActions.values()].filter(attempt => attempt.taskScope === scopeKey);
+  const snapshot = () => pendingTicks().map(attempt => [attempt.command.operation_id, attempt.sending]);
+  const observed = new WeakSet();
 
-  async function write(key, kind, target, args, expected = {}) {
-    const pending = pendingActions.get(key);
-    const same = pending && JSON.stringify(pending.command.args) === JSON.stringify(args);
-    if (pending && (!same || pending.sending)) {
-      throw Error('Retry the previous task change first.');
-    }
-    const attempt = pending ?? {
-      command: envelope({ operation_id: doc.defaultView.crypto.randomUUID(), kind, target, args, expected }),
-      desiredDone: args.done,
-    };
+  async function write(key, attempt, sendOperation) {
     pendingActions.set(key, attempt);
     attempt.sending = true;
     try {
-      const result = await wikiReceipt(send, attempt.command);
+      const result = await sendOperation();
       pendingActions.delete(key);
       return result;
     } catch (error) {
@@ -252,14 +252,30 @@ export function createControls({ host, page, section, writing, envelope, send, p
 
   renderProps.setDone = async (task, done) => {
     if (!current()) throw Error('This list has closed. Open it again to change a task.');
+    const key = keyOf(task.fact_id);
+    const attempt = pendingActions.get(key) ?? {
+      command: tickCommand(task, done), task, taskScope: scopeKey, desiredDone: done,
+    };
+    if (attempt.sending) throw Error('The task change is still saving.');
     saves += 1;
+    let settled;
+    attempt.settled = new Promise(resolve => { settled = resolve; });
     const settle = () => {
       saves -= 1;
+      settled();
       if (!saves && current()) void refresh();
     };
     try {
-      const result = await write(keyOf(task.fact_id), 'knowledge.task_done_set', { fact_id: task.fact_id },
-        { done }, { fact_revision: task.fact_revision });
+      const result = await write(key, attempt, async () => {
+        // The reader may already be on another tab when a receipt comes back.
+        // Use that receipt's revision for the queued press against the same authority.
+        for (;;) {
+          const receipt = await wikiReceipt(command => writing.api.command(command), attempt.command);
+          if (attempt.desiredDone === (receipt.done_ms != null)) return receipt;
+          attempt.task = { ...attempt.task, done_ms: receipt.done_ms, fact_revision: receipt.fact_revision };
+          attempt.command = tickCommand(attempt.task, attempt.desiredDone);
+        }
+      });
       // Done rows drop to the bottom. Wait for a pause, or the next tick lands on the row that moved up.
       doc.defaultView.setTimeout(settle, 2000);
       return result;
@@ -269,13 +285,23 @@ export function createControls({ host, page, section, writing, envelope, send, p
     }
   };
   renderProps.pendingTick = id => pendingActions.get(keyOf(id));
+  renderProps.pendingRows = () => pendingTicks().map(attempt => {
+    if (attempt.sending && !observed.has(attempt.settled)) {
+      observed.add(attempt.settled);
+      void attempt.settled.then(() => { if (current()) void refresh(); });
+    }
+    return attempt.task;
+  });
   const addKey = keyOf('add');
   const add = taskEntry(doc, async words => {
-    const result = await write(addKey, 'knowledge.task_add', { page_id: page.id },
-      { section, subject: words, words, sources: [] });
+    const attempt = pendingActions.get(addKey) ?? {
+      command: makeCommand('knowledge.task_add', { page_id: page.id }, { section, subject: words, words, sources: [] }),
+    };
+    if (attempt.sending || attempt.command.args.words !== words) throw Error('Retry the previous task change first.');
+    const result = await write(addKey, attempt, () => wikiReceipt(send, attempt.command));
     if (current()) void refresh();
     return result;
   }, () => pendingActions.get(addKey)?.command.args.words);
   host.append(add);
-  return { heading, holding, renderProps };
+  return { heading, holding, renderProps, snapshot };
 }

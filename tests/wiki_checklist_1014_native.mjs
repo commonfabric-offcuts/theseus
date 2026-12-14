@@ -245,6 +245,27 @@ try {
     await page.unroute('**/api/command', loseTickReply);
   }
 
+  const leaving = await holdWrite(keysId, false);
+  try {
+    const initial = await keys.elementHandle();
+    await keys.press('Space');
+    await leaving.reached;
+    await keys.press('Space');
+    await notes.press('Enter');
+    await page.waitForFunction(node => !node.isConnected, initial);
+    await tasks.press('Enter');
+    await keys.waitFor();
+    const reversed = page.waitForResponse(response => taskRequest(response.request(), keysId, true));
+    leaving.release();
+    const receipt = await accepted(reversed);
+    assert.equal(receipt.result.fact_id, keysId);
+    assert.equal(await keys.isChecked(), true);
+    assert.equal(await checklist.getByRole('button', { name: 'Retry task change' }).count(), 0);
+  } finally {
+    leaving.release();
+    await leaving.stop();
+  }
+
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, timezoneId: 'UTC' });
   try {
     phone.on('pageerror', error => report.pageErrors.push(error.message));
@@ -282,7 +303,44 @@ try {
   assert.equal(await card.locator('.knowledge-task-history li').count(), 3);
   await card.getByRole('button', { name: 'Close', exact: true }).press('Enter');
 
-  const changedView = await control({ method: 'wiki_checklist_timeline', page: data.page });
+  const filteredView = await control({ method: 'wiki_checklist_open_only', page: data.page });
+  assert.equal(filteredView.status, 'committed');
+  await correctedRow.waitFor({ state: 'detached' });
+  const checked = Promise.withResolvers(), discard = Promise.withResolvers();
+  let filteredTickId;
+  const loseFilteredTick = async route => {
+    if (!taskRequest(route.request(), keysId, true) || filteredTickId) return route.continue();
+    filteredTickId = route.request().postDataJSON().operation_id;
+    await accepted(await route.fetch());
+    checked.resolve();
+    await discard.promise;
+    await route.abort();
+  };
+  await page.route('**/api/command', loseFilteredTick);
+  try {
+    await keys.press('Space');
+    await checked.promise;
+    await keys.press('Space');
+    discard.resolve();
+    const filtered = await view('knowledge_page_view', { page_id: data.page, section: 'Tasks' });
+    assert.ok(!filtered.items.some(task => task.fact_id === keysId));
+    await frame.getByRole('heading', { name: 'Tasks · 0 open' }).waitFor();
+    const retry = checklist.getByRole('button', { name: 'Retry task change' });
+    const [retried, reversed] = await Promise.all([
+      page.waitForResponse(response => taskRequest(response.request(), keysId, true)),
+      page.waitForResponse(response => taskRequest(response.request(), keysId, false)),
+      retry.press('Enter'),
+    ]);
+    assert.equal((await accepted(retried)).operation_id, filteredTickId);
+    await accepted(reversed);
+    await frame.getByRole('heading', { name: 'Tasks · 1 open' }).waitFor();
+    assert.equal(await keys.isChecked(), false);
+  } finally {
+    discard.resolve();
+    await page.unroute('**/api/command', loseFilteredTick);
+  }
+
+  const changedView = await control({ method: 'wiki_checklist_timeline', page: data.page, revision: 2 });
   assert.equal(changedView.status, 'committed');
   const timeline = frame.locator('.wiki-timeline');
   await timeline.getByRole('button', { name: 'Confirm the final permit', exact: true }).waitFor();

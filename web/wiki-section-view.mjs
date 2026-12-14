@@ -89,7 +89,7 @@ export class WikiSectionView {
     const rows = append ? [...this.items, ...items] : items;
     const now = view.kind === 'timeline' || view.kind === 'checklist' ? new Date() : null;
     const today = now && Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-    const snapshot = JSON.stringify([view, rows, next_cursor, today]);
+    const snapshot = JSON.stringify([view, rows, next_cursor, today, this.controls?.snapshot?.()]);
     if (snapshot !== this.snapshot) {
       this.snapshot = snapshot;
       this.view = view;

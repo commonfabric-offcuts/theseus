@@ -1103,10 +1103,14 @@ def main():
                         answer = command("knowledge.supersede", "checklist-correct-task", {
                             "subject": words, "words": words, "sources": [{"kind": "message", "ref": request["source"]}],
                         }, {"fact_id": request["fact"]}, {"fact_revision": request["revision"]})
+                    elif "--wiki-checklist-fixture" in sys.argv and request["method"] == "wiki_checklist_open_only":
+                        answer = command("knowledge.page_view_set", "checklist-open-only", {
+                            "section": "Tasks", "kind": "checklist", "order": "due", "filter": {"done": False},
+                        }, {"page_id": request["page"]}, {"view_revision": 1})
                     elif "--wiki-checklist-fixture" in sys.argv and request["method"] == "wiki_checklist_timeline":
                         answer = command("knowledge.page_view_set", "checklist-timeline", {
                             "section": "Tasks", "kind": "timeline", "order": "date",
-                        }, {"page_id": request["page"]}, {"view_revision": 1})
+                        }, {"page_id": request["page"]}, {"view_revision": request.get("revision", 1)})
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_setup":
                         from fixtures.wiki_timeline_1012 import setup
                         answer = setup(command, path, request["day"], on_team("wiki-timeline"), actor)
