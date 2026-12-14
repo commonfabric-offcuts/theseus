@@ -210,6 +210,52 @@ class WikiViewsCase(ReaderCase):
         self.rejected(rename, "FIELD_OCCUPIED")
         self.committed(self.command("knowledge.page_rename", {"name": "Quotes log"}, {"page_id": self.page}))
 
+    def test_question_controls_follow_the_record_and_page_slots(self):
+        self.committed(self.setting("table", "Quotes", rows="records", columns=["Status"]))
+        seed = self.fact(self.page, "Birch", "Quotes", "Status", value="Old", cardinality="one")
+        self.committed(self.command("knowledge.retire", {}, {"fact_id": seed}, {"fact_revision": 2}))
+
+        def question(subject, section):
+            offered = self.committed(self.command("knowledge.propose", {
+                "kind": "question", "subject": subject, "words": "Is this quote ready?",
+                "why": "The status is missing", "source": {"kind": "message", "ref": self.opening["id"]},
+                "placement": {"page_id": self.page, "field": "Status", "section": section},
+            }, {"wiki_id": self.wiki, "topic_id": "t1"}, actor="agent-a"))["fact_id"]
+            self.committed(self.command("knowledge.record_proposed", {
+                "facts": [{"fact_id": offered, "fact_revision": 1}],
+            }, {"wiki_id": self.wiki}))
+            return offered
+
+        acme = question("Acme", "Quotes")
+        birch = question("Birch Supply", "Quotes")
+        page_question = question("Field log", "About")
+        birch_value = self.fact(self.page, "  BIRCH  Supply ", "Quotes", "Status", value="Ready")
+        scope = {"wiki_id": self.wiki, "page_id": self.page}
+
+        def check_options():
+            facts = self.store.view("owner", "knowledge_page", scope)["items"]
+            options = {row["fact_id"]: row["answer_options"] for row in facts if row["kind"] == "question"}
+            self.assertEqual(options, {
+                acme: {"inline": True, "existing": False},
+                birch: {"inline": False, "existing": True},
+                page_question: {"inline": True, "existing": False},
+            })
+            for fact_id, candidates in ((acme, []), (birch, [birch_value]), (page_question, [])):
+                with self.subTest(fact_id=fact_id):
+                    rows = self.store.view("owner", "knowledge_question_answers", dict(scope, fact_id=fact_id))["items"]
+                    self.assertEqual([row["fact_id"] for row in rows], candidates)
+
+        check_options()
+        self.assertTrue(self.committed(self.setting("timeline", "Quotes", expected=1))["view"]["record_section"])
+        check_options()
+
+        answer = self.committed(self.command("knowledge.supersede", {
+            "kind": "fact", "subject": "Acme", "words": "Acme is preparing.", "sources": [],
+        }, {"fact_id": acme}, {"fact_revision": 2}))["fact_id"]
+        self.assertEqual(dict(self.sql("SELECT id,state FROM knowledge_facts WHERE id IN (?,?,?)",
+                                      (acme, birch_value, answer))),
+                         {acme: "superseded", birch_value: "current", answer: "current"})
+
     def test_record_and_undo_replace_only_the_same_normalized_subject(self):
         self.committed(self.setting("table", "Quotes", rows="records", columns=["Status"]))
         acme = self.fact(self.page, "Acme", "Quotes", "Status", value="Waiting", cardinality="one")
