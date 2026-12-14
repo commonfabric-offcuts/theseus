@@ -87,6 +87,7 @@ export class FolderSelection {
       this.identity = identity;
       this.pending = this.completed = this.undoNotice = null;
       this.busy = false;
+      this.anchor = null;
       this.clear();
       if (identity) this.restore();
     }
@@ -219,7 +220,11 @@ export class FolderSelection {
       return toggle || range;
     }
     event?.preventDefault();
-    if (!toggle && !range) { this.clear(); return true; }
+    if (!toggle && !range) {
+      this.anchor = { outcome, link };
+      this.clear();
+      return true;
+    }
     if (!hasPlacement(item)) return true;
     if (!sameSurface) {
       this.cancelRename?.();
@@ -313,7 +318,7 @@ export class FolderSelection {
   }
 
   begin() {
-    this.anchor = null;
+    // Opening a topic keeps its clicked row as the range anchor while that row is drawn.
     this.dialog?.close();
     this.cancelRename?.();
     this.dismissUndo?.();

@@ -119,6 +119,27 @@ try {
     await page.keyboard.press('Escape');
     await assertPicked([]);
     assert.equal(new URL(page.url()).searchParams.get('topic'), a);
+
+    await top(b).click({ modifiers: [mod] });
+    await assertPicked([b]);
+    await top(c).click();
+    await assertPicked([]);
+    await top(c).click({ modifiers: ['Shift'] });
+    await assertPicked([c]);
+    assert.equal(new URL(page.url()).searchParams.get('topic'), a);
+    await page.keyboard.press('Escape');
+
+    await top(b).click();
+    await page.waitForURL(url => url.searchParams.get('topic') === b);
+    await top(b).and(outcome.locator('[aria-current=page]')).waitFor();
+    await ready();
+    await top(c).click({ modifiers: ['Shift'] });
+    await assertPicked([b, c]);
+    await page.keyboard.press('Escape');
+    await top(a).click();
+    await page.waitForURL(url => url.searchParams.get('topic') === a);
+    await top(a).and(outcome.locator('[aria-current=page]')).waitFor();
+    await ready();
   };
   const drag = async (from, to, kind = 'move') => {
     const start = await from.boundingBox();
