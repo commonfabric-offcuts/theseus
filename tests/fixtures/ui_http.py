@@ -1351,7 +1351,7 @@ def main():
                             command, request["page"], request.get("key", "agent"),
                             request.get("section", "Water levels"),
                             request.get("words", "The marker reads 34 cm at ebb."), sender=request["keeper"],
-                            at=request.get("at"),
+                            at=request.get("at"), kind=request.get("kind", "fact"),
                         )
                     elif "--wiki-research-sections-fixture" in sys.argv and request["method"] == "wiki_research_sections_note":
                         from fixtures.research_home_sections_1153 import save_note

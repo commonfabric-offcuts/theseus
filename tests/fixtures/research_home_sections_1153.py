@@ -5,9 +5,9 @@ from unittest.mock import patch
 from fixtures.wiki_research_home_1028 import research_home_fixture
 
 
-def add_section_fact(command, home, key, section, words, *, sender=None, at=None, **options):
+def add_section_fact(command, home, key, section, words, *, sender=None, at=None, kind="fact", **options):
     fact = command("knowledge.add", "1153-add-" + key, {
-        "subject": words, "words": words, "sources": [],
+        "kind": kind, "subject": words, "words": words, "sources": [],
     }, {"topic_id": "t1"}, sender=sender)["result"]
     args = {"page_id": home, "section": section, "field": "Finding", **options}
     target = {"fact_id": fact["fact_id"]}

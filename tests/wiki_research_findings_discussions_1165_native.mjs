@@ -24,6 +24,10 @@ try {
     page: seeded.home, section: 'Findings', words, keeper: seeded.keeper });
   const earlyFinding = 'Sandpipers arrive in the early morning.';
   const early = await addFinding('seed-discussed-finding', earlyFinding);
+  const sectionQuestion = await control({ method: 'wiki_research_sections_add', key: 'seed-section-question',
+    page: seeded.home, section: 'Findings', words: 'Does this also happen on the west shore?',
+    kind: 'question', keeper: seeded.keeper });
+  assert.equal(sectionQuestion.changed, true);
   const post = (key, ref, body, replyTo) => control({ method: 'agent_message', operation_id: key,
     sender: seeded.keeper, whole_topic: true, body, post_args: { subjects: [{ kind: 'fact', ref }],
       ...(replyTo ? { reply_to: replyTo, reply_without_quote: 'Answering the whole finding question.' }
@@ -75,6 +79,8 @@ try {
   const countButton = id => findings.locator(`.wiki-discussion-button[data-subject="fact:${id}"]`);
   const inline = countButton(ref);
   await countButton(early.fact_id).filter({ hasText: '💬 1' }).waitFor();
+  await countButton(sectionQuestion.fact_id).waitFor();
+  assert.equal(await countButton(sectionQuestion.fact_id).textContent(), '💬');
   assert.equal(await inline.isVisible(), false, 'quiet finding marks stay out of the paragraph');
   assert.equal(reads.filter(call => call.name === 'knowledge_subject_messages').length, 0);
   const batches = reads.filter(call => call.name === 'knowledge_page_discussion_counts' &&
