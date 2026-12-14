@@ -15,7 +15,7 @@ let browser;
 try {
   const { origin } = await control({ method: 'ready' });
   const { name, project_name: projectName, owner, health, page: pageId, file_refs: fileRefs } = await control({
-    method: 'wiki_frame_setup', discussions: true,
+    method: 'wiki_frame_setup', discussions: true, paged_discussions: true,
   });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
@@ -418,6 +418,35 @@ try {
   await reader.getByRole('tab', { name: /^Knowledge/ }).click();
   await reader.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
   const paper = reader.locator('.wiki-page-frame');
+  await paper.getByRole('button', { name: 'Harbor grass New', exact: true }).click();
+  const factRows = paper.locator('[data-fact-row]');
+  const moreFacts = paper.getByRole('button', { name: 'More facts', exact: true });
+  await moreFacts.waitFor();
+  assert.equal(await factRows.count(), 20);
+  await moreFacts.click();
+  const laterRow = factRows.nth(20);
+  await laterRow.waitFor();
+  const firstRow = factRows.first();
+  const discussionButton = row => row.locator('.wiki-discussion-button');
+  assert.equal(await discussionButton(laterRow).textContent(), '💬');
+  await discussionButton(firstRow).click();
+  const keptComposer = paper.getByRole('textbox', { name: /^Reply about/ });
+  await keptComposer.fill('Keep this draft while a teammate posts.');
+  const firstNode = await firstRow.elementHandle();
+  const laterNode = await laterRow.elementHandle();
+  const composerNode = await keptComposer.elementHandle();
+  for (const row of [firstRow, laterRow]) {
+    const posted = await control({ method: 'wiki_frame_discuss', fact_id: await row.getAttribute('data-fact-row') });
+    assert.equal(posted.status, 'committed', JSON.stringify(posted));
+  }
+  await firstRow.locator('.wiki-discussion-button[title="1 discussion"]').waitFor();
+  await laterRow.locator('.wiki-discussion-button[title="1 discussion"]').waitFor();
+  assert.equal(await firstRow.evaluate((row, before) => row === before, firstNode), true);
+  assert.equal(await laterRow.evaluate((row, before) => row === before, laterNode), true);
+  assert.equal(await keptComposer.evaluate((box, before) => box === before &&
+    box.textContent === 'Keep this draft while a teammate posts.', composerNode), true);
+  await keptComposer.fill('');
+  await keptComposer.press('Escape');
   await paper.getByRole('button', { name: name + ' New', exact: true }).click();
   assert.equal(await paper.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(247, 244, 238)');
   await paper.getByRole('button', { name: 'Fields', exact: true }).click();

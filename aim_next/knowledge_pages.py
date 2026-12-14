@@ -5,7 +5,7 @@ import sqlite3
 import time
 import uuid
 
-from .contract import Refusal, _bounded_page, _identifier, _json, _page_size
+from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size
 from .delivery import _now_ms
 from .data_subjects import fact_thread_counts
 from .invite import name_key
@@ -332,6 +332,22 @@ class WikiPages(WikiNotes):
 
         return _bounded_page({"instance_id": self.instance_id, "page": dict(page)}, rows, limit, project,
                              lambda row: [row["state"], row["section"], row["created_ms"], row["fact_id"]])
+
+    def _view_knowledge_page_discussion_counts(self, db, actor, args):
+        page = self._wiki_frame_page(db, actor, args.get("wiki_id"), args.get("page_id"))
+        refs = args.get("refs")
+        limit = LIMITS["knowledge_subject_refs"]
+        if not isinstance(refs, list) or len(refs) > limit:
+            raise Refusal("INVALID_ARGUMENT", f"Discussion counts take up to {limit} fact refs")
+        refs = list(dict.fromkeys(_identifier(ref, "fact ref") for ref in refs))
+        readable = [row[0] for row in db.execute(
+            "SELECT f.id FROM json_each(?) requested CROSS JOIN knowledge_facts f ON f.id=requested.value "
+            "WHERE f.about=? AND f.workspace_id=? AND f.state='current'",
+            (json.dumps(refs), page["id"], page["workspace_id"]),
+        )] if refs else []
+        threads = fact_thread_counts(db, actor, page["workspace_id"], readable)
+        return {"instance_id": self.instance_id, "page_id": page["id"],
+                "counts": {ref: threads.get(ref, 0) for ref in readable}}
 
     def _view_knowledge_page_kinds(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))

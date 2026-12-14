@@ -137,6 +137,30 @@ class WikiPageFrameCase(ReaderCase):
         destination = view('agent-a', 'knowledge_subject_destination', {'topic_id': 't1', **subject})['destination']
         self.assertEqual((destination['wiki']['id'], destination['page_id'], destination['section']), (wiki, page, 'Health'))
 
+    def test_page_discussion_counts_are_bounded_and_scoped_to_current_placements(self):
+        wiki = self.make_wiki('Harbor Field Guide')
+        page = self.make_page('t1', 'Harbor')
+        another = self.make_page('t1', 'West Pier')
+        self.put_pages(wiki, [page])
+        discussed = self.add_fact('t1', page, 'Health', 2)
+        quiet = self.add_fact('t1', page, 'About', 3)
+        retired = self.add_fact('t1', page, 'About', 4)
+        elsewhere = self.add_fact('t1', another, 'About', 5)
+        self.committed(self.command('knowledge.retire', target={'fact_id': retired}, expected={'fact_revision': 2}))
+        self.committed(self.command('message.post', {
+            'body': 'Opening a discussion', 'subjects': [{'kind': 'fact', 'ref': discussed}],
+        }, {'topic_id': 't1'}))
+        refs = [quiet, discussed, retired, elsewhere, 'missing', discussed]
+        args = {'wiki_id': wiki, 'page_id': page, 'refs': refs}
+        view = self.store.view
+        answer = view('agent-a', 'knowledge_page_discussion_counts', args)
+        self.assertEqual(answer['page_id'], page)
+        self.assertEqual(answer['counts'], {discussed: 1, quiet: 0})
+        self.rejected(view('agent-a', 'knowledge_page_discussion_counts', dict(args, refs=refs * 10)),
+                      'INVALID_ARGUMENT')
+        self.rejected(view('agent-a', 'knowledge_page_discussion_counts', dict(args, page_id=another)),
+                      'FORBIDDEN')
+
     def test_sections_page_in_first_use_order_and_filter_current_facts(self):
         wiki = self.make_wiki('Harbor Field Guide')
         page = self.make_page('t1', 'Harbor')

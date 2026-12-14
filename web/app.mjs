@@ -3613,6 +3613,11 @@ function wikiDiscussionControls(current) {
       return card;
     },
     changed: () => freshness?.request(),
+    refreshCounts: () => {
+      if (!current() || !freshness) return;
+      freshness.invalidate('wiki_discussions', 0, true);
+      void freshness.request({ changes: false });
+    },
     retire: writer => {
       const editor = writer.inline?.editors.reply;
       const uploads = editor && writer.sessionFor(editor).uploads;

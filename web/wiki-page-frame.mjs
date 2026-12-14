@@ -636,6 +636,8 @@ export class WikiPageFrame {
       clear();
     }
     const page = this.page, section = this.section;
+    const discussionRefresh = this.discussionRefresh;
+    const countedAt = this.discussions?.nextCountRead();
     const status = this.node('p', 'knowledge-status', 'Loading facts…');
     status.setAttribute('role', 'status');
     if (!refresh) list.append(status);
@@ -649,7 +651,7 @@ export class WikiPageFrame {
       if (!cursor) {
         const snapshot = JSON.stringify([answer.items.map(({ thread_count, ...fact }) => fact), answer.next_cursor]);
         if (refresh && !cancelledMore && !this.sectionHasLaterPage && snapshot === this.sectionSnapshot) {
-          for (const fact of answer.items) this.updateFactDiscussion(fact);
+          for (const fact of answer.items) this.updateFactDiscussion(fact, countedAt);
           if (this.card.cardSnapshot) await this.card.rereadCard(read);
           return;
         }
@@ -661,7 +663,7 @@ export class WikiPageFrame {
       status.remove();
       for (const fact of answer.items) {
         const duplicate = list.querySelector(`[data-fact-row="${CSS.escape(fact.fact_id)}"]`);
-        if (duplicate) this.updateFactDiscussion(fact);
+        if (duplicate) this.updateFactDiscussion(fact, countedAt);
         else list.append(this.paintFactRow(fact));
       }
       if (answer.next_cursor) {
@@ -669,6 +671,10 @@ export class WikiPageFrame {
         list.append(more);
       } else if (!placed && !cursor && !answer.items.length && !list.childElementCount) {
         list.append(this.node('p', 'knowledge-status', 'No facts in this section.'));
+      }
+      if (this.discussions && discussionRefresh !== this.discussionRefresh && answer.items.length) {
+        // A topic update can arrive before these rows are appended.
+        this.discussions.controls.refreshCounts?.();
       }
       if (refresh && this.card.cardSnapshot) await this.card.rereadCard(read);
     } catch (error) {
@@ -732,10 +738,10 @@ export class WikiPageFrame {
     return item;
   }
 
-  updateFactDiscussion(fact) {
+  updateFactDiscussion(fact, countedAt) {
     if (!this.discussions) return;
     const button = this.factList().querySelector(`[data-subject="fact:${CSS.escape(fact.fact_id)}"]`);
-    if (button) this.discussions.paintCount(button, fact.thread_count, fact.field ?? fact.subject);
+    if (button) this.discussions.paintCount(button, fact.thread_count, fact.field ?? fact.subject, countedAt);
   }
 
   factList() {
@@ -845,13 +851,29 @@ export class WikiPageFrame {
   async refreshDiscussions(read) {
     if (!this.active() || !this.page || !this.discussions) return;
     const { page, section } = this;
-    const current = () => this.active() && this.page === page && this.section === section;
+    const list = this.factList();
+    const request = this.discussionRefresh = Symbol();
+    const current = () => this.active() && this.page === page && this.section === section &&
+      this.factList() === list && this.discussionRefresh === request;
+    const rows = new Map([...list.querySelectorAll('[data-fact-row]')].map(row => [row.dataset.factRow, row]));
+    const refs = [...rows.keys()];
+    const batchSize = this.discussions.countBatchSize;
     try {
-      const answer = await read('knowledge_page', {
-        wiki_id: this.wiki.id, page_id: page.id, section, discussions: true,
-      });
-      if (!current() || answer.page.id !== page.id) return;
-      for (const fact of answer.items) this.updateFactDiscussion(fact);
+      for (let start = 0; start < Math.max(1, refs.length); start += batchSize) {
+        const countedAt = this.discussions.nextCountRead();
+        const answer = await read('knowledge_page_discussion_counts', {
+          wiki_id: this.wiki.id, page_id: page.id, refs: refs.slice(start, start + batchSize),
+        });
+        if (!current() || answer.page_id !== page.id) return;
+        for (const [ref, count] of Object.entries(answer.counts)) {
+          const row = rows.get(ref);
+          if (!row || !list.contains(row)) continue;
+          const button = row.querySelector('.wiki-discussion-button');
+          if (button) this.discussions.paintCount(
+            button, count, row.querySelector('.wiki-field-label').textContent, countedAt,
+          );
+        }
+      }
       await this.discussions.refreshFileCounts();
     } catch (error) {
       if (!current()) return;

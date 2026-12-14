@@ -1047,6 +1047,15 @@ def main():
                                         "page_id": pages[kind], "field": words, "section": "About",
                                     }, {"fact_id": value["fact_id"]},
                                         {"fact_revision": value["fact_revision"]})
+                        if request.get("paged_discussions"):
+                            for index in range(21):
+                                label = f"Grass observation {index + 1}"
+                                fact = command("knowledge.add", f"wiki-paged-fact-{index}", {
+                                    "subject": label, "words": label, "sources": [],
+                                }, topic)["result"]
+                                command("knowledge.place", f"wiki-paged-place-{index}", {
+                                    "page_id": pages["Plant"], "field": label, "section": "About",
+                                }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                         answer = {"wiki": wiki, "page": pages["Person"], "name": name, "project_name": project_name,
                                   "owner": actor, "health": facts["Health"], "file_refs": file_refs}
                         if request.get("notes"):
@@ -1068,6 +1077,11 @@ def main():
                                 }, {"wiki_id": wiki, "topic_id": "t1"}, sender=agent)
                                 assert result["status"] == "committed", result
                             answer.update(note=note, notes_page=page, line=line)
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_discuss":
+                        answer = command("message.post", "wiki-paged-reply-" + request["fact_id"], {
+                            "body": "Another participant added a discussion.",
+                            "subjects": [{"kind": "fact", "ref": request["fact_id"]}],
+                        }, {"topic_id": "t1"})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_correct":
                         answer = command("knowledge.supersede", "wiki-frame-correct", {
                             "subject": "Vet", "words": "Harbor health checked again", "sources": [],

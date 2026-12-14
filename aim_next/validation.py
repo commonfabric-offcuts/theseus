@@ -329,6 +329,7 @@ VIEWS = {
     "knowledge_subject_counts": {"topic_id", "kind", "refs"},
     "knowledge_subject_destination": {"topic_id", "kind", "ref"},
     "knowledge_page": {"page_id", "wiki_id", "section", "history", "discussions", "fact_id", "cursor", "limit"},
+    "knowledge_page_discussion_counts": {"wiki_id", "page_id", "refs"},
     "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit"},
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
     "knowledge_page_mentions_in": {"page_id", "cursor", "limit"},

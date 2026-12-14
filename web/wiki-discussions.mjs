@@ -3,13 +3,24 @@ import { InlineComposer } from './inline-composer.mjs';
 import { cloneInlineReply } from './card-replies.mjs';
 
 const pageSize = 16;
-const fileBatchSize = 50;
+const fallbackCountBatchSize = 50;
 
 export class WikiDiscussions {
   constructor(frame, controls) {
     this.frame = frame;
     this.controls = controls;
     this.fileSubjects = new WeakMap();
+    this.countVersions = new WeakMap();
+    this.countReadVersion = 0;
+  }
+
+  get countBatchSize() {
+    return this.frame.writing?.bootstrap?.limits?.knowledge_subject_refs ?? fallbackCountBatchSize;
+  }
+
+  nextCountRead() {
+    this.countReadVersion += 1;
+    return this.countReadVersion;
   }
 
   attach(row, subject) {
@@ -58,11 +69,13 @@ export class WikiDiscussions {
       if (!files.has(subject.ref)) files.set(subject.ref, []);
       files.get(subject.ref).push([button, subject.label]);
     }
+    const batchSize = this.countBatchSize;
     for (const [topicId, files] of groups) {
       const refs = [...files.keys()];
-      for (let start = 0; start < refs.length; start += fileBatchSize) {
+      for (let start = 0; start < refs.length; start += batchSize) {
         if (!current()) return;
-        const batch = refs.slice(start, start + fileBatchSize);
+        const batch = refs.slice(start, start + batchSize);
+        const countedAt = this.nextCountRead();
         let counts;
         try {
           const result = await frame.view('knowledge_subject_counts', {
@@ -79,7 +92,7 @@ export class WikiDiscussions {
           const readable = Number.isSafeInteger(count) && count >= 0;
           for (const [button, label] of files.get(ref)) {
             if (!button.isConnected) continue;
-            if (readable) this.paintCount(button, count, label);
+            if (readable) this.paintCount(button, count, label, countedAt);
             button.hidden = !readable;
             if (!readable && this.active?.button === button) this.close();
           }
@@ -95,7 +108,9 @@ export class WikiDiscussions {
     }
   }
 
-  paintCount(button, count, label) {
+  paintCount(button, count, label, countedAt = this.nextCountRead()) {
+    if (countedAt < (this.countVersions.get(button) ?? 0)) return;
+    this.countVersions.set(button, countedAt);
     const words = count ? '💬 ' + count : '💬';
     const name = 'Discuss ' + label;
     const title = count ? `${count} ${count === 1 ? 'discussion' : 'discussions'}` : 'Start a discussion';
@@ -200,6 +215,7 @@ export class WikiDiscussions {
     const { frame } = this;
     const { subject, abort, current, list, status, button } = active;
     const request = active.request = Symbol();
+    const countedAt = this.nextCountRead();
     const matches = () => current() && active.request === request;
     try {
       const answer = await frame.view('knowledge_subject_messages', {
@@ -217,7 +233,7 @@ export class WikiDiscussions {
         item.subjects?.some(item => item.kind === subject.kind && item.ref === subject.ref));
       if (!cursor) {
         list.replaceChildren();
-        this.paintCount(button, answer.thread_count, subject.label);
+        this.paintCount(button, answer.thread_count, subject.label, countedAt);
       }
       const cards = readable.sort((a, b) => a.seq - b.seq).map(item => this.controls.message(item));
       list.prepend(...cards);

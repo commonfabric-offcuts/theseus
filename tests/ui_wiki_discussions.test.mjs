@@ -116,3 +116,24 @@ test('a refresh keeps the selected discussion section beyond the loaded section 
   assert.equal(frame.section, 'Later notes');
   assert.deepEqual(frame.sections, ['About', 'Later notes']);
 });
+
+test('an older discussion read cannot reset a newer fact badge', async () => {
+  let finishRead;
+  const discussion = new WikiDiscussions({
+    view: () => new Promise(resolve => { finishRead = resolve; }),
+  }, {});
+  const button = {
+    getAttribute: () => '', setAttribute: () => {}, toggleAttribute: () => {},
+  };
+  const active = {
+    subject: { ref: 'fact-1', kind: 'fact', topicId: 't1', label: 'Survey' },
+    button, abort: new AbortController(), current: () => true, status: {},
+    list: { replaceChildren: () => {}, prepend: () => {}, querySelector: () => null },
+  };
+  const loading = discussion.load(active);
+  discussion.paintCount(button, 1, 'Survey');
+  finishRead({ topic_id: 't1', kind: 'fact', ref: 'fact-1', items: [], thread_count: 0 });
+  await loading;
+  assert.equal(button.textContent, '💬 1');
+  assert.equal(active.status.textContent, '');
+});
