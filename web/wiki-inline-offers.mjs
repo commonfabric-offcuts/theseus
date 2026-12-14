@@ -1,3 +1,7 @@
+import { wikiTextPress } from './wiki-section-facts.mjs';
+
+const offerSnapshot = (facts, cursor) => JSON.stringify([facts.map(({ fact_id, words }) => [fact_id, words]), cursor]);
+
 export async function readPlacedProposals(read, wikiId, placement, options = {}) {
   const result = await read('knowledge_proposed', { wiki_id: wikiId, placement, ...options });
   if (result.wiki_id !== wikiId || result.partial || result.placement?.page_id !== placement.page_id ||
@@ -7,42 +11,60 @@ export async function readPlacedProposals(read, wikiId, placement, options = {})
   return result;
 }
 
+export function placeWikiInlineOffers(frame, list, host = list.querySelector('.wiki-inline-offers')) {
+  if (!host) return;
+  const paragraph = !frame.fieldMode && list.querySelector(
+    ':scope > .wiki-section-reading > .wiki-section-prose > .wiki-prose-paragraph:last-child:not([data-own-lines])');
+  const parent = paragraph || list;
+  if (host === parent.lastElementChild) return;
+  const focused = frame.doc.activeElement;
+  parent.append(host);
+  if (host.contains(focused)) focused.focus({ preventScroll: true });
+}
+
 export async function refreshWikiInlineOffers(frame, list, placement, read, current) {
-  const previous = list.querySelector(':scope > .wiki-inline-offers');
+  const previous = list.querySelector('.wiki-inline-offers');
   if (!frame.proposals || !frame.proposedCount) {
     if (previous && await frame.canPaintWikiList(list, current)) previous.remove();
     return;
   }
   const wikiId = frame.wiki.id;
-  let answer;
+  const facts = [];
+  let cursor = null, pages = 0;
   try {
-    answer = await readPlacedProposals(read, wikiId, placement);
+    do {
+      const answer = await readPlacedProposals(read, wikiId, placement, cursor ? { cursor } : {});
+      if (!await frame.canPaintWikiList(list, current)) return;
+      facts.push(...answer.groups.flatMap(group => group.facts));
+      cursor = answer.next_cursor;
+      pages += 1;
+    } while (cursor && pages < (previous?.wantedPages ?? 1));
   } catch {
     // Keep the previous visible result while the next Wiki refresh retries the read.
     return;
   }
-  if (!await frame.canPaintWikiList(list, current)) return;
-  const facts = answer.groups.flatMap(group => group.facts);
-  if (!facts.length && !answer.next_cursor) {
+  if (!facts.length && !cursor) {
     previous?.remove();
     return;
   }
-  const snapshot = JSON.stringify([facts.map(({ fact_id, words }) => [fact_id, words]), answer.next_cursor]);
-  if (previous?.dataset.snapshot === snapshot) return;
-  const host = frame.node('div', 'wiki-inline-offers');
+  const snapshot = offerSnapshot(facts, cursor);
+  if (previous?.dataset.snapshot === snapshot) {
+    placeWikiInlineOffers(frame, list, previous);
+    return;
+  }
+  const host = frame.node('span', 'wiki-inline-offers');
   host.dataset.snapshot = snapshot;
+  host.wantedPages = pages;
   const focusId = previous?.contains(frame.doc.activeElement) && frame.doc.activeElement.dataset.proposalId;
   const append = items => {
     for (const fact of items) {
-      const line = frame.node('p', 'wiki-prose-paragraph');
-      const button = frame.button('', () => frame.openProposed({
+      const button = wikiTextPress(frame, 'wiki-inline-offer', '', () => frame.openProposed({
         focus: { placement, factId: fact.fact_id },
-      }), 'wiki-inline-offer');
+      }));
       button.dataset.proposalId = fact.fact_id;
       button.append(frame.node('span', 'wiki-inline-offer-words', fact.words), ' ',
-        frame.node('span', 'wiki-inline-offer-label', 'proposed'));
-      line.append(button);
-      host.append(line);
+        frame.node('small', 'wiki-fact-status', 'Proposed'));
+      host.append(button, ' ');
     }
   };
   const pageIsCurrent = () => frame.active() && host.isConnected &&
@@ -51,12 +73,17 @@ export async function refreshWikiInlineOffers(frame, list, placement, read, curr
     if (!cursor) return;
     const button = frame.button('More inline proposals', async () => {
       button.disabled = true;
+      host.wantedPages = Math.max(host.wantedPages, pages + 1);
       try {
         const result = await readPlacedProposals((name, args) =>
           frame.view(name, args, frame.pageAbort.signal, pageIsCurrent), wikiId, placement, { cursor });
         if (!pageIsCurrent()) return;
+        const next = result.groups.flatMap(group => group.facts);
+        pages += 1;
+        facts.push(...next);
+        host.dataset.snapshot = offerSnapshot(facts, result.next_cursor);
         button.remove();
-        append(result.groups.flatMap(group => group.facts));
+        append(next);
         more(result.next_cursor);
       } catch {
         if (pageIsCurrent()) button.disabled = false;
@@ -65,8 +92,8 @@ export async function refreshWikiInlineOffers(frame, list, placement, read, curr
     host.append(button);
   };
   append(facts);
-  more(answer.next_cursor);
-  if (previous) previous.replaceWith(host);
-  else list.insertBefore(host, list.querySelector(':scope > .wiki-validation-key'));
+  more(cursor);
+  previous?.remove();
+  placeWikiInlineOffers(frame, list, host);
   if (focusId) host.querySelector(`[data-proposal-id="${CSS.escape(focusId)}"]`)?.focus({ preventScroll: true });
 }

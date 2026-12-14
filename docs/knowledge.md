@@ -403,7 +403,9 @@ in the device journal for readback.
 `knowledge_page` takes `page_id` and returns `page` plus paged `items`
 with the readable fact values and their revisions. Each item includes
 `date_ms` (milliseconds or null) and `validation_status` (`unchecked`,
-`validated`, or `disputed`). The default includes current facts. Pass
+`validated`, or `disputed`). Reads with `wiki_id` or `pinned: true`
+also return the saved `unchecked` note when it has words. The Wiki shows it
+alongside a fact whose validation status is `unchecked`. The default includes current facts. Pass
 `disputed: true` to include disputed facts, or `history: true` to include
 disputed, replaced, retired, and set-aside facts. A fact's `names` array contains
 only its explicitly marked names, in supplied order, with `{name, page_id}`

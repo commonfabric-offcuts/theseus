@@ -112,6 +112,25 @@ class WikiPageFrameCase(ReaderCase):
         self.sql("DELETE FROM workspace_members WHERE workspace_id='w2' AND actor_id='agent-a'")
         self.rejected(view('agent-a', 'knowledge_page_destination', args), 'FORBIDDEN')
 
+    def test_wiki_page_and_pinned_reads_return_the_saved_unchecked_note(self):
+        wiki = self.make_wiki('Harbor records')
+        page = self.make_page('t1', 'Harbor')
+        self.put_pages(wiki, [page])
+        fact = self.committed(self.command('knowledge.add', {
+            'subject': 'Service life', 'words': 'The deck will last about ten more years.',
+            'unchecked': 'Estimate, not checked', 'sources': [],
+        }, {'topic_id': 't1'}))
+        placed = self.place_fact(fact['fact_id'], fact['fact_revision'], page, 'About', 10)
+        view = self.store.view
+        args = {'page_id': page, 'section': 'About'}
+        self.assertNotIn('unchecked', view('agent-a', 'knowledge_page', args)['items'][0])
+        self.assertEqual(view('agent-a', 'knowledge_page', dict(args, wiki_id=wiki))['items'][0]['unchecked'],
+                         'Estimate, not checked')
+        self.committed(self.command('knowledge.pin', {'pinned': True}, {'fact_id': fact['fact_id']},
+                                    {'fact_revision': placed['fact_revision']}))
+        self.assertEqual(view('agent-a', 'knowledge_page', dict(args, pinned=True))['items'][0]['unchecked'],
+                         'Estimate, not checked')
+
     def test_batch_discussion_counts_match_visible_joined_threads_and_resolve_location(self):
         wiki = self.make_wiki('Harbor Field Guide')
         page = self.make_page('t1', 'Harbor')

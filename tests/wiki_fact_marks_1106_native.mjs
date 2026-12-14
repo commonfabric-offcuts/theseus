@@ -46,17 +46,32 @@ try {
     const nameLink = prose.getByRole('link', { name: 'Outer Pier' });
     const ownFact = prose.getByRole('button', { name: 'View fact: Outer Pier guides boats into harbor.' });
     await nameLink.waitFor();
-    assert.equal(await nameLink.evaluate(node => getComputedStyle(node).textDecorationStyle), 'solid');
-    const underline = await prose.locator('[data-wiki-validation=unchecked]').first().evaluate(node => ({
-      line: getComputedStyle(node).textDecorationLine, style: getComputedStyle(node).textDecorationStyle,
-    }));
-    assert.deepEqual(underline, { line: 'underline', style: 'dotted' });
+    const underline = await nameLink.evaluate(node => {
+      const css = getComputedStyle(node);
+      return { line: css.textDecorationLine, style: css.textDecorationStyle, colored: css.textDecorationColor !== css.color };
+    });
+    assert.deepEqual(underline, { line: 'underline', style: 'solid', colored: true });
+    const plain = prose.getByRole('button', { name: 'Spare fuel is stored inland.', exact: true });
+    assert.equal(await plain.getAttribute('data-wiki-validation'), null);
+    assert.equal(await plain.evaluate(node => getComputedStyle(node).textDecorationLine), 'none');
+    assert.equal(await plain.locator('.wiki-fact-status').count(), 0);
+    const note = prose.getByText('Estimate, not checked', { exact: true });
+    await note.waitFor();
+    assert.equal(await note.evaluate(node => node.previousSibling.textContent), ' ');
+    const together = prose.locator('.wiki-prose-paragraph').filter({
+      has: page.getByRole('button', { name: 'The café reopens in April. Proposed', exact: true }),
+    });
+    await together.getByText('Disputed', { exact: true }).waitFor();
+    assert.equal(await frame.locator('.wiki-validation-key').count(), 0);
+    if (phone) await together.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(output, `${look}-${width}-inline-marks.png`), animations: 'disabled' });
     await press(ownFact);
     const card = frame.getByRole('dialog', { name: 'Fact card' });
     await card.getByText(/guides boats into harbor/).waitFor();
     await press(card.getByRole('button', { name: 'Close', exact: true }));
-    const key = frame.locator('.wiki-validation-key');
-    assert.deepEqual(await key.locator('span').allTextContents(), ['Not checked', 'Disputed']);
+    await press(note);
+    await card.getByText('The deck will last about ten more years', { exact: true }).waitFor();
+    await press(card.getByRole('button', { name: 'Close', exact: true }));
     if (phone) {
       for (const target of [nameLink, ownFact]) {
         const { width, height } = await target.boundingBox();
@@ -67,7 +82,11 @@ try {
       let answer;
       const holdDestination = new Promise(resolve => { answer = resolve; });
       const closingRead = async route => {
-        if (call(route.request())?.name !== 'knowledge_page_destination') return route.continue();
+        const request = call(route.request());
+        if (request?.name !== 'knowledge_page_destination' && !(request?.name === 'knowledge_proposed' &&
+            request.args.placement?.page_id === seeded.page && request.args.placement.section === 'About')) {
+          return route.continue();
+        }
         const response = await route.fetch();
         await holdDestination;
         return route.fulfill({ response });
@@ -75,6 +94,7 @@ try {
       await page.route('**/api/view', closingRead);
       await nameLink.scrollIntoViewIfNeeded();
       const original = await nameLink.elementHandle();
+      const offer = await together.locator('.wiki-inline-offer').elementHandle();
       const rect = await nameLink.boundingBox();
       await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
       await page.mouse.down();
@@ -92,9 +112,11 @@ try {
         await followed;
         await prose.locator('[data-wiki-validation=unchecked] .wiki-fact-name-link').waitFor({ state: 'detached' });
         assert.equal(await original.evaluate(node => node.isConnected), false);
+        assert.equal(await offer.evaluate(node => node.isConnected && Boolean(node.closest('.wiki-prose-paragraph'))), true);
       } finally {
         answer();
         await original.dispose();
+        await offer.dispose();
         await page.mouse.up();
       }
     } else await press(nameLink);
@@ -105,18 +127,28 @@ try {
     await press(frame.getByRole('tab', { name: 'Reports', exact: true }));
     const disputed = prose.locator('[data-wiki-validation=disputed]');
     await disputed.waitFor();
-    assert.equal(await disputed.textContent(), 'The first signal already sounded.');
+    assert.equal(await disputed.getAttribute('aria-description'), 'Disputed');
     assert.notEqual(await disputed.evaluate(node => getComputedStyle(node, '::before').backgroundColor), 'rgba(0, 0, 0, 0)');
-    await key.waitFor();
-    if (phone) await key.scrollIntoViewIfNeeded();
+    await press(disputed.getByText('Disputed', { exact: true }));
+    await card.getByText('The first signal already sounded.', { exact: true }).waitFor();
+    await press(card.getByRole('button', { name: 'Close', exact: true }));
+    if (phone) await disputed.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(output, `${look}-${width}-disputed.png`), animations: 'disabled' });
     await press(frame.getByRole('button', { name: 'Fields', exact: true }));
     await frame.locator('.wiki-section-fields [data-wiki-validation=disputed]').waitFor();
 
     await press(frame.getByRole('tab', { name: 'Offers', exact: true }));
-    const inline = frame.getByRole('button', { name: seeded.inline.words + ' proposed', exact: true });
+    await press(frame.getByRole('button', { name: 'More inline proposals', exact: true }));
+    const inline = frame.getByRole('button', { name: seeded.inline.words + ' Proposed', exact: true });
     await inline.waitFor();
-    assert.equal(await key.count(), 0);
+    if (phone && look === 'paper') {
+      const stale = frame.locator(`[data-proposal-id="${seeded.stale_inline}"]`);
+      await stale.waitFor();
+      assert.equal((await control({ method: 'wiki_panels_dismiss_inline', wiki: seeded.wiki,
+        fact: seeded.stale_inline })).status, 'committed');
+      await stale.waitFor({ state: 'detached' });
+      assert.equal(await inline.isVisible(), true);
+    }
     const geometry = await inline.evaluate(node => {
       const rect = node.getBoundingClientRect();
       const words = node.querySelector('.wiki-inline-offer-words');

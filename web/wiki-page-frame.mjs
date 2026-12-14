@@ -4,11 +4,11 @@ import { WikiPageFooter } from './wiki-page-footer.mjs';
 import { wikiInitials } from './wiki-page-name.mjs';
 import { showWikiKeeps } from './wiki-keeps.mjs';
 import { WikiQuestionRow } from './wiki-question-row.mjs';
-import { refreshWikiInlineOffers } from './wiki-inline-offers.mjs';
+import { placeWikiInlineOffers, refreshWikiInlineOffers } from './wiki-inline-offers.mjs';
 import { wikiReceipt } from './wiki-receipt.mjs';
 import {
   appendWikiSectionFacts, loadWikiPinnedFacts, resetWikiSectionFacts,
-  revealWikiFieldFact, updateWikiValidationKey, wikiFactNames,
+  revealWikiFieldFact, wikiFactNames,
 } from './wiki-section-facts.mjs';
 
 import { WikiFactCard } from './wiki-fact-card.mjs';
@@ -867,7 +867,7 @@ export class WikiPageFrame {
     this.readMode.setAttribute('aria-pressed', String(!fields));
     this.fieldsMode.setAttribute('aria-pressed', String(fields));
     this.sectionList.toggleAttribute('data-fields', fields);
-    updateWikiValidationKey(this, this.factList());
+    placeWikiInlineOffers(this, this.factList());
     if (!changed) return;
     this.discussions?.closeIn(this.sectionList);
     const mode = fields ? 'fields' : 'read';
@@ -1045,6 +1045,7 @@ export class WikiPageFrame {
         : this.view('knowledge_page', args, controller.signal, current));
       if (!current()) return;
       if (answer.page.id !== page.id) throw Error('The facts belong to a different page.');
+      if (cursor && list.querySelector('.wiki-inline-offers') && !await this.canPaintWikiList(list, canPaint)) return;
       let questionFocus, opener, openerList, retained;
       if (!cursor) {
         if (refresh && !await this.canPaintWikiList(list, current)) return;
@@ -1074,6 +1075,7 @@ export class WikiPageFrame {
       } else this.sectionHasLaterPage = true;
       status.remove();
       if (answer.items.length) appendWikiSectionFacts(this, list, section, answer.items, countedAt, retained);
+      placeWikiInlineOffers(this, list);
       this.recoverQuestionActions(list);
       this.restoreFactOpener(openerList, opener);
       if (placed && !cursor) placed.hidden = !list.childElementCount;
@@ -1084,7 +1086,6 @@ export class WikiPageFrame {
       } else if (!placed && !cursor && !answer.items.length && !list.childElementCount) {
         list.append(this.node('p', 'knowledge-status wiki-no-facts', 'No facts in this section.'));
       }
-      updateWikiValidationKey(this, list);
       if (!cursor && (answer.items.length || list.querySelector('.wiki-pinned-facts'))) {
         await loadWikiPinnedFacts(this, list, args, read);
         if (current() && !answer.items.length && !list.querySelector('.wiki-question-controls')) {
