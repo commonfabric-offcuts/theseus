@@ -146,6 +146,37 @@ for (const order of ['before the response is lost', 'after the first operation r
   });
 }
 
+for (const learnedFirst of [true, false]) {
+  test(`a confirmed choice runs its follow-up once after a lost response (learned first: ${learnedFirst})`, async () => {
+    const updated = { ...row, answer: { reply_id: 'answer', ordinal: 0, kind: 'choice' } };
+    const sent = [], lookedUp = [], followed = [];
+    let reject, notify;
+    const ran = new Promise(resolve => { notify = resolve; });
+    const choices = new AskChoices({
+      instanceId: 'fixture', authority: () => ({ authority_id: 'fixture-authority', authority_epoch: 2 }),
+      choiceFollowUp: () => saved => () => { followed.push(saved.operation_id); notify(); },
+      api: {
+        command: request => { sent.push(request); return new Promise((_, fail) => { reject = fail; }); },
+        view: async (name, args) => {
+          lookedUp.push([name, args]);
+          return !learnedFirst && lookedUp.length === 1 ? unknown(sent[0]) : receipt(sent[0]);
+        },
+      },
+    });
+    const choosing = choices.choose(row, 0, () => {});
+    if (learnedFirst) choices.learn(updated);
+    reject(Error('Connection lost after Core committed'));
+    await choosing;
+    choices.learn(updated);
+    choices.learn(updated);
+    await Promise.race([ran, new Promise(resolve => setImmediate(resolve))]);
+    assert.deepEqual(followed, [sent[0].operation_id]);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(lookedUp, Array.from({ length: learnedFirst ? 1 : 2 }, () =>
+      ['operation', { operation_id: sent[0].operation_id }]));
+  });
+}
+
 test('Mark done still recovers Undo after a busy retry of the original choice', async () => {
   const closing = { ...row, closes: 0 }, writes = [], reads = [], archived = [];
   const choices = new AskChoices({
