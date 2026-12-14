@@ -47,7 +47,7 @@ export class WikiSectionView {
     });
     this.dismissal = new AbortController();
     host.ownerDocument.addEventListener('pointerdown', event => {
-      if (!this.gear.contains(event.target)) this.setGearOpen(false);
+      if (!this.popover.hidden && !this.gear.contains(event.target)) this.setGearOpen(false);
     }, { signal: this.dismissal.signal });
   }
 
@@ -133,6 +133,7 @@ export class WikiSectionView {
     const filter = draft.filter;
     const sort = this.node('select');
     sort.name = 'order';
+    sort.setAttribute('aria-label', 'Order');
     for (const value of ['date', 'reverse_date']) {
       const option = this.node('option', '', orders[value]);
       option.value = value;

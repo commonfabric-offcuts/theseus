@@ -74,7 +74,7 @@ try {
   await gear.press('Space');
   await frame.getByText('Earliest first', { exact: true }).waitFor();
   await frame.getByRole('button', { name: 'Edit view…' }).click();
-  await frame.getByLabel('Order', { exact: true }).selectOption('reverse_date');
+  await frame.getByRole('combobox', { name: 'Order', exact: true }).selectOption('reverse_date');
   await frame.getByRole('button', { name: 'Save view' }).click();
   await timeline.getByRole('button', { name: 'Follow-up 19' }).waitFor();
   assert.equal(await facts.first().textContent(), 'Follow-up 19');
