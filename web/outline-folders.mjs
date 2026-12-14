@@ -55,15 +55,18 @@ export class OutlineFolders {
     name.className = 'ol-folder-title'; marks.className = 'ol-folder-marks';
     button.append(name, marks); body.append(children); box.append(button, body);
     const row = { folder, box, button, body, children, name, marks, rail: null };
-    let startedOnName = false;
+    let startedOnName = false, toggledOnName = false;
     button.onclick = event => {
-      if (this.selectFolder?.(row, event)) { startedOnName = false; return; }
       const plain = event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
       const rename = plain && event.detail === 2 && startedOnName;
+      const handled = this.selectFolder?.(row, event);
+      // A first click that cleared selection left the disclosure alone.
+      const toggle = !handled && (!rename || toggledOnName);
       // Folding can put an unread badge under the pointer for the second click.
       startedOnName = plain && event.detail === 1 && name.contains(event.target);
-      this.setOpen(row, row.body.hidden);
-      if (rename) this.rename(row);
+      toggledOnName = startedOnName && toggle;
+      if (toggle) this.setOpen(row, row.body.hidden);
+      if (rename && !handled) this.rename(row);
     };
     return row;
   }

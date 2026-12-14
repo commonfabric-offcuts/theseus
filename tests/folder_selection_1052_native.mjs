@@ -158,6 +158,14 @@ try {
   await bar.waitFor({ state: 'hidden' });
 
   await selectMixed();
+  await heading(selectedFolder.id).locator('.ol-folder-title').dblclick();
+  const inlineRename = page.getByRole('textbox', { name: 'Folder name' });
+  await inlineRename.waitFor();
+  await inlineRename.press('Escape');
+  assert.equal(await heading(selectedFolder.id).getAttribute('aria-expanded'), 'false');
+  await bar.waitFor({ state: 'hidden' });
+
+  await selectMixed();
   await heading(selectedFolder.id).click({ button: 'right' });
   const folderMenu = page.getByRole('menu', { name: 'This folder' });
   await run('folder.delete', () => folderMenu.getByRole('menuitem', { name: 'Delete folder' }).click());
