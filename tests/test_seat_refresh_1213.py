@@ -241,6 +241,30 @@ class RefreshHost(HostCase):
         self.assertEqual(len(starts), 1)
         self.assertIn(str(self.root / 'docs' / 'seats' / (AGENT + '.md')), starts[0]['developerInstructions'])
 
+    def test_recovery_activates_and_delivers_with_a_matching_connector_needing_sign_in(self):
+        route = json.loads(self.config.read_text())
+        route.update(v=2, permission_mode='workspace', reasoning_effort=None, instructions='',
+                     mcp_servers={'fixture': {'url': 'https://mcp.example.org/probe'}})
+        self.config.write_text(json.dumps(route))
+        script_file = self.home / 'fake-script.json'
+        script = json.loads(script_file.read_text())
+        result = {'data': [{'name': 'fixture', 'httpOrigin': 'https://mcp.example.org',
+                            'runtimeStatus': 'authenticationRequired', 'tools': {}}]}
+        script_file.write_text(json.dumps(dict(script, mcp_status_replies={'fixture': result})))
+        self.open_topic('The replacement still receives this delivery.')
+        self.request_refresh()
+        runner = self.runner()
+        replacement = runner.event('host_thread_replaced')['new_thread']
+        runner.event('host_turn_end', status='completed', thread=replacement)
+        self.assertFalse(self.pending())
+        notices = self.sql("SELECT value FROM metadata WHERE key LIKE 'owner_signal.notice.connector:%'")
+        self.assertEqual(len(notices), 1)
+        self.assertIn('fixture needs sign-in', json.loads(notices[0][0])['connector_alert'])
+        starts = [row['in']['params'] for row in self.wire() if row.get('in', {}).get('method') == 'turn/start']
+        self.assertEqual(starts[0]['threadId'], replacement)
+        self.assertIn('unavailable until signed in: fixture.', starts[0]['input'][-1]['text'])
+        self.stopped_cleanly(runner)
+
     def test_connector_refusal_keeps_the_prepared_replacement_for_retry(self):
         servers = {'fixture': {'command': '/usr/bin/python3', 'args': ['fixture.py']}}
         route = json.loads(self.config.read_text())

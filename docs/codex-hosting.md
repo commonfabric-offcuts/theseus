@@ -496,11 +496,19 @@ For a route with configured servers, provisioning, reattach and recovery send
 `config.mcp_servers` on start and resume. Codex 0.167's start and resume
 replies do not echo this map. Before accepting the thread, the host uses the
 thread ID with `mcpServerStatus/list` to verify that each configured server
-is connected with the expected transport and, for HTTP, origin. Codex does not
-return the full URL or a local command line in that status. A connector
-whose status cannot be confirmed leaves the thread unavailable with
-`mcp_settings_not_applied`. After repairing a failed connection or completing
-its login, restart the runner to recreate the failed Codex MCP connection.
+has the expected transport and, for HTTP, origin. Codex reports the HTTP
+origin without the full URL or a local command line. Initial provisioning
+requires every connector to be connected. On reattach and recovery, a
+configured HTTP connector can stay unavailable when its one status record
+has the exact configured name and origin and says `authenticationRequired`.
+The host checks every other connector before handing work. All other
+unconfirmed responses leave the thread unavailable with
+`mcp_settings_not_applied`.
+
+The wake names connectors that still need sign-in. Health shows them to the
+seat and its owner, and queues one owner Signal notice per connector incident.
+Completing sign-in takes effect on the next host restart. A healthy attach
+clears the Health condition and retires any unsent notice for it.
 
 ### Dispatch
 

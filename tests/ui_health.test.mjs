@@ -43,6 +43,23 @@ test('Health links to current refresh work and clears it on the next read', asyn
   assert.equal(host.querySelector('[data-key=owner-posts]'), null);
 });
 
+test('Health shows the affected connector and how the next host restart picks up sign-in', () => {
+  const red = ['connector_sign_in'];
+  const action = 'Sign in again in Codex. The next host restart picks up the new sign-in.';
+  const hosted = agent('hosted-a');
+  const connected = answer({ agents: [hosted] });
+  const owner = answer({ red, connector_sign_in: [{ ...hosted, names: ['mail', 'drive'], action }] });
+  const observer = answer({ red, agents: [hosted] });
+  assert.deepEqual(healthProblems(owner, { now: NOW }), [
+    `hosted-a: mail needs sign-in. ${action}`,
+    `hosted-a: drive needs sign-in. ${action}`,
+  ]);
+  assert.deepEqual(healthProblems(observer, { now: NOW }), [
+    'A hosted connector needs sign-in. Its owner can see which one in Health.',
+  ]);
+  assert.deepEqual(healthProblems(connected, { now: NOW }), []);
+});
+
 test('Health shows the Build-role warning when Core keeps the previous queue target', () => {
   const warning = 'Queue wakes have no eligible Build agent. The queue still uses build-master.';
   assert.deepEqual(healthProblems(answer({ queue_build_warning: warning }), { now: NOW }), [warning]);

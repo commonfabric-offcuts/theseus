@@ -144,6 +144,15 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
       problems.push(`Signal to ${name}: ${retry}${uncertain}.`);
     }
   }
+  const connectors = answer.connector_sign_in ?? [];
+  for (const agent of connectors) {
+    for (const name of agent.names) {
+      problems.push(`${actorName(agent)}: ${name} needs sign-in. ${agent.action}`);
+    }
+  }
+  if (red.has('connector_sign_in') && !connectors.length) {
+    problems.push('A hosted connector needs sign-in. Its owner can see which one in Health.');
+  }
   // Agents that cannot be woken, grouped by when their failures began and why.
   const failing = agents.filter(agent => agent.failing).sort((a, b) => (a.failing.since_ms ?? 0) - (b.failing.since_ms ?? 0));
   const groups = [];
