@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderer799 } from './fixtures/renderer799.mjs';
-import { arrangeStacks, entries, stackState } from '../web/reply-stacks.mjs';
+import { arrangeStacks, entries, stackState, holdVisibleReplyPlaces, releaseReplyPlaces } from '../web/reply-stacks.mjs';
 import { foldCard, show as showFold } from '../web/fold.mjs';
 
 // Actual renderer and reconcile; only DOM scroll/event behavior is modelled.
@@ -215,4 +215,28 @@ test('896 a singleton gaining its first reply restores a box carried only by the
   assert.ok(trace.some(event => event.kind === 'move' && event.node === head && event.connected));
   assert.ok(!trace.some(event => event.kind === 'move' && event.node === section));
   assert.equal(writesOf(trace, table).length, 2); assert.deepEqual(f.offsets.get(table), { left: 64, top: 9 }); noReads896(trace);
+});
+
+
+test('1210 samples only the receiving dossier in a long feed and uses its pre-paint place until release', () => {
+  const f = fixture();
+  f.doc.defaultView = { innerHeight: 800 };
+  f.add(Array.from({ length: 160 }, (_, index) => message('d' + index, index + 1)));
+  const state = stackState(f.list), measured = [];
+  let top = 790;
+  for (const [id, section] of state.sections) {
+    section.getBoundingClientRect = () => {
+      measured.push(id);
+      return { top, bottom: top + 100, height: 100 };
+    };
+  }
+  const incoming = message('arrival', 161, 'd0');
+  holdVisibleReplyPlaces(f.list, new Set([incoming.id]), new Map([...f.messages, [incoming.id, incoming]]), f.card, 'reader');
+  assert.deepEqual(measured, ['d0'], 'only the arriving reply\'s dossier reads layout');
+  top = 850;
+  f.add([incoming]);
+  assert.equal(order(f).at(-1), 'd0', 'a box moved by the paint still uses its old place');
+  assert.equal(releaseReplyPlaces(f.list, { offscreen: true }), true);
+  f.draw();
+  assert.equal(order(f)[0], 'd0', 'leaving the viewport restores the saved order');
 });
