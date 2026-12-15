@@ -87,20 +87,25 @@ def holder(path):
         os.close(fd)
 
 
-def inside_admission():
-    """Recognize the running lock inherited from either lane wrapper."""
+def inherited_lock(name):
+    """Find the descriptor the lane wrapper passed for a particular lock."""
     try:
-        running = (lock_dir() / "landing-running").stat()
+        lock = (lock_dir() / name).stat()
     except FileNotFoundError:
-        return False
-    for fd in os.listdir("/dev/fd"):
+        return None
+    for name in os.listdir("/dev/fd"):
         try:
-            opened = os.fstat(int(fd))
-        except OSError:
+            fd = int(name)
+            opened = os.fstat(fd)
+        except (OSError, ValueError):
             continue
-        if (opened.st_dev, opened.st_ino) == (running.st_dev, running.st_ino):
-            return True
-    return False
+        if (opened.st_dev, opened.st_ino) == (lock.st_dev, lock.st_ino):
+            return fd
+    return None
+
+
+def inside_admission():
+    return inherited_lock("landing-running") is not None
 
 
 def say(text):
