@@ -48,12 +48,14 @@ export class WikiSearch {
 
   toggle() {
     if (this.fields.hidden) {
+      this.frame.setContentsOpen(true);
       this.fields.hidden = false;
       this.toggleButton.setAttribute('aria-expanded', 'true');
       this.readCount();
       this.input.focus();
     } else {
       this.close();
+      if (!this.frame.compactContents()) this.frame.setContentsOpen(false);
       this.frame.paintContents();
     }
   }
