@@ -102,9 +102,19 @@ try {
       await press(meta.getByRole('button', { name: new RegExp(current) }));
       const picker = page.getByRole('menu', { name: 'Wiki recording policy', exact: true });
       await picker.waitFor();
-      for (const choice of await picker.getByRole('menuitemcheckbox').all()) {
-        assert.ok(await choice.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+      async function checkPicker(approveFirst) {
+        for (const [name, checked, unselectedGlyph] of [
+          [/^Ask before recording/, approveFirst, 'waits'],
+          [/^Record by itself/, !approveFirst, 'pencil'],
+        ]) {
+          const choice = picker.getByRole('menuitemcheckbox', { name });
+          assert.ok(await choice.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+          assert.equal(await choice.getAttribute('aria-checked'), String(checked));
+          assert.equal(await choice.locator('[data-glyph]').getAttribute('data-glyph'),
+            checked ? 'seat-done' : unselectedGlyph);
+        }
       }
+      await checkPicker(policy.wiki.approve_first);
       await page.screenshot({ path: join(output, engine + '-' + width + '-' + look + '-policy.png') });
       const select = policy.wiki.approve_first
         ? 'Record by itself Facts go straight on the page'
@@ -113,6 +123,13 @@ try {
       await meta.getByRole('button', { name: new RegExp(policy.wiki.approve_first
         ? 'Records by itself' : 'Asks before recording') }).waitFor();
       assert.equal((await view()).wiki.approve_first, !policy.wiki.approve_first);
+      await press(meta.getByRole('button', { name: new RegExp(policy.wiki.approve_first
+        ? 'Records by itself' : 'Asks before recording') }));
+      await checkPicker(!policy.wiki.approve_first);
+      const original = policy.wiki.approve_first ? /^Ask before recording/ : /^Record by itself/;
+      await press(picker.getByRole('menuitemcheckbox', { name: original }));
+      await meta.getByRole('button', { name: new RegExp(current) }).waitFor();
+      assert.equal((await view()).wiki.approve_first, policy.wiki.approve_first);
 
       // The scheduler ships separately. These fixtures supply its agreed Home fields.
       for (const [fields, status, action] of [

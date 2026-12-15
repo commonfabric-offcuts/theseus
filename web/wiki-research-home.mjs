@@ -391,7 +391,7 @@ export class ResearchHome {
       doc: this.doc, win: this.doc.defaultView,
       items: choices.map(([approve_first, label, description]) => ({
         label, description, checked: approve_first === this.keeperHeader.approve_first,
-        glyph: approve_first === this.keeperHeader.approve_first ? 'seat-done' : approve_first ? 'waits' : 'kept',
+        glyph: approve_first === this.keeperHeader.approve_first ? 'seat-done' : approve_first ? 'waits' : 'pencil',
         act: () => approve_first !== this.keeperHeader.approve_first && this.changeKeeperStatus({
           kind: 'wiki.update', args: { approve_first }, label: 'recording policy',
         }),
