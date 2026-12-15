@@ -282,9 +282,10 @@ export class ResearchHomeSections {
     const kindArgs = today !== null ? { timeline_day_ms: today }
       : !sentences && panel.kind === 'table' ? { prefer_list: true } : {};
     let settingChanged = false;
-    const readPage = async next => {
-      const response = await run(sentences ? 'knowledge_page' : 'knowledge_page_view',
-        { ...args, ...kindArgs, ...(next ? { cursor: next } : {}) });
+    const readPage = async (next, limit) => {
+      const query = { ...args, ...kindArgs, ...(next ? { cursor: next } : {}), ...(limit ? { limit } : {}) };
+      const response = sentences ? await run('knowledge_page', query)
+        : await this.frame.readSectionView(run, query, current);
       const isSection = sentences ? response.page.id === args.page_id :
         response.page_id === args.page_id && response.section === panel.name;
       if (!isSection) throw Error('The facts belong to another section.');
@@ -295,12 +296,13 @@ export class ResearchHomeSections {
       return response;
     };
     try {
-      const response = await readPage(cursor);
+      const chart = panel.kind === 'chart';
+      const response = chart ? await this.frame.readChart(readPage, current, panel.pages, cursor) : await readPage(cursor);
       if (!current()) return;
-      const items = cursor ? [...panel.items, ...response.items] : response.items;
+      const items = cursor && !response.chartProblem ? [...panel.items, ...response.items] : response.items;
       let next = response.next_cursor;
-      let pages = cursor ? panel.pages + 1 : 1;
-      while (!cursor && next && pages < panel.pages) {
+      let pages = response.chartPages ?? (cursor ? panel.pages + 1 : 1);
+      while (!chart && !cursor && next && pages < panel.pages) {
         const later = await readPage(next);
         if (!current()) return;
         items.push(...later.items);
@@ -316,18 +318,19 @@ export class ResearchHomeSections {
         return;
       }
       const view = response.view;
-      const snapshot = JSON.stringify([view, items, next, today, controls?.snapshot?.()]);
+      const snapshot = JSON.stringify([view, items, next, today, controls?.snapshot?.(), response.chartProblem]);
       const changed = snapshot !== panel.snapshot;
       if (changed) {
         const opener = panel.root.contains(this.frame.card.cardOpener) ? this.frame.card.cardOpener : null;
         const focused = this.home.doc.activeElement;
         const { factId, pageId, recordSubject } = panel.body.contains(focused) ? focused.dataset : {};
         if (renderer) renderer.renderView({
-          host: panel.body, view, items, today, hasMore: Boolean(next),
+          host: panel.body, view, items, today, hasMore: Boolean(next), chartProblem: response.chartProblem,
           ...controls?.renderProps,
           openFact: (id, button, fields) => this.frame.card.showCard(id, button, false, null, { recordFields: fields }),
           openSource: (source, button) => this.frame.card.openSource(source, button),
           openPage: id => this.home.openPage(id),
+          openOffer: id => this.frame.openPlacedOffer(args.page_id, panel.name, id),
           actorName: id => this.frame.card.actorName(id),
           addSources: (host, sources) => this.frame.card.addSources(host, sources),
           questionControls: today !== null ? fact => this.frame.questionAction(fact, true, this.page) : null,

@@ -194,7 +194,13 @@ try {
       const deleted = topic.getByRole('heading', { name: 'This page was deleted' });
       const linkStatus = topic.locator('.wiki-copy-notice');
       const press = control => phone ? control.tap() : control.click();
+      const openContents = async () => {
+        if (!phone) return;
+        const toggle = contents.getByRole('button', { name: /^Contents/ });
+        if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.tap();
+      };
       const select = async (link, path, heading) => {
+        if (link === pier || link === beacon) await openContents();
         assert.equal(await link.getAttribute('href'), path.slice(1));
         await press(link);
         await location(path);
@@ -223,7 +229,13 @@ try {
       await location(homeUrl);
       await home.waitFor();
       assert.equal(await knowledge.getAttribute('href'), homeUrl.slice(1));
+      await openContents();
       const ratios = { knowledge: await minimum(knowledge, 'Knowledge tab'), contents: await minimum(pier, 'Contents link') };
+      if (phone) {
+        const box = await pier.boundingBox();
+        assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
+        await contents.getByRole('button', { name: /^Contents/ }).tap();
+      }
       await screenshot('home');
 
       if (!phone) {
@@ -266,10 +278,8 @@ try {
       ratios.more = await minimum(more, 'Page actions');
       if (phone) {
         assert.equal(await copy.isVisible(), false);
-        for (const button of [more, pier]) {
-          const box = await button.boundingBox();
-          assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
-        }
+        const box = await more.boundingBox();
+        assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
         await press(more);
         const share = page.getByRole('menuitem', { name: 'Share…' });
         await share.waitFor();
