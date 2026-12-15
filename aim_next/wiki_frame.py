@@ -48,7 +48,7 @@ WITH visible AS (
     FROM knowledge_facts f
     WHERE f.about=:page AND f.workspace_id=:workspace AND f.state IN ('current','superseded','retired','wrong')
     GROUP BY coalesce(f.section,'About')
-    HAVING max({visible_state})
+    HAVING {visible}
 ),
 earlier AS (
     SELECT json_extract(h.detail,'$.after.section') AS name,min(h.at_ms) AS first_ms
@@ -61,8 +61,15 @@ earlier AS (
 SELECT v.name,min(v.first_ms,coalesce(e.first_ms,v.first_ms)) AS first_ms
 FROM visible v LEFT JOIN earlier e ON e.name=v.name
 """
-SECTIONS = _SECTION_QUERY.format(visible_state="f.state='current'")
-DISPUTED_SECTIONS = _SECTION_QUERY.format(visible_state="f.state IN ('current','wrong')")
+SECTIONS = _SECTION_QUERY.format(visible="""
+    max(f.state='current') OR (
+        max(f.state='wrong' AND f.date_ms IS NOT NULL AND f.kind<>'question') AND EXISTS (
+            SELECT 1 FROM knowledge_page_views timeline
+            WHERE timeline.page_id=:page AND timeline.section=coalesce(f.section,'About') AND timeline.kind='timeline'
+        )
+    )
+""")
+DISPUTED_SECTIONS = _SECTION_QUERY.format(visible="max(f.state IN ('current','wrong'))")
 
 WIKI_PAGE_CHANGES = """
 WITH outcomes(id) AS (
@@ -171,6 +178,16 @@ class WikiFrameViews:
 
     def _view_knowledge_wiki_sections(self, db, actor, args):
         page = self._wiki_frame_page(db, actor, args.get('wiki_id'), args.get('page_id'))
+        delete_preview = args.get('delete_preview', False)
+        if type(delete_preview) is not bool:
+            raise Refusal('INVALID_ARGUMENT', 'Delete preview must be true or false')
+        if delete_preview:
+            count = db.execute(
+                "SELECT count(*) FROM knowledge_facts INDEXED BY knowledge_page_facts "
+                "WHERE about=? AND workspace_id=? AND state='current' AND kind='fact'",
+                (page['id'], page['workspace_id']),
+            ).fetchone()[0]
+            return {'instance_id': self.instance_id, 'page': {'id': page['id']}, 'fact_count': count}
         limit = _page_size(args)
         disputed = args.get('disputed', False)
         if type(disputed) is not bool:
@@ -202,6 +219,9 @@ class WikiFrameViews:
         topic_title = db.execute("SELECT title FROM topics WHERE id=?", (page['topic_id'],)).fetchone()
         answer = {'instance_id': self.instance_id, 'page': dict(page, topic_title=topic_title['title'])}
         if not overview and 'cursor' not in args:
+            answer['page'].update(page_revision=self._wiki_page_revision(db, page),
+                                  can_edit=not self._closed(db, page['workspace_id']),
+                                  description=self._page_description(db, page))
             answer.update(self._page_picture(db, actor, page, args['wiki_id']))
 
         def project(row):

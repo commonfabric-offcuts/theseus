@@ -218,8 +218,10 @@ def _route_target(params):
     if topic and params.get("wiki"):
         if keys == {"topic", "wiki"}:
             return ("wiki", params["wiki"], ("topic", topic), None)
-        if keys == {"topic", "wiki", "page"} and params["page"]:
-            return ("wiki_page", params["page"], (params["wiki"], topic), None)
+        if keys in ({"topic", "wiki", "page"}, {"topic", "wiki", "wiki_page"}):
+            page = params.get("page", params.get("wiki_page"))
+            if page:
+                return ("wiki_page", page, (params["wiki"], topic), None)
     if params.get("page") and bool(topic) != bool(workspace) and keys <= {"topic" if topic else "workspace", "page", "revision"}:
         revision = params.get("revision")
         if revision is None or _REVISION.fullmatch(revision):
