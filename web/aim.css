@@ -1932,7 +1932,7 @@ textarea.message-edit-field:focus-visible{outline:none}
 .reader-picture>img.image-thumb:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
 .reader-picture>img[hidden],.reader-picture:not(:has(>img:not([hidden])))>.reader-picture-open,.reader-picture:has(>img)>.reader-picture-retry{display:none}
 .reader-picture>img[data-inline-picture-size]{box-sizing:content-box;width:calc(100% - 2px);max-width:min(var(--inline-image-width),calc((80vh - 2px) * var(--inline-image-ratio)));max-height:calc(80vh - 2px);aspect-ratio:var(--inline-image-ratio)}
-.reader-picture>img[data-inline-picture-size][hidden]{display:block;visibility:hidden}
+.reader-picture>img[data-inline-picture-size][hidden]{display:block!important;visibility:hidden}
 .reader-picture>button{justify-self:end;max-width:100%;min-height:2rem;padding:.2rem .45rem;border:0;border-radius:.4rem;background:none;color:var(--muted);font-size:.82rem;white-space:normal;overflow-wrap:anywhere}
 .reader-picture>button:hover{background:var(--soft);color:var(--ink)}
 .reader-picture>button.reader-picture-open:hover{background:var(--row-hover);box-shadow:0 0 0 1px var(--muted)}
