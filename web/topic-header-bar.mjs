@@ -2,7 +2,7 @@ import { discussionMark, paintDiscussionMark } from './discussion-mark.mjs';
 import { closeOnOutsidePress } from './dismiss.mjs';
 import { waitTotal, waitWords } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
-import { arrange } from './topic-navigation.mjs';
+import { arrange, followPlainLink } from './topic-navigation.mjs';
 import { activeAskFor } from './topic-state.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { dismissMenuIn, messageMenuContains } from './message-menu.mjs';
@@ -61,8 +61,12 @@ export function oldestCoverWait(destinations, sourceTime) {
 }
 
 export class TopicHeaderBar {
-  constructor({ header, title, people, team, reader, feed, agents, knowledge, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker = () => {} }) {
-    Object.assign(this, { header, title, people, team, reader, feed, agents, knowledge, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker });
+  updateKnowledgeHref() {
+    if (this.knowledgeTab && this.knowledgeHref) this.knowledgeTab.href = this.knowledgeHref();
+  }
+
+  constructor({ header, title, people, team, reader, feed, agents, knowledge, knowledgeHref, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker = () => {} }) {
+    Object.assign(this, { header, title, people, team, reader, feed, agents, knowledge, knowledgeHref, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker });
     this.doc = title.ownerDocument;
     this.win = this.doc.defaultView;
     this.phoneQuery = this.win.matchMedia('(max-width: 760px), (pointer: coarse)');
@@ -132,7 +136,9 @@ export class TopicHeaderBar {
     this.feedTab.setAttribute('aria-controls', 'messages');
     this.tabs.append(this.feedTab);
     if (this.knowledge) {
-      this.knowledgeTab = this.button('Knowledge', () => this.knowledge(this.knowledgeTab), 'topic-header-tab');
+      this.knowledgeTab = this.make('a', 'topic-header-tab', 'Knowledge');
+      this.updateKnowledgeHref();
+      this.knowledgeTab.onclick = event => followPlainLink(event, () => this.knowledge(this.knowledgeTab));
       this.knowledgeBadge = this.make('span', 'topic-knowledge-count');
       this.knowledgeBadge.hidden = true;
       this.knowledgeTab.prepend(glyph('knowledge', this.doc, 16));
@@ -199,6 +205,12 @@ export class TopicHeaderBar {
       event.preventDefault(); event.stopPropagation(); this.closeMore(true);
     });
     this.tabs.addEventListener('keydown', event => {
+      if (event.target === this.knowledgeTab && event.key === ' ' && !event.defaultPrevented &&
+          !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        event.preventDefault();
+        if (!event.repeat) this.knowledgeTab.click();
+        return;
+      }
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const tabs = [...this.tabs.children];

@@ -44,6 +44,7 @@ try {
   await page.addInitScript(look => {
     localStorage.setItem('theseus-look', look);
     Object.defineProperty(navigator.clipboard, 'writeText', { value: async words => { window.copiedLink = words; } });
+    Object.defineProperty(navigator, 'share', { value: async data => { window.sharedLink = data.url; } });
   }, look);
   const press = locator => touch ? locator.tap() : locator.click();
   const frame = page.locator('.wiki-page-frame');
@@ -85,8 +86,15 @@ try {
   await press(page.getByRole('tab', { name: /^Knowledge/ }));
   await press(page.locator('#topic-knowledge').getByRole('button', { name: 'Harbor Field Guide Learns' }));
   await wikiActions.waitFor();
-  await press(contentsRail.getByRole('button', { name: new RegExp(name) }));
+  const hasOneMenu = async (button, copyLabel) => {
+    assert.equal(await button.count(), 1);
+    assert.equal(await button.evaluate((node, label) => node.previousElementSibling?.getAttribute('aria-label') === label,
+      copyLabel), true, 'the shared menu follows the link glyph');
+  };
+  await hasOneMenu(wikiActions, 'Copy link to this wiki');
+  await press(contentsRail.getByRole('link', { name: new RegExp(name) }));
   await title(name).waitFor();
+  await hasOneMenu(pageActions, 'Copy link to this page');
   const subtitle = frame.locator('.wiki-description');
   assert.equal(await subtitle.count(), 1);
   assert.equal(await subtitle.isVisible(), false);
@@ -210,10 +218,19 @@ try {
   assert.deepEqual(await contents(), original);
   assert.equal((await description()).words, line);
 
-  await press(contentsRail.getByRole('button', { name: 'Harbor Field Guide', exact: true }));
+  await press(contentsRail.getByRole('link', { name: 'Harbor Field Guide', exact: true }));
   await choose(wikiActions);
   await page.screenshot({ path: join(output, 'wiki-home-menu.png') });
-  await press(menu.getByRole('menuitem', { name: 'Rename…', exact: true }));
+  const homeLink = { topic: 't1', wiki };
+  if (touch) {
+    await press(menu.getByRole('menuitem', { name: 'Share…', exact: true }));
+    assert.deepEqual(Object.fromEntries(new URL(await page.evaluate(() => window.sharedLink)).searchParams), homeLink);
+    await choose(wikiActions);
+  }
+  await press(menu.getByRole('menuitem', { name: 'Copy link', exact: true }));
+  await frame.getByText('Link copied', { exact: true }).waitFor();
+  assert.deepEqual(Object.fromEntries(new URL(await page.evaluate(() => window.copiedLink)).searchParams), homeLink);
+  await choose(wikiActions, 'Rename…');
   await frame.getByLabel('Wiki name').fill('Harbor Survey Guide');
   await save();
   await page.getByText('Harbor Survey Guide', { exact: true }).and(frame.locator('.wiki-overview-header .wiki-page-title')).waitFor();

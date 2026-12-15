@@ -11,6 +11,8 @@ import { showWikiKeeps } from './wiki-keeps.mjs';
 import { WikiQuestionRow } from './wiki-question-row.mjs';
 import { wikiReceipt } from './wiki-receipt.mjs';
 import { WikiSearch } from './wiki-search.mjs';
+import { followPlainLink, routeHref, topicWikiTarget } from './topic-navigation.mjs';
+import { paintWikiLinkNotice, readWikiLink } from './wiki-links.mjs';
 import {
   appendWikiSectionFacts, appendWikiSentences, loadWikiPinnedFacts, resetWikiSectionFacts, revealWikiFieldFact,
 } from './wiki-section-facts.mjs';
@@ -57,9 +59,9 @@ const categoryOf = kind => {
 
 export class WikiPageFrame {
   constructor({ host, wiki, read, current, back, factCard, writing, openWiki, proposals, discussion, research,
-    parentCurrent, onArchive, onRestore }) {
+    beginWikiChoice, rememberPage, parentCurrent, onArchive, onRestore }) {
     Object.assign(this, { host, wiki, read, current, back, writing, openWiki, proposals, research,
-      parentCurrent, onArchive, onRestore });
+      beginWikiChoice, rememberPage, parentCurrent, onArchive, onRestore });
     this.doc = host.ownerDocument;
     this.contents = new Map();
     this.questionRows = new Map();
@@ -400,7 +402,9 @@ export class WikiPageFrame {
 
   contentsButton(page, discussion = true) {
     const active = !this.proposalOpening && (this.pageId === (page?.id ?? null) || !page && Boolean(this.homeAsPage));
-    const button = this.button('', () => page ? this.openPage(page.id, true) : this.openOverview(), 'wiki-contents-row');
+    const button = this.node('a', 'wiki-contents-row');
+    button.href = routeHref(topicWikiTarget(this.wiki.topic_id, this.wiki.id, page?.id));
+    button.onclick = event => followPlainLink(event, () => page ? this.openPage(page.id, true) : this.openOverview());
     const name = page?.name ?? this.wiki.name;
     const icon = this.node('span', 'wiki-avatar', wikiInitials(name));
     icon.setAttribute('aria-hidden', 'true');
@@ -482,6 +486,7 @@ export class WikiPageFrame {
     this.closeFact();
     this.clearQuestionRows();
     this.pageId = null;
+    this.deletedLink = null;
     this.homeAsPage = null;
   }
 
@@ -588,14 +593,30 @@ export class WikiPageFrame {
     if (this.card.cardId) this.card.closeCard(false);
   }
 
-  async openOverview() {
+  async openOverview(request = null) {
+    const explicit = request?.explicit ?? !request;
+    const requested = request?.current ?? this.beginWikiChoice?.() ?? (() => true);
     this.search.cancelOpen();
     if (this.discussions && !await this.discussions.fold(false)) return;
-    if (!this.active()) return;
+    if (!this.active() || !requested()) return false;
     this.closePage();
     this.showOverview();
     if (!this.search.query) this.paintContents();
     this.pageBody.querySelector('.wiki-page-title')?.focus({ preventScroll: true });
+    this.rememberPage?.(undefined, explicit);
+    return true;
+  }
+
+  async showLinkNotice(pageId, requested) {
+    if (this.discussions && !await this.discussions.fold(false)) return false;
+    if (!this.active() || !requested()) return false;
+    this.closePage();
+    this.page = null;
+    this.pageId = this.deletedLink = pageId;
+    this.overviewDrawn = false;
+    if (!this.search.query) this.paintContents();
+    paintWikiLinkNotice(this.pageBody, this.wiki.name, () => this.openOverview());
+    return true;
   }
 
   showOverview() {
@@ -685,12 +706,13 @@ export class WikiPageFrame {
     return this.research && this.wiki.purpose === 'learns' && page?.position === 0 && page.kind === 'home';
   }
 
-  async focusResearchOverview(focus, read) {
+  async focusResearchOverview(focus, read, request) {
     const alreadyOpening = Boolean(this.researchOpening);
-    if (!alreadyOpening) await this.openOverview();
+    if (!alreadyOpening && !await this.openOverview(request)) return;
+    if (!request.current()) return;
     const opening = this.researchOpening;
     if (!opening) return;
-    const current = () => this.active() && this.researchOpening === opening;
+    const current = () => request.current() && this.active() && this.researchOpening === opening;
     await opening?.ready;
     if (!current()) return;
     if (alreadyOpening) await this.researchHome?.load(read);
@@ -698,13 +720,15 @@ export class WikiPageFrame {
   }
 
   // Research Home lists only its own groups. Its ordinary page holds the other facts and Notes.
-  async openPage(id, focus = false, read = null, initialSection = null, asPage = this.homeAsPage === id) {
+  async openPage(id, focus = false, read = null, initialSection = null, asPage = this.homeAsPage === id, request = null) {
+    const explicit = request?.explicit ?? (!request && focus);
+    const requested = request?.current ?? (explicit ? this.beginWikiChoice?.() : null) ?? (() => true);
     if (focus) this.search.cancelOpen();
     if (this.discussions && !await this.discussions.fold(false)) return;
-    if (!this.active()) return;
+    if (!this.active() || !requested()) return false;
     if (initialSection === null && !asPage &&
         (this.isResearchHomePage(this.contents.get(id)) || this.researchHome?.homePageId === id)) {
-      return this.focusResearchOverview(focus, read);
+      return this.focusResearchOverview(focus, read, { current: requested, explicit });
     }
     this.closePage();
     this.page = null;
@@ -718,6 +742,7 @@ export class WikiPageFrame {
     this.sectionPages = 1;
     const controller = this.pageAbort = new AbortController();
     const current = () => this.active() && !controller.signal.aborted;
+    const opening = () => current() && requested();
     if (!this.search.query) this.paintContents();
     const status = this.node('p', 'knowledge-status', 'Opening page…');
     status.setAttribute('role', 'status');
@@ -725,36 +750,39 @@ export class WikiPageFrame {
     try {
       const args = { wiki_id: this.wiki.id, page_id: id };
       const answer = await (read ? read('knowledge_wiki_sections', args)
-        : this.view('knowledge_wiki_sections', args, controller.signal, current));
-      if (!current()) return;
+        : this.view('knowledge_wiki_sections', args, controller.signal, opening));
+      if (!opening()) return false;
       if (answer.page.id !== id) throw Error('The page belongs to a different selection.');
       if (initialSection === null && !asPage && this.research && this.wiki.purpose === 'learns' &&
           answer.page.kind === 'home' && !this.contents.has(id)) {
         const home = await (read ? read('knowledge_research', { wiki_id: this.wiki.id })
-          : this.view('knowledge_research', { wiki_id: this.wiki.id }, controller.signal, current));
-        if (!current()) return;
+          : this.view('knowledge_research', { wiki_id: this.wiki.id }, controller.signal, opening));
+        if (!opening()) return false;
         if (home.wiki_id === this.wiki.id && home.home_page_id === id) {
-          return this.focusResearchOverview(focus, read);
+          return this.focusResearchOverview(focus, read, { current: requested, explicit });
         }
       }
+      this.homeAsPage = asPage && this.isResearchHomePage(answer.page) ? id : null;
       this.page = answer.page;
       this.sections = answer.items.map(section => section.name);
       this.sectionUnread = receiveDiscussionMarks(this.sectionUnread, answer, [...this.sections, 'Notes']);
       this.sectionCursor = answer.next_cursor;
       if (initialSection && !this.sections.includes(initialSection)) this.sections.push(initialSection);
-      this.section = initialSection ?? this.sections.find(name => name !== 'Notes' && !(asPage && name === 'Open questions')) ??
+      this.section = initialSection ?? this.sections.find(name => name !== 'Notes' && !(this.homeAsPage && name === 'Open questions')) ??
         this.sections.find(name => name !== 'Notes') ?? 'Notes';
       this.pagePicture = new WikiPicture(this, {
         current, fallback: () => this.pageBody.querySelector('h2'),
         refresh: () => this.refresh(), visit: target => this.visitPicture(target),
       });
       this.paintPage();
+      this.rememberPage?.(id, explicit);
       if (focus) this.pageBody.querySelector('h2').focus({ preventScroll: true });
       await Promise.all([
         this.pagePicture.update(answer, id, current), this.loadSection(null, read), this.refreshOffer(), this.footer.read(read),
       ]);
+      return opening();
     } catch (error) {
-      if (!current()) return;
+      if (!opening()) return false;
       if (error.details?.error?.code === 'FORBIDDEN') this.pageUnavailable();
       else if (read) throw error;
       else {
@@ -1588,6 +1616,15 @@ export class WikiPageFrame {
   async refresh(read = this.view.bind(this)) {
     await this.loadContents(null, read);
     if (this.proposalQueue) return this.proposalQueue.refresh();
+    if (this.deletedLink) {
+      const page = this.deletedLink;
+      const route = topicWikiTarget(this.wiki.topic_id, this.wiki.id, page);
+      const state = await readWikiLink(route, read);
+      if (this.active() && this.deletedLink === page && state === 'current') {
+        return this.openPage(page, false, read, null, true);
+      }
+      return;
+    }
     if (!this.pageId) return this.researchHome?.load(read);
     if (!this.page || this.page.id !== this.pageId) return this.openPage(this.pageId, false, read);
     const pending = this.pageAbort;
