@@ -145,6 +145,8 @@ try {
       assert.equal(refusal.receipt.status, 'rejected');
       const failure = page.locator('.toast-tray > .kept-dossier-toast[data-tone="trouble"]');
       await failure.waitFor();
+      // A second wheel gesture starts after the swipe handler's quiet period.
+      await setTimeout(265);
       const swiped = await after('stack.batch', swipeMap);
       const success = page.locator('.toast-tray > .kept-dossier-toast').getByRole('status', { name: 'Archived “Survey map”', exact: true });
       await success.waitFor();
