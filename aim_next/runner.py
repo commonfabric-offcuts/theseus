@@ -6,7 +6,7 @@ import re
 import sqlite3
 import uuid
 
-from . import codex_quota, day_cover_history, delivery, machine_health, owner_signal, queue_wake, wiki_cadence
+from . import codex_quota, day_cover_history, delivery, hosted_connector_health, machine_health, owner_signal, queue_wake, wiki_cadence
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
 from . import request_trace
@@ -793,6 +793,34 @@ class Runner:
                 return {"status": "already"}, False
             db.execute("UPDATE hosted_children SET user_agent=? WHERE id=?", (user_agent, child_id))
             return {"status": "recorded"}, True
+        return self._effect(guard, action)
+
+    def record_hosted_connector_health(self, guard, runner_token, child_id, actor, destination, missing):
+        """Accept the complete connector check from the current, pinned host."""
+        from . import route_pins
+
+        _text(child_id, "child_id")
+        key, expected, _ = route_pins._request(self, actor, destination)
+        try:
+            names = hosted_connector_health.validated_names(missing)
+        except ValueError as error:
+            raise RunnerError("INVALID_ARGUMENT", str(error)) from error
+
+        def action(db, now):
+            if self._ownership(self._runner_state(db), guard, runner_token, now) != "running":
+                return {"status": "stale"}, False
+            child = self._own_child(db, guard, runner_token, now, child_id)
+            if (child is None or child["user_agent"] is None or child["exited_ms"] is not None
+                    or child["codex_home"] != expected["destination"]["codex_home"]
+                    or expected["destination"]["kind"] != route_pins.HOSTED_KIND
+                    or route_pins._stored(db, key) != expected):
+                return {"status": "stale"}, False
+            control = self._hosted_control_read(db, actor) or {}
+            if control.get("fault") or control.get("ending"):
+                return {"status": "stale"}, False
+            changed = hosted_connector_health.record(db, actor, control.get("owner_id"), names, now)
+            return {"status": "recorded" if changed else "unchanged"}, changed
+
         return self._effect(guard, action)
 
     def record_hosted_quota(self, guard, runner_token, child_id, account, payload=None, partial=False, preserve=()):
