@@ -208,6 +208,9 @@ export class Uploads {
   rememberPictureSize(entry, width, height) {
     if (width > 0 && height > 0) this.pictureSizes.set(entry, { width, height });
   }
+  previewSelectionSize(id) {
+    return this.pictureSizes.get(this.find(id));
+  }
   previewSubmissionSize(item, attachment) {
     return this.pictureSizes.get(this.submissionEntry(item, attachment));
   }
