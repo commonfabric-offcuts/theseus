@@ -112,9 +112,10 @@ function fieldRow(frame, fact) {
 }
 
 function figureButton(frame, fact, label, words) {
-  const button = frame.factWords({ ...fact, words }, 'wiki-figure-button');
-  const name = frame.node('span', 'knowledge-small-caps wiki-figure-label', label);
-  const value = frame.node('span', 'wiki-figure-value', words);
+  const shown = { ...fact, words };
+  const parts = frame.markedFactWords(shown);
+  const button = frame.card.factButton(shown);
+  const value = frame.node('span', 'wiki-figure-value');
   const source = fact.source;
   const sourceName = source?.label?.trim() || (source && (sourceNames[source.kind] ?? source.ref));
   let review;
@@ -126,8 +127,27 @@ function figureButton(frame, fact, label, words) {
   from.title = from.textContent;
   button.setAttribute('aria-label', label + ' ' + words);
   button.setAttribute('aria-describedby', from.id);
-  button.replaceChildren(name, value, from);
-  return button;
+  // The row uses display: contents. Picture pins land on the visible fact control.
+  button.dataset.wikiPictureRow = fact.subject;
+  if (!parts) {
+    const name = frame.node('span', 'knowledge-small-caps wiki-figure-label', label);
+    value.textContent = words;
+    button.classList.add('wiki-figure-button');
+    button.replaceChildren(name, value, from);
+    return button;
+  }
+
+  // Marked-name buttons and the fact button are siblings. Placing them inside
+  // the fact button would make the same tap both open an offer and open the card.
+  const figure = frame.node('div', 'wiki-figure-with-name');
+  button.classList.add('knowledge-small-caps', 'wiki-figure-label', 'wiki-figure-name-fact');
+  button.textContent = label;
+  value.append(...parts);
+  figure.append(button, value, from);
+  figure.addEventListener('click', event => {
+    if (!event.target.closest('button, a, .wiki-fact-name-popover')) button.click();
+  });
+  return figure;
 }
 
 function paintPinnedValue(frame, row, fact, words, figure) {
@@ -141,10 +161,10 @@ function paintPinnedValue(frame, row, fact, words, figure) {
   const previous = value.firstElementChild;
   const button = figure ? figureButton(frame, fact, name, words.trim())
     : frame.factWords({ ...fact, words }, 'wiki-value-words');
-  // A figure's row uses display: contents. Picture pins need its visible button.
-  if (figure) button.dataset.wikiPictureRow = fact.subject;
-  if (previous) previous.replaceWith(button);
-  else value.prepend(button);
+  if (previous) {
+    frame.closeNameIn(previous);
+    previous.replaceWith(button);
+  } else value.prepend(button);
   if (figure) return;
   const pin = frame.node('span', 'wiki-pin-mark');
   pin.setAttribute('aria-hidden', 'true');

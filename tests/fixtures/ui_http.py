@@ -1299,6 +1299,11 @@ def main():
                             placed("empty", 34, page, "About", "Blank value", "These words fill the blank value.", "", pin=True)
                             figure_data["note_pin"] = placed("note-pin", 33, page, "Notes", "Noise limit",
                                                             "The noise limit is 27 dB.", "27 dB", pin=True)
+                            figure_data["name_pin"] = placed("name-pin", 32, page, "Contacts", "Coordinator",
+                                                            "Mira Lane is the coordinator.", "Mira Lane",
+                                                            pin=True, names=["Mira Lane"])
+                            placed("place-pin", 31, page, "Contacts", "Meeting point",
+                                   "Meet at Outer after the inspection.", "Outer", pin=True, names=["Outer"])
                         if request.get("integrations"):
                             placed("radio", 14, page, "Operations", "Radio", "The radio uses channel four.", "Channel four", pin=True)
                             placed("desk", 15, page, "Operations", "Desk", "The desk is upstairs.", "Upstairs")
@@ -1350,6 +1355,10 @@ def main():
                         answer = {"page": page, "other": other, "message": message, "note": item, "log": log, "log_note": log_note,
                                   "keeper_name": store().view(actor, "knowledge_wiki_contents", {"wiki_id": wiki})["wiki"]["keeper"]["name"],
                                   **figure_data}
+                    elif "--wiki-panels-fixture" in sys.argv and request["method"] == "wiki_panels_unpin":
+                        fact = request["fact"]
+                        answer = command("knowledge.pin", "wiki-panels-unpin", {"pinned": False},
+                                         {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                     elif "--wiki-panels-fixture" in sys.argv and request["method"] == "wiki_panels_dispute":
                         fact = request["fact"]
                         answer = command("knowledge.mark_wrong", "wiki-panels-dispute", {},

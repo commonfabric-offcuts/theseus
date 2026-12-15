@@ -1061,17 +1061,14 @@ export class WikiPageFrame {
     if (replacement) this.card.reanchorWikiFact(opener, replacement);
   }
 
-  factWords(fact, className, makeControl) {
+  markedFactWords(fact) {
     const names = this.writing && fact.names?.filter(name => !name.page_id);
-    const button = makeControl ? makeControl() : this.card.factButton(fact);
-    button.classList.add(className);
-    if (!names?.length) return button;
+    if (!names?.length) return null;
     const byName = new Map(names.map(({ name }) => [name.toLowerCase(), name]));
     const pattern = [...byName.keys()].sort((a, b) => b.length - a.length).map(escapePattern).join('|');
     const matches = [...fact.words.matchAll(new RegExp('(?<![\\p{L}\\p{M}\\p{N}])(?:' + pattern +
       ')(?![\\p{L}\\p{M}\\p{N}])', 'giu'))];
-    if (!matches.length) return button;
-    const line = this.node('span', 'wiki-fact-words ' + className);
+    if (!matches.length) return null;
     const parts = [];
     let start = 0;
     for (const match of matches) {
@@ -1086,6 +1083,15 @@ export class WikiPageFrame {
       start = match.index + match[0].length;
     }
     parts.push(fact.words.slice(start));
+    return parts;
+  }
+
+  factWords(fact, className, makeControl) {
+    const button = makeControl ? makeControl() : this.card.factButton(fact);
+    button.classList.add(className);
+    const parts = this.markedFactWords(fact);
+    if (!parts) return button;
+    const line = this.node('span', 'wiki-fact-words ' + className);
     const factLabel = parts.findIndex(part => typeof part === 'string' && /[\p{L}\p{N}]/u.test(part));
     button.textContent = factLabel < 0 ? 'View fact' : parts[factLabel];
     button.setAttribute('aria-label', makeControl ? fact.words : 'View fact: ' + fact.words);

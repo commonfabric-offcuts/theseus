@@ -284,7 +284,7 @@
   inset: auto 0 .55rem auto;
   margin: 0;
 }
-.topic-knowledge .wiki-pinned-figure .wiki-figure-button {
+.topic-knowledge .wiki-pinned-figure :is(.wiki-figure-button, .wiki-figure-with-name) {
   display: block;
   inline-size: 100%;
   min-block-size: 44px;
@@ -295,11 +295,17 @@
 .topic-knowledge .wiki-pinned-figure .wiki-figure-button:active {
   background: color-mix(in srgb, var(--knowledge-accent) 9%, transparent);
 }
-.wiki-figure-label {
+.wiki-figure-label,
+.topic-knowledge .wiki-figure-with-name .wiki-figure-name-fact {
   display: block;
   color: var(--knowledge-muted);
   font: 650 11px/1.3 system-ui, sans-serif;
   letter-spacing: .1em;
+}
+.topic-knowledge .wiki-figure-with-name .wiki-figure-name-fact {
+  inline-size: 100%;
+  padding: 0;
+  border: 0;
 }
 .wiki-figure-value {
   display: block;

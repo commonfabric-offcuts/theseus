@@ -9,10 +9,22 @@ function setup(id) {
   const doc = miniDocument();
   const host = doc.byId(id);
   host.ownerDocument = doc;
-  const node = (tag, className = '', textContent = '') => Object.assign(
-    doc.createElement(tag), { className, textContent },
-  );
-  const frame = Object.assign(Object.create(WikiPageFrame.prototype), { node });
+  const node = (tag, className = '', textContent = '') => {
+    const element = Object.assign(doc.createElement(tag), { className, textContent });
+    const elements = () => element.children.filter(child => typeof child === 'object');
+    Object.defineProperties(element, {
+      firstElementChild: { get: () => elements()[0] ?? null },
+      lastElementChild: { get: () => elements().at(-1) ?? null },
+      nextElementSibling: { get: () => {
+        const siblings = element.parent?.children ?? [];
+        return siblings.slice(siblings.indexOf(element) + 1).find(child => typeof child === 'object') ?? null;
+      } },
+      childElementCount: { get: () => elements().length },
+    });
+    element.contains = child => child === element || [...element.descendants()].includes(child);
+    return element;
+  };
+  const frame = Object.assign(Object.create(WikiPageFrame.prototype), { doc, node });
   function openName(inRow) {
     const popup = node('div', 'wiki-fact-name-popover');
     let closed = false;
@@ -36,7 +48,8 @@ test('pinned facts dismiss only a name offer whose row is removed', async () => 
   panel.append(values);
   reading.append(panel);
   host.append(reading);
-  const fact = { fact_id: 'one', fact_revision: 1, subject: 'Contact', words: 'Mira Lane' };
+  const fact = { fact_id: 'one', fact_revision: 1, subject: 'Contact', words: 'Mira Lane',
+    names: [{ name: 'Mira Lane', page_id: null }] };
   let items = [fact];
   let fail = false;
   const read = async () => {
@@ -47,17 +60,24 @@ test('pinned facts dismiss only a name offer whose row is removed', async () => 
     active: () => true,
     pageAbort: new AbortController(),
     section: 'About',
-    card: {},
+    card: { factButton: fact => {
+      const button = node('button', 'knowledge-fact-words', fact.words);
+      button.dataset.factId = fact.fact_id;
+      return button;
+    } },
+    writing: {},
     canPaintWikiList: async () => true,
-    factWords: value => node('span', '', value.words),
     attachFactDiscussion: () => {},
     recoverQuestionActions: () => {},
     updateFactDiscussion: () => {},
-    button: label => node('button', '', label),
+    button: (label, onclick, className) => Object.assign(node('button', className, label), { onclick }),
   });
   const refresh = () => loadWikiPinnedFacts(frame, host, { page_id: 'page', section: 'About' }, read);
   await refresh();
-  const dismissed = openName(values.children[0]);
+  const figure = values.children[0];
+  assert.equal(figure.querySelector('.wiki-fact-name')?.text, 'Mira Lane');
+  assert.equal(figure.querySelector('.wiki-figure-name-fact')?.dataset.factId, fact.fact_id);
+  const dismissed = openName(figure);
   await refresh();
   assert.equal(dismissed(), false);
   items = [{ ...fact, fact_revision: 2 }];
