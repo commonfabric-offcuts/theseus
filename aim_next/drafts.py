@@ -376,6 +376,16 @@ class Drafts:
                     raise Refusal("INVALID_REPLY", "Reply context must belong to the destination topic")
             whispers.check_publish(db, actor, snapshot, parent)
             reply_passages.validate(self, db, writer, snapshot)
+        if "cover_check" in args:
+            from .cover_trial import check_values
+            check_values(args["cover_check"])
+            if (writer != actor or self._actor_kind(db, actor) != "agent" or "opening" in snapshot
+                    or snapshot.get("whisper")):
+                raise Refusal("INVALID_ARGUMENT", "A cover check belongs to an enrolled agent's public reply")
+            self._resolve_reply(db, snapshot, row["topic_id"])
+            if not snapshot.get("reply_to"):
+                raise Refusal("INVALID_ARGUMENT", "A cover check needs a public reply target")
+            snapshot["cover_check"] = args["cover_check"]
         snapshot["attachments"] = self._attachment_refs(db, writer, snapshot["attachments"], ready=True)
         if previous_reply is not None and not _distinct_reply(
                 _reply_attachment_ids(snapshot), _reply_attachment_ids(previous_reply)):

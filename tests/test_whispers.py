@@ -1096,6 +1096,7 @@ VIEW_PATHS = {
                      "its payload Done shows its message only to a reader who may see it",
     "dossier_cover_revisions": "the named root must pass _acted_message visibility and the current StackRoots check; only its own cover acts are read",
     "dossier_cover_revision": "uses the same root and visibility checks as the list and returns only the words of those cover acts",
+    "cover_trial": "the outcome owner or coordinator reads aggregate counts for an agent on that team; only public replies are counted and no message words or references are returned",
     "stars": "the reader's own stars on messages they may see: the whisper rule and READABLE in the query",
     "tools": "no message words: the records, what each check found and which outcomes said they use each",
     "tool": "no message words; a went-back line names its topic's title only when READABLE to the reader",

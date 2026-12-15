@@ -15,7 +15,7 @@
 // the row's first part and Remove its last; and it holds its place before it
 // loads, so its loading moves nothing in the row or below it. A row under
 // 30rem wide (a phone) shows none (aim.css).
-import { paintThumb, openThumbnail } from './image-pick.mjs';
+import { paintThumb, openThumbnail, pictureSize } from './image-pick.mjs';
 import { fileGlyph, fileSize } from './file-tile.mjs';
 
 const busy = new WeakSet();
@@ -100,7 +100,8 @@ export function paintImageRows(host, choices, enabled, press, previewImage = nul
       const preview = choice.file ? null : previewImage;
       if (preview) paintThumb(row, choice.id, () => preview(choice.id), image => {
         if (choice.rememberPictureSize) image.addEventListener('load', () => {
-          choice.rememberPictureSize(image.naturalWidth, image.naturalHeight);
+          const shown = pictureSize(image);
+          choice.rememberPictureSize(shown.width, shown.height);
         }, { once: true });
         row.firstElementChild.after(image);
       });
