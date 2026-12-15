@@ -1509,11 +1509,16 @@ def main():
                         from fixtures.research_home_sections_1153 import add_section_fact, setup
                         answer = setup(command, store, path, actor, sources[0]["id"])
                         home, wiki = answer["home"], answer["wiki"]
+                        if request.get("notice_only", False):
+                            withdrawn = command("message.withdraw", "1155-withdraw-digest", {},
+                                                {"message_id": answer["digest"]}, sender=answer["keeper"])
+                            assert withdrawn["status"] == "committed", withdrawn
                         contents = store().view(actor, "knowledge_wiki_contents", {"wiki_id": wiki})
                         concept = next(row["id"] for row in contents["items"] if row["name"] == "Tidal flow")
                         answer["concept"] = concept
+                        notices = request.get("for_you", False)
                         answer["dated"] = add_section_fact(command, home, "1151-dated", "Dates",
-                            "Send views about the channel to the survey desk.", at=21, field="You can",
+                            "Send views about the channel to the survey desk.", at=None if notices else 21, field="You can",
                             date_ms=request["future"])
                         answer["undated"] = add_section_fact(command, home, "1151-undated", "Findings",
                             "The survey desk welcomes early notes.", at=11, field="You can")
@@ -1521,7 +1526,7 @@ def main():
                             add_section_fact(command, home, "1151-finding-%d" % number, "Findings",
                                              "Field observation %d." % number, at=12 + number)
                         answer["ordinary"] = add_section_fact(command, concept, "1151-page", "Dates",
-                            "Send notes about the tide to the survey desk.", at=25, field="You can",
+                            "Send notes about the tide to the survey desk.", at=None if notices else 25, field="You can",
                             date_ms=request["future"])
                         command("knowledge.page_view_set", "1151-page-timeline", {
                             "section": "Dates", "kind": "timeline",

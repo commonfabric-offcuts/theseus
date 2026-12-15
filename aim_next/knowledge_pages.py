@@ -12,6 +12,7 @@ from .delivery import _now_ms
 from .data_subjects import discussion_counts, fact_thread_counts
 from .file_tags import FILE_AVAILABLE
 from .invite import name_key
+from .for_you_wiki_deadlines import COMMENT_FIELD, forget_deadline_notices, queue_deadline_notices
 from .knowledge import (
     RECALL_SECONDS, SOURCE_KINDS, SOURCE_REF_BYTES, _knowledge_result, _knowledge_sources, _knowledge_text,
     _validation_status,
@@ -481,6 +482,12 @@ class WikiPages(WikiNotes, WikiFactLinks):
             require_page_recording(db, actor, *pages, fact_ids=(fact["id"],))
         db.execute("UPDATE knowledge_facts SET about=?,field=?,section=?,value=?,date_ms=?,revision=revision+1 WHERE id=?",
                    (page["id"], field, section, value, date, fact["id"]))
+        if fact["kind"] != "question":
+            had_deadline = fact["field"] == COMMENT_FIELD and fact["date_ms"] is not None
+            if had_deadline and (field != COMMENT_FIELD or date != fact["date_ms"]):
+                forget_deadline_notices(db, fact["id"])
+            elif not had_deadline and field == COMMENT_FIELD and date is not None:
+                queue_deadline_notices(db, fact["id"], page["id"], date, now)
         result, affected = self._change_knowledge_fact(db, actor, envelope, fact, "placed",
                                                        {"before": before, "after": after}, now=now)
         if page["id"] != fact["about"]:
