@@ -1,4 +1,4 @@
-import { readableUploads, samePin } from './upload-state.mjs';
+import { readableUploads, readyAttachment, samePin } from './upload-state.mjs';
 const copy = structuredClone;
 const keysOnly = (value, keys) => value && Object.keys(value).every(k => keys.includes(k));
 const exact = (a, b) => {
@@ -13,7 +13,6 @@ const known = s => readableUploads(s) &&
     e.attempts.every(a => keysOnly(a, ['role','media_id','begin_operation_id','publish_operation_id','content_type','phase','begin_envelope','publish_envelope','begin_response','publish_response','last_attempt_error','ready_descriptor','retry_allowed'])));
 const readyDescriptor = (d, e, a, instance) => d?.instance_id === instance && d.media_id === a.media_id && d.state === 'ready' && d.media_revision === 2 &&
   d.name === e.file.name && d.size_bytes === e.file.size && d.sha256 === e.file.sha256 && d.content_type === a.content_type && typeof d.inline === 'boolean';
-const attachment = d => ({ id: d.media_id, name: d.name, content_type: d.content_type, size_bytes: d.size_bytes, sha256: d.sha256, inline: d.inline });
 
 // This only produces candidates. The coordinator must recheck the captured
 // stamp and writer lock in its final byte/metadata transaction.
@@ -43,7 +42,7 @@ export async function uploadProof(row, context, { api, read, authority }) {
     const detail = submissionCache.get(item.id);
     return detail?.instance_id === context.instanceId && detail.id === item.id && detail.prepare_operation_id === item.prepareOperationId &&
       detail.send_operation_id === item.sendOperationId && samePin(detail.authority, pin) && exact(detail.source_ref, item.sourceRef) &&
-      detail.topic_id === item.topicId && detail.attachments.some(r => exact(r, attachment(e.ready_descriptor))) &&
+      detail.topic_id === item.topicId && detail.attachments.some(r => exact(r, readyAttachment(e.ready_descriptor))) &&
       item.snapshot.attachments.some(r => r.id === e.ready_descriptor.media_id);
   };
   let settled = true;
@@ -70,7 +69,7 @@ export async function uploadProof(row, context, { api, read, authority }) {
     }
     const media = await read(options => api.view('media', { media_id: e.ready_descriptor.media_id }, options));
     if (!exact(media, e.ready_descriptor)) return null;
-    descriptors.set(media.media_id, attachment(media));
+    descriptors.set(media.media_id, readyAttachment(media));
   }
   if (!validBootstrap(await read(options => api.bootstrap(options)))) return null;
   let projected = null;

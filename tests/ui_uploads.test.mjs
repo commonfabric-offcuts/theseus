@@ -252,6 +252,11 @@ test('Check recovers a lost ready receipt without a command; next Send includes 
   const a = await f.registry.send(f.editor, { stay: true }); assert.equal(a.status, 'confirmed');
   const source = await f.api.view('source', { kind: 'message', id: a.receipt.result.message_id });
   assert.equal(source.attachments.length, 1);
+  assert.equal(source.attachments[0].width, 48);
+  assert.equal(source.attachments[0].height, 32);
+  await f.registry.flush(f.editor);
+  await f.registry.cleanup.own(f.session);
+  assert.equal([...f.rows.values()].filter(r => r.kind === 'upload-bytes-v1').length, 0);
   assert.equal((await f.control({ method: 'counts' })).media, 1);
 });
 test('unknown Check writes nothing; explicit Retry preserves the original media identity', async t => {

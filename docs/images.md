@@ -98,6 +98,12 @@ it:
      items: [{source_ref: {kind: "message", id}, topic_id, author_id, sent_ms,
               attachment: {id, name, content_type, size_bytes, sha256, inline}}]}
 
+New inline uploads include optional positive integer `width` and `height`
+on the ready receipt, media view and attachment metadata. The pair gives the
+image size in pixels after applying its display orientation. Older uploads
+and images with unreadable or ambiguous dimensions omit both fields. The
+card can use its existing layout fallback whenever the pair is absent.
+
 `limit` is 1 to 50 (default 24). Only verified inline images (PNG, JPEG, GIF,
 WebP) are listed. The window bounds the read however long the topic is, so an
 image older than the newest 200 messages is not offered. A reader who may not

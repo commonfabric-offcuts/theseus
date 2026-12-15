@@ -210,7 +210,10 @@ class AttachmentRemovalCase(ReaderCase):
     def test_reversible_upgrade_preserves_message_and_attachment_records(self):
         message = self.ready_file()
         original_messages = self.sql("SELECT id,attachments FROM messages ORDER BY seq")
-        original_media = self.sql("SELECT * FROM media_intents")
+        original_columns = ("id,actor_id,revision,state,publish_operation_id,authority_id,authority_epoch,"
+                            "name,content_type,size_bytes,sha256,blob_key,inline")
+        media_rows = f"SELECT {original_columns} FROM media_intents"
+        original_media = self.sql(media_rows)
         untimed_operation_fixture(self.path)
         before, after = self.removal_step()
         self.migrate_to(after)
@@ -219,7 +222,7 @@ class AttachmentRemovalCase(ReaderCase):
         up = self.migrate_to(after)
         self.assertEqual((up["from_version"], up["schema_version"]), (before, after))
         self.assertEqual(self.sql("SELECT id,attachments FROM messages ORDER BY seq"), original_messages)
-        self.assertEqual(self.sql("SELECT * FROM media_intents"), original_media)
+        self.assertEqual(self.sql(media_rows), original_media)
         self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
         self.assertEqual(self.sql("SELECT * FROM attachment_removals"), [])
         self.assertEqual(self.sql("SELECT * FROM attachment_sources"), [("review-file", "message", message)])

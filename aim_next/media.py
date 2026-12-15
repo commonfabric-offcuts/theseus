@@ -26,85 +26,162 @@ MEDIA_SCHEMA = [
     "CREATE TRIGGER immutable_media_intent BEFORE UPDATE ON media_intents WHEN OLD.state='ready' OR NEW.id!=OLD.id OR NEW.actor_id!=OLD.actor_id OR NEW.publish_operation_id!=OLD.publish_operation_id OR NEW.authority_id!=OLD.authority_id OR NEW.authority_epoch!=OLD.authority_epoch OR NEW.name!=OLD.name OR NEW.content_type!=OLD.content_type OR NEW.size_bytes!=OLD.size_bytes OR NEW.sha256!=OLD.sha256 OR NEW.blob_key!=OLD.blob_key BEGIN SELECT RAISE(ABORT, 'immutable media intent'); END",
     "CREATE TRIGGER immutable_media_delete BEFORE DELETE ON media_intents BEGIN SELECT RAISE(ABORT, 'immutable media intent'); END",
 ]
+MEDIA_DIMENSIONS_UP = [
+    "ALTER TABLE media_intents ADD COLUMN width INTEGER",
+    "ALTER TABLE media_intents ADD COLUMN height INTEGER",
+]
+MEDIA_DIMENSIONS_DOWN = [
+    "ALTER TABLE media_intents DROP COLUMN height",
+    "ALTER TABLE media_intents DROP COLUMN width",
+]
+MEDIA_DIMENSIONS_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM media_intents WHERE width IS NOT NULL OR height IS NOT NULL)"
+
+UNKNOWN_DIMENSIONS = (None, None)
 INLINE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 PDF_TYPE = "application/pdf"
 PDF_HEADER = re.compile(rb"%PDF-(?:1\.[0-7]|2\.0)[\r\n]")
 PDF_TRAILER = re.compile(rb"[\r\n]%%EOF[\x00\t\n\f\r ]*\Z")
 
 
+def _exif_orientation(data):
+    """Read only the standard orientation in TIFF's first IFD."""
+    if data[:6] == b'Exif\x00\x00':
+        data = data[6:]
+    if len(data) < 8 or data[:2] not in (b'II', b'MM'):
+        return None
+    order = 'little' if data[:2] == b'II' else 'big'
+    if int.from_bytes(data[2:4], order) != 42:
+        return None
+    offset = int.from_bytes(data[4:8], order)
+    if offset < 8 or offset + 2 > len(data):
+        return None
+    count = int.from_bytes(data[offset:offset + 2], order)
+    start = offset + 2
+    stop = start + 12 * count
+    if count > 512 or stop + 4 > len(data):
+        return None
+    orientation = None
+    for offset in range(start, stop, 12):
+        entry = data[offset:offset + 12]
+        if int.from_bytes(entry[:2], order) != 0x0112:
+            continue
+        if (orientation is not None or int.from_bytes(entry[2:4], order) != 3
+                or int.from_bytes(entry[4:8], order) != 1):
+            return None
+        orientation = int.from_bytes(entry[8:10], order)
+        if not 1 <= orientation <= 8:
+            return None
+    return 1 if orientation is None else orientation
+
+
+def _oriented_size(size, exif, *, rotate=True):
+    if size == UNKNOWN_DIMENSIONS or len(exif) > 1:
+        return UNKNOWN_DIMENSIONS
+    orientation = _exif_orientation(exif[0]) if exif else 1
+    if orientation is None:
+        return UNKNOWN_DIMENSIONS
+    if orientation < 5 or size[0] == size[1]:
+        return size
+    return size[::-1] if rotate else UNKNOWN_DIMENSIONS
+
+
 def _png_structure(data):
     if data[:8] != b"\x89PNG\r\n\x1a\n":
-        return False
-    offset, header, image = 8, False, False
+        return None
+    offset, dimensions, image = 8, None, False
+    exif = []
+    late_exif = False
     depths = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
     while offset + 12 <= len(data):
         size = int.from_bytes(data[offset:offset + 4], 'big')
         kind = bytes(data[offset + 4:offset + 8])
         end = offset + 12 + size
         if end > len(data) or not all(65 <= c <= 90 or 97 <= c <= 122 for c in kind):
-            return False
+            return None
         if zlib.crc32(data[offset + 4:end - 4]) & 0xffffffff != int.from_bytes(data[end - 4:end], 'big'):
-            return False
+            return None
         payload = data[offset + 8:end - 4]
         if kind == b'IHDR':
-            if header or offset != 8 or size != 13:
-                return False
-            if (not int.from_bytes(payload[:4], 'big') or not int.from_bytes(payload[4:8], 'big')
+            if dimensions is not None or offset != 8 or size != 13:
+                return None
+            width = int.from_bytes(payload[:4], 'big')
+            height = int.from_bytes(payload[4:8], 'big')
+            if (not width or not height
                     or payload[8] not in depths.get(payload[9], ())
                     or payload[10] != 0 or payload[11] != 0 or payload[12] not in (0, 1)):
-                return False
-            header = True
-        elif not header:
-            return False
+                return None
+            dimensions = (width, height) if max(width, height) <= 0x7fffffff else UNKNOWN_DIMENSIONS
+        elif dimensions is None:
+            return None
+        elif kind == b'eXIf' and len(exif) < 2:
+            exif.append(payload)
+            late_exif = late_exif or image
         elif kind == b'IDAT':
             image = True
         elif kind == b'IEND':
-            return size == 0 and end == len(data) and image
+            if size == 0 and end == len(data) and image:
+                # Some decoders determine orientation before the first IDAT.
+                return _oriented_size(dimensions, exif, rotate=not late_exif)
+            return None
         offset = end
-    return False  # A complete, CRC-correct non-IEND chunk is not a terminator.
+    return None  # A complete, CRC-correct non-IEND chunk is not a terminator.
 
 
 def _jpeg_structure(data):
     if data[:2] != b'\xff\xd8' or data[-2:] != b'\xff\xd9':
-        return False
-    offset, frame = 2, False
+        return None
+    offset, dimensions = 2, None
+    exif = []
     while offset < len(data) - 2:
         if data[offset] != 0xff:
-            return False
+            return None
         while offset < len(data) and data[offset] == 0xff:
             offset += 1
         if offset >= len(data):
-            return False
+            return None
         marker = data[offset]
         offset += 1
         if marker == 0x01:  # Standalone TEM; no segment length.
             continue
         if marker == 0 or 0xd0 <= marker <= 0xd9 or offset + 2 > len(data) - 2:
-            return False
+            return None
         size = int.from_bytes(data[offset:offset + 2], 'big')
         end = offset + size
         if size < 2 or end > len(data) - 2:
-            return False
+            return None
         payload = data[offset + 2:end]
         if 0xc0 <= marker <= 0xcf and marker not in (0xc4, 0xc8, 0xcc):
-            if (len(payload) < 6 or not payload[5] or len(payload) != 6 + 3 * payload[5]
-                    or not int.from_bytes(payload[1:3], 'big') or not int.from_bytes(payload[3:5], 'big')):
-                return False
-            frame = True
+            if len(payload) < 6 or not payload[5] or len(payload) != 6 + 3 * payload[5]:
+                return None
+            width = int.from_bytes(payload[3:5], 'big')
+            height = int.from_bytes(payload[1:3], 'big')
+            if not width or not height:
+                return None
+            frame = (width, height)
+            dimensions = frame if dimensions in (None, frame) else UNKNOWN_DIMENSIONS
+        elif marker == 0xe1 and payload[:6] == b'Exif\x00\x00' and len(exif) < 2:
+            exif.append(payload)
         elif marker == 0xda:
             # Later scans, entropy bytes and appended MPF images remain opaque.
-            return (frame and len(payload) >= 4 and payload[0] > 0
-                    and len(payload) == 4 + 2 * payload[0] and end < len(data) - 2)
+            if (dimensions is not None and len(payload) >= 4 and payload[0] > 0
+                    and len(payload) == 4 + 2 * payload[0] and end < len(data) - 2):
+                return _oriented_size(dimensions, exif)
+            return None
         offset = end
-    return False
+    return None
 
 
 def _webp_image(kind, payload):
     if kind == b'VP8 ':
-        return (len(payload) > 10 and payload[0] & 1 == 0 and payload[3:6] == b'\x9d\x01\x2a'
-                and int.from_bytes(payload[6:8], 'little') & 0x3fff != 0
-                and int.from_bytes(payload[8:10], 'little') & 0x3fff != 0)
-    return len(payload) > 5 and payload[0] == 0x2f and payload[4] & 0xe0 == 0
+        if len(payload) <= 10 or payload[0] & 1 or payload[3:6] != b'\x9d\x01\x2a':
+            return None
+        width = int.from_bytes(payload[6:8], 'little') & 0x3fff
+        height = int.from_bytes(payload[8:10], 'little') & 0x3fff
+        return (width, height) if width and height else None
+    if len(payload) <= 5 or payload[0] != 0x2f or payload[4] & 0xe0:
+        return None
+    packed = int.from_bytes(payload[1:5], 'little')
+    return (packed & 0x3fff) + 1, ((packed >> 14) & 0x3fff) + 1
 
 
 def _webp_chunks(data, offset, end):
@@ -127,58 +204,77 @@ def _webp_structure(data):
     if not (len(data) >= 20 and data[:4] == b'RIFF' and data[8:12] == b'WEBP'
             and int.from_bytes(data[4:8], 'little') + 8 == len(data)
             and data[12:16] in (b'VP8 ', b'VP8L', b'VP8X')):
-        return False
-    image = False
+        return None
+    image = canvas = None
+    animated = False
+    exif = []
     try:
         for offset, kind, payload in _webp_chunks(data, 12, len(data)):
             if kind in (b'VP8 ', b'VP8L'):
-                if not _webp_image(kind, payload):
-                    return False
-                image = True
+                size = _webp_image(kind, payload)
+                if size is None:
+                    return None
+                image = size if image in (None, size) else UNKNOWN_DIMENSIONS
             elif kind == b'VP8X':
                 if offset != 12 or len(payload) != 10:
-                    return False
+                    return None
+                canvas = (int.from_bytes(payload[4:7], 'little') + 1,
+                          int.from_bytes(payload[7:10], 'little') + 1)
+            elif kind == b'EXIF' and len(exif) < 2:
+                exif.append(payload)
             elif kind == b'ANMF':
                 # Fixed frame header followed by flat image/alpha subchunks.
                 # No recursion or interpretation of entropy/animation timing.
                 if len(payload) < 16:
-                    return False
+                    return None
                 frame_image = False
                 for _, subkind, encoded in _webp_chunks(payload, 16, len(payload)):
                     if subkind in (b'VP8X', b'ANMF'):
-                        return False
+                        return None
                     if subkind in (b'VP8 ', b'VP8L'):
-                        if not _webp_image(subkind, encoded):
-                            return False
+                        if _webp_image(subkind, encoded) is None:
+                            return None
                         frame_image = True
                 if not frame_image:
-                    return False
-                image = True
+                    return None
+                animated = True
     except ValueError:
-        return False
-    return image
+        return None
+    if animated:
+        dimensions = canvas or UNKNOWN_DIMENSIONS
+    elif image is None:
+        return None
+    else:
+        dimensions = image if canvas in (None, image) else UNKNOWN_DIMENSIONS
+    # A WebP decoder may ignore EXIF orientation even when a camera sets it.
+    # Omit a ratio that would only match one decoder's interpretation.
+    return _oriented_size(dimensions, exif, rotate=False)
 
 
 def _verified_inline(content_type, data):
-    """Publication policy only: bounded structure/header checks, no pixel decode.
+    """Return a verified image's size pair, or None for a download.
 
-    PNG/JPEG/WebP encoded details remain opaque; GIF deliberately retains only
-    its signature/trailer policy. Ready records keep this decision permanently.
+    A verified inline image can have an unknown size. Admission remains a
+    bounded structure check and does not decode image data.
     """
     if content_type not in INLINE_TYPES:
-        return False
+        return None
     data = memoryview(data)
     if content_type == 'image/png':
-        valid = _png_structure(data)
+        dimensions = _png_structure(data)
     elif content_type == 'image/jpeg':
-        valid = _jpeg_structure(data)
+        dimensions = _jpeg_structure(data)
     elif content_type == 'image/webp':
-        valid = _webp_structure(data)
+        dimensions = _webp_structure(data)
+    elif len(data) >= 14 and data[:6] in (b'GIF87a', b'GIF89a') and data[-1:] == b';':
+        width = int.from_bytes(data[6:8], 'little')
+        height = int.from_bytes(data[8:10], 'little')
+        dimensions = (width, height) if width and height else UNKNOWN_DIMENSIONS
     else:
-        valid = len(data) >= 14 and data[:6] in (b'GIF87a', b'GIF89a') and data[-1:] == b';'
-    if not valid:
+        dimensions = None
+    if dimensions is None:
         raise Refusal("MEDIA_INVALID", "The declared image type does not match its bytes", recorded=False)
-    return True
+    return dimensions
 
 
 def _identity(info):
@@ -368,11 +464,11 @@ class Media:
                         view = view[written:]
                 if total != row["size_bytes"] or digest.hexdigest() != row["sha256"]:
                     raise Refusal("MEDIA_INVALID", "Media bytes do not match the declared length and digest", recorded=False)
-                inline = _verified_inline(row["content_type"], image)
+                dimensions = _verified_inline(row["content_type"], image)
                 os.fsync(fd)
                 os.close(fd)
                 fd = None
-                yield root, root_fd, stage, owned, inline
+                yield root, root_fd, stage, owned, dimensions
             finally:
                 if fd is not None:
                     os.close(fd)
@@ -387,7 +483,7 @@ class Media:
         if "blob_key" not in prepared:
             return prepared
         try:
-            with self._stage_media_bytes(prepared, byte_stream) as (root, root_fd, stage, owned, inline):
+            with self._stage_media_bytes(prepared, byte_stream) as (root, root_fd, stage, owned, dimensions):
                 # A completed upload can already have been removed while this retry
                 # was streaming. Recheck its receipt under the removal fence before
                 # linking, and close the SQLite read before touching the filesystem.
@@ -419,15 +515,22 @@ class Media:
             _revision(envelope["expected"], "media_revision", row["revision"])
             if dict(row) != prepared:
                 raise Refusal("REVISION_CONFLICT", "The media intent changed")
-            db.execute("UPDATE media_intents SET revision=2,state='ready',inline=? WHERE id=?", (int(inline), row["id"]))
+            width, height = dimensions or UNKNOWN_DIMENSIONS
+            inline = int(dimensions is not None)
+            db.execute("UPDATE media_intents SET revision=2,state='ready',inline=?,width=?,height=? WHERE id=?",
+                       (inline, width, height, row["id"]))
             self._change(db, "actor", actor, "media", row["id"], 2)
-            return dict(self._media_descriptor(row), inline=inline, media_revision=2, state="ready"), [{"kind": "media", "id": row["id"], "version": 2}]
+            descriptor = self._media_descriptor(dict(row, inline=inline, width=width, height=height))
+            return dict(descriptor, media_revision=2, state="ready"), [{"kind": "media", "id": row["id"], "version": 2}]
         return self._execute_command(actor, envelope, effect=commit_ready)
 
     def _media_descriptor(self, row):
-        return {"instance_id": self.instance_id, "media_id": row["id"], "name": row["name"],
-                "content_type": row["content_type"], "size_bytes": row["size_bytes"],
-                "sha256": row["sha256"], "inline": bool(row["inline"])}
+        descriptor = {"instance_id": self.instance_id, "media_id": row["id"], "name": row["name"],
+                      "content_type": row["content_type"], "size_bytes": row["size_bytes"],
+                      "sha256": row["sha256"], "inline": bool(row["inline"])}
+        if row["width"] is not None and row["height"] is not None:
+            descriptor.update(width=row["width"], height=row["height"])
+        return descriptor
 
     def _media_access(self, db, actor, args):
         media_id = _identifier(args.get("media_id"), "media_id")
@@ -529,8 +632,11 @@ class Media:
             descriptor = self._media_descriptor(row)
             descriptor = {key: value for key, value in descriptor.items() if key not in ("instance_id", "media_id")}
             descriptor["id"] = media_id
-            if ref != {"id": media_id} and ref != descriptor and (
-                removed is None or ref != dict(descriptor, removal=removed)
+            expected = descriptor
+            if "width" not in ref and "height" not in ref:
+                expected = {key: value for key, value in expected.items() if key not in ("width", "height")}
+            if ref != {"id": media_id} and ref != expected and (
+                removed is None or ref != dict(expected, removal=removed)
             ):
                 raise Refusal("INVALID_ARGUMENT", "Attachment metadata cannot override its intent")
             if ready and row["state"] != "ready":

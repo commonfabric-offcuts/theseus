@@ -7,6 +7,7 @@ from unittest.mock import patch
 from aim_next.contract import _json
 from aim_next.knowledge_wiki import WIKI_PLACEMENT_INDEX_UP
 from aim_next.migrations import STEPS, migrate
+from aim_next.store import SCHEMA_VERSION
 from reader_fixture import ReaderCase
 from tests.migration_fixtures import everything, schema
 
@@ -55,7 +56,9 @@ class WikiPlacementIndexCase(ReaderCase):
         self.assertEqual(everything(self.path), records)
         params = {"workspace": "w1", "page": page, "cutoff": 300}
         self.assertEqual(self.sql(EARLIER_SECTIONS, params), [("Water", 100)])
+        self.migrate_to(SCHEMA_VERSION)
         self.place(page, "Weather", 200)
+        self.migrate_to(INDEX_VERSION)
         self.assertEqual(self.sql(EARLIER_SECTIONS, params), [("Water", 100), ("Weather", 200)])
 
         recorded = everything(self.path)

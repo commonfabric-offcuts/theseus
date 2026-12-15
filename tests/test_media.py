@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sqlite3
 import unittest
+import zlib
 from unittest import mock
 
 from aim_next.contract import Refusal
@@ -45,6 +46,115 @@ class MediaCase(ReaderCase):
                     self.assertTrue(resource.descriptor["inline"])
                     self.assertEqual(resource.descriptor["content_type"], content_type)
                     self.assertEqual(self.read_all(resource), data)
+
+    def test_new_dimensions_match_receipt_media_and_message_reads(self):
+        fixtures = Path(__file__).parent / "fixtures" / "media"
+        cases = (
+            ("screen.png", "image/png", (48, 32)),
+            ("progressive.jpg", "image/jpeg", (48, 32)),
+            ("multipicture.jpg", "image/jpeg", (48, 32)),
+            ("one.gif", "image/gif", (1, 1)),
+            ("one.webp", "image/webp", (1, 1)),
+            ("extended.webp", "image/webp", (48, 32)),
+            ("animated.webp", "image/webp", (48, 32)),
+        )
+        for index, (filename, kind, (width, height)) in enumerate(cases):
+            with self.subTest(filename=filename):
+                media_id = f"image-size-{index}"
+                data = (fixtures / filename).read_bytes()
+                envelope, receipt = self.ready(media_id, data, content_type=kind)
+                self.assertEqual(self.publish(envelope, io.BytesIO(b"")), receipt)
+                sent = self.send("A picture", attachments=[{"id": media_id}])
+                item = self.source({"kind": "message", "id": sent["id"]})
+                with self.open({"media_id": media_id}) as opened:
+                    for descriptor in (receipt["result"], self.status(media_id),
+                                       item["attachments"][0], opened.descriptor):
+                        self.assertEqual((descriptor["width"], descriptor["height"]), (width, height))
+
+    def test_jpeg_uses_display_orientation_beyond_the_first_read(self):
+        source = (Path(__file__).parent / "fixtures" / "media" / "progressive.jpg").read_bytes()
+        padding = b"\xff\xe2\xff\xff" + b"p" * (65535 - 2)
+        orientation = bytes.fromhex("45786966000049492a0008000000010012010300010000000600000000000000")
+        exif = b"\xff\xe1" + (len(orientation) + 2).to_bytes(2, "big") + orientation
+        data = source[:2] + padding * 3 + exif + source[2:]
+        _, receipt = self.ready(data=data, content_type="image/jpeg")
+        self.assertEqual((receipt["result"]["width"], receipt["result"]["height"]), (32, 48))
+
+    def test_unknown_dimensions_preserve_accepted_upload_and_attachment(self):
+        fixtures = Path(__file__).parent / "fixtures" / "media"
+        gif = (fixtures / "one.gif").read_bytes()
+        jpeg = (fixtures / "progressive.jpg").read_bytes()
+        webp = (fixtures / "extended.webp").read_bytes()
+        # This extended fixture ends in an EXIF chunk. Replace it with a TIFF IFD
+        # that swaps the axes on readers that use it.
+        exif_at = webp.rindex(b"EXIF")
+        swapped = bytes.fromhex("49492a0008000000010012010300010000000600000000000000")
+        png = (fixtures / "screen.png").read_bytes()
+        exif_chunk = b"eXIf" + swapped
+        png_exif = (len(swapped).to_bytes(4, "big") + exif_chunk
+                    + zlib.crc32(exif_chunk).to_bytes(4, "big"))
+        riff = webp[8:exif_at] + b"EXIF" + len(swapped).to_bytes(4, "little") + swapped
+        webp = b"RIFF" + len(riff).to_bytes(4, "little") + riff
+        bad_exif = b"\xff\xe1\x00\x0aExif\x00\x00II"
+        cases = (
+            ("plain", b"plain text", "text/plain", False),
+            ("gif", gif[:6] + bytes(2) + gif[8:], "image/gif", True),
+            ("webp", webp, "image/webp", True),
+            ("png", png[:-12] + png_exif + png[-12:], "image/png", True),
+            ("jpeg", jpeg[:2] + bad_exif + jpeg[2:], "image/jpeg", True),
+        )
+        for media_id, data, kind, inline in cases:
+            with self.subTest(media_id=media_id):
+                _, receipt = self.ready(media_id, data, content_type=kind)
+                sent = self.send("A file", attachments=[{"id": media_id}])
+                attachment = self.source({"kind": "message", "id": sent["id"]})["attachments"][0]
+                for descriptor in (receipt["result"], self.status(media_id), attachment):
+                    self.assertNotIn("width", descriptor)
+                    self.assertNotIn("height", descriptor)
+                    self.assertIs(descriptor["inline"], inline)
+                row, = self.sql("SELECT width,height FROM media_intents WHERE id=?", (media_id,))
+                self.assertEqual(tuple(row), (None, None))
+
+    def test_old_attachment_shape_is_accepted_and_supplied_dimensions_are_verified(self):
+        self.ready(data=self.png_fixture(), content_type="image/png")
+        descriptor = self.status()
+        legacy = {key: descriptor[key] for key in ("name", "content_type", "size_bytes", "sha256", "inline")}
+        legacy["id"] = "media-one"
+        self.rejected(self.command("message.post",
+            {"body": "Forged size", "attachments": [dict(legacy, width=999, height=1)]},
+            target={"topic_id": "t1"}), "INVALID_ARGUMENT")
+        sent = self.send("Older descriptor", attachments=[legacy])
+        canonical = self.source({"kind": "message", "id": sent["id"]})["attachments"][0]
+        self.assertEqual(canonical, dict(legacy, width=1, height=1))
+        sent = self.send("Full descriptor", attachments=[canonical])
+        self.assertEqual(self.source({"kind": "message", "id": sent["id"]})["attachments"], [canonical])
+
+    def test_dimension_schema_round_trip_preserves_legacy_media_and_protects_saved_sizes(self):
+        schema_before, schema_after, *_ = next(
+            step for step in migrations.STEPS if step[2] is media_module.MEDIA_DIMENSIONS_UP
+        )
+        data = self.png_fixture()
+        # Write an image with the descriptor an older uploader stored.
+        with mock.patch.object(media_module, "_verified_inline", return_value=media_module.UNKNOWN_DIMENSIONS):
+            self.ready("legacy", data, content_type="image/png")
+        sent = self.send("A legacy image", attachments=[{"id": "legacy"}])
+        message = {"kind": "message", "id": sent["id"]}
+        before = self.status("legacy")
+        attachment = self.source(message)["attachments"]
+        migrated = migrations.migrate(self.path, "test-instance", self.binding, schema_before)
+        self.assertTrue(migrated["migrated"])
+        cols = {row[1] for row in self.sql("PRAGMA table_info(media_intents)")}
+        self.assertFalse({"width", "height"} & cols)
+        self.assertTrue(migrations.migrate(self.path, "test-instance", self.binding, schema_after)["migrated"])
+        self.assertEqual(self.status("legacy"), before)
+        self.assertEqual(self.source(message)["attachments"], attachment)
+        with self.open({"media_id": "legacy", "source_ref": message}) as resource:
+            self.assertEqual(self.read_all(resource), data)
+        self.ready("new", data, content_type="image/png")
+        with self.assertRaises(migrations.MigrationError) as error:
+            migrations.migrate(self.path, "test-instance", self.binding, schema_before)
+        self.assertEqual(error.exception.code, "RECORDS_WOULD_BE_LOST")
+        self.assertEqual(self.status("new")["width"], 1)
 
     def begin(self, media_id="media-one", data=b"original bytes", actor="owner", content_type="text/plain"):
         publish_id = "publish-" + media_id
@@ -282,9 +392,10 @@ class MediaCase(ReaderCase):
 
     def test_image_append_trigger_round_trip_keeps_rows_and_move_guard(self):
         data = self.png_fixture()
-        self.ready("initial-a", data, content_type="image/png")
-        self.ready("initial-b", data, content_type="image/png")
-        self.ready("appended", data, content_type="image/png")
+        with mock.patch.object(media_module, "_verified_inline", return_value=media_module.UNKNOWN_DIMENSIONS):
+            self.ready("initial-a", data, content_type="image/png")
+            self.ready("initial-b", data, content_type="image/png")
+            self.ready("appended", data, content_type="image/png")
         sent = self.send("Original", attachments=[{"id": "initial-a"}, {"id": "initial-b"}])
         message_id = sent["id"]
         original = self.source({"kind": "message", "id": message_id})["attachments"]
