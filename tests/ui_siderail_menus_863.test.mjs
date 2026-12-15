@@ -1056,8 +1056,11 @@ test('406 the shortcut cannot place a row beyond a paged rail boundary', () => {
   dock.archiveFolds.clear();
   page.items = new Map([...page.items].map(([id, item]) => [id, { ...item }]));
   assert.equal(plan.current(), true, 'a refresh of the same positions keeps the move current');
-  page.items.set('c', { root_id: 'c', placement: { place_revision: 1 } });
+  const refreshed = page.items.get('c');
+  page.items.set('c', { ...refreshed, placement: { place_revision: 1 } });
   assert.equal(plan.current(), false, 'a refreshed placement revision invalidates the move');
+  page.items.set('c', refreshed);
+  assert.equal(plan.current(), true);
   page.items.set('d', { root_id: 'd' });
   assert.equal(plan.current(), false, 'a different bounding row invalidates the move');
   page.tag = { key: 'trail' };
