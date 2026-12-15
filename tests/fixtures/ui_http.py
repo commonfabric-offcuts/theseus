@@ -1298,6 +1298,52 @@ def main():
                             if result["status"] != "committed":
                                 raise ValueError(result)
                         answer = {"count": count}
+                    elif "--wiki-checklist-fixture" in sys.argv and request["method"] == "wiki_checklist_setup":
+                        from fixtures.wiki_checklist_1014 import setup
+                        answer = setup(command, path, on_team("wiki-checklist"))
+                    elif "--wiki-checklist-fixture" in sys.argv and request["method"] == "wiki_checklist_agent_done":
+                        operation = f"checklist-agent-done-{request['fact']}-{request['revision']}"
+                        answer = command("knowledge.task_done_set", operation, {"done": request.get("done", True)},
+                                         {"fact_id": request["fact"]}, {"fact_revision": request["revision"]},
+                                         sender="fixture-notebook-agent")
+                    elif "--wiki-checklist-fixture" in sys.argv and request["method"] == "wiki_checklist_correct":
+                        words = "Confirm the final permit"
+                        answer = command("knowledge.supersede", "checklist-correct-task", {
+                            "subject": words, "words": words, "sources": [{"kind": "message", "ref": request["source"]}],
+                        }, {"fact_id": request["fact"]}, {"fact_revision": request["revision"]})
+                    elif "--wiki-checklist-fixture" in sys.argv and request["method"] == "wiki_checklist_open_only":
+                        answer = command("knowledge.page_view_set", "checklist-open-only", {
+                            "section": "Tasks", "kind": "checklist", "order": "due", "filter": {"done": False},
+                        }, {"page_id": request["page"]}, {"view_revision": 1})
+                    elif "--wiki-checklist-fixture" in sys.argv and request["method"] == "wiki_checklist_timeline":
+                        answer = command("knowledge.page_view_set", "checklist-timeline", {
+                            "section": "Tasks", "kind": "timeline", "order": "date",
+                        }, {"page_id": request["page"]}, {"view_revision": request.get("revision", 1)})
+                    elif "--wiki-first-tab-fixture" in sys.argv and request["method"] == "wiki_first_tab_setup":
+                        from fixtures.wiki_first_tab_1109 import setup
+                        mode = request.get("mode", "standard")
+                        file_source = None
+                        if mode in {"standard", "extended", "sparse", "interaction"}:
+                            files = published("wiki-first-tab-published", [
+                                {"name": "East Harbor permit.pdf", "pdf": "%PDF-1.4\n%%EOF\n"},
+                            ], actor)
+                            command("message.post", "first-tab-permit", {
+                                "body": "The approved repair permit", "attachments": files,
+                            }, {"topic_id": "t1"})
+                            file_source = {"kind": "file", "ref": files[0]["id"]}
+                        answer = setup(command, on_team("wiki-first-tab"), mode=mode, file_source=file_source)
+                    elif "--wiki-first-tab-fixture" in sys.argv and request["method"] == "wiki_first_tab_add":
+                        from fixtures.wiki_timeline_1012 import add_fact
+                        answer = add_fact(command, request["page"], request.get("key", "first-tab-refresh"),
+                                          request.get("words", "Tide gauge calibrated"), request["day"])
+                    elif "--wiki-first-tab-fixture" in sys.argv and request["method"] == "wiki_first_tab_add_view":
+                        from fixtures.wiki_timeline_1012 import DAY, add_fact
+                        for index in range(6):
+                            add_fact(command, request["page"], f"first-tab-crew-{index}", f"Crew entry {index}",
+                                     request["day"] + index * DAY, section="Crew log")
+                        answer = command("knowledge.page_view_set", "first-tab-crew-view", {
+                            "section": "Crew log", "kind": "timeline", "order": "date",
+                        }, {"page_id": request["page"]}, {"view_revision": 0})
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_setup":
                         from fixtures.wiki_timeline_1012 import setup
                         answer = setup(command, path, request["day"], on_team("wiki-timeline"), actor,
@@ -1306,6 +1352,20 @@ def main():
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_question":
                         from fixtures.wiki_timeline_1012 import add_question
                         answer = add_question(command, request["wiki"], request["page"], request["keeper"])
+                    elif "--wiki-chart-fixture" in sys.argv and request["method"] == "wiki_chart_setup":
+                        from fixtures.wiki_chart_1110 import setup, setup_paging
+                        keeper = on_team("wiki-chart")
+                        answer = setup(command, path, keeper)
+                        if request.get("paging"):
+                            answer.update(setup_paging(command, path, keeper, answer["page"], answer["wiki"]))
+                    elif "--wiki-chart-fixture" in sys.argv and request["method"] == "wiki_chart_add":
+                        from fixtures.wiki_chart_1110 import add_point
+                        answer = add_point(command, request["page"], "bill-new", "Power bill", "Monthly bill",
+                                           "Next power bill", "2026-10-31", "$82")
+                    elif "--wiki-chart-fixture" in sys.argv and request["method"] == "wiki_chart_sensor_add":
+                        from fixtures.wiki_chart_1110 import add_point
+                        answer = add_point(command, request["page"], "sensor-next", "Sensor log", "Reading",
+                                           "Sensor reading 501", "2026-05-16", "$702")
                     elif "--wiki-table-fixture" in sys.argv and request["method"] == "wiki_table_setup":
                         from fixtures.wiki_table_1013 import setup
                         answer = setup(command, on_team("wiki-table"))
@@ -1983,9 +2043,10 @@ def main():
                             "subject": "Vet", "words": "Harbor health checked again", "sources": [],
                         }, {"fact_id": request["fact"]}, {"fact_revision": 2})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_rename":
+                        page_id = request["page"]
                         name = request["name"]
-                        answer = command("knowledge.page_rename", f"wiki-frame-rename-{name}", {"name": name},
-                                         {"page_id": request["page"]})
+                        answer = command("knowledge.page_rename", f"wiki-frame-rename-{page_id}-{name}",
+                                         {"name": name}, {"page_id": page_id})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_rename_wiki":
                         topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
                         answer = command("wiki.update", "wiki-frame-rename-wiki", {"name": request["name"]},

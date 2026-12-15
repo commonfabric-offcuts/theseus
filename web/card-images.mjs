@@ -8,6 +8,7 @@ import { paintThumb } from './image-pick.mjs';
 import { isPictureAttachment } from './api.mjs';
 import { pictureRows } from './card-picture-layout.mjs';
 import { keepTop } from './reveal.mjs';
+import { foldedPictures } from './message-preview.mjs';
 
 // How near the window a square is read: half a window above and below, so a
 // card scrolled to has its pictures on the way before it shows.
@@ -16,6 +17,7 @@ const NEAR = '50% 0px';
 // square with no box (display:none: its card a row, or hidden) never
 // intersects, so it waits until it is drawn and near (IntersectionObserver).
 const waiting = new Map();
+const cardReaders = new WeakMap();
 let near = null;
 function whenNear(host, paint) {
   near ??= new IntersectionObserver(seen => {
@@ -171,6 +173,7 @@ function paintTallPicture(tile, { height, foldAt }) {
 // The tile is named for screen readers and its image is read through the
 // given message only once the tile is drawn near the window.
 export function paintCardImages(card, item, read, persisted = true) {
+  cardReaders.set(card, read);
   const images = cardImages(item), doc = card.ownerDocument;
   let strip = card.querySelector(':scope > .card-images');
   if (!images.length) { if (strip) dropStrip(strip); return; }
@@ -211,6 +214,29 @@ export function layoutDesignedPictures(figure, holdLayout = paint => paint()) {
   if (strip) wholePictures(strip, holdLayout, true);
 }
 
+// The folded row shares the card's admitted image reader and viewport queue.
+export function paintFoldPicture(row, item, card) {
+  const attachment = foldedPictures(item)[0], read = cardReaders.get(card);
+  const current = row.querySelector(':scope > .fold-picture');
+  const key = attachment && `${item.id}:${attachment.id}`;
+  if (current && current.dataset.key === key) return;
+  clearFoldPicture(row);
+  if (!read || !attachment) return;
+  const host = row.ownerDocument.createElement('span');
+  host.className = 'fold-picture';
+  host.dataset.key = key;
+  host.setAttribute('aria-hidden', 'true');
+  const words = row.querySelector(':scope > .folded-words, :scope > .fold-words');
+  if (words) words.after(host);
+  else row.append(host);
+  whenNear(host, () => paintThumb(host, key, () => read(attachment), undefined, { later: true, decorative: true }));
+}
+
+export function clearFoldPicture(row) {
+  const host = row?.querySelector(':scope > .fold-picture');
+  if (host) { forget(host); host.remove(); }
+}
+
 // A local submission has now been matched to an authorized canonical record.
 // Preserve an already displayed identical picture; an unread square switches
 // to the canonical message's byte owner. Changed files use ordinary repaint.
@@ -239,6 +265,7 @@ export function adoptCardImages(card, item, read) {
 // page). A card painted again paints them again.
 export function dropCardImages(list) {
   for (const strip of list.querySelectorAll('.card-images')) dropStrip(strip);
+  for (const host of list.querySelectorAll('.fold-picture')) { forget(host); host.remove(); }
 }
 
 function dropStrip(strip) {

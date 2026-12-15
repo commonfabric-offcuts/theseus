@@ -4,7 +4,7 @@ import { raiseWindow } from './floating-window.mjs';
 import { glyph } from './glyphs.mjs';
 import { holdInteraction, interactionTarget, observeFlowChildren, trackInteractionLayout, watchReadingIntent } from './interaction-anchor.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
-import { messagePreview } from './message-preview.mjs';
+import { dossierPreview, messagePreview } from './message-preview.mjs';
 import { messageWriter } from './message-attribution.mjs';
 import { messageFoldSwipe } from './message-fold-swipe.mjs';
 import { keyAction } from './pane-keys.mjs';
@@ -1421,7 +1421,7 @@ export class MessageWindows {
     else if (index.first) {
       const item = this.messages().get(index.id);
       if (!item) return;
-      const name = item.stack_position?.name?.text || messagePreview(item) || 'Dossier';
+      const name = item.stack_position?.name?.text || dossierPreview(item) || 'Dossier';
       index.panel.setAttribute('aria-label', `Dossier: ${name}`);
       index.byline.textContent = 'Dossier';
       const count = index.coverReplies.length;

@@ -31,6 +31,8 @@ import { afterPaint } from './after-paint.mjs';
 import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival } from './stack-order.mjs';
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
+import { dossierPreview, foldedMessagePreview } from './message-preview.mjs';
+import { clearFoldPicture, paintFoldPicture } from './card-images.mjs';
 import { placeInlineReplyMarker } from './message-format.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
 import { paintRemoval } from './message-removal.mjs';
@@ -1408,7 +1410,7 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   const current = target => row.isConnected && row.contains(target) &&
     row.closest('.reply-stack')?.dataset.stack === stack.id && drawnIndexes.get(state)?.get(stack.id)?.stack.id === stack.id;
   card.dataset.dossierHead = String(original);
-  const head = headOf(stack, { preview: original ? messagePreview : () => 'Dossier', unread });
+  const head = headOf(stack, { preview: original ? dossierPreview : () => 'Dossier', unread });
   if (!original) {
     head.count += 1;
     head.repliers = [...new Set([stack.head.author_id, ...head.repliers])];
@@ -1680,6 +1682,10 @@ function paintFoldedWords(row, item, doc, nameOf, record, capAuthor = false) {
     }
   }
   words.textContent = messagePreview(item);
+  if (item.attachments?.length) {
+    const attachmentWords = foldedMessagePreview(item);
+    if (words.textContent !== attachmentWords) words.textContent = attachmentWords;
+  }
   words.classList.toggle('retracted-words', item.removal?.kind === 'retracted');
   if (record) paintRecordEmoji(row, item, nameOf);
   else row.querySelector(':scope > .record-emoji')?.remove();
@@ -1706,6 +1712,7 @@ function paintFolded(entry, item, folded, { nameOf, doc, context, record }) {
   else if (!floating) delete entry.dataset.stackContext;
   const card = cardIn(entry);
   try {
+    if (!folded) clearFoldPicture(foldedRows.get(card));
     if (!folded) { foldedRows.get(card)?.remove(); if (card.dataset.folded) card.dataset.folded = 'false'; return; }
     let row = foldedRows.get(card);
     if (!row) {
@@ -1716,6 +1723,7 @@ function paintFolded(entry, item, folded, { nameOf, doc, context, record }) {
     if (floating) row.firstElementChild?.classList.remove('sr-only');
     row.classList.toggle('stack-record-row', Boolean(record));
     paintFoldedWords(row, item, doc, nameOf, record, !record && foldHeaderContext(entry));
+    paintFoldPicture(row, item, card);
     const waiting = row.querySelector(':scope > .folded-edit-wait');
     if (item.added_edit_asks?.length && item.awaiting_ask_reply && item.question?.waiting_on?.length) {
       const label = waiting ?? element(doc, 'span', 'folded-edit-wait');
@@ -1772,12 +1780,19 @@ export function paintFoldedNames(list, messages, state = stackState(list), roots
 // row comes after its tab. on false takes the row away.
 function paintEarlier(entry, item, on, { nameOf, doc }) {
   const card = cardIn(entry);
-  if (!on) { earlierRows.get(card)?.remove(); if (card.dataset.earlier) card.dataset.earlier = 'false'; return; }
+  if (!on) {
+    const row = earlierRows.get(card);
+    clearFoldPicture(row);
+    row?.remove();
+    if (card.dataset.earlier) card.dataset.earlier = 'false';
+    return;
+  }
   let row = earlierRows.get(card);
   if (!row) { row = element(doc, 'span', 'message-earlier'); row.append(element(doc, 'span', 'folded-author'), element(doc, 'span', 'folded-words')); earlierRows.set(card, row); }
   const [author, said] = row.children;
   paintByline(author, item, nameOf);
-  said.textContent = messagePreview(item);
+  said.textContent = foldedMessagePreview(item);
+  paintFoldPicture(row, item, card);
   said.classList.toggle('retracted-words', item.removal?.kind === 'retracted');
   paintRemoval(row, item, doc);
   const tab = headRows.get(card)?.parentElement === card ? headRows.get(card) : null;
@@ -2351,6 +2366,7 @@ function paintStack(section, stack, byId, context) {
     button.append(preview);
     return button;
   }) : null;
+  if (!recordToggle) clearFoldPicture(p.lines.get('record')?.querySelector('.stack-record-preview'));
   if (recordToggle) {
     const [label, preview] = recordToggle.children;
     const count = arrival?.items.length ?? 0;
@@ -2368,12 +2384,17 @@ function paintStack(section, stack, byId, context) {
     if (newestRecord) {
       preview.dataset.messageId = newestRecord.id;
       paintFoldedWords(preview, newestRecord, doc, nameOf, true);
+      const recordCard = byId.get(newestRecord.id);
+      paintFoldPicture(preview, newestRecord, recordCard && cardIn(recordCard));
       const color = colorOf(newestRecord);
       for (const name of AGENT_PALETTE) preview.classList.toggle(`agent-${name}`, color === name);
       preview.dataset.unread = String((arrival ? state.headerUnread : unread)(newestRecord));
       preview.dataset.color = color ? 'agent' : '';
       recordToggle.setAttribute('aria-description', [preview.dataset.unread === 'true' && 'Unread', ...[...preview.children].slice(0, 2).map(part => part.textContent)].filter(Boolean).join('. '));
-    } else recordToggle.removeAttribute('aria-description');
+    } else {
+      clearFoldPicture(preview);
+      recordToggle.removeAttribute('aria-description');
+    }
     recordToggle.setAttribute('aria-controls', p.replies.id);
     recordToggle.setAttribute('aria-expanded', String(record));
     recordToggle.onclick = () => {
@@ -2989,7 +3010,11 @@ export function arrangeStacks(list, messages, options = {}) {
   // and so does anything else that is not a dossier, More or the composer at
   // rest (a line, or what holds the composer's place while it is up).
   reconcile(list, top, moved, node => (node === home ? resting : node.dataset.id ? messages.has(node.dataset.id) : !node.dataset.line && (node === options.pageEnd || node === state.controls || node === state.more || node.classList.contains('reply-stack'))));
-  for (const [id, section] of state.sections) if (!live.has(id)) { section.remove(); state.sections.delete(id); }
+  for (const [id, section] of state.sections) if (!live.has(id)) {
+    clearFoldPicture(parts.get(section)?.lines.get('record')?.querySelector('.stack-record-preview'));
+    section.remove();
+    state.sections.delete(id);
+  }
   // The archive shelf: the dossiers below More, in their order, for the right rail's foot; after reconcile, so the
   // sections it reads its replicas' look from are on the page.
   state.on?.archived?.(archiveRows(state));

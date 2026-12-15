@@ -24,7 +24,7 @@ and what the requester can verify there.
 
 - **Observe** with a Tell. `--tells tony "Both fixes passed review."`
 - **Orient** with an open Ask when you need to understand something.
-  `--asks tony --no-go-ahead "What did the cover show before you opened it?"`
+  `--asks tony --open-answer "Only you saw the cover before it opened" "What did the cover show before you opened it?"`
 - **Decide** with `--decide tony`. Put the question first and give each option
   the name of an outcome in the person's words. When the actions can all go
   together, offer all of them as the first option. `--decide tony --option

@@ -7,6 +7,7 @@ import time
 from . import knowledge_pages
 from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size, _revision
 from .delivery import _now_ms
+from .dossier_attachment_titles import AttachmentTitles, wordless_sql
 from .dossier_feed import dossier_title
 from .invite import name_key
 from .knowledge import RECALL_SECONDS, _knowledge_names, _knowledge_text
@@ -1067,7 +1068,13 @@ class WikiProposals:
         if message["private_to"] is not None or withheld(dossier):
             return None
         name = (self._act_value(db, dossier, "name", "") or {}).get("name")
-        first = db.execute("SELECT " + revision() + ",CASE WHEN r.kind='retracted' THEN '' ELSE " +
-                           words(chars=1024, plain=True) + " END FROM messages m "
-                           "LEFT JOIN message_removals r ON r.message_id=m.id WHERE m.id=?", (dossier,)).fetchone()
-        return {"topic_id": message["topic_id"], "dossier_title": dossier_title(dossier, first[0], name, first[1])}
+        first = db.execute("SELECT " + revision() + " AS revision,CASE WHEN r.kind='retracted' THEN '' ELSE " +
+                           words(chars=1024, plain=True) + " END AS body,r.kind AS removal,m.attachments,"
+                           "m.author_id,m.sent_ms,t.workspace_id," + wordless_sql() + " AS wordless"
+                           " FROM messages m JOIN topics t ON t.id=m.topic_id"
+                           " LEFT JOIN message_removals r ON r.message_id=m.id WHERE m.id=?", (dossier,)).fetchone()
+        attachments = json.loads(first["attachments"]) if first["wordless"] and not (name or first["removal"]) else []
+        fallback = AttachmentTitles(db, [attachments]).fields(
+            first["workspace_id"], first["author_id"], first["sent_ms"], attachments)
+        title = dossier_title(dossier, first["revision"], name, first["body"]) or fallback.pop("attachment_name", "")
+        return {"topic_id": message["topic_id"], "dossier_title": title, **fallback}

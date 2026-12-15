@@ -53,7 +53,7 @@ export class WikiPageDocuments {
 
   visible() {
     const { frame } = this;
-    return this.current() && frame.section === (frame.sections.find(name => name !== 'Notes') ?? 'Notes');
+    return this.current() && frame.section === (frame.firstContentSection() ?? 'Notes');
   }
 
   async read(read = null) {

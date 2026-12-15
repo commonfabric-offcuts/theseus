@@ -199,7 +199,8 @@ try {
     await linkedPage.getByRole('heading', { name, exact: true }).waitFor();
     const linkedFrame = linkedPage.locator('.wiki-page-frame');
     assert.equal(await linkedFrame.locator('.wiki-description').innerText(), line);
-    await linkedFrame.locator('.wiki-section-reading').waitFor();
+    await linkedFrame.getByRole('tab', { name: 'Notes', exact: true, selected: true }).waitFor();
+    assert.equal(await linkedFrame.getByRole('tab', { name: 'About', exact: true }).count(), 0);
     assert.equal(await linkedFrame.locator('.wiki-section-prose').getByText(line, { exact: true }).count(), 0);
   }
 

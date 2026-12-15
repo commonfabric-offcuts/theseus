@@ -140,6 +140,47 @@ test('opening Proposed preserves a discussion whose draft cannot be saved', asyn
   await WikiPageFrame.prototype.openProposed.call(frame);
 });
 
+test('refreshing a waiting phone page does not replace a newer Wiki choice', async () => {
+  const doc = miniDocument();
+  const sections = Promise.withResolvers();
+  const enteredRefresh = Promise.withResolvers();
+  const refreshedSections = Promise.withResolvers();
+  let serial = 0;
+  const frame = Object.assign(Object.create(WikiPageFrame.prototype), {
+    doc, pageBody: doc.byId('page'), contents: new Map(), wiki: { id: 'wiki-1' },
+    search: { cancelOpen() {} },
+    active: () => true, closePage() {}, closePhoneContents() {}, paintContents() {},
+    loadContents: async () => {},
+    view: () => sections.promise,
+    beginWikiChoice() {
+      const choice = ++serial;
+      return () => choice === serial;
+    },
+  });
+  const earlier = frame.openPage('earlier', true);
+  frame.search.cancelOpen = () => assert.fail('Refreshing must keep a search that is opening another Wiki');
+  frame.closePhoneContents = () => assert.fail('Refreshing must keep Contents open if the reader reopened it');
+  const currentRefresh = frame.refresh(() => {
+    enteredRefresh.resolve();
+    return refreshedSections.promise;
+  });
+  await Promise.race([
+    enteredRefresh.promise,
+    currentRefresh.then(() => assert.fail('The current choice must retry its section read')),
+  ]);
+  assert.equal(serial, 1, 'a retry keeps the current choice');
+
+  const newer = frame.beginWikiChoice();
+  const staleRefresh = frame.refresh(() => assert.fail('A superseded page must not read its sections again'));
+
+  sections.resolve({});
+  refreshedSections.resolve({});
+  assert.equal(await earlier, false);
+  assert.equal(await currentRefresh, false);
+  assert.equal(await staleRefresh, false);
+  assert.equal(newer(), true);
+});
+
 test('a refresh keeps the selected discussion section beyond the loaded section page', async () => {
   const page = { id: 'page-1' };
   const frame = {

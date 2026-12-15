@@ -57,6 +57,7 @@ import re
 
 from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size
 from .delivery import _now_ms
+from .dossier_attachment_titles import AttachmentTitles, wordless_sql
 from .whispers import VISIBLE, visible
 from .message_edit import current_words, words, words_at, withheld
 from .topic_reading import message_key, sent_to_person, unread_delivery, unread_groups
@@ -816,11 +817,19 @@ def source_dossier(db, actor, message_id):
     never by the oldest reply the page holds, and while the topic's updates are paused."""
     root = StackRoots(db, actor).root(message_id)
     name = current_acts(db, actor, [root]).get(root, EMPTY)["name"]
-    first = db.execute("SELECT " + words("m", chars=OPENING) + " AS body,m.attachments FROM messages m WHERE m.id=?", (root,)).fetchone()
+    first = db.execute("SELECT " + words("m", chars=OPENING) + " AS body,m.attachments,m.author_id,m.sent_ms,t.workspace_id,"
+                       + wordless_sql() + " AS wordless"
+                       " FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?", (root,)).fetchone()
     count = db.execute(MEMBERS + " SELECT count(*) FROM (SELECT id FROM members LIMIT 2)", {"root": root, "actor": actor}).fetchone()[0]
     from .dossier_move import move_fields
     from .removal import value
-    return {**move_fields(db, actor, root), "root_id": root, "name": name, "first": {"body": first["body"], "attachments": [] if withheld(root) else json.loads(first["attachments"]), "withheld": withheld(root), "removal": value(db, root)}, "alone": count < 2}
+    hidden, removal = withheld(root), value(db, root)
+    attachments = [] if hidden else json.loads(first["attachments"])
+    opening = {"body": first["body"], "attachments": attachments, "withheld": hidden, "removal": removal}
+    if attachments and first["wordless"] and not (name or removal):
+        opening.update(AttachmentTitles(db, [attachments]).fields(
+            first["workspace_id"], first["author_id"], first["sent_ms"], attachments))
+    return {**move_fields(db, actor, root), "root_id": root, "name": name, "first": opening, "alone": count < 2}
 
 
 def first_public_agent_reply(db, root):
@@ -1678,14 +1687,25 @@ class Stacks:
         dossiers = {}
         if topic:
             roots = StackRoots(db, actor)
+            openings = {}
             for row in rows[:limit]:
                 root = roots.root(row["id"])
                 if root not in dossiers:
-                    first = db.execute("SELECT m.id,m.attachments," + words("m", chars=1024) + " AS preview FROM messages m WHERE m.id=?", (root,)).fetchone()
+                    first = db.execute("SELECT m.id,m.attachments,m.author_id,m.sent_ms," + wordless_sql() + " AS wordless,"
+                                       + words("m", chars=1024) + " AS preview FROM messages m WHERE m.id=?", (root,)).fetchone()
                     name = current_acts(db, actor, [root]).get(root, {}).get("name")
-                    dossiers[root] = {"id": root, "name": name["text"] if name else "", "body": first["preview"], "removal": value(db, root), "withheld": withheld(root),
-                                      "attachments": [] if withheld(root) else [{"name": a.get("name", "a file")} for a in json.loads(first["attachments"])]}
+                    hidden, removal = withheld(root), value(db, root)
+                    attachments = [] if hidden else json.loads(first["attachments"])
+                    dossiers[root] = {"id": root, "name": name["text"] if name else "", "body": first["preview"], "removal": removal,
+                                      "withheld": hidden, "attachments": [{"name": a.get("name", "a file")} for a in attachments]}
+                    if attachments and first["wordless"] and not (name or removal):
+                        openings[root] = (first, attachments)
                 dossiers[row["id"]] = dossiers[root]
+            titles = AttachmentTitles(db, (attachments for _, attachments in openings.values()))
+            for root, (first, attachments) in openings.items():
+                dossier = dossiers[root]
+                dossier.update(titles.fields(topic["workspace_id"], first["author_id"], first["sent_ms"], attachments))
+                dossier["attachments"] = [{"name": a.get("name", "a file")} for a in titles.available(attachments)]
             unread = dossier_unread_for_roots(db, actor, topic["id"], roots, {dossier["id"] for dossier in dossiers.values()})
             for dossier in dossiers.values():
                 dossier.update(unread[dossier["id"]])

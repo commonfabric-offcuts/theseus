@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+import json
 import math
 from unittest.mock import patch
 
@@ -139,6 +140,10 @@ class WikiViewsCase(ReaderCase):
         saved_again = self.committed(self.setting("chart", "Prices", expected=1, **options))
         self.assertFalse(saved_again["changed"])
         first = self.read_view("Prices", wiki_id=self.wiki, limit=1)
+        preview = self.read_view("Prices", wiki_id=self.wiki, limit=1, preview=True)
+        self.assertEqual(preview["items"], first["items"])
+        self.assertEqual(preview["total"], 2)
+        self.assertIsNone(preview["next_cursor"])
         second = self.read_view("Prices", wiki_id=self.wiki, cursor=first["next_cursor"], limit=1)
         points = first["items"] + second["items"]
         self.assertEqual([(p["fact_id"], p["date_ms"], p["amount"], p["unit"], p["proposed"]) for p in points],
@@ -705,6 +710,29 @@ class WikiViewsCase(ReaderCase):
         self.assertEqual([x["fact_id"] for x in self.read_view("Tasks")["items"]], [future, undated, done])
         self.committed(self.setting("checklist", "Tasks", expected=1, filter={"done": False, "owner_id": "agent-a"}))
         self.assertEqual([x["fact_id"] for x in self.read_view("Tasks")["items"]], [future, undated])
+
+    def test_checklist_due_cursor_round_trips_through_browser_json(self):
+        due = self.task("Due first", 400)
+        far_due = self.task("Due beyond the JSON safe integer range", 2**53 + 1)
+        undated = sorted([self.task("Undated one"), self.task("Undated two")])
+        done = self.task("Completed", 100)
+        self.committed(self.complete(done, True, 1))
+        self.committed(self.setting("checklist", "Tasks"))
+
+        page = self.read_view("Tasks", limit=1)
+        for fact_id in [due, far_due, *undated, done]:
+            self.assertNotIn("error", page)
+            self.assertEqual([item["fact_id"] for item in page["items"]], [fact_id])
+            if fact_id == done:
+                self.assertIsNone(page["next_cursor"])
+                break
+            cursor = page["next_cursor"]
+            # JSON.parse rounds numeric values to a browser Number before JSON.stringify sends them back.
+            browser_cursor = json.loads(json.dumps(cursor), parse_int=lambda number: int(float(number)))
+            page = self.read_view("Tasks", limit=1, cursor=browser_cursor)
+            if isinstance(cursor[2], str):
+                legacy_cursor = [*cursor[:2], int(cursor[2]), cursor[3]]
+                self.assertEqual(self.read_view("Tasks", limit=1, cursor=legacy_cursor), page)
 
     def test_dated_fact_proposal_keeps_date_in_proposed_record_and_undo(self):
         args = {

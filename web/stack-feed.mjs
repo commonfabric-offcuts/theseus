@@ -31,6 +31,7 @@ import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf, laterPosition, compareDossierMembers } from './stack-order.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
+import { dossierPreview } from './message-preview.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { revealSelection } from './reveal.mjs';
 import { mayThumb, thumbed, currentThumbs, paintThumbPending, ungivenThumb } from './reactions.mjs';
@@ -117,7 +118,7 @@ const DOING = {
 function doing(kind, item, args, name = null) {
   // Splitting removes this message from its containing dossier; that
   // dossier's name still belongs to the messages which stay there.
-  const line = kind === 'stack.join' && args.into === null ? messagePreview(item) : name ?? messagePreview(item);
+  const line = kind === 'stack.join' && args.into === null ? dossierPreview(item) : name ?? dossierPreview(item);
   const short = line.length > CARD_WORDS ? `${line.slice(0, CARD_WORDS - 1).trimEnd()}…` : line;
   return `${DOING[kind](args)} ${!short ? 'a message' : short.startsWith('“') ? short : `“${short}”`}`;
 }
@@ -1066,7 +1067,7 @@ export class StackFeed {
       }
       return [...stars].some(id => id !== item.id);
     };
-    const title = this.dossierName(position.root_id) || messagePreview(stack.head) || 'Dossier';
+    const title = this.dossierName(position.root_id) || dossierPreview(stack.head) || 'Dossier';
     return this.act('message.star', item, { starred }, [], { ...options, committed: result => {
       if (this.gone || !result.changed || result.starred !== false || !Number.isSafeInteger(result.star_revision)) return;
       const latest = this.rootOf(stack)?.position;
@@ -1106,7 +1107,7 @@ export class StackFeed {
         const restore = await this.removeDossierStars(source, () => !this.gone);
         if (restore && !this.gone && this.rootOf(stack)?.position.below &&
             !this.state.starred.has(position.root_id) && !this.dossierInFeed(position.root_id)) {
-          this.showUnstarUndo(this.dossierName(position.root_id) || messagePreview(stack.head) || 'Dossier', restore);
+          this.showUnstarUndo(this.dossierName(position.root_id) || dossierPreview(stack.head) || 'Dossier', restore);
         }
       } else {
         await unstarDossier(source, { instanceId: this.instanceId,
@@ -1249,8 +1250,18 @@ export class StackFeed {
     const single = words => String(words ?? '').replace(/\s+/g, ' ').trim(), name = single(text);
     this.arrange();
     // Unchanged, or the line its head row shows (headOf's preview of the head,
-    // messagePreview) where that head is the first message: nothing to record.
-    if (!edited || name === typed || !typed && name === messagePreview(stack.head) && item.id === stack.head.id) { this.focusOn(stack.id); return; }
+    // dossierPreview) where that head is the first message: nothing to record.
+    const attachmentOpening = stack.head.title_from || stack.head.attachment_name || stack.head.attachments?.length;
+    if (attachmentOpening && !typed && name === single(dossierPreview(stack.head)) && item.id === stack.head.id) {
+      this.focusOn(stack.id);
+      return;
+    }
+    if (!edited || name === typed || !typed && name === messagePreview(stack.head) && item.id === stack.head.id) {
+      if (!attachmentOpening || !edited || name === typed) {
+        this.focusOn(stack.id);
+        return;
+      }
+    }
     const saved = this.act('stack.name', item, { name });
     this.remember(() => { this.act('stack.name', item, { name: typed }); this.arrange(); });
     this.arrange(); this.focusOn(stack.id);
@@ -1269,26 +1280,26 @@ export class StackFeed {
         [...this.doubts.values()].some(({ item }) => roots.includes(item.id)))
       return { reason: 'A dossier change is still saving' };
     const load = { reason: 'Open it in the feed to move it.' };
-    if (rows.some(row => row.kept)) {
-      if (rows.some(row => !Number.isFinite(row.placement?.order_key) ||
-          !row.kept && (!this.dossierInFeed(row.root_id) || !drawn(this.list, row.root_id)))) return load;
-      // The Dock keeps closed rows in the same underlying personal order as
-      // the feed. Use its ranks when the feed cannot represent the pair.
+    const byRank = () => {
+      if (rows.some(row => !Number.isFinite(row.placement?.order_key))) return load;
+      // The Dock has its own bounded page of saved positions. moveFromRail
+      // checks those positions with Core before saving changes.
       const stacks = rows.map(row => ({ id: row.root_id, orderKey: row.placement.order_key }));
       if (way === 'up') stacks.reverse();
       const changes = moveOf(stacks, stacks.findIndex(stack => stack.id === picked.root_id), way);
       return changes ? { changes, dockRows: rows } : { reason: 'These positions cannot be reordered' };
-    }
+    };
+    if (rows.some(row => row.kept)) return byRank();
 
     const entry = this.entryFor(picked.root_id), found = entry && stackOf(this.list, entry);
     const position = found && positionOf(found.stack);
-    if (!position || position.root_id !== picked.root_id || position.below || !drawn(this.list, picked.root_id)) return load;
+    if (!position || position.root_id !== picked.root_id || position.below || !drawn(this.list, picked.root_id)) return byRank();
     const side = this.sideOf(found), step = way === 'up' ? -1 : 1;
-    // An unloaded or hidden open row cannot stand in for a feed neighbor.
+    // Use the Dock order when the feed cannot represent either of its next rows.
     if ([0, 1].some(index => {
       const stack = side.stacks[side.index + (index + 1) * step];
       return (stack ? positionOf(stack)?.root_id : undefined) !== neighbors[index]?.root_id;
-    })) return load;
+    })) return byRank();
     const changes = moveOf(side.stacks, side.index, way);
     if (!changes) return { reason: 'These positions cannot be reordered' };
     const stacks = changes.map(change => side.stacks.find(stack => stack.id === change.id));
@@ -1435,7 +1446,7 @@ export class StackFeed {
         [...this.doubts.values()].some(act => act.kind === 'stack.join' && ids.has(act.item.id))) return null;
     const authority = this.authority(), acts = this.actsOf(source.id, source);
     const revision = this.messages().has(source.id) ? acts.join_revision ?? 0 : Math.max(acts.join_revision ?? 0, positionOf(from)?.join_revision ?? 0);
-    const names = [from, target].map(stack => headOf(stack, { preview: messagePreview }).name || 'Unnamed dossier');
+    const names = [from, target].map(stack => headOf(stack, { preview: dossierPreview }).name || 'Unnamed dossier');
     return { from: names[0], into: names[1], token: JSON.stringify([this.instanceId, topic, authority.authority_id, authority.authority_epoch,
       entry.dataset.id, source.id, from.id, dossierOf(from), destination.id, target.id, dossierOf(target),
       Boolean(positionOf(from)?.below), revision, acts.joined?.into ?? null, ...names]) };
@@ -1509,7 +1520,7 @@ export class StackFeed {
       return !this.gone && Boolean(now) && dossierOf(now.stack) === rootId;
     };
     return openSplitSources({ instanceId: this.instanceId, topicId: item.topic_id, rootId, read: this.readNamed,
-      current, show, labelOf: source => source.acts?.name?.text ?? messagePreview(source), say: words => this.status(words),
+      current, show, labelOf: source => source.acts?.name?.text ?? dossierPreview(source), say: words => this.status(words),
       split: source => {
         if (!current()) return;
         const known = this.messages().get(source.id), acts = known && this.actsOf(source.id, known);
@@ -1867,7 +1878,7 @@ export class StackFeed {
   dossierName(id) {
     const stack = this.stackFor(id);
     if (!stack) return null;
-    const head = headOf(stack, { preview: messagePreview });
+    const head = headOf(stack, { preview: dossierPreview });
     // A projected reply head already has its shown neutral name. Looking up
     // its hidden root would replace that name with the withdrawn words.
     return head.typed?.text || (stack.sourceStack || stack.replies.length && stack.dossier === stack.head.id ? head.name : '') || null;
@@ -1914,7 +1925,7 @@ export class StackFeed {
       this.standIns.set(item.id, { id: item.id, acts: {} });
     }
     let saved, dismiss;
-    const title = undoable && (dossierTitle || this.dossierName(item.id) || item.stack_position?.name?.text || messagePreview(item) || 'Dossier');
+    const title = undoable && (dossierTitle || this.dossierName(item.id) || item.stack_position?.name?.text || dossierPreview(item) || 'Dossier');
     const undo = undoable ? this.remember((_at, report) => {
       dismiss?.();
       this.setTrash(saved, !saved.acts.trashed, { undoable: false, projected, restored: report && (result => {
@@ -2073,7 +2084,7 @@ export class StackFeed {
       if (latest.aside_revision < archived.aside_revision) {
         placements.set(root, { ...archived, aside_keep: false, aside_done: done });
       }
-      const title = this.dossierName(root) || before.name?.text || messagePreview(stack.head) || 'Dossier';
+      const title = this.dossierName(root) || before.name?.text || dossierPreview(stack.head) || 'Dossier';
       const shelf = this.archiveShelf();
       this.cardAct(stack.id, () => {
         for (const item of this.messages().values()) {
@@ -2188,7 +2199,7 @@ export class StackFeed {
     if (!below) this.shelf?.broughtBack(stack.id);
     else if (!(position.below && (done || undoRevision !== undefined))) this.shelf?.putAway(stack.id);
     let asideRevision, doneMark, dismiss;
-    const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || messagePreview(item) || 'Dossier');
+    const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || dossierPreview(item) || 'Dossier');
     const restore = (at, report) => {
       dismiss?.();
       if (!done && !report && !landInRail) return this.setAside(stack, position.through !== null, {
