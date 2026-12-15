@@ -162,6 +162,7 @@ try {
     await factsInNotes.getByRole('heading', { name: 'Facts in Notes', exact: true }).waitFor();
     await placedFact.waitFor();
     await frame.getByLabel('Notebook writing', { exact: true }).waitFor();
+    await factsInNotes.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(output, `started-notes-${width}-${look}.png`) });
     report.checks.push({ width, look, offers: 1, recordAndUndo: true, factsAfterStart: true });
     await page.close();
