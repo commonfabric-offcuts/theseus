@@ -308,8 +308,14 @@ class ForYouCase(ReaderCase):
         source = self.store.view("agent-a", "source", {"kind": "message", "id": question})
         self.assertEqual((source["reply_to"], source["author"], source["intent"], source["addressees"]),
                          (ask, "owner", "ask", ["agent-a"]))
-        self.assertIn("Is this still needed?", source["body"])
-        self.assertIn("withdraw the Ask", source["body"])
+        self.assertEqual(source["body"], "Is this still needed?\n\n> Context for Choose the review date")
+        guidance = source["question"]["check_guidance"]
+        self.assertIn("less than an hour ago", guidance[0])
+        self.assertIn("aim-next reply " + question, guidance[2])
+        self.assertIn("aim-next withdraw " + ask, guidance[3])
+        own_card = self.source({"kind": "message", "id": question})
+        self.assertEqual(own_card["body"], source["body"])
+        self.assertNotIn("check_guidance", own_card["question"])
         self.assertEqual(source["question"]["waiting_on"], ["agent-a"])
         self.assertEqual(self.store.view("owner", "source", {"kind": "message", "id": ask})
                          ["question"]["waiting_on"], ["owner"])
@@ -514,10 +520,13 @@ class ForYouCase(ReaderCase):
         self.participation("other-reader", True)
         observed = self.store.view("other-reader", "dossier_cover", {"message_id": ask})["cover"]["closed_asks"]
         self.assertNotIn("can_reply", observed[0]["check"])
-        notice = self.sql("SELECT body,addressees FROM messages WHERE operation_id=?", ("stale-ask:" + check,))
+        notice = self.sql("SELECT body,addressees,private_to,id FROM messages WHERE operation_id=?", ("stale-ask:" + check,))
         self.assertEqual(len(notice), 1)
         self.assertIn("nothing was decided", notice[0][0])
-        self.assertEqual(notice[0][1], '["agent-a"]')
+        self.assertEqual(notice[0][1:3], ('["agent-a"]', "agent-a"))
+        ref = {"source_ref": {"kind": "message", "id": notice[0][3]}}
+        self.assertEqual(self.store.view("owner", "source", ref)["error"]["code"], "FORBIDDEN")
+        self.assertEqual(self.store.view("agent-a", "source", ref)["body"], notice[0][0])
         self.settle_check(marker)
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE operation_id=?", ("stale-ask:" + check,)), [(1,)])
 

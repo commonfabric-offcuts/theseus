@@ -21,6 +21,7 @@ DUE_END = DUE[:-1] + ";"
 CLOSED = "for_you.silence_closed.v1:"
 CLOSED_ROOT = "for_you.silence_closed_root.v1:"
 KEPT = "message.ask_kept.v1:"
+GUIDANCE = "for_you.check_guidance.v1:"
 
 
 def closure_key(ask, reader):
@@ -29,6 +30,19 @@ def closure_key(ask, reader):
 
 def silence_closed(db, ask, reader):
     row = db.execute("SELECT value FROM metadata WHERE key=?", (closure_key(ask, reader),)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def _guidance_key(ask, recipient):
+    return GUIDANCE + _json(recipient) + ":" + ask
+
+
+def save_check_guidance(db, ask, recipient, lines):
+    db.execute("INSERT INTO metadata VALUES (?,?)", (_guidance_key(ask, recipient), _json(lines)))
+
+
+def check_guidance(db, ask, actor):
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (_guidance_key(ask, actor),)).fetchone()
     return json.loads(row[0]) if row else None
 
 
@@ -241,8 +255,8 @@ def _notify_asker(store, db, topic, ask, marker, reader):
     db.execute("SAVEPOINT stale_ask_notice")
     try:
         store._publish(db, HEALTH_ACTOR, "stale-ask:" + marker["question_id"], topic["id"],
-                       {"body": body, "attachments": [], "quotes": [], "addressees": [ask["author_id"]], "intent": "tell"},
-                       topic=topic, record_only=True, addressed_only=True)
+                       {"body": body, "attachments": [], "quotes": [], "addressees": [ask["author_id"]], "whisper": True},
+                       topic=topic, record_only=True, private_agent_notice=True)
     except Refusal:
         db.execute("ROLLBACK TO stale_ask_notice")
     finally:

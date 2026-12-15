@@ -922,15 +922,17 @@ class Team(TeamOutputs):
         words = current_words(db, ask_id, plain=True)[0]
         passage = "\n".join("> " + line for line in _prefix(words.encode(), 2048)[0].splitlines())
         keep = f"aim-next reply {question_id} --tells {shlex.quote(actor)} --quote 'Is this still needed?' -"
-        body = (f"Is this still needed? {name} asked you to check your Ask from {age}.\n\n{passage}\n\n"
-                "To keep it, send a one-line reason on stdin:\n"
-                f"`{keep}`\n\n"
-                f"To withdraw the Ask: `aim-next withdraw {ask_id}`")
+        body = f"Is this still needed?\n\n{passage}"
+        guidance = [f"{name} asked you to check your Ask from {age}.",
+                    "To keep it, send a one-line reason on stdin:",
+                    keep, f"To withdraw the Ask: aim-next withdraw {ask_id}"]
         snapshot = self._writing({"body": body, "reply_to": ask_id, "intent": "ask",
                                   "addressees": [ask["author_id"]],
                                   "reply_without_quote": "The reader requested a check on the whole Ask."})
         posted, affected = self._publish(db, actor, envelope["operation_id"], ask["topic_id"], snapshot,
                                          supersede_questions=False, message_id=question_id)
+        if self._actor_kind(db, ask["author_id"]) == "agent":
+            stale_asks.save_check_guidance(db, question_id, ask["author_id"], guidance)
         # A generated check is an addressed Conversation request even when
         # its reply link is itself a question back. It can take a partial reply.
         db.execute("INSERT OR IGNORE INTO conversation_items(message_id) "

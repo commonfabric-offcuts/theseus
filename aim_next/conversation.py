@@ -635,7 +635,7 @@ class Conversation:
         return intent
 
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
-                 decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False,
+                 decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False, private_agent_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
                  message_id=None, addressed_only=False, label_key=None):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
@@ -668,6 +668,13 @@ class Conversation:
                     or self._actor_kind(db, owner) != "human"):
                 raise Refusal("FORBIDDEN", "A private Health notice belongs to the outcome owner")
             private = owner
+        elif private_agent_notice:
+            addressees = snapshot["addressees"]
+            if (actor != HEALTH_ACTOR or not internal_notice or not record_only or parent is not None
+                    or snapshot.get("intent") is not None or not whispers.whispering(snapshot)
+                    or len(addressees) != 1 or self._actor_kind(db, addressees[0]) != "agent"):
+                raise Refusal("FORBIDDEN", "A private Health notice belongs to one agent")
+            private = addressees[0]
         else:
             private = whispers.check_publish(db, actor, snapshot, parent)
         design = snapshot.get("design")
@@ -766,7 +773,7 @@ class Conversation:
                 snapshot["body"] = self._checked_message_words(
                     db, writer, readers, snapshot["body"], topic["workspace_id"], protected=protected)
         # A person's whisper counts as their Tell; an agent's only answers one (whispers.py).
-        if owner_wait_notice:
+        if owner_wait_notice or private_agent_notice:
             counts = False
         else:
             counts = private is None or self._actor(db, actor)["kind"] == "human"

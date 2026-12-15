@@ -549,8 +549,10 @@ export function askReview(doc, review, context) {
   }
   const line = text(doc, '', 'ask-review-line');
   if (check.confirmed_ms != null) {
-    line.textContent = `Still needed · ${name}, `;
-    line.append(timeNode(check.confirmed_ms, doc));
+    const label = doc.createElement('strong');
+    label.textContent = 'Still needed';
+    label.className = 'ask-review-kept';
+    line.append(label, ` · ${name}, `, timeNode(check.confirmed_ms, doc));
     if (check.reason) line.append(`: “${check.reason}”`);
   } else if (check.checked_ms != null) {
     line.textContent = context.viewer === check.reader_id ? `Asked ${name} if it's still needed · `

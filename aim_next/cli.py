@@ -21,6 +21,7 @@ import uuid
 from .authority import AuthorityError
 from .contract import LIMITS, Refusal, StoreError, _identifier
 from .effects_watch import NativeWatch, WatchError, WatchStopped
+from .health import HEALTH_ACTOR
 from .topic_state import STATES
 from .profile import ProfileError, load_profile
 from .store import StoreOpenError
@@ -1669,9 +1670,11 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         # A message of attachments alone, such as a screenshot, has no words to print.
         for line in body.split("\n") if body else ():
             self.out.plain("  " + line)
+        for line in (item.get("question") or {}).get("check_guidance", ()):
+            self.out.plain("  " + line)
         for attachment in item["attachments"]:
             self.out.plain(_attachment_line(attachment))
-        if item.get("whisper"):
+        if item.get("whisper") and item.get("author_id") != HEALTH_ACTOR:
             other = item["private_to"] if item["author_id"] == self.actor else item["author_id"]
             answer = "Answer with a whisper: whisper %s --to %s --reply-to %s -." % (topic_id, other, item["id"])
             if item["author_id"] != self.actor and item.get("author_kind") == "human":

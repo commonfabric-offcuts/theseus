@@ -2601,10 +2601,15 @@ button.ask-choice-chip.for-you-still-needed-aged[data-result=other]{
 .ask-review-closed :is(.cover-wait-byline,.cover-wait-question){flex-basis:100%;margin:0}
 .ask-review-actions[hidden]{display:none}
 .ask-review-notice:empty{display:none}
-.ask-review-pull{display:inline-flex;vertical-align:middle}
+.ask-review-kept{color:var(--ink);font-weight:700}
+button.ask-review-pull{
+  display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;
+  border:0;background:transparent;color:var(--ink);padding:0 .25rem;min-block-size:1.5rem;
+  text-decoration:underline dotted;text-underline-offset:.2em
+}
 button.ask-review-trigger{border-style:dashed}
 button.ask-review-trigger:is(.ask-review-fresh,.for-you-still-needed-aged){border-style:solid}
-button.ask-review-trigger.ask-review-fresh{padding-inline:.38rem;color:var(--muted)}
+button.ask-review-trigger.ask-review-fresh{display:grid;place-items:center;padding:.2rem .38rem;color:var(--muted)}
 @media(max-width:760px),(pointer:coarse){
   :is(.ask-review-actions,.ask-review-closed,.ask-review-line,.ask-choice-lines) button.ask-choice-chip{
     min-inline-size:44px;min-block-size:44px

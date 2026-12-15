@@ -101,12 +101,17 @@ class Questions(AskReview):
 
     def _read_question(self, db, actor, message_id):
         from .ask_choice_views import ask_rows
-        from .stale_asks import ask_actions_available, card_checks
+        from .message_edit import withheld
+        from .stale_asks import ask_actions_available, card_checks, check_guidance
         question = self._question_value(db, actor, message_id)
         if question is not None:
             rows = ask_rows(db, actor, message_id, question["waiting_on"])
             if rows:
                 question["choice_rows"] = rows
+            if actor in question["waiting_on"] and self._actor_kind(db, actor) == "agent" and not withheld(message_id):
+                guidance = check_guidance(db, message_id, actor)
+                if guidance:
+                    question["check_guidance"] = guidance
             message = db.execute("SELECT id,topic_id,author_id,go_ahead FROM messages WHERE id=?", (message_id,)).fetchone()
             if self._actor_kind(db, message["author_id"]) == "agent":
                 can_act = ask_actions_available(db, actor, message["topic_id"])

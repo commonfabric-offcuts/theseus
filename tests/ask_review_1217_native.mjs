@@ -62,6 +62,19 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
       await pull.waitFor();
       await check.waitFor({ state: 'hidden' });
       assert.ok(await choose.isEnabled());
+      await page.locator('#messages').getByText('Is this still needed?', { exact: true }).waitFor();
+      assert.equal(await page.locator('#messages').getByText(/reason on stdin|aim-next withdraw/).count(), 0);
+      if (phone) {
+        const style = await pull.evaluate(button => {
+          const range = document.createRange();
+          range.selectNodeContents(button);
+          const words = range.getBoundingClientRect(), target = button.getBoundingClientRect();
+          return { height: target.height, offset: Math.abs(words.top + words.height / 2 - target.top - target.height / 2),
+            decoration: getComputedStyle(button).textDecorationStyle };
+        });
+        assert.ok(style.height >= 44 && style.offset <= 2.5, JSON.stringify(style));
+        assert.equal(style.decoration, 'dotted');
+      }
       await screenshot('checking');
       await press(pull);
       await check.waitFor();
@@ -69,6 +82,9 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
       await pull.waitFor();
       await control({ method: 'for-you-checking-response-783', ask, withdraw: false });
       await waiting.getByText('Yes, I still need your answer.', { exact: false }).waitFor();
+      const kept = waiting.locator('strong.ask-review-kept');
+      await kept.waitFor();
+      assert.equal(await kept.innerText(), 'Still needed');
       await screenshot('confirmed');
       await press(waiting.getByRole('button', { name: 'Ask if still needed' }));
       await pull.waitFor();
@@ -78,6 +94,8 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
       assert.match(await closed.innerText(), /You didn't answer, and nothing was decided/);
       assert.equal(await closed.locator('[data-result=chosen]').count(), 0);
       await waiting.waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#messages').getByText(/wait on Ask .* closed after an hour/).count(), 0);
+      assert.equal(await page.getByText(/wait on Ask .* closed after an hour/).count(), 0);
       await otherCover.getByText('Closed without an answer', { exact: true }).waitFor();
       assert.equal(await otherCover.getByRole('button', { name: 'Answer anyway' }).count(), 0);
       await screenshot('closed');
