@@ -24,6 +24,23 @@ def _answer(value, exit_code=0):
 
 
 class LandingPathReadingCase(unittest.TestCase):
+    def test_group_pr_must_be_ready_before_the_landing_offer(self):
+        settings = {"repo": "owner/repo", "release_branch": "release/dev"}
+        spec = {"pr": 12, "base": BASE, "source": CANDIDATE}
+        pr = {"number": 12, "state": "OPEN", "headRefOid": CANDIDATE,
+              "baseRefName": "release/dev", "baseRefOid": BASE, "isDraft": True}
+        with patch.object(release_group.github_commands, "read_command", return_value=json.dumps(pr)) as read:
+            with self.assertRaisesRegex(release_group.Refused, "gh pr ready 12 --repo owner/repo"):
+                release_group._require_group_pr(settings, spec)
+            self.assertIn("isDraft", read.call_args.args[0][-1].split(","))
+            pr["isDraft"] = False
+            read.return_value = json.dumps(pr)
+            self.assertEqual(release_group._require_group_pr(settings, spec), pr)
+            del pr["isDraft"]
+            read.return_value = json.dumps(pr)
+            with self.assertRaisesRegex(release_group.Refused, "did not report the draft state of PR #12"):
+                release_group._require_group_pr(settings, spec)
+
     def test_group_admits_the_two_source_checks_together_then_checks_the_pair(self):
         with tempfile.TemporaryDirectory() as root:
             work = Path(root).resolve()
@@ -58,10 +75,12 @@ class LandingPathReadingCase(unittest.TestCase):
                 prior_attempts = set((work / "receipts").glob("group-*"))
 
                 def run(argv, **kwargs):
-                    self.assertEqual(argv[3:5], ["run", "--label"])
+                    separator = argv.index("--")
+                    self.assertEqual(argv[3:6], ["run", "--priority", "--label"])
                     self.assertEqual(kwargs["env"]["THESEUS_LANE_SEAT"], "landing-fixture")
-                    if Path(argv[9]).name == "compare_ordinary.py":
-                        source, out = Path(argv[10]), Path(argv[11])
+                    command = argv[separator + 1:]
+                    if Path(command[2]).name == "compare_ordinary.py":
+                        source, out = Path(command[3]), Path(command[4])
                         item = int(source.name.split("-")[0])
                         both_running.wait()
                         completed.add(item)
@@ -73,7 +92,7 @@ class LandingPathReadingCase(unittest.TestCase):
                              "status": "passed", "started_ms": 1000 + item, "finished_ms": 2000 + item}))
                         return subprocess.CompletedProcess(argv, 0)
                     self.assertEqual(completed, set(items))
-                    out = Path(argv[12])
+                    out = Path(command[5])
                     combined.append(out)
                     try:
                         release_group.compare(folder, out, 5000)
@@ -498,6 +517,26 @@ class LandingPathReadingCase(unittest.TestCase):
                                      ("recover", first["operation_id"]), ("observe", None),
                                      ("write", second["operation_id"])])
             self.assertEqual(second["args"]["observation"]["release_count"], 13)
+
+    def test_binding_and_view_retry_without_changing_binding_or_replaying_writes(self):
+        binding = {"instance_id": "i", "actor_id": "builder"}
+        busy = {"error": {"code": "DATABASE_BUSY", "retryable": True}}
+        view = {"instance_id": "i", "items": []}
+        settings = {"seat": "builder", "coordinator": ".", "work": "."}
+        with patch.object(tool.config, "cli", return_value=["bound-cli"]), \
+                patch("core_reads.time.sleep"), patch.object(tool, "_run", side_effect=[
+                    _answer(busy, 75), _answer({"v": 1, "binding": binding}),
+                    _answer(busy, 75), _answer(busy, 75), _answer(view), _answer(busy, 75),
+                ]) as cli:
+            recorder = tool.Recorder(settings)
+            self.assertEqual(recorder.view("releases", {"limit": 1}), view)
+            self.assertEqual(recorder._send(Path("saved.json"), "operation"), busy)
+        calls = cli.call_args_list
+        self.assertEqual([entry.args[0][1] for entry in calls], ["binding"] * 2 + ["view"] * 3 + ["command"])
+        self.assertEqual(calls[2], calls[3])
+        self.assertEqual(calls[3], calls[4])
+        self.assertEqual(json.loads(calls[2].args[1])["binding"], binding)
+        self.assertEqual(calls[5].args, (["bound-cli", "command", "saved.json"],))
 
     def test_release_refresh_rereads_only_visible_pieces_with_stale_readings(self):
         recorder = object.__new__(tool.Recorder)
