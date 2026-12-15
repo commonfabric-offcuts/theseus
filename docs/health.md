@@ -114,7 +114,12 @@ shows is one pure function of what it has (`standing` in
   only when it is newer than the one it has, a read when it is at least as
   new (a read at a commit is taken after Core kept what was red at it). It
   never shows an older one.
-- While the live feed is down it says "Health · couldn't check", in the alert
+- During an update or reconnect on an open page, Health keeps its last
+  text and colour. The page’s update toast owns the connection status.
+  Health paints from its newest answer when the connection returns. The
+  update toast's What changed link opens Releases until a Live release
+  observation names the offered browser build and its dossier.
+- Outside that window, while the live feed is down it says "Health · couldn't check", in the alert
   colour, since something may be red that it cannot see. When the feed comes
   back, its first number is the floor: an answer from before it is not shown
   as current, so until an answer at that commit or later arrives (on a

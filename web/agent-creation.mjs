@@ -7,6 +7,8 @@ import { flashAttention, revealSelection } from './reveal.mjs';
 
 const programs = [['hosted', 'Theseus'], ...HARNESSES];
 const isHosted = value => value === 'hosted';
+const hasNameMarkup = name => /[`*_~\[\]<>]/.test(name);
+const nameMarkupWords = 'Use a plain name without Markdown formatting.';
 const roleName = id => ROLE_LABELS[id] ?? id;
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const bytes = new TextEncoder();
@@ -254,7 +256,11 @@ export class AgentDraft {
     this.programs = this.group('Harness');
     this.programs.classList.add('agent-creation-segments');
     for (const [id, label] of programs) {
-      const choice = button(doc, label, () => { this.program = id; this.paint(); void this.loadTemplates(); }, 'agent-creation-segment');
+      const choice = button(doc, label, () => {
+        this.program = id;
+        this.nameChanged();
+        void this.loadTemplates();
+      }, 'agent-creation-segment');
       choice.dataset.program = id;
       this.programs.append(choice);
     }
@@ -508,13 +514,18 @@ export class AgentDraft {
     this.paint();
   }
 
-  async nameChanged() {
+  nameChanged() {
     this.name.removeAttribute('aria-invalid');
     this.formError = '';
     this.nameNote.textContent = '';
     const typed = this.name.value;
     this.paint();
     clearTimeout(this.retiredTimer);
+    if (isHosted(this.program) && hasNameMarkup(typed)) {
+      this.name.setAttribute('aria-invalid', 'true');
+      this.nameNote.textContent = nameMarkupWords;
+      return;
+    }
     if (!typed.trim()) return;
     this.retiredTimer = setTimeout(async () => {
       try {
@@ -579,7 +590,8 @@ export class AgentDraft {
       refused ? `Try ${refused.title} again` : kept ? 'Continue creation' : hosted ? 'Create and start' : 'Create';
     this.submit.disabled = Boolean(this.busy) || !this.choicesFailed && !kept &&
       (!this.catalog || !this.name.value.trim() || !this.primary() ||
-        hosted && (!this.templates?.available || this.templates.items.length > 1 && !this.template.input.value));
+        hosted && (hasNameMarkup(this.name.value) || !this.templates?.available ||
+          this.templates.items.length > 1 && !this.template.input.value));
     if (!this.busy && !kept && this.outcomes && !this.choicesFailed) {
       const unavailable = this.chosen.size && !this.primary();
       this.state.textContent = unavailable ? 'Choose an outcome you own to host this agent.' :
@@ -625,9 +637,9 @@ export class AgentDraft {
       const code = errorCode(error);
       const record = this.creation.record;
       if (record && !record.pending && !record.receipts.agent) this.creation.save(null);
-      if (code === 'NAME_TAKEN') {
+      if (['NAME_TAKEN', 'NAME_MARKUP', 'SEAT_NAME_RESERVED'].includes(code)) {
         this.name.setAttribute('aria-invalid', 'true');
-        this.nameNote.textContent = `“${name}” is taken. Pick another name.`;
+        this.nameNote.textContent = code === 'NAME_TAKEN' ? `“${name}” is taken. Pick another name.` : error.message;
         this.state.textContent = '';
       } else this.formError = this.state.textContent = error.message;
     } finally {
