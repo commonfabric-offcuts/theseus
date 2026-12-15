@@ -226,8 +226,10 @@ and Core refuses new or changed choices for them.
   pill's action menu. Ask and Tell address the pencil sheet and update its
   saved recipient and intent while keeping the writing. An agent's menu
   can jump to its oldest waiting question, open its page or card, or show it
-  in Agents. The dashed visitor pill offers Add to topic to managers. A
-  manager can remove another participant and has six seconds to Undo. Escape
+  in Agents. Any signed-in reader of an ordinary topic can add a person or
+  agent. The dashed visitor pill offers to have that agent follow the topic.
+  The topic creator, outcome owner or coordinator can remove another
+  participant and has six seconds to Undo. Escape
   or an outside press dismisses the menu and returns focus to its pill.
 - **A Notebook page** opens in that sheet, over the feed, from wherever it is
   listed or linked as it stands; ✕, Escape (a second one while a card is

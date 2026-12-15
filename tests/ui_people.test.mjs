@@ -278,6 +278,37 @@ test('confirmed topic adds leave the picker before a delayed roster read and bot
   assert.deepEqual(sent, ['sara', 'smarter-agent']);
   panel.clearTopicUndo();
 });
+test('a topic reader can add through the picker without gaining Remove or Undo', async t => {
+  dom(t);
+  const host = new Element('div'), added = [], removed = [];
+  host.addEventListener = () => {};
+  host.classList.toggle = () => {};
+  const candidate = { id: 'sara', name: 'Sara' };
+  const panel = new PeoplePanel({ host, label: 'Add to topic', candidates: () => [candidate],
+    add: async id => {
+      added.push(id);
+      return { status: 'committed', result: { version: 2 } };
+    },
+    remove: id => removed.push(id),
+    topicAdd: { title: () => 'Release work', showAll() {} } });
+  panel.paint(people(['owner']), false, 1, true);
+  assert.equal(panel.opener.parentNode, panel.chips);
+  panel.toggle(true);
+  await panel.choices.children[0].onclick();
+  assert.deepEqual(added, ['sara']);
+  assert.deepEqual([...panel.removers.keys()], []);
+  assert.equal(panel.topicUndo, undefined);
+  assert.equal(await panel.changeTopic(candidate, false), false);
+  assert.deepEqual(removed, []);
+  panel.paint();
+  assert.equal(panel.row.hidden, false);
+  panel.paint(people(['owner', 'sara']), true, 2, true);
+  assert.ok(panel.removers.has('sara'));
+  panel.paint(people(['owner', 'sara']), false, 3, true);
+  assert.equal(panel.row.hidden, false);
+  assert.equal(panel.removers.size, 0);
+});
+
 const chips = host => host.filter(node => node.className === 'chip').map(chip => chip.children[0].textContent);
 const removable = host => host.filter(node => node.tag === 'button' && node.textContent === '×').map(node => node.attributes['aria-label']);
 const field = host => host.find(node => node.tag === 'input');
@@ -774,7 +805,7 @@ test('a recipient outside the topic is marked, with an offer to add them only fo
   const refused = chip('stranger');
   markReach(refused, 'stranger', () => ({ reachable: false, add: null }));
   assert.equal(refused.find(node => node.tag === 'button'), undefined);
-  assert.equal(refused.title, "A message to stranger is refused until they are in this topic. Its creator or the outcome's owner can add them.");
+  assert.equal(refused.title, "A message to stranger is refused until they are in this topic.");
 });
 
 // With no Refresh button, a change whose answer never came reads who is here
