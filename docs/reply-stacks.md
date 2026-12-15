@@ -387,8 +387,8 @@ eligible for folding on the next arrival. Focus, selection, writing and
 window references protect cards during the fold. Opening the Record still
 groups folded messages by exchange where the dossier has named exchanges.
 In the feed, a fold that would leave blank space above the reader waits until
-the dossier is off screen. New above applies waiting folds before going to
-the top of the feed.
+the dossier is off screen. New above applies waiting folds and places the
+first new message below the header if the top of the feed would hide it.
 The fold is a page presentation choice and writes no Core message acts.
 A floating dossier window applies the same rule to the replies it holds.
 Its Record opens in the window, groups named exchanges and keeps a visible

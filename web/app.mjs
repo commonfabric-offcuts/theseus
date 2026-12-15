@@ -2495,24 +2495,32 @@ function rememberListAnchor(landing = false) {
 // The visible page prefix cannot be scrolled away to make room for an arrival
 // while also keeping the card below it still. New above stands for that card
 // until it can enter above the window or the reader chooses another view.
-function holdTopArrivals(saved) {
+function topArrivals(saved) {
   if (!saved || saved.interaction || saved.y !== 0 || saved.topicViews !== views ||
       retired || topicUnavailable || authorityReviewPending() || saved.list.hidden ||
-      !saved.list.isConnected || !saved.newest || anchorActing) return;
-  const incoming = entries(saved.list).filter(entry => Number(entry.dataset.seq) > saved.newest &&
-    views.messages.get(entry.dataset.id)?.topic_id === topic.id &&
-    views.messages.get(entry.dataset.id).author_id !== bootstrap.actor &&
-    (bootstrap.actor_kind !== 'human' || visitNew?.has(entry.dataset.id)));
-  if (!(saved.tops.get(saved.anchor) > 0) || !saved.anchor?.isConnected) return;
-  const state = stackState(saved.list), edge = saved.anchor.getBoundingClientRect().top;
-  let changed = false;
-  for (const entry of incoming) {
-    const box = entry.getBoundingClientRect();
-    if (!drawn(saved.list, entry.dataset.id) || box.top < 0 || box.top >= edge ||
-        !(entry.compareDocumentPosition(saved.anchor) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-    state.waiting.add(entry.dataset.id); newAbove.add(entry.dataset.id); changed = true;
+      !saved.list.isConnected || !saved.newest || anchorActing ||
+      !(saved.tops.get(saved.anchor) > 0) || !saved.anchor?.isConnected) return [];
+  const edge = saved.anchor.getBoundingClientRect().top;
+  return entries(saved.list).filter(entry => {
+    const id = entry.dataset.id, item = views.messages.get(id);
+    if (Number(entry.dataset.seq) <= saved.newest || item?.topic_id !== topic.id || item.author_id === bootstrap.actor ||
+        bootstrap.actor_kind === 'human' && !visitNew?.has(id) || !drawn(saved.list, id) ||
+        !(entry.compareDocumentPosition(saved.anchor) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+    const { top } = entry.getBoundingClientRect();
+    return top >= 0 && top < edge;
+  });
+}
+function holdTopArrivals(saved) {
+  const incoming = topArrivals(saved);
+  if (!incoming.length) return;
+  const state = stackState(saved.list);
+  for (const { dataset: { id } } of incoming) {
+    state.waiting.add(id);
+    newAbove.add(id);
   }
-  if (changed) { releaseRetiredAnchorReferences(saved); anchorHold = saved; feedOf().arrange(); }
+  releaseRetiredAnchorReferences(saved);
+  anchorHold = saved;
+  feedOf().arrange();
 }
 function releaseTopArrivals(absorb = false, releaseReplyOrder = false) {
   const list = $('messages'), waiting = stackState(list).waiting;
@@ -2542,7 +2550,7 @@ function clearScrolledRoom() {
   anchorHold = listEndHold = null;
   anchorWatch?.interaction.rebase();
 }
-function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null } = {}) {
+function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, withAnchor = false } = {}) {
   // A refresh can paint after the port moved but before its scroll event.
   if (!anchorDepth) {
     writingPlaceScrolled();
@@ -2600,7 +2608,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     const priorReadingCard = heldReadingCard;
     if (interaction && !interaction.writing) heldReadingCard = interaction.node;
     anchorDepth++;
-    try { return paint(); }
+    try { return withAnchor ? paint(saved) : paint(); }
     finally {
       heldReadingCard = priorReadingCard;
       recordListArrivals(saved, revised);
@@ -2674,15 +2682,13 @@ function jumpToNewAbove(list, entry) {
   if (topicAgents && !closeTopicAgents(false)) return;
   const state = stackState(list);
   const recordRoots = state.deferredArrivalFolds?.size ? deferredRecordRoots(list) : [];
-  if (recordRoots.length || state.replyPlaces?.size) {
+  const holdsReleased = Boolean(recordRoots.length || state.replyPlaces?.size);
+  if (holdsReleased) {
     recordFoldEnd?.(); recordFoldEnd = null;
     applyDeferredRecordFolds(list, recordRoots);
     releaseTopArrivals(false, true);
     roomy?.(); roomy = null;
     anchorHold = listEndHold = null;
-    window.scrollTo({ top: 0, behavior: 'instant' });
-    rememberListAnchor(true);
-    return;
   }
   if (messageWindows?.isMoved(id)) {
     if (focusWindowArrival(id, card => !retired && topic === currentTopic &&
@@ -2694,12 +2700,17 @@ function jumpToNewAbove(list, entry) {
     }
     return;
   }
-  releaseTopArrivals();
+  if (!holdsReleased) releaseTopArrivals();
   anchorHold = null;
   entry = messageEntries.get(id) ?? entry;
   const revealed = reveal(entry, { landing: true });
   if (revealed) entry = revealed;
-  entry.scrollIntoView({ block: 'start', behavior: 'instant' });
+  if (holdsReleased) {
+    const { top, bottom } = entry.getBoundingClientRect();
+    const start = top + window.scrollY, end = bottom + window.scrollY, header = feedViewportTop();
+    const destination = start >= header && end <= innerHeight ? 0 : Math.max(0, Math.round(start - header - 12));
+    window.scrollTo({ top: destination, behavior: 'instant' });
+  } else entry.scrollIntoView({ block: 'start', behavior: 'instant' });
   const card = opened(entry);
   card.focus({ preventScroll: true });
   const rect = entry.getBoundingClientRect();
@@ -2709,7 +2720,7 @@ function jumpToNewAbove(list, entry) {
       messageEntries.get(id) === entry && list.isConnected && !list.hidden &&
       entry.isConnected && drawn(list, id) && card.contains(document.activeElement) &&
       rect.top >= -1 && rect.top < innerHeight && rect.bottom > 0) newAbove.delete(id);
-  rememberListAnchor();
+  rememberListAnchor(holdsReleased);
 }
 const newBelow = new Map();
 let newArrivalSightTimer = null;
@@ -3062,22 +3073,20 @@ function beforeRecordArrival(ids, interaction = null) {
   }
   let before = null;
   const visible = new Map();
-  if (!interaction?.writing && !activeWritingPlace()) {
-    for (const root of roots) {
-      const section = state.sections?.get(root);
-      if (!section || !dossierInViewport(list, section) || state.deferredArrivalFolds.has(root)) continue;
-      const { top } = section.getBoundingClientRect();
-      const stack = state.stacks.find(stack => stack.id === root);
-      if (!stack) continue;
-      visible.set(root, {
-        top,
-        arrival: state.arrivalFolds.get(root),
-        runs: state.openRuns.get(root),
-        exchanges: state.exchangeViews.get(root),
-        recordOpen: state.recordOpen.has(root),
-        peeks: [stack.head, ...stack.replies].map(item => item.id).filter(id => state.peeked.has(id)),
-      });
-    }
+  for (const root of roots) {
+    const section = state.sections?.get(root);
+    if (!section || !dossierInViewport(list, section) || state.deferredArrivalFolds.has(root)) continue;
+    const { top } = section.getBoundingClientRect();
+    const stack = state.stacks.find(stack => stack.id === root);
+    if (!stack) continue;
+    visible.set(root, {
+      top,
+      arrival: state.arrivalFolds.get(root),
+      runs: state.openRuns.get(root),
+      exchanges: state.exchangeViews.get(root),
+      recordOpen: state.recordOpen.has(root),
+      peeks: [stack.head, ...stack.replies].map(item => item.id).filter(id => state.peeked.has(id)),
+    });
   }
   if (!interaction || visible.size) {
     const candidates = [...list.querySelectorAll('[data-id][data-seq], .dossier-cover, .stack-earlier')]
@@ -3085,7 +3094,7 @@ function beforeRecordArrival(ids, interaction = null) {
         (node.dataset.id === undefined || messageEntries.get(node.dataset.id) === node));
     before = captureRecordFolds(list, entries(list), candidates, roots, { motion: !interaction });
   }
-  return { ids, before, visible, interaction, top: interaction?.node.getBoundingClientRect().top,
+  return { ids, before, visible, sections: new Set(state.sections?.values()), interaction, top: interaction?.node.getBoundingClientRect().top,
     roots, source, gesture, nearBottom: !interaction && feedDistance() <= 120,
     prior: new Set([...roots].flatMap(id => [...state.arrivalFolds.get(id)?.ids ?? []])) };
 }
@@ -3098,14 +3107,25 @@ function newlyFoldedRecord(saved, state) {
   return folded;
 }
 
-function deferRecordFolds(saved) {
+function deferRecordFolds(saved, reading) {
   if (!saved.before || !saved.visible.size) return;
   const { list } = saved.before, state = stackState(list);
   const folded = newlyFoldedRecord(saved, state);
   if (!folded.size) return;
   const anchor = saved.interaction ? { node: saved.interaction.node, top: saved.top } : recordFoldAnchor(saved.before, folded);
-  if (anchor?.node.getClientRects().length &&
-      window.scrollY + anchor.node.getBoundingClientRect().top >= anchor.top - .5) return;
+  if (anchor?.node.getClientRects().length) {
+    // The page-top hold will hide these arrivals before restoring the reader.
+    // Measure without their space now, while the fold can still be rolled back.
+    const prefix = new Set(topArrivals(reading).map(entry => {
+      const section = entry.closest('.reply-stack');
+      return section && !saved.sections.has(section) ? section : entry;
+    }).filter(node => !node.hidden));
+    for (const node of prefix) node.hidden = true;
+    let destination;
+    try { destination = window.scrollY + anchor.node.getBoundingClientRect().top; }
+    finally { for (const node of prefix) node.hidden = false; }
+    if (destination >= anchor.top - .5) return;
+  }
 
   // Try the natural layout inside the anchored paint. Roll back a visible
   // fold that would run out of scroll range before the browser can draw it.
@@ -3985,7 +4005,7 @@ function paintViews(kind, reactionId = null) {
     }, null, { incoming: true });
     noteRead(); return;
   }
-  const paint = () => keepListAnchor(() => {
+  const paint = () => keepListAnchor(readingAnchor => {
   if (kind === 'messages') {
     holdVisibleReplyPlaces($('messages'), arrivalsForFeed, views.messages, id => messageEntries.get(id), bootstrap.actor);
     topicAgents?.page?.topicRoster?.paintFirst();
@@ -4058,7 +4078,7 @@ function paintViews(kind, reactionId = null) {
     const items = [...views.messages.values()];
     feedOf().arrived(delayedReplies.size ? items.filter(item => !delayedReplies.has(item.id)) : items,
       reading, firstEntries, arrivals);
-    if (recordArrival) deferRecordFolds(recordArrival);
+    if (recordArrival) deferRecordFolds(recordArrival, readingAnchor);
   }
   if (kind === 'messages') {
     movedDossiers.paint($('messages'), views.movedPointers ?? []);
@@ -4067,7 +4087,7 @@ function paintViews(kind, reactionId = null) {
   if (kind === 'messages') {
     paintMessageContext(); syncCardReplies(); paintSubmittedWriting();
   }
-  }, null, { incoming: kind === 'messages', coverChange: kind === 'messages' });
+  }, null, { incoming: kind === 'messages', coverChange: kind === 'messages', withAnchor: true });
   const recordArrival = kind === 'messages' && arrivalsForFeed?.size && topic?.kind === 'topic' &&
     document.scrollingElement && !$('messages').hidden
     ? beforeRecordArrival(arrivalsForFeed, feedInteraction($('messages'))) : null;
