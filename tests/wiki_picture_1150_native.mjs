@@ -102,7 +102,10 @@ try {
   const waiting = picture.locator('.wiki-picture-offer');
   const first = picture.getByRole('img', { name: firstAlt });
   await loaded(first);
-  assert.equal(await waiting.getByText('Kiran suggests this map. It shows on the page once someone keeps it.').count(), 1);
+  assert.equal(await waiting.getByText('Kiran suggests this map', { exact: true }).count(), 1);
+  assert.equal(await waiting.getByText('It shows on the page once someone keeps it.', { exact: true }).count(), 1);
+  const choice = await waiting.getByRole('button', { name: 'Keep', exact: true }).boundingBox();
+  assert.ok(choice.y + choice.height <= (await first.boundingBox()).y, 'the words and the choice come before the picture');
   assert.equal(await picture.evaluate(node => node.previousElementSibling.matches('.research-home-headline')), true);
   await picture.screenshot({ path: join(output, engine + '-first-offer-390.png') });
 
@@ -170,9 +173,16 @@ try {
   await offer('newer', nextAlt);
   await loaded(waiting.getByRole('img', { name: nextAlt }));
   assert.equal(await first.isVisible(), true);
-  assert.equal(await waiting.getByText(/Kiran suggests a newer plan/).count(), 1);
+  assert.equal(await waiting.getByText('Kiran suggests a newer plan', { exact: true }).count(), 1);
+  assert.equal(await waiting.getByText(/ · replaces the one above$/).count(), 1);
+  assert.equal(await picture.getByRole('button', { name: /^Remove/ }).count(), 0, 'the page itself has no Remove');
+  await picture.getByRole('button', { name: 'Open the map full size' }).press('Enter');
+  assert.equal(await dialog.getByRole('button', { name: 'Remove this map and the suggestion', exact: true }).count(), 1);
+  await dialog.screenshot({ path: join(output, engine + '-full-size-remove-390.png') });
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await waiting.getByRole('button', { name: 'Open the plan full size' }).tap();
   await dialog.getByRole('button', { name: '2, Finding 2' }).waitFor();
+  assert.equal(await dialog.getByRole('button', { name: /^Remove/ }).count(), 0, 'a suggestion is dropped, not removed');
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await picture.screenshot({ path: join(output, engine + '-newer-offer-390.png') });
 
@@ -202,6 +212,8 @@ try {
           map.getByRole('button', { name: 'Keep', exact: true }),
           map.getByRole('button', { name: 'Drop', exact: true }),
           map.getByRole('link', { name: 'Open the map ↗' }),
+          map.locator('.wiki-picture-caption .wiki-picture-source').first(),
+          map.locator('.wiki-picture-words > p').last(),
         ];
         for (const control of controls) {
           assert.ok(await contrast(control) >= 4.5, `${look} ${colorScheme} ${width} ${await control.textContent()}`);
@@ -252,7 +264,9 @@ try {
   assert.equal(await ordinary.evaluate(node => node === node.parentElement.firstElementChild), true);
   await ordinary.getByRole('button', { name: 'Keep', exact: true }).tap();
   await focused(page, 'Open the map full size');
-  await ordinary.getByRole('button', { name: 'Remove', exact: true }).tap();
+  await ordinary.getByRole('button', { name: 'Open the map full size' }).tap();
+  await ordinary.getByRole('button', { name: 'Remove this map', exact: true }).tap();
+  await ordinary.getByRole('dialog').waitFor({ state: 'detached' });
   await ordinary.getByText('Map removed.', { exact: true }).waitFor();
   await ordinary.getByRole('img', { name: pageAlt }).waitFor({ state: 'detached' });
 
@@ -282,6 +296,37 @@ try {
   const legend = picture.getByText('W'.repeat(128), { exact: true });
   assert.ok((await legend.boundingBox()).height > 25);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+
+  const extraAlt = 'Another chart suggested for the fictional estuary';
+  await offer('replacement', extraAlt);
+  await loaded(waiting.getByRole('img', { name: extraAlt }));
+  await picture.getByRole('button', { name: 'Open the map full size', exact: true }).first().press('Enter');
+  await dialog.getByRole('button', { name: 'Remove this map and the suggestion', exact: true }).tap();
+  await dialog.waitFor({ state: 'detached' });
+  await shallow.waitFor({ state: 'detached' });
+  await waiting.getByRole('img', { name: extraAlt }).waitFor({ state: 'detached' });
+  await picture.getByText('Map and suggestion removed.', { exact: true }).waitFor();
+  await home.locator('.research-home-headline:focus').waitFor();
+
+  await page.route('**/api/media/read', route => route.abort());
+  const unavailableAlt = 'A map with an unavailable source';
+  await offer('unavailable', unavailableAlt);
+  await waiting.getByRole('button', { name: 'Retry loading map' }).waitFor();
+  await waiting.getByRole('button', { name: 'Keep', exact: true }).tap();
+  await waiting.waitFor({ state: 'hidden' });
+  const unavailable = picture.getByRole('img', { name: unavailableAlt });
+  assert.equal(await unavailable.getAttribute('src'), null);
+  const failedOpener = picture.getByRole('button', { name: 'Open the map full size' });
+  await failedOpener.waitFor();
+  const { width, height } = await failedOpener.boundingBox();
+  assert.ok(width >= 44 && height >= 44);
+  await failedOpener.tap();
+  await dialog.getByRole('button', { name: 'Remove this map', exact: true }).tap();
+  await dialog.waitFor({ state: 'detached' });
+  await unavailable.waitFor({ state: 'detached' });
+  await picture.getByText('Map removed.', { exact: true }).waitFor();
+  await home.locator('.research-home-headline:focus').waitFor();
+  console.log('A kept picture can be removed in the viewer even when its image fails to load.');
   assert.deepEqual(pageErrors, []);
   console.log('Verified first and newer offers, notice and focus, both layouts, source link, page navigation, and removal.');
 } finally {

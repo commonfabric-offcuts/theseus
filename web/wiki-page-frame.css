@@ -944,6 +944,19 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   touch-action: manipulation;
 }
 .wiki-picture-open { inset: 0; border-radius: 12px; }
+.wiki-picture-stage[data-removable]:has(> .wiki-picture-retry-image) > img:not([src]) ~ .wiki-picture-open {
+  position: static;
+  display: block;
+  justify-self: start;
+  min-block-size: 44px;
+  padding-inline: .65rem;
+  margin-block-start: .25rem;
+  border: 1px solid var(--knowledge-line);
+  color: var(--knowledge-ink);
+}
+.wiki-picture-stage[data-removable]:has(> .wiki-picture-retry-image) > img:not([src]) ~ .wiki-picture-open::after {
+  content: attr(data-label);
+}
 .wiki-picture-pin {
   z-index: 1;
   left: clamp(0px, calc(var(--pin-x) - 22px), calc(100% - 44px));
@@ -960,8 +973,7 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 }
 .wiki-picture-pin-number[data-main] {
   --pin-radius: 16px;
-  --pin-background: #b4651c;
-  --pin-ink: black;
+  --pin-background: #a85d19;
   --pin-type-size: 16px;
 }
 .wiki-picture-pin-number::before, .wiki-picture-pin-number > span {
@@ -1005,8 +1017,10 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 }
 .wiki-picture-caption { margin-block-start: .3rem; }
 .wiki-picture-caption:empty, .wiki-picture-notice:not(:has(button:not([hidden]), span:not(:empty))) { display: none; }
-.wiki-picture-source, .wiki-picture-review > p { overflow-wrap: anywhere; }
-.wiki-picture-source { margin-inline-start: auto; }
+.wiki-picture-caption { color: var(--knowledge-muted); }
+.wiki-picture-source, .wiki-picture-words { min-inline-size: 0; overflow-wrap: anywhere; }
+.wiki-picture-source-link { margin-inline-start: .35rem; }
+.wiki-picture time { white-space: nowrap; }
 .wiki-picture-source-link,
 .wiki-picture .wiki-picture-source-link:hover { color: var(--knowledge-accent); }
 .wiki-picture-source-link { display: inline-flex; align-items: center; min-block-size: 44px; }
@@ -1017,7 +1031,13 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
-.wiki-picture-swatch { flex: none; inline-size: .65rem; block-size: .65rem; border-radius: 50%; }
+.wiki-picture-swatch {
+  flex: none;
+  inline-size: .65rem;
+  block-size: .65rem;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--knowledge-ink) 45%, var(--knowledge-paper));
+}
 
 .wiki-picture-offer {
   margin-block-start: .5rem;
@@ -1030,14 +1050,17 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 .wiki-picture-offer[data-newer] > figure { inline-size: 72px; flex: none; }
 .wiki-picture-offer[data-newer] img[src] { block-size: 55px; object-fit: cover; }
 .wiki-picture-review { flex: 1; }
-.wiki-picture-review > p { margin: 0; flex: 1 1 12rem; }
+.wiki-picture-offer:not([data-newer]) > .wiki-picture-review { margin-block-end: .55rem; }
+.wiki-picture-words { flex: 1 1 12rem; color: var(--knowledge-muted); }
+.wiki-picture-words > p { margin: 0; }
+.wiki-picture-words > .wiki-picture-title { color: var(--knowledge-ink); font: 600 1.03rem / 1.35 var(--knowledge-serif); }
 .wiki-picture :is(.wiki-picture-review, .wiki-picture-caption, .wiki-picture-notice) > button,
-.wiki-picture-actions > button, .wiki-picture-preview > button {
+.wiki-picture-actions > button, .wiki-picture-preview-actions > button {
   min-inline-size: 44px;
   min-block-size: 44px;
   color: var(--knowledge-ink);
 }
-.wiki-picture-actions > button:last-child, .wiki-picture-notice > button { color: var(--knowledge-accent); }
+.wiki-picture-notice > button { color: var(--knowledge-accent); }
 
 .wiki-picture-preview {
   max-inline-size: calc(100% - .5rem);
@@ -1050,7 +1073,8 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   color: var(--knowledge-ink);
 }
 .wiki-picture-preview::backdrop { background: color-mix(in srgb, var(--knowledge-ink) 25%, transparent); }
-.wiki-picture-preview > button { display: block; margin-inline-start: auto; }
+.wiki-picture-preview-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-block-end: .4rem; }
+.wiki-picture-preview-actions > button:last-child { margin-inline-start: auto; }
 .wiki-picture-preview .wiki-picture-stage > img {
   inline-size: auto;
   max-inline-size: calc(100vw - 1.5rem);

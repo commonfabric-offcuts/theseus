@@ -112,7 +112,7 @@ export class WikiPicture {
     const displayed = new Set([picture, offer].filter(Boolean).map(fileKey));
     this.paintAccepted(picture);
     this.paintOffer(offer, Boolean(picture));
-    const removeLabel = offer ? 'Remove picture and offer' : 'Remove';
+    const removeLabel = 'Remove this ' + (picture?.noun ?? 'picture') + (offer ? ' and the suggestion' : '');
     if (this.remove.textContent !== removeLabel) this.remove.textContent = removeLabel;
     if (this.preview) {
       const { opener, stage } = this.preview;
@@ -139,7 +139,6 @@ export class WikiPicture {
     this.accepted.hidden = !item;
     if (!item) { this.accepted.replaceChildren(); return; }
     this.paintFigure(this.accepted, item);
-    if (this.writable) this.accepted.querySelector('figcaption').append(this.remove);
   }
 
   paintOffer(item, newer) {
@@ -154,16 +153,19 @@ export class WikiPicture {
     this.paintFigure(this.offer, item, newer);
     const keeper = this.frame.wiki.keeper;
     const agent = keeper?.id === item.by ? keeper.name : this.frame.card.actorName(item.by);
-    const words = agent + (newer ? ' suggests a newer ' : ' suggests this ') + item.noun;
     const line = this.node('div', 'wiki-picture-review');
-    const summary = this.node('p', '', newer ? words : words + '. It shows on the page once someone keeps it.');
-    if (newer && item.at_ms != null) summary.append(' · ', this.time(item.at_ms));
+    const summary = this.node('div', 'wiki-picture-words');
+    const detail = this.node('p', '', newer ? 'replaces the one above' : 'It shows on the page once someone keeps it.');
+    if (newer && item.at_ms != null) detail.prepend(this.time(item.at_ms), ' · ');
+    summary.append(this.node('p', 'wiki-picture-title',
+      agent + (newer ? ' suggests a newer ' : ' suggests this ') + item.noun), detail);
     const actions = this.node('div', 'wiki-picture-actions');
     this.drop = this.frame.button('Drop', () => this.change('drop'));
     this.keep = this.frame.button('Keep', () => this.change('keep'));
     actions.append(this.drop, this.keep);
     line.append(summary, actions);
-    this.offer.append(line);
+    if (newer) this.offer.append(line);
+    else this.offer.prepend(line);
   }
 
   time(ms) {
@@ -174,10 +176,12 @@ export class WikiPicture {
 
   paintFigure(host, item, thumbnail = false) {
     const key = fileKey(item);
-    const figure = host.firstElementChild?.dataset.pictureFile === key ? host.firstElementChild : this.node('figure');
+    const shown = host.querySelector(':scope > figure');
+    const figure = shown?.dataset.pictureFile === key ? shown : this.node('figure');
     figure.dataset.pictureFile = key;
     figure.className = 'wiki-picture-figure';
     const stage = figure.firstElementChild ?? this.node('div', 'wiki-picture-stage');
+    stage.toggleAttribute('data-removable', this.writable && host === this.accepted);
     this.paintStage(stage, item, { thumbnail });
     const caption = this.node('figcaption', 'wiki-picture-caption');
     for (const { colour, words } of thumbnail ? [] : item.legend ?? []) {
@@ -201,7 +205,7 @@ export class WikiPicture {
     if (!stage.parentElement) figure.append(stage, caption);
     else figure.lastElementChild.replaceWith(caption);
     if (figure.parentElement !== host) host.replaceChildren(figure);
-    else for (const node of [...host.children].slice(1)) node.remove();
+    else for (const node of [...host.children]) if (node !== figure) node.remove();
   }
 
   paintStage(stage, item, { thumbnail = false, modal = false } = {}) {
@@ -241,7 +245,9 @@ export class WikiPicture {
     if (!modal) {
       opener ??= this.frame.button('', () => this.openPreview(stage, opener), 'wiki-picture-open');
       opener.type = 'button';
-      opener.setAttribute('aria-label', 'Open the ' + item.noun + ' full size');
+      const label = 'Open the ' + item.noun + ' full size';
+      opener.setAttribute('aria-label', label);
+      opener.dataset.label = label;
       stage.append(opener);
     }
     stage.picture = item;
@@ -339,10 +345,15 @@ export class WikiPicture {
     dialog.setAttribute('aria-label', item.alt);
     const full = this.node('div', 'wiki-picture-stage');
     const close = this.frame.button('Close', () => this.closePreview());
-    dialog.append(close, full);
+    const actions = this.node('div', 'wiki-picture-preview-actions');
+    // Removing is rare, so it waits here and the page stays quiet.
+    if (this.writable && this.accepted.contains(stage)) actions.append(this.remove);
+    actions.append(close);
+    dialog.append(actions, full);
     this.root.append(dialog);
     this.preview = { key: fileKey(item), dialog, opener, stage: full };
     this.paintStage(full, item, { modal: true });
+    this.paintActions();
     dialog.addEventListener('close', () => this.closePreview());
     dialog.showModal();
     close.focus();
@@ -427,6 +438,7 @@ export class WikiPicture {
   paintActions() {
     const attempt = this.pending?.get(this.pendingKey);
     for (const button of [this.keep, this.drop, this.remove, this.undo]) if (button) button.disabled = Boolean(attempt);
+    this.remove.hidden = !this.writable || !this.preview || !this.accepted.contains(this.preview.opener);
     this.undo.hidden = !this.canUndo || Boolean(attempt);
     this.retry.hidden = !attempt || Boolean(attempt.promise);
     this.root.hidden = this.accepted.hidden && this.offer.hidden && this.undo.hidden &&
@@ -448,6 +460,8 @@ export class WikiPicture {
     const current = () => this.current() && this.pendingKey === key && this.observed === promise;
     try {
       if (!current()) return;
+      // The result and any Retry are on the page beneath the viewer.
+      if (attempt.action === 'remove') this.closePreview();
       if (result.revision == null) {
         this.status.textContent = result.message;
         if (!result.retry) await this.refresh().catch(() => {});
@@ -455,7 +469,7 @@ export class WikiPicture {
       }
       this.noticeRevision = result.revision;
       const words = attempt.action === 'undo' ? 'Picture decision undone.' : attempt.removesOffer
-        ? attempt.noun + ' and offer removed.' : attempt.noun + ' ' + decisionWords[attempt.action] + '.';
+        ? attempt.noun + ' and suggestion removed.' : attempt.noun + ' ' + decisionWords[attempt.action] + '.';
       this.status.textContent = words;
       try { await this.refresh(); }
       catch {
