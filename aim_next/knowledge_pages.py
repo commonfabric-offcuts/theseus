@@ -6,25 +6,30 @@ import time
 import uuid
 from itertools import groupby
 
-from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size
+from .changes import latest_workspace_resource_change
+from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size, _revision
 from .delivery import _now_ms
-from .data_subjects import fact_thread_counts
-from .file_tags import FILE_AVAILABLE
+from .data_subjects import discussion_counts, fact_thread_counts
+from .file_tags import FILE_AVAILABLE, visible_file_carrier
 from .invite import name_key
+from .for_you_wiki_deadlines import COMMENT_FIELD, forget_deadline_notices, queue_deadline_notices
 from .knowledge import (
     RECALL_SECONDS, SOURCE_KINDS, SOURCE_REF_BYTES, _knowledge_result, _knowledge_sources, _knowledge_text,
     _validation_status,
 )
+from .operation_records import committed_result
 from .search_query import _words
 from .wiki_fact_links import PAGE_HAS_FACT_LINK, WikiFactLinks, resolve_fact_names
 from .wiki_notes import NOTES_PREFIX, WikiNotes
+from .wiki_recording import require_page_recording, require_wiki_recording
 
 
 PAGE_COLUMNS = "id,workspace_id,topic_id,name,kind,state,notes_page_id,photo_ref,done_ms,created_ms"
 PAGE_VALUES = """
     SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.state,f.subject,f.words,
            f.kind,f.pinned,f.created_ms,f.section,f.value,f.superseded_by,coalesce(k.name,f.field) AS field,
-           f.date_ms,f.confirmed_by,f.wrong_by,
+           f.date_ms,f.unchecked,f.confirmed_by,f.wrong_by,
+           f.field AS field_key,k.cardinality AS field_cardinality,
            (SELECT target_id FROM knowledge_links WHERE fact_id=f.id AND rel='marked_names'
             AND target_kind='names' LIMIT 1) AS marked_names
     FROM knowledge_facts f
@@ -58,6 +63,8 @@ MESSAGE_SOURCE_FILES = """
     CROSS JOIN media_intents i ON i.id=json_extract(a.value,'$.id')
     WHERE m.id=? AND """ + FILE_AVAILABLE + " ORDER BY a.key"
 SOURCE_FACT_WINDOW_MIN = 64
+DOCUMENT_NAME_LIMIT = LIMITS["media_name_utf8_bytes"]
+DOCUMENT_KINDS = ("file", "message", "page")
 DUPLICATE_FACTS = """
     SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.subject,f.words
     FROM search_fts
@@ -66,6 +73,38 @@ DUPLICATE_FACTS = """
     WHERE search_fts MATCH ? AND d.source='knowledge' AND f.workspace_id=? AND f.state='current'
     ORDER BY search_fts.rowid DESC LIMIT ?
 """
+ANSWER_VALUES = """
+    FROM knowledge_facts f INDEXED BY knowledge_page_facts
+    WHERE f.about=? AND f.state='current' AND f.workspace_id=? AND f.kind<>'question'
+"""
+LINKED_ANSWERS = """
+    knowledge_links link INDEXED BY knowledge_link_target
+    CROSS JOIN knowledge_facts answer ON answer.id=link.fact_id
+    WHERE link.target_kind='fact' AND link.target_id={question} AND link.rel='answers'
+      AND answer.workspace_id=:workspace AND answer.kind<>'question' AND answer.state IN ('current','wrong')
+"""
+WIKI_ANSWER = " CROSS JOIN " + LINKED_ANSWERS
+ANSWER_FIELDS = "answer.id AS fact_id,answer.revision AS fact_revision,answer.created_ms,answer.words,answer.value"
+ANSWER_STATUS = "answer.state,answer.confirmed_by,answer.wrong_by"
+ANSWER_ORDER = "answer.created_ms DESC,answer.id"
+ANSWERED_QUESTIONS = f"""
+    SELECT ranked.question_id,ranked.answer_count,{ANSWER_FIELDS},{ANSWER_STATUS}
+    FROM (
+        SELECT wanted.value AS question_id,answer.id AS fact_id,count(*) OVER full_answers AS answer_count,
+               row_number() OVER newest_first AS position
+        FROM json_each(:questions) wanted
+        CROSS JOIN {LINKED_ANSWERS.format(question="wanted.value")}
+        WINDOW newest_first AS (PARTITION BY wanted.value ORDER BY {ANSWER_ORDER}),
+               full_answers AS (newest_first ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+    ) ranked
+    CROSS JOIN knowledge_facts answer ON answer.id=ranked.fact_id
+    WHERE ranked.position=1
+"""
+
+
+def _linked_answer(row):
+    summary = {key: row[key] for key in ("fact_id", "fact_revision", "created_ms", "words", "value")}
+    return dict(summary, validation_status=_validation_status(row))
 
 
 def _label(value, title):
@@ -112,10 +151,27 @@ def _placement(row):
     return {"page_id": row["about"], "field": row["field"], "section": row["section"], "value": row["value"]}
 
 
-def page_cursor(view, cursor):
+def _document_cursor(row):
+    return [-row["count"], row["document_name"], row["kind"], row["ref"]]
+
+
+def _document_order(cursor):
+    count, name, kind, ref = cursor
+    return count, name.casefold(), kind, ref
+
+
+def page_cursor(view, cursor, *, documents=False):
     if view == "knowledge_page_source_facts" and cursor is None:
         return
     if view == "knowledge_page_sources":
+        if documents:
+            if (not isinstance(cursor, list) or len(cursor) != 4
+                    or type(cursor[0]) is not int or not -(2**63) < cursor[0] < 0
+                    or not isinstance(cursor[1], str) or not 0 < len(cursor[1]) <= DOCUMENT_NAME_LIMIT
+                    or cursor[2] not in DOCUMENT_KINDS):
+                raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding Wiki documents response")
+            _identifier(cursor[3], "document source")
+            return
         if (not isinstance(cursor, list) or len(cursor) != 2 or cursor[0] not in SOURCE_KINDS
                 or not isinstance(cursor[1], str) or not cursor[1]
                 or len(cursor[1].encode("utf-8")) > SOURCE_REF_BYTES):
@@ -182,6 +238,7 @@ class WikiPages(WikiNotes, WikiFactLinks):
         topic = self._wiki_topic(db, actor, wiki["topic_id"])
         workspace = wiki["workspace_id"]
         self._refuse_if_closed(db, actor, workspace)
+        require_wiki_recording(db, actor, wiki)
         name, kind = _label(args["name"], "Name"), _label(args["kind"], "Kind")
         if not args["allow_duplicate"] and self._current_page_name_matches(db, workspace, name, 1):
             raise Refusal("DUPLICATE_PAGE", "A matching page already exists. Choose Make another anyway to keep this name.")
@@ -209,8 +266,14 @@ class WikiPages(WikiNotes, WikiFactLinks):
                    "ORDER BY position DESC LIMIT 1),-1)+1)",
                    (wiki["id"], page_id, int(wiki["mode"] == "learns"), wiki["id"]))
         page, affected = self._wiki_page_change(db, workspace, page_id)
+        description_requested = False
+        if args["instructions"].strip() or any(image["id"] != photo for image in args["attachments"]):
+            told, notices = self._tell_keeper_of_description(db, actor, wiki, topic, page_id, notes_id, notes["revision"])
+            description_requested = bool(told)
+            affected.extend(notices)
         return dict(page, wiki_id=wiki["id"], name=name, kind=kind, notes_page_id=notes_id,
-                    notes_revision=notes["revision"], photo_ref=photo), changed + affected
+                    notes_revision=notes["revision"], photo_ref=photo,
+                    description_requested=description_requested), changed + affected
 
     def _command_knowledge_wiki_page_create_undo(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
@@ -225,6 +288,7 @@ class WikiPages(WikiNotes, WikiFactLinks):
         if receipt.get("status") != "committed" or created.get("wiki_id") != wiki["id"]:
             raise Refusal("FORBIDDEN", "No committed creation of yours in this Wiki")
         page = self._wiki_frame_page(db, actor, wiki["id"], created["page_id"])
+        require_page_recording(db, actor, page["id"], removing=True)
         notes = self._memory_identity(db, actor, created["notes_page_id"], write=True)
         if (any(page[key] != created[key] for key in ("name", "kind", "notes_page_id", "photo_ref")) or
                 page["done_ms"] is not None or notes["current_revision"] != created["notes_revision"] or
@@ -250,6 +314,8 @@ class WikiPages(WikiNotes, WikiFactLinks):
         if set(envelope["target"]) != {"page_id"} or set(envelope["args"]) != arguments:
             raise Refusal("INVALID_ARGUMENT", "Give one Wiki page and the arguments for the action")
         page = self._wiki_page(db, actor, envelope["target"]["page_id"])
+        if "page_revision" in envelope["expected"]:
+            _revision(envelope["expected"], "page_revision", self._wiki_page_revision(db, page))
         if page["state"] != "current" and not (allow_retired and page["state"] == "retired"):
             raise Refusal("PAGE_STATE", "This action needs a current Wiki page")
         return page
@@ -258,7 +324,8 @@ class WikiPages(WikiNotes, WikiFactLinks):
         page = self._wiki_edit_page(db, actor, envelope, {"name"})
         name = _label(envelope["args"]["name"], "Name")
         if page["name"] == name:
-            return {"page_id": page["id"], "changed": False}, []
+            return self._page_edit_receipt(db, page, envelope, ({"page_id": page["id"], "changed": False}, []))
+        require_page_recording(db, actor, page["id"], removing=True)
         if wiki_record_key(page["name"]) != wiki_record_key(name):
             sections = wiki_record_sections(db, page["id"])
             if sections:
@@ -273,14 +340,58 @@ class WikiPages(WikiNotes, WikiFactLinks):
                 ).fetchone():
                     raise Refusal("FIELD_OCCUPIED", "This name would merge separate one-value fields. Choose another page name")
         db.execute("UPDATE knowledge_pages SET name=?,name_key=? WHERE id=?", (name, name_key(name), page["id"]))
-        return self._wiki_page_change(db, page["workspace_id"], page["id"])
+        return self._page_edit_receipt(db, page, envelope, self._wiki_page_change(db, page["workspace_id"], page["id"]))
+
+    @staticmethod
+    def _wiki_page_revision(db, page):
+        # The existing page change is the revision. Its sequence distinguishes
+        # successive retirements without changing the page or membership schema.
+        row = latest_workspace_resource_change(db, page["workspace_id"], "knowledge_page", page["id"])
+        return row["seq"] if row else 0
+
+    def _page_edit_receipt(self, db, page, envelope, change):
+        result, affected = change
+        if "page_revision" in envelope["expected"]:
+            result["page_revision"] = self._wiki_page_revision(db, page)
+        return result, affected
 
     def _command_knowledge_page_retire(self, db, actor, envelope):
         page = self._wiki_edit_page(db, actor, envelope, set(), allow_retired=True)
         if page["state"] == "retired":
-            return {"page_id": page["id"], "changed": False}, []
+            return self._page_edit_receipt(db, page, envelope, ({"page_id": page["id"], "changed": False}, []))
+        require_page_recording(db, actor, page["id"], removing=True)
         db.execute("UPDATE knowledge_pages SET state='retired' WHERE id=?", (page["id"],))
-        return self._wiki_page_change(db, page["workspace_id"], page["id"])
+        result, affected = self._wiki_page_change(db, page["workspace_id"], page["id"])
+        return dict(result, page_revision=self._wiki_page_revision(db, page)), affected
+
+    def _command_knowledge_page_restore(self, db, actor, envelope):
+        target = envelope["target"]
+        if set(target) != {"page_id", "operation_id"} or envelope["args"]:
+            raise Refusal("INVALID_ARGUMENT", "Name the Wiki page and Delete operation to undo")
+        page = self._wiki_page(db, actor, target["page_id"])
+        deleted = committed_result(db, actor, target["operation_id"], "knowledge.page_retire")
+        if deleted.get("page_id") != page["id"] or "page_revision" not in deleted:
+            raise Refusal("FORBIDDEN", "No committed Delete of yours to undo for this Wiki page")
+        revision = self._wiki_page_revision(db, page)
+        _revision(envelope["expected"], "page_revision", revision)
+        if page["state"] != "retired" or deleted["page_revision"] != revision:
+            raise Refusal("REVISION_CONFLICT", "The page changed after this Delete")
+        require_page_recording(db, actor, page["id"], removing=True)
+        if page["kind"] == "home" and db.execute(
+            "SELECT 1 FROM knowledge_wiki_pages home INDEXED BY knowledge_wiki_pages_page "
+            "CROSS JOIN knowledge_wikis wiki ON wiki.id=home.wiki_id "
+            "CROSS JOIN knowledge_wiki_pages other INDEXED BY knowledge_wiki_contents "
+            "ON other.wiki_id=home.wiki_id AND other.position=0 "
+            "CROSS JOIN knowledge_pages p ON p.id=other.page_id "
+            "WHERE home.page_id=? AND home.position=0 AND wiki.mode='learns' "
+            "AND wiki.state IN ('current','archived') "
+            "AND p.workspace_id=wiki.workspace_id AND p.kind='home' AND p.state='current' LIMIT 1",
+            (page["id"],),
+        ).fetchone():
+            raise Refusal("REVISION_CONFLICT", "This Wiki already has a replacement Home")
+        db.execute("UPDATE knowledge_pages SET state='current' WHERE id=?", (page["id"],))
+        result, affected = self._wiki_page_change(db, page["workspace_id"], page["id"])
+        return dict(result, page_revision=self._wiki_page_revision(db, page)), affected
 
     def _command_knowledge_page_done(self, db, actor, envelope):
         page = self._wiki_edit_page(db, actor, envelope, {"done"})
@@ -288,9 +399,72 @@ class WikiPages(WikiNotes, WikiFactLinks):
         if type(done) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Done must be true or false")
         if done == (page["done_ms"] is not None):
-            return {"page_id": page["id"], "changed": False}, []
+            return self._page_edit_receipt(db, page, envelope, ({"page_id": page["id"], "changed": False}, []))
         db.execute("UPDATE knowledge_pages SET done_ms=? WHERE id=?", (_now_ms() if done else None, page["id"]))
-        return self._wiki_page_change(db, page["workspace_id"], page["id"])
+        return self._page_edit_receipt(db, page, envelope, self._wiki_page_change(db, page["workspace_id"], page["id"]))
+
+    @staticmethod
+    def _page_description(db, page):
+        row = db.execute(
+            "SELECT f.id AS fact_id,f.revision AS fact_revision,coalesce(f.value,f.words) AS words "
+            "FROM knowledge_facts f INDEXED BY knowledge_page_facts "
+            "JOIN knowledge_fields k ON k.topic_id=? AND k.name_key=f.field AND k.cardinality='one' "
+            "WHERE f.about=? AND f.workspace_id=? AND f.state='current' AND f.section='About' "
+            "AND f.field='description' AND f.kind='fact' ORDER BY f.created_ms DESC,f.id LIMIT 1",
+            (page["topic_id"], page["id"], page["workspace_id"]),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def _command_knowledge_page_description_set(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        if set(target) != {"wiki_id", "page_id"} or set(args) != {"fact_id", "words"}:
+            raise Refusal("INVALID_ARGUMENT", "Name a Wiki page and the line to save")
+        page = self._wiki_frame_page(db, actor, target["wiki_id"], target["page_id"])
+        self._refuse_if_closed(db, actor, page["workspace_id"])
+        current = self._page_description(db, page)
+        fact_id = args["fact_id"]
+        if fact_id is not None:
+            _identifier(fact_id, "fact_id")
+        if fact_id != (current["fact_id"] if current else None):
+            raise Refusal("REVISION_CONFLICT", "The line changed. Read the current line before saving")
+        _revision(envelope["expected"], "fact_revision", current["fact_revision"] if current else 0)
+        words = _knowledge_text(args["words"], "Description").strip()
+        result = {"page_id": page["id"], "description": current, "changed": False}
+        if words == (current["words"] if current else ""):
+            return result, []
+        if not words:
+            _, affected = self._command_knowledge_retire(db, actor, dict(
+                envelope, target={"fact_id": fact_id}, args={},
+            ))
+            return dict(result, description=None, changed=True), affected
+        fact_args = {"kind": "fact", "subject": page["name"], "words": words, "sources": []}
+        if current:
+            saved, affected = self._command_knowledge_supersede(db, actor, dict(
+                envelope, target={"fact_id": fact_id}, args=fact_args,
+            ))
+        else:
+            require_page_recording(db, actor, page["id"])
+            sections = wiki_record_sections(db, page["id"])
+            condition, params = wiki_value_condition(sections, page["name"], ())
+            if db.execute(
+                "SELECT 1 FROM knowledge_facts f INDEXED BY knowledge_page_facts "
+                "WHERE f.about=? AND f.workspace_id=? AND f.state='current' AND f.field='description' "
+                "AND f.kind<>'question'" + condition + " LIMIT 1",
+                (page["id"], page["workspace_id"], *params),
+            ).fetchone():
+                raise Refusal("FIELD_OCCUPIED", "This page already uses Description in another field placement")
+            self._topic(db, actor, page["topic_id"])
+            field, _ = self._wiki_field(db, page["topic_id"], "Description", "one")
+            fields, sources = self._knowledge_fields(db, actor, page["topic_id"], fact_args)
+            fact_id, change = self._insert_knowledge_fact(
+                db, actor, envelope["operation_id"], page["workspace_id"], page["topic_id"], fields, sources,
+                0, _now_ms(), placement=(page["id"], field, "About", None),
+            )
+            self._signal_knowledge_topic(db, page["topic_id"])
+            self._signal_wiki_page(db, page["id"], page["workspace_id"])
+            saved, affected = _knowledge_result(fact_id, 1), [change]
+        description = {key: saved[key] for key in ("fact_id", "fact_revision")}
+        return dict(result, description=dict(description, words=words), changed=True), affected
 
     def _wiki_field(self, db, topic_id, label, cardinality):
         key = name_key(label)
@@ -334,17 +508,29 @@ class WikiPages(WikiNotes, WikiFactLinks):
         if before == after:
             return _knowledge_result(fact["id"], fact["revision"], False), []
         now = _now_ms()
+        pages = (fact["about"], page["id"])
         replaced = []
         if cardinality == "one" and fact["kind"] != "question":
             sections = wiki_record_sections(db, page["id"])
             slot = wiki_value_slot(sections, page["name"], section, fact["subject"])
-            replaced = self._replace_wiki_value(db, actor, envelope, page, field, fact["id"], now, sections, slot)
+            replaced = self._replace_wiki_value(db, actor, envelope, page, field, fact["id"], now,
+                                                sections, slot, direct_placement=pages, notify_linked_questions=True)
+        else:
+            require_page_recording(db, actor, *pages, fact_ids=(fact["id"],))
         db.execute("UPDATE knowledge_facts SET about=?,field=?,section=?,value=?,date_ms=?,revision=revision+1 WHERE id=?",
                    (page["id"], field, section, value, date, fact["id"]))
+        if fact["kind"] != "question":
+            had_deadline = fact["field"] == COMMENT_FIELD and fact["date_ms"] is not None
+            if had_deadline and (field != COMMENT_FIELD or date != fact["date_ms"]):
+                forget_deadline_notices(db, fact["id"])
+            elif not had_deadline and field == COMMENT_FIELD and date is not None:
+                queue_deadline_notices(db, fact["id"], page["id"], date, now)
         result, affected = self._change_knowledge_fact(db, actor, envelope, fact, "placed",
                                                        {"before": before, "after": after}, now=now)
         if page["id"] != fact["about"]:
             self._signal_wiki_page(db, page["id"], page["workspace_id"])
+        if fact["kind"] != "question" and value != before["value"]:
+            self._signal_linked_question_pages(db, fact, also_signaled_page=page["id"])
         return result, replaced + affected
 
     def _check_wiki_correction(self, db, fact, subject, *, renamed=False):
@@ -370,7 +556,8 @@ class WikiPages(WikiNotes, WikiFactLinks):
         ).fetchone():
             raise Refusal("FIELD_OCCUPIED", "This one-value field already has a current fact. Correct that fact instead")
 
-    def _replace_wiki_value(self, db, actor, envelope, page, field, fact_id, now, sections, slot):
+    def _replace_wiki_value(self, db, actor, envelope, page, field, fact_id, now, sections, slot,
+                            *, direct_placement=None, notify_linked_questions=False):
         # Questions can stay open beside a value until someone answers them.
         condition, params = wiki_value_condition(sections, page["name"], slot)
         rows = db.execute(
@@ -379,6 +566,9 @@ class WikiPages(WikiNotes, WikiFactLinks):
             "AND f.workspace_id=? AND f.field=? AND f.id<>? AND f.kind<>'question'" + condition + " LIMIT 2",
             (page["id"], page["workspace_id"], field, fact_id, *params),
         ).fetchall()
+        if direct_placement is not None:
+            affected_facts = (fact_id, rows[0]["id"]) if rows else (fact_id,)
+            require_page_recording(db, actor, *direct_placement, fact_ids=affected_facts)
         if not rows:
             return []
         if len(rows) != 1:
@@ -389,7 +579,37 @@ class WikiPages(WikiNotes, WikiFactLinks):
         detail = {"before": {"state": "current", "superseded_by": None},
                   "after": {"state": "superseded", "superseded_by": fact_id}}
         _, affected = self._change_knowledge_fact(db, actor, envelope, old, "superseded", detail, now=now)
+        if notify_linked_questions:
+            self._signal_linked_question_pages(db, old)
         return affected
+
+    def _questions_with_existing_answers(self, db, page, questions):
+        fields = {row["field_key"] for row in questions if row["field_key"]}
+        if not fields:
+            return set()
+        sections = wiki_record_sections(db, page["id"])
+        scope = (page["id"], page["workspace_id"])
+        if not sections:
+            occupied = {row[0] for row in db.execute(
+                "SELECT DISTINCT f.field " + ANSWER_VALUES + " AND f.field IN (SELECT value FROM json_each(?))",
+                (*scope, json.dumps(sorted(fields))),
+            )}
+            return {row["fact_id"] for row in questions if row["field_key"] in occupied}
+
+        # Use the same slots as value writes. The visible fact page bounds the
+        # number of distinct probes, which share one SQLite statement.
+        question_slots = {
+            row["fact_id"]: (row["field_key"], wiki_value_slot(sections, page["name"], row["section"], row["subject"]))
+            for row in questions if row["field_key"]
+        }
+        slots = {slot: number for number, slot in enumerate(dict.fromkeys(question_slots.values()))}
+        probes, params = [], []
+        for (field, slot), number in slots.items():
+            condition, bindings = wiki_value_condition(sections, page["name"], slot)
+            probes.append("SELECT ? WHERE EXISTS (SELECT 1 " + ANSWER_VALUES + " AND f.field=?" + condition + ")")
+            params.extend((number, *scope, field, *bindings))
+        occupied = {row[0] for row in db.execute(" UNION ALL ".join(probes), params)}
+        return {fact_id for fact_id, slot in question_slots.items() if slots[slot] in occupied}
 
     def _view_knowledge_page(self, db, actor, args):
         if "wiki_id" in args:
@@ -405,9 +625,13 @@ class WikiPages(WikiNotes, WikiFactLinks):
         sources = args.get("sources", False)
         if type(sources) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Sources must be true or false")
+        pinned = args.get("pinned")
+        if "pinned" in args and type(pinned) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Pinned must be true or false")
         limit = _page_size({"limit": 20, **args})
+        window = LIMITS["page_max"] if pinned is not None else limit
         params = {"page": page["id"], "topic": page["topic_id"],
-                  "workspace": page["workspace_id"], "limit": limit + 1}
+                  "workspace": page["workspace_id"], "limit": window + 1}
         cursor = args.get("cursor")
         if (history or disputed) and cursor is not None and cursor[0] == "wrong":
             # The index orders states first. Skip earlier ranges on a disputed continuation.
@@ -419,6 +643,12 @@ class WikiPages(WikiNotes, WikiFactLinks):
         else:
             state_filter = "f.state='current'"
         query = PAGE_VALUES + f" AND {state_filter} AND f.workspace_id=:workspace"
+        page_subject = args.get("page_subject", False)
+        if type(page_subject) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Page subject must be true or false")
+        if page_subject:
+            params["page_subject"] = wiki_record_key(page["name"])
+            query += " AND wiki_record_key(f.subject)=:page_subject"
         if "fact_id" in args:
             params["fact"] = _identifier(args["fact_id"], "fact_id")
             query += " AND f.id=:fact"
@@ -430,37 +660,72 @@ class WikiPages(WikiNotes, WikiFactLinks):
         if cursor is not None:
             params.update(state=cursor[0], section=cursor[1], created=cursor[2], id=cursor[3])
             query += AFTER_VALUE
-        rows = db.execute(query + " ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit", params).fetchall()
+        scanned = db.execute(query + " ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit", params).fetchall()
+        rows = scanned if pinned is None else [row for row in scanned[:window] if bool(row["pinned"]) == pinned]
         discussions = args.get("discussions", False)
         if type(discussions) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Wiki discussions is true or false")
-        counts = fact_thread_counts(db, actor, page["workspace_id"], [row["fact_id"] for row in rows[:limit]]) if discussions else {}
+        if discussions:
+            refs = [row["fact_id"] for row in rows[:limit]]
+            counts = fact_thread_counts(db, actor, page["workspace_id"], refs)
+            messages, unread = discussion_counts(db, actor, page["topic_id"], page["workspace_id"], "fact", refs)
 
         names = resolve_fact_names(db, page["workspace_id"], rows[:limit])
+        wiki_page = "wiki_id" in args
+        questions = [row for row in rows[:limit] if row["kind"] == "question" and row["state"] == "current"] if wiki_page else []
+        fieldless = [row["fact_id"] for row in questions if not row["field_key"]]
+        answered = {}
+        if fieldless:
+            for row in db.execute(ANSWERED_QUESTIONS, dict(params, questions=json.dumps(fieldless))):
+                answered[row["question_id"]] = dict(_linked_answer(row), count=row["answer_count"])
+        with_existing_answers = self._questions_with_existing_answers(db, page, questions)
         actor_kind = self._actor_kind(db, actor) if sources else None
-
         def project(row):
             item = dict(row, names=names.get(row["fact_id"], []), validation_status=_validation_status(row))
-            del item["marked_names"], item["confirmed_by"], item["wrong_by"]
+            del item["marked_names"], item["confirmed_by"], item["wrong_by"], item["field_key"]
+            if not item["unchecked"] or (not wiki_page and pinned is not True):
+                del item["unchecked"]
+            cardinality = item.pop("field_cardinality")
+            if wiki_page and item["kind"] == "question" and item["state"] == "current":
+                if item["fact_id"] in answered:
+                    item["answer"] = answered[item["fact_id"]]
+                else:
+                    existing = item["fact_id"] in with_existing_answers
+                    item["answer_options"] = {"inline": cardinality != "one" or not existing, "existing": existing}
             if sources:
-                readable = self._knowledge_read_sources(db, actor, actor_kind, row["fact_id"], 1)
+                readable = self._knowledge_read_sources(db, actor, actor_kind, item["fact_id"], 1)
                 item["source"] = readable[0] if readable else None
             if discussions:
                 item["thread_count"] = counts.get(row["fact_id"], 0)
+                item["message_count"] = messages.get(row["fact_id"], 0)
+                item["unread_count"] = unread.get(row["fact_id"], 0)
             return item
 
-        return _bounded_page({"instance_id": self.instance_id, "page": dict(page)}, rows, limit, project,
-                             lambda row: [row["state"], row["section"], row["created_ms"], row["fact_id"]])
+        def key(row):
+            return [row["state"], row["section"], row["created_ms"], row["fact_id"]]
+
+        answer = {"instance_id": self.instance_id, "page": dict(page)}
+        if cursor is None and not ({"section", "pinned", "fact_id"} & args.keys()):
+            answer.update(self._page_picture(db, actor, page, args.get("wiki_id")))
+        result = _bounded_page(answer, rows, limit, project, key)
+        if pinned is not None and result["next_cursor"] is None and len(scanned) > window:
+            result["next_cursor"] = key(scanned[window - 1])
+        return result
 
     def _view_knowledge_page_sources(self, db, actor, args):
         page = self._wiki_page(db, actor, args.get("page_id"))
         actor_kind = self._actor_kind(db, actor)
         limit = _page_size(args)
-        kind, ref = args.get("cursor") or ("", "")
+        documents, cursor = args.get("documents", False), args.get("cursor")
+        if type(documents) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Documents must be true or false")
+        kind, ref = ("", "") if documents or cursor is None else cursor
         rows = db.execute(PAGE_SOURCES, dict(page=page["id"], workspace=page["workspace_id"], kind=kind, ref=ref))
         sources = []
         # Count each cited revision only after checking its own access.
-        for _, revisions in groupby(rows, lambda row: (row["kind"], row["ref"])):
+        for (source_kind, _), revisions in groupby(rows, lambda row: (row["kind"], row["ref"])):
+            if documents and source_kind not in DOCUMENT_KINDS:
+                continue
             source, count = None, 0
             for row in revisions:
                 uses = row["uses"]
@@ -473,12 +738,50 @@ class WikiPages(WikiNotes, WikiFactLinks):
                     elif not source["label"] and readable["label"]:
                         source["label"] = readable["label"]
             if source is not None:
-                sources.append(dict(source, count=count))
-                if len(sources) > limit:
+                source = dict(source, count=count)
+                if documents:
+                    document = self._wiki_document(db, actor, source)
+                    if document is not None:
+                        sources.append(document)
+                else:
+                    sources.append(source)
+                if not documents and len(sources) > limit:
                     break
-        return _bounded_page({"instance_id": self.instance_id, "page_id": page["id"]}, sources, limit,
+        answer = {"instance_id": self.instance_id, "page_id": page["id"]}
+        if documents:
+            answer["document_count"] = len(sources)
+            sources.sort(key=lambda source: _document_order(_document_cursor(source)))
+            if cursor is not None:
+                after = _document_order(cursor)
+                sources = [source for source in sources if _document_order(_document_cursor(source)) > after]
+            return _bounded_page(answer, sources, limit, dict, _document_cursor)
+        return _bounded_page(answer, sources, limit,
                              lambda source: self._wiki_source_metadata(db, source),
                              lambda row: [row["kind"], row["ref"]])
+
+    def _wiki_document(self, db, actor, source):
+        document = self._wiki_source_metadata(db, source)
+        kind, ref = source["kind"], source["ref"]
+        if kind == "message":
+            if not document["attachments"]:
+                return None
+            name = document["attachments"][0]["name"]
+            message_id = ref
+        elif kind == "file":
+            name = document["name"]
+            carrier = source.get("source_ref") or visible_file_carrier(db, actor, None, ref)
+            message_id = carrier["id"] if carrier is not None else None
+        else:
+            message_id = None
+            name = db.execute(
+                "SELECT substr(r.title,1,?) FROM memory_items i CROSS JOIN memory_revisions r ON r.item_id=i.id "
+                "AND r.revision=coalesce(?,i.current_revision) WHERE i.id=?",
+                (DOCUMENT_NAME_LIMIT, source.get("revision"), ref),
+            ).fetchone()[0]
+        if message_id is not None:
+            document["source_ref"] = {"kind": "message", "id": message_id}
+            document["topic_id"] = db.execute("SELECT topic_id FROM messages WHERE id=?", (message_id,)).fetchone()[0]
+        return dict(document, document_name=source["label"].strip() or name.strip() or ref)
 
     @staticmethod
     def _wiki_source_metadata(db, source):
@@ -537,6 +840,9 @@ class WikiPages(WikiNotes, WikiFactLinks):
 
     def _view_knowledge_page_discussion_counts(self, db, actor, args):
         page = self._wiki_frame_page(db, actor, args.get("wiki_id"), args.get("page_id"))
+        disputed = args.get("disputed", False)
+        if type(disputed) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Disputed must be true or false")
         refs = args.get("refs")
         limit = LIMITS["knowledge_subject_refs"]
         if not isinstance(refs, list) or len(refs) > limit:
@@ -544,12 +850,46 @@ class WikiPages(WikiNotes, WikiFactLinks):
         refs = list(dict.fromkeys(_identifier(ref, "fact ref") for ref in refs))
         readable = [row[0] for row in db.execute(
             "SELECT f.id FROM json_each(?) requested CROSS JOIN knowledge_facts f ON f.id=requested.value "
-            "WHERE f.about=? AND f.workspace_id=? AND f.state='current'",
-            (json.dumps(refs), page["id"], page["workspace_id"]),
+            "WHERE f.about=? AND f.workspace_id=? AND f.state IN ('current',?)",
+            (json.dumps(refs), page["id"], page["workspace_id"], "wrong" if disputed else "current"),
         )] if refs else []
         threads = fact_thread_counts(db, actor, page["workspace_id"], readable)
+        messages, unread = discussion_counts(db, actor, page["topic_id"], page["workspace_id"], "fact", readable)
         return {"instance_id": self.instance_id, "page_id": page["id"],
-                "counts": {ref: threads.get(ref, 0) for ref in readable}}
+                "counts": {ref: threads.get(ref, 0) for ref in readable},
+                "message_counts": {ref: messages.get(ref, 0) for ref in readable}, "unread_counts": unread}
+
+    def _view_knowledge_question_answers(self, db, actor, args):
+        page = self._wiki_frame_page(db, actor, args.get("wiki_id"), args.get("page_id"))
+        question = self._knowledge_fact(db, actor, args.get("fact_id"))
+        if question["about"] != page["id"] or question["workspace_id"] != page["workspace_id"]:
+            raise Refusal("FORBIDDEN", "No access to this question on the Wiki page")
+        if question["kind"] != "question" or question["state"] != "current":
+            raise Refusal("FACT_STATE", "Choose an open Wiki question")
+        limit = _page_size({"limit": 20, **args})
+        if question["field"] is None:
+            query = f"SELECT {ANSWER_FIELDS},{ANSWER_STATUS} FROM " + LINKED_ANSWERS.format(question=":question")
+            params = {"question": question["id"], "workspace": page["workspace_id"], "limit": limit + 1}
+            cursor = args.get("cursor")
+            if cursor is not None:
+                query += " AND (answer.created_ms<:after OR (answer.created_ms=:after AND answer.id>:after_id))"
+                params.update(after=cursor[0], after_id=cursor[1])
+            rows = db.execute(query + f" ORDER BY {ANSWER_ORDER} LIMIT :limit", params).fetchall()
+            return _bounded_page({"instance_id": self.instance_id, "fact_id": question["id"]}, rows, limit,
+                                 _linked_answer, lambda row: [row["created_ms"], row["fact_id"]])
+        sections = wiki_record_sections(db, page["id"])
+        slot = wiki_value_slot(sections, page["name"], question["section"], question["subject"])
+        condition, bindings = wiki_value_condition(sections, page["name"], slot)
+        params = (page["id"], page["workspace_id"], question["field"], *bindings)
+        query = ("SELECT f.id AS fact_id,f.revision AS fact_revision,f.created_ms,f.words,f.value "
+                 + ANSWER_VALUES + " AND f.field=?" + condition)
+        cursor = args.get("cursor")
+        if cursor is not None:
+            query += " AND (f.created_ms<? OR (f.created_ms=? AND f.id>?))"
+            params += (cursor[0], cursor[0], cursor[1])
+        rows = db.execute(query + " ORDER BY f.created_ms DESC,f.id LIMIT ?", (*params, limit + 1)).fetchall()
+        return _bounded_page({"instance_id": self.instance_id, "fact_id": question["id"]}, rows, limit, dict,
+                             lambda row: [row["created_ms"], row["fact_id"]])
 
     def _view_knowledge_page_kinds(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))

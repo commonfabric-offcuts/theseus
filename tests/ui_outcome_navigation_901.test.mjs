@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Element, matches } from './fixtures/mini_dom.mjs';
 import { Shell, Places, movesInPlace, hasRails, servedBuild } from '../web/in-place-navigation.mjs';
-import { TopicNavigation, routeHref } from '../web/topic-navigation.mjs';
+import { TopicNavigation, routeHref, routeKey, topicWikiTarget } from '../web/topic-navigation.mjs';
 import { resolveTopicLink } from '../web/topic-link-route.mjs';
 import { Api } from '../web/api.mjs';
 
@@ -153,6 +153,169 @@ test('901 registered Notebook writing guard refuses in-place departure and keeps
   assert.deepEqual(f.win.history.entries, []);
   f.hold(false); await f.shell.open({ kind: 'root' }); await turn();
   assert.equal(f.loaded.length, 1);
+});
+
+test('a second Wiki Back owns history when the first view finishes loading', async () => {
+  const f = fixture();
+  const home = topicWikiTarget('t1', 'wiki-harbor');
+  const pier = topicWikiTarget('t1', 'wiki-harbor', 'kp-pier');
+  const beacon = topicWikiTarget('t1', 'wiki-harbor', 'kp-beacon');
+  for (const route of [home, pier, beacon]) f.shell.rememberTopicView(route);
+  const pierRead = held(), homeRead = held();
+  f.shell.page.open = async route => {
+    if (route.wikiPage) await pierRead.promise;
+    else await homeRead.promise;
+    f.shell.rememberTopicView(route);
+  };
+
+  const first = f.pop(routeHref(pier), 2);
+  await turn();
+  const second = f.pop(routeHref(home), 1);
+  pierRead.resolve();
+  await first;
+  assert.equal(f.shell.popping?.to, 1);
+  homeRead.resolve();
+  await second;
+  assert.equal(f.shell.at, routeKey(home));
+  assert.equal(f.shell.placeOfRun, 1);
+  assert.deepEqual(f.win.history.entries, [home, pier, beacon].map(routeHref));
+  assert.deepEqual(f.win.history.went, []);
+});
+
+test('Forward to the shown Wiki page supersedes the pending Back read', async () => {
+  const f = fixture();
+  const pier = topicWikiTarget('t1', 'wiki-harbor', 'kp-pier');
+  const beacon = topicWikiTarget('t1', 'wiki-harbor', 'kp-beacon');
+  for (const route of [pier, beacon]) f.shell.rememberTopicView(route);
+  const read = held(), arrivals = [];
+  let generation = 0, shown = beacon;
+  f.shell.page.open = async route => {
+    const mine = ++generation;
+    arrivals.push(route);
+    if (route.wikiPage === pier.wikiPage) await read.promise;
+    if (mine === generation) {
+      shown = route;
+      f.shell.rememberTopicView(route);
+    }
+  };
+
+  const back = f.pop(routeHref(pier), 1);
+  await turn();
+  await f.pop(routeHref(beacon), 2);
+  read.resolve();
+  await back;
+  assert.deepEqual(arrivals, [pier, beacon]);
+  assert.deepEqual(shown, beacon);
+  assert.equal(f.shell.popping, null);
+  assert.deepEqual(f.win.history.went, []);
+});
+
+test('a Contents choice takes the address while an earlier Back read is held', async () => {
+  const f = fixture();
+  const home = topicWikiTarget('t1', 'wiki-harbor');
+  const pier = topicWikiTarget('t1', 'wiki-harbor', 'kp-pier');
+  const beacon = topicWikiTarget('t1', 'wiki-harbor', 'kp-beacon');
+  for (const route of [home, pier]) f.shell.rememberTopicView(route);
+  const read = held();
+  f.shell.page.open = async () => { await read.promise; };
+
+  const back = f.pop(routeHref(home), 1);
+  await turn();
+  f.shell.rememberTopicView(beacon, { explicit: true });
+  read.resolve();
+  await back;
+  assert.equal(f.shell.at, routeKey(beacon));
+  assert.equal(f.win.history.entries.at(-1), routeHref(beacon));
+  assert.deepEqual(f.win.history.went, []);
+});
+
+test('an outline Feed choice during Back is an explicit move', async () => {
+  const f = fixture();
+  const feed = { kind: 'topic', id: 't1' };
+  const home = topicWikiTarget('t1', 'wiki-harbor');
+  const pier = topicWikiTarget('t1', 'wiki-harbor', 'kp-pier');
+  for (const route of [home, pier]) f.shell.rememberTopicView(route);
+  const read = held(), contexts = [];
+  f.shell.page.open = async (route, _title, { popped = false } = {}) => {
+    contexts.push(popped);
+    if (route.wiki) await read.promise;
+    else f.shell.rememberTopicView(feed, { explicit: !popped });
+  };
+
+  const back = f.pop(routeHref(home), 1);
+  await turn();
+  await f.shell.open(feed, 'Feed');
+  read.resolve();
+  await back;
+  assert.deepEqual(contexts, [true, false]);
+  assert.equal(f.shell.at, routeKey(feed));
+  assert.equal(f.win.history.entries.at(-1), routeHref(feed));
+  assert.deepEqual(f.win.history.went, []);
+});
+
+test('an explicit Wiki choice waits for an already requested history restoration', async () => {
+  const f = fixture();
+  const home = topicWikiTarget('t1', 'wiki-harbor');
+  const pier = topicWikiTarget('t1', 'wiki-harbor', 'kp-pier');
+  const beacon = topicWikiTarget('t1', 'wiki-harbor', 'kp-beacon');
+  for (const route of [home, pier]) f.shell.rememberTopicView(route);
+  const read = held();
+  f.shell.page.open = async () => { await read.promise; };
+
+  const back = f.pop(routeHref(home), 1);
+  await turn();
+  read.resolve();
+  await back;
+  assert.equal(f.shell.places.restoring, 2);
+  let remembered = false;
+  f.shell.rememberTopicView(beacon, { explicit: true, remembered: () => { remembered = true; } });
+  assert.equal(f.shell.at, routeKey(pier));
+  assert.equal(remembered, false);
+  await f.pop(routeHref(pier), 2);
+  assert.equal(f.shell.at, routeKey(beacon));
+  assert.equal(f.shell.placeOfRun, 3);
+  assert.equal(f.win.history.entries.at(-1), routeHref(beacon));
+  assert.deepEqual(f.win.history.went, [1]);
+  assert.equal(remembered, true);
+});
+
+test('a newer destination can replace a Wiki choice waiting for history restoration', async () => {
+  const f = fixture();
+  const home = topicWikiTarget('t1', 'wiki-harbor');
+  const pier = topicWikiTarget('t1', 'wiki-harbor', 'kp-pier');
+  const beacon = topicWikiTarget('t1', 'wiki-harbor', 'kp-beacon');
+  for (const route of [home, pier]) f.shell.rememberTopicView(route);
+  f.shell.page.open = async () => false;
+  await f.pop(routeHref(home), 1);
+  let current = true;
+  f.shell.rememberTopicView(beacon, { explicit: true, current: () => current });
+  current = false;
+  await f.pop(routeHref(pier), 2);
+  assert.equal(f.shell.at, routeKey(pier));
+  assert.equal(f.win.history.entries.at(-1), routeHref(pier));
+  assert.deepEqual(f.win.history.went, [1]);
+});
+
+test('a new view press works while a completed Wiki Back finishes reading', async () => {
+  const f = fixture();
+  const feed = { kind: 'topic', id: 't1' };
+  const home = topicWikiTarget('t1', 'wiki-harbor');
+  const pier = topicWikiTarget('t1', 'wiki-harbor', 'kp-pier');
+  for (const route of [home, pier]) f.shell.rememberTopicView(route);
+  const sections = held();
+  f.shell.page.open = async route => {
+    f.shell.rememberTopicView(route);
+    await sections.promise;
+  };
+
+  const back = f.pop(routeHref(home), 1);
+  await turn();
+  f.shell.rememberTopicView(feed);
+  sections.resolve();
+  await back;
+  assert.equal(f.shell.at, routeKey(feed));
+  assert.equal(f.win.history.entries.at(-1), routeHref(feed));
+  assert.deepEqual(f.win.history.went, []);
 });
 
 test('901 writing becoming held during the build read refuses and a refused Back restores its history place', async () => {

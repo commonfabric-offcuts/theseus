@@ -163,6 +163,57 @@ class WikiPageCase(ReaderCase):
                              dict(instance_id="test-instance", page_id=page, items=[], next_cursor=None))
         self.rejected(self.facts_by_source(page, message, actor="outsider"), "FORBIDDEN")
 
+    def test_documents_are_ranked_by_readable_fact_count_and_name(self):
+        page = self.committed(self.page())["page_id"]
+        for media_id in ("permit-file", "attachment-one", "attachment-two", "private-document"):
+            self.ready(media_id, b"file")
+        self.send("Permit", attachments=[{"id": "permit-file"}])
+        bundle = self.send("Reports", attachments=[{"id": "attachment-one"}, {"id": "attachment-two"}])["id"]
+        private = self.committed(self.command("message.post", {
+            "body": "Private document", "whisper": True, "addressees": ["agent-a"],
+            "attachments": [{"id": "private-document"}],
+        }, {"topic_id": "t1"}))["message_id"]
+        note = self.committed(self.memory("alpha-doc-notebook", title="Alpha notes"))["item_id"]
+        report = {"kind": "message", "ref": bundle, "label": "Two reports"}
+        permit = {"kind": "file", "ref": "permit-file", "label": "City permit"}
+        refs = [report, permit, {"kind": "page", "ref": note}, {"kind": "message", "ref": private},
+                {"kind": "url", "ref": "https://example.test"}]
+        self.committed(self.place(self.fact("First observation", sources=refs), page))
+        self.committed(self.place(self.fact("Second observation", sources=[report]), page))
+
+        def documents(**arguments):
+            answer = self.store.view("agent-b", "knowledge_page_sources", {
+                "page_id": page, "documents": True, **arguments,
+            })
+            self.assertNotIn("error", answer, answer)
+            return answer
+
+        first = documents(limit=1)
+        self.assertEqual(first["document_count"], 3)
+        group, = first["items"]
+        self.assertEqual((group["document_name"], group["count"], group["attachment_count"], group["topic_id"]),
+                         ("Two reports", 2, 2, "t1"))
+        self.assertEqual(group["source_ref"], {"kind": "message", "id": bundle})
+        rest = documents(limit=2, cursor=first["next_cursor"])
+        self.assertEqual([item["document_name"] for item in rest["items"]], ["Alpha notes", "City permit"])
+        self.assertIsNone(rest["next_cursor"])
+        permit_doc = rest["items"][1]
+        self.assertEqual(permit_doc["source_ref"]["kind"], "message")
+        self.assertEqual(permit_doc["topic_id"], "t1")
+
+        self.sql("UPDATE knowledge_sources SET label=? WHERE ref=?", ("ß" * 500, bundle))
+        first = documents(limit=1)
+        self.assertEqual(first["next_cursor"][1], "ß" * 500)
+        self.assertEqual(len(documents(limit=2, cursor=first["next_cursor"])["items"]), 2)
+
+        self.sql("INSERT INTO attachment_removals VALUES (?,'owner',1,'remove-one')", ("attachment-one",))
+        group, = documents(limit=1)["items"]
+        self.assertEqual(group["attachment_count"], 1)
+        self.sql("INSERT INTO attachment_removals VALUES (?,'owner',2,'remove-two')", ("attachment-two",))
+        without_group = documents()
+        self.assertEqual(without_group["document_count"], 2)
+        self.assertEqual([item["document_name"] for item in without_group["items"]], ["Alpha notes", "City permit"])
+
     def test_facts_by_source_can_continue_after_an_empty_index_window(self):
         page = self.committed(self.page())["page_id"]
         source = {"kind": "url", "ref": "https://example.test/report"}
@@ -359,6 +410,12 @@ class WikiPageCase(ReaderCase):
         self.assertIn("knowledge_page_facts", str(plan))
         self.assertIn("sqlite_autoindex_knowledge_fields", str(plan))
         self.assertNotIn("TEMP B-TREE", str(plan))
+        pinned = self.sql("EXPLAIN QUERY PLAN " + PAGE_VALUES +
+                          " AND f.state='current' AND f.workspace_id=:workspace AND f.section=:section"
+                          " ORDER BY f.state,f.section,f.created_ms DESC,f.id LIMIT :limit",
+                          {"topic": "t1", "page": page, "workspace": "w1", "section": "Health", "limit": 101})
+        self.assertIn("knowledge_page_facts", str(pinned))
+        self.assertNotIn("TEMP B-TREE", str(pinned))
         matches = self.sql("EXPLAIN QUERY PLAN " + DUPLICATE_FACTS, ('"Sam Rivera"', "w1", 11))
         self.assertIn("search_fts VIRTUAL TABLE INDEX", str(matches))
         self.assertIn("sqlite_autoindex_knowledge_facts", str(matches))
@@ -376,6 +433,9 @@ class WikiPageCase(ReaderCase):
             self.assertIn("SEARCH f USING INDEX knowledge_page_facts", plan)
             self.assertIn("SEARCH s USING INDEX", plan)
             self.assertNotIn("TEMP B-TREE", plan)
+        documents_plan = str(self.sql("EXPLAIN QUERY PLAN " + knowledge_pages.PAGE_SOURCES, params))
+        self.assertIn("SEARCH f USING INDEX knowledge_page_facts", documents_plan)
+        self.assertIn("SEARCH s USING INDEX", documents_plan)
         media_plan = str(self.sql("EXPLAIN QUERY PLAN " + knowledge_pages.MESSAGE_SOURCE_FILES, (source["ref"],)))
         self.assertIn("SEARCH m USING INDEX", media_plan)
         self.assertIn("SEARCH i USING INDEX", media_plan)

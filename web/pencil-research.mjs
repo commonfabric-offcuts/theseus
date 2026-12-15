@@ -1,12 +1,14 @@
 import { attemptOf } from './api.mjs';
 import { authorityPair } from './creation.mjs';
 
+const tableScope = table => table ? [table.wiki_id, table.page_id, table.section] : [];
+
 // A deliberate Research action has one identity, even if the tab reloads
 // between sending it and opening the resulting dossier.
 export class PencilResearch {
-  constructor({ api, bootstrap, workspaceId, storage = () => globalThis.sessionStorage }) {
-    Object.assign(this, { api, bootstrap, workspaceId, storage });
-    this.key = JSON.stringify(['pencil-research', bootstrap.instance_id, bootstrap.actor, workspaceId]);
+  constructor({ api, bootstrap, workspaceId, table = null, storage = () => globalThis.sessionStorage }) {
+    Object.assign(this, { api, bootstrap, workspaceId, table, storage });
+    this.key = JSON.stringify(['pencil-research', bootstrap.instance_id, bootstrap.actor, workspaceId, ...tableScope(table)]);
   }
 
   get pending() {
@@ -15,6 +17,7 @@ export class PencilResearch {
     const request = saved.request;
     if (request?.kind !== 'knowledge.research' || request.instance_id !== this.bootstrap.instance_id ||
         request.target?.workspace_id !== this.workspaceId || typeof request.args?.query !== 'string' ||
+        JSON.stringify(tableScope(request.args.table)) !== JSON.stringify(tableScope(this.table)) ||
         typeof request.operation_id !== 'string' ||
         (saved.result && (typeof saved.result.topicId !== 'string' || typeof saved.result.dossierId !== 'string'))) {
       throw Error('The saved Research request could not be read.');
@@ -42,7 +45,7 @@ export class PencilResearch {
     const command = previous ?? {
       v: 1, instance_id: this.bootstrap.instance_id, operation_id: crypto.randomUUID(),
       kind: 'knowledge.research', target: { workspace_id: this.workspaceId },
-      expected: { authority }, args: { query },
+      expected: { authority }, args: this.table ? { query, table: this.table } : { query },
     };
     if (!previous) this.save(command);
     let receipt;
