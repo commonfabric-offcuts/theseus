@@ -1,0 +1,355 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { WikiDiscussions } from '../web/wiki-discussions.mjs';
+import { WikiPageFrame } from '../web/wiki-page-frame.mjs';
+import { WikiQuestionRow } from '../web/wiki-question-row.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+
+test('discussion defaults use readable answering agents and stay public for files, agents, or shared pages', () => {
+  const wiki = { keeper: { id: 'keeper' }, workspace_id: 'wiki-outcome' };
+  const discussions = new WikiDiscussions({ wiki }, {});
+  const topic = { id: 'topic', workspace_id: wiki.workspace_id };
+  const person = { actor: 'person', actor_kind: 'human' };
+  const opening = { subject: { kind: 'fact' } };
+  assert.equal(discussions.startingRecipient(opening, topic, person, {}), 'keeper');
+  opening.messages = new Map([
+    ['newer', { seq: 3, author_kind: 'agent', author_id: 'unreachable', reply_to: 'question' }],
+    ['notice', { seq: 2, author_kind: 'agent', author_id: 'other' }],
+    ['answer', { seq: 1, author_kind: 'agent', author_id: 'answerer', reply_to: 'question' }],
+  ]);
+  assert.equal(discussions.startingRecipient(opening, topic, person, {
+    reach: id => ({ reachable: id !== 'unreachable' }),
+  }), 'answerer');
+  assert.equal(discussions.startingRecipient(opening, topic, { actor: 'agent', actor_kind: 'agent' }, {}), null);
+  assert.equal(discussions.startingRecipient(opening, { ...topic, workspace_id: 'other-outcome' }, person, {}), null);
+  assert.equal(discussions.startingRecipient({ subject: { kind: 'fact', workspaceId: 'other-outcome' } }, topic, person, {}), null);
+  assert.equal(discussions.startingRecipient({ subject: { kind: 'file' } }, topic, person, {}), null);
+  wiki.keeper = null;
+  assert.equal(discussions.startingRecipient(opening, topic, person, {
+    reach: id => ({ reachable: id !== 'unreachable' }),
+  }), 'answerer');
+  assert.equal(discussions.startingRecipient({ subject: opening.subject }, topic, person, {}), null);
+});
+
+test('fold keeps the discussion if sending starts while the draft is being saved', async () => {
+  const discussion = new WikiDiscussions({}, {});
+  let allowKeep;
+  const registry = { hasInFlightSend: false, hasUnprotectedWriting: false };
+  const active = {
+    status: {},
+    writer: { registry, keep: () => new Promise(resolve => { allowKeep = resolve; }) },
+  };
+  let closed = false;
+  discussion.active = active;
+  discussion.close = () => { closed = true; };
+  const folded = discussion.fold(false);
+  registry.hasInFlightSend = registry.hasUnprotectedWriting = true;
+  allowKeep();
+  assert.equal(await folded, false);
+  assert.equal(closed, false);
+  assert.equal(discussion.active, active);
+  assert.match(active.status.textContent, /until your writing/);
+});
+
+test('file badges deduplicate bounded batches within each topic and distinguish omissions from zero', async () => {
+  const buttons = [], calls = [];
+  const frame = {
+    host: { querySelectorAll: () => buttons },
+    active: () => true,
+    button: () => {
+      const attributes = new Map();
+      return {
+        dataset: {}, isConnected: true,
+        getAttribute: name => attributes.get(name),
+        setAttribute: (name, value) => attributes.set(name, value),
+        toggleAttribute: (name, value) => attributes.set(name, value),
+      };
+    },
+    view: async (name, args) => {
+      calls.push([name, args]);
+      const counts = Object.fromEntries(args.refs.filter(ref => ref !== 'file-50').map(ref =>
+        [ref, args.topic_id === 't1' ? 0 : 2]));
+      return { topic_id: args.topic_id, kind: args.kind, counts };
+    },
+  };
+  const discussion = new WikiDiscussions(frame, {});
+  const row = { append: button => buttons.push(button) };
+  const add = (ref, topicId) => discussion.attach(row, { kind: 'file', ref, topicId, label: ref });
+  const first = add('file-0', 't1');
+  const duplicate = add('file-0', 't1');
+  for (let index = 1; index < 50; index += 1) add(`file-${index}`, 't1');
+  const omitted = add('file-50', 't1');
+  const distinct = add('file-0', 't2');
+  await discussion.fileCountsReady();
+  assert.deepEqual(calls.map(([name, args]) => [name, args.topic_id, args.refs.length]), [
+    ['knowledge_subject_counts', 't1', 50], ['knowledge_subject_counts', 't1', 1],
+    ['knowledge_subject_counts', 't2', 1],
+  ]);
+  assert.equal(first.textContent, '💬');
+  assert.equal(duplicate.hidden, false);
+  assert.equal(omitted.hidden, true);
+  assert.equal(distinct.textContent, '💬 2');
+});
+
+test('a file discussion does not open when its badge becomes unavailable during the previous fold', async () => {
+  const frame = { active: () => true, node: () => assert.fail('An unavailable discussion should stay closed') };
+  const discussion = new WikiDiscussions(frame, {});
+  const button = { hidden: false, isConnected: true };
+  let finishFold;
+  discussion.fold = () => new Promise(resolve => { finishFold = resolve; });
+  const opening = discussion.open({}, button, { kind: 'file', ref: 'file-1', topicId: 't1' });
+  button.hidden = true;
+  finishFold(true);
+  await opening;
+  assert.equal(discussion.active, undefined);
+});
+
+test('waiting for file badges follows a read superseded by a refresh', async () => {
+  const discussion = new WikiDiscussions({}, {});
+  let firstFinished, finalFinished, ready = false;
+  discussion.fileCountsReading = new Promise(resolve => { firstFinished = resolve; });
+  const waiting = discussion.fileCountsReady().then(() => { ready = true; });
+  discussion.fileCountsReading = new Promise(resolve => { finalFinished = resolve; });
+  firstFinished();
+  await Promise.resolve();
+  assert.equal(ready, false);
+  discussion.fileCountsReading = null;
+  finalFinished();
+  await waiting;
+  assert.equal(ready, true);
+});
+
+test('opening Proposed preserves a discussion whose draft cannot be saved', async () => {
+  const frame = {
+    proposals: {},
+    search: { cancelOpen() {} },
+    discussions: { fold: async () => false },
+    closePage: () => assert.fail('Proposed must not close an unprotected discussion'),
+  };
+  await WikiPageFrame.prototype.openProposed.call(frame);
+});
+
+test('a refresh keeps the selected discussion section beyond the loaded section page', async () => {
+  const page = { id: 'page-1' };
+  const frame = {
+    page, pageId: page.id, wiki: { id: 'wiki-1' },
+    pageAbort: new AbortController(), section: 'Later notes', sectionPages: 1,
+    sections: ['About', 'Later notes'], sectionCursor: 'next',
+    active: () => true, loadContents: async () => {},
+    canPaintWikiList: () => assert.fail('An unchanged section list does not need to repaint'),
+    paintTabs: () => assert.fail('An incomplete page did not remove the selected section'),
+    footer: { read: async () => {} },
+    refreshOffer: async () => {},
+    loadSection: async () => {},
+  };
+  await WikiPageFrame.prototype.refresh.call(frame, async () => ({
+    page, items: [{ name: 'About' }], next_cursor: 'next',
+  }));
+  assert.equal(frame.section, 'Later notes');
+  assert.deepEqual(frame.sections, ['About', 'Later notes']);
+});
+
+test('an older discussion read cannot reset a newer fact badge', async () => {
+  let finishRead;
+  const discussion = new WikiDiscussions({
+    view: () => new Promise(resolve => { finishRead = resolve; }),
+  }, {});
+  const button = {
+    getAttribute: () => '', setAttribute: () => {}, toggleAttribute: () => {},
+  };
+  const active = {
+    subject: { ref: 'fact-1', kind: 'fact', topicId: 't1', label: 'Survey' },
+    button, abort: new AbortController(), current: () => true, status: {},
+    list: { children: [], insertBefore: () => {}, replaceChildren: () => {}, prepend: () => {}, querySelector: () => null },
+  };
+  const loading = discussion.load(active);
+  discussion.paintCount(button, 1, 'Survey');
+  finishRead({ topic_id: 't1', kind: 'fact', ref: 'fact-1', items: [], thread_count: 0 });
+  await loading;
+  assert.equal(button.textContent, '💬 1');
+  assert.equal(active.status.textContent, '');
+});
+
+test('a live discussion refresh keeps loaded pages and renders only the verified replies in order', async () => {
+  const doc = miniDocument();
+  const list = doc.createElement('div');
+  const subject = { ref: 'fact-1', kind: 'fact', topicId: 't1', label: 'Survey' };
+  let newest = 4;
+  const discussion = new WikiDiscussions({
+    button: (label, onclick) => Object.assign(doc.createElement('button'), { textContent: label, onclick }),
+    view: async (name, args) => {
+      if (name === 'topic_messages') {
+        return { items: [
+          ...args.message_ids.map(id => ({ id, seq: Number(id), withheld: id === '2' })),
+          { id: 'unverified', seq: 0 },
+        ] };
+      }
+      const seq = args.cursor == null ? newest : args.cursor[0] - 1;
+      return {
+        topic_id: subject.topicId, kind: subject.kind, ref: subject.ref, thread_count: 1,
+        items: [{ message_id: String(seq), seq }], next_cursor: seq > 1 ? [seq, String(seq)] : null,
+      };
+    },
+  }, {
+    message: item => Object.assign(doc.createElement('article'), { textContent: item.id }),
+  });
+  const active = {
+    subject, button: doc.createElement('button'), abort: new AbortController(), current: () => true, status: {}, list,
+  };
+  discussion.active = active;
+  await discussion.load(active);
+  await discussion.load(active, [4, '4']);
+  await discussion.load(active, [3, '3']);
+  newest = 5;
+  await discussion.refresh();
+  assert.deepEqual([...list.querySelectorAll('article')].map(card => card.textContent), ['3', '4', '5']);
+  assert.equal(active.button.textContent, '💬 1');
+});
+
+test('a fact discussion retries a named read when a dossier moves between the two reads', async () => {
+  const doc = miniDocument();
+  const list = doc.createElement('div');
+  const reads = [];
+  let destination = 't2';
+  const discussion = new WikiDiscussions({
+    view: async (name, args) => {
+      if (name === 'knowledge_subject_messages') {
+        reads.push('index');
+        return {
+          topic_id: 't1', kind: 'fact', ref: 'fact-1', thread_count: 2,
+          items: [
+            { message_id: 'moved', seq: 4, topic_id: destination },
+            { message_id: 'local', seq: 3, topic_id: 't1' },
+          ],
+        };
+      }
+      reads.push(args.topic_id);
+      if (args.topic_id === 't2') {
+        destination = 't3';
+        throw Object.assign(Error('Messages must be in the named topic'), { code: 'INVALID_ARGUMENT' });
+      }
+      return { items: args.message_ids.map(id => ({
+        id, seq: id === 'moved' ? 4 : 3, topic_id: args.topic_id,
+      })) };
+    },
+  }, {
+    message: item => Object.assign(doc.createElement('article'), { textContent: item.id }),
+  });
+  const active = {
+    subject: { ref: 'fact-1', kind: 'fact', topicId: 't1', label: 'Survey' },
+    button: doc.createElement('button'), abort: new AbortController(), current: () => true, status: {}, list,
+  };
+  discussion.active = active;
+  await discussion.load(active);
+  assert.deepEqual(reads, ['index', 't2', 't1', 'index', 't3', 't1']);
+  assert.deepEqual([...list.querySelectorAll('article')].map(card => card.textContent), ['local', 'moved']);
+  assert.equal(active.button.textContent, '💬 2');
+});
+
+test('a live refresh leaves older messages behind More even when its boundary moves off the first page', async () => {
+  const doc = miniDocument();
+  const list = doc.createElement('div');
+  let newest = 48;
+  const removed = new Set();
+  const readable = seq => ({ message_id: `m-${seq}`, seq });
+  const expected = (first, last) => Array.from({ length: last - first + 1 }, (_, index) => String(first + index));
+  const discussion = new WikiDiscussions({
+    button: (label, onclick) => Object.assign(doc.createElement('button'), { textContent: label, onclick }),
+    view: async (name, args) => {
+      if (name === 'topic_messages') {
+        return { items: args.message_ids.map(id => ({ id, seq: Number(id.slice(2)) })) };
+      }
+      const start = args.cursor ? args.cursor[0] - 1 : newest;
+      const items = Array.from({ length: start }, (_, index) => readable(start - index))
+        .filter(item => !removed.has(item.seq)).slice(0, args.limit);
+      const last = items.at(-1);
+      return {
+        topic_id: 't1', kind: 'fact', ref: 'fact-1', thread_count: 1, items,
+        next_cursor: last.seq > 1 ? [last.seq, last.message_id] : null,
+      };
+    },
+  }, {
+    message: item => Object.assign(doc.createElement('article'), { textContent: String(item.seq) }),
+  });
+  const active = {
+    subject: { ref: 'fact-1', kind: 'fact', topicId: 't1', label: 'Survey' },
+    button: doc.createElement('button'), abort: new AbortController(), current: () => true, status: {}, list,
+  };
+  discussion.active = active;
+  const shown = () => [...list.querySelectorAll('article')].map(card => card.textContent);
+  await discussion.load(active);
+  assert.deepEqual(shown(), expected(33, 48));
+  for (const reply of [49, 50]) {
+    newest = reply;
+    await discussion.refresh();
+    assert.deepEqual(shown(), expected(33, reply));
+    assert.deepEqual(active.next, [33, 'm-33']);
+  }
+  removed.add(33);
+  await discussion.refresh();
+  assert.deepEqual(shown(), expected(34, 50));
+  assert.deepEqual(active.next, [33, 'm-33']);
+  await discussion.more(active);
+  assert.deepEqual(shown(), [...expected(17, 32), ...expected(34, 50)]);
+  assert.deepEqual(active.next, [17, 'm-17']);
+});
+
+test('More waits for a live refresh, then reads oversized replies in smaller named batches', async () => {
+  const doc = miniDocument();
+  const list = doc.createElement('div');
+  let release, newest = 5;
+  const reads = [];
+  const discussion = new WikiDiscussions({
+    button: (label, onclick) => Object.assign(doc.createElement('button'), { textContent: label, onclick }),
+    view: async (name, args) => {
+      if (name === 'topic_messages') {
+        reads.push(args.message_ids);
+        if (args.message_ids.length > 1) throw Object.assign(Error('Too large'), { code: 'VIEW_TOO_LARGE' });
+        return { items: args.message_ids.map(id => ({ id, seq: Number(id) })) };
+      }
+      const seq = args.cursor == null ? newest : args.cursor[0] - 1;
+      if (seq === 6) await new Promise(resolve => { release = resolve; });
+      return {
+        topic_id: 't1', kind: 'fact', ref: 'fact-1', thread_count: 1,
+        items: [seq, seq - 1].map(value => ({ message_id: String(value), seq: value })),
+        next_cursor: seq > 2 ? [seq - 1, String(seq - 1)] : null,
+      };
+    },
+  }, {
+    message: item => Object.assign(doc.createElement('article'), { textContent: item.id }),
+  });
+  const active = {
+    subject: { ref: 'fact-1', kind: 'fact', topicId: 't1', label: 'Survey' },
+    button: doc.createElement('button'), abort: new AbortController(), current: () => true, status: {}, list,
+  };
+  discussion.active = active;
+  await discussion.load(active);
+  assert.deepEqual(reads, [['5', '4'], ['5'], ['4']]);
+  const firstMore = list.querySelector('button');
+  newest = 6;
+  const refresh = discussion.refresh();
+  const more = discussion.more(active);
+  assert.equal(firstMore.textContent, 'More messages');
+  release();
+  await Promise.all([refresh, more]);
+  assert.deepEqual([...list.querySelectorAll('article')].map(card => card.textContent), ['2', '3', '4', '5', '6']);
+});
+
+test('the first unchanged question refresh leaves an open actions menu in place', () => {
+  const frame = Object.assign(Object.create(WikiPageFrame.prototype), {
+    doc: miniDocument(), wiki: { id: 'wiki-1' }, pageId: 'page-1',
+    proposals: { pendingActions: new Map() },
+  });
+  const question = { fact_id: 'question-1', fact_revision: 1, answer_options: { inline: false, existing: true } };
+  const row = new WikiQuestionRow(frame, question);
+  const trigger = row.bar.querySelector('[aria-label="Question actions"]');
+  let closes = 0;
+  row.menu = { close: () => { closes += 1; } };
+
+  row.update(question, false);
+  assert.equal(closes, 0);
+  assert.equal(row.bar.querySelector('[aria-label="Question actions"]'), trigger);
+
+  row.update({ ...question, answer_options: { inline: true, existing: false } }, false);
+  assert.equal(closes, 1, 'a changed action closes the old menu');
+});

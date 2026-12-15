@@ -33,8 +33,8 @@ try {
   for (const { section, button, rowSelector, wordSelector, readName } of [
     { section: 'Milestones', button: 'More rows', rowSelector: '.wiki-timeline > li',
       wordSelector: '.wiki-timeline-fact', readName: 'knowledge_page_view' },
-    { section: 'Inspections', button: 'More facts', rowSelector: '.wiki-section-fact',
-      wordSelector: '.wiki-reading-fact', readName: 'knowledge_page' },
+    { section: 'Inspections', button: 'More facts', rowSelector: '.wiki-section-prose .wiki-prose-sentence',
+      wordSelector: '.wiki-section-prose .wiki-prose-sentence', readName: 'knowledge_page' },
   ]) {
     const result = report.cases[section] = {};
     const rows = frame.locator(rowSelector);
