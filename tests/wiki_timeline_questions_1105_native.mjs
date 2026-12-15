@@ -103,7 +103,10 @@ try {
         ratios.push(Number(ratio.toFixed(2)));
       }
       report.contrast[look + '-' + colorScheme] = ratios;
-      if (colorScheme === 'dark') await page.screenshot({ path: join(output, 'timeline-' + look + '-1280.png') });
+      if (colorScheme === 'dark') {
+        await survey.evaluate(row => row.scrollIntoView({ block: 'start' }));
+        await page.screenshot({ path: join(output, 'timeline-' + look + '-1280.png') });
+      }
     }
   }
 
@@ -131,14 +134,15 @@ try {
   }
 
   await page.setViewportSize({ width: 1280, height: 900 });
-  await answer.scrollIntoViewIfNeeded();
+  await answer.click({ trial: true });
   const hit = await answer.boundingBox();
   await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2);
   await page.mouse.down();
   try {
     const [refresh] = await Promise.all([
-      page.waitForResponse(response => response.url().endsWith('/api/view') &&
-        response.request().postDataJSON().name === 'knowledge_page_view'),
+      page.waitForResponse(async response => response.url().endsWith('/api/view') &&
+        response.ok() && response.request().postDataJSON().name === 'knowledge_page_view' &&
+        (await response.json()).items.some(item => item.words === 'Permit signed')),
       control({ method: 'wiki_timeline_add', page: wikiPage, day: day - 2 * days }),
     ]);
     await refresh.finished();
@@ -162,14 +166,15 @@ try {
   assert.equal(await replacement.count(), 0);
   assert.equal(await question.locator('.wiki-timeline-when').textContent(), 'Not known yet');
 
-  await answer.scrollIntoViewIfNeeded();
+  await answer.click({ trial: true });
   const secondHit = await answer.boundingBox();
   await page.mouse.move(secondHit.x + secondHit.width / 2, secondHit.y + secondHit.height / 2);
   await page.mouse.down();
   try {
     const [refresh] = await Promise.all([
-      page.waitForResponse(response => response.url().endsWith('/api/view') &&
-        response.request().postDataJSON().name === 'knowledge_wiki_sections'),
+      page.waitForResponse(async response => response.url().endsWith('/api/view') &&
+        response.ok() && response.request().postDataJSON().name === 'knowledge_wiki_sections' &&
+        (await response.json()).page.name === 'Harbor restoration'),
       control({ method: 'wiki_timeline_rename', page: wikiPage, step: 'held-press', name: 'Harbor restoration' }),
     ]);
     await refresh.finished();
