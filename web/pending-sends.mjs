@@ -3,7 +3,7 @@ import { cardClass } from './author-colors.mjs';
 import { paintAuthor } from './marks.mjs';
 import { paintReplyLine } from './replies.mjs';
 import { paintCardWords, cardWordOptions } from './message-card-content.mjs';
-import { paintCardImages, dropCardImages } from './card-images.mjs';
+import { paintCardImages, layoutCardPictures, dropCardImages } from './card-images.mjs';
 import { samePin } from './upload-state.mjs';
 import { cardIn } from './fold.mjs';
 import { sendAttemptTime, sendFailureKey, notSentLabel } from './send-failure.mjs';
@@ -167,7 +167,8 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
         if (!current() || item.detached) return null;
         const blob = await readImage(editor, item, attachment);
         return current() && !item.detached ? blob : null;
-      }, false, pictureLayout);
+      }, false);
+      layoutCardPictures(card, message, pictureLayout);
       const automatic = checking(editor, item);
       const active = automatic || underway(editor, item) && !item.blocked;
       const time = refused ? sendAttemptTime(item) : '';

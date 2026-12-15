@@ -164,7 +164,7 @@ import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintEditAskTo, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
 import { captureRecordFolds, animateRecordFolds } from './fold-motion.mjs';
 import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFloatingFolded, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
-import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
+import { cardImages, paintCardImages, layoutCardPictures, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './image-pick.mjs';
 import { PencilResearch } from './pencil-research.mjs';
 import { newestNew, rowFolded } from './stack-order.mjs';
@@ -3378,7 +3378,8 @@ const messageCards = {
       paintReleaseCard(card, item);
       // Its images as thumbnails after its words, each read through the message (card-images.mjs, item 474).
       if (adoption) adoptCardImages(card, item, cardImageBytes(item.id));
-      paintCardImages(card, item, cardImageBytes(item.id), true, keepListAnchor);
+      paintCardImages(card, item, cardImageBytes(item.id));
+      layoutCardPictures(card, item, keepListAnchor);
       bindCardImageMenus(card, item);
       // A message between others is one quiet line that opens its card.
       const entry = betweenOthers(item, bootstrap.actor, bootstrap.actor_kind) ? foldCard(card, item, document) : card;
@@ -3753,8 +3754,7 @@ function paintViews(kind, reactionId = null) {
     const item = feedMessages().get(id), entry = messageEntries.get(id);
     const card = entry && cardIn(entry);
     if (item && card) keepListAnchor(() => {
-      paintCardImages(card, item, cardImageBytes(id), true, keepListAnchor);
-      bindCardImageMenus(card, item);
+      layoutCardPictures(card, item, keepListAnchor);
       paintFeedDesign(card, item);
     });
     return;
@@ -7536,7 +7536,8 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
       else if (cue && !item.preview) cue.remove();
       else if (cue) { cue.textContent = CUE; cue.hidden = false; }
     }
-    paintCardImages(card, item, cardImageBytes(id), true, keepListAnchor);
+    paintCardImages(card, item, cardImageBytes(id));
+    layoutCardPictures(card, item, keepListAnchor);
     bindCardImageMenus(card, item);
     paintCardDocuments(card, item);
     paintReleaseCard(card, item);

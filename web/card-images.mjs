@@ -170,7 +170,7 @@ function paintTallPicture(tile, { height, foldAt }) {
 // Keep the existing image element for an attachment that survives a repaint.
 // The tile is named for screen readers and its image is read through the
 // given message only once the tile is drawn near the window.
-export function paintCardImages(card, item, read, persisted = true, withLayout = null) {
+export function paintCardImages(card, item, read, persisted = true) {
   const images = cardImages(item), doc = card.ownerDocument;
   let strip = card.querySelector(':scope > .card-images');
   if (!images.length) { if (strip) dropStrip(strip); return; }
@@ -199,7 +199,11 @@ export function paintCardImages(card, item, read, persisted = true, withLayout =
     host.setAttribute('aria-label', `Image: ${name}`); host.title = name;
     host.querySelector('.card-image-name').textContent = name;
   });
-  wholePictures(strip, item.author_kind === 'human' && !item.design ? withLayout : null);
+}
+
+export function layoutCardPictures(card, item, holdLayout) {
+  const strip = card.querySelector(':scope > .card-images');
+  if (strip) wholePictures(strip, item.author_kind === 'human' && !item.design ? holdLayout : null);
 }
 
 // A local submission has now been matched to an authorized canonical record.

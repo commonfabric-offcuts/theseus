@@ -115,15 +115,15 @@ try {
         const strip = card.locator(':scope > .card-images');
         await card.waitFor();
         const tiles = strip.locator('.card-image');
-        await tiles.first().locator('img').waitFor();
+        await tiles.first().waitFor();
         const count = await tiles.count();
+        for (let index = 0; index < count; index++) {
+          const tile = tiles.nth(index);
+          await tile.scrollIntoViewIfNeeded();
+          const visible = name === 'agent' ? tile : tile.and(page.locator('[data-picture-loaded]'));
+          await visible.locator('img:not([hidden])').waitFor();
+        }
         const images = strip.locator('img:not([hidden])');
-        await images.last().waitFor();
-        await page.waitForFunction(({ id, count, name }) => {
-          const strip = document.querySelector(`.message-card[data-id="${id}"]:not([hidden]) > .card-images`);
-          return strip && [...strip.querySelectorAll('img')].filter(image =>
-            image.naturalWidth && (name === 'agent' || image.parentElement.hasAttribute('data-picture-loaded'))).length === count;
-        }, { id: prepared[name], count, name });
         const geometry = await strip.evaluate(strip => [...strip.querySelectorAll('img')].map(image => {
           const box = image.getBoundingClientRect(), native = [image.naturalWidth, image.naturalHeight];
           return { width: box.width, height: box.height, y: box.top, native, fit: getComputedStyle(image).objectFit };
