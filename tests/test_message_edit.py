@@ -568,6 +568,14 @@ class CliCase(test_agent_verbs.WatchReadingCase):
         return self.committed(self.command("message.edit", {"body": body}, target={"message_id": message},
                                            expected={"message_revision": revision}))
 
+    def test_read_says_which_agent_was_asked_in_an_edit(self):
+        message = self.sql("SELECT id FROM messages WHERE topic_id='t1' ORDER BY seq LIMIT 1")[0][0]
+        self.committed(self.command("message.edit", {"body": "Opening message, @agent-b can you check?", "asks": ["agent-b"]},
+                                    target={"message_id": message}, expected={"message_revision": 1}))
+        code, out, _ = self.run_cli("read", "t1", actor="agent-b")
+        self.assertEqual(code, 0)
+        self.assertIn("owner asks agent-b (added in an edit) (edited, revision 2)", out)
+
     def test_watch_once_prints_the_correction_line_as_the_edit_commits(self):
         message = self.sql("SELECT id,seq FROM messages WHERE topic_id='t1' ORDER BY seq LIMIT 1")[0]
         for row in self.sql("SELECT id FROM deliveries WHERE recipient_id='agent-b' AND state='pending'"):

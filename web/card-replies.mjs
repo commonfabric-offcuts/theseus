@@ -5,6 +5,22 @@ import { holdsWriting } from './editor.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { uploadWork, currentImages, imageBarrier } from './upload-state.mjs';
 
+export function cloneInlineReply(template, prefix) {
+  const root = template.cloneNode(true);
+  const ids = new Map([...root.querySelectorAll('[id]')].map(el => [el.id, el.id.replace(/^inline-/, prefix)]));
+  root.id = `${prefix}composer`;
+  root.classList.remove('inline-composer');
+  root.classList.add('card-reply-composer');
+  for (const el of [root, ...root.querySelectorAll('*')]) {
+    if (ids.has(el.id)) el.id = ids.get(el.id);
+    for (const attr of ['for', 'aria-labelledby', 'aria-describedby', 'aria-controls']) {
+      if (el.hasAttribute(attr)) el.setAttribute(attr, el.getAttribute(attr).split(' ').map(id => ids.get(id) ?? id).join(' '));
+    }
+  }
+  root.querySelector('.sheet-close')?.remove();
+  return root;
+}
+
 const keepsReply = editor => holdsWriting(editor.draft) || uploadWork(editor) || editor.submissions?.length;
 
 // Keep the writing's bottom where it was when its image strip changes. Ignore
@@ -103,16 +119,8 @@ export class CardReplies {
           if (destination && (p.source.topic_id !== destination.id || p.topic.id !== destination.id))
             throw Error('This message changed topics. Open its reply again.');
           this.offer(p, recipientScope?.reach);
-          const root = this.template.cloneNode(true), prefix = `reply-${id}-`;
-          const ids = new Map([...root.querySelectorAll('[id]')].map(el => [el.id, el.id.replace(/^inline-/, prefix)]));
-          root.id = `${prefix}composer`; root.classList.remove('inline-composer'); root.classList.add('card-reply-composer');
-          for (const el of [root, ...root.querySelectorAll('*')]) {
-            if (ids.has(el.id)) el.id = ids.get(el.id);
-            for (const attr of ['for', 'aria-labelledby', 'aria-describedby', 'aria-controls']) {
-              if (el.hasAttribute(attr)) el.setAttribute(attr, el.getAttribute(attr).split(' ').map(id => ids.get(id) ?? id).join(' '));
-            }
-          }
-          root.querySelector('.sheet-close')?.remove();
+          const prefix = `reply-${id}-`;
+          const root = cloneInlineReply(this.template, prefix);
           const ui = new InlineComposer({ ...this.callbacks, ...recipientScope,
             captureSend: (p, field) => {
               const current = this.rows.get(id);

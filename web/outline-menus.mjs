@@ -169,6 +169,7 @@ export class OutlineMenus {
       return;
     }
     const topicItems = (topic, includeUnavailable = false) => topicMenuItems(topic, { actor: handles.bootstrap.actor, includeUnavailable,
+      readingMode: row.id === 'topic-menu',
       act: key => current() && this.perform(handles, () => this.topicAction(topic, key, handles, row)) });
     const label = workspaceId ? 'This outcome' : topicId ? 'This topic' : pageId ? 'This page' : 'This message';
     const hotkeys = railHotkeysFor(outline.doc);

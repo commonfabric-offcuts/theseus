@@ -62,6 +62,39 @@ class WikiProposalsCase(ReaderCase):
     def named_page(name, kind="Project", field="Observation"):
         return {"new_page": {"name": name, "kind": kind}, "field": field, "section": "Research", "value": "Local"}
 
+    def test_placement_queue_pages_open_facts_and_finds_exact_row(self):
+        page = self.wiki_page("Travel", 0)
+        other = self.wiki_page("Home", 1)
+        placement = {"page_id": page, "section": "Travel"}
+        at = dict(placement, field="Address")
+        ids = []
+        for index, place in enumerate([at, at, dict(at, section="About"), dict(at, page_id=other), None], 1):
+            with patch("aim_next.wiki_proposals._now_ms", return_value=index):
+                ids.append(self.committed(self.propose(placement=place))["fact_id"])
+        self.committed(self.propose(kind="question", placement=at))
+        def fact_ids(queue):
+            return [fact["fact_id"] for group in queue["groups"] for fact in group["facts"]]
+
+        first = self.queue(placement=placement, limit=1)
+        self.assertEqual(first["placement"], placement)
+        self.assertEqual(first["count"], 2)
+        self.assertEqual(fact_ids(first), [ids[1]])
+        self.assertEqual(fact_ids(self.queue(placement=placement, cursor=first["next_cursor"])), [ids[0]])
+        self.assertEqual(fact_ids(self.queue(placement=placement, fact_id=ids[0])), [ids[0]])
+        self.assertEqual(fact_ids(self.queue(placement=placement, fact_id=ids[2])), [])
+        self.assertEqual(fact_ids(self.queue(request_page_id=page)), [])
+        self.assertEqual(self.queue()["count"], 6)
+        sections = {"wiki_id": "wiki-main", "page_id": page}
+        self.assertEqual(self.store.view("owner", "knowledge_wiki_sections", sections)["items"], [])
+        shown = self.store.view("owner", "knowledge_wiki_sections", dict(sections, proposed=True, limit=1))
+        after = self.store.view("owner", "knowledge_wiki_sections",
+                                dict(sections, proposed=True, cursor=shown["next_cursor"]))
+        self.assertEqual([row["name"] for row in shown["items"] + after["items"]], ["Travel", "About"])
+        self.rejected(self.store.view("owner", "knowledge_proposed", {"wiki_id": "wiki-other", "placement": placement}),
+                      "FORBIDDEN")
+        self.committed(self.record([(ids[0], 1)]))
+        self.assertEqual(fact_ids(self.queue(placement=placement, fact_id=ids[0])), [])
+
     def test_record_groups_new_pages_and_undo_retires_them(self):
         first, second, third = [
             self.committed(self.propose(placement=placement, why="new page: Keep em Out!"))["fact_id"]
@@ -566,6 +599,37 @@ class WikiProposalsCase(ReaderCase):
                                               placement=placement))["fact_id"]
         self.committed(self.record([(question, 1)]))
         return question
+
+    def test_question_controls_use_the_field_across_sections(self):
+        page = self.wiki_page("Travel identity", 0)
+        outside = self.wiki_page("Another identity", 1)
+        one = {"page_id": page, "field": "Passport", "section": "Documents"}
+        many = {"page_id": page, "field": "Account", "section": "Documents"}
+        retired = self.current_fact(one, cardinality="one")
+        self.committed(self.command("knowledge.retire", {}, {"fact_id": retired}, {"fact_revision": 2}))
+        question = self.open_question(one)
+        other_question = self.open_question(many)
+        answer = self.current_fact(dict(one, section="Other"), cardinality="one")
+        with patch("aim_next.knowledge._now_ms", return_value=100):
+            earlier = self.current_fact(dict(many, section="Old"))
+        with patch("aim_next.knowledge._now_ms", return_value=200):
+            later = self.current_fact(dict(many, section="Latest"))
+        args = {"wiki_id": "wiki-main", "page_id": page}
+        panel = self.store.view("owner", "knowledge_page", dict(args, section="Documents"))
+        options = {row["fact_id"]: row["answer_options"] for row in panel["items"]}
+        self.assertEqual(options, {question: {"inline": False, "existing": True},
+                                   other_question: {"inline": True, "existing": True}})
+        with_sources = self.store.view("owner", "knowledge_page", dict(args, section="Documents", sources=True))
+        self.assertEqual({item["fact_id"]: item["answer_options"] for item in with_sources["items"]}, options)
+        self.assertTrue(all("source" in item for item in with_sources["items"]))
+        view = "knowledge_question_answers"
+        one_answer = self.store.view("owner", view, dict(args, fact_id=question))
+        self.assertEqual([item["fact_id"] for item in one_answer["items"]], [answer])
+        first = self.store.view("owner", view, dict(args, fact_id=other_question, limit=1))
+        second = self.store.view("owner", view, dict(args, fact_id=other_question, limit=1, cursor=first["next_cursor"]))
+        self.assertEqual([item["fact_id"] for item in first["items"] + second["items"]], [later, earlier])
+        self.rejected(self.store.view("owner", view, dict(args, page_id=outside, fact_id=question)), "FORBIDDEN")
+        self.rejected(self.store.view("outsider", view, dict(args, fact_id=question)), "FORBIDDEN")
 
     def answer_link(self, answer, question, *, revision, linked=True):
         return self.command("knowledge.link", {

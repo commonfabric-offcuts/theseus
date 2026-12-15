@@ -86,7 +86,7 @@ class WikiDossiers:
         keeper = wiki["keeper_id"]
         if keeper is None or keeper == actor:
             raise Refusal("INVALID_RECIPIENT", "Choose a Wiki with an available keeper to ask")
-        self._wiki_keeper(db, keeper, wiki["workspace_id"])
+        recipient = self._wiki_keeper(db, keeper, wiki["workspace_id"])
         result, affected = self._publish(db, actor, envelope["operation_id"], wiki["topic_id"], {
             "body": "Please review this dossier and offer any facts worth filing in this Wiki.",
             "attachments": [], "quotes": [], "intent": "ask", "addressees": [keeper],
@@ -95,7 +95,7 @@ class WikiDossiers:
         })
         self._record_subjects(db, actor, {"id": wiki["topic_id"], "workspace_id": wiki["workspace_id"]},
                               result["message_id"], [{"kind": "wiki", "ref": wiki["id"]}])
-        return dict(result, wiki_id=wiki["id"], dossier_id=dossier["id"]), affected
+        return dict(result, wiki_id=wiki["id"], dossier_id=dossier["id"], keeper_name=recipient["name"]), affected
 
     def _wiki_done_keepers(self, db, actor, topic):
         keepers = []
@@ -295,11 +295,11 @@ class WikiDossiers:
             keeper = item.pop("keeper_id")
             item["can_ask"] = False
             if keeper is not None and keeper != actor:
-                try:
-                    self._wiki_keeper(db, keeper, workspace)
-                    item["can_ask"] = True
-                except Refusal:
-                    pass
+                available = self._available_wiki_keeper(db, keeper, workspace)
+                item["can_ask"] = available is not None
+                item["keeper_name"] = available["name"] if available else self._wiki_keeper_name(db, keeper)
+            else:
+                item["keeper_name"] = self._wiki_keeper_name(db, keeper)
             return dict(item, proposal_count=counts.get(row["id"], 0)) if offer is not None else item
 
         return _bounded_page(answer, rows, limit, wiki_item, lambda row: [row["topic_id"], row["id"]])

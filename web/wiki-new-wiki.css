@@ -136,6 +136,12 @@
   color: var(--knowledge-paper);
   font-weight: 650;
 }
+.new-wiki button:disabled, .new-wiki-retry button:disabled {
+  background: var(--soft);
+  border-color: var(--knowledge-line);
+  color: var(--knowledge-muted);
+  opacity: 1;
+}
 .new-wiki-retry {
   margin-block: 1rem;
   padding: .85rem;

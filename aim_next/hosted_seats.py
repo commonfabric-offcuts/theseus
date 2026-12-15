@@ -18,6 +18,8 @@ RETRY_KIND = 'workspace.hosted_seat_retry'
 END_KIND = 'workspace.hosted_seat_end'
 ROLE_BYTES = 16 * 1024
 ACTIVE_LIMIT = 25
+HOSTED_NAME_MARKUP = frozenset('`*_~[]<>')
+ENDED_NAME_WORDS = 'That name belongs to an ended seat and stays reserved for its history. Choose a different name.'
 SEAT_SCHEMA = [
     "CREATE TABLE hosted_seats (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), "
     "agent_id TEXT NOT NULL UNIQUE REFERENCES actors(id), inviter_id TEXT NOT NULL REFERENCES actors(id), "
@@ -366,6 +368,8 @@ class HostedSeats:
             'WHERE s.workspace_id=? AND actor_name_key(a.name)=? AND NOT ' + FINALIZED_AGENT,
             (workspace['id'], invite.name_key(name))).fetchone()
         if existing is not None:
+            if existing['end_state'] == 'ended':
+                raise Refusal('SEAT_NAME_RESERVED', ENDED_NAME_WORDS)
             if args.get('create_only', False):
                 raise Refusal('NAME_TAKEN', 'That name already belongs to an active invitation. Choose another name.')
             member = db.execute('SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?',
@@ -379,8 +383,15 @@ class HostedSeats:
             if any(key in args and args[key] != existing[key] for key in SETTINGS_FIELDS):
                 raise Refusal('SEAT_SETTINGS_MISMATCH', 'This seat already has recorded settings. Keep them or choose another name.')
             return self._seat_invitation(workspace, existing, existing['name']), []
+        if HOSTED_NAME_MARKUP.intersection(name):
+            raise Refusal('NAME_MARKUP', 'Use a plain name without Markdown formatting.')
         # Manual invitations and other outcomes' seats are never adopted.
-        if name and invite._holders(db, name, invite.agent_id(name)):
+        holders = invite._holders(db, name, invite.agent_id(name)) if name else ()
+        if holders:
+            if db.execute("SELECT 1 FROM json_each(?) holder CROSS JOIN hosted_seats seat "
+                          "ON seat.agent_id=holder.value AND seat.end_state='ended' LIMIT 1",
+                          (_json([holder['id'] for holder in holders]),)).fetchone():
+                raise Refusal('SEAT_NAME_RESERVED', ENDED_NAME_WORDS)
             raise Refusal('NAME_TAKEN', 'That name already belongs to someone here. Choose another name.')
         self._seat_capacity(db)
         template = self._seat_choose_template(db, args.get('template_id'))

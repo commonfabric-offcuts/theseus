@@ -10,22 +10,22 @@ await mkdir(out, { recursive: true });
 const browsers = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
-const report = { engine, density: roomy ? 'roomy' : 'compact', head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-  verified: [], commands: [], pageErrors: [] };
+const report = { engine, density: roomy ? 'roomy' : 'regular', head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+  verified: [], commands: [], pageErrors: [], nameBoxStyles: {} };
 const committed = receipt => {
   assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
   return receipt.result;
 };
 let browser, page;
 try {
-  const { actor, origin } = await control({ method: 'ready' });
+  const { actor, agent, origin } = await control({ method: 'ready' });
   const other = 'rail-exit-other';
   (await control({ method: 'navigation_topics', topics: [{ id: other, title: 'Other topic' }] })).forEach(committed);
   const { folder } = committed(await control({ method: 'folder', kind: 'folder.create',
     args: { name: 'Original folder' }, target: { workspace_id: 'w1' }, operation_id: '1046-folder' }));
   browser = await browsers[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-  await page.addInitScript(roomy => localStorage.setItem('theseus-rail-roomy', roomy ? '1' : '0'), roomy);
+  await page.addInitScript(roomy => localStorage.setItem('theseus-rail-spacing', roomy ? 'roomy' : 'regular'), roomy);
   page.setDefaultTimeout(7000);
   page.on('pageerror', error => report.pageErrors.push(error.stack ?? error.message));
   page.on('request', request => {
@@ -47,6 +47,17 @@ try {
   const topicRow = id => outcome.locator(`a[data-topic-id="${id}"]`);
   const folderRow = id => outcome.locator(`.ol-folder[data-folder-id="${id}"] > .ol-folder-name`);
   const name = outcome.getByRole('textbox', { name: 'Folder name' });
+  const captureNameBox = async (label, box) => {
+    report.nameBoxStyles[label] = await box.evaluate(input => {
+      const style = getComputedStyle(input);
+      const { width, height } = input.getBoundingClientRect();
+      const { fontSize, fontFamily, borderRadius, borderWidth, paddingBlockStart, paddingInlineStart,
+        backgroundColor, color } = style;
+      return { width, style: { height, fontSize, fontFamily, borderRadius, borderWidth,
+        paddingBlockStart, paddingInlineStart, backgroundColor, color } };
+    });
+    await page.screenshot({ path: out + '/' + label + '.png', animations: 'disabled' });
+  };
   const openFolderMenu = async (row, label) => {
     await row.click({ button: 'right' });
     await page.getByRole('menuitem', { name: label, exact: true }).click();
@@ -84,6 +95,7 @@ try {
     await topicPencil.click();
     await topicBox.fill(title);
     if (measure) {
+      await captureNameBox('new-topic-box', topicBox);
       await topicRow(dest).scrollIntoViewIfNeeded();
       await topicRow(dest).evaluate((row, title) => {
         const initial = row.getBoundingClientRect().top;
@@ -166,6 +178,9 @@ try {
 
   await openFolderMenu(folderRow(folder.id), 'Rename folder');
   await name.fill('Renamed from the rail');
+  await captureNameBox('rename-folder-box', name);
+  assert.deepEqual(report.nameBoxStyles['rename-folder-box'].style, report.nameBoxStyles['new-topic-box'].style,
+    'the folder rename uses the New topic field styling');
   const renamed = command('folder.rename');
   await topicRow('t1').click();
   await topicAt('t1');
@@ -182,6 +197,9 @@ try {
 
   await openFolderMenu(folderRow(folder.id), 'New folder inside');
   await name.fill('Named from create');
+  await captureNameBox('new-folder-box', name);
+  assert.deepEqual(report.nameBoxStyles['new-folder-box'].style, report.nameBoxStyles['new-topic-box'].style,
+    'the new folder uses the New topic field styling');
   const named = command('folder.rename');
   await name.press('Tab');
   const child = committed(await (await named).json()).folder;
@@ -421,6 +439,25 @@ try {
   await topicRow(savedInFold).waitFor();
   await outcome.locator('.rail-topic-pending').waitFor({ state: 'detached' });
   report.verified.push('folded list keeps the pending slot until the saved row is shown');
+
+  const freshTopic = 'folder-name-only-new';
+  const [freshOpening] = (await control({ method: 'navigation_topics', topics: [
+    { id: freshTopic, title: 'Unread topic in this folder' },
+  ] })).map(committed);
+  committed(await control({ method: 'folder', kind: 'folder.place', operation_id: '1127-only-new-placement',
+    target: { workspace_id: 'w1' }, args: { topic_ids: [freshTopic], dest: folder.id, mode: 'move' } }));
+  committed(await control({ method: 'agent_message', operation_id: '1127-only-new-badge', topic_id: freshTopic,
+    join: true, sender: agent, reply_to: freshOpening.message_id, body: 'Unread reply in the folder.',
+    reply_without_quote: 'Isolated unread fixture.' }));
+  const onlyNew = page.locator('#outline-only-new');
+  await onlyNew.click();
+  assert.equal(await onlyNew.getAttribute('aria-pressed'), 'true');
+  await openFolderMenu(folderRow(folder.id), 'Rename folder');
+  await name.waitFor();
+  assert.equal(await name.evaluate(input => input === document.activeElement), true);
+  await name.press('Escape');
+  await name.waitFor({ state: 'detached' });
+  report.verified.push('folder rename stays focused under Only New');
   assert.deepEqual(report.pageErrors, []);
   report.passed = true;
 } catch (error) {
