@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CardDesignPicker } from '../web/card-design-picker.mjs';
-import { rollCardDesigns } from '../web/card-design-roll.mjs';
+import { cardDesignCrops, photoCanCrop, rollCardDesigns } from '../web/card-design-roll.mjs';
 
 test('the design picker shares one image read within its draft cycle', async () => {
   const picker = Object.assign(Object.create(CardDesignPicker.prototype), { imageReads: new Map(), show() {} });
@@ -36,12 +36,13 @@ test('the design picker restores an explicit choice for the same saved draft', (
     palette: { ground: '#ffffff', ink: '#333333', accent: '#444444' } };
   const editor = { key: 'editor', draft: { id: 'draft', generation: 'first' } };
   const state = { choices: [design], index: 0, loudness: 2, steer: 'angrier', lockFamily: true, enabled: true,
-    lockPalette: true, subject: 'true:true', customized: true };
+    lockPalette: true, subject: 'true:true', cropPicture: 'clip', customized: true };
   CardDesignPicker.prototype.rememberDesign.call({ editor, local, state });
   const restored = CardDesignPicker.prototype.recoveredDesign.call({ local }, editor);
   assert.deepEqual(restored.choices[restored.index], design);
   assert.equal(restored.lockFamily, true);
   assert.equal(restored.lockPalette, true);
+  assert.equal(restored.cropPicture, 'clip');
   assert.equal(restored.enabled, true);
   assert.equal(CardDesignPicker.prototype.recoveredDesign.call({ local },
     { ...editor, draft: { id: 'draft', generation: 'successor' } }), null);
@@ -107,7 +108,7 @@ test('a topic with no recipients has its own preference and can submit a design'
   });
   const editor = { key: 'editor', clientCycleId: 'one', context: { instanceId: 'instance', actor: 'writer', topicId: 't1' },
     draft: { id: 'draft', generation: 'first' } };
-  const design = { family: 'broadsheet' };
+  const design = { family: 'broadsheet', crop: 'whole' };
   picker.update({ editor, recipients: [], item: { attachments: [] }, context: {} });
   assert.equal(picker.recoveredDesign(editor).enabled, false);
   picker.state.choices = [design];
@@ -142,11 +143,42 @@ test('locked rolls only offer variations that change face, palette or the availa
   assert.equal(textOnly.length, 1);
   assert.deepEqual(textOnly[0].palette, palette);
   const photos = rollCardDesigns([family], { ...options, image: true }, () => .5);
-  assert.equal(photos.length, 1);
-  assert.equal(photos[0].crop, 'whole');
+  assert.deepEqual(new Set(photos.map(record => record.crop)), new Set(['photo', 'whole']));
 
   const poster = { family: 'poster', faces: ['archivo-black'] };
   const posterPhotos = rollCardDesigns([poster], { ...options, lockedFamily: poster.family, image: true }, () => .5);
   assert.deepEqual(new Set(posterPhotos.map(record => record.crop)), new Set(['photo', 'whole', 'headline']));
   assert.ok(posterPhotos.every(record => record.family === poster.family));
+});
+
+test('Design crop choices start with Whole image and require photo proportions', () => {
+  const crops = (family, content_type, width, height) =>
+    cardDesignCrops(family, photoCanCrop({ content_type, width, height }));
+  assert.deepEqual(crops('poster', 'image/jpeg', 400, 200), ['whole', 'photo', 'headline']);
+  assert.deepEqual(crops('swiss', 'image/heic', 200, 400), ['whole', 'photo', 'headline']);
+  assert.deepEqual(crops('telegram', 'image/jpeg', 400, 300), ['whole', 'photo']);
+  assert.deepEqual(crops('poster', 'image/png', 400, 300), ['whole']);
+  assert.deepEqual(crops('poster', 'image/jpeg', 401, 200), ['whole']);
+  assert.deepEqual(crops('poster', 'image/jpeg', 199, 400), ['whole']);
+  assert.deepEqual(crops('poster', 'image/jpeg', undefined, undefined), ['whole']);
+});
+
+test('a draft keeps its chosen crop before the same attached photo decodes again', () => {
+  const design = { family: 'broadsheet', face: 'playfair-display', crop: 'photo', loudness: 1, seed: 45,
+    palette: { ground: '#ffffff', ink: '#333333', accent: '#444444' } };
+  const editor = { key: 'editor', clientCycleId: 'same', draft: { id: 'draft', generation: 'first' } };
+  const saved = { id: 'draft', generation: 'first',
+    state: { choices: [design], index: 0, loudness: 1, enabled: true, customized: true, cropPicture: 'original' } };
+  const picker = Object.assign(Object.create(CardDesignPicker.prototype), {
+    imageReads: new Map(), wholeChoices: new WeakMap(), panel: { hidden: false },
+    local: { getItem: () => JSON.stringify(saved) }, show() {},
+  });
+  const update = (id, content_type) => picker.update({
+    editor, recipients: [], hasWriting: true, item: { attachments: [{ id, content_type }] }, context: {},
+  });
+
+  update('original', 'image/jpeg');
+  assert.equal(picker.value(editor, []).crop, 'photo');
+  update('replacement', 'image/png');
+  assert.equal(picker.value(editor, []).crop, 'whole');
 });
