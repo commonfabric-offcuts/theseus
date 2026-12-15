@@ -112,12 +112,18 @@ try {
       const popupUndo = receipt('stack.place', quiet.message_id);
       await row.press('Meta+z');
       assert.equal((await popupUndo).result.status, 'committed');
+      await page.locator('#stack-said').getByText('Put back', { exact: true }).waitFor();
       await row.and(popup.locator('.open-dossiers-rows > li:nth-child(2) > button[data-open-dossier]')).waitFor();
       await page.keyboard.press('Escape');
       await dockAt(quiet.message_id, 2);
     }
 
-    const closedUp = receipt('stack.place', quiet.message_id);
+    const moveRefusal = page.locator('.dock-move-notice [role="status"]');
+    const closedUp = Promise.race([
+      receipt('stack.place', quiet.message_id),
+      moveRefusal.waitFor().then(async () => { throw Error(await moveRefusal.textContent()); }),
+    ]);
+    closedUp.catch(() => {});
     await dockRow(quiet.message_id).press('Meta+ArrowUp');
     const movedClosed = (await closedUp).result;
     assert.equal(movedClosed.status, 'committed');
