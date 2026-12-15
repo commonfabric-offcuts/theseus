@@ -71,7 +71,20 @@ try {
       await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
       const page = await context.newPage();
       const pageErrors = [];
-      page.on('pageerror', error => pageErrors.push(error.message));
+      let leaving = false;
+      const leavingPage = (request, pending) => {
+        if (request.isNavigationRequest() && request.frame() === page.mainFrame()) leaving = pending;
+      };
+      page.on('request', request => leavingPage(request, true));
+      page.on('requestfailed', request => leavingPage(request, false));
+      page.on('framenavigated', frame => { if (frame === page.mainFrame()) leaving = false; });
+      page.on('pageerror', error => {
+        // Match the reading suite's treatment of WebKit cancelling a
+        // background view while the old document is being left.
+        const cancelled = /^Fetch API cannot load \S+\/api\/view due to access control checks\.$/.test(error.stack?.split('\n')[0] ?? '');
+        if (engine === 'webkit' && leaving && cancelled) console.log('WebKit cancelled a background read during navigation.');
+        else pageErrors.push(error.stack ?? error.message);
+      });
       page.setDefaultTimeout(8_000);
       for (const name of preview ? (width === 1680 ? ['three'] : ['wide', 'three']) : topics) {
         await page.goto(site + '/?topic=' + topicId(name));
