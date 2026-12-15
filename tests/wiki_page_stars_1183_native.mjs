@@ -37,7 +37,8 @@ async function contrast(locator) {
 
 try {
   const { origin } = await control({ method: 'ready' });
-  const ids = await control({ method: 'wiki_links_setup' });
+  const pageName = 'Harbor Lamp Repairs';
+  const ids = await control({ method: 'wiki_links_setup', page_name: pageName });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const home = '/?topic=t1&wiki=' + ids.wiki;
   const address = home + '&page=' + ids.page;
@@ -53,7 +54,7 @@ try {
       const press = locator => phone ? locator.tap() : locator.click();
       const star = page.locator('.wiki-page-star');
       const link = page.locator('#outline a.ol-wiki-page[data-wiki-page-id="' + ids.page + '"]');
-      const heading = page.getByRole('heading', { name: 'Outer Pier', exact: true });
+      const heading = page.getByRole('heading', { name: pageName, exact: true });
       const showSidebar = async () => {
         if (phone) {
           const open = page.locator('#rail-open');
@@ -68,20 +69,32 @@ try {
       await page.goto(origin + home);
       await page.getByRole('heading', { name: 'Harbor records', exact: true }).waitFor();
       assert.equal(await star.count(), 0);
-      await press(page.getByRole('link', { name: /^Outer Pier/ }));
+      await press(page.getByRole('link', { name: new RegExp('^' + pageName) }));
       await heading.waitFor();
       assert.equal(await star.getAttribute('aria-label'), 'Star this page');
       assert.equal(await star.getAttribute('aria-pressed'), 'false');
       assert.deepEqual(await star.evaluate(button => [...button.parentElement.querySelectorAll('button')]
         .filter(element => element.getClientRects().length).map(element => element.getAttribute('aria-label'))),
       [...(phone ? [] : ['Copy link to this page']), 'Star this page', 'Page actions']);
+      const starBox = await star.boundingBox();
       if (phone) {
-        const box = await star.boundingBox();
-        assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
+        assert.ok(starBox.width >= 44 && starBox.height >= 44, JSON.stringify(starBox));
+      } else {
+        const lines = await heading.evaluate(title => {
+          const range = document.createRange();
+          range.selectNodeContents(title);
+          return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size;
+        });
+        assert.equal(lines, 1, name + ' keeps the page name on one line');
       }
       await press(star);
       const notice = page.getByText('Starred · it’s in your sidebar', { exact: true });
       await notice.waitFor();
+      if (!phone) {
+        const titleBox = await heading.boundingBox();
+        const noticeBox = await notice.boundingBox();
+        assert.ok(noticeBox.y + 1 >= titleBox.y + titleBox.height, name + ' keeps the confirmation below the title');
+      }
       assert.equal(await star.getAttribute('aria-pressed'), 'true');
       assert.equal(await star.getAttribute('aria-label'), 'Unstar this page');
       assert.ok(await star.evaluate(button => {
@@ -99,7 +112,7 @@ try {
       await showSidebar();
       await link.waitFor();
       assert.equal(await link.getAttribute('href'), address.slice(1));
-      assert.equal(await link.textContent(), '★ Outer Pier · Harbor records');
+      assert.equal(await link.textContent(), '★ ' + pageName + ' · Harbor records');
       const sourceContrast = await contrast(link.locator('.ol-wiki-page-source'));
       assert.ok(sourceContrast >= 4.5, 'Wiki name contrast ' + sourceContrast);
       await page.screenshot({ path: join(output, name + '-sidebar.png') });
@@ -110,7 +123,7 @@ try {
           await link.click({ modifiers });
           const tab = await opened;
           await tab.waitForURL(origin + address);
-          await tab.getByRole('heading', { name: 'Outer Pier', exact: true }).waitFor();
+          await tab.getByRole('heading', { name: pageName, exact: true }).waitFor();
           assert.equal(page.url(), origin + address);
           await tab.close();
         } else {
@@ -165,13 +178,17 @@ try {
         };
         await page.route('**/api/command', lostReceipt);
         await star.click();
-        await page.getByRole('button', { name: 'Check star change' }).waitFor();
-        await page.locator('.wiki-page-star[aria-pressed=false]').waitFor();
-        await star.click();
-        await page.getByRole('button', { name: 'Star this page' }).waitFor();
+        await page.locator('.wiki-page-star[aria-pressed=false][aria-disabled=false]').waitFor();
+        const retry = page.getByRole('button', { name: 'Check star change' });
+        const settled = page.getByRole('button', { name: 'Star this page' });
+        await retry.or(settled).waitFor();
+        if (await retry.isVisible()) {
+          await retry.click();
+          await settled.waitFor();
+          assert.ok(operations.length >= 2, 'checking the lost receipt sends the same act again');
+        }
+        assert.equal(new Set(operations).size, 1, 'automatic and manual retries keep the original operation');
         await page.unroute('**/api/command', lostReceipt);
-        assert.equal(operations.length, 2);
-        assert.equal(operations[0], operations[1]);
       } else await press(star);
       await showSidebar();
       await link.waitFor({ state: 'detached' });

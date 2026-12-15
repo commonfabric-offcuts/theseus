@@ -183,10 +183,29 @@ test('scoped Notebook/private star changes and opaque outcome keys preserve exac
   assert.deepEqual([...(await changes.next()).dirty],['outcomes']);first.accept();assert.equal((await changes.next()).dirty.size,0);
 });
 
+test('a new workspace checkpoint refreshes Wiki stars drawn before the checkpoint', async () => {
+  const visible = { ...context(), wikiPages: true };
+  const changes = new owner.SidebarChanges({ bootstrap, current: () => true, context: () => visible,
+    read: async (_name, args) => page(args.scope, args.cursor) });
+  (await changes.next()).accept();
+  visible.scopes.push({ kind: 'workspace', id: 'w2' });
+  const refresh = await changes.next();
+  assert.deepEqual([...refresh.dirty].sort(), ['counts', 'topics', 'wikiPages']);
+  assert.deepEqual([...refresh.dirty.topicWorkspaces], ['w2']);
+  refresh.accept();
+  assert.equal((await changes.next()).dirty.size, 0);
+});
+
 test('a private Wiki star change invalidates only supported Wiki sidebars', () => {
   const windows = [{ scope: { kind: 'actor' }, items: [key('wiki_page_star', '["w","kp-page"]')] }];
   assert.deepEqual([...owner.sidebarInvalidation(windows, context())], []);
   assert.deepEqual([...owner.sidebarInvalidation(windows, { ...context(), wikiPages: true })], ['wikiPages']);
+});
+
+test('a direct topic window refreshes Wiki stars after its topic version changes', () => {
+  const windows = [{ scope: { kind: 'topic', id: 't' }, items: [key('topic')] }];
+  const dirty = owner.sidebarInvalidation(windows, { ...context(), wikiPages: true });
+  assert.deepEqual([...dirty].sort(), ['counts', 'stars', 'topics', 'wikiPages']);
 });
 
 test('continuation failure and foreign binding cannot advance a sidebar checkpoint',async()=>{

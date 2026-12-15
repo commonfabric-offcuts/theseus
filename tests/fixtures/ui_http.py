@@ -1265,7 +1265,7 @@ def main():
 
                         wiki = wiki_of("t1", "public", "Harbor records")
                         other = wiki_of("t1", "other", "Harbor surveys")
-                        page = page_in(wiki, "pier", "Outer Pier")
+                        page = page_in(wiki, "pier", request.get("page_name", "Outer Pier"))
                         next_page = page_in(wiki, "beacon", "Beacon Point")
                         other_page = page_in(other, "survey", "East Pier Survey")
                         opening = {"opening_id": "wiki-links-foreign-opening"}

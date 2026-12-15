@@ -54,7 +54,10 @@ export function sidebarInvalidation(windows, context) {
       else if (!['actors', 'draft', 'note', 'submission', 'yours', 'edit_session', 'media', 'opening', 'color', 'assessment', 'rail_dimming', 'agent_execution', 'hosted_seat', 'message_design'].includes(kind)) return all();
       // Known private writing/session facts do not change outline projections.
     } else if (kind === 'workspace') return all();
-    else if (kind === 'topic') topic(id, scope.kind === 'workspace' ? scope.id : context.topics.get(id));
+    else if (kind === 'topic') {
+      topic(id, scope.kind === 'workspace' ? scope.id : context.topics.get(id));
+      if (scope.kind === 'topic' && context.wikiPages) dirty.add('wikiPages');
+    }
     else if (kind === 'folder' || kind === 'pipeline') { dirty.add('topics'); dirty.add('counts'); dirty.topicWorkspaces?.add(scope.id); }
     else if (kind === 'memory') page(id);
     else if (kind === 'checks') dirty.add('counts');
@@ -114,9 +117,11 @@ export class SidebarChanges {
     for (const scope of dirty ? newScopes : []) {
       if (scope.kind === 'workspace') {
         dirty.add('topics'); dirty.add('counts'); dirty.topicWorkspaces?.add(scope.id);
+        if (context.wikiPages) dirty.add('wikiPages');
       } else if (scope.kind === 'topic') {
         if (context.starredTopics.has(scope.id)) { dirty.add('stars'); dirty.starTopics?.add(scope.id); }
         if (context.pages.has(scope.id)) { dirty.add('pages'); dirty.pageTopics?.add(scope.id); }
+        if (context.wikiPages) dirty.add('wikiPages');
       }
     }
     if (dirty && outcomesKey !== this.readOutcomesKey) dirty.add('outcomes');

@@ -58,7 +58,8 @@
   align-items: start;
   padding-inline-end: 4.75rem;
 }
-.wiki-page-header[data-page-star] { padding-inline-end: 7.15rem; }
+/* Three tools leave a three-word name its line at 1280. */
+.wiki-page-header[data-page-star] { padding-inline-end: 5.65rem; }
 .wiki-page-headline { display: flex; align-items: start; gap: .6rem; min-width: 0; flex: 1 1 auto; }
 .wiki-page-name { min-width: 0; flex: 1 1 auto; }
 .wiki-page-header[data-long-title] > .wiki-page-headline { flex-basis: 100%; }
@@ -93,6 +94,8 @@
   color: var(--knowledge-muted);
   font: 600 1.15rem/1 system-ui, sans-serif;
 }
+.topic-knowledge .wiki-page-header[data-page-star] .wiki-link-tool { inline-size: 1.75rem; }
+.wiki-page-header[data-page-star] .wiki-copy-notice { inset-block-start: calc(100% + 26px); pointer-events: none; }
 .topic-knowledge .wiki-link-tool:is(:hover, [aria-expanded=true]) {
   border-color: var(--knowledge-line);
   color: var(--knowledge-ink);
@@ -133,6 +136,8 @@
 @media (max-width: 760px), (pointer: coarse) {
   .wiki-page-header { padding-inline-end: 3.15rem; }
   .wiki-page-header[data-page-star] { padding-inline-end: 6rem; }
+  .topic-knowledge .wiki-page-header[data-page-star] .wiki-link-tool { inline-size: 44px; }
+  .wiki-page-header[data-page-star] .wiki-copy-notice { inset-block-start: calc(100% + 6px); }
   .topic-knowledge .wiki-link-tool { inline-size: 44px; block-size: 44px; }
   .topic-knowledge .wiki-copy-link { display: none; }
   .wiki-copy-notice { inset-inline-end: 0; }

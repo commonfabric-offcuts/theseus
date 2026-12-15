@@ -88,19 +88,25 @@ try {
   await wikiActions.waitFor();
   const hasOneMenu = async (button, copyLabel) => {
     assert.equal(await button.count(), 1);
-    assert.equal(await button.evaluate((node, label) => node.previousElementSibling?.getAttribute('aria-label') === label,
-      copyLabel), true, 'the shared menu follows the link glyph');
+    const tools = await button.evaluate((node, label) => {
+      const star = node.previousElementSibling?.matches('.wiki-page-star') ? node.previousElementSibling : null;
+      return { hasStar: Boolean(star),
+        correctOrder: (star ?? node).previousElementSibling?.getAttribute('aria-label') === label };
+    }, copyLabel);
+    assert.equal(tools.correctOrder, true, 'Copy link precedes the star and page menu');
+    return tools.hasStar;
   };
-  await hasOneMenu(wikiActions, 'Copy link to this wiki');
+  assert.equal(await hasOneMenu(wikiActions, 'Copy link to this wiki'), false, 'Wiki Home has no star button');
   await press(contentsRail.getByRole('link', { name: new RegExp(name) }));
   await title(name).waitFor();
-  await hasOneMenu(pageActions, 'Copy link to this page');
+  const hasStar = await hasOneMenu(pageActions, 'Copy link to this page');
   const subtitle = frame.locator('.wiki-description');
   assert.equal(await subtitle.count(), 1);
   assert.equal(await subtitle.isVisible(), false);
   const box = await pageActions.boundingBox();
-  const minimum = touch ? 44 : 36;
-  assert.ok(box.width >= minimum && box.height >= minimum, JSON.stringify(box));
+  const minimumWidth = touch ? 44 : hasStar ? 28 : 36;
+  const minimumHeight = touch ? 44 : 36;
+  assert.ok(box.width >= minimumWidth && box.height >= minimumHeight, JSON.stringify(box));
   const kind = await frame.locator('.wiki-page-name .knowledge-small-caps').boundingBox();
   assert.ok(kind.y >= box.y - 2 && kind.y + kind.height / 2 <= box.y + box.height,
     JSON.stringify({ kind, box }));
