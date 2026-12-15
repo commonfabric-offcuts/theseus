@@ -271,6 +271,7 @@ export class ResearchHomeSections {
     // A view this release can't draw yet shows as sentences, as the page itself does.
     const sentences = panel.kind === 'sentences' || !this.renderers[panel.kind];
     const args = { wiki_id: this.home.wikiId, page_id: this.page.id, section: panel.name };
+    if (!sentences && panel.kind === 'table') args.prefer_list = true;
     let settingChanged = false;
     const readPage = async next => {
       const response = await run(sentences ? 'knowledge_page' : 'knowledge_page_view',

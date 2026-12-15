@@ -1190,7 +1190,8 @@ and section and stores a view kind and JSON configuration for filters,
 ordering and columns.
 
 `knowledge.page_view_set` names a current `page_id` and takes `section`,
-`kind`, and optional `filter`, `order`, and `columns`. For a Table,
+`kind`, and optional `filter`, `order`, and `columns`. For a Table, set
+`layout: "list"` for the list or `layout: "table"` to return to the grid.
 `rows: "records"` reads the selected section. Omit `rows` or set it to
 `"pages"` for the existing Wiki page rows. The outcome's
 people and agents can save a setting with `expected.view_revision`. Use
@@ -1214,6 +1215,11 @@ Setting and reading a view authorise the page's outcome. A Table also
 authorises its Wiki and checks each member's origin outcome before paging.
 Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
+
+A List shows each subject with its Status chip, other visible values, and
+up to two recent disputed facts. Press the row to open its Wiki page or
+its Status fact. Research Home uses `prefer_list: true` to show a
+Table with a Status column as a List while preserving its saved layout.
 
 A section records Table returns `name`, `subject_key`, `sort_key`, and
 the usual `cells` for each subject. The row's `fact_id` opens a current fact

@@ -148,9 +148,10 @@ export class WikiSectionView {
     const summary = [view.kind === 'timeline' ? 'Dated facts and tasks' : 'All rows',
       filter.field, filter.page_kind, dates].filter(Boolean).join(' · ');
     const details = [['Shows', summary], ['Order', orders[view.order]], ['Columns', view.columns.join(', ') || '—']];
+    if (view.kind === 'table') details.push(['Layout', view.layout === 'list' ? 'List' : 'Table']);
     this.details.replaceChildren(...details.flatMap(([label, value]) =>
       [this.node('dt', '', label + ':'), this.node('dd', '', value)]));
-    this.edit.disabled = view.kind !== 'timeline';
+    this.edit.disabled = view.kind !== 'timeline' && view.kind !== 'table';
   }
 
   async loadMore() {
@@ -162,7 +163,7 @@ export class WikiSectionView {
 
   editSettings() {
     if (this.form) {
-      this.form.elements.order.focus();
+      (this.form.elements.layout ?? this.form.elements.order).focus();
       return;
     }
     const view = this.view;
@@ -170,24 +171,29 @@ export class WikiSectionView {
     const pending = this.card.pendingActions.get(key);
     const draft = pending?.command.args ?? view;
     const form = this.form = this.node('form', 'wiki-view-edit');
+    const table = view.kind === 'table';
     const filter = draft.filter;
     const sort = this.node('select');
-    sort.name = 'order';
-    sort.setAttribute('aria-label', 'Order');
-    for (const value of ['date', 'reverse_date']) {
-      const option = this.node('option', '', orders[value]);
+    const fieldName = table ? 'Layout' : 'Order';
+    sort.name = table ? 'layout' : 'order';
+    sort.setAttribute('aria-label', fieldName);
+    const choices = table ? [['table', 'Table'], ['list', 'List']]
+      : ['date', 'reverse_date'].map(value => [value, orders[value]]);
+    for (const [value, label] of choices) {
+      const option = this.node('option', '', label);
       option.value = value;
       sort.append(option);
     }
-    sort.value = draft.order;
-    const orderLabel = this.node('label', '', 'Order');
+    sort.value = table ? draft.layout ?? 'table' : draft.order;
+    const orderLabel = this.node('label', '', fieldName);
     orderLabel.append(sort);
     form.append(orderLabel);
-    for (const [name, label, value, type] of [
+    const dateFields = [
       ['field', 'Field', filter.field ?? '', 'text'],
       ['from', 'From', dateInput(filter.from_ms), 'date'],
       ['through', 'Through', dateInput(filter.through_ms), 'date'],
-    ]) {
+    ];
+    for (const [name, label, value, type] of table ? [] : dateFields) {
       const input = this.node('input');
       Object.assign(input, { name, type, value });
       const field = this.node('label', '', label);
@@ -239,24 +245,31 @@ export class WikiSectionView {
       let attempt = this.card.pendingActions.get(key);
       if (!attempt) {
         const fields = form.elements;
-        const filter = {};
-        if (fields.field.value.trim()) filter.field = fields.field.value.trim();
-        if (fields.from.value) {
-          filter.from_ms = fields.from.value === dateInput(view.filter.from_ms)
-            ? view.filter.from_ms : Date.parse(fields.from.value);
-        }
-        if (fields.through.value) {
-          filter.through_ms = fields.through.value === dateInput(view.filter.through_ms)
-            ? view.filter.through_ms : Date.parse(fields.through.value) + day - 1;
-        }
-        if (filter.from_ms > filter.through_ms) {
-          status.textContent = 'The last date must follow the first date.';
-          return;
+        const args = { section: this.section, kind: view.kind };
+        if (table) {
+          Object.assign(args, { order: view.order, filter: view.filter, columns: view.columns, layout: fields.layout.value });
+          if (view.rows) args.rows = view.rows;
+        } else {
+          const filter = {};
+          if (fields.field.value.trim()) filter.field = fields.field.value.trim();
+          if (fields.from.value) {
+            filter.from_ms = fields.from.value === dateInput(view.filter.from_ms)
+              ? view.filter.from_ms : Date.parse(fields.from.value);
+          }
+          if (fields.through.value) {
+            filter.through_ms = fields.through.value === dateInput(view.filter.through_ms)
+              ? view.filter.through_ms : Date.parse(fields.through.value) + day - 1;
+          }
+          if (filter.from_ms > filter.through_ms) {
+            status.textContent = 'The last date must follow the first date.';
+            return;
+          }
+          Object.assign(args, { order: fields.order.value, filter });
         }
         attempt = { command: this.card.envelope({
           kind: 'knowledge.page_view_set',
           target: { page_id: this.page.id },
-          args: { section: this.section, kind: 'timeline', order: fields.order.value, filter },
+          args,
           expected: { view_revision: view.view_revision },
           operation_id: this.host.ownerDocument.defaultView.crypto.randomUUID(),
         }) };
