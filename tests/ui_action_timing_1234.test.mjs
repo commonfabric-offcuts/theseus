@@ -8,6 +8,7 @@ import { Reactions } from '../web/reactions.mjs';
 import { healthLines } from '../web/health.mjs';
 import { TeamPage } from '../web/team-page.mjs';
 import { WikiPageFrame } from '../web/wiki-page-frame.mjs';
+import { WikiPageDocuments } from '../web/wiki-page-documents.mjs';
 import { TopicKnowledge } from '../web/topic-knowledge.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
@@ -271,35 +272,56 @@ test('Team opening times a shared read even when diagnostics arrive after it sta
   assertObservation(f, 'agents_open', 'agents_grid_dom', 1);
 });
 
-test('a Wiki page switch times its existing section and fact reads through content paint', async () => {
+test('a Wiki page switch times one existing pinned-facts read before painting the empty section', async () => {
   const f = fixture(), reads = [], urls = [];
+  const pinsRequested = deferred(), releasePins = deferred();
   const doc = miniDocument(), pageBody = doc.byId('page');
   const api = new Api('secret', async (url, options) => {
     const { name, args } = JSON.parse(options.body);
-    reads.push(name); urls.push(url);
+    reads.push({ name, pinned: Boolean(args.pinned) }); urls.push(url);
+    if (args.pinned) { pinsRequested.resolve(); await releasePins.promise; }
     const page = { id: args.page_id };
     return new Response(JSON.stringify({
       page, page_id: args.page_id, section: args.section,
       items: name === 'knowledge_wiki_sections' ? [{ name: 'Heading' }] : [],
+      document_count: 0,
+      next_cursor: null,
     }), { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } });
   });
   const frame = Object.assign(Object.create(WikiPageFrame.prototype), {
     abort: new AbortController(), current: () => true, doc, pageBody, wiki: { id: 'wiki' }, contents: new Map(), questionRows: new Map(),
-    search: { query: '' }, closePage() {}, paintContents() {}, closeFact() {}, clearSectionView() {},
+    search: { query: '' }, card: {}, closePage() {}, paintContents() {}, closeFact() {}, clearSectionView() {},
     beginTiming: kind => f.owner.begin(kind),
     read: (name, args, signal, whileBusy, readClass, timing) => api.view(name, args, { signal, whileBusy, readClass, timing }),
-    paintPage() { this.sectionList = doc.byId('section'); this.footer = { read() {} }; },
+    paintPage() {
+      this.sectionList = doc.byId('section');
+      this.footer = { read() {} };
+      this.documents = new WikiPageDocuments(this, this.page, this.current, this.pageAbort.signal);
+    },
     refreshOffer() {},
     restoreFactOpener() {},
     recoverQuestionActions() {},
   });
-  await frame.openPage('page-one');
-  assert.equal(frame.sectionList.text, 'No facts in this section.');
-  assert.deepEqual(reads, ['knowledge_wiki_sections', 'knowledge_page_view', 'knowledge_page']);
-  assert.deepEqual(urls, ['/api/view', '/api/view', '/api/view']);
+  const opening = frame.openPage('page-one');
+  await pinsRequested.promise;
+  try {
+    assert.equal(frame.sectionList.querySelector('.wiki-section-empty'), null);
+    f.frame(); f.frame();
+    assert.equal(await f.owner.flush(), false);
+  } finally { releasePins.resolve(); }
+  assert.equal(await opening, true);
+  assert.equal(frame.sectionList.querySelector('.wiki-section-empty').text, 'No facts in this section.');
+  assert.deepEqual(reads, [
+    { name: 'knowledge_wiki_sections', pinned: false },
+    { name: 'knowledge_page_view', pinned: false },
+    { name: 'knowledge_page_sources', pinned: false },
+    { name: 'knowledge_page', pinned: false },
+    { name: 'knowledge_page', pinned: true },
+  ]);
+  assert.deepEqual(urls, reads.map(() => '/api/view'));
   f.advance(22); f.frame(); f.frame();
   await f.owner.flush();
-  assertObservation(f, 'wiki_open', 'wiki_content_dom', reads.length);
+  assertObservation(f, 'wiki_open', 'wiki_content_dom', 4);
 });
 
 test('a saved card fold records one command and its paint despite a failed report', async () => {

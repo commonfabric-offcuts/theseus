@@ -1,4 +1,4 @@
-import { NotebookPage } from './notebook-page.mjs';
+import { WikiNoteMentions, WikiNotesEditor } from './wiki-notes-mentions.mjs';
 import { notebookSourceSpan } from './notebook-passages.mjs';
 import { drawnText, rangeOf } from './message-format.mjs';
 import { openWikiFiling } from './wiki-filing.mjs';
@@ -21,8 +21,8 @@ function passageStart(body, fact, ref) {
 }
 
 export class WikiNotesTab {
-  constructor({ host, page, wiki, keeperName, writing, read, refresh, current }) {
-    Object.assign(this, { host, page, wiki, writing, read, refresh, current });
+  constructor({ host, page, wiki, keeperName, writing, read, refresh, current, createLinks, draftRevision }) {
+    Object.assign(this, { host, page, wiki, writing, read, refresh, current, draftRevision });
     this.doc = host.ownerDocument;
     this.abort = new AbortController();
     this.passages = new WeakMap();
@@ -60,6 +60,18 @@ export class WikiNotesTab {
     this.placed.append(this.placedList);
     host.replaceChildren(this.meta, this.intro, this.offer, this.strip, this.status, this.editor, this.moreMarks,
       this.savedMarks, this.placed);
+    if (createLinks) this.meta.after(createLinks);
+    this.mentions = new WikiNoteMentions({
+      host, page, read, active: () => this.active(), source: () => this.source,
+      locate: (start, end) => this.rangeAt(start, end),
+      anchored: () => this.note?.mode === 'cards' && !this.note.editing && !this.note.asking,
+      updateChoices: () => this.note?.refreshMentionChoices(),
+      repaint: () => this.paintNote(),
+      editorFocused: () => this.doc.activeElement === this.note?.text ||
+        this.doc.activeElement === this.note?.editing?.field,
+      reader: writing?.bootstrap.actor, instance: writing?.bootstrap.instance_id,
+    });
+    this.stopMentionChanges = writing?.watchNoteTopic?.(page.topic_id, () => this.mentions.queueMessageChange());
   }
 
   node(tag, classes, words = '') {
@@ -96,7 +108,7 @@ export class WikiNotesTab {
     }
     this.status.textContent = 'Opening Notes…';
     const { api, bootstrap } = this.writing;
-    this.note = new NotebookPage({
+    this.note = new WikiNotesEditor({
       host: this.editor, doc: this.doc, item: this.page.notes_page_id, api, bootstrap,
       header: { eyebrow: this.node('span', ''), title: this.node('span', ''), description: this.node('span', '') },
       read: this.read,
@@ -104,6 +116,7 @@ export class WikiNotesTab {
         this.writing.envelope({ kind, target, args, expected, operation_id })),
       place: async () => ({ href: '', title: '' }), askIn: async () => null,
       idSuffix: '-wiki-notes', shortKeys: true, mode: 'cards', attachFiles: true,
+      mentionMembers: () => this.mentions.members(),
       viewPreference: { get: () => 'cards', set: () => {} },
       passages: { bind: (entry, state) => {
         this.passages.set(entry, state);
@@ -153,6 +166,7 @@ export class WikiNotesTab {
       if (!current()) return;
       if (!loaded) throw Error('Notes could not be confirmed.');
       this.showRecords(offers, facts);
+      await Promise.all([this.mentions.loadTeam(), this.mentions.load(view)]);
     } catch (error) {
       if (!current()) return;
       if (first) this.status.replaceChildren(this.node('span', '', error.message), this.button('Retry Notes', () => this.update()));
@@ -182,7 +196,9 @@ export class WikiNotesTab {
   }
 
   renderOffers(count) {
-    const label = `✦ Offer records (${count})`;
+    const fromDescription = this.draftRevision != null && this.source?.source_ref.revision === this.draftRevision;
+    const label = fromDescription ? (this.keeperName || 'The keeper') + ' drafted ' + textCount(count, 'fact') + ' from your description · Review'
+      : `✦ Offer records (${count})`;
     if (this.offer.textContent !== label) this.offer.textContent = label;
     this.offer.hidden = count === 0 || this.writing.bootstrap.actor_kind !== 'human';
     this.intro.hidden = count !== 0 || Boolean(this.note?.source?.body?.trim());
@@ -267,11 +283,12 @@ export class WikiNotesTab {
     if (!this.active() || !source) return;
     const revision = source.source_ref.revision;
     if (this.seenRevision !== revision) {
-      if (this.seenRevision && this.seenBody !== source.body && note.writing.base?.own &&
-          !source.draft && this.writing.bootstrap.actor_kind === 'human') this.afterTyping(revision);
+      const ownEdit = this.seenRevision && this.seenBody !== source.body && note.writing.base?.own &&
+        !source.draft && this.writing.bootstrap.actor_kind === 'human';
+      if (ownEdit) this.afterTyping(revision);
       this.seenRevision = revision;
       this.seenBody = source.body;
-      if (this.noteRevision != null && revision !== this.noteRevision) this.readAgain(revision);
+      if (this.noteRevision != null && revision !== this.noteRevision) this.readAgain(revision, !ownEdit);
     }
     const edited = revision === this.noteRevision && this.noteEdited;
     const minutes = edited && Math.max(0, Math.floor((Date.now() - edited) / 60000));
@@ -282,11 +299,12 @@ export class WikiNotesTab {
     if (this.meta.textContent !== label) this.meta.textContent = label;
     this.strip.hidden = note.readOnly || note.writing.reading;
     if (source.body.trim()) this.intro.hidden = true;
+    this.mentions.paint();
     this.paintMarks();
   }
 
   // A saved edit can move the cited lines. Ask where they are once the writing pauses.
-  readAgain(revision) {
+  readAgain(revision, readMentions) {
     const win = this.doc.defaultView;
     win.clearTimeout(this.readTimer);
     this.readTimer = win.setTimeout(async () => {
@@ -297,20 +315,29 @@ export class WikiNotesTab {
         const [offers, facts] = await Promise.all(this.readRecords(this.read));
         if (behind()) this.showRecords(offers, facts);
       } catch { /* The next Wiki refresh asks again. */ }
+      if (readMentions && this.active() && this.source?.source_ref.revision === revision) {
+        await this.mentions.load();
+      }
     }, 1200);
   }
 
   afterTyping(revision) {
     const win = this.doc.defaultView;
     win.clearTimeout(this.pauseTimer);
-    this.pauseTimer = win.setTimeout(() => {
+    this.pauseTimer = win.setTimeout(async () => {
       const note = this.note.writing;
       if (!this.active() || note.closed || note.dirty || note.pending || note.base.revision !== revision) return;
       const request = this.writing.envelope({
         operation_id: win.crypto.randomUUID(), kind: 'knowledge.page_notes_pause',
         target: { page_id: this.page.id }, expected: { item_revision: revision }, args: {},
       });
-      void this.writing.api.command(request).catch(() => {});
+      const result = await wikiReceipt(command => this.writing.api.command(command), request).catch(() => null);
+      if (!this.active() || this.source?.source_ref.revision !== revision) return;
+      // A lost receipt can still have published the mention.
+      await this.mentions.load();
+      if (result?.mentions_limited && this.active() && this.source?.source_ref.revision === revision) {
+        this.mentions.limited();
+      }
     }, 1200);
   }
 
@@ -330,24 +357,28 @@ export class WikiNotesTab {
   }
 
   range(fact) {
+    const start = this.currentSource(fact);
+    return start < 0 ? null : this.rangeAt(start, start + fact.excerpt.length);
+  }
+
+  rangeAt(start, end) {
     const source = this.note?.source;
     if (!source || this.note.mode !== 'cards') return null;
-    const start = this.currentSource(fact);
-    if (start < 0) return null;
-    const end = start + fact.excerpt.length;
+    const words = source.body.slice(start, end);
     const candidates = [this.note.opening, ...this.note.list.querySelectorAll('.deck-card')];
     for (const node of candidates) {
       const state = this.passages.get(node), text = drawnText(node);
       if (!state?.current() || !text || start < state.bounds.start || end > state.bounds.end) continue;
-      for (let at = text.indexOf(fact.excerpt); at >= 0; at = text.indexOf(fact.excerpt, at + 1)) {
-        const excerpt = { text: fact.excerpt, start: at, end: at + fact.excerpt.length };
+      for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1)) {
+        const excerpt = { text: words, start: at, end: at + words.length };
         if (notebookSourceSpan(source.body, text, excerpt, state.bounds).start === start) {
           const range = rangeOf(node, excerpt.start, excerpt.end, { includeDelimiters: false });
           if (range?.getClientRects().length) {
             const { endContainer } = range;
             const last = endContainer.nodeType === 3 ? endContainer.parentElement : endContainer;
             const line = last.closest('.md-block');
-            return { node: line && node.contains(line) ? line : node, range };
+            const block = line && node.contains(line) ? line : null;
+            return { node: block ?? node, range, block, container: node, offset: at };
           }
         }
       }
@@ -411,7 +442,9 @@ export class WikiNotesTab {
 
   dispose() {
     this.abort.abort();
+    this.stopMentionChanges?.();
     this.sheet?.close();
+    this.mentions.dispose();
     this.note?.close();
     this.clearHighlight();
     this.doc.defaultView.clearTimeout(this.pauseTimer);

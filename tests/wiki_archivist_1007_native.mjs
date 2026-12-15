@@ -56,19 +56,19 @@ try {
   await page.getByRole('tab', { name: /^Knowledge/ }).click();
   await page.getByRole('button', { name: 'Unstaffed records', exact: true }).click();
   const rail = page.getByRole('complementary', { name: 'Wiki Contents' });
-  await rail.getByRole('button', { name: /^Alex Rivera/ }).click();
+  await rail.getByRole('link', { name: /^Alex Rivera/ }).click();
   const frame = page.locator('.wiki-page-body');
   await frame.getByText('No one keeps this wiki yet', { exact: true }).waitFor();
   assert(await frame.getByRole('button', { name: '✦ Tell keeper about Alex Rivera…' }).isDisabled());
   await rail.getByRole('button', { name: '‹ Wikis' }).click();
   await page.getByRole('button', { name: 'Rivera household', exact: true }).click();
-  await rail.getByRole('button', { name: /^Morgan Rivera/ }).click();
+  await rail.getByRole('link', { name: /^Morgan Rivera/ }).click();
   await frame.getByRole('heading', { name: 'Morgan Rivera', exact: true }).waitFor();
   const sharedTell = frame.getByRole('button', { name: / about Morgan Rivera…$/ });
   assert(await sharedTell.isDisabled(), 'a shared page cannot be sent as this topic’s subject');
   await frame.getByText('Tell is unavailable for pages from another topic.', { exact: true }).waitFor();
   report.checks.push('The reader and keeper can open the shared page, and Tell is disabled with an explanation');
-  const goToSam = () => rail.getByRole('button', { name: /^Sam Rivera/ }).click();
+  const goToSam = () => rail.getByRole('link', { name: /^Sam Rivera/ }).click();
   await goToSam();
   const tell = frame.getByRole('button', { name: '✦ Tell ' + contents.wiki.keeper.name + ' about Sam Rivera…', exact: true });
   const pressDuringRefresh = async (button, name) => {
@@ -86,7 +86,7 @@ try {
         return query.name === 'knowledge_page' && query.args.page_id === pageArgs.page_id;
       });
       await control({ method: 'wiki_archivist_refresh', wiki, name, operation_id: 'new-during-' + name });
-      await rail.getByRole('button', { name: new RegExp('^' + name) }).waitFor();
+      await rail.getByRole('link', { name: new RegExp('^' + name) }).waitFor();
       await sectionRead;
       keptWords = await button.evaluate((node, oldWords) => node.firstChild === oldWords, words);
     } finally {
@@ -126,7 +126,7 @@ try {
     await page.getByRole('tab', { name: /^Knowledge/ }).click();
     await page.getByRole('button', { name: 'Rivera household', exact: true }).click();
   }
-  await rail.getByRole('button', { name: /^Jordan Rivera/ }).click();
+  await rail.getByRole('link', { name: /^Jordan Rivera/ }).click();
   await frame.getByRole('button', { name: / about Jordan Rivera…$/ }).click();
   await sheet.getByRole('button', { name: 'Remove subject: Jordan Rivera' }).waitFor();
   await page.keyboard.press('Escape');
@@ -179,7 +179,7 @@ try {
   await card.waitFor({ state: 'hidden' });
   const offerArgs = { ...wikiArgs, request_page_id: pages['Sam Rivera'] };
   assert.equal((await view('knowledge_proposed', offerArgs)).count, 3);
-  await rail.getByRole('button', { name: 'Rivera household', exact: true }).click();
+  await rail.getByRole('link', { name: 'Rivera household', exact: true }).click();
   await goToSam();
   await rows.nth(2).waitFor();
   for (const row of await rows.all()) assert(await row.isChecked());

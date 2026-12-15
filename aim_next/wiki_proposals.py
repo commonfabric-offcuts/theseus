@@ -10,6 +10,7 @@ from .delivery import _now_ms
 from .dossier_feed import dossier_title
 from .invite import name_key
 from .knowledge import RECALL_SECONDS, _knowledge_names, _knowledge_text
+from .for_you_wiki_deadlines import COMMENT_FIELD, queue_deadline_notices
 from .knowledge_pages import _label, wiki_record_sections, wiki_value_condition, wiki_value_slot
 from .message_edit import reading, revision, withheld, words
 from .research_wikis import QUESTION_SECTION
@@ -46,6 +47,12 @@ PROPOSAL_FILTER = " AND f.state=:state AND " + PROPOSAL_LINK + PROPOSAL_PAGE_ACC
 # Start at the requested state so recorded history cannot lengthen the open queue scan.
 PROPOSAL_FROM = (" FROM knowledge_facts f INDEXED BY knowledge_workspace_recent"
                  + PROPOSAL_JOINS + " WHERE f.workspace_id=:workspace" + PROPOSAL_FILTER)
+PLACED_PROPOSAL_FILTER = (
+    PROPOSAL_JOINS
+    + " WHERE f.about=:page AND f.workspace_id=:workspace"
+    + " AND f.kind='fact' AND f.field IS NOT NULL AND f.section IS NOT NULL" + PROPOSAL_FILTER
+)
+PLACED_PROPOSALS = " FROM knowledge_facts f INDEXED BY knowledge_page_facts" + PLACED_PROPOSAL_FILTER
 PAGE_REQUEST_PROPOSALS = """
     AND EXISTS (
         SELECT 1 FROM messages request
@@ -86,7 +93,7 @@ SET_ASIDE_FROM = """
       AND f.workspace_id=:workspace AND f.state=:state AND
 """ + PROPOSAL_LINK + PROPOSAL_PAGE_ACCESS
 BATCH_FACTS = """
-    SELECT f.id,f.workspace_id,f.topic_id,f.revision,f.state,f.about,f.field,f.kind,f.section,f.subject,f.value,f.superseded_by,
+    SELECT f.id,f.workspace_id,f.topic_id,f.revision,f.state,f.about,f.field,f.kind,f.section,f.subject,f.value,f.superseded_by,f.date_ms,
            answer.target_id AS answer_target,
            link.fact_id IS NOT NULL AS in_wiki, spec.target_id AS page_spec,
            CASE WHEN spec.target_id IS NOT NULL THEN
@@ -632,6 +639,9 @@ class WikiProposals:
                     affected.extend(changes)
             db.execute("UPDATE knowledge_facts SET state='current',about=?,field=?,revision=revision+1 WHERE id=?",
                        (page_id, field, fact["id"]))
+            if (wiki["mode"] == "learns" and page_id is not None and field == COMMENT_FIELD
+                    and fact["kind"] != "question" and fact["date_ms"] is not None):
+                queue_deadline_notices(db, fact["id"], page_id, fact["date_ms"], now)
             revision = fact["revision"] + 1
             before = {"state": "proposed", "field": fact["field"]}
             after = {"state": "current", "field": field}
@@ -833,8 +843,11 @@ class WikiProposals:
         notes_scope, dossier_scope, table_scope = ("notes_page_id" in args, "dossier_id" in args, "table" in args)
         record_rows = False
         request_scope = "request_page_id" in args
-        if sum((notes_scope, dossier_scope, table_scope, request_scope)) > 1:
+        placement_scope = "placement" in args
+        if sum((notes_scope, dossier_scope, table_scope, request_scope, placement_scope)) > 1:
             raise Refusal("INVALID_ARGUMENT", "Choose one proposal scope")
+        if (placement_scope and set_aside) or ("fact_id" in args and not placement_scope):
+            raise Refusal("INVALID_ARGUMENT", "Use an open placement to find a proposed fact")
         if "task" in args and (not notes_scope or type(args["task"]) is not bool):
             raise Refusal("INVALID_ARGUMENT", "Use a boolean task filter with a Notes proposal scope")
         source = NOTES_PROPOSAL_FROM if notes_scope else PROPOSAL_FROM
@@ -872,6 +885,20 @@ class WikiProposals:
             view = reading.get()
             params["request_held_after"] = view.now - LIMITS["edit_hold_ms"] if view is not None and view.agent else None
             source += PAGE_REQUEST_PROPOSALS
+        if placement_scope:
+            placement = args["placement"]
+            if not isinstance(placement, dict) or placement.keys() != {"page_id", "section"}:
+                raise Refusal("INVALID_ARGUMENT", "Give an existing Wiki page and section")
+            page = self._wiki_frame_page(db, actor, wiki["id"], placement["page_id"])
+            section = _label(placement["section"], "Section")
+            answer["placement"] = {"page_id": page["id"], "section": section}
+            params.update(page=page["id"], section=section)
+            if "fact_id" in args:
+                params["focus"] = _identifier(args["fact_id"], "fact_id")
+                source = " FROM knowledge_facts f" + PLACED_PROPOSAL_FILTER + " AND f.id=:focus"
+            else:
+                source = PLACED_PROPOSALS
+            source += " AND f.section=:section"
         page_filter = "" if include_named else NO_NAMED_PAGES
         note = actor_kind = None
         if notes_scope:
@@ -891,7 +918,7 @@ class WikiProposals:
         if "cursor" in args:
             params["created_ms"], params["fact_id"] = args["cursor"]
             page_filter += PROPOSAL_AFTER
-        timed = notes_scope or dossier_scope or table_scope or request_scope or "query" in args
+        timed = notes_scope or dossier_scope or table_scope or request_scope or placement_scope or "query" in args
         if timed:
             deadline = time.monotonic() + RECALL_SECONDS
             db.set_progress_handler(lambda: time.monotonic() >= deadline, 250)

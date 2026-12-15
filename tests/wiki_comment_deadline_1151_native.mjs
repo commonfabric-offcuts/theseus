@@ -127,7 +127,7 @@ try {
   await dated.waitFor({ state: 'hidden' });
   await overview.locator('[data-section="Dates"] .wiki-timeline').getByRole('button', { name: datedWords, exact: true }).waitFor();
 
-  await page.locator('.wiki-contents-list').getByRole('button', { name: 'Tidal flow' }).click();
+  await page.locator('.wiki-contents-list').getByRole('link', { name: 'Tidal flow' }).click();
   const ordinary = page.locator('.wiki-page-body > .wiki-comment-deadline');
   await ordinary.getByRole('button', { name: label, exact: true }).waitFor();
   await ordinary.getByText(ordinaryWords, { exact: true }).waitFor();

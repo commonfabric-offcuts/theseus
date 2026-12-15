@@ -44,6 +44,8 @@ export class Element {
   get tagName() { return this.tag.toUpperCase(); }
   get text() { return this.textContent + this.children.map(node => typeof node === 'string' ? node : node.text).join(''); }
   get isConnected() { return Boolean(this.root) || Boolean(this.parent?.isConnected); }
+  get childElementCount() { return this.children.filter(node => typeof node === 'object').length; }
+  contains(node) { for (let item = node; item; item = item.parent) if (item === this) return true; return false; }
   get classList() {
     const names = () => this.className.split(' ').filter(Boolean), set = list => { this.className = list.join(' '); };
     return { add: (...add) => set([...names(), ...add.filter(name => !names().includes(name))]), remove: (...gone) => set(names().filter(name => !gone.includes(name))),

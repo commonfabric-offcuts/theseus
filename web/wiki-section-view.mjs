@@ -10,9 +10,10 @@ const dateInput = value => {
 };
 
 export class WikiSectionView {
-  constructor({ host, render, more, page, section, card, tellArchivist, canTellArchivist, keeperName, tellUnavailable, refresh,
-    controls, sentences, openPage, pressHold }) {
-    Object.assign(this, { host, render, more, page, section, card, tellArchivist, refresh, openPage, pressHold });
+  constructor({ host, render, beforePaint, questionControls, recoverQuestions, more, page, section, card,
+    tellArchivist, canTellArchivist, keeperName, tellUnavailable, refresh, controls, sentences, openPage, pressHold }) {
+    Object.assign(this, { host, render, beforePaint, questionControls, recoverQuestions, more, page, section,
+      card, tellArchivist, refresh, openPage, pressHold });
     const bar = this.node('div', 'wiki-view-bar');
     this.heading = this.node('h3', 'knowledge-small-caps', section);
     this.gear = this.node('div', 'wiki-view-gear');
@@ -90,11 +91,11 @@ export class WikiSectionView {
     return button;
   }
 
-  update(answer, append, current, backgroundRead) {
+  update(answer, append, current, backgroundRead, day) {
     const paint = () => {
       if (this.pendingPaint !== paint || this.dismissal.signal.aborted || !current()) return;
       if (this.pressHold?.within(this.host)) void this.pressHold.over().then(paint);
-      else this.paint(answer, append);
+      else this.paint(answer, append, day);
     };
     this.pendingPaint = paint;
     paint();
@@ -102,12 +103,11 @@ export class WikiSectionView {
     return this.sentences?.update(answer, append, backgroundRead);
   }
 
-  paint(answer, append) {
+  paint(answer, append, day) {
     const { view, items, next_cursor } = answer;
     const changed = this.view?.view_revision !== view.view_revision;
     const rows = append ? [...this.items, ...items] : items;
-    const now = view.kind === 'timeline' ? new Date() : null;
-    const today = now && Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const today = this.timelineDay = view.kind === 'timeline' ? day : null;
     const snapshot = JSON.stringify([view, rows, next_cursor, today]);
     if (snapshot !== this.snapshot) {
       this.snapshot = snapshot;
@@ -117,16 +117,20 @@ export class WikiSectionView {
       const active = this.host.ownerDocument.activeElement;
       const cardOpener = this.card.cardOpener;
       const recordCard = this.body.contains(cardOpener) && cardOpener.dataset.recordSubject;
-      const { factId, pageId, recordSubject } = this.body.contains(active) ? active.dataset : {};
+      const focused = this.body.contains(active) ? active : null;
+      const { factId, pageId, recordSubject } = focused?.dataset ?? {};
       this.render({
         host: this.body, view, items: rows, hasMore: Boolean(next_cursor), today,
         openFact: (id, opener, recordFields) => this.card.showCard(id, opener, false, null, { recordFields }),
         openPage: this.openPage,
         openSource: (source, opener) => this.card.openSource(source, opener),
         addSources: (host, sources) => this.card.addSources(host, sources),
+        questionControls: this.questionControls,
       });
       if (recordCard && !cardOpener.isConnected) this.card.closeCard();
-      if (factId || pageId || recordSubject) {
+      this.recoverQuestions?.(this.body);
+      if (focused?.isConnected) focused.focus({ preventScroll: true });
+      else if (factId || pageId || recordSubject) {
         const controls = this.body.querySelectorAll('[data-fact-id], [data-page-id], [data-record-subject]');
         [...controls].find(({ dataset }) => dataset.factId === factId && dataset.pageId === pageId
           && dataset.recordSubject === recordSubject)?.focus({ preventScroll: true });
@@ -145,7 +149,7 @@ export class WikiSectionView {
     const filter = view.filter;
     const dates = [filter.from_ms == null ? '' : 'from ' + dateInput(filter.from_ms),
       filter.through_ms == null ? '' : 'through ' + dateInput(filter.through_ms)].filter(Boolean).join(' ');
-    const summary = [view.kind === 'timeline' ? 'Dated facts and tasks' : 'All rows',
+    const summary = [view.kind === 'timeline' ? 'Dated facts, tasks, and open questions' : 'All rows',
       filter.field, filter.page_kind, dates].filter(Boolean).join(' · ');
     const details = [['Shows', summary], ['Order', orders[view.order]], ['Columns', view.columns.join(', ') || '—']];
     if (view.kind === 'table') details.push(['Layout', view.layout === 'list' ? 'List' : 'Table']);
