@@ -41,7 +41,8 @@ try {
   await press(link);
   const heading = frame.getByRole('heading', { name: 'Tidal flow', exact: true });
   await heading.waitFor();
-  const tabs = frame.getByRole('tablist', { name: 'Page sections' }).getByRole('tab');
+  const tablist = frame.getByRole('tablist', { name: 'Page sections' });
+  const tabs = tablist.getByRole('tab');
   assert.deepEqual(await tabs.allTextContents(), ['What it is', 'Evidence', 'Sources', 'Notes']);
   const panel = frame.getByRole('tabpanel');
   const definition = panel.locator('.wiki-section-prose').getByText('Tidal flow is the movement of water with the tides.');
@@ -55,7 +56,7 @@ try {
     intro = await control({ method: 'wiki_concept_move_intro', page: seeded.concept, section, intro });
     await read;
     await definition.waitFor();
-    assert.equal(await tabs.getByRole('tab', { name: 'What it is', exact: true }).getAttribute('aria-selected'), 'true');
+    assert.equal(await tablist.getByRole('tab', { name: 'What it is', exact: true }).getAttribute('aria-selected'), 'true');
   }
   await press(tabs.getByText('Evidence', { exact: true }));
   const evidence = panel.getByRole('table');
@@ -101,6 +102,7 @@ try {
   }
   await page.waitForFunction(id => document.activeElement.closest('[data-question-id]')?.dataset.questionId === id,
     seeded.contested);
+  await page.waitForURL(url => url.searchParams.get('wiki') === seeded.wiki);
   assert.deepEqual(faults, []);
   await page.screenshot({ path: join(output, 'digest-contested.png') });
   console.log(`Concept links, four tabs and digest choice passed in ${engine} at ${width} ${look}.`);

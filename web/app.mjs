@@ -5946,12 +5946,14 @@ async function openContestedWiki(topicId, wikiId, { question, current = () => tr
     await showTopicKnowledge();
     if (!here()) return;
     const frame = await topicKnowledge?.openWiki(wiki, null, false, here, false);
-    if (here() && frame?.active()) {
-      if (await frame.reviewContested(question, here) === false && here()) {
-        stayedWhy(question ? 'This question is no longer contested.' : 'There are no contested questions to review.');
-      }
+    if (!here() || !frame?.active()) return false;
+    const found = await frame.reviewContested(question, here);
+    if (!here() || !frame.active() || found === null) return false;
+    rememberWikiView(topicWikiTarget(topicId, wikiId), true);
+    if (!found) {
+      stayedWhy(question ? 'This question is no longer contested.' : 'There are no contested questions to review.');
     }
-    return Boolean(here() && frame?.active());
+    return true;
   } catch (error) {
     if (here()) stayedWhy(error.message || 'Couldn’t open the Wiki page.');
   }
