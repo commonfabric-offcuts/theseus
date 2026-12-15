@@ -2176,7 +2176,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             reason = options.divergence_reason or "REASON FOR A NEW SUBJECT"
             example += " --divergence-reason " + shlex.quote(reason)
         lines.extend([
-            "Fill in the choices and the default, then write your question on stdin.",
+            "Fill in the choices and the default. Keep your other flags and write your question on stdin.",
             "%s --asks %s --option '' --option '' --default '' -" % (example, shlex.quote(options.asks)),
             "The person can always press Other… and write their own answer.",
             'Use --open-answer "REASON" when only the person can supply the answer, such as a name or number.',
