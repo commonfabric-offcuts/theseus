@@ -12513,8 +12513,9 @@ async function openForYouWindow() {
         return openDestination({ kind: 'topic', id: item.topic_id, message: item.message_id,
           act: 'discussion-answer', choice: item.kind + ':' + item.ref }, item.topic_title, opener);
       }
+      // Saving a draft can remove the answer row that supplied the button.
       return openWikiDiscussion({ kind: item.kind, ref: item.ref, topicId: item.topic_id,
-        label: item.label, messageId: item.message_id }, opener);
+        label: item.label, messageId: item.message_id }, opener.isConnected ? opener : $('main'));
     },
     thumbAnswer: async item => {
       const source = await read('source', { source_ref: { kind: 'message', id: item.message_id } }, null, true, current);
