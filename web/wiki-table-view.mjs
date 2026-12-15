@@ -63,6 +63,7 @@ function renderRow(doc, columns, item, records, openFact, openPage) {
   link.type = 'button';
   const cells = new Map(item.cells.map(cell => [cell.column, cell]));
   if (records) {
+    row.dataset.wikiPictureRow = item.name;
     link.append(node(doc, 'span', item.name, 'wiki-record-name'));
     const detailColumn = columns.find(column => column.toLowerCase() !== 'status');
     const detail = cells.get(detailColumn)?.values.map(({ value }) => value).join(' · ');
