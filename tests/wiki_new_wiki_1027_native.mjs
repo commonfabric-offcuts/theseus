@@ -30,7 +30,7 @@ try {
   const desktop = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   const page = await desktop.newPage();
   await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
-  const reads = [], modules = [];
+  const reads = [], modules = [], wikiCreates = [];
   let leaving = false;
   const cancelLine = `Fetch API cannot load ${origin}/api/view due to access control checks.`;
   const trackErrors = browserPage => browserPage.on('pageerror', error => {
@@ -43,6 +43,10 @@ try {
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (path === '/api/view') reads.push(request.postDataJSON().name);
+    if (path === '/api/command') {
+      const command = request.postDataJSON();
+      if (command?.kind === 'wiki.create') wikiCreates.push(command.args);
+    }
     if (path.endsWith('/wiki-new-wiki.mjs')) modules.push(path);
   });
   const leave = async action => {
@@ -115,6 +119,8 @@ try {
   const settings = (await view('knowledge_wiki', { wiki_id: keeps.id })).wiki;
   assert.equal(settings.keeper_id, setup.research_agent.id);
   assert.equal(settings.keeps, 'Service dates and repair notes');
+  assert.equal(wikiCreates.at(-1)?.cadence, 'nightly');
+  assert.equal(settings.cadence, 'nightly');
   report.checks.push('The first Keeps Wiki starts with No one yet and can save a ready teammate as keeper');
 
   await openList();
