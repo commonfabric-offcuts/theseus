@@ -33,7 +33,7 @@ const agentTopics = [...topics, ...activity];
 const newWords = 'An edited note keeps its Broadsheet design.';
 const replyWords = 'A plain reply to the designed card.';
 const design = { family: 'broadsheet', palette: { ground: '#f2eee5', ink: '#271f1b', accent: '#892e2d' },
-  face: 'playfair-display', crop: 'whole', loudness: 1, seed: 42 };
+  face: 'playfair-display', crop: 'photo', loudness: 1, seed: 42 };
 const results = [];
 
 function contrast(first, second) {
