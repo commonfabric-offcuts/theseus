@@ -271,11 +271,15 @@ export class ResearchHomeSections {
     // A view this release can't draw yet shows as sentences, as the page itself does.
     const sentences = panel.kind === 'sentences' || !this.renderers[panel.kind];
     const args = { wiki_id: this.home.wikiId, page_id: this.page.id, section: panel.name };
-    if (!sentences && panel.kind === 'table') args.prefer_list = true;
+    const now = new Date();
+    const today = !sentences && panel.kind === 'timeline'
+      ? ((cursor ? panel.timelineDay : null) ?? Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) : null;
+    const kindArgs = today !== null ? { timeline_day_ms: today }
+      : !sentences && panel.kind === 'table' ? { prefer_list: true } : {};
     let settingChanged = false;
     const readPage = async next => {
       const response = await run(sentences ? 'knowledge_page' : 'knowledge_page_view',
-        next ? { ...args, cursor: next } : args);
+        { ...args, ...kindArgs, ...(next ? { cursor: next } : {}) });
       const isSection = sentences ? response.page.id === args.page_id :
         response.page_id === args.page_id && response.section === panel.name;
       if (!isSection) throw Error('The facts belong to another section.');
@@ -299,6 +303,7 @@ export class ResearchHomeSections {
         pages += 1;
       }
       const renderer = sentences ? null : await this.renderers[panel.kind]();
+      if (current() && renderer?.beforeViewPaint) await renderer.beforeViewPaint(this.home.doc);
       if (!current() || !await this.frame.canPaintWikiList(this.home.host, current)) return;
       const controls = renderer && panel.kind === 'checklist' ? this.checklistControls(panel, renderer) : null;
       if (controls?.holding()) {
@@ -306,8 +311,6 @@ export class ResearchHomeSections {
         return;
       }
       const view = response.view;
-      const now = new Date();
-      const today = view?.kind === 'timeline' ? Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) : null;
       const snapshot = JSON.stringify([view, items, next, today, controls?.snapshot?.()]);
       const changed = snapshot !== panel.snapshot;
       if (changed) {
@@ -322,6 +325,7 @@ export class ResearchHomeSections {
           openPage: id => this.home.openPage(id),
           actorName: id => this.frame.card.actorName(id),
           addSources: (host, sources) => this.frame.card.addSources(host, sources),
+          questionControls: today !== null ? fact => this.frame.questionAction(fact, true, this.page) : null,
         });
         else {
           if (!resetWikiProse(this.frame, panel.body, items, next, true)) {
@@ -333,9 +337,12 @@ export class ResearchHomeSections {
           appendWikiSentences(this.frame, panel.body, facts, { inlineDiscussions: Boolean(this.frame.discussions) });
           if (this.frame.discussions) this.pendingDiscussionCounts = Symbol();
         }
+        if (today !== null) this.frame.recoverQuestionActions(panel.body, true, this.page, panel.name);
         panel.snapshot = snapshot;
         if (opener?.dataset.recordSubject && !opener.isConnected) this.frame.card.closeCard(false);
-        if (factId || pageId || recordSubject) {
+        if (focused?.isConnected && panel.body.contains(focused) && this.home.doc.activeElement !== focused) {
+          focused.focus({ preventScroll: true });
+        } else if (factId || pageId || recordSubject) {
           const candidates = panel.body.querySelectorAll('[data-fact-id], [data-page-id], [data-record-subject]');
           [...candidates].find(control => control.dataset.factId === factId && control.dataset.pageId === pageId &&
             control.dataset.recordSubject === recordSubject && control.tagName === focused.tagName)
@@ -346,6 +353,7 @@ export class ResearchHomeSections {
       panel.pages = pages;
       panel.items = items;
       panel.cursor = next;
+      panel.timelineDay = today;
       panel.status.textContent = '';
       panel.more.hidden = !panel.cursor;
       panel.more.disabled = false;

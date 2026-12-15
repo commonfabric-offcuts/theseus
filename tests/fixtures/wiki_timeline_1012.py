@@ -15,7 +15,7 @@ def add_fact(command, page, key, words, date, sources=(), *, topic_id='t1', sect
     }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})["result"]
 
 
-def setup(command, path, day, keeper, actor):
+def setup(command, path, day, keeper, actor, *, long_rows=False):
     wiki = command("wiki.create", "timeline-wiki", {
         "name": "Harbor Plan", "purpose": "keeps", "keeper_id": keeper,
     }, {"topic_id": "t1"})["result"]["wiki_id"]
@@ -29,8 +29,10 @@ def setup(command, path, day, keeper, actor):
     add_fact(command, page, "prepare", "Prepare the pier", day + 2 * DAY)
     add_fact(command, page, "open", "Open the pier", day + 7 * DAY)
     for number in range(20):
-        add_fact(command, page, "followup-%d" % number, "Follow-up %02d" % number,
-                 day + (number + 10) * DAY)
+        words = "Follow-up %02d" % number
+        if long_rows:
+            words += " " + "Review the complete harbor inspection before reopening the quay. " * 2
+        add_fact(command, page, "followup-%d" % number, words, day + (number + 10) * DAY)
     command("knowledge.task_add", "timeline-task", {
         "subject": "Collect keys", "words": "Collect keys", "sources": [],
         "section": "Milestones", "date_ms": day + DAY,
@@ -60,3 +62,18 @@ def setup(command, path, day, keeper, actor):
         "section": "Milestones", "kind": "timeline", "order": "date",
     }, {"page_id": shared}, {"view_revision": 0})
     return {"page": page, "wiki": wiki, "keeper": keeper}
+
+
+def add_question(command, wiki, page, keeper):
+    topic = {"topic_id": "t1"}
+    source = command("message.post", "timeline-question-source", {
+        "body": "The bridge opening is still unconfirmed.", "divergence_reason": "Timeline question fixture",
+    }, topic)["result"]["message_id"]
+    proposal = command("knowledge.propose", "timeline-question", {
+        "subject": "Bridge opening", "words": "When does the bridge open?", "kind": "question",
+        "why": "The opening date is unknown", "source": {"kind": "message", "ref": source},
+        "placement": {"page_id": page, "field": "Milestone", "section": "Milestones"},
+    }, dict(topic, wiki_id=wiki), sender=keeper)["result"]
+    selection = {key: proposal[key] for key in ("fact_id", "fact_revision")}
+    return command("knowledge.record_proposed", "timeline-record-question", {"facts": [selection]},
+                   {"wiki_id": wiki})["result"]["facts"][0]

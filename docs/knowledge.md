@@ -1244,6 +1244,15 @@ Setting and reading a view authorise the page's outcome. A Table also
 authorises its Wiki and checks each member's origin outcome before paging.
 Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
+On a Timeline, `timeline_day_ms` opts into open questions in the section.
+Pass the reader's calendar day as UTC midnight in milliseconds and reuse it
+when continuing a page. Open questions sort at the present boundary before
+facts dated that day in earliest-first order. Date bounds still filter dated
+facts and the field filter applies to questions as well. A Timeline cursor
+with questions records both the view revision and the day. Dated Timeline
+rows include their `validation_status`. A Wiki question can be answered with
+`knowledge.supersede` and an optional `date_ms` for the new fact. Saving
+the answer writes its date, placement, and answers link together.
 
 A List shows each subject with its Status chip, other visible values, and
 up to two recent disputed facts. Press the row to open its Wiki page or
