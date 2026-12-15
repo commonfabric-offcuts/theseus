@@ -1099,8 +1099,9 @@ class FullDeploy(Restarting):
             backup.inspect(str(corrupt), expected_digest=damaged['bundle_digest'])
         fresh = []
 
-        def take(_config, destination, verify, candidate=None, *, database=None):
+        def take(_config, destination, verify, candidate=None, *, database=None, expected_profile=None):
             self.assertTrue(verify)
+            self.assertEqual(expected_profile.db_path, database)
             if candidate is not None:
                 return subprocess.CompletedProcess([], 0, '{"skip":"schema_change"}', '')
             made = fixture.backup(name=destination)
