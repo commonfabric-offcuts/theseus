@@ -1,4 +1,4 @@
-import { timingCall } from './action-timing.mjs';
+import { SharedReadTiming, timingCall } from './action-timing.mjs';
 import { POSITION_FORMAT, offeredPositionFormat, expandPositions } from './dossier-positions.mjs';
 
 const pictureTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
@@ -502,7 +502,8 @@ export class Api {
     timingCall(timing, 'count', 'requests');
     const fields = { request: request ?? null, operation };
     // Only this opaque identity may match a ResourceTiming entry. No URL is recorded.
-    const url = request ? path + '?__aim_timing=' + encodeURIComponent(request) : path;
+    const tagged = request && timingCall(timing, 'wantsResourceTag') !== false;
+    const url = tagged ? path + '?__aim_timing=' + encodeURIComponent(request) : path;
     if (path === '/api/view') timingCall(timing, 'mark', 'followup_read', fields);
     timingCall(timing, 'mark', 'fetch_dispatch', fields);
     if (path === '/api/view') this.openingTiming?.starAttempt?.(data.name);
@@ -534,7 +535,7 @@ export class Api {
     }
     timingCall(timing, 'mark', 'response_decoded', fields);
     try {
-      const exact = request && globalThis.performance?.getEntriesByName?.(new URL(url, globalThis.location?.href).href, 'resource');
+      const exact = tagged && globalThis.performance?.getEntriesByName?.(new URL(url, globalThis.location?.href).href, 'resource');
       if (exact?.length === 1 && exact[0].requestStart > 0 && exact[0].fetchStart > 0)
         timingCall(timing, 'mark', 'resource_stall', { ...fields, duration_ms: Math.max(0, exact[0].requestStart - exact[0].fetchStart) });
     } catch { /* Missing/evicted entries are unavailable, never estimated. */ }
@@ -555,9 +556,10 @@ export class Api {
   }
   command(envelope, options) {
     const saved = JSON.parse(JSON.stringify(envelope));
-    this.invalidateViews();
+    const changesContent = saved.kind !== 'performance.record';
+    if (changesContent) this.invalidateViews();
     return this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing,
-      { current: options?.whileBusy }).finally(() => this.invalidateViews());
+      { current: options?.whileBusy }).finally(() => { if (changesContent) this.invalidateViews(); });
   }
   // Readers already waiting may finish. A new reader must not join a view
   // sent before a write or before the page heard about a relevant commit.
@@ -584,21 +586,25 @@ export class Api {
       ? { ...args, position_format: POSITION_FORMAT } : args;
     const { signal, timing, whileBusy, readClass, openingTrigger, batch } = options ?? {};
     const data = { name, args: query };
-    // Keep individual timing, busy ownership and Deadline's contact tracking.
-    const read = timing || whileBusy || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
+    const observingTeam = name === 'workspace_team';
+    // Keep busy ownership, Deadline's contact tracking and other individual timings.
+    const read = (timing && !observingTeam) || whileBusy || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
-      : this.shareView(data, readClass, signal, openingTrigger);
+      : this.shareView(data, readClass, signal, openingTrigger, timing);
     return positions ? read.then(expandPositions) : read;
   }
 
-  shareView(data, readClass, signal, openingTrigger) {
+  shareView(data, readClass, signal, openingTrigger, timing) {
     const key = JSON.stringify([this.peopleCheckVersion, this.token, readClass || 'foreground', data], orderedViewArgs);
     let flight = this.viewsInFlight.get(key);
     if (!flight) {
       const controller = new AbortController();
       const forget = () => { if (this.viewsInFlight.get(key) === next) this.viewsInFlight.delete(key); };
-      const next = { controller, forget, readers: 0, settled: false };
-      next.answer = this.request('/api/view', data, { readClass, openingTrigger, signal: controller.signal }).finally(() => {
+      const observation = data.name === 'workspace_team' ? new SharedReadTiming() : null;
+      const next = { controller, forget, readers: 0, settled: false, observation };
+      next.answer = this.request('/api/view', data, {
+        readClass, openingTrigger, signal: controller.signal, timing: observation,
+      }).finally(() => {
         next.settled = true;
         forget();
       });
@@ -628,8 +634,14 @@ export class Api {
       };
       signal?.addEventListener('abort', abort, { once: true });
       flight.answer.then(answer => {
-        if (finish()) resolve(flight.readers ? structuredClone(answer) : answer);
-      }, error => { if (finish()) reject(error); });
+        if (!finish()) return;
+        if (timing) timingCall(flight.observation, 'apply', timing);
+        resolve(flight.readers ? structuredClone(answer) : answer);
+      }, error => {
+        if (!finish()) return;
+        if (timing) timingCall(flight.observation, 'apply', timing);
+        reject(error);
+      });
     });
   }
 

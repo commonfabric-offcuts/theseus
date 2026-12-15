@@ -1,3 +1,4 @@
+import { finishPaint, finishUnpainted, timingCall } from './action-timing.mjs';
 import { busyCode } from './api.mjs';
 import { readFailure } from './freshness.mjs';
 import { openMessageMenu, copyText, copyLinkWithNotice } from './message-menu.mjs';
@@ -324,8 +325,17 @@ export class OutlineMenus {
     if (handles.route?.kind === 'topic' && handles.route.id === item.topic_id && handles.dossierMenuChoice &&
         await handles.dossierMenuChoice(item.id, key, label, row) !== false) return;
     if (['star', 'fold'].includes(key)) {
-      await this.commands.message(handles, item, key, label);
-      if (this.outline.handles === handles) { this.notice('Saved.'); handles.menuChanged?.(); this.outline.dossiers.refresh(); } return;
+      const timing = key === 'fold' && label !== 'Unfold' ? timingCall(handles, 'beginTiming', 'fold') : null;
+      try {
+        await this.commands.message(handles, item, key, label, timing);
+        if (this.outline.handles === handles) {
+          this.notice('Saved.');
+          handles.menuChanged?.();
+          this.outline.dossiers.refresh();
+          finishPaint(timing, 'fold_dom');
+        }
+      } finally { finishUnpainted(timing, 'fold_dom'); }
+      return;
     }
     if (key === 'Mark read' || key === 'Mark unread') return handles.markMenu(item, key === 'Mark unread');
     return this.outline.open({ kind: 'topic', id: item.topic_id, message: item.id, land: true, ...dossierMenuRoute(key) }, row.title);
