@@ -133,7 +133,7 @@ echo "CARRIED $ITEM $(date '+%-I:%M %p'): $NEW on $BR"
 [ "$PREPARE_ONLY" = no ] || exit 0
 mkdir -p "$F/comparisons" || exit 6
 comparison=$(mktemp -d "$F/comparisons/compare-XXXXXXXX") || exit 6
-step "$comparison" node-suite "" /usr/bin/python3 -I "$K/../lane_lock.py" run --label "$ITEM approved Node comparison" -- \
+step "$comparison" node-suite "" /usr/bin/python3 -I "$K/../lane_lock.py" run --priority --label "$ITEM approved Node comparison" -- \
     /usr/bin/python3 -I "$K/compare_ordinary.py" "$F" "$comparison/node-suite-tap" --early
 RC=$?
 tail -5 "$comparison/node-suite.out"
