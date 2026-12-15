@@ -240,3 +240,22 @@ test('1210 samples only the receiving dossier in a long feed and uses its pre-pa
   f.draw();
   assert.equal(order(f)[0], 'd0', 'leaving the viewport restores the saved order');
 });
+
+test('1210 an explicit jump releases even a visible New line held on its own', () => {
+  const f = reading(), state = stackState(f.list);
+  const line = f.doc.createElement('div');
+  line.dataset.line = 'new';
+  line.getBoundingClientRect = () => ({ top: 100, bottom: 124, height: 24 });
+  f.list.append(line);
+  state.newLine = line;
+  f.doc.defaultView = { innerHeight: 800 };
+  for (const section of state.sections.values())
+    section.getBoundingClientRect = () => ({ top: 810, bottom: 890, height: 80 });
+  const incoming = message('arrival', 5, 'a');
+  holdVisibleReplyPlaces(f.list, new Set([incoming.id]), new Map([...f.messages, [incoming.id, incoming]]), f.card, 'reader');
+  assert.equal(state.replyPlaces.size, 0);
+  assert.equal(state.replyLineHeld, line);
+  assert.equal(releaseReplyPlaces(f.list, { offscreen: true }), false);
+  assert.equal(releaseReplyPlaces(f.list), true);
+  assert.equal(state.replyLineHeld, null);
+});

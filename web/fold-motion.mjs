@@ -172,7 +172,7 @@ export function quietDossierMotion(list, change, { leaving = [], returning = [],
 
 // Snapshot before the live paint moves any cards into the Record.
 export function captureRecordFolds(list, cards, candidates, roots, {
-  scroller = null, rootOf = node => node.closest('.reply-stack')?.dataset.stack, motion = true,
+  scroller = null, rootOf = node => node.closest('.reply-stack')?.dataset.stack, motion = true, preferred = null,
 } = {}) {
   const doc = list.ownerDocument, view = doc.defaultView;
   if (!view?.requestAnimationFrame || !roots.size) return null;
@@ -201,12 +201,13 @@ export function captureRecordFolds(list, cards, candidates, roots, {
     if (!parents.has(parent)) parents.set(parent, [...parent.children]);
     rows.set(node, { rect, ghost: inView(rect) ? node.cloneNode(true) : null });
   }
-  return { list, doc, view, anchors, parents, rows, reduced };
+  return { list, doc, view, anchors, parents, rows, reduced, preferred };
 }
 
-export function recordFoldAnchor({ list, anchors }, folded = new Set()) {
+export function recordFoldAnchor({ list, anchors, preferred }, folded = new Set()) {
   const stays = anchors.filter(({ node }) => !folded.has(node.dataset.id) && list.contains(node) && box(node)?.height > 0);
-  return stays.reduce((newest, saved) => saved.seq > (newest?.seq ?? 0) ? saved : newest, null) ?? stays[0];
+  return stays.find(saved => saved.node === preferred) ??
+    stays.reduce((newest, saved) => saved.seq > (newest?.seq ?? 0) ? saved : newest, null) ?? stays[0];
 }
 
 export function recordToggle(doc) {

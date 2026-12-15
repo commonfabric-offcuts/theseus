@@ -2674,6 +2674,8 @@ function jumpToNewAbove(list, entry) {
   if (topicAgents && !closeTopicAgents(false)) return;
   const state = stackState(list);
   if (state.replyPlaces?.size || state.replyLineHeld) {
+    recordFoldEnd?.();
+    recordFoldEnd = null;
     releaseTopArrivals(false, true);
     roomy?.(); roomy = null;
     anchorHold = listEndHold = null;
@@ -3053,6 +3055,7 @@ function beforeRecordArrival(ids, interaction = null) {
   recordFoldEnd?.();
   recordFoldEnd = null;
   const list = $('messages'), state = stackState(list), source = views, gesture = readingGesture, roots = new Set();
+  holdVisibleReplyPlaces(list, ids, views.messages, id => messageEntries.get(id), bootstrap.actor);
   for (const id of ids) {
     const item = views.messages.get(id);
     if (item?.stack_position?.root_id) roots.add(item.stack_position.root_id);
@@ -3062,9 +3065,10 @@ function beforeRecordArrival(ids, interaction = null) {
     const candidates = [...list.querySelectorAll('[data-id][data-seq], .dossier-cover, .stack-earlier')]
       .filter(node => !node.closest('[hidden], .record-fold-space') &&
         (node.dataset.id === undefined || messageEntries.get(node.dataset.id) === node));
-    before = captureRecordFolds(list, entries(list), candidates, roots);
+    const divider = state.replyLineHeld;
+    before = captureRecordFolds(list, entries(list), divider ? [divider, ...candidates] : candidates, roots, { preferred: divider });
   }
-  return { ids, before, roots, source, gesture, nearBottom: !interaction && feedDistance() <= 120,
+  return { ids, before, roots, source, gesture, nearBottom: !interaction && !state.replyLineHeld && feedDistance() <= 120,
     prior: new Set([...roots].flatMap(id => [...state.arrivalFolds.get(id)?.ids ?? []])) };
 }
 
@@ -3268,7 +3272,9 @@ function watchListAnchor() {
     if (actionFrame) cancelAnimationFrame(actionFrame);
     if (observedFrame) cancelAnimationFrame(observedFrame);
     if (replyOrderRest !== null) window.clearTimeout(replyOrderRest);
-    releaseReplyPlaces(list);
+    const state = stackState(list);
+    state.replyPlaces?.clear();
+    state.replyLineHeld = null;
     anchorActing = false; anchorHold = null; listEndHold = null;
     clearWritingPlace();
     trimWritingRooms(true);
@@ -3350,12 +3356,17 @@ function loadedAfter(list, before, last) {
 // where it is once nothing holds it (TopicViews.held).
 function placeLine() {
   const list = $('messages'), state = stackState(list);
-  if (!state.replyLineHeld || !views.held || !views.line) {
+  if (!state.replyLineHeld || !views.held || state.newLineSource !== views.line?.id) {
     state.replyLineHeld = null;
     state.newLine = placeNewLine(list, lineSeq(list, views.line?.seq ?? null), document,
       (views.dossierPaging || views.olderCursor !== null) ? () => run(loadToUnread) : null, views.line?.sent_ms ?? null, views.held);
+    state.newLineSource = views.line?.id;
   }
   paintFoldedNames(list, views.messages);
+}
+function placeLineAfresh() {
+  stackState($('messages')).replyLineHeld = null;
+  views.placeAfresh();
 }
 const messageCards = {
   create(item) {
@@ -3915,7 +3926,7 @@ function paintViews(kind, reactionId = null) {
   }
   const paint = () => keepListAnchor(() => {
   if (kind === 'messages') {
-    holdVisibleReplyPlaces($('messages'), arrivalsForFeed, views.messages, id => messageEntries.get(id), bootstrap.actor);
+    if (!recordArrival) holdVisibleReplyPlaces($('messages'), arrivalsForFeed, views.messages, id => messageEntries.get(id), bootstrap.actor);
     topicAgents?.page?.topicRoster?.paintFirst();
   }
   const reading = kind === 'messages' ? readingLatest($('messages'), id => messageEntries.get(id)) : null;
@@ -5883,7 +5894,7 @@ async function thumbMessage(item, on, said = null) {
     if (on && receipt.recorded && receipt.status === 'committed' && receipt.result.message_id === item.id &&
         topic.kind === 'topic' && views === sourceViews && epoch === listAccessEpoch &&
         sourceViews.settleDossierMessage(item.id, revision)) feed?.updateReading([item.id]);
-    views.placeAfresh();
+    placeLineAfresh();
     if (commitReload) run(commitReload);
   }
   return receipt;
@@ -6392,7 +6403,7 @@ async function toggleMark() {
   // An explicit Mark read places the New line afresh, wherever the oldest
   // unread message now is, or, with nothing left unread, lets it fade where it
   // is; a read that fails is owed, as after any commit.
-  if (receipt?.status === 'committed' && state.marked) { views.placeAfresh(); if (commitReload) run(commitReload); }
+  if (receipt?.status === 'committed' && state.marked) { placeLineAfresh(); if (commitReload) run(commitReload); }
   if (!registry.isSourceCurrent(p)) return;
   if (receipt?.error?.code === 'REVISION_CONFLICT') {
     reader.notice(`This message's mark changed in another tab or device: it is ${marks.state(ref.id)?.marked ? 'marked unread' : 'not marked unread'} now. Nothing was changed.`);
@@ -7067,7 +7078,7 @@ async function markFromMenu(messageId, marked) {
     else markRefused(messageId, marked, { error });
     return;
   }
-  if (receipt?.status === 'committed' && !marked) { views.placeAfresh(); if (commitReload) run(commitReload); }
+  if (receipt?.status === 'committed' && !marked) { placeLineAfresh(); if (commitReload) run(commitReload); }
   if (receipt?.status !== 'committed') markRefused(messageId, marked, { receipt });
 }
 // A mark from a card's menu that Theseus answered without taking: said with
@@ -9434,7 +9445,7 @@ async function initialize() {
     if (changedReading) queueReadingPaint(id);
     if (forReader === false && views.line?.id === id && !marks?.state(id)?.marked) {
       views.line = null;
-      views.placeAfresh();
+      placeLineAfresh();
       placeLine();
       run(loadUnread);
     }

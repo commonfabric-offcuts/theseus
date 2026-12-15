@@ -117,18 +117,20 @@ try {
             top: node.getBoundingClientRect().top, after: node.previousElementSibling?.dataset.stack,
           }));
           await line.waitFor();
-          await line.evaluate(node => window.scrollBy({ top: node.getBoundingClientRect().top - 120, behavior: 'instant' }));
+          const lineTarget = scenario === 'new-line-scroll' ? 120 : height - 170;
+          await line.evaluate((node, y) => window.scrollBy({ top: node.getBoundingClientRect().top - y, behavior: 'instant' }), lineTarget);
           const before = observations.beforeLine = await linePlace();
           assert.equal(before.after, high, 'the visible New line starts below the one unread dossier');
-          near(before.top, 120, 'the New line starts inside the screen');
+          near(before.top, lineTarget, 'the New line starts inside the screen');
           const beforeReading = await measure();
           assert.ok(beforeReading.low < height, 'the dossier below the New line is also visible');
           const reply = await post('arrival', 'The reply has its own unread mark.', low);
           await dossier(low).locator(`[data-id="${reply}"]`).first().waitFor({ state: 'attached' });
           const held = observations.heldLine = await linePlace();
+          observations.afterReading = await measure();
           near(held.top, before.top, 'a live reply does not move the visible New line');
           assert.equal(held.after, high, 'the New line remains above the held dossier');
-          near((await measure()).low, beforeReading.low, 'the text beneath the visible New line holds');
+          near(observations.afterReading.low, beforeReading.low, 'the text beneath the visible New line holds');
           if (scenario === 'new-line-scroll') {
             await line.evaluate(node => window.scrollBy({ top: node.getBoundingClientRect().bottom + 18, behavior: 'instant' }));
             await page.waitForFunction(id => document.querySelector('#messages > [data-line="new"]')?.previousElementSibling?.dataset.stack === id, low);

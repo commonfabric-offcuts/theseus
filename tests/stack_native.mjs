@@ -3701,17 +3701,6 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       return box.height>0 && box.bottom>0 && box.top<innerHeight})()`), 'dossier is visible before the reply arrives');
   };
 
-  const openLatestOrderReply = async (p, input, id) => {
-    const target = words(id);
-    for (let attempt = 0; attempt < 3 && await readerOn(p) === null; attempt++) {
-      await centre(p, target);
-      await twoFrames(p);
-      await press(p, input, target);
-      await twoFrames(p);
-    }
-    await until(async () => (await readerOn(p))?.startsWith('Item 731 b4'), 'the latest reply opens in the Reader');
-  };
-
   // A reply changes the saved order. The current feed holds a visible dossier
   // in place, and reopening reads the saved order.
   for (const device of ['laptop', 'phone', 'phone-375', 'phone-320']) for (const theme of ['light', 'dark']) {
@@ -3797,6 +3786,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         // An archive on a second device and an incoming reply return B to the top.
         await archive('archive', ids.b, await boundary());
         await until(async () => (await positionIn(topic, ids.b)).below, 'archive is recorded');
+        await until(() => p.evaluate(`!document.querySelector('#messages > .reply-stack[data-stack="${ids.b}"]')?.getClientRects().length`),
+          'the page places B below its closed archive before the returning reply');
         await post('b3', 'b');
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.b3))}))`), 'the returning reply is drawn');
         await becomes(order, [ids.b, ids.c, ids.a], 'reawakened B returns to the top');
@@ -3809,7 +3800,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await p.close(); p = await open(key + '-returned-order', device, topic, ids.b, '', query);
         await dossierTheme(p, theme);
         await becomes(order, [ids.b, ids.a, ids.c], 'reopening reads the saved order of both replies');
-        await openLatestOrderReply(p, input, ids.b4);
+        const url = facts.origin + '/?' + new URLSearchParams({ topic, message: ids.b4 });
+        await p.send('Page.navigate', { url });
+        await until(async () => (await readerOn(p))?.startsWith('Item 731 b4'), 'the latest reply opens through its Reader link');
         await centre(p, '#reader-star'); await press(p, input, '#reader-star');
         await until(async () => (await actsOf(topic, ids.b4))?.starred === true, 'native star is recorded');
         for (const selector of ['#reader-star', '#reader-aside']) {
