@@ -22,6 +22,7 @@ from .delivery import _now_ms
 from .dossier_feed import addressed_open_roots, dossier_title, public_open_roots
 from .for_you_checks import check_confirmations, checking_key, checking_records, pending_checks, wait_order
 from .for_you_releases import acknowledge_release, release_notice_words, release_notices
+from .for_you_wiki_deadlines import acknowledge_deadline, deadline_notices, deadline_zone
 from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
 from .message_edit import current_words, edited, mark, plain, revision, withheld, words
 from .outcome_asks import record_asks_read
@@ -641,10 +642,23 @@ class Team(TeamOutputs):
 
     def _team_agent_wait_page(self, db, actor, rows, cursor, describe=None, *, for_you=False):
         candidates = [row for row in rows if cursor is None or row["position"] > cursor][:7]
-        roots = self._team_agent_titles(db, actor, list(dict.fromkeys(row["root_id"] for row in candidates[:6])))
+        roots = self._team_agent_titles(db, actor, list(dict.fromkeys(
+            row["root_id"] for row in candidates[:6] if "deadline" not in row)))
         budget = LIMITS["summary_utf8_bytes"] // 3
         items = []
         for row in candidates[:6]:
+            if "deadline" in row:
+                deadline = row["deadline"]
+                item = {"root_id": deadline["page_id"], "topic_id": deadline["topic_id"],
+                        "workspace_id": deadline["workspace_id"], "title": deadline["page_name"],
+                        "wait": {"kind": "wiki_deadline", "sent_ms": deadline["starts_ms"]},
+                        "wiki_deadline": {key: deadline[key] for key in ("id", "wiki_id", "page_id", "date_ms", "fact_id")}}
+                size = len(_json(plain(item)).encode("utf-8")) + 1
+                if size > budget and items:
+                    break
+                items.append(item)
+                budget -= size
+                continue
             notice = row.get("notice")
             if notice:
                 source = notice
@@ -703,6 +717,10 @@ class Team(TeamOutputs):
         release_only = args.get("release_only", False)
         if type(release_only) is not bool or (release_only and not releases):
             raise Refusal("INVALID_ARGUMENT", "Release-only reads need release notices")
+        deadlines = args.get("wiki_deadlines", False)
+        if (type(deadlines) is not bool or (deadlines and (not releases or release_only))
+                or ("deadline_time_zone" in args and not deadlines)):
+            raise Refusal("INVALID_ARGUMENT", "Wiki deadlines belong to the release-aware For you window")
         excluded = _identifier(args["exclude_root"], "exclude_root") if "exclude_root" in args else None
         excluded_workspace = (_identifier(args["exclude_workspace_id"], "exclude_workspace_id")
                               if "exclude_workspace_id" in args else None)
@@ -769,6 +787,9 @@ class Team(TeamOutputs):
                          "confirmed_ms": confirmation[0] if confirmation else None})
         wait_count = len(rows)
         elsewhere_releases = 0
+        elsewhere_deadlines = 0
+        deadline_count = 0
+        deadline_refresh = None
         if releases:
             for notice in release_notices(db, actor):
                 scope = notice["shipping_workspace_id"] or notice["workspace_id"]
@@ -779,6 +800,22 @@ class Team(TeamOutputs):
                     continue
                 rows.append({"root_id": notice["root_id"], "topic_id": notice["topic_id"], "notice": notice,
                              "position": (-notice["sent_ms"], 1, -notice["item"])})
+            if deadlines:
+                zone = deadline_zone(args.get("deadline_time_zone", "UTC"))
+                for notice in deadline_notices(db, actor, zone):
+                    scope = notice["workspace_id"]
+                    if scope == excluded_workspace:
+                        continue
+                    delay = notice["refresh_in_ms"]
+                    deadline_refresh = delay if deadline_refresh is None else min(deadline_refresh, delay)
+                    if not notice["visible"]:
+                        continue
+                    if workspace is not None and scope != workspace:
+                        elsewhere_deadlines += 1
+                        continue
+                    rows.append({"root_id": notice["page_id"], "deadline": notice,
+                                 "position": (-notice["starts_ms"], 2, -notice["position"])})
+                    deadline_count += 1
         rows.sort(key=lambda row: row["position"])
         cursor = args.get("cursor")
         if cursor is not None:
@@ -809,12 +846,18 @@ class Team(TeamOutputs):
         page = self._team_agent_wait_page(db, actor, rows, cursor, describe, for_you=True)
         if releases:
             page["count"] = wait_count
+            if deadlines:
+                page["wiki_deadline_count"] = deadline_count
+                if deadline_refresh is not None:
+                    page["wiki_deadline_refresh_in_ms"] = deadline_refresh
         elif page["next_cursor"] is not None:
             page["next_cursor"] = -page["next_cursor"][0]
         if workspace is not None:
             page["elsewhere"] = elsewhere
             if releases:
                 page["elsewhere_releases"] = elsewhere_releases
+                if elsewhere_deadlines:
+                    page["elsewhere_deadlines"] = elsewhere_deadlines
         page.update(self._for_you_checking_page(db, actor, checking, check_cursor))
         if (not release_only and "cursor" not in args and "checking_cursor" not in args
                 and self._actor_kind(db, actor) == "human"):
@@ -824,6 +867,9 @@ class Team(TeamOutputs):
 
     def _command_for_you_release_ack(self, db, actor, envelope):
         return acknowledge_release(self, db, actor, envelope)
+
+    def _command_for_you_wiki_deadline_ack(self, db, actor, envelope):
+        return acknowledge_deadline(self, db, actor, envelope)
 
     def _for_you_check_target(self, db, actor, envelope):
         if set(envelope["target"]) != {"ask_id"} or envelope["args"]:

@@ -10,6 +10,7 @@ from .delivery import _now_ms
 from .dossier_feed import dossier_title
 from .invite import name_key
 from .knowledge import RECALL_SECONDS, _knowledge_names, _knowledge_text
+from .for_you_wiki_deadlines import COMMENT_FIELD, queue_deadline_notices
 from .knowledge_pages import _label, wiki_record_sections, wiki_value_condition, wiki_value_slot
 from .message_edit import reading, revision, withheld, words
 from .research_wikis import QUESTION_SECTION
@@ -86,7 +87,7 @@ SET_ASIDE_FROM = """
       AND f.workspace_id=:workspace AND f.state=:state AND
 """ + PROPOSAL_LINK + PROPOSAL_PAGE_ACCESS
 BATCH_FACTS = """
-    SELECT f.id,f.workspace_id,f.topic_id,f.revision,f.state,f.about,f.field,f.kind,f.section,f.subject,f.value,f.superseded_by,
+    SELECT f.id,f.workspace_id,f.topic_id,f.revision,f.state,f.about,f.field,f.kind,f.section,f.subject,f.value,f.superseded_by,f.date_ms,
            answer.target_id AS answer_target,
            link.fact_id IS NOT NULL AS in_wiki, spec.target_id AS page_spec,
            CASE WHEN spec.target_id IS NOT NULL THEN
@@ -632,6 +633,9 @@ class WikiProposals:
                     affected.extend(changes)
             db.execute("UPDATE knowledge_facts SET state='current',about=?,field=?,revision=revision+1 WHERE id=?",
                        (page_id, field, fact["id"]))
+            if (wiki["mode"] == "learns" and page_id is not None and field == COMMENT_FIELD
+                    and fact["kind"] != "question" and fact["date_ms"] is not None):
+                queue_deadline_notices(db, fact["id"], page_id, fact["date_ms"], now)
             revision = fact["revision"] + 1
             before = {"state": "proposed", "field": fact["field"]}
             after = {"state": "current", "field": field}
