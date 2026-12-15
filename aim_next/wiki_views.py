@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 
 from .contract import Refusal, _bounded_page, _identifier, _json, _page_size, _revision
 from .delivery import _now_ms
@@ -10,10 +12,12 @@ from .knowledge_pages import WIKI_ANSWER, _label, _wiki_date, wiki_record_key
 from .wiki_recording import require_page_recording
 
 
-VIEW_ORDERS = {"timeline": ("date", "reverse_date"), "table": ("position", "name"),
-               "checklist": ("due", "recent")}
-VIEW_FILTERS = {"timeline": {"field", "from_ms", "through_ms"}, "table": {"page_kind"},
-                "checklist": {"owner_id", "done"}}
+DATE_ORDERS = ("date", "reverse_date")
+DATE_FILTERS = {"field", "from_ms", "through_ms"}
+VIEW_ORDERS = {"timeline": DATE_ORDERS, "table": ("position", "name"),
+               "checklist": ("due", "recent"), "chart": DATE_ORDERS}
+VIEW_FILTERS = {"timeline": DATE_FILTERS, "table": {"page_kind"},
+                "checklist": {"owner_id", "done"}, "chart": DATE_FILTERS}
 MAX_COLUMNS = 8
 CELL_VALUES = 3
 DISPUTED_VALUES = 2
@@ -33,11 +37,45 @@ TASK_OWNER_FILTER = """
     EXISTS (SELECT 1 FROM knowledge_links l
             WHERE l.fact_id=f.id AND l.rel='task_owner' AND l.target_kind='actor' AND l.target_id=:owner_id)
 """
+_CURRENCY = r"[$€£¥]"
+_UNIT_SUFFIX = r"(?:%|°[CF]|[^\W\d_]+(?:[·/][^\W\d_]+)*)"
+_CHART_UNIT = re.compile(rf"{_CURRENCY}|{_UNIT_SUFFIX}")
+_AMOUNT = re.compile(
+    rf"(?P<sign>[+-]?)(?:(?P<currency>{_CURRENCY})[ \t]*(?P<currency_sign>[+-]?))?"
+    rf"(?P<amount>(?:(?:[0-9]{{1,3}}(?:,[0-9]{{3}})+|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+))"
+    rf"(?:[ \t]*(?P<unit>{_UNIT_SUFFIX}))?"
+)
+CHART_FACTS = """
+    FROM knowledge_facts f INDEXED BY knowledge_page_facts
+    WHERE f.about=:page AND f.state IN ('current','proposed')
+      AND f.section=:section AND f.workspace_id=:workspace AND f.kind='fact'
+      AND f.date_ms BETWEEN :from_ms AND :through_ms
+      AND CASE WHEN f.state='proposed' AND f.field IS NOT NULL
+               THEN actor_name_key(f.field) ELSE f.field END=:field
+      AND (f.state='current' OR EXISTS (
+          SELECT 1 FROM knowledge_links l
+          WHERE l.fact_id=f.id AND l.rel='proposed_for' AND l.target_kind='wiki' AND l.target_id=:wiki
+      ))
+"""
+
+
+def parse_chart_value(value):
+    """Read a complete decimal value with its unit."""
+    match = _AMOUNT.fullmatch(value.strip()) if isinstance(value, str) else None
+    if (match is None or (match["currency"] and match["unit"])
+            or (match["sign"] and match["currency_sign"])):
+        return None
+    sign = match["sign"] or match["currency_sign"] or ""
+    amount = float(sign + match["amount"].replace(",", ""))
+    if amount == 0:
+        amount = 0.0
+    if math.isfinite(amount):
+        return amount, match["currency"] or match["unit"] or ""
 
 
 def _config(kind, args):
     if not isinstance(kind, str) or kind not in VIEW_ORDERS:
-        raise Refusal("INVALID_ARGUMENT", "Choose a timeline, table or checklist")
+        raise Refusal("INVALID_ARGUMENT", "Choose a timeline, table, checklist or chart")
     order = args.get("order", VIEW_ORDERS[kind][0])
     if order not in VIEW_ORDERS[kind]:
         raise Refusal("INVALID_ARGUMENT", "Choose an order supported by this Wiki view")
@@ -73,6 +111,14 @@ def _config(kind, args):
             raise Refusal("INVALID_ARGUMENT", "Choose pages or section records for this Table")
         if rows == "records":
             settings["rows"] = rows
+    if kind == "chart":
+        unit = args.get("expected_unit")
+        if "field" not in filters or not isinstance(unit, str) or (
+                unit and (len(unit) > 32 or not _CHART_UNIT.fullmatch(unit))):
+            raise Refusal("INVALID_ARGUMENT", "Choose one Chart field and its expected unit")
+        settings["expected_unit"] = unit
+    elif "expected_unit" in args:
+        raise Refusal("INVALID_ARGUMENT", "Only a Chart has an expected unit")
     if "layout" in args:
         if kind != "table" or args["layout"] not in ("table", "list"):
             raise Refusal("INVALID_ARGUMENT", "Choose a table or list layout for this Table")
@@ -162,7 +208,8 @@ class WikiViews:
     def _command_knowledge_page_view_set(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         required = {"section", "kind"}
-        if set(target) != {"page_id"} or required - args.keys() or args.keys() - required - {"filter", "order", "columns", "rows", "layout"}:
+        if (set(target) != {"page_id"} or required - args.keys()
+                or args.keys() - required - {"filter", "order", "columns", "rows", "layout", "expected_unit"}):
             raise Refusal("INVALID_ARGUMENT", "Give a Wiki page section, view type and options")
         page = self._current_view_page(db, actor, target["page_id"])
         section, kind = _label(args["section"], "Section"), args["kind"]
@@ -173,9 +220,7 @@ class WikiViews:
         revision = previous["view_revision"] if previous else 0
         _revision(envelope["expected"], "view_revision", revision)
         result = {"page_id": page["id"], "section": section}
-        if previous and previous["kind"] == kind and all(
-            previous.get(key) == settings.get(key) for key in ("filter", "order", "columns", "rows", "layout")
-        ):
+        if previous and previous["kind"] == kind and _config(kind, previous) == settings:
             return dict(result, view=previous, changed=False), []
         # The view can change without merging the field slots of existing record rows.
         if settings.get("rows") == "records" or (previous and previous.get("record_section")):
@@ -331,11 +376,43 @@ class WikiViews:
                 rows, project, key = self._read_record_table(db, actor, page, wiki["id"], setting, section, after, limit)
             else:
                 rows, project, key = self._read_page_table(db, actor, setting, wiki["id"], after, limit)
+        elif setting["kind"] == "chart":
+            wiki = self._wiki(db, actor, args.get("wiki_id"))
+            self._require_table_membership(db, wiki["id"], page["id"])
+            rows, project, key = self._read_page_chart(db, actor, page, setting, section, wiki["id"], after, limit)
         else:
             rows, project, key = self._read_page_fact_view(
                 db, actor, page, setting, section, after, limit, timeline_day=timeline_day,
             )
         return _bounded_page(answer, rows, limit, project, lambda item: [*prefix, *key(item)])
+
+    def _read_page_chart(self, db, actor, page, setting, section, wiki_id, cursor, limit):
+        filters = setting["filter"]
+        params = {"page": page["id"], "section": section, "workspace": page["workspace_id"], "wiki": wiki_id,
+                  "field": name_key(filters["field"]), "from_ms": filters.get("from_ms", 0),
+                  "through_ms": filters.get("through_ms", UNDATED)}
+        expected = setting["expected_unit"]
+        # Reject a mixed series before returning any page of points.
+        for row in db.execute("SELECT f.id,f.subject,f.value " + CHART_FACTS, params):
+            parsed = parse_chart_value(row["value"])
+            if parsed is None or parsed[1] != expected:
+                label = repr(row["subject"][:120])
+                unit = repr(expected) if expected else "no unit"
+                raise Refusal("CHART_VALUE_INVALID",
+                              f"Fact {row['id']} ({label}) must have a decimal value with {unit}.")
+
+        rows = _rows(db, "SELECT f.id AS fact_id,f.revision AS fact_revision,f.subject,f.words,f.value,"
+                     "f.date_ms,(f.state='proposed') AS proposed " + CHART_FACTS,
+                     params, ("f.date_ms", "f.id"), cursor, (int, str), limit,
+                     descending=setting["order"] == "reverse_date")
+        actor_kind = self._actor_kind(db, actor)
+
+        def project(row):
+            amount, unit = parse_chart_value(row["value"])
+            return dict(row, amount=amount, unit=unit, proposed=bool(row["proposed"]),
+                        sources=self._knowledge_read_sources(db, actor, actor_kind, row["fact_id"], 1))
+
+        return rows, project, lambda item: [item["date_ms"], item["fact_id"]]
 
     def _read_page_fact_view(self, db, actor, page, setting, section, cursor, limit, *, timeline_day=None):
         timeline = setting["kind"] == "timeline"
