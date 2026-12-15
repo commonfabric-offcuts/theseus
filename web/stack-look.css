@@ -390,7 +390,7 @@
   .message-edit-in-card .reply-echo-marker{min-height:2.75rem}
   /* The composer caps the reading height. Leave room outside that cap for the
      overhang so a short preview neither clips the target nor scrolls. */
-  [data-card-reply]:not(.show-full,[data-dossier-end])>.message-preview:has(.reply-echo-marker){
+  [data-card-reply]:not(.show-full)>.message-preview:has(.reply-echo-marker){
     box-sizing:content-box;padding-block:.6rem .75rem
   }
 }
