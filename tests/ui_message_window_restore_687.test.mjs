@@ -146,3 +146,38 @@ test('Earlier restore reads cannot come back after leaving desktop and starting 
   assert.equal(messages.has('old'), false);
   assert.deepEqual(opened.map(saved => saved.id), ['b']);
 });
+
+test('Sizing restored windows batches scroll-line reads after placement', () => {
+  const events = [], frames = [];
+  const view = Object.assign(Object.create(MessageWindows.prototype), {
+    win: { innerWidth: 1200, requestAnimationFrame: callback => frames.push(callback) },
+    current: () => true,
+    pendingScrollLines: new Set(),
+    read() { events.push('read shown windows'); },
+  });
+  const makeWindow = (name, scrollTop) => {
+    const panel = {
+      style: { setProperty() {}, removeProperty() {} },
+      toggleAttribute(attr, shown) { events.push(['paint', name, attr, shown]); },
+    };
+    const body = {
+      parentElement: panel,
+      get scrollTop() { events.push(['measure', name]); return scrollTop; },
+    };
+    return { body, panel, minWidth: 240, width: 380, height: 300, folded: false };
+  };
+  const first = makeWindow('first', 8), second = makeWindow('second', 0);
+  view.size(first);
+  view.size(second);
+  view.size(first);
+  assert.deepEqual(events, []);
+  view.scheduleReading();
+  assert.equal(frames.length, 1);
+  frames[0]();
+  assert.deepEqual(events, [
+    ['measure', 'first'], ['measure', 'second'],
+    ['paint', 'first', 'data-window-scrolled', true],
+    ['paint', 'second', 'data-window-scrolled', false],
+    'read shown windows',
+  ]);
+});

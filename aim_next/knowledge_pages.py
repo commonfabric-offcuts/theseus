@@ -27,7 +27,7 @@ PAGE_COLUMNS = "id,workspace_id,topic_id,name,kind,state,notes_page_id,photo_ref
 PAGE_VALUES = """
     SELECT f.id AS fact_id,f.revision AS fact_revision,f.topic_id,f.state,f.subject,f.words,
            f.kind,f.pinned,f.created_ms,f.section,f.value,f.superseded_by,coalesce(k.name,f.field) AS field,
-           f.date_ms,f.confirmed_by,f.wrong_by,
+           f.date_ms,f.unchecked,f.confirmed_by,f.wrong_by,
            f.field AS field_key,k.cardinality AS field_cardinality,
            (SELECT target_id FROM knowledge_links WHERE fact_id=f.id AND rel='marked_names'
             AND target_kind='names' LIMIT 1) AS marked_names
@@ -228,8 +228,14 @@ class WikiPages(WikiNotes, WikiFactLinks):
                    "ORDER BY position DESC LIMIT 1),-1)+1)",
                    (wiki["id"], page_id, int(wiki["mode"] == "learns"), wiki["id"]))
         page, affected = self._wiki_page_change(db, workspace, page_id)
+        description_requested = False
+        if args["instructions"].strip() or any(image["id"] != photo for image in args["attachments"]):
+            told, notices = self._tell_keeper_of_description(db, actor, wiki, topic, page_id, notes_id, notes["revision"])
+            description_requested = bool(told)
+            affected.extend(notices)
         return dict(page, wiki_id=wiki["id"], name=name, kind=kind, notes_page_id=notes_id,
-                    notes_revision=notes["revision"], photo_ref=photo), changed + affected
+                    notes_revision=notes["revision"], photo_ref=photo,
+                    description_requested=description_requested), changed + affected
 
     def _command_knowledge_wiki_page_create_undo(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
@@ -552,6 +558,8 @@ class WikiPages(WikiNotes, WikiFactLinks):
         def project(row):
             item = dict(row, names=names.get(row["fact_id"], []), validation_status=_validation_status(row))
             del item["marked_names"], item["confirmed_by"], item["wrong_by"], item["field_key"]
+            if pinned is not True or not item["unchecked"]:
+                del item["unchecked"]
             cardinality = item.pop("field_cardinality")
             if (wiki_page and item["kind"] == "question" and item["state"] == "current"
                     and item["fact_id"] not in answered):
