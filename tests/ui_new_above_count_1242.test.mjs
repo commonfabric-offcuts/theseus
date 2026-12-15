@@ -129,19 +129,24 @@ test('1242 failed focus, stale source and out-of-view activation retain the offe
 });
 
 test('866 New above keeps its offer while the owning window clips the focused card', () => {
-  const f = fixture(), card = f.add('in-window');
+  const f = fixture(), card = f.add('in-window'), following = f.add('in-feed');
+  f.flags.geometry = true;
+  following.top = 940;
   const body = { clientTop: 0, clientHeight: 0, getBoundingClientRect: () => ({ left: 20, right: 480, top: 720 }),
     closest: () => null };
   card.closest = () => body;
   card.getBoundingClientRect = () => ({ left: 20, right: 480, top: 720, bottom: 800, height: 80 });
-  f.api.windows({ isMoved: id => id === 'in-window', land: () => card });
+  f.api.windows({ isMoved: id => id === 'in-window', land: () => card, placeholder: () => null });
   f.api.paintNewAbove();
   f.api.pill().activate();
   assert.equal(f.doc.activeElement, card);
   assert.equal(f.api.offers.has('in-window'), true);
+  assert.equal(f.api.offers.has('in-feed'), true);
   body.clientHeight = 80;
   f.api.pill().activate();
   assert.equal(f.api.offers.has('in-window'), false);
+  assert.equal(f.api.offers.has('in-feed'), false);
+  assert.equal(f.api.below.has('in-feed'), true);
   assert.equal(f.counts().scrolls, 0);
 });
 

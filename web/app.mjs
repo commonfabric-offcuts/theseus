@@ -2732,6 +2732,7 @@ function jumpToNewAbove(list, requested = null) {
         cardIn(messageEntries.get(id)) === card)) {
       newAbove.delete(id);
       newBelow.delete(id);
+      moveReleasedArrivalsBelow(list);
       paintNewAbove(); paintNewBelow();
     }
     return;
