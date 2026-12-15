@@ -7,13 +7,14 @@ export class ImagePage {
   constructor({ host, handles, route, current = () => true }) {
     Object.assign(this, { host, handles, route, current }); this.serial = 0;
   }
-  dispose() { ++this.serial; if (this.url) URL.revokeObjectURL(this.url); this.url = null; this.cached = null; this.host.replaceChildren(); }
+  dispose() { ++this.serial; this.resize?.disconnect(); if (this.url) URL.revokeObjectURL(this.url); this.url = null; this.cached = null; this.host.replaceChildren(); }
   async load() {
     const serial = ++this.serial, current = () => serial === this.serial && this.current();
     try {
       const media = await verifiedImage(this.handles, { source_ref: { kind: 'message', id: this.route.message }, attachment: { id: this.route.id } }, current, this.cached);
       if (!current()) return;
       if (this.cached && this.url && this.cached.attachment.sha256 === media.attachment.sha256) return true;
+      this.resize?.disconnect();
       if (this.url) URL.revokeObjectURL(this.url);
       this.url = URL.createObjectURL(media.blob); this.cached = media;
       const doc = this.host.ownerDocument, image = doc.createElement('img');
@@ -21,14 +22,20 @@ export class ImagePage {
       const view = doc.createElement('div'); view.className = 'image-page-view';
       view.append(image);
       const zoom = doc.createElement('button'); zoom.className = 'image-page-zoom'; zoom.type = 'button';
-      zoom.textContent = 'Actual size'; zoom.setAttribute('aria-pressed', 'false'); zoom.disabled = true;
+      zoom.textContent = 'Actual size'; zoom.setAttribute('aria-pressed', 'false'); zoom.hidden = true;
       zoom.onclick = () => {
         const actual = view.toggleAttribute('data-actual-size');
         zoom.setAttribute('aria-pressed', String(actual));
         zoom.textContent = actual ? 'Fit' : 'Actual size';
         if (!actual) view.scrollLeft = view.scrollTop = 0;
+        updateZoom();
       };
-      image.onload = () => { zoom.disabled = false; };
+      const updateZoom = () => {
+        zoom.hidden = !view.hasAttribute('data-actual-size') && image.naturalWidth <= view.clientWidth;
+      };
+      this.resize = new doc.defaultView.ResizeObserver(updateZoom);
+      this.resize.observe(view);
+      image.onload = updateZoom;
       image.src = this.url;
       const download = doc.createElement('a'); download.href = this.url; download.download = media.attachment.name; download.textContent = 'Download ' + media.attachment.name;
       const source = doc.createElement('a'); source.href = messageLink(media.source.topic_id, this.route.message); source.textContent = 'Open its message';

@@ -335,12 +335,13 @@ A message's images follow its words in send order on the topic page, in a
 dossier, in the Conversation and in popped-out message cards (`web/card-images.mjs`).
 Pictures from people keep their aspect ratio and fit the card, their natural
 size and a height of up to the smaller of 80% of the window and 46rem.
-Pictures can share a row at a common height when each is at least 220px wide
-(140px on a phone). An image more than 2.2 times as wide as it is tall takes
-its own row. A lone picture on the last row uses the preceding row's height
-when its size and the minimum width allow it. Pictures more than three times
-as tall as they are wide show
-their top at up to 26rem wide, with **Show all** to reveal the rest.
+Photos can share a row at a common height when each is at least 160px wide
+(100px on a phone). Other pictures use their own row if they are square or
+wider than tall. A portrait can share a row at 260px wide or more. Any
+picture more than 2.2 times as wide as it is tall gets its own row. A lone
+picture on the last row keeps the previous row's height when its size and the
+minimum width allow it. Pictures more than three times as tall as they are
+wide show their top at up to 26rem wide, with **Show all** to reveal the rest.
 
 Agents' pictures and compact previews use squares the right rail's thumbnail
 size (4.2rem, `.things-thumbs`). Each picture is named for a screen reader

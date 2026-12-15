@@ -134,6 +134,10 @@ export class Uploads {
     // Selecting a file starts the writing even while it is still uploading.
     editor.startReplyWriting();
     state.entries.push(entry); state.revision++; this.memory.set(selection_id, file);
+    if (isImage && typeof createImageBitmap === 'function') void createImageBitmap(file).then(bitmap => {
+      this.rememberPictureSize(entry, bitmap.width, bitmap.height);
+      bitmap.close();
+    }).catch(() => { /* the thumbnail can still supply the size */ });
     // The first paint already owns the capture and its upload. A send may
     // arrive before the upload itself has entered the transport queue.
     const task = Promise.resolve().then(async () => {

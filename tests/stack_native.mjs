@@ -7918,13 +7918,15 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // Theseus refuses shows its name and no picture.
   await check('reading thumbnails a message\'s images show in its card on the topic page and in a dossier, the right rail\'s size, named, each read through its message; the Reader keeps Open, and no image, a file and a folded row are unchanged', async () => {
     const topic = 'card-thumbs';
-    const seeds = [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Which view do we keep?' }],
+    const seeds = [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Which view do we keep?',
+        divergence_reason: 'The thumbnail fixture has its own dossier.' }],
       ['two', { sender: 'aim-ux', join: true, reply_to: 'root', addressees: [facts.actor], body: 'These two, in this order.', attachments: [{ name: 'palette.png', image: 'palette.png' }, { name: 'one.jpg', image: 'one.jpg' }] }],
       ['plain', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'No picture here.' }],
       ['file', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The notes.', attachments: [{ name: 'notes.txt', text: 'Plain notes.' }] }],
       ['folded', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'Folded, with a picture.', attachments: [{ name: 'one.png', image: 'one.png' }] }],
       ['last', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The latest word.', read: true }],
-      ['single', { sender: other, addressees: [facts.actor], body: 'A screenshot on its own.', attachments: [{ name: 'screen.png', image: 'screen.png' }], read: true }]];
+      ['single', { sender: other, addressees: [facts.actor], body: 'A screenshot on its own.',
+        divergence_reason: 'A standalone card for the thumbnail fixture.', attachments: [{ name: 'screen.png', image: 'screen.png' }], read: true }]];
     const ids = await seed(topic, seeds);
     await dossierFold(topic, ids.folded);
     // The fixture names each image after the message it came with (its seed's place): which message carries which.

@@ -2,7 +2,7 @@ import { DossierWindowRecord } from './dossier-window-record.mjs';
 import { cardIn, opened } from './fold.mjs';
 import { raiseWindow } from './floating-window.mjs';
 import { glyph } from './glyphs.mjs';
-import { holdInteraction, observeFlowChildren, trackInteractionLayout, watchReadingIntent } from './interaction-anchor.mjs';
+import { holdInteraction, interactionTarget, observeFlowChildren, trackInteractionLayout, watchReadingIntent } from './interaction-anchor.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { messageWriter } from './message-attribution.mjs';
@@ -1191,11 +1191,21 @@ export class MessageWindows {
     return target;
   }
 
-  holdReadingPlace() {
+  holdReadingPlace(pictureStrip = null) {
     const held = [];
     for (const index of this.windows.values()) {
       if (index.folded) continue;
-      const restore = holdInteraction(index.body);
+      const body = index.body;
+      let target = interactionTarget(body);
+      if (!target && body.scrollTop > 0 && pictureStrip && body.contains(pictureStrip)) {
+        const viewport = body.getBoundingClientRect();
+        const card = [...body.querySelectorAll('.message-card')].find(card => {
+          const bounds = card.getBoundingClientRect();
+          return bounds.height > 0 && bounds.bottom > viewport.top && bounds.top < viewport.bottom;
+        });
+        if (card) target = { node: card, writing: false };
+      }
+      const restore = holdInteraction(body, target);
       if (restore) held.push(() => {
         restore();
         index.interactionLayout?.rebase();

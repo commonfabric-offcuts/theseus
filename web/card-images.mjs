@@ -32,6 +32,7 @@ export const cardImages = item => (item?.attachments ?? []).filter(file => !file
 
 const layouts = new WeakMap();
 const dimensions = new WeakMap();
+const unavailable = new WeakSet();
 const sizeOf = ({ width, height } = {}) => Number.isSafeInteger(width) && width > 0 &&
   Number.isSafeInteger(height) && height > 0 ? { width, height } : null;
 
@@ -43,7 +44,7 @@ function wholePictures(strip, withLayout) {
   }
   if (existing) { existing.schedule(); return; }
   const win = strip.ownerDocument.defaultView;
-  if (!win?.ResizeObserver) return;
+  if (!win?.ResizeObserver || typeof win.requestAnimationFrame !== 'function') return;
   strip.dataset.wholePictures = '';
   let frame = 0, previousWidth = 0, previous = '';
   const schedule = () => { if (!frame) frame = win.requestAnimationFrame(draw); };
@@ -52,42 +53,50 @@ function wholePictures(strip, withLayout) {
     if (!strip.isConnected || !strip.clientWidth) return;
     const width = strip.clientWidth, style = win.getComputedStyle(strip);
     const minimum = parseFloat(style.getPropertyValue('--picture-minimum'));
+    const upright = parseFloat(style.getPropertyValue('--picture-upright'));
     const rem = parseFloat(win.getComputedStyle(strip.ownerDocument.documentElement).fontSize);
     const gap = parseFloat(style.columnGap);
     const tiles = [...strip.querySelectorAll(':scope > .card-image')];
-    const measured = tiles.map(tile => dimensions.get(tile) ?? sizeOf(tile.cardAttachment));
-    const key = JSON.stringify([width, win.innerHeight, rem, minimum, gap,
-      tiles.map((tile, index) => [tile.dataset.key, measured[index], dimensions.has(tile)])]);
+    const measured = tiles.map(tile => unavailable.has(tile) ? null : dimensions.get(tile) ?? sizeOf(tile.cardAttachment));
+    const photos = tiles.map(tile => /^image\/(?:jpeg|hei[cf])$/i.test(tile.cardAttachment?.content_type ?? ''));
+    const key = JSON.stringify([width, win.innerHeight, rem, minimum, upright, gap,
+      tiles.map((tile, index) => [tile.dataset.key, measured[index], photos[index], dimensions.has(tile)])]);
     if (key === previous) return;
     previous = key;
     previousWidth = width;
     if (!measured.some(Boolean) && !tiles.some(tile => tile.style.getPropertyValue('--picture-width'))) return;
     const unknown = { width: rem * 4.2, height: rem * 4.2 };
-    const rows = pictureRows(measured.map(size => size ?? unknown), {
-      width, height: Math.min(.8 * win.innerHeight, 46 * rem), gap, minimum, tallWidth: 26 * rem,
+    // clientWidth rounds to an integer. Keep room for rounding the tile
+    // widths and gaps so the browser lays out the row we chose.
+    const rowWidth = Math.max(0, width - 1);
+    const rows = pictureRows(measured.map((size, index) => ({ ...(size ?? unknown), photo: photos[index] })), {
+      width: rowWidth, height: Math.min(.8 * win.innerHeight, 46 * rem), gap, minimum, upright, tallWidth: 26 * rem,
     });
     withLayout(() => {
       let index = 0;
       for (const row of rows) {
-        const unused = Math.max(0, width - row.reduce((total, entry) => total + entry.width, 0) - gap * (row.length - 1));
+        const unused = Math.max(0, rowWidth - row.reduce((total, entry) => total + entry.width, 0) - gap * (row.length - 1));
         for (const [i, entry] of row.entries()) {
           const tile = tiles[index++];
           tile.style.setProperty('--picture-width', `${entry.width}px`);
           tile.style.setProperty('--picture-height', `${entry.height}px`);
-          tile.style.marginInlineEnd = i === row.length - 1 ? `${Math.max(0, unused - .25)}px` : '';
+          tile.style.marginInlineEnd = i === row.length - 1 ? `${unused}px` : '';
           tile.toggleAttribute('data-picture-loaded', dimensions.has(tile));
           paintTallPicture(tile, entry);
         }
       }
-    });
+    }, null, { incoming: true, pictureStrip: strip });
   }
   const loaded = event => {
     const image = event.target, tile = image.parentElement;
     if (!image.matches?.('img.image-thumb') || tile?.parentElement !== strip) return;
     if (event.type === 'error') {
-      dimensions.delete(tile);
+      pictureUnavailable(tile);
       image.remove();
-    } else dimensions.set(tile, { width: image.naturalWidth, height: image.naturalHeight });
+    } else {
+      unavailable.delete(tile);
+      dimensions.set(tile, { width: image.naturalWidth, height: image.naturalHeight });
+    }
     schedule();
   };
   const observer = new win.ResizeObserver(() => { if (strip.clientWidth !== previousWidth) schedule(); });
@@ -106,11 +115,31 @@ function wholePictures(strip, withLayout) {
       tile.style.removeProperty('--picture-width');
       tile.style.removeProperty('--picture-height');
       tile.style.marginInlineEnd = '';
+      tile.removeAttribute('data-picture-loaded');
       paintTallPicture(tile, {});
     }
     layouts.delete(strip);
   } });
+  for (const tile of strip.querySelectorAll(':scope > .card-image')) {
+    const image = tile.querySelector('img.image-thumb');
+    if (image?.complete && image.naturalWidth)
+      dimensions.set(tile, { width: image.naturalWidth, height: image.naturalHeight });
+  }
   schedule();
+}
+
+function pictureUnavailable(tile) {
+  dimensions.delete(tile);
+  unavailable.add(tile);
+  layouts.get(tile.parentElement)?.schedule();
+}
+
+function readCardPicture(host, key, read, name) {
+  whenNear(host, () => {
+    delete host.dataset.coming;
+    paintThumb(host, key, read, undefined, { later: true, alt: name, cardControl: true,
+      onUnavailable: () => pictureUnavailable(host) });
+  });
 }
 
 function paintTallPicture(tile, { height, foldAt }) {
@@ -157,7 +186,7 @@ export function paintCardImages(card, item, read, persisted = true, withLayout =
       host = doc.createElement('span'); host.className = 'card-image'; host.dataset.key = key; host.setAttribute('role', 'group');
       const words = doc.createElement('span'); words.className = 'card-image-name'; words.setAttribute('aria-hidden', 'true');
       host.append(words); host.dataset.coming = '';
-      whenNear(host, () => { delete host.dataset.coming; paintThumb(host, key, () => read(attachment), undefined, { later: true, alt: name, cardControl: true }); });
+      readCardPicture(host, key, () => read(attachment), name);
     }
     const known = sizeOf(attachment) ?? sizeOf(host.cardAttachment);
     host.cardAttachment = { ...structuredClone(attachment), ...known };
@@ -186,9 +215,12 @@ export function adoptCardImages(card, item, read) {
     forget(host); host.dataset.key = key; host.cardAttachment = { ...structuredClone(attachment), ...known };
     if (image?.src && !image.hidden) image.dataset.key = key;
     else {
-      image?.remove(); host.dataset.coming = '';
-      whenNear(host, () => { delete host.dataset.coming; paintThumb(host, key, () => read(attachment), undefined,
-        { later: true, alt: attachment.name || 'Image', cardControl: true }); });
+      image?.remove();
+      dimensions.delete(host);
+      unavailable.delete(host);
+      host.removeAttribute('data-picture-loaded');
+      host.dataset.coming = '';
+      readCardPicture(host, key, () => read(attachment), attachment.name || 'Image');
     }
   }
 }

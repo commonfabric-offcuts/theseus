@@ -157,7 +157,7 @@ const show = (image, picture, row, inlineName, alt) => {
 // later, behind every read that is not (readInTurn). One that brings none
 // leaves its row, so the row's next paint reads the picture again.
 export function paintThumb(row, key, load, place = image => row.prepend(image), {
-  later = false, inlineName = null, alt, linkModifiers = false, cardControl = false, imageSource,
+  later = false, inlineName = null, alt, linkModifiers = false, cardControl = false, imageSource, onUnavailable,
 } = {}) {
   letGo();
   if (imageSource?.source_ref?.kind === 'message') row.imageWindowSource = imageSource;
@@ -188,7 +188,8 @@ export function paintThumb(row, key, load, place = image => row.prepend(image), 
   if (pictures.has(key)) { show(image, pictures.get(key), row, inlineName, alt); return; }
   const shown = image;
   readInTurn(() => (shown.isConnected ? load() : null), { later }).catch(() => null).then(blob => {
-    if (!blob || !shown.isConnected) { shown.remove(); return; }
+    if (!shown.isConnected) { shown.remove(); return; }
+    if (!blob) { shown.remove(); onUnavailable?.(); return; }
     letGo();
     if (!pictures.has(key)) keep(key, blob);
     placed.add(shown); show(shown, pictures.get(key), row, inlineName, alt);
