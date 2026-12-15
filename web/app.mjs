@@ -12139,7 +12139,7 @@ async function openWikiAddress(route, current, access = null, explicit = false) 
     if (state === 'deleted') {
       if (!await frame.showLinkNotice(route.wikiPage, attached)) return false;
     } else if (route.wikiPage) {
-      if (!await frame.openPage(route.wikiPage, true, null, null, true, { current: attached, explicit })) return false;
+      if (!await frame.openPage(route.wikiPage, true, null, route.wikiSection ?? null, true, { current: attached, explicit })) return false;
     } else if ((frame.pageId || frame.proposalOpening || !frame.overviewDrawn) && !await frame.openOverview({ current: attached, explicit })) return false;
   }
   if (!attached()) return false;
