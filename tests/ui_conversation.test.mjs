@@ -90,7 +90,8 @@ const switched = async (left, there) => {
 const QUOTE = { source_ref: { kind: 'message', id: 'm-1' }, excerpt: 'the launch' };
 // One value for each field the editor takes as writing; a field added to the
 // editor fails here until this list, and so the switch, knows it.
-const WRITTEN = { body: 'Which build is it?', quotes: [QUOTE], addressees: ['fixture-planning-agent'], intent: 'ask', whisper: false, attachments: [{ id: 'media-1' }] };
+const WRITTEN = { body: 'Which build is it?', quotes: [QUOTE], addressees: ['fixture-planning-agent'], intent: 'ask',
+  whisper: false, mention_exclusions: ['fixture-other-agent'], attachments: [{ id: 'media-1' }] };
 // An image chosen for the writing, in every state the editor holds one.
 const entry = (selected, kind) => ({ selected, owner: { kind, id: 'c-1' } });
 const IMAGES = { attached: [{ attachments: [{ id: 'media-1' }] }, {}], 'chosen, uploading or failed': [{}, { uploadState: { entries: [entry(true, 'cycle')] } }],
@@ -136,6 +137,17 @@ test('switching To onto a draft that holds writing merges nothing: both drafts s
     const r = await switched(at('t1', { body: 'New words.' }), at('w1-conversation', {}, { [state]: { error: 1 } }));
     assert.deepEqual([r.stayed, r.kept, r.after], [true, [], r.before], `the other place cannot take writing (${state}): it stays`);
   }
+});
+
+test('a Wiki page subject keeps its draft in the original topic when To changes', async () => {
+  const subject = { wiki_id: 'wiki-home', page_id: 'kp-home' };
+  const wiki = at('t1', { body: 'Please move this fact.', wiki_subject: subject });
+  const there = at('w1-conversation');
+  const result = await switched(wiki, there);
+  assert.equal(result.stayed, true);
+  assert.deepEqual(result.kept, []);
+  assert.deepEqual(wiki.draft.wiki_subject, subject);
+  assert.equal(there.draft.body, '');
 });
 
 test('writing with an image in any state stays where the image was chosen: attached, uploading, failed, or an image action under way', async () => {

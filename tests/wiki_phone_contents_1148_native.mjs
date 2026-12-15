@@ -14,7 +14,17 @@ let browser;
 
 try {
   const { origin, actor } = await control({ method: 'ready' });
-  const { wiki } = await control({ method: 'wiki_frame_setup', second_wiki: true });
+  const { wiki, project_name: projectName } = await control({
+    method: 'wiki_frame_setup', second_wiki: true, discussions: true,
+  });
+  const contents = await control({ method: 'agent_view', actor, name: 'knowledge_wiki_contents', args: { wiki_id: wiki } });
+  const project = contents.items.find(item => item.name === projectName);
+  const projectFacts = await control({
+    method: 'agent_view', actor, name: 'knowledge_page',
+    args: { wiki_id: wiki, page_id: project.id, section: 'About' },
+  });
+  const discussion = await control({ method: 'wiki_frame_discuss', fact_id: projectFacts.items[0].fact_id });
+  assert.equal(discussion.status, 'committed');
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   if (output) await mkdir(output, { recursive: true });
 
@@ -40,7 +50,7 @@ try {
   };
 
   const { page, rail, frame, reads } = await open(390, true);
-  const toggle = rail.getByRole('button', { name: 'Contents · 6', exact: true });
+  const toggle = rail.getByRole('button', { name: /^Contents · 6/ });
   const back = rail.getByRole('button', { name: '‹ Wikis', exact: true });
   const search = rail.getByRole('button', { name: 'Search this wiki', exact: true });
   const newPage = rail.getByRole('button', { name: '＋ New page', exact: true });
@@ -77,19 +87,60 @@ try {
   assert.ok(await contrast() >= 4.5);
   await toggle.hover();
   assert.ok(await contrast() >= 4.5);
-  const heading = frame.getByRole('heading', { name: 'Harbor Field Guide', exact: true });
+  const heading = frame.locator('.wiki-page-title').filter({ hasText: /^Harbor Field Guide$/ });
   const start = await heading.boundingBox();
   assert.ok(start.y < bar[0].y + 135, JSON.stringify({ bar, start }));
   if (output) await page.screenshot({ path: join(output, 'closed.png') });
+
+  const narrow = await open(320, true);
+  const reply = 'A new project discussion reply while Contents is closed.';
+  const narrowTitle = narrow.frame.locator('.wiki-page-title');
+  const narrowUnread = narrow.rail.locator('.wiki-contents-toggle-unread');
+  const unreadRefresh = narrow.page.waitForResponse(async response => {
+    const request = response.request();
+    return new URL(request.url()).pathname === '/api/view' &&
+      request.postDataJSON().name === 'knowledge_wiki_contents' &&
+      (await response.json()).unread_counts?.[project.id] === 1;
+  });
+  const heldTitle = await narrowTitle.boundingBox();
+  await narrow.page.mouse.move(heldTitle.x + heldTitle.width / 2, heldTitle.y + heldTitle.height / 2);
+  await narrow.page.mouse.down();
+  try {
+    await control({ method: 'wiki_frame_cli_reply', parent: discussion.result.message_id, body: reply });
+    await (await unreadRefresh).finished();
+    await narrow.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await narrowUnread.isVisible(), false, 'unread waits while a press is held on the page');
+    assert.deepEqual(await narrowTitle.boundingBox(), heldTitle);
+  } finally {
+    await narrow.page.mouse.up();
+  }
+  for (const phone of [{ page, rail }, narrow]) {
+    const summary = phone.rail.getByRole('button', { name: /^Contents · 6/ });
+    const unread = summary.locator('.discussion-unread');
+    await unread.filter({ hasText: /^1 new$/ }).waitFor();
+    assert.equal(await summary.getAttribute('aria-expanded'), 'false');
+    assert.ok(await summary.evaluate(button => button.scrollWidth <= button.clientWidth));
+    assert.equal(await unread.evaluate(mark => {
+      const box = mark.getBoundingClientRect();
+      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === mark.closest('button');
+    }), true);
+    await summary.tap();
+    assert.equal(await unread.isVisible(), false);
+    const projectMark = phone.rail.locator('[data-page-key="' + project.id + '"] .discussion-unread');
+    await projectMark.filter({ hasText: /^1 new$/ }).waitFor();
+    await summary.tap();
+    await unread.waitFor();
+    if (output) await phone.page.screenshot({ path: join(output, 'unread-' + phone.page.viewportSize().width + '.png') });
+  }
+  await narrow.page.close();
 
   const contentsReads = reads.filter(name => name === 'knowledge_wiki_contents').length;
   await toggle.tap();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   await list.waitFor({ state: 'visible' });
   assert.equal(reads.filter(name => name === 'knowledge_wiki_contents').length, contentsReads);
-  const milo = rail.getByRole('button', { name: /^Milo/ });
+  const milo = rail.getByRole('link', { name: /^Milo/ });
   assert.ok((await milo.boundingBox()).height >= 44);
-  const contents = await control({ method: 'agent_view', actor, name: 'knowledge_wiki_contents', args: { wiki_id: wiki } });
   const west = contents.items.find(item => item.name === 'West Pier');
   const refreshed = page.waitForResponse(async response => {
     const request = response.request();
@@ -105,7 +156,7 @@ try {
     await (await refreshed).finished();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.deepEqual(await milo.boundingBox(), pressed);
-    assert.equal(await rail.getByRole('button', { name: /^West Dock/ }).count(), 0);
+    assert.equal(await rail.getByRole('link', { name: /^West Dock/ }).count(), 0);
   } finally {
     await page.mouse.up();
   }
@@ -119,7 +170,7 @@ try {
   const query = rail.getByRole('searchbox', { name: 'Search this wiki', exact: true });
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   await query.fill('West Dock');
-  await rail.getByRole('button', { name: 'West Dock', exact: true }).tap();
+  await rail.getByRole('link', { name: 'West Dock', exact: true }).tap();
   await frame.getByRole('heading', { name: 'West Dock', exact: true }).waitFor();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
   assert.equal(await query.isVisible(), false);
@@ -130,7 +181,7 @@ try {
 
   await search.tap();
   await query.fill('Milo');
-  await rail.getByRole('button', { name: 'Milo', exact: true }).waitFor();
+  await rail.getByRole('link', { name: 'Milo', exact: true }).waitFor();
   await page.route('**/api/view', async route => {
     const { name, args } = route.request().postDataJSON();
     if (name !== 'knowledge_wiki_contents' || args.wiki_id !== wiki) return route.continue();
@@ -142,7 +193,7 @@ try {
   await unavailable.waitFor();
   await rail.getByRole('button', { name: 'Contents', exact: true }).tap();
   assert.equal(await unavailable.isVisible(), true);
-  assert.equal(await list.getByRole('button', { includeHidden: true }).count(), 0);
+  assert.equal(await list.getByRole('link', { includeHidden: true }).count(), 0);
 
   await back.tap();
   await page.getByRole('button', { name: 'Harbor Archive', exact: true }).tap();
@@ -158,14 +209,14 @@ try {
 
   const desktop = await open(1280, false);
   assert.equal(await desktop.rail.getByRole('button', { name: /^Contents/ }).isVisible(), false);
-  const overview = desktop.frame.getByRole('heading', { name: 'Harbor Field Guide', exact: true });
+  const overview = desktop.frame.locator('.wiki-page-title').filter({ hasText: /^Harbor Field Guide$/ });
   assert.ok((await desktop.rail.boundingBox()).x > (await overview.boundingBox()).x);
-  await desktop.rail.getByRole('button', { name: /^Milo/ }).click();
+  await desktop.rail.getByRole('link', { name: /^Milo/ }).click();
   await desktop.frame.getByRole('heading', { name: 'Milo', exact: true }).waitFor();
   assert.equal(await desktop.rail.locator('.wiki-contents-list').isVisible(), true);
   await desktop.rail.getByRole('button', { name: 'Search this wiki', exact: true }).click();
   await desktop.rail.getByRole('searchbox', { name: 'Search this wiki', exact: true }).fill('West Dock');
-  const result = desktop.rail.getByRole('button', { name: 'West Dock', exact: true });
+  const result = desktop.rail.getByRole('link', { name: 'West Dock', exact: true });
   await result.waitFor();
   await desktop.page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await desktop.rail.getByRole('button', { name: /^Contents/ }).getAttribute('aria-expanded'), 'true');

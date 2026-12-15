@@ -485,6 +485,12 @@ def awaiting_fields(db, actor, topic, items):
     for item in items:
         item["no_agent_notified"] = item["id"] in unattended
         item["awaiting_reply"] = False
+        if item["author_id"] == actor and item.get("added_edit_asks"):
+            original_wait = bool((item.get("question") or {}).get("waiting_on"))
+            if item.get("intent") == "ask":
+                item["awaiting_ask_reply"] = original_wait
+            item["awaiting_reply"] = original_wait or item.get("awaiting_edit_ask", False)
+            continue
         if item["author_id"] == actor and item.get("intent") == "ask" and item.get("addressees"):
             item["awaiting_ask_reply"] = item["id"] in waiting_asks
         if item["id"] not in received or item["id"] in answered or named is not None and named > item["seq"]:
@@ -1263,15 +1269,25 @@ class Stacks:
                     value["request"] = prior["request"]
             order_after = prior.pop("order_after", None)
             hide_undo = prior.pop("hide_undo", None)
+            current_place = "place_revision" in envelope["expected"]
             undo_done = args.get("undo_done")
+            if current_place and (through is not None or value.get("key") is None or undo_done):
+                raise Refusal("INVALID_ARGUMENT", "Confirm a place revision only when bringing a dossier back at its current rank")
             if undo_done and (prior.get("done") or {}).get("operation_id") != undo_done:
                 raise Refusal("REVISION_CONFLICT", "The dossier is no longer marked done by this action")
             if undo_done and undo_request and through == undo_request["through"]:
                 value["request"] = undo_request["request"]
             if "key" in value or undo_done:
                 current_order = dossier_order.rank(db, actor, message["topic_id"], message["id"])
-                moved = order_after is not None and current_order != order_after
                 boundary = prior["through"]
+                if current_place:
+                    # Explicit Bring back keeps the rank the Dock just read.
+                    # A legacy positional Undo keeps the original archive fence.
+                    place_revision = self._act_revision(db, message["id"], "place", actor)
+                    moved = (boundary is None or envelope["expected"]["place_revision"] != place_revision
+                             or current_order["key"] != value["key"])
+                else:
+                    moved = order_after is not None and current_order != order_after
                 if not moved and boundary is not None and current_order["tie"] > boundary:
                     # A retained rank can name a reply that has since been unsent or split out.
                     trashed = self._act_value(db, message["id"], "trash", actor) or {}

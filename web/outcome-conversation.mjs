@@ -121,11 +121,12 @@ const NONE = noWriting();
 const chosenImage = entry => entry?.selected !== false && entry?.owner?.kind !== 'submission';
 const imageIn = editor => Boolean(editor.draft.attachments?.length || editor.imageBusy || editor.imageReservation || editor.adopting ||
   editor.uploadOpaque || editor.uploadState && !(Array.isArray(editor.uploadState.entries) && !editor.uploadState.entries.some(chosenImage)));
-const writingIn = editor => imageIn(editor) ||
+const writingIn = editor => imageIn(editor) || Boolean(editor.draft.wiki_subject) ||
   WRITING_FIELDS.some(name => name !== 'caret' && JSON.stringify(editor.draft[name] ?? NONE[name]) !== JSON.stringify(NONE[name]));
 export const switchWriting = async (left, there, keep) => {
   if (!writingIn(left)) return false;
-  if (imageIn(left) || writingIn(there) || there.unavailable || there.conflict || there.authorityRecovery) return true;
+  if (imageIn(left) || left.draft.wiki_subject || writingIn(there) ||
+      there.unavailable || there.conflict || there.authorityRecovery) return true;
   const writing = Object.fromEntries(WRITING_FIELDS.map(name => [name, left.draft[name] ?? NONE[name]]));
   writing.addressees = [...left.offeredAddressees, ...writing.addressees];
   there.receive(writing);
