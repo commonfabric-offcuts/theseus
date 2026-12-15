@@ -214,8 +214,8 @@ def _route_target(params):
         return ("topic", topic, None, None)
     if topic and params.get("message") and keys <= {"topic", "message", "land"} and params.get("land", "only") in ("only", "dossier", "waiting"):
         return ("message", params["message"], ("topic", topic), None)
-    if keys == {"topic", "wiki", "wiki_page"} and all(params.values()):
-        return ("wiki_page", params["wiki_page"], (topic, params["wiki"]), None)
+    if keys in ({"topic", "wiki", "page"}, {"topic", "wiki", "wiki_page"}) and all(params.values()):
+        return ("wiki_page", params.get("page", params.get("wiki_page")), (params["wiki"], topic), None)
     if params.get("page") and bool(topic) != bool(workspace) and keys <= {"topic" if topic else "workspace", "page", "revision"}:
         revision = params.get("revision")
         if revision is None or _REVISION.fullmatch(revision):
@@ -322,13 +322,13 @@ class InternalLinks:
             topic = self._link_topic(db, reader, ident, workspace, allow_name)
             return query_link({"topic": topic["id"]}), topic["title"]
         if kind == "wiki_page":
-            topic_id, wiki_id = scope
+            wiki_id, topic_id = scope
             topic = self._topic(db, reader, topic_id)
             wiki = self._wiki(db, reader, wiki_id)
             if wiki["topic_id"] != topic["id"]:
                 raise _unopenable("That Wiki is not in the named topic.")
             page = self._wiki_frame_page(db, reader, wiki_id, ident)
-            return query_link({"topic": topic["id"], "wiki": wiki_id, "wiki_page": ident}), page["name"]
+            return query_link({"topic": topic["id"], "wiki": wiki_id, "page": ident}), page["name"]
         if kind in ("message", "image"):
             message = self._message_access(db, reader, ident)
             topic = self._topic(db, reader, message["topic_id"])

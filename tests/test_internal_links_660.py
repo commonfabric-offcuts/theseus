@@ -59,15 +59,23 @@ class InternalLinkCase(test_agent_verbs.AgentVerbCase):
         page = self.committed(self.command("knowledge.wiki_questions", {
             "questions": ["Does the inlet flood?"],
         }, {"wiki_id": wiki}))["home_page_id"]
-        words = f"[Open findings](?topic=t-shared-link&wiki={wiki}&wiki_page={page})"
-        self.assertEqual(self.post(words)[0], 0)
-        for link in (words.replace("topic=t-shared-link", "topic=t1"), words.replace(wiki, other)):
-            code, _, err = self.post(link)
-            self.assertEqual(code, 2, err)
-            self.assertIn("LINK_UNOPENABLE", err)
-        code, _, err = self.post(words, "--tells", "agent-b")
+        route = f"?topic=t-shared-link&wiki={wiki}"
+        for key in ("page", "wiki_page"):
+            with self.subTest(key=key):
+                words = f"[Open findings]({route}&{key}={page})"
+                code, _, err = self.post(words)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(self.latest()[3], words)
+                for link in (words.replace("topic=t-shared-link", "topic=t1"), words.replace(wiki, other)):
+                    code, _, err = self.post(link)
+                    self.assertEqual(code, 2, err)
+                    self.assertIn("LINK_UNOPENABLE", err)
+                code, _, err = self.post(words, "--tells", "agent-b")
+                self.assertEqual(code, 2, err)
+                self.assertIn("Recipient agent-b cannot open", err)
+        code, _, err = self.post(f"[Ambiguous]({route}&page={page}&wiki_page={page})")
         self.assertEqual(code, 2, err)
-        self.assertIn("Recipient agent-b cannot open", err)
+        self.assertIn("LINK_UNOPENABLE", err)
 
     def test_refuses_a_page_that_one_recipient_cannot_open_on_send_and_edit(self):
         self.committed(self.command("workspace.create", {

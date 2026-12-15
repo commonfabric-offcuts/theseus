@@ -59,7 +59,7 @@ export function routeHref(route) {
     ...(route.member ? { member: route.member } : {}), ...(route.wait ? { wait: route.wait } : {}) });
   if (route.kind === 'image') return '?' + new URLSearchParams({ image: route.id, message: route.message });
   if (route.kind === 'topic' && route.wikiPage)
-    return '?' + new URLSearchParams({ topic: route.id, wiki: route.wiki, wiki_page: route.wikiPage });
+    return '?' + new URLSearchParams({ topic: route.id, wiki: route.wiki, page: route.wikiPage });
   const params = route.kind === 'root' ? null : route.kind === 'health' ? {health:''} : route.kind === 'topic' ? {topic:route.id,...(route.message?{message:route.message}:{}),...(route.land?{land:route.land === true ? 'only' : route.land}:{}),...(route.at?{at:route.at}:{}),...page} :
     route.kind === 'workspace' ? {workspace:route.id,...page,...(route.person?{person:route.person}:{})} : route.kind === 'pipeline' ? {pipeline:route.id} : route.kind === 'measurements' ? {measurements:route.id} : route.kind === 'tool' ? {workspace:route.id,tool:route.tool} : route.kind === 'cards' ? {cards:route.id,...(route.write?{write:route.write}:{}),...(route.view?{view:route.view}:{}),...(route.card?{card:route.card}:{})} :
     route.kind === 'item' ? {pipeline:route.id,item:route.item} : route.kind === 'phone-check' ? {'phone-check':route.id} : route.kind === 'create' ? {new:'outcome',intent:route.intent} :
@@ -87,8 +87,8 @@ export function parseRoute(url) {
   else if (keys.length===1 && p.get('work-through')==='') route={kind:'work-through'};
   else if (keys.length===1 && p.has('topic')) route={kind:'topic',id:p.get('topic')};
   else if (keys.length===2 && p.has('topic') && p.has('message')) route={kind:'topic',id:p.get('topic'),message:p.get('message')};
-  else if (keys.length===3 && p.has('topic') && p.has('wiki') && p.has('wiki_page'))
-    route={kind:'topic',id:p.get('topic'),wiki:p.get('wiki'),wikiPage:p.get('wiki_page')};
+  else if (keys.length===3 && p.has('topic') && p.has('wiki') && (p.has('page') || p.has('wiki_page')))
+    route={kind:'topic',id:p.get('topic'),wiki:p.get('wiki'),wikiPage:p.get('page') ?? p.get('wiki_page')};
   else if (keys.length===3 && p.has('topic') && p.has('message') && ['only', 'dossier', 'waiting', 'question'].includes(p.get('land')))
     route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:p.get('land') === 'only' ? true : p.get('land')};
   // A topic opened at its oldest unread message: what its unread count leads to (item 613).

@@ -396,8 +396,8 @@ The first ordinary `knowledge_wiki_sections` response includes
 contains `fact_id`, `fact_revision`, and `words`. With
 `delete_preview: true`, the view returns the current page and
 `fact_count` for the Delete confirmation. Copy link uses
-`?topic=TOPIC&wiki=WIKI&wiki_page=PAGE`. The link opens the Wiki page after
-checking topic access and the page's current membership in that Wiki.
+`?topic=TOPIC&wiki=WIKI&page=PAGE`. Saved links with `wiki_page` open the same
+page. Both forms check topic access and the page's current membership in that Wiki.
 
 Placing a fact requires a current page and `expected.fact_revision`.
 The field belongs to the page's topic, and field names use case-folded
