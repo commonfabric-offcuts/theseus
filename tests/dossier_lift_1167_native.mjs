@@ -93,16 +93,20 @@ try {
       await feedMenu(whisper);
       assert.equal(await lift.count(), 0);
       await moveGroup.getByRole('menuitem', { name: 'Another…' }).waitFor();
+      await page.screenshot({ path: join(out, cell + '-whisper.png') });
       await page.keyboard.press('Escape');
 
       await feedMenu(blank);
+      await palette.getByRole('group', { name: 'Quote in' }).getByRole('menuitem', { name: 'This topic' }).waitFor();
+      await page.screenshot({ path: join(out, cell + '-menu.png') });
       await press(lift);
       await title.waitFor();
       assert.equal(lazyModule.length, 1, 'choosing New topic fetches the sheet on demand');
       assert.equal(await title.inputValue(), '');
       await sheet.getByText('No agent has written or been addressed yet', { exact: false }).waitFor();
-      assert.deepEqual(await sheet.locator('input[type=checkbox]').evaluateAll(inputs => inputs.map(input => input.checked)), [true, true]);
+      assert.deepEqual(await sheet.locator('input[type=checkbox]').evaluateAll(inputs => inputs.map(input => input.checked)), [true]);
       assert.equal(await move.isDisabled(), true);
+      await page.screenshot({ path: join(out, cell + '-everyone.png') });
       const optional = sheet.getByRole('checkbox').filter({ visible: true }).first();
       assert.equal(await optional.isEnabled(), true);
       await optional.uncheck();
@@ -130,12 +134,13 @@ try {
       await title.waitFor();
       await sheet.getByText('was told', { exact: true }).waitFor();
       await sheet.getByText('always comes', { exact: true }).waitFor();
-      await sheet.getByText('can read it only by following', { exact: true }).waitFor();
+      await sheet.getByText('comes to keep reading it', { exact: true }).waitFor();
       assert.equal(await title.inputValue(), 'Cycle notes');
       assert.match(await sheet.locator('.dossier-lift-summary').first().textContent(), /2 messages, the cover, and 1 file move/);
-      const locked = sheet.locator('label').filter({ hasText: 'can read it only by following' }).getByRole('checkbox');
-      assert.ok(await locked.isChecked() && await locked.isDisabled());
-      assert.equal(await sheet.locator('.dossier-lift-follower').filter({ hasText: 'always comes' }).locator('input').count(), 0);
+      for (const reason of ['always comes', 'comes to keep reading it']) {
+        assert.equal(await sheet.locator('.dossier-lift-follower').filter({ hasText: reason }).locator('input').count(), 0);
+      }
+      assert.equal(await move.locator('kbd').isVisible(), !phone);
       if (phone) {
         for (const row of await sheet.locator('.dossier-lift-follower, input[type=text], .dossier-lift-actions button').all())
           assert.ok((await row.boundingBox()).height >= 44, 'phone row is at least 44 CSS pixels tall');

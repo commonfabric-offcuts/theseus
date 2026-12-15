@@ -4,7 +4,7 @@ import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { showLine } from './lines.mjs';
 
 const reasons = {
-  follows: 'can read it only by following',
+  follows: 'comes to keep reading it',
   person: 'always comes',
   wrote: 'wrote in it',
   asked: 'was asked',
@@ -73,6 +73,9 @@ export function openDossierLift({ anchor, messageId, rootId, topicId, oldTitle, 
   const cancel = el('button', { type: 'button', textContent: 'Cancel' });
   const retry = el('button', { type: 'button', textContent: 'Retry', hidden: true });
   const move = el('button', { type: 'submit', textContent: 'Move', disabled: true });
+  move.setAttribute('aria-keyshortcuts', 'Meta+Enter Control+Enter');
+  const shortcut = el('kbd', { textContent: '⌘↵', ariaHidden: 'true' });
+  move.append(shortcut);
   actions.append(cancel, move);
   form.append(summary, titleLabel, followers, status, actions);
   dialog.append(heading, form);
@@ -115,12 +118,13 @@ export function openDossierLift({ anchor, messageId, rootId, topicId, oldTitle, 
     followers.hidden = newTopic.followers.length === 0;
     all.hidden = !newTopic.everyone;
     for (const { actor_id: id, reason } of newTopic.followers) {
-      const row = el(reason === 'person' ? 'div' : 'label', { className: 'dossier-lift-follower' });
+      const locked = pinned(reason);
+      const row = el(locked ? 'div' : 'label', { className: 'dossier-lift-follower' });
       const name = el('span', { textContent: actorName(id) });
       const why = el('span', { className: 'dossier-lift-reason', textContent: reasons[reason] ?? '' });
-      if (reason !== 'person') {
-        const checked = pinned(reason) || (saved ? saved.followers.includes(id) : newTopic.everyone || Boolean(reason));
-        const check = el('input', { type: 'checkbox', checked, disabled: pinned(reason) });
+      if (!locked) {
+        const checked = saved ? saved.followers.includes(id) : newTopic.everyone || Boolean(reason);
+        const check = el('input', { type: 'checkbox', checked });
         if (why.textContent) {
           why.id = `dossier-lift-reason-${choices.size}`;
           check.setAttribute('aria-describedby', why.id);
