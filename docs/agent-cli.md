@@ -304,20 +304,50 @@ delivery, with its latest words.
 
 ## Wiki pages
 
-Use `aim-next page new TOPIC --name NAME --kind KIND`, then
-`aim-next page show PAGE` to read its values. Use `--history` to include
-earlier values and `--cursor` to continue a page. `page rename PAGE --name NAME`,
+Use `aim-next wiki guide` for the ordered authoring steps. Create a Wiki on a
+topic with `aim-next wiki create TOPIC --name NAME --purpose keeps|learns
+[--asked-in MESSAGE] [--keeps TEXT] [--keeper AGENT] [--approve-first] [--operation ID]`.
+If a person who manages the topic asked you to create it there, use
+`--asked-in MESSAGE` with their actual request. A topic manager creating
+directly can omit it. The optional `--keeps` describes the Wiki's scope.
+Set Ask before recording at creation with `--approve-first` and use offers
+for facts that need the person's approval.
+
+`aim-next page new --wiki WIKI --name NAME --kind KIND [--operation ID]` creates
+a page that immediately appears in `aim-next wiki contents WIKI`. The original
+`aim-next page new TOPIC --name NAME --kind KIND` still creates a topic-only
+page and warns if the topic has a Wiki. Use `aim-next page show PAGE` to read
+its sections, values, dates and first readable source. Use `--history` to
+include earlier values or `--cursor` to continue. `page rename PAGE --name NAME`,
 `page retire PAGE`, and `page done PAGE [--clear]` change the page.
 
-`page duplicates OUTCOME NAME` checks matching page names and current facts
-that mention the name before creation. `page kinds OUTCOME` lists the kinds
-already used. Making another page with the same name is permitted.
+`page duplicates WORKSPACE NAME` checks matching page names and current facts
+that mention the name before creation. `page kinds WORKSPACE` lists the kinds
+already used. Topic-only creation permits duplicate names. When
+`page new --wiki` finds a matching name, reuse the existing page or choose
+a distinct name.
 
 `fact place FACT --page PAGE --field FIELD --section SECTION --expected REVISION`
 places or moves the same fact. Use `--cardinality one` when first defining a
 one-value field. `--value VALUE` supplies its short display value, and
-`--clear-value` clears it. See the
-[Knowledge contract](knowledge.md#wiki-pages-and-fields) for receipts and reads.
+`--clear-value` clears it. `--date YYYY-MM-DD` records a calendar date in UTC.
+`know propose` accepts the same date flag or `--date-ms`.
+
+`page view PAGE --section SECTION` reads the saved view setting. Use
+`--kind timeline|table|checklist` to set it and read it back, with
+`--expected REVISION` when changing an existing setting. A table accepts
+`--rows records` to group the section by subject and a repeatable
+`--column FIELD`. Give `--wiki WIKI` to read rows, with optional `--limit N`
+or the returned `--cursor`.
+
+`task add PAGE --section SECTION --subject SUBJECT [--from NAME]
+[--date YYYY-MM-DD] [--sources JSON] WORDS|-` adds a task. From may name someone
+outside Theseus. `--owner ACTOR` separately assigns a task to someone in the outcome.
+
+To file claims from a saved Notebook entry on an existing Wiki page, use
+`know propose WIKI TOPIC --note ITEM --quote QUOTE --subject SUBJECT --words WORDS
+--page PAGE --section SECTION --field FIELD --why REASON`. Use a unique exact
+passage. The offer cites its saved revision and lines.
 
 ## Search
 
