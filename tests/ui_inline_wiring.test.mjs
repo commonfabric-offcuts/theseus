@@ -6862,13 +6862,17 @@ test('899 existing workspace change key refreshes topic management through actua
   const f = fixture(); pickerApi(f, { topic: { owner_id: 'someone-else', creator_id: 'someone-else', coordinator_id: null } });
   await f.initialize(); await drain();
   const canAdd = () => Boolean(f.runObservation('participantsPanel.opener.parentNode'));
-  assert.equal(canAdd(), false);
+  const canRemove = () => f.runObservation('participantsPanel.removers.has("fable")');
+  f.runObservation('participantsPanel.toggle(true)');
+  assert.equal(canAdd(), true);
+  assert.equal(canRemove(), false);
   const views = new TopicViews({ instanceId: 'fixture', topicId: 't1', paint: kind => { if (kind === 'topic') { Object.assign(f.views, { topic: views.topic, participants: views.participants }); f.paintViews('topic'); } }, invalidate() {} });
   const keys = views.keys({ resource_kind: 'workspace', resource_id: 'w1', version: 8 });
   assert.deepEqual(keys, [{ key: 'topic', version: 0 }]);
   const read = async (name, args) => { assert.equal(name, 'topic'); assert.deepEqual(args, { topic_id: 't1' }); return { instance_id: 'fixture', topic: { ...f.pickers.topic, coordinator_id: 'fixture-person' }, participants: f.pickers.participants, summary: { topic_id: 't1', latest_message_id: null } }; };
   await views.refresh(keys[0].key, keys[0].version, read, () => true);
-  assert.equal(canAdd(), true, 'existing topic refresh grants current coordinator management');
+  assert.equal(canAdd(), true);
+  assert.equal(canRemove(), true, 'existing topic refresh grants the coordinator Remove');
 });
 
 test('899 loss of outcome access keeps the refused pick reason on the surviving page notice', async () => {

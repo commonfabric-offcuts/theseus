@@ -202,11 +202,12 @@ for (const width of readerOnly ? [1280, 390] : [1280, 390, 320]) {
     if (!await visitor.isVisible()) await press(roster.locator('.topic-header-more'));
     await visitor.press('Shift+F10');
     const menu = page.getByRole('menu', { name: 'People pill actions' });
-    added.push(await select(menu.getByRole('menuitem', { name: 'Have Relay follow this topic', exact: true }), 'relay'));
+    added.push(await select(menu.getByRole('menuitem', { name: /^Have Relay follow this topic/ }), 'relay'));
     await menu.waitFor({ state: 'detached' });
 
     await press(page.locator('#new-message'));
-    await press(page.locator('#inline-recipient-open'));
+    await press(page.locator('#inline-who-chip'));
+    if (phone) await press(page.locator('#inline-recipient-open'));
     const field = page.locator('#inline-recipient-input');
     await field.fill('z-extra');
     await field.press('Enter');
@@ -217,13 +218,15 @@ for (const width of readerOnly ? [1280, 390] : [1280, 390, 320]) {
     await page.close();
 
     await open(readerOrigin + '/?topic=' + conversation);
-    await page.locator('#participants .person-pill').first().waitFor();
+    await page.locator('#topic-title').getByText('Conversation', { exact: true }).waitFor();
     assert.equal(await page.locator('#participants .add-chip, #participants .pill-remove').count(), 0);
     await page.close();
 
     await open(readerOrigin + '/?team=w1');
-    await page.locator('#team-people .person-pill').first().waitFor();
-    assert.equal(await page.locator('#team-people .add-chip, #team-people .pill-remove').count(), 0);
+    await press(page.getByRole('radio', { name: /^All agents · / }));
+    const outside = page.locator('.team-additions [data-outside-actor="z-extra"]');
+    await outside.waitFor();
+    assert.equal(await outside.getByRole('button', { name: 'Add Additional agent to this team' }).count(), 0);
     await page.close();
 
     await reader.control({ method: 'topic-add-reader-leaves-team' });
