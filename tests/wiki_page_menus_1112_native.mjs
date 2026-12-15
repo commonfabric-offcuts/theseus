@@ -105,6 +105,7 @@ try {
   await page.getByText('Marked open.', { exact: true }).waitFor();
   assert.equal((await view('knowledge_wiki_sections', linkArgs)).page.done_ms, null);
   await undo();
+  await page.getByText('Undone.', { exact: true }).last().waitFor();
   assert.notEqual((await view('knowledge_wiki_sections', linkArgs)).page.done_ms, null);
 
   await choose(pageActions, 'Copy link');
@@ -128,7 +129,7 @@ try {
   assert.deepEqual(await contents(), original);
   assert.equal((await description()).words, line);
 
-  await press(contentsRail.getByRole('button', { name: 'Home', exact: true }));
+  await press(contentsRail.getByRole('button', { name: 'Harbor Field Guide', exact: true }));
   await choose(wikiActions, 'Rename…');
   await frame.getByLabel('Wiki name').fill('Harbor Survey Guide');
   await save();
