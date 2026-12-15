@@ -217,3 +217,29 @@ test('retry of a failed append can continue from the still-current cursor', asyn
   assert.equal(list.error, null);
   assert.equal(list.unfiltered.moreRequest, null);
 });
+
+test('1210 an in-flight Dock move holds reply ranks and its Undo restores a shared rank', () => {
+  const doc = miniDocument(), list = doc.createElement('ul');
+  list.root = true;
+  const view = { list, rows: new Map(), note: doc.createElement('p'), more: doc.createElement('button'), pointerOver: true };
+  const page = { items: new Map(), cursor: null };
+  const dock = Object.assign(Object.create(OpenDossiers.prototype), {
+    doc, archiveFolds: new Map(), placements: new Map(), count: 3, pageFor: () => page,
+    paintRow() {},
+  });
+  const row = (root_id, order_key, place_revision = 0) => ({ root_id, placement: { order_key, place_revision } });
+  const paint = (rows, moving = false) => {
+    dock.moving = moving;
+    page.items = new Map(rows.map(item => [item.root_id, item]));
+    dock.paintList(view);
+    return [...list.children].map(item => item.querySelector('button').dataset.openDossier);
+  };
+  const a = row('a', 10), b = row('b', 10), c = row('c', 8);
+  assert.deepEqual(paint([a, b, c]), ['a', 'b', 'c']);
+  const reply = row('c', 15);
+  assert.deepEqual(paint([reply, a, b], true), ['a', 'b', 'c']);
+  assert.deepEqual(paint([reply, row('b', 12, 1), a]), ['b', 'a', 'c']);
+  assert.deepEqual(paint([reply, a, row('b', 10, 2)]), ['a', 'b', 'c']);
+  view.pointerOver = false;
+  assert.deepEqual(paint([reply, a, row('b', 10, 2)]), ['c', 'a', 'b']);
+});

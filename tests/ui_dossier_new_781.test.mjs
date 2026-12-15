@@ -108,6 +108,7 @@ test('526 only a recorded thumbs-up settlement clears the matching header revisi
   let duringThumb = () => {};
   const bindings = { views, stackFeed: { say() {}, updateReading: ids => painted.push(...ids) },
     topic: { kind: 'topic' }, listAccessEpoch: 1, revisionOf, clearVisitNew() {},
+    placeLineAfresh: () => views.placeAfresh(),
     beginTiming() {}, commitReload: null, reactions: { thumb: async () => { duringThumb(); return receipt; } },
   };
   const source = app.slice(app.indexOf('async function thumbMessage('), app.indexOf('function paintReaderThumb$()'));
