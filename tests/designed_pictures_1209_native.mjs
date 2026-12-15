@@ -7,6 +7,7 @@ import { fixtureControl } from './fixture_control.mjs';
 const output = resolve(process.argv[2]);
 const preview = process.argv.includes('--preview');
 const baseline = process.argv.includes('--baseline');
+const previewArt = process.env.AIM_1209_ART;
 const engine = process.env.AIM_ENGINE ?? 'chromium';
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -36,15 +37,15 @@ try {
     <p>The first boat leaves East Harbor at 7:10 AM every day except December 25, when there is no service.</p>
     <p>The ticket office is open from 8:00 AM to 5:00 PM, Monday to Friday. Bicycles travel free, and dogs are welcome on the upper deck.</p>
   </body>`);
-  const schedule = join(output, 'schedule.png');
-  await art.screenshot({ path: schedule });
+  const schedule = join(previewArt || output, 'schedule.png');
+  if (!previewArt) await art.screenshot({ path: schedule });
   const photos = [];
   for (let n = 0; n < (preview ? 2 : 8); n++) {
-    const image = join(output, `Harbor-${n + 1}.jpg`);
+    const image = join(previewArt || output, `Harbor-${n + 1}.jpg`);
     await art.setViewportSize({ width: 800 + n * 20, height: 650 });
     await art.setContent(`<body style="margin:0;padding:50px;font:bold 64px system-ui;color:white;background:hsl(${n * 43 + 16} 75% 36%)">
       Harbor ${n + 1}</body>`);
-    await art.screenshot({ path: image, type: 'jpeg' });
+    if (!previewArt) await art.screenshot({ path: image, type: 'jpeg' });
     photos.push({ name: `Harbor ${n + 1}.jpg`, image });
   }
   await art.close();
@@ -201,7 +202,7 @@ async function verify(design, frame, surface, width) {
       const box = image.getBoundingClientRect(), style = getComputedStyle(image);
       return { name: image.alt, width: box.width, height: box.height, top: box.top, left: box.left,
         natural: image.naturalWidth / image.naturalHeight, fit: style.objectFit, transform: style.transform,
-        filter: style.filter, mask: style.maskImage };
+        filter: style.filter, mask: style.maskImage, corners: style.borderRadius };
     });
     const frame = root.getBoundingClientRect();
     const strip = root.querySelector('.design-whole-picture .card-images')?.getBoundingClientRect();
@@ -230,6 +231,7 @@ async function verify(design, frame, surface, width) {
       assert.equal(item.filter, 'none');
       assert.equal(item.mask, 'none');
       assert.equal(item.transform, 'none');
+      assert.equal(item.corners, '0px');
     }
     assert.equal(facts.collapsed, false);
     if (frame.type === 'wide') assert.ok(Math.abs(facts.geometry[0].width - facts.strip) <= 2);
