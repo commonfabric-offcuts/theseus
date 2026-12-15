@@ -45,6 +45,9 @@ class OnboardingCase(unittest.TestCase):
         self.topic("t-archived", "ARCHIVED PRIVATE CANARY", archived=1)
         before = self.sql("SELECT count(*) FROM operations"), self.sql("SELECT max(seq) FROM changes")
         a, b = self.read()["prompt"], self.read(variant="claude")["prompt"]
+        for prompt in (a, b):
+            self.assertIn("When you need an answer from a person, ask one question and give two to four choices "
+                          "and a default. They can always press Other… and write their own.", prompt)
         # The context stays identical; only the harness instructions differ.
         self.assertEqual(a.replace("AGENTS.md", "CLAUDE.md").replace(assignment_text("codex"), "ASSIGNMENT"),
                          b.replace(assignment_text("claude-code"), "ASSIGNMENT"))
