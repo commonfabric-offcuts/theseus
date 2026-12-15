@@ -1,6 +1,5 @@
 import { checkedView, scopedChangesPage, supportsAdmission } from './freshness.mjs';
 import { topicLinkNeedsLookup } from './topic-link-route.mjs';
-import { isKnowledgeRoute } from './topic-navigation.mjs';
 
 const OPENING_DOSSIERS = 8;
 // Core includes a root, up to two recent replies, and one moved reply per dossier.
@@ -8,7 +7,7 @@ const OPENING_CARDS = OPENING_DOSSIERS * 4;
 
 export function openingTopic(route, confirmedTopicId = null) {
   return route?.kind === 'topic' && !topicLinkNeedsLookup(route, confirmedTopicId) &&
-    (isKnowledgeRoute(route) || Object.keys(route).every(key => ['kind', 'id', 'at', 'page'].includes(key))) ? route.id : null;
+    Object.keys(route).every(key => ['kind', 'id', 'at', 'page'].includes(key)) ? route.id : null;
 }
 
 export async function readTopicOpening(api, bootstrap, topicId, options) {

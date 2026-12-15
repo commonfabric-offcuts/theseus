@@ -182,6 +182,53 @@ test('a second Wiki Back owns history when the first view finishes loading', asy
   assert.deepEqual(f.win.history.went, []);
 });
 
+test('Forward to the shown Wiki page supersedes the pending Back read', async () => {
+  const f = fixture();
+  const pier = topicWikiTarget('t1', 'wiki-harbor', 'kp-pier');
+  const beacon = topicWikiTarget('t1', 'wiki-harbor', 'kp-beacon');
+  for (const route of [pier, beacon]) f.shell.rememberTopicView(route);
+  const read = held(), arrivals = [];
+  let generation = 0, shown = beacon;
+  f.shell.page.open = async route => {
+    const mine = ++generation;
+    arrivals.push(route);
+    if (route.wikiPage === pier.wikiPage) await read.promise;
+    if (mine === generation) {
+      shown = route;
+      f.shell.rememberTopicView(route);
+    }
+  };
+
+  const back = f.pop(routeHref(pier), 1);
+  await turn();
+  await f.pop(routeHref(beacon), 2);
+  read.resolve();
+  await back;
+  assert.deepEqual(arrivals, [pier, beacon]);
+  assert.deepEqual(shown, beacon);
+  assert.equal(f.shell.popping, null);
+  assert.deepEqual(f.win.history.went, []);
+});
+
+test('a Contents choice takes the address while an earlier Back read is held', async () => {
+  const f = fixture();
+  const home = topicWikiTarget('t1', 'wiki-harbor');
+  const pier = topicWikiTarget('t1', 'wiki-harbor', 'kp-pier');
+  const beacon = topicWikiTarget('t1', 'wiki-harbor', 'kp-beacon');
+  for (const route of [home, pier]) f.shell.rememberTopicView(route);
+  const read = held();
+  f.shell.page.open = async () => { await read.promise; };
+
+  const back = f.pop(routeHref(home), 1);
+  await turn();
+  f.shell.rememberTopicView(beacon, { explicit: true });
+  read.resolve();
+  await back;
+  assert.equal(f.shell.at, routeKey(beacon));
+  assert.equal(f.win.history.entries.at(-1), routeHref(beacon));
+  assert.deepEqual(f.win.history.went, []);
+});
+
 test('a new view press works while a completed Wiki Back finishes reading', async () => {
   const f = fixture();
   const feed = { kind: 'topic', id: 't1' };

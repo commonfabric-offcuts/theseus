@@ -33,6 +33,36 @@ async function contrast(locator) {
   });
 }
 
+async function holdWikiRead(page, id) {
+  let release, ended;
+  const matches = request => {
+    if (!request.url().endsWith('/api/view') || request.method() !== 'POST') return false;
+    const { name, args } = request.postDataJSON();
+    return name === 'internal_link' && args.id === id;
+  };
+  const gate = new Promise(resolve => { release = resolve; });
+  const finished = new Promise(resolve => { ended = resolve; });
+  let held = false;
+  const view = '**/api/view';
+  const handle = async route => {
+    if (held || !matches(route.request())) return route.continue();
+    held = true;
+    await gate;
+    try { await route.fulfill({ response: await route.fetch() }); }
+    finally { ended(); }
+  };
+  await page.route(view, handle);
+  return {
+    start: page.waitForRequest(matches),
+    async finish() {
+      release();
+      await finished;
+      await page.unroute(view, handle);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    },
+  };
+}
+
 try {
   const { origin } = await control({ method: 'ready' });
   const ids = await control({ method: 'wiki_links_setup' });
@@ -69,6 +99,10 @@ try {
       }, { look, phone });
       const address = path => origin + path;
       const location = path => page.waitForURL(address(path));
+      const visit = async (target, path) => {
+        if (engine === 'webkit' && target.url() !== 'about:blank') await target.waitForLoadState('networkidle');
+        await target.goto(address(path));
+      };
       const screenshot = label => page.screenshot({ path: join(output, sample + '-' + label + '.png') });
       const topic = page.locator('#topic-knowledge');
       const knowledge = page.getByRole('tab', { name: /^Knowledge/ });
@@ -93,7 +127,7 @@ try {
         return ratio;
       };
 
-      await page.goto(address(feedUrl));
+      await visit(page, feedUrl);
       await page.locator('body[data-ready=true]').waitFor();
       assert.deepEqual(reads.filter(name => name.startsWith('knowledge') || name === 'internal_link'), []);
       assert.deepEqual(resources, []);
@@ -207,7 +241,7 @@ try {
       await page.goBack();
       await postedLink.waitFor();
       await location(feedUrl);
-      await page.goto(address(feedUrl + '&message=' + ids.message));
+      await visit(page, feedUrl + '&message=' + ids.message);
       const reader = page.locator('#reader[open]');
       await select(reader.getByRole('link', { name: 'pier records' }), pageUrl, pierTitle);
       await reader.waitFor({ state: 'hidden' });
@@ -215,7 +249,44 @@ try {
       await location(feedUrl);
       await postedLink.waitFor();
 
-      await page.goto(address(savedPageUrl));
+      if (!phone && look === 'black') {
+        const feed = page.getByRole('tab', { name: /^Feed/ });
+        const agents = page.getByRole('tab', { name: /^Agents/ });
+        for (const tab of [feed, agents]) {
+          const stale = await holdWikiRead(page, ids.page);
+          await press(postedLink);
+          await stale.start;
+          await press(tab);
+          await tab.and(page.locator('[aria-selected=true]')).waitFor();
+          await stale.finish();
+          assert.equal(page.url(), address(feedUrl));
+          await topic.waitFor({ state: 'hidden' });
+          await press(feed);
+        }
+
+        await select(postedLink, pageUrl, pierTitle);
+        await select(beacon, nextUrl, beaconTitle);
+        const back = await holdWikiRead(page, ids.page);
+        await page.evaluate(() => history.back());
+        await back.start;
+        await page.evaluate(() => history.forward());
+        await location(nextUrl);
+        await back.finish();
+        await beaconTitle.waitFor();
+        assert.equal(await pierTitle.count(), 0);
+
+        const interrupted = await holdWikiRead(page, ids.page);
+        await page.evaluate(() => history.back());
+        await interrupted.start;
+        const readCount = reads.filter(name => name === 'internal_link').length;
+        await select(contents.getByRole('link', { name: 'Harbor records', exact: true }), homeUrl, home);
+        await interrupted.finish();
+        await home.waitFor();
+        assert.equal(page.url(), address(homeUrl));
+        assert.equal(reads.filter(name => name === 'internal_link').length, readCount);
+      }
+
+      await visit(page, savedPageUrl);
       await pierTitle.waitFor();
       if (phone) {
         await press(more);
@@ -236,21 +307,21 @@ try {
       const unrelated = feedUrl + '&wiki=' + ids.other_wiki + '&page=' + ids.page;
       for (const bad of [secretUrl, secretUrl.replace('&page=', '&wiki_page='), unrelated,
         unrelated.replace('&page=', '&wiki_page='), homeUrl + '&page=kp-unknown', feedUrl + '&wiki=wiki-unknown']) {
-        await denied.goto(address(bad));
+        await visit(denied, bad);
         await closed.waitFor();
         assert.deepEqual(deniedReads.filter(name => name.startsWith('knowledge')), [], 'a scope refusal requests no Wiki contents');
         assert.doesNotMatch(await denial.innerText(), /Harbor records|Private Guide|Restricted Survey|Outer Pier/);
       }
       ratios.closed = await minimum(denial.locator('.wiki-link-notice p'), 'closed reason');
       await denied.screenshot({ path: join(output, sample + '-closed.png') });
-      await denied.goto(address(pageUrl + '&wiki_page=' + ids.page));
+      await visit(denied, pageUrl + '&wiki_page=' + ids.page);
       await denied.getByText(/This destination link is incomplete or ambiguous/).waitFor();
       await denied.close();
 
       const removed = await control({ method: 'wiki_links_delete', page: ids.page, step: sample });
-      await page.goto(address(savedPageUrl));
+      await visit(page, savedPageUrl);
       await deleted.waitFor();
-      await page.goto(address(pageUrl));
+      await visit(page, pageUrl);
       await deleted.waitFor();
       const words = topic.getByText('Its facts are still in Knowledge. The rest of Harbor records is here.');
       ratios.deleted = await minimum(words, 'deleted reason');
@@ -265,7 +336,7 @@ try {
       await deleted.waitFor();
       await control({ method: 'wiki_links_undo', page: ids.page, step: sample, operation_id: removed.operation_id,
         page_revision: removed.result.page_revision });
-      await page.goto(address(pageUrl));
+      await visit(page, pageUrl);
       await location(pageUrl);
       await pierTitle.waitFor();
       assert.deepEqual(pageErrors, []);

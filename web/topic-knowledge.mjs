@@ -26,8 +26,8 @@ function pathReference(words) {
 const messageReference = words => /^m-[a-zA-Z0-9_-]+$/.test(words) ? words : messageOf(words)?.messageId;
 
 export class TopicKnowledge {
-  constructor({ host, topic, pressHold, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion, rememberWiki }) {
-    Object.assign(this, { host, topic, pressHold, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, wikiWriting, rememberWiki });
+  constructor({ host, topic, pressHold, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion, beginWikiChoice, rememberWiki }) {
+    Object.assign(this, { host, topic, pressHold, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, wikiWriting, beginWikiChoice, rememberWiki });
     this.doc = host.ownerDocument;
     this.destinations = destinations ?? detail?.destinations;
     this.discussion = discussion;
@@ -282,15 +282,22 @@ export class TopicKnowledge {
 
   async openWiki(wiki, pageId = null, refreshContents = false, requested = () => true, remember = true) {
     if (!this.active() || !requested()) return;
+    if (this.wikiOpening?.id === wiki.id && this.wikiOpening.pageId === pageId && this.wikiOpening.requested()) return;
+    const selected = remember && this.beginWikiChoice?.();
+    if (selected) {
+      const still = requested;
+      requested = () => still() && selected();
+    }
     const existing = this.wikiFrame;
     if (existing?.wiki.id === wiki.id && existing.active()) {
       if (pageId) {
         if (refreshContents) await existing.loadContents();
-        if (existing.active() && requested()) await existing.openPage(pageId, true);
+        if (existing.active() && requested()) {
+          await existing.openPage(pageId, true, null, null, undefined, { current: requested, explicit: remember });
+        }
       }
       return existing;
     }
-    if (this.wikiOpening?.id === wiki.id && this.wikiOpening.pageId === pageId && this.wikiOpening.requested()) return;
     const opening = this.wikiOpening = { id: wiki.id, pageId, requested };
     const current = () => this.active() && this.wikiOpening === opening;
     const status = this.node('p', 'knowledge-status', 'Opening wiki…');
@@ -312,9 +319,12 @@ export class TopicKnowledge {
           envelope: this.envelope, pendingActions: this.pendingActions },
         openWiki: (destination, id, requested) => this.openWiki(destination, id, false, requested),
         back: () => {
-          if (this.closeWiki()) this.rememberWiki?.();
+          if (!this.closeWiki()) return;
+          this.beginWikiChoice?.();
+          this.rememberWiki?.(undefined, undefined, true);
         },
-        rememberPage: id => this.rememberWiki?.(wiki, id),
+        beginWikiChoice: this.beginWikiChoice,
+        rememberPage: (id, explicit) => this.rememberWiki?.(wiki, id, explicit),
         discussion: this.discussion,
         proposals: { pressHold: this.pressHold, envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions,
           startWiki: this.wikiWriting && (source => this.newWiki(source)) },
@@ -342,9 +352,11 @@ export class TopicKnowledge {
       frame.pageBody.querySelector('h2')?.focus({ preventScroll: true });
       status.remove();
       await frame.loadContents();
-      if (pageId && frame.active() && !frame.pageId && !frame.proposalOpening) await frame.openPage(pageId, true);
+      if (pageId && frame.active() && !frame.pageId && !frame.proposalOpening && requested()) {
+        await frame.openPage(pageId, true, null, null, undefined, { current: requested, explicit: remember });
+      }
       if (current() && requested()) {
-        if (remember && !pageId) this.rememberWiki?.(wiki);
+        if (remember && !pageId) this.rememberWiki?.(wiki, undefined, true);
         return frame;
       }
     } catch (error) {

@@ -9387,6 +9387,9 @@ async function initialize() {
   paintWorkspace(workspace);
   teamLink.replaceChildren(glyph('agents', document, 16), node('span', 'Agents'));
   const openAgentsTab = opener => {
+    if (closeTopicKnowledge() === false) return;
+    beginWikiChoice();
+    if (isKnowledgeRoute(topicNavigation?.current)) rememberWikiView({ kind: 'topic', id: topic.id }, true);
     if (topicAgents) {
       if (!desktopTopicBar?.active) return closeTopicAgents();
       if (!topicAgents.day && !topicAgents.directMember) return;
@@ -9401,14 +9404,16 @@ async function initialize() {
     pillMenu: openTopicPillMenu,
     feed: () => {
       if (closeTopicKnowledge() === false) return;
-      if (isKnowledgeRoute(topicNavigation?.current)) rememberWikiView({ kind: 'topic', id: topic.id });
+      beginWikiChoice();
+      if (isKnowledgeRoute(topicNavigation?.current)) rememberWikiView({ kind: 'topic', id: topic.id }, true);
       const opener = topicAgents?.opener;
       if (opener?.isConnected && opener !== teamLink) closeTopicAgents();
       else if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' });
     },
     agents: openAgentsTab,
-    knowledge: () => {
-      if (!topicKnowledge && topic) return openDestination(topicWikiTarget(topic.id));
+    knowledge: opener => {
+      if (!topicKnowledge && topic) return openDestination(topicWikiTarget(topic.id), undefined, opener);
+      beginWikiChoice();
     },
     knowledgeHref: () => routeHref(isKnowledgeRoute(topicNavigation?.current) && topicNavigation.current.wiki
       ? topicWikiTarget(topic.id, topicNavigation.current.wiki) : topicWikiTarget(topic.id)),
@@ -10943,9 +10948,9 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   if (target.kind === 'topic' && target.id === topic?.id && views) {
     if (wikiRoute) {
       topicNavigation?.cancelPending();
-      return run(() => openWikiAddress(target, () => landing === landingSerial && !retired && !topicUnavailable));
+      return run(() => openWikiAddress(target, () => landing === landingSerial && !retired && !topicUnavailable, null, Boolean(from)));
     }
-    if (Object.keys(target).length === 2 && isKnowledgeRoute(topicNavigation?.current)) {
+    if (Object.keys(target).length === 2 && (topicKnowledgeHost || isKnowledgeRoute(topicNavigation?.current))) {
       topicNavigation.cancelPending();
       if (closeTopicKnowledge() === false) return false;
       rememberWikiView(target);
@@ -11619,9 +11624,15 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
   document.body.dataset.ready = 'true';
 }
 
-function rememberWikiView(route) {
+function beginWikiChoice() {
+  const landing = ++landingSerial;
+  topicNavigation?.cancelPending();
+  return () => landing === landingSerial && !retired && !topicUnavailable;
+}
+
+function rememberWikiView(route, explicit = false) {
   if (retired || topic?.id !== route.id || !topicNavigation) return;
-  shell.rememberTopicView(route);
+  shell.rememberTopicView(route, { explicit });
   const address = shell.route();
   if (address && routeKey(address) === routeKey(route)) {
     topicNavigation.current = route;
@@ -11647,7 +11658,7 @@ async function paintClosedWikiAddress(host, current = () => !retired) {
   host.hidden = false;
 }
 
-async function openWikiAddress(route, current, access = null) {
+async function openWikiAddress(route, current, access = null, explicit = false) {
   if (!current() || api.signedOut || shell.peopleFenced || authorityReviewPending() ||
       topicKnowledge?.wikiFrame?.discussions?.canLeave() === false) return false;
   const state = route.wiki ? access ?? await readWikiAddress(route) : null;
@@ -11675,7 +11686,7 @@ async function openWikiAddress(route, current, access = null) {
       if (!attached()) return false;
       if (error.details?.error?.code !== 'FORBIDDEN') throw error;
       if (!await knowledge.showClosedWikiAddress(paintClosedWikiAddress, attached)) return false;
-      rememberWikiView(route);
+      rememberWikiView(route, explicit);
       return true;
     }
     if (!attached()) return false;
@@ -11685,11 +11696,11 @@ async function openWikiAddress(route, current, access = null) {
     if (state === 'deleted') {
       if (!await frame.showLinkNotice(route.wikiPage, attached)) return false;
     } else if (route.wikiPage) {
-      if (!await frame.openPage(route.wikiPage, true, null, null, true, attached)) return false;
-    } else if ((frame.pageId || frame.proposalOpening || !frame.overviewDrawn) && !await frame.openOverview(attached)) return false;
+      if (!await frame.openPage(route.wikiPage, true, null, null, true, { current: attached })) return false;
+    } else if ((frame.pageId || frame.proposalOpening || !frame.overviewDrawn) && !await frame.openOverview({ current: attached })) return false;
   }
   if (!attached()) return false;
-  rememberWikiView(route);
+  rememberWikiView(route, explicit);
   return true;
 }
 
@@ -11794,8 +11805,11 @@ function showTopicKnowledge() {
     const current = () => topicKnowledge === shown && placeCurrent();
     const shown = new TopicKnowledge({
       host, topic, ...knowledgeControls(current), discussion: wikiDiscussionControls(current),
-      rememberWiki: (wiki, page) => {
-        if (current() && (!wiki || wiki.topic_id === topicId)) rememberWikiView(topicWikiTarget(topicId, wiki?.id, page));
+      beginWikiChoice,
+      rememberWiki: (wiki, page, explicit) => {
+        if (current() && (!wiki || wiki.topic_id === topicId)) {
+          rememberWikiView(topicWikiTarget(topicId, wiki?.id, page), explicit);
+        }
       },
       destinations: async () => (await readPencilOutcomes(current))?.rows ?? [],
       updateCount: value => desktopTopicBar?.setKnowledgeCount(value),

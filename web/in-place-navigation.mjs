@@ -403,15 +403,13 @@ export class Shell {
   }
   // A view inside the current topic has finished opening. During a history
   // traversal the browser has already moved the address to that entry.
-  rememberTopicView(route) {
+  rememberTopicView(route, { explicit = false } = {}) {
     if (!this.page || this.peopleFenced || !this.places) return;
-    const key = routeKey(route);
-    if (this.at === key) return;
-    if (this.popping) {
-      const address = this.route();
-      if (!address || routeKey(address) !== key) return;
-      this.popping = null;
-    } else this.places.push(routeHref(route));
+    const key = routeKey(route), address = this.route();
+    const atAddress = address && routeKey(address) === key;
+    if (this.popping && !atAddress && !explicit) return;
+    if (!atAddress) this.places.push(routeHref(route));
+    this.popping = null;
     this.at = key;
     this.placeOfRun = this.places.index;
     this.begun = route;
@@ -962,7 +960,7 @@ export class Shell {
     if (this.peopleFenced) { this.places.restore(this.placeOfRun); return; }
     if (said.load || !isPlace(to) || !this.installed || !this.feed) { this.leave(); return; }
     if (this.between) { this.owe({ pop: true, index: said.to }); return; }
-    if (this.at === routeKey(to)) { this.placeOfRun = said.to; return; }
+    if (this.at === routeKey(to) && !this.popping) { this.placeOfRun = said.to; return; }
     await this.arrive(to, said);
   }
   // A back or forward the page did not take: the address goes back, once.

@@ -54,8 +54,8 @@ const categoryOf = kind => {
 };
 
 export class WikiPageFrame {
-  constructor({ host, wiki, read, current, back, factCard, writing, openWiki, proposals, discussion, research, rememberPage }) {
-    Object.assign(this, { host, wiki, read, current, back, writing, openWiki, proposals, research, rememberPage });
+  constructor({ host, wiki, read, current, back, factCard, writing, openWiki, proposals, discussion, research, beginWikiChoice, rememberPage }) {
+    Object.assign(this, { host, wiki, read, current, back, writing, openWiki, proposals, research, beginWikiChoice, rememberPage });
     this.doc = host.ownerDocument;
     this.contents = new Map();
     this.questionRows = new Map();
@@ -476,7 +476,9 @@ export class WikiPageFrame {
     if (this.card.cardId) this.card.closeCard(false);
   }
 
-  async openOverview(requested = () => true) {
+  async openOverview(request = null) {
+    const explicit = request?.explicit ?? !request;
+    const requested = request?.current ?? this.beginWikiChoice?.() ?? (() => true);
     this.search.cancelOpen();
     if (this.discussions && !await this.discussions.fold(false)) return;
     if (!this.active() || !requested()) return false;
@@ -484,7 +486,7 @@ export class WikiPageFrame {
     this.showOverview();
     if (!this.search.query) this.paintContents();
     this.pageBody.querySelector('.wiki-page-title')?.focus({ preventScroll: true });
-    this.rememberPage?.();
+    this.rememberPage?.(undefined, explicit);
     return true;
   }
 
@@ -586,12 +588,13 @@ export class WikiPageFrame {
     return this.research && this.wiki.purpose === 'learns' && page?.position === 0 && page.kind === 'home';
   }
 
-  async focusResearchOverview(focus, read) {
+  async focusResearchOverview(focus, read, request) {
     const alreadyOpening = Boolean(this.researchOpening);
-    if (!alreadyOpening) await this.openOverview();
+    if (!alreadyOpening && !await this.openOverview(request)) return;
+    if (!request.current()) return;
     const opening = this.researchOpening;
     if (!opening) return;
-    const current = () => this.active() && this.researchOpening === opening;
+    const current = () => request.current() && this.active() && this.researchOpening === opening;
     await opening?.ready;
     if (!current()) return;
     if (alreadyOpening) await this.researchHome?.load(read);
@@ -599,13 +602,15 @@ export class WikiPageFrame {
   }
 
   // Research Home lists only its own groups. Its ordinary page holds the other facts and Notes.
-  async openPage(id, focus = false, read = null, initialSection = null, asPage = this.homeAsPage === id, requested = () => true) {
+  async openPage(id, focus = false, read = null, initialSection = null, asPage = this.homeAsPage === id, request = null) {
+    const explicit = request?.explicit ?? (!request && focus);
+    const requested = request?.current ?? (explicit ? this.beginWikiChoice?.() : null) ?? (() => true);
     if (focus) this.search.cancelOpen();
     if (this.discussions && !await this.discussions.fold(false)) return;
     if (!this.active() || !requested()) return false;
     if (initialSection === null && !asPage &&
         (this.isResearchHomePage(this.contents.get(id)) || this.researchHome?.homePageId === id)) {
-      return this.focusResearchOverview(focus, read);
+      return this.focusResearchOverview(focus, read, { current: requested, explicit });
     }
     this.closePage();
     this.page = null;
@@ -635,7 +640,7 @@ export class WikiPageFrame {
           : this.view('knowledge_research', { wiki_id: this.wiki.id }, controller.signal, opening));
         if (!opening()) return false;
         if (home.wiki_id === this.wiki.id && home.home_page_id === id) {
-          return this.focusResearchOverview(focus, read);
+          return this.focusResearchOverview(focus, read, { current: requested, explicit });
         }
       }
       this.homeAsPage = asPage && this.isResearchHomePage(answer.page) ? id : null;
@@ -650,7 +655,7 @@ export class WikiPageFrame {
         refresh: () => this.refresh(), visit: target => this.visitPicture(target),
       });
       this.paintPage();
-      this.rememberPage?.(id);
+      this.rememberPage?.(id, explicit);
       if (focus) this.pageBody.querySelector('h2').focus({ preventScroll: true });
       await Promise.all([
         this.pagePicture.update(answer, id, current), this.loadSection(null, read), this.refreshOffer(), this.footer.read(read),
