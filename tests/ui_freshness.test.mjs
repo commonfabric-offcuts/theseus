@@ -40,6 +40,108 @@ const actorPage = (seq, items = [], baseline = false) => ({ instance_id: 'i1', s
   baseline, items, has_more: false, continuation: null, checkpoint: actorCursor(seq), covered_versions: {},
 });
 
+test('1170 the lag notice survives quiet cancellations and foreground supersession until catch-up', async () => {
+  const record = [], first = deferred(), second = deferred(), third = deferred();
+  const answers = [first, second, third];
+  const { f, times, states } = fixture({
+    api: { view: () => answers.shift().promise },
+    lagStatus: lagging => record.push(lagging),
+  });
+  const run = ms => {
+    const [id, job] = [...times.jobs].find(([, timer]) => timer.ms === ms);
+    times.jobs.delete(id); job.fn();
+  };
+  try {
+    const attempt = f.request({ contentChanged: true });
+    assert.deepEqual(record, []);
+    first.reject(new DOMException('The read was cancelled.', 'AbortError'));
+    await attempt;
+    assert.deepEqual(states, []);
+    run(500);
+    assert.equal([...times.jobs.values()].filter(timer => timer.ms === 20_000).length, 1);
+    f.interrupt();
+    run(20_000);
+    assert.deepEqual(record, [true]);
+    const superseded = f.running;
+    second.resolve(page(1));
+    await superseded;
+    assert.deepEqual(record, [true]);
+    const recovering = f.request();
+    third.resolve(page(2));
+    await recovering;
+    assert.deepEqual(record, [true, false]);
+    assert.equal(states.at(-1).kind, 'current');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('1170 an HTTP 200 body stalled past its caller deadline leaves Freshness ready for the next change', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const stalled = [deferred(), deferred(), deferred()];
+  const change = { seq: 1, resource_kind: 'topic', resource_id: 't1', version: 1 };
+  let reads = 0;
+  const api = new Api('fixture', async (_path, options) => {
+    const waiting = stalled[reads++];
+    return { ok: true, status: 200, json() {
+      if (!waiting) return Promise.resolve(page(1, [change]));
+      waiting.resolve(options.signal);
+      return new Promise(() => {});
+    } };
+  });
+  const cleanup = new RecoveryCleanup({ api, bootstrap, journal: {}, runtime: { readTimeoutMs: 5000 }, changed: () => {} });
+  const { f, states, paints } = fixture({
+    api, read: action => cleanup.read(action), actorCheckpoint: actorCursor(1),
+    yieldRead: async () => {},
+  });
+  try {
+    for (const waiting of stalled) {
+      const attempt = f.request({ contentChanged: true });
+      const signal = await waiting.promise;
+      t.mock.timers.tick(5000);
+      await attempt;
+      assert.equal(signal.aborted, true);
+      assert.equal(f.stopped, false, 'a shorter body deadline must leave later updates enabled');
+      assert.equal(f.checkpoint.after_seq, 0);
+    }
+    assert.deepEqual(states.map(({ kind, message }) => ({ kind, message })), [{ kind: 'retry', message: '' }]);
+    await f.request({ contentChanged: true });
+    assert.equal(reads, 4);
+    assert.equal(f.checkpoint.after_seq, 1);
+    assert.deepEqual(paints, [{ key: 'topic:t1', version: 1 }]);
+    assert.equal(states.at(-1).kind, 'current');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('1170 reconnect starts a fresh lag window for the outstanding read', async () => {
+  const notice = [], answer = deferred();
+  const { f, times } = fixture({
+    api: { view: () => answer.promise }, actorCheckpoint: actorCursor(1),
+    lagStatus: visible => notice.push(visible),
+  });
+  const lagTimer = () => [...times.jobs].find(([, job]) => job.ms === 20_000);
+  try {
+    const pass = f.request({ contentChanged: true });
+    const [old, timer] = lagTimer();
+    times.jobs.delete(old);
+    timer.fn();
+    assert.deepEqual(notice, [true]);
+    f.restartLag();
+    assert.deepEqual(notice, [true, false]);
+    const [replacement] = lagTimer();
+    assert.notEqual(replacement, old);
+    answer.resolve(page(1));
+    await pass;
+    assert.equal(lagTimer(), undefined, 'catch-up clears the restarted timer');
+    f.restartLag();
+    assert.equal(lagTimer(), undefined, 'a current page has no lag timer');
+  } finally {
+    f.dispose();
+  }
+});
+
 test('topic change pages accept Knowledge signals for this topic only', () => {
   const key = { seq: 1, resource_kind: 'topic_knowledge', resource_id: 't1', version: 1 };
   assert.deepEqual(fresh.changesPage(page(1, [key]), bootstrap, 't1', cursor(0)).items, [key]);
@@ -235,6 +337,10 @@ test('read failure classification retains typed errors including bootstrap and c
   assert.equal(fresh.readFailure({ error: { code: 'FUTURE_NONRETRYABLE' } }).kind, 'diagnostic');
   assert.equal(fresh.readFailure(new AttemptError('unreadable', 200)).kind, 'diagnostic');
   assert.equal(fresh.readFailure(new AttemptError('offline')).kind, 'retry');
+  for (const words of ['signal is aborted without reason', 'The operation was aborted.']) {
+    const cancelled = fresh.readFailure(new DOMException(words, 'AbortError'));
+    assert.deepEqual([cancelled.kind, cancelled.message], ['retry', ''], 'a cancelled read is asked again quietly');
+  }
 });
 
 test('partial feed never advances checkpoint and resource reads alternate with draining', async () => {
@@ -645,8 +751,12 @@ for (const status of [502, 503, 504, 200, 400, 418]) test(`correction D actual u
 
 test('correction D uncoded 5xx retries but explicit code precedence remains intact', () => {
   assert.equal(fresh.readFailure(new AttemptError('uncoded', 503, { error: { message: 'busy' } })).kind, 'retry');
+  const cause = new DOMException('The read was cancelled.', 'AbortError');
   for (const [code, kind] of [['INVALID_BINDING','authority'], ['FORBIDDEN','forbidden'], ['SESSION_REQUIRED','reconnect'], ['INVALID_ARGUMENT','diagnostic'], ['UNKNOWN_NONRETRYABLE','diagnostic']]) {
-    assert.equal(fresh.readFailure(new AttemptError('refused', 503, { error: { code, retryable: false } })).kind, kind);
+    const refusal = new AttemptError('refused', 503, { error: { code, retryable: false } }, { cause });
+    const failure = fresh.readFailure(refusal);
+    assert.equal(failure.kind, kind);
+    assert.equal(failure.message, 'refused');
   }
 });
 

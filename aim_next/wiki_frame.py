@@ -24,9 +24,9 @@ WHERE f.workspace_id=:workspace
 """
 PROPOSED = "SELECT count(*) " + PROPOSAL_ROWS + "AND f.state='proposed'"
 SET_ASIDE = "SELECT EXISTS (SELECT 1 " + PROPOSAL_ROWS + "AND f.state='set_aside')"
-# Current facts determine visibility. The page's indexed placement history
+# Current and opted-in disputed facts determine visibility. The indexed placement history
 # preserves earlier use after a fact moves to another page.
-SECTIONS = """
+_SECTION_QUERY = """
 WITH visible AS (
     SELECT coalesce(f.section,'About') AS name,min(coalesce((
         SELECT min(h.at_ms) FROM knowledge_history h
@@ -37,7 +37,7 @@ WITH visible AS (
     FROM knowledge_facts f
     WHERE f.about=:page AND f.workspace_id=:workspace AND f.state IN ('current','superseded','retired','wrong')
     GROUP BY coalesce(f.section,'About')
-    HAVING max(f.state='current')
+    HAVING {visible}
 ),
 earlier AS (
     SELECT json_extract(h.detail,'$.after.section') AS name,min(h.at_ms) AS first_ms
@@ -50,6 +50,15 @@ earlier AS (
 SELECT v.name,min(v.first_ms,coalesce(e.first_ms,v.first_ms)) AS first_ms
 FROM visible v LEFT JOIN earlier e ON e.name=v.name
 """
+SECTIONS = _SECTION_QUERY.format(visible="""
+    max(f.state='current') OR (
+        max(f.state='wrong' AND f.date_ms IS NOT NULL AND f.kind<>'question') AND EXISTS (
+            SELECT 1 FROM knowledge_page_views timeline
+            WHERE timeline.page_id=:page AND timeline.section=coalesce(f.section,'About') AND timeline.kind='timeline'
+        )
+    )
+""")
+DISPUTED_SECTIONS = _SECTION_QUERY.format(visible="max(f.state IN ('current','wrong'))")
 
 WIKI_PAGE_CHANGES = """
 WITH outcomes(id) AS (
@@ -126,28 +135,85 @@ class WikiFrameViews:
             params.update(position=position, page=page)
             query += ' AND (c.position,c.page_id) > (:position,:page)'
         rows = db.execute(query + ' ORDER BY c.position,c.page_id LIMIT :limit', params).fetchall()
-        info = {key: wiki[key] for key in ('id', 'name', 'topic_id', 'keeper_id')}
+        info = {key: wiki[key] for key in ('id', 'name', 'topic_id', 'keeper_id', 'workspace_id', 'last_run_ms')}
         topic = self._topic(db, actor, wiki['topic_id'])
+        keeper = self._wiki_message_keeper(db, wiki)
         info.update(purpose=wiki['mode'], keeps=wiki['purpose'],
+                    keeper=dict(keeper) if keeper else None,
+                    keeper_tell=self._wiki_keeper_tell_projection(db, wiki),
                     keeper_name=self._wiki_keeper_name(db, wiki['keeper_id']),
                     home_page_id=self._research_home(db, wiki) if wiki['mode'] == 'learns' else None)
         return _bounded_page({'instance_id': self.instance_id, 'wiki': info,
                               'topic_revision': topic['version'], 'can_manage': self._wiki_may_create(db, topic, actor),
                               'page_count': page_count, 'proposed_count': proposed_count,
-                              'has_set_aside': has_set_aside},
+                              'has_set_aside': has_set_aside,
+                              'has_suggestions': self._has_open_wiki_suggestions(db, wiki)},
                              rows, limit, dict, lambda row: [row['position'], row['id']])
 
     def _view_knowledge_wiki_sections(self, db, actor, args):
         page = self._wiki_frame_page(db, actor, args.get('wiki_id'), args.get('page_id'))
+        delete_preview = args.get('delete_preview', False)
+        if type(delete_preview) is not bool:
+            raise Refusal('INVALID_ARGUMENT', 'Delete preview must be true or false')
+        if delete_preview:
+            count = db.execute(
+                "SELECT count(*) FROM knowledge_facts INDEXED BY knowledge_page_facts "
+                "WHERE about=? AND workspace_id=? AND state='current' AND kind='fact'",
+                (page['id'], page['workspace_id']),
+            ).fetchone()[0]
+            return {'instance_id': self.instance_id, 'page': {'id': page['id']}, 'fact_count': count}
         limit = _page_size(args)
+        disputed = args.get('disputed', False)
+        if type(disputed) is not bool:
+            raise Refusal('INVALID_ARGUMENT', 'Disputed must be true or false')
         params = {'page': page['id'], 'workspace': page['workspace_id'], 'limit': limit + 1}
-        sql = 'SELECT * FROM (' + SECTIONS + ')'
+        overview = args.get('overview', False)
+        if type(overview) is not bool:
+            raise Refusal('INVALID_ARGUMENT', 'Overview must be true or false')
+        first_overview = overview and 'cursor' not in args
+        sections = DISPUTED_SECTIONS if disputed else SECTIONS
+        if overview:
+            wiki = self._research_wiki(db, actor, args['wiki_id'])
+            if page['id'] != self._research_home(db, wiki):
+                raise Refusal('INVALID_ARGUMENT', 'Choose this research wiki’s Home')
+            total = ',count(*) OVER () AS total' if first_overview else ''
+            sections = f"""
+                SELECT sections.name,sections.first_ms,coalesce(settings.kind,'sentences') AS kind{total}
+                FROM ({sections}) sections
+                LEFT JOIN knowledge_page_views settings
+                    ON settings.page_id=:page AND settings.section=sections.name
+                WHERE sections.name NOT IN ('Open questions','Notes')
+            """
+        sql = 'SELECT * FROM (' + sections + ')'
         if 'cursor' in args:
             first, name = args['cursor']
             sql += ' WHERE (first_ms,name) > (:first,:name)'
             params.update(first=first, name=name)
         rows = db.execute(sql + ' ORDER BY first_ms,name LIMIT :limit', params).fetchall()
         topic_title = db.execute("SELECT title FROM topics WHERE id=?", (page['topic_id'],)).fetchone()
-        return _bounded_page({'instance_id': self.instance_id,
-                              'page': dict(page, topic_title=topic_title['title'])},
-                             rows, limit, dict, lambda row: [row['first_ms'], row['name']])
+        answer = {'instance_id': self.instance_id, 'page': dict(page, topic_title=topic_title['title'])}
+        if not overview and 'cursor' not in args:
+            answer['page'].update(page_revision=self._wiki_page_revision(db, page),
+                                  can_edit=not self._closed(db, page['workspace_id']),
+                                  description=self._page_description(db, page))
+            answer.update(self._page_picture(db, actor, page, args['wiki_id']))
+
+        def project(row):
+            item = dict(row)
+            if first_overview:
+                del item['total']
+            return item
+
+        if first_overview:
+            answer.update(total_sections=rows[0]['total'] if rows else 0,
+                          has_notes=self._research_home_has_notes(db, actor, page, params))
+        return _bounded_page(answer, rows, limit, project, lambda row: [row['first_ms'], row['name']])
+
+    def _research_home_has_notes(self, db, actor, page, params):
+        saved = self._readable_wiki_note(db, page, self._actor_kind(db, actor)) if page['notes_page_id'] else None
+        if saved and (saved['body'].strip() or saved['attachment_count']):
+            return True
+        return db.execute(
+            "SELECT 1 FROM knowledge_facts WHERE about=:page AND workspace_id=:workspace "
+            "AND section='Notes' AND state='current' LIMIT 1", params,
+        ).fetchone() is not None
