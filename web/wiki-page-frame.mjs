@@ -1,5 +1,6 @@
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { WikiKeeper } from './wiki-keeper.mjs';
+import { WikiCommentDeadline } from './wiki-comment-deadline.mjs';
 import { WikiPageFooter } from './wiki-page-footer.mjs';
 import { wikiInitials } from './wiki-page-name.mjs';
 import { showWikiKeeps } from './wiki-keeps.mjs';
@@ -122,8 +123,8 @@ export class WikiPageFrame {
 
   get keeperName() { return this.wiki.keeper?.name ?? this.wiki.keeper_name; }
 
-  view(name, args, signal = this.abort.signal, current = () => this.active()) {
-    return this.read(name, args, signal, current);
+  view(name, args, signal = this.abort.signal, current = () => this.active(), readClass) {
+    return this.read(name, args, signal, current, readClass);
   }
 
   async newPage() {
@@ -351,6 +352,8 @@ export class WikiPageFrame {
     this.pageAbort?.abort();
     this.sectionAbort?.abort();
     this.clearSectionView();
+    this.commentDeadline?.clear();
+    this.commentDeadline = null;
     this.footer = null;
     this.notesTab?.dispose();
     this.notesTab = null;
@@ -673,10 +676,22 @@ export class WikiPageFrame {
       const signal = this.pageAbort.signal;
       this.footer = new WikiPageFooter(this, page, () => this.active() && !signal.aborted, signal);
     }
+    if (!this.commentDeadline && this.wiki.purpose === 'learns') {
+      const signal = this.pageAbort.signal;
+      this.commentDeadline = new WikiCommentDeadline(this, {
+        current: () => this.active() && !signal.aborted,
+        pressHost: () => this.pageBody,
+        fallback: () => this.tabs.querySelector('[aria-selected=true]'),
+      });
+    }
     if (keepSection) {
       this.sectionList.previousElementSibling.replaceWith(this.tabs);
       this.pageBody.firstElementChild.replaceWith(header);
-    } else this.pageBody.replaceChildren(header, this.offerHost, this.tabs, this.sectionList, this.footer.root);
+    } else {
+      const children = [header, this.offerHost, this.tabs, this.sectionList];
+      if (this.commentDeadline) children.push(this.commentDeadline.root);
+      this.pageBody.replaceChildren(...children, this.footer.root);
+    }
     if (page.id === this.wiki.home_page_id) header.after(this.keeper.root);
     this.setFields(this.fieldMode);
     this.paintTabs();
@@ -914,6 +929,8 @@ export class WikiPageFrame {
         })),
       });
     }
+    // A section update above the deadline can move its held button.
+    if (this.commentDeadline && !await this.canPaintWikiList(this.commentDeadline.root, current)) return true;
     status.remove();
     this.sectionView.page = this.page;
     await this.sectionView.update(answer, Boolean(cursor), current, backgroundRead);
@@ -923,7 +940,11 @@ export class WikiPageFrame {
 
   async canPaintWikiList(list, current, unaffected = null) {
     const press = this.proposals?.pressHold;
-    while (current() && press?.within(list) && !(unaffected && press.within(unaffected))) await press.over();
+    const deadline = this.sectionList?.contains(list) ? this.commentDeadline?.root : null;
+    // Pinned facts and configured views can also move the deadline below their list.
+    const held = () => (press?.within(list) && !(unaffected && press.within(unaffected))) ||
+      (deadline && press?.within(deadline));
+    while (current() && held()) await press.over();
     return current();
   }
 
@@ -950,6 +971,8 @@ export class WikiPageFrame {
     const controller = this.sectionAbort = new AbortController();
     this.sectionPaging = Boolean(cursor);
     const section = this.section, host = this.sectionList;
+    const deadlineScope = { wiki_id: this.wiki.id, page_id: this.page.id, section };
+    if (!cursor && this.commentDeadline?.key !== JSON.stringify(deadlineScope)) this.commentDeadline?.clear();
     const current = () => this.active() && !controller.signal.aborted &&
       this.section === section && this.sectionList === host;
     let list = host;
@@ -991,6 +1014,7 @@ export class WikiPageFrame {
             page, section, list, cursor, read: readSection, backgroundRead: read, current: canPaint, status,
           })) {
         if (canPaint()) {
+          if (!cursor) void this.commentDeadline?.load(deadlineScope);
           if (placed) placed.hidden = false;
           if (refresh && this.card.cardSnapshot) await this.card.rereadCard(read);
         }
@@ -1002,6 +1026,7 @@ export class WikiPageFrame {
         : this.view('knowledge_page', args, controller.signal, current));
       if (!current()) return;
       if (answer.page.id !== page.id) throw Error('The facts belong to a different page.');
+      if (!cursor) void this.commentDeadline?.load(deadlineScope, answer);
       let questionFocus, opener, openerList, retained;
       if (!cursor) {
         if (refresh && !await this.canPaintWikiList(list, current)) return;
@@ -1252,6 +1277,7 @@ export class WikiPageFrame {
       this.sections = shown;
       this.sectionCursor = cursor;
       if (!shown.includes(this.section) && this.section !== 'Notes') {
+        this.commentDeadline?.clear();
         this.section = shown.find(name => name !== 'Notes') ?? 'Notes';
       }
       if (changed) {

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 
 from test_agent_verbs import AgentVerbCase
 
@@ -47,6 +48,19 @@ class WikiAuthoringCLICase(AgentVerbCase):
         rejected = json.loads(text)
         self.assertEqual(rejected["error"]["code"], "FORBIDDEN")
         self.assertEqual(self.sql("SELECT count(*) FROM knowledge_wikis"), [(0,)])
+
+    def test_guide_places_a_dated_comment_fact(self):
+        guide = self.read("wiki", "guide")["guide"]
+        example = next(line.strip() for line in guide.splitlines() if '--field "You can"' in line)
+        page = self.add_page(self.make_wiki())
+        fact = self.act("know", "add", "t1", "--subject", "Harbor survey",
+                        "Send comments to the survey desk.")
+        values = {"FACT": fact["fact_id"], "PAGE": page, "SECTION": "Dates",
+                  "YYYY-MM-DD": "2030-01-12", "REVISION": str(fact["fact_revision"])}
+        self.act(*(values.get(word, word) for word in shlex.split(example)))
+        result = self.read("page", "show", page)
+        self.assertEqual([(entry["field"], entry["date_ms"]) for entry in result["items"]],
+                         [("You can", 1894406400000)])
 
     def test_guide_moves_one_sourced_notebook_passage_to_the_right_wiki_page(self):
         guide = self.read("wiki", "guide")["guide"]
