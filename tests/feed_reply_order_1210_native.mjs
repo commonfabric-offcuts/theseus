@@ -54,9 +54,15 @@ try {
       if (scenario === 'first' || scenario === 'header-picture') participants.push('fixture-other-person');
       await fixtureWrite({ method: 'navigation_topics', topics: [{ id: topic, title: 'Station transfer', participants }] });
       const post = async (tag, body, reply, sender = agent, read = false, attachments) => {
-        const result = await fixtureWrite({ method: 'agent_message', operation_id: `${topic}-${tag}`,
-          topic_id: topic, source: 'topic', addressees: [actor], body, sender, read, attachments,
-          ...(reply ? { reply_to: reply, reply_without_quote: 'Fixture reply.' } : { divergence_reason: 'Separate dossier.' }) });
+        const provenance = reply ? { reply_to: reply, reply_without_quote: 'Fixture reply.' }
+          : { divergence_reason: 'Separate dossier.' };
+        const request = { method: 'agent_message', operation_id: `${topic}-${tag}`, topic_id: topic, body, sender, read };
+        // Retry only the direct command with the same payload. The attachment
+        // fixture uses a draft, whose observed revision can change mid-send.
+        const result = attachments
+          ? await control({ ...request, source: 'topic', addressees: [actor], attachments, ...provenance })
+          : await fixtureWrite({ ...request, whole_topic: true,
+            post_args: { addressees: [actor], intent: 'tell', ...provenance } });
         assert.equal(result.status, 'committed', JSON.stringify(result));
         return result.result.message_id;
       };
