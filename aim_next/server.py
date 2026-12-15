@@ -1344,9 +1344,11 @@ def health_due(store_factory, emit):
     from .runner import RunnerError
     from .contract import StoreError
 
+    started_ms = int(time.time() * 1000)
+
     def due(due_ms):
         try:
-            record = store_factory().settle_health_due(due_ms)
+            record = store_factory().settle_health_due(due_ms, ask_clock_started_ms=started_ms)
             status = record["status"]
         except (AuthorityError, StoreError, RunnerError) as error:
             code = getattr(error, "code", None)

@@ -930,7 +930,7 @@ class Runner:
                 raise RunnerError("DATABASE_BUSY", "Runner state is busy; the exit was not recorded", retryable=True) from error
             raise RunnerError("RUNNER_STORAGE_ERROR", "The runner's exit could not be confirmed") from error
 
-    def settle_health_due(self, due_ms, *, wiki_offer=None):
+    def settle_health_due(self, due_ms, *, wiki_offer=None, ask_clock_started_ms=None):
         """What the server saw: due_ms, the moment Core kept for what is red to change with no act
         at all (metadata health_due, health.py), has come, and no act came first.
 
@@ -944,7 +944,7 @@ class Runner:
         due_ms has not yet come by Core's clock."""
         _bounded(due_ms, 0, 9223372036854775807, "due_ms")
         from .store import _connect
-        from . import owner_wait_notices
+        from . import owner_wait_notices, stale_asks
         hold = WriteHold()
         try:
             with self._authority.shared() as fence:
@@ -972,8 +972,11 @@ class Runner:
                         status = "early"
                     else:
                         consumed, wiki_posted = self._settle_wiki_done_notice(db, now, wiki_offer)
+                        # Only the serving clock knows whether Core was available at the deadline.
+                        asks_changed = (wiki_offer is None and ask_clock_started_ms is not None
+                                        and stale_asks.settle_due(self, db, now, ask_clock_started_ms))
                         if ((wiki_offer is None or consumed)
-                                and self._health_commit(db, now, always=advanced_notice or consumed,
+                                and self._health_commit(db, now, always=advanced_notice or consumed or asks_changed,
                                                         content_unchanged=consumed and not wiki_posted,
                                                         notice_posted=posted_notice or wiki_posted)):
                             db.commit()

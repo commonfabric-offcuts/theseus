@@ -3,6 +3,7 @@ from __future__ import annotations
 """Reader-initiated checks that end an Ask after an hour of silence."""
 
 import json
+import sys
 from heapq import nsmallest
 
 from .contract import LIMITS, READABLE, Refusal, _identifier, _json
@@ -263,10 +264,27 @@ def _notify_asker(store, db, topic, ask, marker, reader):
         db.execute("RELEASE stale_ask_notice")
 
 
-def settle_due(store, db, now):
+def _host_wake_ms():
+    if sys.platform != "darwin":
+        return 0
+    import ctypes
+
+    # XNU returns a 64-bit user timeval for kern.waketime.
+    wake = (ctypes.c_int64 * 2)()
+    size = ctypes.c_size_t(ctypes.sizeof(wake))
+    sysctl = ctypes.CDLL(None).sysctlbyname
+    if sysctl(b"kern.waketime", ctypes.byref(wake), ctypes.byref(size), None, 0) or size.value != ctypes.sizeof(wake):
+        return 0
+    return wake[0] * 1000 + wake[1] // 1000
+
+
+def settle_due(store, db, now, clock_started_ms):
     # The metadata index orders the deadlines without loading the pending queue.
     rows = db.execute("SELECT key,value FROM metadata WHERE key>=? AND key<? ORDER BY key LIMIT 8",
                       (DUE, DUE + f"{now + 1:019d}")).fetchall()
+    if not rows:
+        return False
+    available_since_ms = max(clock_started_ms, _host_wake_ms())
     for row in rows:
         entry = json.loads(row["value"])
         check = _due_check(store, db, entry)
@@ -274,11 +292,12 @@ def settle_due(store, db, now):
         if check is None:
             continue
         ask, topic, marker = check
-        if now - entry["due_ms"] > WAKE_GRACE_MS or not store._health_author(db):
+        if (entry["due_ms"] <= available_since_ms or now - entry["due_ms"] > WAKE_GRACE_MS
+                or not store._health_author(db)):
             schedule(db, ask["id"], entry["reader"], marker, now + HOUR_MS)
             continue
         _close_for_reader(store, db, topic, ask, marker, entry["reader"], now)
-    return bool(rows)
+    return True
 
 
 class AskReview:

@@ -851,8 +851,10 @@ partial reply. A reply removed before the deadline leaves the clock running.
 After a question back or a partial reply, the reader can check again if the
 original Ask still waits on them. Pull back and an answer to the original
 Ask also stop the clock.
-After downtime Core gives the asker a full hour again. Checks already open
-before this behavior was released keep their existing state. A silent close
+If Core starts or the Mac wakes at or after a check's deadline, the server
+clock gives the asker a full hour from when it resumes checking deadlines.
+Checks already open before this behavior was released keep their existing
+state. A silent close
 applies no default, records no answer, and leaves any other person's wait in
 place. The Ask card offers a normal reply through Answer anyway.
 

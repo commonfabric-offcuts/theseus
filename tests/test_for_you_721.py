@@ -503,7 +503,7 @@ class ForYouCase(ReaderCase):
         due = marker["checked_ms"] + stale_asks.HOUR_MS
         now = due if now is None else now
         with patch("time.time", return_value=(now + 0.25) / 1000):
-            return self.store.settle_health_due(due)
+            return self.store.settle_health_due(due, ask_clock_started_ms=0)
 
     def ask_two_people(self, topic="t1"):
         readers = ["owner", "other-reader"]
@@ -696,6 +696,46 @@ class ForYouCase(ReaderCase):
                     self.assertNotEqual(renewed["question_id"], marker["question_id"])
                     self.settle_check(renewed)
                     self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["state"], "resolved")
+
+    def test_ask_deadline_crossed_during_restart_or_sleep_gets_a_fresh_hour(self):
+        from aim_next.server import health_due
+
+        for interruption in ("restart", "sleep"):
+            with self.subTest(interruption=interruption):
+                ask = self.ask(f"Gate check after {interruption}")
+                marker = self.committed(self.check_ask(ask))
+                deadline = marker["checked_ms"] + stale_asks.HOUR_MS
+                resumed = deadline + 60_000
+
+                def reopen():
+                    return storage.Store(self.path, "test-instance", expected_binding=self.binding)
+
+                clock = health_due(reopen, lambda event: None)
+                with patch("time.time", return_value=(resumed + 0.25) / 1000):
+                    if interruption == "restart":
+                        clock = health_due(reopen, lambda event: None)
+                    with patch("aim_next.stale_asks._host_wake_ms",
+                               return_value=resumed if interruption == "sleep" else 0, create=True):
+                        self.assertEqual(clock(deadline), "settled")
+
+                reference = {"kind": "message", "id": ask}
+                self.assertEqual(self.source(reference)["question"]["state"], "waiting")
+                with closing(storage._connect(self.path)[0]) as db:
+                    self.assertEqual(stale_asks.next_due(db), resumed + stale_asks.HOUR_MS)
+                with patch("time.time", return_value=(resumed + stale_asks.HOUR_MS + 0.25) / 1000):
+                    self.assertEqual(clock(resumed + stale_asks.HOUR_MS), "settled")
+                self.assertEqual(self.source(reference)["question"]["state"], "resolved")
+
+    def test_ordinary_write_cannot_expire_check_before_the_serving_clock_runs(self):
+        ask = self.ask("Can we use the earlier gate?")
+        marker = self.committed(self.check_ask(ask))
+        deadline = marker["checked_ms"] + stale_asks.HOUR_MS
+        with patch("time.time", return_value=(deadline + 60_000.25) / 1000):
+            self.cover(ask, stands="We are still waiting for a gate.")
+        reference = {"kind": "message", "id": ask}
+        self.assertEqual(self.source(reference)["question"]["state"], "waiting")
+        with closing(storage._connect(self.path)[0]) as db:
+            self.assertEqual(stale_asks.next_due(db), deadline)
 
     def test_late_clock_grants_a_new_hour_and_legacy_markers_keep_waiting(self):
         legacy = self.ask("An older check")
