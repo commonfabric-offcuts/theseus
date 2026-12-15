@@ -92,6 +92,22 @@ class PeopleHTTPCase(unittest.TestCase):
         self.assertEqual(self.call('/app.mjs')[0], 200)
         self.assertEqual(self.call('/setup')[0], 200)
 
+    def test_session_check_uses_only_a_live_people_cookie(self):
+        cookie = self.seed_session('alice', 10)
+        expected = bearer(self.people.people_bearer_key, cookie.split('.')[0]).encode()
+        for mode in ('active', 'passive'):
+            headers = [('X-AIM-Session-Check', mode)]
+            status, response, body = self.call(cookie=cookie, extra=headers)
+            self.assertEqual(status, 200)
+            self.assertEqual(response['Cache-Control'], 'no-store')
+            self.assertIn(expected, body)
+            self.assertNotIn(cookie.encode(), body)
+            status, _, body = self.call(authorization='fixture-session', extra=headers)
+            self.assertEqual(status, 200)
+            self.assertIn(b'Sign in with a passkey', body)
+            self.assertNotIn(expected, body)
+            self.assertNotIn(b'fixture-session', body)
+
     def test_all_four_endpoints_require_exact_origin_and_have_independent_limits(self):
         self.people.ceremony_limits = CeremonyLimits(count=1)
         paths = ('/api/auth/setup/options', '/api/auth/setup/verify',

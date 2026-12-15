@@ -107,9 +107,15 @@ const element = (tag, props = {}, ...children) => {
 
 function reachTip(answer, label) {
   if (answer.disabled) return `${label} is switched off, so a message to them is refused.`;
-  if (answer.visiting) return `${label} isn't in this topic.`;
   return `A message to ${label} is refused until they are in this topic.${answer.add ? '' : " Its creator or the outcome's owner can add them."}`;
 }
+
+export function visitingAddressTip(name, answer, nameOf = nameForId) {
+  return answer?.visiting === true ? `${nameOf(name)} gets this message and answers here.` : '';
+}
+
+export const followTopicLabel = name => `Have ${name} follow this topic`;
+export const followTopicDescription = 'It reads every message here, which uses more of its allowance.';
 
 // A recipient who cannot see the topic would make the whole send refused.
 // reach(name) answers { reachable, add }: the chip says when they are not in
@@ -117,17 +123,20 @@ function reachTip(answer, label) {
 // offers to make them one, which also sends them every later message. answer
 // is reach(name), when the caller has already asked.
 export function markReach(chip, name, reach, answer = reach?.(name), nameOf = nameForId) {
-  if (!answer || answer.reachable && !answer.visiting) return;
+  if (!answer) return;
+  if (answer.reachable) {
+    chip.title = visitingAddressTip(name, answer, nameOf);
+    return;
+  }
   chip.classList.add('unreachable');
   chip.title = reachTip(answer, nameOf(name));
   if (answer.disabled) {
     chip.append(element('span', { className: 'reach', textContent: ' · switched off' }));
     return;
   }
-  chip.append(element('span', { className: 'reach', textContent: answer.visiting ? " isn't in this topic" : ' · not in this topic' }));
+  chip.append(element('span', { className: 'reach', textContent: ' · not in this topic' }));
   if (!answer.add) return;
-  const add = element('button', { type: 'button', textContent: answer.visiting ? `Add ${nameOf(name)}` : 'Add to topic (gets all its messages)' });
-  if (answer.visiting) chip.append(' · ');
+  const add = element('button', { type: 'button', textContent: 'Add to topic (gets all its messages)' });
   const said = element('span', { className: 'reach-notice', hidden: true });
   said.setAttribute('role', 'status');
   // The add belongs to the person, not to this chip: a chip rebuilt while it
@@ -241,7 +250,7 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
     paintActorChoice(chip.nameNode, name, nameOf(name));
     markSeatEnded(chip.nameNode, seatEnded(name));
     chip.out?.setAttribute('aria-label', `Remove ${nameOf(name)}`);
-    if (answer && (!answer.reachable || answer.visiting)) chip.title = reachTip(answer, nameOf(name));
+    if (answer) chip.title = answer.reachable ? visitingAddressTip(name, answer, nameOf) : reachTip(answer, nameOf(name));
     if (chip.out) chip.out.onclick = () => remove(name);
     chips.push(chip);
   }
@@ -254,17 +263,6 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
   (inner ?? field).focus();
 }
 
-// A leading mention can name someone without a To chip. Show the same
-// Add action in the writing, including when the To panel is closed.
-export function paintVisitorAddresses(host, field, names, { reach, topicId, nameOf }) {
-  if (!host) return null;
-  const visiting = names.filter(name => reach?.(name, topicId)?.visiting === true);
-  if (visiting.length || host.firstElementChild)
-    paintAddress(host, field, { people: [], named: visiting, reach, topicId, nameOf });
-  host.hidden = !visiting.length;
-  return visiting.length ? host.querySelector('button') : null;
-}
-
 // Everyone named, each a chip with its ×; one not in the topic is marked so
 // (its offer to add them is in the naming sheet). A chip is kept while it
 // shows the same, so a press held across a repaint still clicks, and a ×
@@ -273,7 +271,7 @@ function paintNamed({ host, opener }, named, remove, answers, nameOf, seatEnded)
   const held = [...host.children].some(chip => chip.contains(document.activeElement));
   const was = new Map([...host.children].map(chip => [chip.dataset.name, chip]));
   const chips = [...new Set(named)].map(name => {
-    const answer = answers.get(name), away = Boolean(answer && (!answer.reachable || answer.visiting));
+    const answer = answers.get(name), away = Boolean(answer && !answer.reachable);
     let chip = was.get(name);
     if (chip?.away !== away) {
       chip = element('span', { className: away ? 'chip unreachable' : 'chip' });
@@ -284,7 +282,7 @@ function paintNamed({ host, opener }, named, remove, answers, nameOf, seatEnded)
     paintActorChoice(chip.nameNode, name, nameOf(name));
     markSeatEnded(chip.nameNode, seatEnded(name));
     chip.out.setAttribute('aria-label', `Remove ${nameOf(name)}`);
-    if (away) chip.title = `${reachTip(answer, nameOf(name))} + Someone says more.`;
+    chip.title = away ? `${reachTip(answer, nameOf(name))} + Someone says more.` : visitingAddressTip(name, answer, nameOf);
     chip.out.onclick = () => remove(name);
     return chip;
   });
@@ -338,10 +336,13 @@ export class PeoplePanel {
     this.choices.setAttribute('role', 'group'); this.choices.setAttribute('aria-label', 'People who can be added');
     if (topicAdd) {
       this.heading = element('span', { className: 'topic-add-team' });
+      this.followHeading = element('div', { className: 'topic-follow-heading', hidden: true },
+        element('strong', { textContent: 'Have an agent follow this topic' }),
+        element('small', { textContent: followTopicDescription }));
       this.directory = element('button', { type: 'button', className: 'topic-add-directory', textContent: 'Someone else? All agents ›' });
       this.directory.onclick = () => { this.toggle(false); topicAdd.showAll(this.opener); };
       const hint = element('p', { className: 'topic-add-hint', textContent: 'Press a name to add it. Type its first letters to jump.' });
-      this.row = element('div', { className: 'people-add topic-add-row', hidden: true }, this.heading, this.choices, this.directory, hint);
+      this.row = element('div', { className: 'people-add topic-add-row', hidden: true }, this.heading, this.followHeading, this.choices, this.directory, hint);
       if (placement) {
         this.row.id = 'topic-add-people';
         this.opener.setAttribute('aria-controls', this.row.id);
@@ -397,7 +398,7 @@ export class PeoplePanel {
     const key = folded(event.key);
     this.typed = event.timeStamp - this.lastTyped < 800 ? this.typed + key : key;
     this.lastTyped = event.timeStamp;
-    const chip = [...this.choices.children].find(chip => chip.dataset.id && !chip.disabled && folded(chip.textContent).startsWith(this.typed));
+    const chip = [...this.choices.children].find(chip => chip.dataset.id && !chip.disabled && folded(chip.dataset.choiceName ?? chip.textContent).startsWith(this.typed));
     event.preventDefault(); event.stopPropagation();
     chip?.focus();
   }
@@ -460,6 +461,7 @@ export class PeoplePanel {
     if (this.input) this.input.hidden = !this.manage;
     if (this.topicFilter) this.topicFilter.hidden = field !== this.topicFilter || !this.manage;
     if (this.heading) this.heading.textContent = `On ${this.topicAdd.title()}`;
+    if (this.followHeading) this.followHeading.hidden = !addable.some(person => person.kind === 'agent');
     const was = new Map([...this.choices.children].filter(chip => chip.dataset?.id !== undefined).map(chip => [chip.dataset.id, chip]));
     const at = document.activeElement, held = this.choices.contains(at) ? at.dataset?.id : undefined;
     // A name still offered keeps its button, so a press is never lost to a
@@ -487,7 +489,9 @@ export class PeoplePanel {
       }
       if (this.topicAdd) chip.className = ['choice-chip', 'topic-add-person', this.pill?.({ ...person, actor_id: person.id })].filter(Boolean).join(' ');
       const label = this.choiceName(person, this.candidates());
+      if (this.topicAdd) chip.dataset.choiceName = label;
       paintActorChoice(chip, person.id, label);
+      if (this.topicAdd && person.kind === 'agent') chip.setAttribute('aria-label', followTopicLabel(label));
       markSeatEnded(chip, person.seat_ended, person.name && actorName(person) !== person.id ? actorName(person) : '');
       chip.disabled = this.busy;
       return chip;

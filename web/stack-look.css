@@ -307,6 +307,17 @@
 .stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta){margin-left:calc(.3em - .5rem)}
 .stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta)::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400;font-style:normal}
 .stack-new{flex:none;color:var(--highlight-text);font-size:.72rem;font-weight:700}
+.discussion-unread {
+  flex: none;
+  padding: 0 .3em;
+  border-radius: .2em;
+  background: var(--highlight-soft);
+  color: var(--highlight-text);
+  font-size: .72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.discussion-unread[hidden] { display: none; }
 /*646: familiar star, transparent natural glyph box; keep the live title padding. */
 .stack-star{flex:none;color:var(--stack-meta-ink);cursor:pointer;background:transparent;white-space:nowrap;-webkit-tap-highlight-color:transparent}
 .stack-star[data-starred=true]{color:var(--stack-star)}
@@ -494,6 +505,8 @@
 .message-card[data-folded=true]>.message-folded>.folded-author{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .reply-stack[data-single=false]:not(.only-new *) .message-card[data-folded=true]>.message-folded:not(.stack-record-row)>.folded-author{flex-shrink:0;max-inline-size:60%}
 .folded-words{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.folded-edit-wait{display:flex;flex:0 1 auto;align-items:baseline;gap:.35rem;min-width:0}
+.folded-edit-wait>.stack-pending-recipients{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .folded-thumb{flex:none;align-self:center;padding:0 .4rem;border-radius:1rem;line-height:1.5rem;color:var(--muted);cursor:pointer}
 .folded-thumb:hover{background:var(--stack-folder-deep);color:var(--ink)}
 .folded-thumb[aria-pressed=true]{background:var(--soft);color:var(--ink);font-weight:650}
@@ -1450,20 +1463,23 @@ button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent
   --cover-ask-height:28px;
 }
 .cover-ask-box { display:grid; }
+/* Give the writing field an accent wash and fill Ask only when it can send. */
 .cover-ask-field, .cover-ask-size {
   box-sizing:border-box; grid-area:1 / 1; min-inline-size:0;
-  padding:var(--cover-ask-padding) .6rem; border:1px solid var(--line); border-radius:.45rem;
+  padding:var(--cover-ask-padding) .6rem; border:1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius:.45rem;
   font:inherit; font-size:13px; line-height:18px; white-space:pre-wrap; overflow-wrap:break-word;
 }
 .cover-ask-field {
-  block-size:100%; min-block-size:0; resize:none; color:var(--ink); background:transparent;
+  block-size:100%; min-block-size:0; resize:none; color:var(--ink); background:color-mix(in srgb, var(--accent) 9%, transparent);
 }
+.cover-ask-field:hover:not(:disabled, :focus) { border-color:color-mix(in srgb, var(--accent) 70%, var(--line)); }
+.cover-ask-field:focus { border-color:var(--accent); }
 .cover-ask-field::placeholder { color:transparent; }
 .cover-ask-placeholder {
   display:none; grid-area:1 / 1; box-sizing:border-box; min-inline-size:0;
   padding:var(--cover-ask-padding) .6rem; border:1px solid transparent;
   align-items:start; align-self:start; gap:.22em; pointer-events:none;
-  color:var(--muted); font:inherit; font-size:13px; line-height:18px; white-space:nowrap;
+  color:color-mix(in srgb, var(--ink) 72%, transparent); font:inherit; font-size:13px; line-height:18px; white-space:nowrap;
 }
 .cover-ask-field:placeholder-shown + .cover-ask-placeholder { display:flex; }
 .cover-ask-placeholder-name { min-inline-size:0; overflow:hidden; text-overflow:ellipsis; }
@@ -1501,7 +1517,10 @@ button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent
 .cover-ask-chips > .image-choice[data-file] > .image-open { min-block-size:28px; }
 .cover-ask-chips .file-chip-stem[data-truncated]+.file-chip-suffix:not(:empty) { margin-inline-start:.25ch; }
 .cover-ask-shortcut { white-space:nowrap; }
-.cover-ask .cover-answer { min-block-size:var(--cover-ask-height); }
+.cover-ask .cover-answer {
+  min-block-size:var(--cover-ask-height); border-color:color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.cover-ask .cover-answer:not(:disabled) { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
 .cover-ask-composer, .cover-ask-reply {
   grid-column:1; justify-self:start; border:0; padding:0; background:none; font:inherit;
   font-size:13px; color:var(--muted); text-decoration:underline; cursor:pointer; -webkit-tap-highlight-color:transparent;
@@ -2477,6 +2496,33 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
   font:600 .76rem/1.3rem ui-sans-serif,system-ui,sans-serif;
 }
 .for-you-link-strip{display:flex;flex-wrap:wrap;gap:.28rem;min-width:0}
+.for-you-question-resources {
+  --for-you-picture-width:62px;--for-you-picture-height:40px;
+  flex-wrap:nowrap;align-items:center;overflow-x:auto;max-inline-size:100%;
+}
+.for-you-question-resources[hidden]{display:none}
+.for-you-question-resources>*{flex:none}
+.for-you-question-resources>a{max-inline-size:10rem}
+.for-you-question-resources>span[data-attachment-menu]{
+  display:block;inline-size:var(--for-you-picture-width);block-size:var(--for-you-picture-height);
+  border-radius:.35rem;background:var(--soft)
+}
+.for-you-question-resources .image-thumb{
+  box-sizing:border-box;inline-size:100%;block-size:100%;object-fit:cover;object-position:left top
+}
+.for-you-question-resources .image-thumb:focus-visible{outline-offset:-3px}
+.for-you-question-resources button.sent-file-tile{
+  min-height:1.45rem;width:max-content;max-width:10rem;padding:.1rem .45rem;
+  border:1px solid var(--line);border-radius:1rem;background:var(--soft);color:var(--ink)
+}
+.for-you-question-resources .sent-file-tile:hover{background:var(--row-hover)}
+.for-you-question-resources .sent-file-tile .file-kind{display:none}
+.for-you-question-resources .sent-file-tile .file-name{
+  display:block;text-overflow:ellipsis;white-space:nowrap;font-weight:600
+}
+.for-you-more-pictures{color:var(--muted);font-size:.76rem;padding-inline:.15rem}
+.for-you-sheet .for-you-question-resources{--for-you-picture-width:74px;--for-you-picture-height:48px}
+.for-you-sheet .for-you-question-resources button.sent-file-tile{min-height:44px}
 .for-you-link-label::before{content:"↗ "}
 .for-you-link:hover .for-you-link-label{background:var(--row-hover);text-decoration:underline}
 .for-you-link:focus-visible{outline:none}
@@ -2695,3 +2741,36 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
 }
 [data-answer-status=refused] { color:var(--alert); }
 [data-answer-status=uncertain] { color:var(--warn); }
+
+.for-you-answer-count { color: var(--muted); font-weight: 500; }
+.for-you-chip[data-answer-only] { background: var(--panel); }
+.topic-header-wait[data-answer-only]:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--soft); }
+.for-you-chip[data-answer-only][aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--line); }
+.for-you-chip[data-answer-only] :is(.for-you-chip-mark, .for-you-chip-count, .for-you-chip-label),
+.topic-header-wait[data-answer-only] .topic-header-wait-mark { display: none; }
+.for-you-answers { margin-block-start: .55rem; }
+.for-you-answer {
+  position: relative;
+  display: grid;
+  gap: .35rem;
+  padding: .7rem .85rem;
+  border-block-start: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.for-you-answer :is(p, footer) { margin: 0; }
+/* The ✕ sits in the top corner (44 px under a finger): the lines beside it leave it room. */
+.for-you-answer :is(.for-you-answer-meta, .for-you-answer-question) { padding-inline-end: 3rem; }
+.for-you-answer-question,
+.for-you-answer-source { color: var(--muted); font-size: .85em; }
+.for-you-answer-words {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.for-you-answer-source, .for-you-answer-actions { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.for-you-answer button { min-block-size: 32px; }
+.for-you-answer-dismiss { position: absolute; inset: .35rem .45rem auto auto; }
+.for-you-answer .for-you-result:empty, .for-you-answer .for-you-reply:empty { display: none; }
+
+.for-you-answer [hidden] { display: none; }

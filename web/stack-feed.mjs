@@ -50,12 +50,13 @@ const lineOf = card => LINES.map(selector => card?.querySelector(selector)).find
 const NOTE_FOLD = 'Fold saved; your private note keeps this message whole';
 const FIELD = { 'stack.level': 'level', 'stack.aside': 'aside', 'stack.trash': 'trash', 'stack.tag': 'tag', 'message.star': 'star', 'message.deal': 'deal', 'message.fold': 'fold', 'message.fold_through': 'fold', 'stack.place': 'place', 'stack.name': 'name', 'stack.join': 'join' };
 // Feed and rail commands share the same revision fence and envelope.
-export function stackActEnvelope({ instanceId, authority, kind, item, args, operationId = crypto.randomUUID() }) {
+export function stackActEnvelope({ instanceId, authority, kind, item, args, placeRevision, operationId = crypto.randomUUID() }) {
   const field = FIELD[kind];
   if (!field) throw Error('That message action is not available.');
   const { authority_id, authority_epoch } = authority;
   return { v: 1, instance_id: instanceId, operation_id: operationId, kind, target: { message_id: item.id },
-    expected: { [`${field}_revision`]: item.acts?.[`${field}_revision`] ?? 0, authority: { authority_id, authority_epoch } }, args };
+    expected: { [`${field}_revision`]: item.acts?.[`${field}_revision`] ?? 0,
+      ...(placeRevision !== undefined && { place_revision: placeRevision }), authority: { authority_id, authority_epoch } }, args };
 }
 const FEED_ACTIONS = ['move-up', 'move-down', 'open', 'right', 'left', 'join-up', 'join-down', 'undo', 'fold-message'];
 
@@ -687,8 +688,8 @@ export class StackFeed {
     try { return await action(); }
     finally { this.keptActs.delete(root); }
   }
-  confirmedAct(kind, item, args, recorded = () => {}, projected = false) {
-    const envelope = stackActEnvelope({ instanceId: this.instanceId, authority: this.authority(), kind, item, args });
+  confirmedAct(kind, item, args, recorded = () => {}, projected = false, placeRevision) {
+    const envelope = stackActEnvelope({ instanceId: this.instanceId, authority: this.authority(), kind, item, args, placeRevision });
     return new Promise((committed, refused) => {
       this.act(kind, item, args, [], { quiet: true, committed, refused, envelope, recorded, projected }).catch(error => {
         if (!(error instanceof ActFailure)) refused(error);
@@ -1135,7 +1136,7 @@ export class StackFeed {
       order_key: local.order_key ?? position.order_key };
   }
 
-  async placeRailDossier(item, args) {
+  async placeRailDossier(item, args, placeRevision) {
     const id = item.id, before = item.stack_position;
     const placements = this.railPlacements ??= new Map();
     const previous = placements.get(id);
@@ -1145,7 +1146,7 @@ export class StackFeed {
     placements.set(id, local);
     const settle = this.confirmedAct('stack.aside', item, args, result => {
       local.aside_revision = result.aside_revision;
-    }, true);
+    }, true, placeRevision);
     this.arrange();
     try {
       return await settle;
@@ -1245,33 +1246,76 @@ export class StackFeed {
   sideOf(found) {
     return sideOf(this.state.stacks, found.index, shownView(this.state));
   }
-  moveFromRail(root, way, neighbors) {
-    const entry = this.entryFor(root), found = entry && stackOf(this.list, entry);
+  planRailMove(rows, way) {
+    const [picked, ...neighbors] = rows;
+    const roots = rows.map(row => row.root_id);
+    if (roots.some(root => this.pending.has(root)) ||
+        [...this.doubts.values()].some(({ item }) => roots.includes(item.id)))
+      return { reason: 'A dossier change is still saving' };
+    const load = { reason: 'Open it in the feed to move it.' };
+    if (rows.some(row => row.kept)) {
+      if (rows.some(row => !Number.isFinite(row.placement?.order_key) ||
+          !row.kept && (!this.dossierInFeed(row.root_id) || !drawn(this.list, row.root_id)))) return load;
+      // The Dock keeps closed rows in the same underlying personal order as
+      // the feed. Use its ranks when the feed cannot represent the pair.
+      const stacks = rows.map(row => ({ id: row.root_id, orderKey: row.placement.order_key }));
+      if (way === 'up') stacks.reverse();
+      const changes = moveOf(stacks, stacks.findIndex(stack => stack.id === picked.root_id), way);
+      return changes ? { changes, dockRows: rows } : { reason: 'These positions cannot be reordered' };
+    }
+
+    const entry = this.entryFor(picked.root_id), found = entry && stackOf(this.list, entry);
     const position = found && positionOf(found.stack);
-    if (!position || position.root_id !== root || position.below || !drawn(this.list, root)) return false;
+    if (!position || position.root_id !== picked.root_id || position.below || !drawn(this.list, picked.root_id)) return load;
     const side = this.sideOf(found), step = way === 'up' ? -1 : 1;
-    // Both the adjacent dossier and the next position bound the existing
-    // move. A gap in the loaded feed cannot stand in for a rail neighbor.
-    if (neighbors.some((id, index) => {
+    // An unloaded or hidden open row cannot stand in for a feed neighbor.
+    if ([0, 1].some(index => {
       const stack = side.stacks[side.index + (index + 1) * step];
-      return (stack ? positionOf(stack)?.root_id : null) !== id;
-    })) return false;
-    this.move(entry, way, { rail: true });
-    return true;
+      return (stack ? positionOf(stack)?.root_id : undefined) !== neighbors[index]?.root_id;
+    })) return load;
+    const changes = moveOf(side.stacks, side.index, way);
+    if (!changes) return { reason: 'These positions cannot be reordered' };
+    const stacks = changes.map(change => side.stacks.find(stack => stack.id === change.id));
+    return { changes, heads: stacks.map(stack => this.placeOn(stack)),
+      before: stacks.map(stack => stack.orderKey ?? stack.placed) };
   }
 
-  move(entry, way, { rail = false } = {}) {
+  async moveFromRail(plan, way) {
+    if (!plan.current() || this.gone) return;
+    const { changes, dockRows } = plan;
+    let { heads, before } = plan;
+    if (dockRows) {
+      const topic_id = this.archiveTopic, message_ids = dockRows.map(row => row.root_id);
+      const answer = checkedView(await this.readNamed('stack_positions', { topic_id, message_ids }), this.instanceId);
+      if (this.gone || !plan.current()) return 'The Dock changed. Try again.';
+      const positions = new Map(answer.items?.map(row => [row.message_id, row.stack_position]));
+      if (answer.topic_id !== topic_id || positions.size !== dockRows.length || dockRows.some(row => {
+        const position = positions.get(row.root_id);
+        return position?.root_id !== row.root_id || position.trashed || Boolean(position.below) !== Boolean(row.kept) ||
+          position.order_key !== row.placement.order_key || position.aside_revision !== row.placement.aside_revision ||
+          row.placement.place_revision !== undefined && position.place_revision !== row.placement.place_revision ||
+          !Number.isSafeInteger(position.place_revision) || position.place_revision < 0;
+      })) {
+        this.reread();
+        return 'The Dock changed. Try again.';
+      }
+      heads = changes.map(({ id }) => ({
+        id, topic_id, acts: { place_revision: positions.get(id).place_revision },
+      }));
+      before = changes.map(({ id }) => positions.get(id).order_key);
+    }
+    const moved = this.placeFromRail(changes, heads, before, way);
+    this.arrange();
+    return moved;
+  }
+
+  move(entry, way) {
     const found = stackOf(this.list, entry);
     if (!found) return;
     const side = this.sideOf(found), changes = moveOf(side.stacks, side.index, way);
     if (!changes) { this.say(way === 'up' ? 'Already at the top' : 'Already at the bottom'); return; }
     const heads = changes.map(change => this.placeOn(side.stacks.find(stack => stack.id === change.id)));
     const before = changes.map(change => { const stack = side.stacks.find(each => each.id === change.id); return stack.orderKey ?? stack.placed; });
-    if (rail) {
-      this.placeFromRail(changes, heads, before, way);
-      this.arrange();
-      return;
-    }
     changes.forEach((change, index) => this.act('stack.place', heads[index], { key: change.key }));
     this.remember(() => {
       heads.forEach((item, index) => this.act('stack.place', item, { key: before[index] }));
@@ -1303,7 +1347,7 @@ export class StackFeed {
     const undo = this.remember(() => {
       restore();
       return false;
-    }, { ready: () => settled });
+    }, { kind: 'dock-move', ready: () => settled });
     try {
       // A refused first write does not send the neighbor's leg of a swap.
       for (const { item, key, previous } of planned) {
@@ -1316,6 +1360,7 @@ export class StackFeed {
       if (!this.gone && inverses.length) this.say(`Moved ${way}, placed here by you`);
     } catch (error) {
       if (!this.gone && !(error instanceof ActFailure)) this.status(error);
+      return error.receipt?.error?.message ?? error.message;
     } finally {
       settled = true;
       if (!inverses.length) undo.discard();
@@ -2463,7 +2508,7 @@ export class StackFeed {
     return stackMenuItems({ starred: dossierStarred || Boolean(acts.starred), folded, foldFeedback: Boolean(acts.starred),
       trash: Boolean(found?.head && position && !position.trashed),
       keepDossier: !reader && this.keepArchivedStarred && this.canKeepDossier(stack),
-      dockShortcuts: this.dockShortcuts,
+      dockShortcuts: this.dockShortcuts, dockMoves: sourceAnchor?.matches?.('button[data-open-dossier]'),
       keepOnArchive: reader && this.keepArchivedStarred && Boolean(stack && this.state.starred.has(dossierOf(stack))),
       head: found?.head, hasReplies: Boolean(stack?.replies.length), position, below: position?.below,
       asideDone: position?.aside_done, trashed: position?.trashed,
