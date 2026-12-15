@@ -63,7 +63,7 @@
 .wiki-page-header[data-long-title] > .wiki-page-headline { flex-basis: 100%; }
 @media (min-width: 1181px) and (pointer: fine) {
   .wiki-page-header:not([data-long-title]) > .wiki-page-headline { flex-basis: min-content; }
-  .wiki-page-header:not([data-long-title]) > .wiki-page-actions { max-inline-size: 49%; }
+  .wiki-page-header:not([data-long-title]) > .wiki-page-actions { max-inline-size: 44%; }
 }
 
 .wiki-home-heading { display: flex; align-items: start; gap: .6rem; }

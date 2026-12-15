@@ -11810,9 +11810,10 @@ function showTopicKnowledge() {
       host, topic, ...knowledgeControls(current), discussion: wikiDiscussionControls(current),
       beginWikiChoice,
       rememberWiki: (wiki, page, explicit) => {
-        if (current() && (!wiki || wiki.topic_id === topicId)) {
-          rememberWikiView(topicWikiTarget(topicId, wiki?.id, page), explicit);
-        }
+        if (!current()) return;
+        // A foreign Wiki can open in this Knowledge tab, but its link belongs to its own topic.
+        const route = wiki?.topic_id === topicId ? topicWikiTarget(topicId, wiki.id, page) : topicWikiTarget(topicId);
+        rememberWikiView(route, explicit);
       },
       destinations: async () => (await readPencilOutcomes(current))?.rows ?? [],
       updateCount: value => desktopTopicBar?.setKnowledgeCount(value),

@@ -284,9 +284,11 @@ export class TopicKnowledge {
     if (!this.active() || !requested()) return;
     if (this.wikiOpening?.id === wiki.id && this.wikiOpening.pageId === pageId && this.wikiOpening.requested()) return;
     const selected = remember && this.beginWikiChoice?.();
+    let replaced = false;
     if (selected) {
       const still = requested;
-      requested = () => still() && selected();
+      // The caller's check can belong to the frame this opening closes.
+      requested = () => (replaced || still()) && selected();
     }
     const existing = this.wikiFrame;
     if (existing?.wiki.id === wiki.id && existing.active()) {
@@ -310,6 +312,7 @@ export class TopicKnowledge {
       await loadWikiFrameStyle(this.doc);
       if (!current() || !requested()) { status.remove(); return; }
       if (!this.closeWiki(false)) { status.remove(); return; }
+      replaced = true;
       this.wikiOpening = opening;
       const host = this.node('div', 'wiki-page-frame');
       const workspaceId = wiki.workspace_id ?? this.topic.workspace_id;

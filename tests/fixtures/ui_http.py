@@ -1257,6 +1257,19 @@ def main():
                         other = wiki_of("t1", "other", "Harbor surveys")
                         page = page_in(wiki, "pier", "Outer Pier")
                         next_page = page_in(wiki, "beacon", "Beacon Point")
+                        other_page = page_in(other, "survey", "East Pier Survey")
+                        opening = {"opening_id": "wiki-links-foreign-opening"}
+                        foreign_topic = "wiki-links-foreign-topic"
+                        draft = command("opening.save", "wiki-links-foreign-save", {
+                            "workspace_id": "w1", "topic_id": foreign_topic, "title": "Field notes",
+                            "participants": [], "body": "", "attachments": [],
+                        }, opening, {"opening_revision": 0})
+                        assert draft["status"] == "committed", draft
+                        published = command("opening.publish", "wiki-links-foreign-publish", {}, opening,
+                                            {"opening_revision": 1})
+                        assert published["status"] == "committed", published
+                        foreign_wiki = wiki_of(foreign_topic, "foreign", "Field guide")
+                        foreign_page = page_in(foreign_wiki, "foreign-page", "Far Pier Survey")
                         secret_wiki = wiki_of(private_topic, "private", "Private Guide", private_actor)
                         secret_page = page_in(secret_wiki, "secret", "Restricted Survey", private_actor)
                         posted = command("message.post", "wiki-links-from-feed", {
@@ -1264,6 +1277,8 @@ def main():
                         }, {"topic_id": "t1"})
                         assert posted["status"] == "committed", posted
                         answer = {"wiki": wiki, "page": page, "next_page": next_page, "other_wiki": other,
+                                  "other_page": other_page, "foreign_topic": foreign_topic,
+                                  "foreign_wiki": foreign_wiki, "foreign_page": foreign_page,
                                   "message": posted["result"]["message_id"], "private_topic": private_topic,
                                   "private_wiki": secret_wiki, "private_page": secret_page}
                     elif "--wiki-links-fixture" in sys.argv and request["method"] == "wiki_links_delete":

@@ -45,7 +45,7 @@ async function holdWikiRead(page, id, name = 'internal_link', field = 'id') {
   let held = false;
   const view = '**/api/view';
   const handle = async route => {
-    if (held || !matches(route.request())) return route.continue();
+    if (held || !matches(route.request())) return route.fallback();
     held = true;
     await gate;
     try { await route.fulfill({ response: await route.fetch() }); }
@@ -392,6 +392,36 @@ try {
       await visit(page, pageUrl);
       await location(pageUrl);
       await pierTitle.waitFor();
+
+      if (!phone && look === 'paper') {
+        const initialDocument = await page.evaluateHandle(() => document.body);
+        const titleLines = await pierTitle.evaluate(heading => {
+          const range = heading.ownerDocument.createRange();
+          range.selectNodeContents(heading);
+          return new Set([...range.getClientRects()].map(rect => rect.top)).size;
+        });
+        assert.equal(titleLines, 1, 'the short page heading fits on one line');
+        const findAcross = async label => {
+          await contents.getByRole('button', { name: 'Search this wiki', exact: true }).click();
+          await contents.getByRole('combobox', { name: 'Search scope' }).selectOption('all');
+          await contents.getByRole('searchbox', { name: 'Search all wikis' }).fill(label);
+          const result = contents.getByRole('link', { name: new RegExp('^' + label) });
+          await result.waitFor();
+          return result;
+        };
+        const local = await findAcross('East Pier Survey');
+        const otherAddress = feedUrl + '&wiki=' + ids.other_wiki + '&page=' + ids.other_page;
+        await select(local, otherAddress, topic.getByRole('heading', { name: 'East Pier Survey', exact: true }));
+        const foreign = await findAcross('Far Pier Survey');
+        const foreignAddress = '?topic=' + ids.foreign_topic + '&wiki=' + ids.foreign_wiki + '&page=' + ids.foreign_page;
+        assert.equal(await foreign.getAttribute('href'), foreignAddress);
+        await press(foreign);
+        await topic.getByRole('heading', { name: 'Far Pier Survey', exact: true }).waitFor();
+        await location(knowledgeUrl);
+        assert.equal(await page.evaluate(body => body === document.body, initialDocument), true,
+          'plain search link presses stay in the app');
+      }
+
       assert.deepEqual(pageErrors, []);
       report.push({ engine, look, width, ratios, copied, cancelledReads: cancelledReads.length });
       await context.close();
