@@ -358,7 +358,7 @@ export function resetWikiSectionFacts(frame, list, section, facts, nextCursor) {
   return keep ? row : null;
 }
 
-export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor = null) {
+export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor = null, timing) {
   const panel = sectionReading(frame, list, args.section).querySelector('.wiki-pinned-facts');
   const request = {};
   pinReads.set(panel, request);
@@ -376,7 +376,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
   try {
     const readPage = async at => {
       const page = await (read ? read('knowledge_page', { ...input, ...(at && { cursor: at }) })
-        : frame.view('knowledge_page', { ...input, ...(at && { cursor: at }) }, signal, current));
+        : frame.view('knowledge_page', { ...input, ...(at && { cursor: at }) }, signal, current, undefined, timing));
       if (current() && (page.page.id !== args.page_id || (at && JSON.stringify(page.next_cursor) === JSON.stringify(at)))) {
         throw Error('Couldn’t read the requested pinned facts.');
       }
@@ -457,11 +457,13 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     }
     frame.recoverQuestionActions(list);
     panel.hidden = !values.childElementCount && answer.next_cursor === null;
-    if (read && previous?.isConnected && !previous.disabled && JSON.stringify(panel.nextPage) === JSON.stringify(answer.next_cursor)) return;
+    if (read && previous?.isConnected && !previous.disabled &&
+        JSON.stringify(panel.nextPage) === JSON.stringify(answer.next_cursor)) return true;
     previous?.remove();
     panel.nextPage = answer.next_cursor;
     if (answer.next_cursor !== null) panel.append(frame.button('More pinned facts',
       () => loadWikiPinnedFacts(frame, list, args, null, answer.next_cursor), 'knowledge-link'));
+    return true;
   } catch (error) {
     if (!current()) return;
     if (error.details?.error?.code === 'FORBIDDEN') {
