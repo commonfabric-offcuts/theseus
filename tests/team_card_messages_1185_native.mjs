@@ -12,6 +12,26 @@ const { [engine]: browserType } = createRequire(import.meta.url)(process.env.AIM
 await mkdir(output, { recursive: true });
 const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
 const fixture = fixtureControl(child);
+
+function messageBatchArgs(request) {
+  if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/api/view') return;
+  const view = request.postDataJSON();
+  if (view?.name === 'workspace_team_card_messages') return view.args;
+}
+
+function watchMessageBatches(page) {
+  const attempts = [], received = [];
+  page.on('request', request => {
+    const args = messageBatchArgs(request);
+    if (args) attempts.push(args);
+  });
+  page.on('response', response => {
+    const args = messageBatchArgs(response.request());
+    if (args && response.status() === 200) received.push(args);
+  });
+  return { attempts, received };
+}
+
 let browser, activePage;
 try {
   const { origin } = await fixture.control({ method: 'ready' });
@@ -21,13 +41,9 @@ try {
     hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
   await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
   const page = activePage = await context.newPage();
-  const reads = [], errors = [];
+  const { attempts, received: reads } = watchMessageBatches(page);
+  const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  page.on('request', request => {
-    if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/api/view') return;
-    const view = request.postDataJSON();
-    if (view.name === 'workspace_team_card_messages') reads.push(view.args);
-  });
   const press = locator => phone ? locator.tap() : locator.click();
   const card = page.locator('.team-agent-card[data-team-actor="agent-a"]');
   const asks = card.getByRole('region', { name: 'Asks you' });
@@ -42,12 +58,12 @@ try {
   let allowCardBatch;
   const cardBatchGate = new Promise(resolve => { allowCardBatch = resolve; });
   await page.route('**/api/view', async route => {
-    if (route.request().postDataJSON()?.name === 'workspace_team_card_messages') await cardBatchGate;
+    if (messageBatchArgs(route.request())) await cardBatchGate;
     await route.continue();
   });
   await page.goto(origin + '/?topic=t1');
   await page.locator('body[data-ready=true]').waitFor();
-  assert.deepEqual(reads, [], 'opening a topic leaves agent message reads idle');
+  assert.deepEqual(attempts, [], 'opening a topic leaves agent message reads idle');
   await press(page.getByRole('tab', { name: 'Agents', exact: true }));
   await press(oldWaits.getByRole('button', { name: /Reply/ }));
   const earlierReply = oldWaits.getByRole('textbox', { name: 'Reply', exact: true });
@@ -127,16 +143,24 @@ try {
   assert.deepEqual(errors, []);
 
   const team = activePage = await context.newPage();
-  const teamReads = [];
-  team.on('request', request => {
-    if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/api/view') return;
-    const view = request.postDataJSON();
-    if (view.name === 'workspace_team_card_messages') teamReads.push(view.args);
+  const { attempts: teamAttempts, received: teamReads } = watchMessageBatches(team);
+  let returnedBusy = false, allowForYou;
+  const forYouGate = new Promise(resolve => { allowForYou = resolve; });
+  await team.route('**/api/view', async route => {
+    const request = route.request();
+    if (messageBatchArgs(request) && !returnedBusy) {
+      returnedBusy = true;
+      return route.fulfill({ status: 503, json: { recorded: false,
+        error: { code: 'SERVER_BUSY', message: 'The fixture is busy.', retryable: true } } });
+    }
+    if (request.postDataJSON()?.name === 'for_you') await forYouGate;
+    await route.continue();
   });
   await team.goto(origin + '/?team=w1');
   const teamCard = team.locator('.team-agent-card[data-team-actor="agent-a"]');
   const teamLatest = teamCard.getByRole('region', { name: 'Latest' });
   await teamLatest.getByText(outsideTopic, { exact: true }).waitFor();
+  assert.deepEqual(teamAttempts.slice(0, 2), [teamReads[0], teamReads[0]], 'the same batch retried after a busy reply');
   assert.ok(teamReads.length > 0 && teamReads.every(read => read.topic_id === undefined), JSON.stringify(teamReads));
   const teamActors = teamReads.flatMap(read => read.actor_ids);
   assert.equal(teamActors.filter(id => id === 'agent-a').length, 1, JSON.stringify(teamReads));
@@ -144,12 +168,6 @@ try {
   const teamAsks = teamCard.getByRole('region', { name: 'Asks you' });
   const teamMore = teamAsks.getByRole('button', { name: '+2 more in For you ›', exact: true });
   const teamPanel = team.locator(phone ? '#for-you-sheet' : '.for-you-window');
-  let allowForYou;
-  const forYouGate = new Promise(resolve => { allowForYou = resolve; });
-  await team.route('**/api/view', async route => {
-    if (route.request().postDataJSON()?.name === 'for_you') await forYouGate;
-    await route.continue();
-  });
   await press(teamMore);
   await teamPanel.getByText(/Loading…/).filter({ visible: true }).waitFor();
   assert.equal(await teamPanel.getByText(/Nothing.*needs you/).filter({ visible: true }).count(), 0);
