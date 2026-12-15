@@ -39,7 +39,7 @@ try {
     let previous;
     for (let index = 0; index < 4; index++) previous = await post(
       'Reply ' + index + '. ' + 'The crew reads the board first. '.repeat(width < 500 ? 4 : 6), root, Boolean(below));
-    const height = mode === 'typing' && width === 320 ? 2000
+    const height = mode === 'typing' && width === 320 ? 1700
       : mode === 'typing' || mode === 'batch' ? 1450 : 1150;
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: width < 500,
       reducedMotion: 'reduce' });
@@ -78,6 +78,8 @@ try {
       if (mode === 'typing') {
         await entry(previous).locator('.message-preview').first().click();
         await field.fill('Keep this draft in place.');
+        // The saved-draft badge can wrap the byline on the narrowest phone.
+        await entry(previous).locator('.carry-reply').waitFor({ state: 'attached' });
       }
       await page.evaluate(y => window.scrollTo({ top: y, behavior: 'instant' }), mode === 'away' || mode === 'new-above' || mode === 'selection' ? 16 : 0);
       if (mode === 'typing') await field.evaluate(node => {
