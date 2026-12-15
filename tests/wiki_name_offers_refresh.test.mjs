@@ -88,6 +88,16 @@ test('pinned facts dismiss only a name offer whose row is removed', async () => 
   await refresh();
   assert.equal(dismissedOnError(), true);
   assert.deepEqual(values.children, []);
+
+  fail = false;
+  frame.writing = null;
+  items = [{ ...fact, names: [{ name: 'Mira Lane', page_id: 'mira' }] }];
+  await refresh();
+  const linkedFigure = values.children[0];
+  const nameLink = linkedFigure.querySelector('.wiki-fact-name-link');
+  assert.equal(nameLink?.dataset.namedPage, 'mira');
+  assert.equal(nameLink.getAttribute('role'), 'link');
+  assert.equal(linkedFigure.querySelector('.wiki-figure-name-fact')?.dataset.wikiPictureRow, fact.subject);
 });
 
 test('Table sentences rerender when only a name link changes and dismiss the replaced offer', async () => {
