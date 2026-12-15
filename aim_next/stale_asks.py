@@ -193,6 +193,8 @@ def close_check_question(store, db, topic, actor, question_id):
             or store._withdrawal_value(db, question_id) or removal_value(db, question_id)):
         return None
     store._close_question(db, actor, topic, question, "resolved")
+    if is_conversation(topic):
+        db.execute("UPDATE conversation_items SET settled=1 WHERE message_id=?", (question_id,))
     return question
 
 

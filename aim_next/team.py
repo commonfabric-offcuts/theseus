@@ -931,6 +931,11 @@ class Team(TeamOutputs):
                                   "reply_without_quote": "The reader requested a check on the whole Ask."})
         posted, affected = self._publish(db, actor, envelope["operation_id"], ask["topic_id"], snapshot,
                                          supersede_questions=False, message_id=question_id)
+        # A generated check is an addressed Conversation request even when
+        # its reply link is itself a question back. It can take a partial reply.
+        db.execute("INSERT OR IGNORE INTO conversation_items(message_id) "
+                   "SELECT ? FROM topics WHERE id=? AND kind='conversation'",
+                   (question_id, ask["topic_id"]))
         if prior is not None and not check_confirmations(db, checked):
             topic = self._topic(db, actor, ask["topic_id"])
             closed = stale_asks.close_check_question(self, db, topic, actor, prior["question_id"])
