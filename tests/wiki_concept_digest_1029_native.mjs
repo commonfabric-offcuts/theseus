@@ -43,6 +43,7 @@ try {
   await heading.waitFor();
   const tablist = frame.getByRole('tablist', { name: 'Page sections' });
   const tabs = tablist.getByRole('tab');
+  const sectionTab = name => tablist.getByRole('tab', { name, exact: true });
   assert.deepEqual(await tabs.allTextContents(), ['What it is', 'Evidence', 'Sources', 'Notes']);
   const panel = frame.getByRole('tabpanel');
   const definition = panel.locator('.wiki-section-prose').getByText('Tidal flow is the movement of water with the tides.');
@@ -56,9 +57,9 @@ try {
     intro = await control({ method: 'wiki_concept_move_intro', page: seeded.concept, section, intro });
     await read;
     await definition.waitFor();
-    assert.equal(await tablist.getByRole('tab', { name: 'What it is', exact: true }).getAttribute('aria-selected'), 'true');
+    assert.equal(await sectionTab('What it is').getAttribute('aria-selected'), 'true');
   }
-  await press(tabs.getByText('Evidence', { exact: true }));
+  await press(sectionTab('Evidence'));
   const evidence = panel.getByRole('table');
   await evidence.waitFor();
   assert.deepEqual(await evidence.getByRole('columnheader').allTextContents(), ['Claim', 'Strength', 'Source']);
@@ -77,14 +78,16 @@ try {
   await page.screenshot({ path: join(output, 'concept-evidence.png') });
   await press(frame.getByRole('button', { name: 'Fields', exact: true }));
   await panel.locator('.wiki-section-fields').getByText('The western inlet always floods at noon.').waitFor();
-  await press(tabs.getByText('Sources', { exact: true }));
+  const sources = sectionTab('Sources');
+  await sources.evaluate(element => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
+  await press(sources);
   await panel.getByText('Cited by 4 claims').waitFor();
   assert.equal(await panel.getByRole('link', { name: 'Tide survey' }).count(), 1);
   await panel.getByText('Cited by 4 claims').scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(output, 'concept-sources.png') });
-  await press(tabs.getByText('Notes', { exact: true }));
+  await press(sectionTab('Notes'));
   await panel.locator('.wiki-notes-editor').waitFor({ state: 'attached' });
-  await press(tabs.getByText('Evidence', { exact: true }));
+  await press(sectionTab('Evidence'));
   await press(frame.getByRole('button', { name: 'Read', exact: true }));
   await claim.waitFor();
 
