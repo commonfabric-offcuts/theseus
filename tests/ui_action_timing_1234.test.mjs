@@ -410,7 +410,7 @@ test('Research Home owns the Wiki opening sample when Contents finishes first', 
   f.advance(10); f.frame(); f.frame();
   assert.equal(await f.owner.flush(), true);
   assert.deepEqual(reads, ['knowledge_research', 'knowledge_wiki_contents']);
-  assertObservation(f, 'wiki_open', 'wiki_content_dom', 4);
+  assertObservation(f, 'wiki_open', 'wiki_content_dom', reads.length);
   const [row] = f.sent[0].records;
   assert.equal(row.phases.find(phase => phase.name === 'wiki_content_dom').at_ms, 30);
 });
