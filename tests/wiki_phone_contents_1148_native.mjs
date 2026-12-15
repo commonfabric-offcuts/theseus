@@ -320,7 +320,8 @@ try {
   const deletedHref = await ninth.getAttribute('href');
   await ninth.tap();
   await large.frame.getByRole('button', { name: 'Page actions' }).tap();
-  await large.frame.getByRole('menuitem', { name: 'Delete page…' }).tap();
+  const menu = large.page.getByRole('menu', { name: 'Page actions', exact: true });
+  await menu.getByRole('menuitem', { name: 'Delete page…' }).tap();
   await large.frame.getByRole('button', { name: 'Delete page', exact: true }).tap();
   await large.frame.getByRole('heading', { name: 'Records with 9 pages', exact: true }).waitFor();
   const reducedToggle = large.rail.getByRole('button', { name: /^Contents · 8/ });
