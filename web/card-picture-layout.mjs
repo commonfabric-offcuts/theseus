@@ -17,8 +17,8 @@ export function pictureRows(pictures, { width, height, minimum, upright, gap, ta
       size = Math.min(size, Math.max(minimumHeight, previousRowHeight));
     }
     rows.push(row.map(({ ratio }) => ({ width: ratio * size, height: size })));
+    previousRowHeight = row.length > 1 ? size : null;
     row = [];
-    previousRowHeight = size;
   };
   for (const picture of pictures) {
     const ratio = picture.width / picture.height;

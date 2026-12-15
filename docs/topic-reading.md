@@ -339,8 +339,8 @@ Photos can share a row at a common height when each is at least 160px wide
 (100px on a phone). Other pictures use their own row if they are square or
 wider than tall. A portrait can share a row at 260px wide or more. Any
 picture more than 2.2 times as wide as it is tall gets its own row. A lone
-picture on the last row keeps the previous row's height when its size and the
-minimum width allow it. Pictures more than three times as tall as they are
+picture on the last row keeps the height of the preceding shared row when its
+size and the minimum width allow it. Pictures more than three times as tall as they are
 wide show their top at up to 26rem wide, with **Show all** to reveal the rest.
 
 Agents' pictures and compact previews use squares the right rail's thumbnail

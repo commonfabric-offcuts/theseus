@@ -1199,10 +1199,13 @@ export class MessageWindows {
       let target = interactionTarget(body);
       if (!target && body.scrollTop > 0 && pictureStrip && body.contains(pictureStrip)) {
         const viewport = body.getBoundingClientRect();
-        const card = [...body.querySelectorAll('.message-card')].find(card => {
-          const bounds = card.getBoundingClientRect();
-          return bounds.height > 0 && bounds.bottom > viewport.top && bounds.top < viewport.bottom;
-        });
+        let card = null;
+        for (const entry of body.querySelectorAll('.message-card')) {
+          const bounds = entry.getBoundingClientRect();
+          if (bounds.height <= 0 || bounds.bottom <= viewport.top || bounds.top >= viewport.bottom) continue;
+          card ??= entry;
+          if (bounds.top >= viewport.top) { card = entry; break; }
+        }
         if (card) target = { node: card, writing: false };
       }
       const restore = holdInteraction(body, target);
