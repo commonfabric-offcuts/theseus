@@ -37,6 +37,10 @@ MEDIA_DIMENSIONS_DOWN = [
 MEDIA_DIMENSIONS_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM media_intents WHERE width IS NOT NULL OR height IS NOT NULL)"
 
 UNKNOWN_DIMENSIONS = (None, None)
+# A screen capture can hold two or three pixels for each one it showed, and its
+# PNG says so (pHYs, in pixels a metre). Saved sizes are the size shown, as the
+# page reads them (web/card-picture-layout.mjs).
+PNG_SCREEN_SCALES = {144: 2, 192: 2, 216: 3}
 INLINE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 PDF_TYPE = "application/pdf"
 PDF_HEADER = re.compile(rb"%PDF-(?:1\.[0-7]|2\.0)[\r\n]")
@@ -85,10 +89,25 @@ def _oriented_size(size, exif, *, rotate=True):
     return size[::-1] if rotate else UNKNOWN_DIMENSIONS
 
 
+def _png_screen_scale(payload):
+    if len(payload) != 9 or payload[8] != 1 or payload[:4] != payload[4:8]:
+        return 1
+    across = int.from_bytes(payload[:4], 'big')
+    return PNG_SCREEN_SCALES.get(int(across * .0254 + .5), 1)
+
+
+def _shown_size(dimensions, scale):
+    width, height = dimensions
+    if scale == 1 or width is None:
+        return dimensions
+    return max(1, int(width / scale + .5)), max(1, int(height / scale + .5))
+
+
 def _png_structure(data):
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         return None
     offset, dimensions, image = 8, None, False
+    scale = None
     exif = []
     late_exif = False
     depths = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
@@ -116,12 +135,14 @@ def _png_structure(data):
         elif kind == b'eXIf' and len(exif) < 2:
             exif.append(payload)
             late_exif = late_exif or image
+        elif kind == b'pHYs' and scale is None and not image:
+            scale = _png_screen_scale(payload)
         elif kind == b'IDAT':
             image = True
         elif kind == b'IEND':
             if size == 0 and end == len(data) and image:
                 # Some decoders determine orientation before the first IDAT.
-                return _oriented_size(dimensions, exif, rotate=not late_exif)
+                return _shown_size(_oriented_size(dimensions, exif, rotate=not late_exif), scale or 1)
             return None
         offset = end
     return None  # A complete, CRC-correct non-IEND chunk is not a terminator.

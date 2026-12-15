@@ -50,7 +50,7 @@ class MediaCase(ReaderCase):
     def test_new_dimensions_match_receipt_media_and_message_reads(self):
         fixtures = Path(__file__).parent / "fixtures" / "media"
         cases = (
-            ("screen.png", "image/png", (48, 32)),
+            ("screen.png", "image/png", (24, 16)),  # a 2x screen capture (pHYs 144 dpi)
             ("progressive.jpg", "image/jpeg", (48, 32)),
             ("multipicture.jpg", "image/jpeg", (48, 32)),
             ("one.gif", "image/gif", (1, 1)),
@@ -79,6 +79,27 @@ class MediaCase(ReaderCase):
         data = source[:2] + padding * 3 + exif + source[2:]
         _, receipt = self.ready(data=data, content_type="image/jpeg")
         self.assertEqual((receipt["result"]["width"], receipt["result"]["height"]), (32, 48))
+
+    def test_png_screen_density_reserves_logical_dimensions_after_ancillary_data(self):
+        png = (Path(__file__).parent / "fixtures" / "media" / "screen.png").read_bytes()
+        offset = png.index(b"pHYs") - 4
+        prefix, suffix = png[:offset], png[offset + 21:]
+
+        def chunk(kind, payload):
+            return len(payload).to_bytes(4, "big") + kind + payload + zlib.crc32(kind + payload).to_bytes(4, "big")
+
+        for index, (across, down, unit, size) in enumerate((
+            (5669, 5669, 1, (24, 16)),
+            (2835, 2835, 1, (48, 32)),
+            (5669, 5669, 0, (48, 32)),
+            (5669, 2835, 1, (48, 32)),
+        )):
+            with self.subTest(across=across, down=down, unit=unit):
+                metadata = across.to_bytes(4, "big") + down.to_bytes(4, "big") + bytes([unit])
+                text = chunk(b"tEXt", b"Description\x00" + b"x" * 70000)
+                data = prefix + text + chunk(b"pHYs", metadata) + suffix
+                _, receipt = self.ready(f"png-density-{index}", data, content_type="image/png")
+                self.assertEqual((receipt["result"]["width"], receipt["result"]["height"]), size)
 
     def test_unknown_dimensions_preserve_accepted_upload_and_attachment(self):
         fixtures = Path(__file__).parent / "fixtures" / "media"

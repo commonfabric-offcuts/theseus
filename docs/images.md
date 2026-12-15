@@ -100,9 +100,11 @@ it:
 
 New inline uploads include optional positive integer `width` and `height`
 on the ready receipt, media view and attachment metadata. The pair gives the
-image size in pixels after applying its display orientation. Older uploads
-and images with unreadable or ambiguous dimensions omit both fields. The
-card can use its existing layout fallback whenever the pair is absent.
+logical image size after applying its display orientation. PNG screenshots
+with a recognized screen density use their displayed size in CSS pixels.
+Older uploads and images with unreadable or ambiguous dimensions omit both
+fields. The card can use its existing layout fallback whenever the pair is
+absent.
 
 `limit` is 1 to 50 (default 24). Only verified inline images (PNG, JPEG, GIF,
 WebP) are listed. The window bounds the read however long the topic is, so an
