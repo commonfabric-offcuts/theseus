@@ -1233,6 +1233,49 @@ def main():
                         topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
                         answer = command("wiki.update", "timeline-clear-keeper", {"keeper_id": None},
                                          {"wiki_id": request["wiki"]}, {"topic_revision": topic["version"]})
+                    elif "--wiki-links-fixture" in sys.argv and request["method"] == "wiki_links_setup":
+                        private_actor = "fixture-notebook-agent"
+                        private_topic = command("workspace.create", "wiki-links-private-workspace", {
+                            "id": "wiki-links-private", "title": "Private survey", "team": [],
+                        }, sender=private_actor)["result"]["conversation_id"]
+
+                        def wiki_of(topic, key, title, sender=None):
+                            made = command("wiki.create", "wiki-links-" + key, {"name": title, "purpose": "keeps"},
+                                           {"topic_id": topic}, sender=sender)
+                            assert made["status"] == "committed", made
+                            return made["result"]["wiki_id"]
+
+                        def page_in(wiki, key, title, sender=None):
+                            made = command("knowledge.wiki_page_create", "wiki-links-" + key, {
+                                "name": title, "kind": "Place", "allow_duplicate": False, "instructions": "",
+                                "attachments": [], "photo_ref": None,
+                            }, {"wiki_id": wiki}, sender=sender)
+                            assert made["status"] == "committed", made
+                            return made["result"]["page_id"]
+
+                        wiki = wiki_of("t1", "public", "Harbor records")
+                        other = wiki_of("t1", "other", "Harbor surveys")
+                        page = page_in(wiki, "pier", "Outer Pier")
+                        next_page = page_in(wiki, "beacon", "Beacon Point")
+                        secret_wiki = wiki_of(private_topic, "private", "Private Guide", private_actor)
+                        secret_page = page_in(secret_wiki, "secret", "Restricted Survey", private_actor)
+                        posted = command("message.post", "wiki-links-from-feed", {
+                            "body": f"Read the [pier records](?topic=t1&wiki={wiki}&page={page}).",
+                        }, {"topic_id": "t1"})
+                        assert posted["status"] == "committed", posted
+                        answer = {"wiki": wiki, "page": page, "next_page": next_page, "other_wiki": other,
+                                  "message": posted["result"]["message_id"], "private_topic": private_topic,
+                                  "private_wiki": secret_wiki, "private_page": secret_page}
+                    elif "--wiki-links-fixture" in sys.argv and request["method"] == "wiki_links_delete":
+                        key = "wiki-links-delete-" + request["step"]
+                        answer = command("knowledge.page_retire", key, {}, {"page_id": request["page"]})
+                        assert answer["status"] == "committed", answer
+                    elif "--wiki-links-fixture" in sys.argv and request["method"] == "wiki_links_undo":
+                        key = "wiki-links-undo-" + request["step"]
+                        answer = command("knowledge.page_restore", key, {}, {
+                            "page_id": request["page"], "operation_id": request["operation_id"],
+                        }, {"page_revision": request["page_revision"]})
+                        assert answer["status"] == "committed", answer
                     elif "--wiki-panels-fixture" in sys.argv and request["method"] == "wiki_panels_setup":
                         from unittest.mock import patch
                         topic = {"topic_id": "t1"}

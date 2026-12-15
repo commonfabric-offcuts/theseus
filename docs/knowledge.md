@@ -393,6 +393,16 @@ projections and fact history commit together. Placement writes a `placed`
 act with the before and after page, field, section and value. A repeat with
 the same placement and current revision changes nothing.
 
+Wiki Home uses `?topic=TOPIC&wiki=WIKI`. A page inside it adds
+`&page=PAGE`. Contents links support opening in another tab, and Back and
+Forward revisit the earlier Wiki or Feed view. Use Copy link at the top of a
+Wiki Home or page to share its address. On a phone, the actions menu offers
+Copy link and Share when the browser supports it.
+
+The address opens only if the reader can open the named Wiki and page.
+A deleted page in a readable Wiki offers a way to its Home. Undo makes
+the original address work again.
+
 Creating from Wiki Contents adds the page to that Wiki and makes its Notes in
 the same command. The Notes start with the optional instructions and their
 attachments. The photo, if present, must name an image in those attachments.

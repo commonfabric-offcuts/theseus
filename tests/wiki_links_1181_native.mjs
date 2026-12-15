@@ -1,0 +1,268 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const engine = process.env.AIM_ENGINE ?? 'chromium';
+const { [engine]: browserType } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const output = process.argv[2];
+await mkdir(output, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--live', '--freshness', '--wiki-links-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+const report = [];
+let browser;
+
+async function contrast(locator) {
+  return locator.evaluate(element => {
+    const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const pixels = () => [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    const paint = value => { ctx.fillStyle = value; ctx.fillRect(0, 0, 1, 1); };
+    const chain = [];
+    for (let node = element; node; node = node.parentElement) chain.unshift(node);
+    paint(getComputedStyle(document.documentElement).colorScheme === 'dark' ? '#000' : '#fff');
+    for (const node of chain) paint(getComputedStyle(node).backgroundColor);
+    const backdrop = pixels();
+    paint(getComputedStyle(element).color);
+    const foreground = pixels();
+    const luminance = color => color.map(x => x / 255)
+      .map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4)
+      .reduce((sum, x, i) => sum + x * [.2126, .7152, .0722][i], .05);
+    return Math.max(luminance(foreground), luminance(backdrop)) / Math.min(luminance(foreground), luminance(backdrop));
+  });
+}
+
+try {
+  const { origin } = await control({ method: 'ready' });
+  const ids = await control({ method: 'wiki_links_setup' });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  const feedUrl = '/?topic=t1';
+  const knowledgeUrl = feedUrl + '&view=knowledge';
+  const homeUrl = feedUrl + '&wiki=' + ids.wiki;
+  const pageUrl = homeUrl + '&page=' + ids.page;
+  const nextUrl = homeUrl + '&page=' + ids.next_page;
+  const secretUrl = '/?topic=' + ids.private_topic + '&wiki=' + ids.private_wiki + '&page=' + ids.private_page;
+
+  for (const width of [1280, 390]) {
+    for (const look of ['black', 'paper']) {
+      const phone = width === 390;
+      const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: phone,
+        colorScheme: look === 'black' ? 'dark' : 'light' });
+      const page = await context.newPage();
+      page.setDefaultTimeout(12000);
+      const sample = look + '-' + width;
+      const reads = [], resources = [], pageErrors = [];
+      page.on('pageerror', error => pageErrors.push(error.message));
+      page.on('request', request => {
+        const path = new URL(request.url()).pathname;
+        if (path === '/api/view') reads.push(request.postDataJSON().name);
+        if (/wiki-links|wiki-page-frame|topic-knowledge/.test(path)) resources.push(path);
+      });
+      await context.addInitScript(({ look, phone }) => {
+        localStorage.setItem('theseus-look', look);
+        Object.defineProperty(navigator, 'clipboard', { value: {
+          writeText: async words => { window.copiedWikiAddress = words; },
+        } });
+        if (phone) Object.defineProperty(navigator, 'share', { value: async data => { window.sharedWikiAddress = data; } });
+      }, { look, phone });
+      const address = path => origin + path;
+      const location = path => page.waitForURL(address(path));
+      const screenshot = label => page.screenshot({ path: join(output, sample + '-' + label + '.png') });
+      const topic = page.locator('#topic-knowledge');
+      const knowledge = page.getByRole('tab', { name: /^Knowledge/ });
+      const home = topic.locator('.wiki-page-title').filter({ hasText: /^Harbor records$/ });
+      const contents = topic.getByRole('complementary', { name: 'Wiki Contents' });
+      const pier = contents.getByRole('link', { name: /^Outer Pier/ });
+      const beacon = contents.getByRole('link', { name: /^Beacon Point/ });
+      const pierTitle = topic.getByRole('heading', { name: 'Outer Pier', exact: true });
+      const beaconTitle = topic.getByRole('heading', { name: 'Beacon Point', exact: true });
+      const deleted = topic.getByRole('heading', { name: 'This page was deleted' });
+      const linkStatus = topic.locator('.wiki-copy-notice');
+      const select = async (link, path, heading) => {
+        assert.equal(await link.getAttribute('href'), path.slice(1));
+        await link.click();
+        await location(path);
+        await heading.waitFor();
+      };
+      const minimum = async (locator, label) => {
+        const ratio = await contrast(locator);
+        assert.ok(ratio >= 4.5, sample + ' ' + label + ' contrast: ' + ratio);
+        return ratio;
+      };
+
+      await page.goto(address(feedUrl));
+      await page.locator('body[data-ready=true]').waitFor();
+      assert.deepEqual(reads.filter(name => name.startsWith('knowledge') || name === 'internal_link'), []);
+      assert.deepEqual(resources, []);
+      assert.equal(await knowledge.evaluate(el => el.tagName), 'A');
+      await select(knowledge, knowledgeUrl, topic.getByRole('button', { name: 'Harbor records' }));
+      await topic.getByRole('button', { name: 'Harbor records' }).click();
+      await location(homeUrl);
+      await home.waitFor();
+      assert.equal(await knowledge.getAttribute('href'), homeUrl.slice(1));
+      const ratios = { knowledge: await minimum(knowledge, 'Knowledge tab'), contents: await minimum(pier, 'Contents link') };
+      await screenshot('home');
+
+      if (!phone) {
+        await topic.getByRole('button', { name: 'Copy link to this wiki' }).click();
+        await linkStatus.getByText('Link copied').waitFor();
+        assert.equal(new URL(await page.evaluate(() => window.copiedWikiAddress)).search, homeUrl.slice(1));
+        const modified = { modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] };
+        if (engine === 'chromium') {
+          for (const options of [{ button: 'middle' }, modified]) {
+            const opened = context.waitForEvent('page', { timeout: 12000 });
+            await pier.click(options);
+            const separate = await opened;
+            await separate.waitForURL(address(pageUrl));
+            await separate.getByRole('heading', { name: 'Outer Pier', exact: true }).waitFor();
+            assert.equal(page.url(), address(homeUrl));
+            await separate.close();
+          }
+        } else {
+          // Playwright's WebKit automation does not expose a native background tab for a middle press.
+          await pier.evaluate(anchor => anchor.addEventListener('click', event => {
+            window.wikiModifiedPress = { modified: event.metaKey || event.ctrlKey, prevented: event.defaultPrevented };
+          }, { once: true }));
+          await pier.click(modified);
+          assert.deepEqual(await page.evaluate(() => window.wikiModifiedPress), { modified: true, prevented: false });
+          const href = await pier.evaluate(link => link.href);
+          await pier.click({ button: 'middle' });
+          if (page.url() !== address(homeUrl)) {
+            await location(pageUrl);
+            await page.goto(address(homeUrl));
+            await home.waitFor();
+          }
+          const separate = await context.newPage();
+          await separate.goto(href);
+          await separate.getByRole('heading', { name: 'Outer Pier', exact: true }).waitFor();
+          await separate.close();
+        }
+      }
+
+      await select(pier, pageUrl, pierTitle);
+      const copy = topic.getByRole('button', { name: 'Copy link to this page' });
+      const more = topic.getByRole('button', { name: 'Page actions', exact: true });
+      ratios.more = await minimum(more, 'Page actions');
+      if (phone) {
+        assert.equal(await copy.isVisible(), false);
+        for (const button of [more, pier]) {
+          const box = await button.boundingBox();
+          assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
+        }
+        await more.click();
+        const share = page.getByRole('menuitem', { name: 'Share…' });
+        await share.waitFor();
+        assert.ok((await share.boundingBox()).height >= 44);
+        ratios.share = await minimum(share, 'Share…');
+        await screenshot('share-sheet');
+        await share.click();
+        const shared = await page.evaluate(() => window.sharedWikiAddress);
+        assert.equal(new URL(shared.url).search, pageUrl.slice(1));
+        await more.click();
+        await page.getByRole('menuitem', { name: 'Copy link' }).click();
+      } else {
+        ratios.copy = await minimum(copy, 'Copy link glyph');
+        await copy.click();
+      }
+      await linkStatus.getByText('Link copied').waitFor();
+      ratios.status = await minimum(linkStatus, 'Link copied');
+      const copied = await page.evaluate(() => window.copiedWikiAddress);
+      assert.match(copied, /^https?:\/\//);
+      assert.equal(new URL(copied).search, pageUrl.slice(1));
+      await screenshot('page');
+      await linkStatus.getByText('Link copied').waitFor({ state: 'hidden' });
+
+      await select(beacon, nextUrl, beaconTitle);
+      await page.goBack();
+      await location(pageUrl);
+      await pierTitle.waitFor();
+      await page.goBack();
+      await location(homeUrl);
+      await home.waitFor();
+      await page.goBack();
+      await location(knowledgeUrl);
+      await topic.getByRole('button', { name: 'Harbor records' }).waitFor();
+      await page.goBack();
+      await location(feedUrl);
+      await topic.waitFor({ state: 'hidden' });
+      await page.goForward();
+      await location(knowledgeUrl);
+      await page.goForward();
+      await location(homeUrl);
+      await home.waitFor();
+      await page.goForward();
+      await location(pageUrl);
+      await pierTitle.waitFor();
+      await page.getByRole('tab', { name: /^Feed/ }).click();
+      await location(feedUrl);
+      await topic.waitFor({ state: 'hidden' });
+      await page.goBack();
+      await location(pageUrl);
+      await pierTitle.waitFor();
+      await page.goForward();
+      await location(feedUrl);
+      const postedLink = page.getByRole('link', { name: 'pier records' });
+      await select(postedLink, pageUrl, pierTitle);
+      await page.goBack();
+      await postedLink.waitFor();
+      await location(feedUrl);
+      await page.goto(address(feedUrl + '&message=' + ids.message));
+      const reader = page.locator('#reader[open]');
+      await select(reader.getByRole('link', { name: 'pier records' }), pageUrl, pierTitle);
+      await reader.waitFor({ state: 'hidden' });
+      await page.goBack();
+      await location(feedUrl);
+      await postedLink.waitFor();
+
+      const denied = await context.newPage();
+      denied.setDefaultTimeout(12000);
+      denied.on('pageerror', error => pageErrors.push(error.message));
+      const deniedReads = [];
+      denied.on('request', request => {
+        if (new URL(request.url()).pathname === '/api/view') deniedReads.push(request.postDataJSON().name);
+      });
+      const denial = denied.locator('#topic-knowledge');
+      const closed = denial.getByRole('heading', { name: 'This wiki page isn’t open to you' });
+      for (const bad of [secretUrl, feedUrl + '&wiki=' + ids.other_wiki + '&page=' + ids.page,
+        homeUrl + '&page=kp-unknown', feedUrl + '&wiki=wiki-unknown']) {
+        await denied.goto(address(bad));
+        await closed.waitFor();
+        assert.deepEqual(deniedReads.filter(name => name.startsWith('knowledge')), [], 'a scope refusal requests no Wiki contents');
+        assert.doesNotMatch(await denial.innerText(), /Harbor records|Private Guide|Restricted Survey|Outer Pier/);
+      }
+      ratios.closed = await minimum(denial.locator('.wiki-link-notice p'), 'closed reason');
+      await denied.screenshot({ path: join(output, sample + '-closed.png') });
+      await denied.close();
+
+      const removed = await control({ method: 'wiki_links_delete', page: ids.page, step: sample });
+      await page.goto(address(pageUrl));
+      await deleted.waitFor();
+      const words = topic.getByText('Its facts are still in Knowledge. The rest of Harbor records is here.');
+      ratios.deleted = await minimum(words, 'deleted reason');
+      const openHome = topic.getByRole('button', { name: 'Open Harbor records' });
+      ratios.openHome = await minimum(openHome, 'Open Harbor records');
+      if (phone) assert.ok((await openHome.boundingBox()).height >= 44);
+      await screenshot('deleted');
+      await openHome.click();
+      await location(homeUrl);
+      await home.waitFor();
+      await page.goBack();
+      await deleted.waitFor();
+      await control({ method: 'wiki_links_undo', page: ids.page, step: sample, operation_id: removed.operation_id,
+        page_revision: removed.result.page_revision });
+      await page.goto(address(pageUrl));
+      await location(pageUrl);
+      await pierTitle.waitFor();
+      assert.deepEqual(pageErrors, []);
+      report.push({ engine, look, width, ratios, copied });
+      await context.close();
+    }
+  }
+} finally {
+  await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+  await browser?.close();
+  fixture.stdin.end();
+  const status = await exit;
+  if (status.code && status.code !== 0) throw Error(errors());
+}

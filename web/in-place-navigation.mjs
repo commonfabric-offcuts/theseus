@@ -401,6 +401,22 @@ export class Shell {
     this.win.history.replaceState(this.win.history.state, '', routeHref(route) + hash);
     this.begun = route;
   }
+  // A view inside the current topic has finished opening. During a history
+  // traversal the browser has already moved the address to that entry.
+  rememberTopicView(route) {
+    if (!this.page || this.peopleFenced || !this.places) return;
+    const key = routeKey(route);
+    if (this.at === key) return;
+    if (this.popping) {
+      const address = this.route();
+      if (!address || routeKey(address) !== key) return;
+      this.popping = null;
+    } else this.places.push(routeHref(route));
+    this.at = key;
+    this.placeOfRun = this.places.index;
+    this.begun = route;
+    if (this.handles) this.handles.route = route;
+  }
   // A move the keys did not begin in a rail ends as a load does: the focus
   // on the page reached, on its heading, which wears no ring (aim.css), so a
   // key pressed next (one that scrolls, say) rings nothing. Where the page
@@ -954,9 +970,13 @@ export class Shell {
   async arrive(to, said) {
     const page = this.page;
     this.popping = said;
-    try { await page.open(to, 'the page you went back to'); } finally { this.popping = null; }
-    // The page stayed: its guard refused (it says why), so the address goes back too.
-    if (this.page === page && !this.moving) this.refuse(said);
+    try { await page.open(to, 'the page you went back to'); } finally {
+      if (this.popping === said) {
+        this.popping = null;
+        // The same traversal stayed here, so its address returns too.
+        if (this.page === page && !this.moving && this.at !== routeKey(to)) this.refuse(said);
+      }
+    }
   }
   // The run that was the page goes as an unload ends it; the page's parts
   // are put back as index.html drew them; a fresh run reads the new place.
