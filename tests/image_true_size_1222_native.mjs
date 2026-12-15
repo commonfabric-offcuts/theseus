@@ -75,16 +75,18 @@ try {
   };
   async function compose(words, buffer, name, mimeType = 'image/png') {
     await page.locator('#new-message:visible').first().click();
-    await page.locator('#inline-plus-button').click();
+    await page.locator('#inline-plus-button').press('Enter');
     const chooser = page.waitForEvent('filechooser');
-    await page.locator('#inline-choose-image').click();
+    await page.locator('#inline-choose-image').press('Space');
     await (await chooser).setFiles({ name, mimeType, buffer });
+    const done = page.locator('#inline-plus-done');
+    if (await done.isVisible()) await done.press('Enter');
     await page.locator('#inline-writing-body').fill(words);
     await page.waitForFunction(() => {
       const send = document.querySelector('#inline-send');
       return send && !send.disabled && send.getAttribute('aria-disabled') !== 'true';
     });
-    await page.locator('#inline-send').click();
+    await page.locator('#inline-send').press('Enter');
   }
 
   const sendHeld = new Promise(resolveHeld => { resumeSend = resolveHeld; });
