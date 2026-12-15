@@ -36,7 +36,7 @@ const unavailable = new WeakSet();
 const sizeOf = ({ width, height } = {}) => Number.isSafeInteger(width) && width > 0 &&
   Number.isSafeInteger(height) && height > 0 ? { width, height } : null;
 
-function wholePictures(strip, withLayout) {
+function wholePictures(strip, withLayout, fillSingleRow = false) {
   const existing = layouts.get(strip);
   if (!withLayout) {
     existing?.dispose();
@@ -59,16 +59,16 @@ function wholePictures(strip, withLayout) {
     const tiles = [...strip.querySelectorAll(':scope > .card-image')];
     const measured = tiles.map(tile => unavailable.has(tile) ? null : dimensions.get(tile) ?? sizeOf(tile.cardAttachment));
     const photos = tiles.map(tile => /^image\/(?:jpeg|hei[cf])$/i.test(tile.cardAttachment?.content_type ?? ''));
-    const key = JSON.stringify([width, win.innerHeight, rem, minimum, upright, gap,
+    // Keep a pixel of room for rounding when a row can contain several tiles.
+    // One picture inside a Design frame can use the measured content width.
+    const rowWidth = fillSingleRow && tiles.length === 1 ? parseFloat(style.width) : Math.max(0, width - 1);
+    const key = JSON.stringify([rowWidth, win.innerHeight, rem, minimum, upright, gap,
       tiles.map((tile, index) => [tile.dataset.key, measured[index], photos[index], dimensions.has(tile)])]);
     if (key === previous) return;
     previous = key;
     previousWidth = width;
     if (!measured.some(Boolean) && !tiles.some(tile => tile.style.getPropertyValue('--picture-width'))) return;
     const unknown = { width: rem * 4.2, height: rem * 4.2 };
-    // clientWidth rounds to an integer. Keep room for rounding the tile
-    // widths and gaps so the browser lays out the row we chose.
-    const rowWidth = Math.max(0, width - 1);
     const rows = pictureRows(measured.map((size, index) => ({ ...(size ?? unknown), photo: photos[index] })), {
       width: rowWidth, height: Math.min(.8 * win.innerHeight, 46 * rem), gap, minimum, upright, tallWidth: 26 * rem,
     });
@@ -208,7 +208,7 @@ export function layoutCardPictures(card, item, holdLayout) {
 
 export function layoutDesignedPictures(figure, holdLayout = paint => paint()) {
   const strip = figure.querySelector(':scope > .card-images');
-  if (strip) wholePictures(strip, holdLayout);
+  if (strip) wholePictures(strip, holdLayout, true);
 }
 
 // A local submission has now been matched to an authorized canonical record.
