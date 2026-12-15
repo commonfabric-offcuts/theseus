@@ -392,8 +392,12 @@ class ResearchWikis:
                       "Use this Find out topic and cite your findings reply. The person can record the offer.")
         else:
             record = f"Link the current answer with `know link ANSWER --answers {question['id']}`."
-        instructions = (f"Research this recorded question for Wiki {wiki['id']}. Reply here with sourced findings. "
-                        + record)
+        instructions = (
+            f"Research this recorded question for Wiki {wiki['id']}. Reply here with sourced findings. "
+            f"{record} After you record changes to Wiki pages, start your update with the "
+            "number of updated pages and link each one using "
+            f"`[Page name](?topic={wiki['topic_id']}&wiki={wiki['id']}&page=PAGE_ID)`."
+        )
         result, affected = self._open_research_dossier(
             db, actor, envelope["operation_id"], workspace, researcher["id"], words, instructions,
             "The Wiki question has a sourced answer or a record of what is still open.",
