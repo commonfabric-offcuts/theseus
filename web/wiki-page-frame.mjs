@@ -1052,10 +1052,12 @@ export class WikiPageFrame {
     }
   }
 
+  firstContentSection(skip) {
+    return this.sections.find(name => name !== 'Notes' && name !== skip && !(name === 'About' && this.aboutLineOnly));
+  }
+
   defaultSection() {
-    const eligible = name => name !== 'Notes' && !(name === 'About' && this.aboutLineOnly);
-    return this.sections.find(name => eligible(name) && !(this.homeAsPage && name === 'Open questions')) ??
-      this.sections.find(eligible) ?? 'Notes';
+    return this.firstContentSection(this.homeAsPage ? 'Open questions' : null) ?? this.firstContentSection() ?? 'Notes';
   }
 
   showsLineOnlyAbout() {
@@ -1131,7 +1133,10 @@ export class WikiPageFrame {
       if (!this.active()) return;
       const showedAbout = this.showsLineOnlyAbout();
       this.section = name;
-      if (showedAbout !== this.showsLineOnlyAbout()) this.paintTabs();
+      if (showedAbout !== this.showsLineOnlyAbout()) {
+        focus ||= this.tabs.contains(this.doc.activeElement);
+        this.paintTabs();
+      }
       loading = this.loadSection();
       void this.documents?.read();
     }
