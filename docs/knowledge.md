@@ -102,6 +102,30 @@ page and section. Its offer card reads the originating Table's proposals.
 Add becomes available after all proposal pages have been read. Each Add
 records the fields for one option together and offers its own Undo.
 
+## Ask before recording
+
+A current Wiki can set `approve_first` (**Ask before recording**). An
+agent makes a sourced offer with `aim-next know propose WIKI TOPIC` and
+the person decides whether to record it. Use `--new-page` for a page the
+offer needs and `--answers QUESTION` for an answer. Core applies the setting
+whenever any current Wiki containing the page asks first, including shared pages.
+
+Core refuses direct agent changes that place, correct, or remove facts,
+add tasks or starting questions, link or unlink answers or page facts,
+or create, rename, or delete pages. The setting covers facts displayed as
+answers or in Linked from even when those facts have no placement of their
+own. Ask a person to change the page’s fact links or to rename or remove
+an existing page or fact. Agents can still save unfiled facts, make offers,
+mark facts wrong, pin, mark work done, set section layout, and record runs.
+Only a person can turn the setting off or archive a Wiki with it enabled.
+People can continue to record directly and use Record all.
+
+`aim-next wiki show WIKI` reports the setting and `aim-next wiki guide`
+explains how to offer changes. On a Research Wiki, `aim-next wiki check WIKI`
+counts the Unicode characters on the opening answer’s first line against the
+160-character limit. It chooses a pinned opening question or the oldest
+saved one, keeping a reworded question in its original position.
+
 ## Research Wiki questions
 
 `know questions WIKI --question TEXT` adds starting questions to a learns
@@ -500,6 +524,7 @@ Wiki read. `wiki.restore` takes `{wiki_id, operation_id}` and
 `expected.topic_revision` from the same actor's committed Archive receipt.
 Both commands take empty arguments, require permission to manage the
 Wiki's topic, and return `wiki_id`, `state` and the updated `topic_revision`.
+Only a person can archive a Wiki that asks before recording.
 An archived Wiki is omitted from active lists and refuses its scoped reads
 and writes, including scheduled keeper and research runs. Its pages, facts
 and settings remain in place. Independently configured topic reading modes
@@ -507,8 +532,8 @@ still apply to their topics. Restore makes the Wiki and its Contents available
 again if the archived version is still this Wiki’s latest change. Other
 topic activity does not invalidate Undo.
 
-`wiki.tell_keeper` takes `{wiki_id}` and optional `keeper_id` and
-`finish_setup` in its arguments.
+`wiki.tell_keeper` takes `{wiki_id}` and optional `keeper_id`,
+`finish_setup`, and `ask_again` in its arguments.
 The topic manager can use `aim-next wiki tell WIKI` to send it to the Wiki's
 current keeper, including the effective research agent of a Learns Wiki.
 A caller can guard the expected keeper with `keeper_id`. When the New wiki
@@ -529,7 +554,11 @@ its instructions, `aim-next know research WIKI --section open_questions`
 to read its questions, and `aim-next wiki contents WIKI` to list its pages.
 Only the keeper receives pending delivery. Core remembers
 `keeper_tell: {keeper_id, told_ms, message_id}` for the current keeper.
-A repeat returns the existing receipt. `knowledge_wiki`,
+A repeat returns the existing receipt. A manager pressing Ask on Research
+Home can pass `ask_again: true` to send a new Tell after the keeper has
+read the previous one. An unread Tell keeps its existing receipt, so two
+presses cannot stack pending Tells. Ask again applies to Learns Wikis
+after setup. `knowledge_wiki`,
 `knowledge_wiki_contents` and the `knowledge_research` header show
 `keeper_tell: null` when there is no Tell for the current keeper. Otherwise
 they add `read`, which is true once Core has handed the Tell's words to that
@@ -1198,7 +1227,8 @@ and section and stores a view kind and JSON configuration for filters,
 ordering and columns.
 
 `knowledge.page_view_set` names a current `page_id` and takes `section`,
-`kind`, and optional `filter`, `order`, and `columns`. For a Table,
+`kind`, and optional `filter`, `order`, and `columns`. For a Table, set
+`layout: "list"` for the list or `layout: "table"` to return to the grid.
 `rows: "records"` reads the selected section. Omit `rows` or set it to
 `"pages"` for the existing Wiki page rows. The outcome's
 people and agents can save a setting with `expected.view_revision`. Use
@@ -1222,6 +1252,11 @@ Setting and reading a view authorise the page's outcome. A Table also
 authorises its Wiki and checks each member's origin outcome before paging.
 Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
+
+A List shows each subject with its Status chip, other visible values, and
+up to two recent disputed facts. Press the row to open its Wiki page or
+its Status fact. Research Home uses `prefer_list: true` to show a
+Table with a Status column as a List while preserving its saved layout.
 
 A section records Table returns `name`, `subject_key`, `sort_key`, and
 the usual `cells` for each subject. The row's `fact_id` opens a current fact
