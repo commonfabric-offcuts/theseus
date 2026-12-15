@@ -10,6 +10,7 @@ from heapq import nlargest, nsmallest
 from secrets import token_urlsafe
 from threading import Lock
 
+from . import reply_passages
 from .agent_roles import AGENT_ROLES, RESOLVED_ROLES
 from .ask_choice_views import ask_rows
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
@@ -21,7 +22,7 @@ from .dossier_feed import addressed_open_roots, dossier_title, public_open_roots
 from .for_you_checks import check_confirmations, checking_key, checking_records, pending_checks, wait_order
 from .for_you_releases import acknowledge_release, release_notice_words, release_notices
 from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
-from .message_edit import edited, mark, plain, revision, withheld, words
+from .message_edit import current_words, edited, mark, plain, revision, withheld, words
 from .outcome_asks import record_asks_read
 from .outcome_end import ENDED
 from .removal import ACTIVE, VISIBLE
@@ -1060,6 +1061,13 @@ class Team(TeamOutputs):
                 if "edited_ms" not in wait:
                     wait["text"] = prompt.get("text") or wait["text"]
                 wait["text"] = wait["text"][:280]
+                if "edited_ms" in wait:
+                    basis = reply_passages.read(db, source["id"])
+                    if basis is not None:
+                        prefix = reply_passages.prefix(basis)
+                        text, _, _ = current_words(
+                            db, source["id"], lambda body: " ".join(body.removeprefix(prefix)[:280].split()))
+                        wait["text"] = text or "Open the message"
                 summary["items"].append({"root_id": dossier["message_id"], "message_id": source["id"],
                                          "topic_id": topic_id, "topic_title": titles[topic_id],
                                          "sent_ms": source["sent_ms"], "wait": wait})

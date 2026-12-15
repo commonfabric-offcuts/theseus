@@ -518,8 +518,9 @@ outcome, including when a topic is selected. It uses For you's admission and
 Checking rules. Each of the two newest Asks has `root_id`, `message_id`,
 `topic_id`, `topic_title`, `sent_ms`, and `wait`, with a question excerpt of up
 to 280 characters and the same answer controls (including `ask_id` and
-revisions) as For you. Use the existing
-answer commands on those controls. One dossier can contain multiple Asks.
+revisions) as For you. For an edited Ask, the excerpt uses the current wording
+after any protected reply prefix. Use the existing answer commands on those
+controls. One dossier can contain multiple Asks.
 
 `latest` contains the two newest readable public messages in the outcome, or
 in the selected topic when `topic_id` is given. Each has `message_id`,

@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import closing
 from unittest.mock import patch
 
-from aim_next import store as storage
+from aim_next import reply_passages, store as storage
 from reader_fixture import ReaderCase
 import test_for_you_721 as for_you_fixture
 import test_workspace_team_cards_486 as card_fixture
@@ -73,6 +73,40 @@ class TeamCardMessagesCase(ReaderCase):
         row, = self.cards()["items"][1]["latest"]
         self.assertEqual((row["message_id"], row["excerpt"]), (reply, "The agent's own words."))
 
+    def edit_quoted_ask(self):
+        cited = ("A long quoted passage with 🧭.\n\n" * 300).strip()
+        parent = self.post(cited, actor="owner")
+        posted = self.committed(self.command("message.post", {
+            "body": "Original question?", "reply_to": parent, "intent": "ask", "addressees": ["owner"],
+            "reply_passage": {"source": {"kind": "message", "id": parent, "revision": 1},
+                              "start": 0, "end": len(cited)},
+            "ask_wait": {"root_id": parent, "cover_revision": 0, "questions": [
+                {"actor_id": "owner", "text": "Original question?", "options": ["Yes", "No"],
+                 "default": "No", "reason": None},
+            ]},
+        }, target={"topic_id": "t1"}, actor="agent-a"))
+        source = posted["message_id"]
+        prefix = reply_passages.prefix(posted["reply_basis"])
+        self.assertGreater(len(prefix), 8192)
+        revised = "Revised question? " + "context " * 60
+        self.committed(self.command("message.edit", {"body": prefix + revised}, target={"message_id": source},
+                                    expected={"message_revision": 1}, actor="agent-a"))
+
+        return source, revised
+
+    def test_edited_ask_excerpt_starts_after_the_protected_reply_passage(self):
+        source, revised = self.edit_quoted_ask()
+        card = self.cards()["items"][1]
+        row, = card["asks_you"]["items"]
+        wait = row["wait"]
+        self.assertEqual(wait["text"], revised[:280].strip())
+        self.assertEqual((wait["ask_id"], wait["revision"], wait["options"], wait["can_choose"]),
+                         (source, 2, ["Yes", "No"], True))
+        self.committed(self.command("message.choose", {"ordinal": 0}, target={"message_id": source},
+                                    expected={"message_revision": wait["revision"]}))
+        self.assertEqual(self.cards()["items"][1]["asks_you"], {"count": 0, "items": []})
+        self.assertEqual(self.for_you()["count"], 0)
+
     def test_asks_follow_checking_and_go_ahead(self):
         ask = self.ask("May I continue?", go_ahead=True)
         wait = self.cards()["items"][1]["asks_you"]["items"][0]["wait"]
@@ -118,7 +152,7 @@ class TeamCardMessagesCase(ReaderCase):
 
     def test_latest_seeks_only_the_selected_topics_and_agents(self):
         self.topic("t2")
-        self.ask("An open question")
+        self.edit_quoted_ask()
         self.post("Current in other topic", "t2")
         connect = storage._connect
         statements = []
@@ -149,6 +183,9 @@ class TeamCardMessagesCase(ReaderCase):
                     plans = {sql: [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + sql)] for sql in queries}
                     reads = [plan for sql, plan in plans.items() if "public_actor_writing" in sql]
                     self.assertEqual(len(reads), 1)
+                    basis, = [plan for sql, plan in plans.items() if sql.startswith("SELECT o.outcome FROM messages m")]
+                    self.assertTrue(any("SEARCH o USING INDEX sqlite_autoindex_operations_1" in step for step in basis),
+                                    basis)
                     self.assertTrue(any("SEARCH m USING INDEX public_actor_writing" in step for step in reads[0]),
                                     reads)
                     bad = [(sql, step) for sql, steps in plans.items() for step in steps
