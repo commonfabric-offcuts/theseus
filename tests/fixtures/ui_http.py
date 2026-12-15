@@ -1325,6 +1325,20 @@ def main():
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_question":
                         from fixtures.wiki_timeline_1012 import add_question
                         answer = add_question(command, request["wiki"], request["page"], request["keeper"])
+                    elif "--wiki-chart-fixture" in sys.argv and request["method"] == "wiki_chart_setup":
+                        from fixtures.wiki_chart_1110 import setup, setup_paging
+                        keeper = on_team("wiki-chart")
+                        answer = setup(command, path, keeper)
+                        if request.get("paging"):
+                            answer.update(setup_paging(command, path, keeper, answer["page"], answer["wiki"]))
+                    elif "--wiki-chart-fixture" in sys.argv and request["method"] == "wiki_chart_add":
+                        from fixtures.wiki_chart_1110 import add_point
+                        answer = add_point(command, request["page"], "bill-new", "Power bill", "Monthly bill",
+                                           "Next power bill", "2026-10-31", "$82")
+                    elif "--wiki-chart-fixture" in sys.argv and request["method"] == "wiki_chart_sensor_add":
+                        from fixtures.wiki_chart_1110 import add_point
+                        answer = add_point(command, request["page"], "sensor-next", "Sensor log", "Reading",
+                                           "Sensor reading 501", "2026-05-16", "$702")
                     elif "--wiki-table-fixture" in sys.argv and request["method"] == "wiki_table_setup":
                         from fixtures.wiki_table_1013 import setup
                         answer = setup(command, on_team("wiki-table"))

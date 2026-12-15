@@ -38,6 +38,7 @@ const viewRenderers = {
   checklist: () => import('./wiki-checklist-view.mjs'),
   timeline: () => import('./wiki-timeline-view.mjs'),
   table: () => import('./wiki-table-view.mjs'),
+  chart: () => import('./wiki-chart-view.mjs'),
 };
 
 export function loadWikiFrameStyle(doc) {
@@ -1230,6 +1231,31 @@ export class WikiPageFrame {
     this.sectionView = null;
   }
 
+  async readSectionView(read, args, current) {
+    try {
+      return await read('knowledge_page_view', args);
+    } catch (error) {
+      const refusal = error.details?.error;
+      if (refusal?.code !== 'CHART_VALUE_INVALID' || !current()) throw error;
+      const { readChartRefusal } = await viewRenderers.chart();
+      if (!current()) throw error;
+      return readChartRefusal(read, args, refusal, current);
+    }
+  }
+
+  async readChart(readPage, current, wantedPages, cursor) {
+    const { chartPageSize, readWholeChart } = await viewRenderers.chart();
+    if (!current()) return null;
+    const read = next => readPage(next, chartPageSize);
+    const first = await read(cursor);
+    if (!current() || cursor || first.view?.kind !== 'chart' || first.chartProblem) return first;
+    return readWholeChart(first, read, current, wantedPages);
+  }
+
+  openPlacedOffer(pageId, section, factId) {
+    return this.openProposed({ focus: { placement: { page_id: pageId, section }, factId } });
+  }
+
   async readMoreSectionRows(first, name, args, depth, read, current, check) {
     if (depth === 1 || !first.next_cursor) return first;
     const items = [...first.items];
@@ -1253,15 +1279,24 @@ export class WikiPageFrame {
     const now = new Date();
     const today = (cursor ? this.sectionView?.timelineDay : null) ??
       Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-    const args = { wiki_id: this.wiki.id, page_id: page.id, section, timeline_day_ms: today,
-      ...(cursor ? { cursor } : {}) };
-    const first = await read('knowledge_page_view', args);
-    if (!current()) return true;
-    const check = answer => {
-      if (answer.page_id !== page.id || answer.section !== section) throw Error('The view belongs to a different section.');
-      if (answer.view?.view_revision !== first.view?.view_revision) throw Error('The view settings changed while reading rows.');
+    const args = { wiki_id: this.wiki.id, page_id: page.id, section, timeline_day_ms: today };
+    const readPage = async (next, limit) => {
+      const response = await this.readSectionView(read, { ...args, ...(next ? { cursor: next } : {}),
+        ...(limit ? { limit } : {}) }, current);
+      if (current() && (response.page_id !== page.id || response.section !== section)) {
+        throw Error('The view belongs to a different section.');
+      }
+      return response;
     };
-    check(first);
+    const existing = this.sectionView;
+    const mountedChart = !this.fieldMode && existing?.view?.kind === 'chart';
+    let first = mountedChart ? await this.readChart(readPage, current, depth, cursor)
+      : await readPage(cursor);
+    if (!current()) return true;
+    if (!this.fieldMode && !mountedChart && first.view?.kind === 'chart' && first.next_cursor) {
+      first = await this.readChart(readPage, current, 1, null);
+      if (!current()) return true;
+    }
     const renderer = viewRenderers[first.view?.kind];
     if (renderer) this.sectionsWithViews.add(section);
     else this.sectionsWithViews.delete(section);
@@ -1277,10 +1312,13 @@ export class WikiPageFrame {
       }
       return false;
     }
-    const depthToRead = this.sectionView?.view?.kind === first.view.kind ? depth : 1;
-    const answer = await this.readMoreSectionRows(first, 'knowledge_page_view', args, depthToRead, read, current, check);
+    const depthToRead = existing?.view?.kind === first.view.kind ? depth : 1;
+    const answer = first.view.kind === 'chart' ? first
+      : await this.readMoreSectionRows(first, 'knowledge_page_view', args, depthToRead, read, current, next => {
+        if (next.page_id !== page.id || next.section !== section) throw Error('The view belongs to a different section.');
+        if (next.view?.view_revision !== first.view.view_revision) throw Error('The view settings changed while reading rows.');
+      });
     if (!answer || !current()) return true;
-    const existing = this.sectionView;
     const needsRenderer = !existing || existing.page.id !== page.id || existing.section !== section ||
       existing.host !== list || existing.view?.kind !== answer.view.kind;
     const modules = needsRenderer ? await loadTimedModule(timing,
@@ -1306,6 +1344,7 @@ export class WikiPageFrame {
         keeperName: this.wiki.keeper?.name,
         tellUnavailable: page.topic_id !== this.wiki.topic_id ? sharedPageTellHint : null,
         more: next => this.loadSection(next), openPage: id => this.openPage(id, true),
+        openOffer: id => this.openPlacedOffer(page.id, section, id),
         refresh: () => this.loadSection(null, this.view.bind(this)),
         pressHold: answer.view.kind === 'table' ? this.proposals?.pressHold : null,
         sentences: createSentences && (host => createSentences({
