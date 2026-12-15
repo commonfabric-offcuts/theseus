@@ -1365,9 +1365,29 @@ recovery.activate(request)
         with mock.patch.object(backup.time, 'perf_counter', side_effect=lambda: clock[0]):
             error = self.refused(lambda: self.backup_steps(write, bounded_copy=True), 'DATABASE_BUSY')
         self.assertTrue(error.retryable)
+        self.assertEqual(error.evidence['phase'], 'copying')
         self.assertGreater(len(copies), 1)
         self.assertFalse((self.root/'bundle').exists())
         self.assertEqual(self.sql(self.path, 'SELECT count(*) FROM workspaces'), [(1 + len(copies),)])
+
+    def test_online_backup_names_an_actual_sqlite_copy_lock_and_discards_the_partial_bundle(self):
+        writer = sqlite3.connect(self.path, isolation_level=None)
+        self.addCleanup(writer.close)
+
+        def lock():
+            if not writer.in_transaction:
+                writer.execute('BEGIN EXCLUSIVE')
+
+        try:
+            error = self.refused(lambda: self.backup_steps(lock, bounded_copy=True), 'DATABASE_BUSY')
+            self.assertTrue(writer.in_transaction)
+            self.assertTrue(error.retryable)
+            self.assertEqual(error.evidence['phase'], 'sqlite_wait')
+            self.assertFalse((self.root/'bundle').exists())
+        finally:
+            writer.rollback()
+        verified = self.backup(bounded_copy=True)
+        self.api().inspect(verified['bundle_path'], expected_digest=verified['bundle_digest'])
 
     def test_online_backup_captures_writer_burst_and_restores_the_snapshot(self):
         commits = ['second', 'third', 'fourth']
