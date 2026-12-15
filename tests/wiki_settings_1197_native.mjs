@@ -48,18 +48,27 @@ try {
       commands.push(request.postDataJSON());
     }
   });
-  page.on('pageerror', error => pageErrors.push(error.message));
+  let changingDocument = false;
+  page.on('pageerror', error => {
+    if (engine === 'webkit' && changingDocument && error.message.endsWith('/api/view due to access control checks.')) return;
+    pageErrors.push(error.message);
+  });
 
   const frame = page.locator('.wiki-page-frame');
   const settings = frame.getByRole('form', { name: 'Wiki settings', exact: true });
-  const cadence = settings.getByLabel('How often', { exact: true });
-  const options = cadence.getByRole('option');
+  const cadence = settings.getByLabel('How often');
+  const options = cadence.locator('option');
   const selected = () => cadence.locator('option:checked').textContent();
   const openWiki = async id => {
     const route = new URL('/', origin);
     route.search = new URLSearchParams({ topic: 't1', wiki: id });
-    await page.goto(route.href);
-    await frame.getByRole('button', { name: 'Wiki actions', exact: true }).waitFor();
+    changingDocument = true;
+    try {
+      await page.goto(route.href);
+      await frame.getByRole('button', { name: 'Wiki actions', exact: true }).waitFor();
+    } finally {
+      changingDocument = false;
+    }
   };
   const openSettings = async () => {
     await frame.getByRole('button', { name: 'Wiki actions', exact: true }).click();
