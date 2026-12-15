@@ -429,7 +429,8 @@ test('a Wiki page switch times one existing pinned-facts read before painting th
     const page = { id: args.page_id };
     return new Response(JSON.stringify({
       page, page_id: args.page_id, section: args.section,
-      items: name === 'knowledge_wiki_sections' ? [{ name: 'Heading' }] : [],
+      items: name === 'knowledge_wiki_sections' ? [{ name: 'About', line_only: true }, { name: 'Heading' }] : [],
+      ...(name === 'knowledge_wiki_sections' ? { about_line_only: true } : {}),
       document_count: 0,
       next_cursor: null,
     }), { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } });
@@ -456,6 +457,7 @@ test('a Wiki page switch times one existing pinned-facts read before painting th
     assert.equal(await f.owner.flush(), false);
   } finally { releasePins.resolve(); }
   assert.equal(await opening, true);
+  assert.equal(frame.section, 'Heading', 'the page line does not own the first section or its documents read');
   assert.equal(frame.sectionList.querySelector('.wiki-section-empty').text, 'No facts in this section.');
   assert.deepEqual(reads, [
     { name: 'knowledge_wiki_sections', pinned: false },

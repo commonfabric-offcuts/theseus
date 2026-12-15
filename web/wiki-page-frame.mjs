@@ -858,6 +858,7 @@ export class WikiPageFrame {
     this.homeAsPage = asPage ? id : null;
     this.pageOpening = { focus, initialSection, asPage, request: { current: requested, explicit } };
     this.fieldMode = false;
+    this.aboutLineOnly = false;
     this.sectionsWithViews = new Set();
     this.sections = [];
     this.sectionUnread = null;
@@ -889,11 +890,12 @@ export class WikiPageFrame {
       this.page = answer.page;
       this.projectStatus = answer.project_status ?? null;
       this.sections = answer.items.map(section => section.name);
-      this.sectionUnread = receiveDiscussionMarks(this.sectionUnread, answer, [...this.sections, 'Notes']);
+      this.aboutLineOnly = Boolean(answer.about_line_only);
+      this.sectionUnread = receiveDiscussionMarks(this.sectionUnread, answer,
+        [...this.sections, 'Notes', ...(this.aboutLineOnly ? ['About'] : [])]);
       this.sectionCursor = answer.next_cursor;
       if (initialSection && !this.sections.includes(initialSection)) this.sections.push(initialSection);
-      this.section = initialSection ?? this.sections.find(name => name !== 'Notes' && !(this.homeAsPage && name === 'Open questions')) ??
-        this.sections.find(name => name !== 'Notes') ?? 'Notes';
+      this.section = initialSection ?? this.defaultSection();
       this.pagePicture = new WikiPicture(this, {
         current, fallback: () => this.pageBody.querySelector('h2'),
         refresh: () => this.refresh(), visit: target => this.visitPicture(target),
@@ -1128,8 +1130,24 @@ export class WikiPageFrame {
     }
   }
 
+  firstContentSection(skip) {
+    return this.sections.find(name => name !== 'Notes' && name !== skip && !(name === 'About' && this.aboutLineOnly));
+  }
+
+  defaultSection() {
+    return this.firstContentSection(this.homeAsPage ? 'Open questions' : null) ?? this.firstContentSection() ?? 'Notes';
+  }
+
+  showsLineOnlyAbout() {
+    return this.aboutLineOnly &&
+      (this.fieldMode || this.section === 'About' || this.sectionUnread?.counts?.About > 0);
+  }
+
   paintTabs(focus = false) {
-    const names = [...this.sections.filter(name => name !== 'Notes'), 'Notes'];
+    const showAbout = this.showsLineOnlyAbout();
+    const names = this.sections.filter(name => name !== 'Notes' && (name !== 'About' || !this.aboutLineOnly || showAbout));
+    if (showAbout && !names.includes('About')) names.push('About');
+    names.push('Notes');
     this.tabs.replaceChildren();
     const tabs = names.map((name, index) => {
       const tab = this.button('', () => this.chooseSection(name), 'wiki-section-tab');
@@ -1191,7 +1209,12 @@ export class WikiPageFrame {
     if (name !== this.section) {
       if (this.discussions && !await this.discussions.fold(false)) return;
       if (!this.active()) return;
+      const showedAbout = this.showsLineOnlyAbout();
       this.section = name;
+      if (showedAbout !== this.showsLineOnlyAbout()) {
+        focus ||= this.tabs.contains(this.doc.activeElement);
+        this.paintTabs();
+      }
       loading = this.loadSection();
       void this.documents?.read();
     }
@@ -1210,12 +1233,14 @@ export class WikiPageFrame {
   setFields(fields) {
     const changed = this.fieldMode !== fields;
     if (changed && this.discussions?.canLeave() === false) return;
+    const showedAbout = this.showsLineOnlyAbout();
     this.fieldMode = fields;
     this.readMode.setAttribute('aria-pressed', String(!fields));
     this.fieldsMode.setAttribute('aria-pressed', String(fields));
     this.sectionList.toggleAttribute('data-fields', fields);
     placeWikiInlineOffers(this, this.factList());
     if (!changed) return;
+    if (showedAbout !== this.showsLineOnlyAbout()) this.paintTabs();
     this.discussions?.closeIn(this.sectionList);
     const mode = fields ? 'fields' : 'read';
     for (const host of this.sectionList.querySelectorAll('[data-question-mode="' + mode + '"]')) {
@@ -1288,16 +1313,18 @@ export class WikiPageFrame {
       }
       return response;
     };
+    const lineOnlyAbout = section === 'About' && this.aboutLineOnly;
+    const useChart = !this.fieldMode && !lineOnlyAbout;
     const existing = this.sectionView;
-    const mountedChart = !this.fieldMode && existing?.view?.kind === 'chart';
+    const mountedChart = useChart && existing?.view?.kind === 'chart';
     let first = mountedChart ? await this.readChart(readPage, current, depth, cursor)
       : await readPage(cursor);
     if (!current()) return true;
-    if (!this.fieldMode && !mountedChart && first.view?.kind === 'chart' && first.next_cursor) {
+    if (useChart && !mountedChart && first.view?.kind === 'chart' && first.next_cursor) {
       first = await this.readChart(readPage, current, 1, null);
       if (!current()) return true;
     }
-    const renderer = viewRenderers[first.view?.kind];
+    const renderer = lineOnlyAbout ? null : viewRenderers[first.view?.kind];
     if (renderer) this.sectionsWithViews.add(section);
     else this.sectionsWithViews.delete(section);
     if (!renderer || this.fieldMode) {
@@ -1600,7 +1627,7 @@ export class WikiPageFrame {
       if (!cursor) {
         if (refresh && !await this.canPaintWikiList(list, current)) return;
         const snapshot = JSON.stringify([answer.items.map(({ thread_count, message_count, unread_count, ...fact }) => fact),
-          answer.next_cursor]);
+          answer.next_cursor, section === 'About' && this.aboutLineOnly]);
         if (refresh && !cancelledMore && snapshot === this.sectionSnapshot) {
           for (const fact of answer.items) {
             this.updateFactDiscussion(fact, countedAt);
@@ -1926,6 +1953,7 @@ export class WikiPageFrame {
       if (!current() || this.discussions?.unprotected) return;
       const pages = [first];
       const sections = first.items.map(item => item.name);
+      const aboutLineOnly = Boolean(first.about_line_only);
       let cursor = first.next_cursor;
       for (let index = 1; cursor && index < this.sectionPages; index += 1) {
         const next = await read('knowledge_wiki_sections', { ...args, cursor });
@@ -1936,32 +1964,37 @@ export class WikiPageFrame {
       }
       const visibleSections = name => cursor && name !== 'Notes' && !sections.includes(name)
         ? [...sections, name] : sections;
-      const differentTabs = names => JSON.stringify(names) !== JSON.stringify(this.sections)
-        || Boolean(cursor) !== Boolean(this.sectionCursor);
+      const receivedMarks = () => pages.reduce((previous, answer) => receiveDiscussionMarks(
+        previous, answer, [...answer.items.map(item => item.name), 'Notes',
+          ...(answer === first && aboutLineOnly ? ['About'] : [])]), this.sectionUnread);
+      const differentTabs = (names, marks) => JSON.stringify(names) !== JSON.stringify(this.sections)
+        || Boolean(cursor) !== Boolean(this.sectionCursor) || aboutLineOnly !== Boolean(this.aboutLineOnly)
+        || (aboutLineOnly && Boolean(marks.counts.About) !== Boolean(this.sectionUnread?.counts?.About));
       await this.pagePicture?.update(first, this.pageId, current);
       if (!current() || this.discussions?.unprotected) return;
       const changed = JSON.stringify(first.page) !== JSON.stringify(this.page);
       const projectStatus = first.project_status ?? null;
       const statusChanged = projectStatus?.fact_id !== this.projectStatus?.fact_id ||
         projectStatus?.words !== this.projectStatus?.words;
-      if (changed || statusChanged || differentTabs(visibleSections(this.section))) {
+      let marks = receivedMarks();
+      if (changed || statusChanged || differentTabs(visibleSections(this.section), marks)) {
         if (this.sectionView?.beforePaint) await this.sectionView.beforePaint(this.doc);
         if (!await this.canPaintWikiList(this.pageBody, current)) return;
+        marks = receivedMarks();
       }
       if (!current() || this.discussions?.unprotected) return;
       const selected = this.section;
       const shown = visibleSections(selected);
-      const tabsChanged = differentTabs(shown);
+      const tabsChanged = differentTabs(shown, marks);
       this.page = first.page;
       this.projectStatus = projectStatus;
       this.sections = shown;
-      const marks = pages.reduce((previous, answer) => receiveDiscussionMarks(
-        previous, answer, [...answer.items.map(item => item.name), 'Notes']), this.sectionUnread);
+      this.aboutLineOnly = aboutLineOnly;
       this.sectionUnread = marks;
       this.sectionCursor = cursor;
       if (!shown.includes(this.section) && this.section !== 'Notes') {
         this.commentDeadline?.clear();
-        this.section = shown.find(name => name !== 'Notes') ?? 'Notes';
+        this.section = this.defaultSection();
       }
       if (changed) {
         const oldList = this.sectionList;
@@ -2041,11 +2074,14 @@ export class WikiPageFrame {
     const refreshSections = async () => {
       const args = { wiki_id: wikiId, page_id: pageId };
       try {
-        for await (const marks of readDiscussionMarks(read, 'knowledge_wiki_sections', args, [...this.sections, 'Notes'], batch)) {
+        const refs = [...this.sections, 'Notes', ...(this.aboutLineOnly ? ['About'] : [])];
+        for await (const marks of readDiscussionMarks(read, 'knowledge_wiki_sections', args, refs, batch)) {
           if (!currentPage() || marks.answer.page.id !== pageId) return;
           this.paintDiscussionMarksAfterPress(this.tabs, currentPage, () => {
+            const showedAbout = this.showsLineOnlyAbout();
             this.sectionUnread = receiveDiscussionMarks(this.sectionUnread, marks.answer, marks.refs);
-            this.paintSectionDiscussionMarks();
+            if (showedAbout !== this.showsLineOnlyAbout()) this.paintTabs(this.tabs.contains(this.doc.activeElement));
+            else this.paintSectionDiscussionMarks();
           });
         }
       } catch (error) {
