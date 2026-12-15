@@ -1,5 +1,5 @@
 // Scoped read state only. This module owns no editor, operation or delivery.
-import { busyCode, unreached } from './api.mjs';
+import { attemptOf, busyCode, unreached } from './api.mjs';
 const copy = structuredClone;
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const integer = x => Number.isSafeInteger(x) && x >= 0;
@@ -19,8 +19,9 @@ export function readFailure(value) {
   const error = value?.details?.error ?? value?.error ?? value;
   const code = error?.code, status = value?.status ?? 0;
   // A browser's own AbortError carries code 20, and Chrome's says "signal is aborted without reason".
+  // The transport wraps a cancelled response body in an AttemptError.
   // A cancelled read is asked again, and says nothing.
-  const cancelled = value?.name === 'AbortError';
+  const cancelled = value?.name === 'AbortError' || attemptOf(value)?.cause?.name === 'AbortError';
   const result = kind => ({ kind, code: code ?? 'READ_FAILED', ...(unreached(value) ? { unreached: true } : {}), message: cancelled || busyCode(code) ? '' : error?.message ?? value?.message ?? 'The view could not be read.' });
   if (['AUTHORITY_CHANGED', 'INVALID_BINDING'].includes(code)) return result('authority');
   if (code === 'READ_SUPERSEDED') return result('superseded');

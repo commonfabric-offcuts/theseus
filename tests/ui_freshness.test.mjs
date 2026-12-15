@@ -76,6 +76,45 @@ test('1170 the lag notice survives quiet cancellations and foreground supersessi
   }
 });
 
+test('1170 an HTTP 200 body stalled past its caller deadline leaves Freshness ready for the next change', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const stalled = [deferred(), deferred(), deferred()];
+  const change = { seq: 1, resource_kind: 'topic', resource_id: 't1', version: 1 };
+  let reads = 0;
+  const api = new Api('fixture', async (_path, options) => {
+    const waiting = stalled[reads++];
+    return { ok: true, status: 200, json() {
+      if (!waiting) return Promise.resolve(page(1, [change]));
+      waiting.resolve(options.signal);
+      return new Promise(() => {});
+    } };
+  });
+  const cleanup = new RecoveryCleanup({ api, bootstrap, journal: {}, runtime: { readTimeoutMs: 5000 }, changed: () => {} });
+  const { f, states, paints } = fixture({
+    api, read: action => cleanup.read(action), actorCheckpoint: actorCursor(1),
+    yieldRead: async () => {},
+  });
+  try {
+    for (const waiting of stalled) {
+      const attempt = f.request({ contentChanged: true });
+      const signal = await waiting.promise;
+      t.mock.timers.tick(5000);
+      await attempt;
+      assert.equal(signal.aborted, true);
+      assert.equal(f.stopped, false, 'a shorter body deadline must leave later updates enabled');
+      assert.equal(f.checkpoint.after_seq, 0);
+    }
+    assert.deepEqual(states.map(({ kind, message }) => ({ kind, message })), [{ kind: 'retry', message: '' }]);
+    await f.request({ contentChanged: true });
+    assert.equal(reads, 4);
+    assert.equal(f.checkpoint.after_seq, 1);
+    assert.deepEqual(paints, [{ key: 'topic:t1', version: 1 }]);
+    assert.equal(states.at(-1).kind, 'current');
+  } finally {
+    f.dispose();
+  }
+});
+
 test('topic change pages accept Knowledge signals for this topic only', () => {
   const key = { seq: 1, resource_kind: 'topic_knowledge', resource_id: 't1', version: 1 };
   assert.deepEqual(fresh.changesPage(page(1, [key]), bootstrap, 't1', cursor(0)).items, [key]);
