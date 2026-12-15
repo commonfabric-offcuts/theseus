@@ -3920,6 +3920,9 @@ test('785 a document-top arrival waits behind New above; below the header its di
     f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
     Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
     await f.initialize(); await settle();
+    const header = f.document.createElement('header');
+    header.className = 'topic-header';
+    f.get('main').append(header);
     const list = f.get('messages'), cards = () => entries(list), visible = () => cards().filter(card => !card.hidden);
     const proto = Object.getPrototypeOf(list), originalRect = proto.getBoundingClientRect;
     proto.getBoundingClientRect = function() {
@@ -3934,7 +3937,7 @@ test('785 a document-top arrival waits behind New above; below the header its di
     f.paintViews('messages'); scrolls.length = 0;
     const held = visible().find(card => card.getBoundingClientRect().bottom > 0), before = held.getBoundingClientRect().top;
     add(26);
-    f.runObservation("visitNew.arrive([views.messages.get('m26')])");
+    f.runObservation("visitNew.arrive([views.messages.get('m26')]); arrivalsForFeed = new Set(['m26'])");
     f.paintViews('messages');
     assert.equal(held.getBoundingClientRect().top, before, 'same visible card keeps its position');
     assert.equal(entryIn(f, 'm26').isConnected, true);
