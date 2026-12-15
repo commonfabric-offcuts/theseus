@@ -114,12 +114,12 @@ def setup(command, keeper, *, mode="standard", file_source=None):
         for column, value in zip(("From", "It settles", "Status"), values):
             record(f"table-{index}-{column}", section, name, column, value)
     if mode == "interaction":
-        for chart, count in (("Recent depths", 3), ("Depth history", 101)):
+        for key, chart, count in (("recent-depths", "Recent depths", 3), ("depth-history", "Depth history", 101)):
             for index in range(count):
                 iso = (date(2026, 1, 1) + timedelta(days=index)).isoformat()
-                add_point(command, page, f"{chart}-{index}", chart, "Depth", f"Depth on {iso}", iso,
+                add_point(command, page, f"{key}-{index}", chart, "Depth", f"Depth on {iso}", iso,
                           f"{4 + index % 5} m")
-            command("knowledge.page_view_set", "first-tab-" + chart, {
+            command("knowledge.page_view_set", "first-tab-" + key, {
                 "section": chart, "kind": "chart", "filter": {"field": "Depth"}, "expected_unit": "m",
             }, {"page_id": page}, {"view_revision": 0})
     if mode == "extended":
