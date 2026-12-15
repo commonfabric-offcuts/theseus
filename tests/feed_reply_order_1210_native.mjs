@@ -63,6 +63,21 @@ try {
         const section = [...document.querySelectorAll('#messages > .reply-stack')].find(node => node.dataset.stack === root);
         window.scrollBy({ top: section.getBoundingClientRect().top - desired, behavior: 'instant' });
       }, [id, top]);
+      const newAboveLanding = async id => {
+        const card = page.locator(`#messages [data-id="${id}"]`).first();
+        await card.waitFor({ state: 'visible' });
+        const landed = await card.evaluate(node => {
+          const box = node.getBoundingClientRect();
+          const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+          const header = (window.visualViewport?.offsetTop ?? 0) + padding;
+          return { top: box.top, bottom: box.bottom, y: scrollY, header, height: innerHeight,
+            focused: node.contains(document.activeElement) };
+        });
+        assert.equal(landed.focused, true, 'New above focuses the new message');
+        if (landed.top + landed.y >= landed.header && landed.bottom + landed.y <= landed.height)
+          assert.equal(landed.y, 0, 'New above stops at the top when the message fits there');
+        else near(landed.top, landed.header + 12, 'New above brings a clipped message just below the header');
+      };
       try {
         await page.goto(origin + '/?topic=' + topic);
         await page.locator('body[data-ready=true]').waitFor();
@@ -135,13 +150,13 @@ try {
             await line.evaluate(node => window.scrollBy({ top: node.getBoundingClientRect().bottom + 18, behavior: 'instant' }));
             await page.waitForFunction(id => document.querySelector('#messages > [data-line="new"]')?.previousElementSibling?.dataset.stack === id, low);
           } else {
-            await post('more-news', 'A reply to another dossier.', tail);
+            const arrival = await post('more-news', 'A reply to another dossier.', tail);
             const offer = page.getByRole('button', { name: /new messages? above/i });
             await offer.waitFor();
             await offer.click();
             const released = await measure();
             assert.deepEqual(released.order.slice(0, 3), [tail, low, high], 'New above releases the feed and line together');
-            assert.equal(released.y, 0);
+            await newAboveLanding(arrival);
             assert.equal((await linePlace()).after, high, 'the New line follows the lowest unread dossier in saved order');
           }
           assert.deepEqual(observations.errors, []);
@@ -191,7 +206,7 @@ try {
           await dossier(tail).locator(`[data-id="${latest}"]`).first().waitFor({ state: 'attached' });
           const cleared = await measure();
           assert.deepEqual(cleared.order.slice(0, 3), [tail, low, high], 'New above restores the saved order');
-          assert.equal(cleared.y, 0, 'New above goes to the top');
+          await newAboveLanding(latest);
           assert.equal(cleared.padding, 0);
         }
         if (scenario === 'passive') {

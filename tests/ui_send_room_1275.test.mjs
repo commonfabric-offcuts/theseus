@@ -48,12 +48,12 @@ function fixture({y=0, height=1400, cardTop=730, before='', priority=''}={}) {
     ResizeObserver:Observer,MutationObserver:Observer,stackState:()=>({waiting:new Set()}),
     trackInteractionLayout:()=>({rebase(){},settle(){},stop(){}}),observeFlowChildren:()=>()=>{},
     rememberListAnchor:()=>{},arrivalLayoutChanged:()=>false,requestAnimationFrame:()=>1,cancelAnimationFrame(){},
-    clearWritingPlace(){},settleWritingPlace(){},trimWritingRooms(){},writingPlaceScrolled(){}});
+    clearWritingPlace(){},settleWritingPlace(){},trimWritingRooms(){},writingPlaceScrolled(){},readerScrolls:0});
   const recordStart=source.indexOf('const newBelow =');
   const recordEnd=source.indexOf('function watchListAnchor(',recordStart);
   assert.ok(recordStart>=0&&recordEnd>recordStart,'Record arrival state used by the anchor watcher');
   vm.runInContext(source.slice(recordStart,recordEnd),c,{filename:'actual-app:record-arrivals'});
-  for(const n of ['restorePendingSendPlace','holdRoom','captureListAnchor','restoreListAnchor','watchListAnchor'])
+  for(const n of ['restorePendingSendPlace','holdRoom','captureListAnchor','restoreListAnchor','noteReaderScroll','clearScrolledRoom','watchListAnchor'])
     vm.runInContext(actual(n),c,{filename:'actual-app:'+n});
   active=card;
   return {c,doc,win,list,card,link,outside,style,writes,scrolls,home,observers,

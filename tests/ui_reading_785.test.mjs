@@ -435,3 +435,21 @@ test('1210 keeps room after compensation and clears it before a paint that overt
   vm.runInContext('clearScrolledRoom();', m.context);
   assert.equal(releases, 1, 'the queued scroll cannot release the old room again');
 });
+
+test('1210 caret scroll keeps writing room and the first wheel movement gives it back', () => {
+  const m = model(), field = m.node('writing', 400);
+  m.document.activeElement = field;
+  m.context.typingField = node => node === field;
+  let releases = 0;
+  m.context.testRoom = Object.assign(() => { releases++; }, { scrollY: m.win.scrollY, readerScrolls: 0 });
+  vm.runInContext('roomy = testRoom;', m.context);
+  m.api.watchListAnchor();
+  m.dispatch('document', 'input', { type: 'input', target: field });
+  m.win.scrollY += 6;
+  vm.runInContext('clearScrolledRoom();', m.context);
+  assert.equal(releases, 0, 'a viewport shift to expose the caret keeps the writing room');
+  m.dispatch('document', 'wheel', { type: 'wheel', target: field });
+  m.win.scrollY += 1;
+  vm.runInContext('clearScrolledRoom();', m.context);
+  assert.equal(releases, 1, 'the first pixel of a wheel scroll clears the writing room even with focus in the editor');
+});

@@ -2280,6 +2280,7 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
 // to the next card below it. roomy gives back the room holdRoom kept.
 let roomy = null, anchorDepth = 0, anchorWatch = null, anchorActing = false, listActAnchor = null, anchorHold = null;
 let savedDossierHold = null, listEndHold = null, readingGesture = 0, heldReadingCard = null;
+let readerScrolls = 0;
 const newAbove = new Set();
 let newAboveButton = null;
 // A later gesture owns its own place (including More and keyboard navigation).
@@ -2534,10 +2535,27 @@ function releaseTopArrivals(absorb = false, releaseReplyOrder = false) {
     if (saved) { recordListArrivals(saved, released); restoreListAnchor(saved); }
   }
 }
+function noteReaderScroll(event) {
+  if (!event) return;
+  const { type, target, key } = event;
+  if ((type === 'input' || type === 'keydown') && typingField(target)) {
+    if (roomy) roomy.readerScrolls = readerScrolls;
+    return;
+  }
+  if (type === 'wheel' || type === 'touchmove' ||
+      type === 'pointerdown' && target === document.documentElement ||
+      type === 'keydown' && /^(?:PageUp|PageDown|Home|End|ArrowUp|ArrowDown| )$/.test(key)) readerScrolls++;
+}
 function clearScrolledRoom() {
   // The event from a compensation still belongs to its hold. Later scrolls
   // give back that room, even if a live paint runs before the scroll event.
   if (!roomy || roomy.scrollY === window.scrollY) return;
+  // The browser can scroll the page to expose a caret without the reader
+  // asking to give back the room that still holds their editor in place.
+  if (roomy.readerScrolls === readerScrolls && typingField(document.activeElement)) {
+    roomy.scrollY = window.scrollY;
+    return;
+  }
   roomy(); roomy = null;
   anchorHold = listEndHold = null;
   anchorWatch?.interaction.rebase();
@@ -2673,15 +2691,13 @@ function jumpToNewAbove(list, entry) {
   if (!message || message.topic_id !== currentTopic?.id || messageEntries.get(id) !== entry) return;
   if (topicAgents && !closeTopicAgents(false)) return;
   const state = stackState(list);
-  if (state.replyPlaces?.size || state.replyLineHeld) {
+  const holdsReleased = Boolean(state.replyPlaces?.size || state.replyLineHeld);
+  if (holdsReleased) {
     recordFoldEnd?.();
     recordFoldEnd = null;
     releaseTopArrivals(false, true);
     roomy?.(); roomy = null;
     anchorHold = listEndHold = null;
-    window.scrollTo({ top: 0, behavior: 'instant' });
-    rememberListAnchor(true);
-    return;
   }
   if (messageWindows?.isMoved(id)) {
     if (focusWindowArrival(id, card => !retired && topic === currentTopic &&
@@ -2693,12 +2709,17 @@ function jumpToNewAbove(list, entry) {
     }
     return;
   }
-  releaseTopArrivals();
+  if (!holdsReleased) releaseTopArrivals();
   anchorHold = null;
   entry = messageEntries.get(id) ?? entry;
   const revealed = reveal(entry, { landing: true });
   if (revealed) entry = revealed;
-  entry.scrollIntoView({ block: 'start', behavior: 'instant' });
+  if (holdsReleased) {
+    const rect = entry.getBoundingClientRect(), header = feedViewportTop();
+    const start = rect.top + window.scrollY, end = rect.bottom + window.scrollY;
+    const destination = start >= header && end <= innerHeight ? 0 : Math.max(0, Math.round(start - header - 12));
+    window.scrollTo({ top: destination, behavior: 'instant' });
+  } else entry.scrollIntoView({ block: 'start', behavior: 'instant' });
   const card = opened(entry);
   card.focus({ preventScroll: true });
   const rect = entry.getBoundingClientRect();
@@ -3066,7 +3087,7 @@ function beforeRecordArrival(ids, interaction = null) {
       .filter(node => !node.closest('[hidden], .record-fold-space') &&
         (node.dataset.id === undefined || messageEntries.get(node.dataset.id) === node));
     const divider = state.replyLineHeld;
-    before = captureRecordFolds(list, entries(list), divider ? [divider, ...candidates] : candidates, roots, { preferred: divider });
+    before = captureRecordFolds(list, entries(list), candidates, roots, { preferred: divider });
   }
   return { ids, before, roots, source, gesture, nearBottom: !interaction && !state.replyLineHeld && feedDistance() <= 120,
     prior: new Set([...roots].flatMap(id => [...state.arrivalFolds.get(id)?.ids ?? []])) };
@@ -3116,6 +3137,9 @@ function afterRecordArrival(saved) {
   };
   if (folded.size && saved.before) {
     anchorHold = null;
+    const preferred = saved.before.preferred?.node;
+    if (preferred && state.replyLineHeld !== preferred) saved.before.preferred = null;
+    const ownsFold = () => current() && (!saved.before.preferred || state.replyLineHeld === preferred);
     recordFoldEnd = animateRecordFolds(saved.before, folded, (node, top) => {
       const writing = activeWritingPlace();
       if (writing && !writing.body) {
@@ -3125,7 +3149,7 @@ function afterRecordArrival(saved) {
       const delta = holdRoom(list, node, top);
       if (Math.abs(delta) >= .5) window.scrollBy({ top: Math.round(delta), behavior: 'instant' });
       if (roomy) roomy.scrollY = window.scrollY;
-    }, current, interrupted, completed => {
+    }, ownsFold, interrupted, completed => {
       recordFoldEnd = null;
       if (follow) finishArrival(completed);
     });
@@ -3239,7 +3263,8 @@ function watchListAnchor() {
   // Capture before handlers and accept their final layout before paint.
   // A frame callback also covers handlers that stop the event's bubbling.
   let actionFrame = 0;
-  const acted = () => {
+  const acted = event => {
+    noteReaderScroll(event);
     anchorActing = true;
     // This owner only records the action frame. Each deliberate destination
     // releases its arrivals itself; writing and card acts keep them hidden.
@@ -3309,6 +3334,7 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
       if (previous) { roomy = previous; previous(); }
     };
     release.scrollY = window.scrollY;
+    release.readerScrolls = readerScrolls;
     roomy = release;
   };
   const moved = position() - top, short = -(window.scrollY + moved);
@@ -3362,7 +3388,7 @@ function placeLine() {
       (views.dossierPaging || views.olderCursor !== null) ? () => run(loadToUnread) : null, views.line?.sent_ms ?? null, views.held);
     state.newLineSource = views.line?.id;
   }
-  paintFoldedNames(list, views.messages);
+  paintFoldedNames($('messages'), views.messages);
 }
 function placeLineAfresh() {
   stackState($('messages')).replyLineHeld = null;

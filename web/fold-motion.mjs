@@ -192,6 +192,8 @@ export function captureRecordFolds(list, cards, candidates, roots, {
     const rect = box(node);
     return inView(rect) ? [{ node, top: rect.top, seq: rect.top >= top && newest.has(node) ? Number(node.dataset.seq) : 0 }] : [];
   });
+  const preferredRect = preferred && box(preferred);
+  const preferredAnchor = inView(preferredRect) ? { node: preferred, top: preferredRect.top } : null;
   const parents = new Map(), rows = new Map();
   if (!reduced && motion) for (const node of cards) {
     if (!inDossier(node) || node.dataset.windowReference !== undefined) continue;
@@ -201,13 +203,13 @@ export function captureRecordFolds(list, cards, candidates, roots, {
     if (!parents.has(parent)) parents.set(parent, [...parent.children]);
     rows.set(node, { rect, ghost: inView(rect) ? node.cloneNode(true) : null });
   }
-  return { list, doc, view, anchors, parents, rows, reduced, preferred };
+  return { list, doc, view, anchors, parents, rows, reduced, preferred: preferredAnchor };
 }
 
 export function recordFoldAnchor({ list, anchors, preferred }, folded = new Set()) {
   const stays = anchors.filter(({ node }) => !folded.has(node.dataset.id) && list.contains(node) && box(node)?.height > 0);
-  return stays.find(saved => saved.node === preferred) ??
-    stays.reduce((newest, saved) => saved.seq > (newest?.seq ?? 0) ? saved : newest, null) ?? stays[0];
+  if (preferred && list.contains(preferred.node) && box(preferred.node)?.height > 0) return preferred;
+  return stays.reduce((newest, saved) => saved.seq > (newest?.seq ?? 0) ? saved : newest, null) ?? stays[0];
 }
 
 export function recordToggle(doc) {
