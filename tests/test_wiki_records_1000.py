@@ -385,6 +385,28 @@ class WikiRecordsCase(ReaderCase):
         self.assertEqual([page['id'] for page in facts_only['groups'][0]['results']], ['exact', 'fact-page'])
         self.assertEqual([match['id'] for match in facts_only['groups'][0]['results'][0]['matches']], [other_fact])
 
+    def test_wiki_search_ranks_a_quoted_name_and_keeps_phrase_matching(self):
+        wiki = self.make_wiki(keeper=None)
+        for page_id, name in (('exact', 'West Pier'), ('survey', 'West Pier Survey'), ('reverse', 'Pier West')):
+            self.sql("INSERT INTO knowledge_pages(id,workspace_id,topic_id,name,name_key,kind,created_ms) "
+                     "VALUES (?,'w1','t1',?,lower(?),'place',1)", (page_id, name, name))
+            self.sql("INSERT INTO knowledge_wiki_pages VALUES (?,?,0)", (wiki, page_id))
+
+        for scope in ({'wiki_id': wiki, 'kinds': ['knowledge_page']}, {'all_wikis': True}):
+            with self.subTest(scope=scope):
+                args = {'query': '  " wEsT   pIeR "  ', 'limit': 1, **scope}
+                response = self.store.view('agent-b', 'search', args)
+                self.assertNotIn('error', response, response)
+                first, = response['groups']
+                self.assertEqual(first['total'], 2)
+                self.assertEqual([page['id'] for page in first['results']], ['exact'])
+                self.assertIsNotNone(first['more'])
+                response = self.store.view('agent-b', 'search', {**args, 'more': first['more']})
+                self.assertNotIn('error', response, response)
+                second, = response['groups']
+                self.assertEqual([page['id'] for page in second['results']], ['survey'])
+                self.assertIsNone(second['more'])
+
     def test_wiki_search_uses_the_name_key_even_when_fts_folds_case_differently(self):
         wiki = self.make_wiki(keeper=None)
         for page_id, name, key in (

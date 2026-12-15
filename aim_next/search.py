@@ -18,7 +18,9 @@ from .knowledge_pages import wiki_record_key
 from .message_edit import mark, plain, withheld
 from .notebook_cards import searchable_cards
 from .search_index import CURRENT_MESSAGE
-from .search_query import MAX_EXCERPT_CHARACTERS, SEARCH_TOKENIZER, marked_excerpt, match_expression, tag_filter
+from .search_query import (
+    MAX_EXCERPT_CHARACTERS, QUERY_PARTS, SEARCH_TOKENIZER, marked_excerpt, match_expression, tag_filter,
+)
 from .search_tags import place_candidates, suggestions, tagged_candidates, tagged_resources, word_suggestion
 from .stacks import StackRoots, current_acts, dossier_members
 from .whispers import VISIBLE
@@ -362,6 +364,14 @@ def _result_order(row):
     return -row.get('_exact_name', 0), -row['_ordinal'], row['id']
 
 
+def _wiki_name_key(query):
+    name = query.strip()
+    part = QUERY_PARTS.fullmatch(name)
+    if part is not None and part[1] is not None:
+        name = part[1]
+    return wiki_record_key(name)
+
+
 def _wiki_matches(db, exact, other, params):
     if params['page_kind']:
         yield from db.execute(exact, params)
@@ -635,7 +645,7 @@ class Search:
 
     def _search_all_wikis(self, db, actor, query, expression, scope, kinds, limit, args):
         group_kind = 'knowledge_page'
-        page_name_key = wiki_record_key(query)
+        page_name_key = _wiki_name_key(query)
         fingerprint = hashlib.sha256(
             _json([self.instance_id, actor, expression, scope, kinds, page_name_key]).encode()).hexdigest()
         cursor = _read_token(args['more'], fingerprint, (group_kind,)) if 'more' in args else None
@@ -758,7 +768,7 @@ class Search:
             kinds = tuple(kind for kind in kinds if kind in ('dossier', *TAG_RESOURCE_KINDS))
         statement_key = [self.instance_id, actor, expression, scope, kinds, archived_only]
         if wiki:
-            page_name_key = wiki_record_key(query)
+            page_name_key = _wiki_name_key(query)
             if 'knowledge_page' in kinds:
                 statement_key.append(page_name_key)
         if include_set_aside:
