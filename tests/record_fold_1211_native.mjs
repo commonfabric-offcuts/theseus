@@ -39,7 +39,8 @@ try {
     let previous;
     for (let index = 0; index < 4; index++) previous = await post(
       'Reply ' + index + '. ' + 'The crew reads the board first. '.repeat(width < 500 ? 4 : 6), root, Boolean(below));
-    const height = mode === 'typing' || mode === 'batch' ? 1450 : 1150;
+    const height = mode === 'typing' && width === 320 ? 2000
+      : mode === 'typing' || mode === 'batch' ? 1450 : 1150;
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: width < 500,
       reducedMotion: 'reduce' });
     const page = await context.newPage();
@@ -52,8 +53,15 @@ try {
       const section = feed.querySelector('[data-stack="' + root + '"]');
       const box = id => id && feed.querySelector('[data-id="' + id + '"][data-seq]')?.getBoundingClientRect();
       const active = document.activeElement;
+      const source = active.closest('.message-card');
+      const header = [...document.querySelectorAll('main > .topic-header, #topic-target, .topic-header-bar:not([data-pinned])')]
+        .filter(node => !node.hidden).map(node => node.getBoundingClientRect())
+        .filter(rect => rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight)
+        .map(({ top, bottom }) => [top, bottom]);
       return {
-        y: scrollY, pad: parseFloat(feed.style.paddingTop) || 0, previous: box(previous)?.top,
+        y: scrollY, pad: parseFloat(feed.style.paddingTop) || 0, previous: box(previous)?.top, header,
+        sourceEnd: source?.hasAttribute('data-dossier-end'),
+        sourceHeight: source?.querySelector(':scope > .message-preview')?.getBoundingClientRect().height,
         dossierBottom: section.getBoundingClientRect().bottom, below: box(below)?.top,
         record: Boolean(section.querySelector('.stack-record-toggle')?.getBoundingClientRect().height),
         field: active.matches('textarea') ? { top: active.getBoundingClientRect().top, value: active.value } : null,
@@ -72,7 +80,10 @@ try {
         await field.fill('Keep this draft in place.');
       }
       await page.evaluate(y => window.scrollTo({ top: y, behavior: 'instant' }), mode === 'away' || mode === 'new-above' || mode === 'selection' ? 16 : 0);
-      if (mode === 'typing') await field.scrollIntoViewIfNeeded();
+      if (mode === 'typing') await field.evaluate(node => {
+        const bottom = node.getBoundingClientRect().bottom + scrollY;
+        window.scrollTo({ top: Math.max(0, bottom - innerHeight + 4), behavior: 'instant' });
+      });
       await page.waitForTimeout(500);
       const before = await look();
       assert.equal(before.record, false, 'the fixture starts with the previous reply in the feed');
@@ -96,7 +107,14 @@ try {
       if (mode === 'typing') {
         assert.equal(held.field?.value, 'Keep this draft in place.');
         assert.ok(before.field.top >= 0 && before.field.top < height, 'the fixture keeps the draft visible');
+        assert.equal(before.sourceEnd, true, 'the draft starts on the newest reply');
+        assert.equal(held.sourceEnd, false, 'the arriving reply becomes the newest');
+        assert.equal(held.record, false, 'the Record fold waits during writing');
+        near(held.sourceHeight, before.sourceHeight, 'the source keeps its height above the editor');
         near(held.field.top, before.field.top, JSON.stringify({ width, mode, before, held }));
+        assert.ok(before.header.length, 'the fixture keeps the topic header visible while writing');
+        near(held.y, before.y, JSON.stringify({ width, mode, before, held }));
+        assert.deepEqual(held.header, before.header, 'the visible header keeps its position');
         await field.press('Space');
         const typed = await look();
         assert.equal(typed.field?.value, 'Keep this draft in place. ');
