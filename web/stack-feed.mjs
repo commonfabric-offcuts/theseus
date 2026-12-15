@@ -1269,26 +1269,26 @@ export class StackFeed {
         [...this.doubts.values()].some(({ item }) => roots.includes(item.id)))
       return { reason: 'A dossier change is still saving' };
     const load = { reason: 'Open it in the feed to move it.' };
-    if (rows.some(row => row.kept)) {
-      if (rows.some(row => !Number.isFinite(row.placement?.order_key) ||
-          !row.kept && (!this.dossierInFeed(row.root_id) || !drawn(this.list, row.root_id)))) return load;
-      // The Dock keeps closed rows in the same underlying personal order as
-      // the feed. Use its ranks when the feed cannot represent the pair.
+    const byRank = () => {
+      if (rows.some(row => !Number.isFinite(row.placement?.order_key))) return load;
+      // The Dock has its own bounded page of saved positions. moveFromRail
+      // checks those positions with Core before saving changes.
       const stacks = rows.map(row => ({ id: row.root_id, orderKey: row.placement.order_key }));
       if (way === 'up') stacks.reverse();
       const changes = moveOf(stacks, stacks.findIndex(stack => stack.id === picked.root_id), way);
       return changes ? { changes, dockRows: rows } : { reason: 'These positions cannot be reordered' };
-    }
+    };
+    if (rows.some(row => row.kept)) return byRank();
 
     const entry = this.entryFor(picked.root_id), found = entry && stackOf(this.list, entry);
     const position = found && positionOf(found.stack);
-    if (!position || position.root_id !== picked.root_id || position.below || !drawn(this.list, picked.root_id)) return load;
+    if (!position || position.root_id !== picked.root_id || position.below || !drawn(this.list, picked.root_id)) return byRank();
     const side = this.sideOf(found), step = way === 'up' ? -1 : 1;
-    // An unloaded or hidden open row cannot stand in for a feed neighbor.
+    // Use the Dock order when the feed cannot represent either of its next rows.
     if ([0, 1].some(index => {
       const stack = side.stacks[side.index + (index + 1) * step];
       return (stack ? positionOf(stack)?.root_id : undefined) !== neighbors[index]?.root_id;
-    })) return load;
+    })) return byRank();
     const changes = moveOf(side.stacks, side.index, way);
     if (!changes) return { reason: 'These positions cannot be reordered' };
     const stacks = changes.map(change => side.stacks.find(stack => stack.id === change.id));
