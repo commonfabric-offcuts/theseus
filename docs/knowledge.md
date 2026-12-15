@@ -1337,6 +1337,21 @@ the actor who set it and advances its revision when its options change.
 | `timeline` | Current dated facts in the page section, including dated tasks | `field`, `from_ms`, `through_ms` | `date` or `reverse_date` |
 | `table` | Current pages in the Wiki, or subject rows in the selected section | `page_kind` for page rows | `position` or `name` |
 | `checklist` | Current tasks in the page section | `owner_id`, `done` | Open first, then `due` or `recent` |
+| `chart` | Dated amounts for one field, including that Wiki's open offers | Required `field`, optional `from_ms` and `through_ms` | `date` or `reverse_date` |
+
+A Chart setting also takes `expected_unit`, such as `"$"`, `"kg"`, or
+`""` for unitless values. The field name is the basis for the series.
+The value must be a signed or unsigned decimal, optionally with correctly
+grouped thousands and a unit. A currency symbol can precede the amount.
+Other units follow the amount. Units are matched as written.
+
+A Chart read supplies `wiki_id` and the page must belong to that Wiki.
+The `items` for both the chart and its table include `fact_id`,
+`fact_revision`, `subject`, `words`, `value`, `date_ms`, numeric `amount`, `unit`,
+`sources`, and boolean `proposed`. Recording a dated offer keeps its
+fact ID and changes `proposed` to false. If any matching dated value
+cannot be parsed or has a different unit, the read returns
+`CHART_VALUE_INVALID` and names the fact before returning any points.
 
 `knowledge_page_view` takes `page_id`, `section`, and optional `limit` and
 `cursor`. Use `settings_only: true` to read the setting and revision with
