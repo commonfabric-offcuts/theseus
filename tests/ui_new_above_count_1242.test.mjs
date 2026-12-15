@@ -105,6 +105,7 @@ test('1210 after landing, remaining arrivals on each side keep the appropriate c
   assert.equal(f.doc.activeElement, chosen);
   assert.deepEqual([...f.api.offers], ['now-behind']);
   assert.deepEqual([...f.api.below.keys()], ['now-ahead']);
+  f.api.paintNewAbove();
   assert.equal(f.api.pill().textContent, 'New above · 1 ↑');
 });
 
