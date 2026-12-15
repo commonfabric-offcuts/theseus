@@ -1132,7 +1132,6 @@ export class OpenDossiers {
 
   showUndo(words, undo, { label = 'Undo ⌘Z', persistent = false, dossierTitle, removed, whenShown,
     tone = undo ? 'done' : 'note', host = this.popup.open ? this.popup : this.doc.body } = {}) {
-    if (this.toast && !this.toast.querySelector('button')) this.dismissUndo();
     const notice = this.toast = dossierUndoNotice(this.doc, words, undo && (() => {
       this.dismissUndo(notice);
       return undo();

@@ -124,12 +124,32 @@ try {
       assert.equal(undone.receipt.result.through, null);
       await feedRow.waitFor();
 
-      const swiped = await after('stack.batch', async () => {
+      const swipeMap = async () => {
         await row(map).hover();
         const box = await row(map).boundingBox();
         await page.mouse.wheel(-105, 0);
         await page.mouse.move(box.x + 25, box.y + box.height / 2);
-      });
+      };
+      const refuseSwipe = route => {
+        const request = route.request().postDataJSON();
+        if (request.kind === 'stack.batch' && request.args.act === 'stack.aside' &&
+            request.args.targets[0]?.message_id === map.message_id) {
+          request.args.targets[0].revision++;
+          return route.continue({ postData: request });
+        }
+        return route.continue();
+      };
+      await page.route('**/api/command', refuseSwipe);
+      const refusal = await after('stack.batch', swipeMap);
+      await page.unroute('**/api/command', refuseSwipe);
+      assert.equal(refusal.receipt.status, 'rejected');
+      const failure = page.locator('.toast-tray > .kept-dossier-toast[data-tone="trouble"]');
+      await failure.waitFor();
+      const swiped = await after('stack.batch', swipeMap);
+      const success = page.locator('.toast-tray > .kept-dossier-toast').getByRole('status', { name: 'Archived “Survey map”', exact: true });
+      await success.waitFor();
+      assert.equal(await failure.isVisible(), true, 'the next Archive leaves the prior failure visible');
+      await page.screenshot({ path: join(out, `${width}-refusal-and-archive.png`) });
       assert.equal(swiped.receipt.status, 'committed');
       await row(map).waitFor({ state: 'detached' });
       const undoSwipe = await after('stack.batch_undo', railUndo);
