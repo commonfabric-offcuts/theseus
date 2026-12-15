@@ -689,7 +689,9 @@ export class WikiPageFrame {
     const words = this.node('div', 'wiki-page-name');
     words.append(kind, title);
     if (page.topic_title) words.append(this.node('p', 'wiki-page-subtitle', page.topic_title));
-    header.append(avatar, words, wikiLinkTools(this, page));
+    const headline = this.node('div', 'wiki-page-headline');
+    headline.append(avatar, words);
+    header.append(headline, wikiLinkTools(this, page));
     const actions = this.node('div', 'wiki-page-actions');
     this.tellButton = this.button('', () => this.tellArchivist(page, { opener: this.tellButton }), 'knowledge-outline wiki-tell');
     this.tellHint = this.node('small', 'wiki-keeper-hint', 'No one keeps this wiki yet');

@@ -33,12 +33,12 @@ async function contrast(locator) {
   });
 }
 
-async function holdWikiRead(page, id) {
+async function holdWikiRead(page, id, name = 'internal_link', field = 'id') {
   let release, ended;
   const matches = request => {
     if (!request.url().endsWith('/api/view') || request.method() !== 'POST') return false;
-    const { name, args } = request.postDataJSON();
-    return name === 'internal_link' && args.id === id;
+    const read = request.postDataJSON();
+    return read.name === name && read.args[field] === id;
   };
   const gate = new Promise(resolve => { release = resolve; });
   const finished = new Promise(resolve => { ended = resolve; });
@@ -83,8 +83,25 @@ try {
       const page = await context.newPage();
       page.setDefaultTimeout(12000);
       const sample = look + '-' + width;
-      const reads = [], resources = [], pageErrors = [];
-      page.on('pageerror', error => pageErrors.push(error.message));
+      const reads = [], resources = [], pageErrors = [], cancelledReads = [];
+      const trackErrors = target => {
+        let leaving = false;
+        target.on('request', request => {
+          if (request.isNavigationRequest() && request.frame() === target.mainFrame()) leaving = true;
+        });
+        target.on('framenavigated', frame => { if (frame === target.mainFrame()) leaving = false; });
+        target.on('requestfailed', request => {
+          if (request.isNavigationRequest() && request.frame() === target.mainFrame()) leaving = false;
+        });
+        target.on('pageerror', error => {
+          const detail = error.stack?.split('\n')[0] ?? error.message;
+          // WebKit reports a cancelled fetch as a page error when its owning document navigates away.
+          if (engine === 'webkit' && leaving && detail === `Fetch API cannot load ${origin}/api/view due to access control checks.`) {
+            cancelledReads.push(detail);
+          } else pageErrors.push(detail);
+        });
+      };
+      trackErrors(page);
       page.on('request', request => {
         const path = new URL(request.url()).pathname;
         if (path === '/api/view') reads.push(request.postDataJSON().name);
@@ -284,6 +301,35 @@ try {
         await home.waitFor();
         assert.equal(page.url(), address(homeUrl));
         assert.equal(reads.filter(name => name === 'internal_link').length, readCount);
+
+        await select(pier, pageUrl, pierTitle);
+        await select(beacon, nextUrl, beaconTitle);
+        const leaving = await holdWikiRead(page, ids.page);
+        await page.evaluate(() => history.back());
+        await leaving.start;
+        const chosen = await holdWikiRead(page, ids.page, 'knowledge_wiki_sections', 'page_id');
+        await press(pier);
+        await chosen.start;
+        await leaving.finish();
+        await location(nextUrl);
+        await chosen.finish();
+        await location(pageUrl);
+        await pierTitle.waitFor();
+
+        const outline = page.locator('#outline .ol-outcome[data-workspace-id="w1"]');
+        const disclosure = outline.locator('.ol-disclosure');
+        if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click();
+        const topicLink = outline.locator('a[data-topic-id="t1"]').first();
+        await topicLink.waitFor();
+        await select(beacon, nextUrl, beaconTitle);
+        const railBack = await holdWikiRead(page, ids.page);
+        await page.evaluate(() => history.back());
+        await railBack.start;
+        await press(topicLink);
+        await location(feedUrl);
+        await railBack.finish();
+        await topic.waitFor({ state: 'hidden' });
+        assert.equal(page.url(), address(feedUrl));
       }
 
       await visit(page, savedPageUrl);
@@ -297,7 +343,7 @@ try {
 
       const denied = await context.newPage();
       denied.setDefaultTimeout(12000);
-      denied.on('pageerror', error => pageErrors.push(error.message));
+      trackErrors(denied);
       const deniedReads = [];
       denied.on('request', request => {
         if (new URL(request.url()).pathname === '/api/view') deniedReads.push(request.postDataJSON().name);
@@ -340,7 +386,7 @@ try {
       await location(pageUrl);
       await pierTitle.waitFor();
       assert.deepEqual(pageErrors, []);
-      report.push({ engine, look, width, ratios, copied });
+      report.push({ engine, look, width, ratios, copied, cancelledReads: cancelledReads.length });
       await context.close();
     }
   }

@@ -210,7 +210,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.things?.links?.hasUnprotectedWriting);
@@ -9389,7 +9389,7 @@ async function initialize() {
   const openAgentsTab = opener => {
     if (closeTopicKnowledge() === false) return;
     beginWikiChoice();
-    if (isKnowledgeRoute(topicNavigation?.current)) rememberWikiView({ kind: 'topic', id: topic.id }, true);
+    if (topic) rememberWikiView({ kind: 'topic', id: topic.id }, true);
     if (topicAgents) {
       if (!desktopTopicBar?.active) return closeTopicAgents();
       if (!topicAgents.day && !topicAgents.directMember) return;
@@ -9405,7 +9405,7 @@ async function initialize() {
     feed: () => {
       if (closeTopicKnowledge() === false) return;
       beginWikiChoice();
-      if (isKnowledgeRoute(topicNavigation?.current)) rememberWikiView({ kind: 'topic', id: topic.id }, true);
+      if (topic) rememberWikiView({ kind: 'topic', id: topic.id }, true);
       const opener = topicAgents?.opener;
       if (opener?.isConnected && opener !== teamLink) closeTopicAgents();
       else if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' });
@@ -10942,18 +10942,19 @@ function navigateDestination(target, still, title, started, opening, depart) {
   return true;
 }
 // from: the link pressed, which takes the focus back when the Reader closes.
-async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false } = {}) {
+async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false } = {}) {
   const landing = ++landingSerial;
   const wikiRoute = isKnowledgeRoute(target);
   if (target.kind === 'topic' && target.id === topic?.id && views) {
     if (wikiRoute) {
       topicNavigation?.cancelPending();
-      return run(() => openWikiAddress(target, () => landing === landingSerial && !retired && !topicUnavailable, null, Boolean(from)));
+      return run(() => openWikiAddress(target, () => landing === landingSerial && !retired && !topicUnavailable, null, !popped));
     }
-    if (Object.keys(target).length === 2 && (topicKnowledgeHost || isKnowledgeRoute(topicNavigation?.current))) {
-      topicNavigation.cancelPending();
+    if (Object.keys(target).length === 2 && (topicKnowledgeHost || isKnowledgeRoute(topicNavigation?.current) ||
+        (!popped && isKnowledgeRoute(shell.route())))) {
+      topicNavigation?.cancelPending();
       if (closeTopicKnowledge() === false) return false;
-      rememberWikiView(target);
+      rememberWikiView(target, !popped);
       return true;
     }
   }
@@ -11631,13 +11632,15 @@ function beginWikiChoice() {
 }
 
 function rememberWikiView(route, explicit = false) {
-  if (retired || topic?.id !== route.id || !topicNavigation) return;
-  shell.rememberTopicView(route, { explicit });
-  const address = shell.route();
-  if (address && routeKey(address) === routeKey(route)) {
-    topicNavigation.current = route;
-    desktopTopicBar?.updateKnowledgeHref();
-  }
+  const navigation = topicNavigation, landing = landingSerial;
+  if (!navigation) return;
+  const current = () => !retired && topic?.id === route.id && landingSerial === landing;
+  shell.rememberTopicView(route, {
+    explicit, current, remembered: () => {
+      navigation.current = route;
+      desktopTopicBar?.updateKnowledgeHref();
+    },
+  });
 }
 
 async function readWikiAddress(route) {
@@ -11696,8 +11699,8 @@ async function openWikiAddress(route, current, access = null, explicit = false) 
     if (state === 'deleted') {
       if (!await frame.showLinkNotice(route.wikiPage, attached)) return false;
     } else if (route.wikiPage) {
-      if (!await frame.openPage(route.wikiPage, true, null, null, true, { current: attached })) return false;
-    } else if ((frame.pageId || frame.proposalOpening || !frame.overviewDrawn) && !await frame.openOverview({ current: attached })) return false;
+      if (!await frame.openPage(route.wikiPage, true, null, null, true, { current: attached, explicit })) return false;
+    } else if ((frame.pageId || frame.proposalOpening || !frame.overviewDrawn) && !await frame.openOverview({ current: attached, explicit })) return false;
   }
   if (!attached()) return false;
   rememberWikiView(route, explicit);

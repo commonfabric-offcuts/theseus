@@ -302,7 +302,7 @@ export class Shell {
   }
   // A run of app.mjs starts: from here, what it adds is its own. The place it
   // reads is the address as it starts; the rails forget the place before it.
-  // page: { open(target, title), retire(ids), updated(reload), refused(why) }.
+  // page: { open(target, title, options), retire(ids), updated(reload), refused(why) }.
   begin(page) {
     this.install();
     this.scope = new Scope();
@@ -403,8 +403,13 @@ export class Shell {
   }
   // A view inside the current topic has finished opening. During a history
   // traversal the browser has already moved the address to that entry.
-  rememberTopicView(route, { explicit = false } = {}) {
-    if (!this.page || this.peopleFenced || !this.places) return;
+  rememberTopicView(route, { explicit = false, current = () => true, remembered } = {}) {
+    if (!this.page || this.peopleFenced || !this.places || !current()) return;
+    if (this.restoringHistory) {
+      // Let the browser finish its history.go before writing a new entry.
+      if (explicit) this.owe({ topicView: { route, explicit, current, remembered }, index: this.places.restoring });
+      return;
+    }
     const key = routeKey(route), address = this.route();
     const atAddress = address && routeKey(address) === key;
     if (this.popping && !atAddress && !explicit) return;
@@ -414,6 +419,7 @@ export class Shell {
     this.placeOfRun = this.places.index;
     this.begun = route;
     if (this.handles) this.handles.route = route;
+    remembered?.();
   }
   // A move the keys did not begin in a rail ends as a load does: the focus
   // on the page reached, on its heading, which wears no ring (aim.css), so a
@@ -942,6 +948,11 @@ export class Shell {
     if (this.peopleFenced) { owed.resolve?.(false); return; }
     if (owed.go) { this.go(owed.go, owed.still, owed.title, owed.started, owed.noteOpening); return; }
     if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title)); return; }
+    if (owed.topicView) {
+      const { route, ...options } = owed.topicView;
+      this.rememberTopicView(route, options);
+      return;
+    }
     // A back or forward: the address may have moved on from the run's place.
     const to = this.route();
     if (!to) return;
@@ -968,7 +979,7 @@ export class Shell {
   async arrive(to, said) {
     const page = this.page;
     this.popping = said;
-    try { await page.open(to, 'the page you went back to'); } finally {
+    try { await page.open(to, 'the page you went back to', { popped: true }); } finally {
       if (this.popping === said) {
         this.popping = null;
         // The same traversal stayed here, so its address returns too.
