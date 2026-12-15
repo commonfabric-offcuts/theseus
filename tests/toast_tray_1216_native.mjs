@@ -51,10 +51,14 @@ try {
       await page.evaluate(async () => {
         const { showDossierUndo } = await import('/dossier-undo-notice.mjs');
         const title = 'Next steps for showing a whole picture in a message, with a very long title '.repeat(4);
-        const show = (words, options, undo, dossierTitle) =>
-          showDossierUndo(document, words, undo, dossierTitle, undefined, { duration: Infinity, ...options });
+        const clear = [];
+        const show = (words, options, undo, dossierTitle) => {
+          const dismiss = showDossierUndo(document, words, undo, dossierTitle, undefined, { duration: Infinity, ...options });
+          clear.push(dismiss);
+          return dismiss;
+        };
         window.toastFixture = {
-          show,
+          show, clear,
           undo: show(`Archived “${title}”`, {}, () => { window.toastFixture.undone = true; }, title),
         };
       });
@@ -196,6 +200,26 @@ try {
         document.getElementById('toast-fixture-dialog').close();
       });
       await local.waitFor({ state: 'detached' });
+      if (width === 390 && look === 'paper') {
+        const failure = 'Could not archive “Four”. Try again.';
+        await page.evaluate(message => {
+          const { show, clear } = window.toastFixture;
+          for (const dismiss of clear.splice(0)) dismiss();
+          for (const name of ['One', 'Two', 'Three']) show(`Archived “${name}”`, {}, () => {});
+          show(message, { tone: 'trouble' });
+          show('Already at top', { tone: 'note' });
+        }, failure);
+        const undos = tray.getByRole('button', { name: 'Undo', exact: true });
+        const trouble = tray.getByText(failure, { exact: true });
+        assert.equal(await undos.count(), 3);
+        assert.equal(await trouble.count(), 0);
+        await undos.first().tap();
+        await trouble.waitFor();
+        await page.evaluate(() => window.toastFixture.show('Already at bottom', { tone: 'note' }));
+        assert.ok(await trouble.isVisible());
+        assert.equal(await tray.getByText('Already at bottom', { exact: true }).count(), 0);
+        await shot('trouble-after-undo');
+      }
       assert.deepEqual(errors, []);
       console.log(`PASS ${engine} ${width} ${look}`);
       await context.close();

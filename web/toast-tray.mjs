@@ -190,7 +190,7 @@ export function mountToast(doc, notice, { duration, tone = 'done', undo = false,
 
   const entry = {
     topLayer,
-    protected: () => undo || persistent || held || focused || over,
+    protected: () => undo || persistent || notice.dataset.tone === 'trouble' || held || focused || over,
     show(tray) {
       tray.append(notice);
       over = false;

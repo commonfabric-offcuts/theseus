@@ -122,3 +122,16 @@ test('waiting notices are released if a detached tray empties on its own', () =>
   assert.equal(removed, 1);
   assert.equal(shown, false);
 });
+
+test('a failure waits for a full Undo tray and survives a newer note', () => {
+  const f = fixture();
+  const archive = f.show('Archive', { undo: true });
+  f.show('Trash', { undo: true });
+  f.show('Reply cleared', { undo: true });
+  f.show('Could not archive the fourth dossier', { tone: 'trouble' });
+  f.show('Already at top', { tone: 'note' });
+  assert.deepEqual(f.shown(), ['Archive', 'Trash', 'Reply cleared']);
+  archive.dismiss();
+  f.show('Already at bottom', { tone: 'note' });
+  assert.deepEqual(f.shown(), ['Trash', 'Reply cleared', 'Could not archive the fourth dossier']);
+});
