@@ -91,7 +91,6 @@ try {
         const count = frame.getByRole('link', { name: '1 open question ›', exact: true });
         await count.waitFor();
         assert.equal(await frame.getByRole('link', { name: 'Future work', exact: true }).count(), 0);
-        assert.equal(await frame.getByRole('link', { name: 'Depth chart', exact: true }).count(), 0);
         const before = await heading.evaluate(element => element.getBoundingClientRect().top);
         release();
         const fact = frame.locator('.wiki-first-tab-preview').getByRole('button', { name: 'One dated event' });

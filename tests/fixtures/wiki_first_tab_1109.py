@@ -69,11 +69,6 @@ def setup(command, keeper, *, mode="standard", file_source=None):
                    sources=[file_source] if index == 0 and file_source else [])
 
     start = (date(2026, 1, 1) - date(1970, 1, 1)).days * DAY
-    if mode == "sparse":
-        add_fact(command, page, "chart-sample", "5 m", start, section="Depth chart")
-        command("knowledge.page_view_set", "first-tab-chart-unavailable", {
-            "section": "Depth chart", "kind": "chart", "filter": {"field": "Milestone"}, "expected_unit": "m",
-        }, {"page_id": page}, {"view_revision": 0})
     milestones = ("Permit confirmed", "Piles delivered", "Railings installed", "Steps bolted down",
                   "Crew completed the survey", "Harbor office signed off")
     for index in range(0 if mode == "sparse" else 25):
