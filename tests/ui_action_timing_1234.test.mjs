@@ -306,6 +306,7 @@ test('a Wiki page switch times one existing pinned-facts read before painting th
   await pinsRequested.promise;
   try {
     assert.equal(frame.sectionList.querySelector('.wiki-section-empty'), null);
+    f.frame(); f.frame();
     assert.equal(await f.owner.flush(), false);
   } finally { releasePins.resolve(); }
   assert.equal(await opening, true);
