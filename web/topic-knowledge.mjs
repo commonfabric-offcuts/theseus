@@ -29,8 +29,8 @@ function pathReference(words) {
 const messageReference = words => /^m-[a-zA-Z0-9_-]+$/.test(words) ? words : messageOf(words)?.messageId;
 
 export class TopicKnowledge {
-  constructor({ host, topic, pressHold, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion }) {
-    Object.assign(this, { host, topic, pressHold, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, wikiWriting });
+  constructor({ host, topic, pressHold, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion, beginWikiChoice, rememberWiki }) {
+    Object.assign(this, { host, topic, pressHold, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, wikiWriting, beginWikiChoice, rememberWiki });
     this.doc = host.ownerDocument;
     this.destinations = destinations ?? detail?.destinations;
     this.discussion = discussion;
@@ -286,18 +286,29 @@ export class TopicKnowledge {
     }
   }
 
-  async openWiki(wiki, pageId = null, refreshContents = false, requested = () => true) {
+  async openWiki(wiki, pageId = null, refreshContents = false, requested = () => true, remember = true) {
     if (!this.active() || !requested()) return;
-    if (this.fileDiscussions && !await this.closeFileDiscussion()) return;
+    if (this.wikiOpening?.id === wiki.id && this.wikiOpening.pageId === pageId && this.wikiOpening.requested()) return;
+    const selected = remember && this.beginWikiChoice?.();
+    let replaced = false;
+    if (selected) {
+      const still = requested;
+      // The caller's check can belong to the frame this opening closes.
+      requested = () => (replaced || still()) && selected();
+    }
+    if (this.fileDiscussions) {
+      if (!await this.closeFileDiscussion() || !this.active() || !requested()) return;
+    }
     const existing = this.wikiFrame;
     if (existing?.wiki.id === wiki.id && existing.active()) {
       if (pageId) {
         if (refreshContents) await existing.loadContents();
-        if (existing.active() && requested()) await existing.openPage(pageId, true);
+        if (existing.active() && requested()) {
+          await existing.openPage(pageId, true, null, null, undefined, { current: requested, explicit: remember });
+        }
       }
       return existing;
     }
-    if (this.wikiOpening?.id === wiki.id && this.wikiOpening.pageId === pageId && this.wikiOpening.requested()) return;
     const opening = this.wikiOpening = { id: wiki.id, pageId, requested };
     const current = () => this.active() && this.wikiOpening === opening;
     const status = this.node('p', 'knowledge-status', 'Opening wiki…');
@@ -310,6 +321,7 @@ export class TopicKnowledge {
       await loadWikiFrameStyle(this.doc);
       if (!current() || !requested()) { status.remove(); return; }
       if (!this.closeWiki(false)) { status.remove(); return; }
+      replaced = true;
       this.wikiOpening = opening;
       const host = this.node('div', 'wiki-page-frame');
       const workspaceId = wiki.workspace_id ?? this.topic.workspace_id;
@@ -318,10 +330,20 @@ export class TopicKnowledge {
         writing: this.wikiWriting && { ...this.wikiWriting, workspaceId, topicId: this.topic.id,
           envelope: this.envelope, pendingActions: this.pendingActions },
         openWiki: (destination, id, requested) => this.openWiki(destination, id, false, requested),
-        back: () => this.closeWiki(), discussion: this.discussion,
+        back: () => {
+          if (!this.closeWiki()) return;
+          this.beginWikiChoice?.();
+          this.rememberWiki?.(undefined, undefined, true);
+        },
+        beginWikiChoice: this.beginWikiChoice,
+        rememberPage: (id, explicit) => this.rememberWiki?.(wiki, id, explicit),
+        discussion: this.discussion,
         parentCurrent: () => this.active(),
         onArchive: async () => {
-          if (this.wikiFrame === frame) this.closeWiki(false, true);
+          if (this.wikiFrame === frame && this.closeWiki(false, true)) {
+            this.beginWikiChoice?.();
+            this.rememberWiki?.(undefined, undefined, true);
+          }
           if (this.active()) await this.loadWikis();
         },
         onRestore: async wiki => {
@@ -355,8 +377,13 @@ export class TopicKnowledge {
       frame.pageBody.querySelector('h2')?.focus({ preventScroll: true });
       status.remove();
       await frame.loadContents();
-      if (pageId && frame.active() && !frame.pageId && !frame.proposalOpening) await frame.openPage(pageId, true);
-      if (current()) return frame;
+      if (pageId && frame.active() && !frame.pageId && !frame.proposalOpening && requested()) {
+        await frame.openPage(pageId, true, null, null, undefined, { current: requested, explicit: remember });
+      }
+      if (current() && requested()) {
+        if (remember && !pageId) this.rememberWiki?.(wiki, undefined, true);
+        return frame;
+      }
     } catch (error) {
       if (current() && requested()) status.textContent = error.message || 'Couldn’t open this wiki.';
       else status.remove();
@@ -371,8 +398,10 @@ export class TopicKnowledge {
   canLeave() { return this.activeDiscussions?.canLeave() !== false; }
 
   async closeFileDiscussion() {
-    if (this.fileDiscussions && !await this.fileDiscussions.fold(false)) return false;
-    this.fileDiscussions?.dispose();
+    const discussion = this.fileDiscussions;
+    if (discussion && !await discussion.fold(false)) return false;
+    if (this.fileDiscussions !== discussion) return !this.fileDiscussions;
+    discussion?.dispose();
     this.fileDiscussions = null;
     this.fileDiscussionHost?.remove();
     this.fileDiscussionHost = null;
@@ -380,11 +409,12 @@ export class TopicKnowledge {
     return true;
   }
 
-  async openFileDiscussion(subject) {
-    if (!this.active() || !this.discussion || !this.closeWiki() || !await this.closeFileDiscussion()) return false;
+  async openFileDiscussion(subject, requested) {
+    if (!this.active() || !requested() || !this.discussion || !this.closeWiki()) return false;
+    if (!await this.closeFileDiscussion() || !requested()) return false;
     const { loadWikiFrameStyle } = await import('./wiki-page-frame.mjs');
     await loadWikiFrameStyle(this.doc);
-    if (!this.active()) return false;
+    if (!this.active() || !requested()) return false;
     const host = this.fileDiscussionHost = this.node('section', 'knowledge-file-discussion');
     const title = this.node('h2', '', subject.label);
     const close = this.button('Back to Knowledge', async () => {
@@ -403,21 +433,34 @@ export class TopicKnowledge {
     const discussions = this.fileDiscussions = new WikiDiscussions(frame, this.discussion);
     const button = discussions.attach(row, subject);
     await discussions.fileCountsReady();
-    if (!frame.active() || button.hidden) return false;
+    if (!frame.active() || !requested() || button.hidden) return false;
     await discussions.open(row, button, subject);
+    if (!frame.active() || !requested()) return false;
     return subject.messageId ? discussions.focusMessage(subject.messageId) : Boolean(discussions.active);
+  }
+
+  async showClosedWikiAddress(paint, current) {
+    if (!this.closeWiki(false)) return false;
+    const notice = this.linkNotice = this.node('div', 'wiki-link-address');
+    this.home.hidden = true;
+    this.host.append(notice);
+    const attached = () => current() && this.linkNotice === notice;
+    await paint(notice, attached);
+    return attached();
   }
 
   closeWiki(restore = true, force = false) {
     const frame = this.wikiFrame;
     if (!force && frame?.discussions?.canLeave() === false) return false;
     this.wikiOpening = null;
+    this.linkNotice?.remove();
+    this.linkNotice = null;
+    if (this.home) this.home.hidden = false;
     if (!frame) return true;
     this.wikiFrame = null;
     if (this.newWikiSheet?.frame === frame) this.newWikiSheet.dispose();
     frame.dispose();
     frame.host.remove();
-    this.home.hidden = false;
     if (restore) [...this.wikiRows.children].find(button => button.dataset.wikiId === frame.wiki.id)
       ?.focus({ preventScroll: true });
     return true;
