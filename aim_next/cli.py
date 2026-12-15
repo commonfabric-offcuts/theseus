@@ -37,6 +37,7 @@ class UsageError(ValueError):
 
 
 from .ask_cover import LINKED_WAIT_TEXT_CHARS
+from .ask_guidance import NO_CHOICES, NO_CHOICES_OR_DEFAULT, open_answer_reason
 from .cli_outcome import PipelineVerbs, _words as held_words, register as register_pipeline
 from .cli_clock import ClockVerbs, register as register_clock
 from .cli_targets import WORDS as TARGET_WORDS, TargetVerbs, register as register_targets
@@ -196,9 +197,9 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| link-add OUTCOME URL [--title TITLE] | link-rename OUTCOME URL TITLE | link-remove OUTCOME URL "
          "| folder new|move|undo-move|alias|unalias|rename|delete OUTCOME ... "
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ | --dossier ROOT [--before SEQ]] [--limit N] "
-         "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--closes TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
+         "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
          "| research-agent OUTCOME (AGENT | --clear) [--operation ID] "
-         "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--closes TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
+         "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
          "| archive-dossier ROOT --for READER --request MESSAGE [--operation ID] | thumb MESSAGE [--off] | react MESSAGE EMOJI [--off] [--operation ID] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N [--attach FILE]... TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
@@ -381,7 +382,8 @@ def _parser(verbs_out=None):
         post.add_argument("--default", help="the promised default for an agent Ask to a person")
         post.add_argument("--closes", action="append", default=[], metavar="TEXT",
                           help="one exact --option label containing Mark done")
-        post.add_argument("--ask-wait", help="literal ask_wait JSON; omitted agent asks use the last question line, or first line, with no choices/default")
+        post.add_argument("--open-answer", metavar="REASON", help="ask a person for an answer they need to write themselves")
+        post.add_argument("--ask-wait", help="literal ask_wait JSON with options or a reason for an open answer")
         post.add_argument("--tells")
         post.add_argument("--no-decision", metavar="REASON", help="why a Tell that looks like a choice is informational")
         post.add_argument("--to")
@@ -709,6 +711,31 @@ def _first_decision_question(body):
             and not _DECISION_STATEMENT_END.search(prose, 0, match.start())):
         return question[:match.end()]
     return None
+
+
+def _ask_count(body):
+    lines = list(_authored_lines(body))
+    questions = sum(any(end.end() == len(line) for end in _ASK_QUESTION_END.finditer(line)) for line in lines)
+    numbered = sum(bool(re.match(r"^\d+[.)]\s+\S", line)) for line in lines)
+    return max(questions, numbered)
+
+
+def _wait_has_answer_paths(wait, people):
+    questions = wait.get("questions") if isinstance(wait, dict) else None
+    if not isinstance(questions, list) or len(questions) != len(people):
+        return False
+    matched = set()
+    for row in questions:
+        if not isinstance(row, dict) or row.get("actor_id") not in people:
+            return False
+        choices = row.get("options")
+        if not isinstance(choices, list) or not (choices or open_answer_reason(row.get("reason"))):
+            return False
+        if len(choices) > 4 or any(not isinstance(choice, str) or not choice.strip() or len(choice) > 200
+                                   for choice in choices):
+            return False
+        matched.add(row["actor_id"])
+    return len(matched) == len(people)
 
 
 def _ends_with_alternatives(body):
@@ -1994,8 +2021,13 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                     self.refuse("INVALID_ARGUMENT", "--option and --default take nonempty text of up to 200 characters. Nothing was sent.")
             if options.go_ahead is not True:
                 options.go_ahead = False
-        if options.asks is not None and options.go_ahead is None:
-            self.refuse("GO_AHEAD_REQUIRED", "An Ask explicitly chooses --go-ahead or --no-go-ahead; nothing was sent")
+        if options.open_answer is not None:
+            if (options.asks is None or options.decide is not None or choice_flags
+                    or options.go_ahead is True or options.ask_wait is not None
+                    or not open_answer_reason(options.open_answer)):
+                self.refuse("INVALID_ARGUMENT", "Use --open-answer with --asks to a person and a reason of up to "
+                            "300 characters, without choices, --decide, --go-ahead or --ask-wait. Nothing was sent.")
+            options.go_ahead = False
         if options.asks is None and options.go_ahead is not None:
             self.refuse("INVALID_ARGUMENT", "--go-ahead and --no-go-ahead belong to --asks; nothing was sent")
         named = options.asks if options.asks is not None else options.tells
@@ -2004,6 +2036,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             flag = "--asks" if options.asks is not None else "--tells"
             self.refuse("INVALID_ARGUMENT", "%s names who it is to (%s A,B), and these name nobody; nothing was sent" % (flag, flag))
         operation = self.operation_of()
+        saved_request = operation and (self.outbox() / (operation + ".request.json")).exists()
         if options.mail_delivery and options.text != "-":
             self.refuse("INVALID_ARGUMENT", "--mail-delivery reads JSON from stdin using -")
         body = self.text()
@@ -2027,7 +2060,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 if lead is not None:
                     decision_question = _first_decision_question(args["body"][lead:])
             if decision_question is None:
-                self.refuse("DECISION_QUESTION_REQUIRED", "Put the decision question first after any bold TL;DR. Nothing was sent.")
+                self.refuse("DECISION_QUESTION_REQUIRED", "If you use a bold opening, give it one sentence and "
+                            "put the decision question immediately after it. Otherwise start with the question. Nothing was sent.")
             decision_people = self.human_addressees(addressees)
             if set(decision_people) != set(addressees):
                 self.refuse("INVALID_ARGUMENT", "--decide asks named people. Nothing was sent.")
@@ -2037,7 +2071,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             args["no_decision"] = options.no_decision
         # Saved requests keep their original payload and are checked by command().
         if (options.tells is not None and options.no_decision is None and decision_in_tell(args["body"])
-                and not (operation and (self.outbox() / (operation + ".request.json")).exists())):
+                and not saved_request):
             people = self.human_addressees(addressees)
             if people and decision_in_tell(args["body"], people):
                 self.refuse("CONFIRM_TELL_INTENT", "Is this a decision for the recipient? Use --decide with the question first, "
@@ -2048,6 +2082,20 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 args["ask_wait"] = json.loads(options.ask_wait)
             except (ValueError, TypeError):
                 self.refuse("INVALID_ARGUMENT", "--ask-wait needs a JSON object; nothing was sent")
+            if saved_request and options.asks is not None and options.go_ahead is None:
+                options.go_ahead = False
+        people = decision_people
+        if options.asks is not None and not options.go_ahead and not saved_request:
+            if people is None:
+                people = self.human_addressees(addressees)
+            if options.open_answer is not None and not people:
+                self.refuse("INVALID_ARGUMENT", "--open-answer belongs to an agent Ask to a person. Nothing was sent.")
+            if people and not options.option and options.open_answer is None:
+                if not _wait_has_answer_paths(args.get("ask_wait"), people):
+                    self.refuse_ask_choices(people, args["body"])
+                options.go_ahead = False
+        if options.asks is not None and options.go_ahead is None:
+            self.refuse("GO_AHEAD_REQUIRED", "An Ask explicitly chooses --go-ahead or --no-go-ahead; nothing was sent")
         self.reply_choice(args)
         if options.attach and options.reply_to and self.view("capabilities", {})["actor_kind"] == "agent":
             # Refuse invalid passage requests before publishing attachment bytes.
@@ -2085,17 +2133,16 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             args["attachments"] = self.attach()
         if options.asks is not None and options.ask_wait is None:
             # Uploads can outlast an edit to the cover. Read its revision once the files are ready.
-            self.default_ask_wait(args, operation, choice_flags, decision_question, decision_people, closes=closes)
-        wait = args.get("ask_wait")
-        questions = wait.get("questions") if isinstance(wait, dict) else None
-        if options.asks is not None and not options.go_ahead and isinstance(questions, list) and questions and all(
-                isinstance(row, dict) and row.get("options") == [] for row in questions):
-            self.out.problem("This Ask has no buttons. Add --option TEXT and --default TEXT to offer choices.")
-        if options.reply_to and not self.out.as_json and (operation is None or
-                not (self.outbox() / (operation + ".request.json")).exists()):
+            self.default_ask_wait(args, operation, choice_flags, decision_question, people, closes=closes)
+        if options.reply_to and not self.out.as_json and not saved_request:
             self.post_edit_hint({"topic_id": options.topic, "reply_to": options.reply_to})
         sending_at = time.time_ns() // 1_000_000
         result = self.command("message.post", {"topic_id": options.topic}, args, operation=operation)
+        wait = args.get("ask_wait")
+        if not saved_request and wait and any(row["options"] for row in wait["questions"]):
+            count = _ask_count(args["body"])
+            if count > 1:
+                self.out.warning("This Ask has %d questions or numbered items. Ask one question at a time." % count)
         held = result.get("blocks")
         self.out.plain("posted %s in %s (%s deliveries queued)%s" % (result["message_id"], result["topic"]["id"], result["delivery"]["queued"],
                                                                      "; it holds %s %s until it is answered" % (held["kind"], held["ref"]) if held else ""))
@@ -2113,6 +2160,32 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                         self.out.problem("The verdict was recorded. Audit copy cleanup: %s" % error)
         self.post_cover_hint(result["message_id"], args["body"], sending_at)
         self.post_edit_hint({"message_id": result["message_id"]})
+
+    def refuse_ask_choices(self, people, body):
+        starts_with = "Not sent. Give %s something to press." % ", ".join(people)
+        lines = [starts_with]
+        count = _ask_count(body)
+        if count > 1:
+            lines.append("This Ask has %d questions or numbered items. Ask one question at a time." % count)
+        options = self.options
+        if options.reply_to:
+            example = "aim-next reply %s --quote 'PASSAGE'" % shlex.quote(options.reply_to)
+            lines.append("Replace PASSAGE with an exact quote from the message.")
+        else:
+            example = "aim-next post %s" % shlex.quote(options.topic)
+            reason = options.divergence_reason or "REASON FOR A NEW SUBJECT"
+            example += " --divergence-reason " + shlex.quote(reason)
+        lines.extend([
+            "Fill in the choices and the default. Keep your other flags and write your question on stdin.",
+            "%s --asks %s --option '' --option '' --default '' -" % (example, shlex.quote(options.asks)),
+            "The person can always press Other… and write their own answer.",
+            'Use --open-answer "REASON" when only the person can supply the answer, such as a name or number.',
+        ])
+        self.out.raw(_attempt("CHOICES_NEEDED", "\n".join(lines)))
+        self.out.problem("CHOICES_NEEDED: " + lines[0])
+        for line in lines[1:]:
+            self.out.problem(line)
+        raise Failed(2)
 
     def choice_advisory(self, body, ask_wait):
         # Core accepts this metadata only on public agent Asks to people.
@@ -2176,7 +2249,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         self.out.problem("Replace TEXT with a passage from the Ask, or use --without-quote with your reason.")
         self.out.problem("For a new subject, supply --divergence-reason with a fresh operation.")
 
-    def default_ask_wait(self, args, operation, choice_flags, decision_question, decision_people, *, closes):
+    def default_ask_wait(self, args, operation, choice_flags, decision_question, people, *, closes):
         """Keep ordinary CLI asks usable without inventing choices or promises.
 
         The outbox pins derived cover metadata just as it pins the writing.
@@ -2202,10 +2275,19 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                              != (self.options.option, self.options.default, closes)
                              for row in questions))):
                     self.refuse("OPERATION_PAYLOAD_MISMATCH", "Operation %s already names different Ask choices. Nothing was sent." % operation)
+                reason = self.options.open_answer
+                if not self.options.go_ahead and not self.options.option and questions:
+                    for row in questions:
+                        previous_reason = row.get("reason")
+                        saved_reason = previous_reason if open_answer_reason(previous_reason) else None
+                        if reason != saved_reason:
+                            self.refuse("OPERATION_PAYLOAD_MISMATCH", "Operation %s already names a different open "
+                                        "answer reason. Nothing was sent." % operation)
                 if wait is not None:
                     args["ask_wait"] = wait
                 return
-        people = decision_people if decision_people is not None else self.human_addressees(args["addressees"])
+        if people is None:
+            people = self.human_addressees(args["addressees"])
         if not people:
             if choice_flags:
                 self.refuse("INVALID_ARGUMENT", "--option and --default belong to an agent Ask to a person. Nothing was sent.")
@@ -2217,11 +2299,13 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         text = decision_question or _ask_wait_text(args["body"])
         options, default = self.options.option, self.options.default
         reason = None
-        if not options and default is None:
-            reason = "No choices or default were supplied; waiting for your response."
+        if self.options.open_answer is not None:
+            reason = self.options.open_answer
+        elif not options and default is None:
+            reason = NO_CHOICES_OR_DEFAULT
         elif not options:
             reason = ("Uses the go-ahead buttons." if self.options.decide is not None
-                      else "No choices were supplied; waiting for your response.")
+                      else NO_CHOICES)
         elif default is None:
             reason = "No default was supplied."
         closing_choice = {"closes": closes} if closes is not None else {}
