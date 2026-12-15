@@ -247,8 +247,8 @@ retry the same operation. Drop uses `knowledge.dismiss_proposed`.
 Start with `aim-next wiki mine` to find each Learns Wiki you keep.
 On each wake, read its Home with `aim-next --json know research WIKI`.
 Check that you are a member and the header's `research_agent_id` is your
-actor ID. If the Wiki is paused, record nothing, post nothing, and keep
-your usual next wake schedule. Otherwise read `aim-next --json wiki show WIKI`
+actor ID. If the Wiki is paused, wait for its cadence to resume.
+Otherwise read `aim-next --json wiki show WIKI`
 and use the optional research instructions in its `keeps` field to guide
 the run. While a section is partial, read on with its `next_cursor` until
 the section is complete.
@@ -273,9 +273,8 @@ proposal answers a specific open question. For an already current answer, use
 `know link ANSWER --answers QUESTION`. Propose new questions with a
 short reason for Frontier.
 
-Use `wiki ran WIKI` at the end of the run. Schedule your next wake one
-day later for nightly, seven days later for weekly, and leave it
-unscheduled for “When I ask.” For the weekly digest, Ask in the Wiki
+Use `wiki ran WIKI` at the end of the run. The runner schedules wakes
+for nightly and weekly Wikis at 3 AM Pacific. For the weekly digest, Ask in the Wiki
 topic with `--subject wiki:WIKI_ID`. Write “N facts recorded, N new
 questions, N contested. Anything to correct?” Give the person three
 options for Looks good (default), Review contested, and Pause research.
@@ -527,6 +526,22 @@ A repeat returns the existing receipt. `knowledge_wiki`,
 they add `read`, which is true once Core has handed the Tell's words to that
 keeper. Compare `last_run_ms` with `told_ms` to see whether the Wiki ran
 since that Tell.
+
+New Records Wikis default to nightly. An existing Records Wiki with a
+keeper and a null cadence also runs nightly. Weekly wakes start one week
+after the first Tell on the same weekday. When the runner first registers
+an existing Wiki, it schedules its first strictly future slot. A delayed
+runner makes at most one catch-up Tell, then resumes the normal cadence.
+Scheduled Tells come from Theseus. If the latest Tell for the current
+keeper is still unread, the runner skips that slot. Reading the Tell
+allows the next scheduled wake even if a run was never recorded.
+
+The `knowledge_research` header includes nullable UTC millisecond
+timestamps `next_due_ms` and `paused_ms`. Setting cadence to `paused`
+saves the time and prior cadence. To resume, pass `resume_cadence: true`
+to `wiki.update` with the current topic revision. A Wiki paused before
+the runner supported cadence has a null pause date. Resuming one of
+those Wikis defaults to nightly for Records and weekly for Learns.
 
 `knowledge_wiki_setup` takes a readable `topic_id` in an outcome the reader
 can access. It returns `instance_id`, `topic_id`, `can_create`,
