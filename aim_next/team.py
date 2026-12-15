@@ -6,10 +6,11 @@ import json
 import re
 from collections import OrderedDict
 from hashlib import sha256
-from heapq import nsmallest
+from heapq import nlargest, nsmallest
 from secrets import token_urlsafe
 from threading import Lock
 
+from . import reply_passages
 from .agent_roles import AGENT_ROLES, RESOLVED_ROLES
 from .ask_choice_views import ask_rows
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
@@ -19,10 +20,10 @@ from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page
 from .covers import dossier_question_ids
 from .delivery import _now_ms
 from .dossier_feed import addressed_open_roots, dossier_title, public_open_roots
-from .for_you_checks import check_confirmations, checking_key, checking_records, wait_order
+from .for_you_checks import check_confirmations, checking_key, checking_records, pending_checks, wait_order
 from .for_you_releases import acknowledge_release, release_notice_words, release_notices
 from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
-from .message_edit import edited, mark, plain, revision, withheld, words
+from .message_edit import current_words, edited, mark, plain, revision, withheld, words
 from .outcome_asks import record_asks_read
 from .outcome_end import ENDED
 from .removal import ACTIVE, VISIBLE
@@ -31,6 +32,7 @@ from .stacks import StackRoots, current_acts
 from .standing_conversation import excerpt
 from .team_outputs import TeamOutputs
 from .topic_preview import OPENING_CHARS, opening
+from .whispers import VISIBLE as WHISPER_VISIBLE
 from .work import work_by_topic
 
 
@@ -108,6 +110,46 @@ CARD_POSTS = (
     " WHERE m.seq IN (SELECT value FROM json_each(?))")
 
 
+# Each topic/agent pair seeks at most two eligible sequences. Merge those
+# candidates before fetching any bodies, even for an outcome with long topics.
+CARD_MESSAGE_LIMIT = 2
+_CARD_MESSAGE_DETAIL = (
+    "SELECT newest.rank,m.id,m.topic_id,m.author_id,m.sent_ms,substr(CAST(t.title AS BLOB),1,1025) AS title,"
+    + revision("m") + " AS revision," + words("m", plain=True) + " AS body "
+    "FROM newest CROSS JOIN messages m ON m.seq=newest.seq CROSS JOIN topics t ON t.id=m.topic_id "
+    "WHERE newest.rank<=:count"
+)
+
+
+def card_message_query(by_topic):
+    location = "t.id=:topic" if by_topic else "t.workspace_id=:workspace"
+    topics = "topics t" if by_topic else "topics t INDEXED BY workspace_topics"
+    return """
+        WITH readable_topics AS MATERIALIZED (
+            SELECT t.id FROM """ + topics + """
+            CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1 ON w.id=t.workspace_id
+            WHERE """ + location + " AND " + READABLE + """
+        ), newest AS MATERIALIZED (
+            SELECT row_number() OVER (PARTITION BY requested.value ORDER BY found.value DESC) AS rank,
+                   found.value AS seq
+            FROM readable_topics CROSS JOIN json_each(:agents) requested
+            CROSS JOIN json_each((
+                SELECT json_group_array(seq) FROM (
+                    SELECT m.seq FROM messages m INDEXED BY public_actor_writing
+                    WHERE m.topic_id=readable_topics.id AND m.author_id=requested.value
+                      AND m.private_to IS NULL AND """ + WHISPER_VISIBLE + " AND " + ACTIVE + """
+                      AND NOT EXISTS (SELECT 1 FROM message_withdrawals d WHERE d.message_id=m.id)
+                    ORDER BY m.seq DESC LIMIT :count
+                )
+            )) found
+        )
+        """ + _CARD_MESSAGE_DETAIL
+
+
+CARD_MESSAGES_BY_OUTCOME = card_message_query(False)
+CARD_MESSAGES_BY_TOPIC = card_message_query(True)
+
+
 # Start at this agent's active participation rows. Use the same visibility
 # and public writing predicate as the existing agent page's written topics.
 # A new activation has a precise position. Earlier memberships use the
@@ -165,9 +207,9 @@ def agent_topic_page(cursor, keys, cap):
     return [key[0] for key in page], {"snapshot": snapshot, "next_cursor": next_cursor}
 
 
-def card_first_line(body, *, limit=OPENING_CHARS):
+def card_first_line(body, *, limit=OPENING_CHARS, source_limit=None):
     for line in (body or "").splitlines():
-        line = CARD_MENTIONS.sub("", line.strip())
+        line = CARD_MENTIONS.sub("", line.strip()[:source_limit])
         text, truncated = opening(line, limit=limit)
         if text:
             return text, truncated
@@ -983,6 +1025,69 @@ class Team(TeamOutputs):
                 if turn is not None:
                     cards[member["id"]]["working_in"] = self._team_card_where(db, thread, turn["turn_id"])
         return {"instance_id": self.instance_id, "items": list(cards.values())}
+
+    def _view_workspace_team_card_messages(self, db, actor, args):
+        workspace = _identifier(args.get("workspace_id"), "workspace_id")
+        actor_ids, allow_missing = self._team_batch_ids(args, LIMITS["team_card_message_agents"])
+        members = self._team_card_members(db, actor, workspace, actor_ids, allow_missing=allow_missing)
+        topic = _identifier(args["topic_id"], "topic_id") if "topic_id" in args else None
+        if topic is not None and db.execute("SELECT 1 FROM topics WHERE id=? AND workspace_id=?",
+                                            (topic, workspace)).fetchone() is None:
+            raise Refusal("FORBIDDEN", "Open the Agents grid from a topic on its Team")
+        cards = {row["id"]: {"actor_id": row["id"], "asks_you": {"count": 0, "items": []}, "latest": []}
+                 for row in members}
+        if cards:
+            with record_asks_read(db):
+                self._team_card_asks(db, actor, workspace, cards)
+            query = CARD_MESSAGES_BY_OUTCOME if topic is None else CARD_MESSAGES_BY_TOPIC
+            latest = {identity: [] for identity in cards}
+            for row in db.execute(query, {"workspace": workspace, "topic": topic,
+                                          "agents": _json(list(cards)), "actor": actor, "count": CARD_MESSAGE_LIMIT}):
+                text, _ = card_first_line(row["body"], source_limit=1024)
+                entry = {"message_id": row["id"], "topic_id": row["topic_id"], "topic_title": _prefix(row["title"])[0],
+                         "sent_ms": row["sent_ms"], "excerpt": mark(row["id"], row["revision"], text)}
+                latest[row["author_id"]].append((row["rank"], entry))
+            for identity, rows in latest.items():
+                cards[identity]["latest"] = [entry for _, entry in sorted(rows)]
+        return {"instance_id": self.instance_id, "items": list(cards.values())}
+
+    def _team_card_asks(self, db, reader, workspace, cards):
+        candidates = [
+            (dossier, author, source, wait)
+            for dossier, authors, _ in self._waiting_dossiers(db, reader, workspace_id=workspace, public_only=True,
+                                                              ask_authors=list(cards))
+            for author, entries in authors.items() for source, wait, _ in entries.values()
+        ]
+        checking = pending_checks(db, reader, {wait["ask_id"] for _, _, _, wait in candidates})
+        asks = {identity: [] for identity in cards}
+        for dossier, author, source, wait in candidates:
+            if wait["ask_id"] not in checking:
+                asks[author].append((dossier, source, wait))
+
+        titles = {}
+        for author, rows in asks.items():
+            summary = cards[author]["asks_you"]
+            summary["count"] = len(rows)
+            for dossier, source, prompt in nlargest(CARD_MESSAGE_LIMIT, rows, key=lambda row: row[1]["seq"]):
+                topic_id = dossier["topic_id"]
+                if topic_id not in titles:
+                    title = db.execute("SELECT substr(CAST(title AS BLOB),1,1025) FROM topics WHERE id=?",
+                                       (topic_id,)).fetchone()[0]
+                    titles[topic_id] = _prefix(title)[0]
+                wait = self._team_wait_row(db, reader, source, prompt, None, for_you=True)
+                if "edited_ms" not in wait:
+                    wait["text"] = prompt.get("text") or wait["text"]
+                wait["text"] = wait["text"][:280]
+                if "edited_ms" in wait:
+                    basis = reply_passages.read(db, source["id"])
+                    if basis is not None:
+                        prefix = reply_passages.prefix(basis)
+                        text, _, _ = current_words(
+                            db, source["id"], lambda body: " ".join(body.removeprefix(prefix)[:280].split()))
+                        wait["text"] = text or "Open the message"
+                summary["items"].append({"root_id": dossier["message_id"], "message_id": source["id"],
+                                         "topic_id": topic_id, "topic_title": titles[topic_id],
+                                         "sent_ms": source["sent_ms"], "wait": wait})
 
     def _view_workspace_team_agent_topics(self, db, actor, args):
         workspace = _identifier(args.get("workspace_id"), "workspace_id")
