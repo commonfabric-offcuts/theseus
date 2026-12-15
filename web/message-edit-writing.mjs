@@ -16,6 +16,7 @@
 // it. Only "Save mine" after a conflict makes a new operation, on the newer base.
 import { isBusy, unconfirmed } from './api.mjs';
 import { editImageStorage, MessageEditImages } from './message-edit-images.mjs';
+import { proseNames } from './at-names.mjs';
 
 const copy = structuredClone;
 const integer = n => Number.isSafeInteger(n) && n >= 1;
@@ -44,17 +45,19 @@ export const HOLD_MS = 120000;
 const startFailure = words => Error(`Edit could not start: ${words}`);
 
 export class MessageEditWriting {
-  // message: { id, revision, body, attachments } as the Reader shows it.
+  // message: the Reader's words, revision and previously addressed names.
   // read(): the message's latest saved words, { revision, body }.
   // authority(): the runtime authority each envelope is fenced on.
   // timers: setTimeout, clearTimeout and now, for the draft's debounce and the renewal's 30 seconds.
   constructor({ message, bootstrap, api, store, read, authority = () => bootstrap.authority, changed = () => {}, timers = realTimers,
-    holdMs = HOLD_MS, saveDelayMs = 450, maxSaveDelayMs = 2000, imageRegistry = null }) {
+    holdMs = HOLD_MS, saveDelayMs = 450, maxSaveDelayMs = 2000, imageRegistry = null, members = [] }) {
     if (typeof message?.id !== 'string' || typeof message.body !== 'string') throw Error('Edit needs the message as the Reader shows it.');
     Object.assign(this, { message: copy(message), bootstrap, api, store, read, authority, changed, timers, holdMs, saveDelayMs, maxSaveDelayMs });
     this.images = imageRegistry && store.images ? new MessageEditImages(this, imageRegistry) : null;
     this.base = { revision: revisionOf(message), body: message.body, ...(this.images ? { attachments: this.message.attachments ?? [] } : {}) };
     this.value = message.body; this.pending = null; this.conflict = null; this.result = null;
+    this.members = members;
+    this.doNotAsk = false;
     this.state = 'editing'; this.error = null; this.readOnly = false; this.journalError = null;
     this.sending = null; this.closed = false; this.serial = Promise.resolve();
     // The session: this device's holder, the session revision Core last confirmed, the words Core last confirmed
@@ -74,6 +77,25 @@ export class MessageEditWriting {
   get existingAttachments() { return this.base.attachments ?? this.message.attachments ?? []; }
   get empty() { return !this.value.trim() && !this.existingAttachments.length && !this.images?.refs.length; }
   get dirty() { return this.value !== this.base.body || Boolean(this.images?.refs.length); }
+  get newAgents() {
+    const base = this.conflict ? this.conflict.body : this.base.body;
+    if (typeof base !== 'string' || !this.members.length) return [];
+    const previous = new Set([
+      ...proseNames(base, this.members), ...this.message.addressees ?? [],
+      ...this.message.added_edit_asks ?? [], ...this.conflict?.added_edit_asks ?? [],
+    ]);
+    const mentioned = new Set(proseNames(this.value, this.members));
+    const agents = new Map(this.members.filter(member => member.kind === 'agent').map(member => [member.id, member]));
+    return [...mentioned].filter(id => agents.has(id) && !previous.has(id))
+      .slice(0, this.bootstrap.limits?.recipients ?? 32).map(id => agents.get(id));
+  }
+  async toggleAsk() {
+    if (this.closed || this.over || this.pending || this.readOnly || this.message.whisper) return;
+    this.doNotAsk = !this.doNotAsk;
+    this.notify();
+    await this.persist().catch(() => {});
+    this.notify();
+  }
   // Core has confirmed the words in the field.
   get confirmed() { return this.value === this.kept && !this.elsewhere && !this.draftClosed; }
   // Draft saves go while this device holds an open session it can write to.
@@ -84,7 +106,8 @@ export class MessageEditWriting {
   notify() { this.changed(this); }
   snapshot() {
     return { v: 1, binding: this.binding, base: this.base, value: this.value, pending: this.pending, conflict: this.conflict,
-      holder: this.holder, session_revision: this.sessionRevision, kept: this.kept, closing: null };
+      holder: this.holder, session_revision: this.sessionRevision, kept: this.kept, closing: null,
+      ...(this.doNotAsk ? { doNotAsk: true } : {}) };
   }
   // The device copy, one write after another. It stays while the edit is unended, so a reload rejoins its session.
   persist(row = null) {
@@ -111,6 +134,7 @@ export class MessageEditWriting {
     if (held) {
       if (held.v !== 1 || JSON.stringify(held.binding) !== JSON.stringify(this.binding)) throw Error('The kept edit belongs to another message.');
       this.holder = typeof held.holder === 'string' ? held.holder : null;
+      this.doNotAsk = held.doNotAsk === true;
       // A close that got no answer goes first (start). An abandoned Edit keeps its unconfirmed writing beside it.
       if (typeof held.closing === 'string') this.closing = held.closing;
       if (typeof held.value === 'string') {
@@ -173,6 +197,8 @@ export class MessageEditWriting {
     this.sessionRevision = r.session_revision; this.lastRenewal = this.timers.now();
     if (integer(r.hold_ms)) this.holdMs = r.hold_ms;
     this.started = true; this.elsewhere = false; this.draftClosed = false;
+    if (Array.isArray(r.mention_members)) this.members = r.mention_members;
+    if (Array.isArray(r.added_edit_asks)) this.message.added_edit_asks = r.added_edit_asks;
     // Words on this device that Core has not confirmed, or that differ from their base, open as they are, with
     // their base; otherwise the field opens on Core's draft and its base.
     const deviceWords = this.fromDevice && (this.pending || this.images?.hasImages || this.value !== this.kept || this.value !== this.base.body);
@@ -308,6 +334,8 @@ export class MessageEditWriting {
       this.error = receipt?.status === 'rejected' ? receipt.error?.message ?? null : null; this.settle(null); this.notify(); return null;
     }
     this.elsewhere = false; this.draftClosed = false; this.error = null;
+    if (Array.isArray(receipt.result.mention_members)) this.members = receipt.result.mention_members;
+    if (Array.isArray(receipt.result.added_edit_asks)) this.message.added_edit_asks = receipt.result.added_edit_asks;
     this.sessionRevision = receipt.result.session_revision; this.lastRenewal = this.timers.now();
     this.settle(receipt.result.session_revision);
     this.notify();
@@ -316,6 +344,8 @@ export class MessageEditWriting {
   envelope() {
     const { authority_id, authority_epoch } = this.authority();
     const args = { body: this.value };
+    const asks = !this.doNotAsk && !this.message.whisper ? this.newAgents.map(({ id }) => id) : [];
+    if (asks.length) args.asks = asks;
     if (typeof this.holder === 'string') args.holder = this.holder;
     if (this.images?.refs.length) args.attachments = [...this.existingAttachments.map(({ id }) => ({ id })), ...this.images.refs];
     return { v: 1, instance_id: this.bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'message.edit',
@@ -374,6 +404,7 @@ export class MessageEditWriting {
       const appended = sent.args.attachments;
       this.result = { revision: result.revision, edited_ms: result.edited_ms ?? null, body: sent.args.body,
         imagesAdded: Boolean(appended?.length),
+        added_edit_asks: [...new Set([...this.message.added_edit_asks ?? [], ...result.asked ?? []])],
         attachments: appended ? this.images?.confirmedAttachments(appended) : this.base.attachments };
       this.pending = null;
       // The holder's Save closed the session in Core. Otherwise this page closes it, unless another device holds
@@ -391,6 +422,7 @@ export class MessageEditWriting {
       try { latest = await this.read(); } catch { /* shown without the saved words */ }
       const revision = latest?.revision ?? receipt.error.current_versions?.message_revision ?? null;
       this.conflict = { revision, body: typeof latest?.body === 'string' ? latest.body : null,
+        ...(latest?.added_edit_asks ? { added_edit_asks: latest.added_edit_asks } : {}),
         ...(this.images && latest ? { attachments: latest.attachments } : {}) };
       this.state = 'conflict';
     } else {
@@ -426,6 +458,8 @@ export class MessageEditWriting {
     if (!Number.isSafeInteger(this.conflict.revision) ||
         (mine && this.images?.hasImages && !Array.isArray(this.conflict.attachments))) return null;
     this.base = { revision: this.conflict.revision, body: this.conflict.body ?? this.base.body };
+    if (Array.isArray(this.conflict.added_edit_asks)) this.message.added_edit_asks = this.conflict.added_edit_asks;
+    if (this.conflict.body === null) this.members = [];
     if (this.images && this.conflict.attachments) this.base.attachments = this.conflict.attachments;
     this.conflict = null;
     if (!mine) { this.value = this.base.body; await this.end('discarded'); return null; }
@@ -469,6 +503,7 @@ export class MessageEditWriting {
     this.over = true; this.cancelDraft(); this.images?.stop();
     const keep = Boolean(this.pending) || (this.dirty && this.value !== this.kept);
     let row = keep || this.images?.hasImages || (keepDraft && this.dirty) ? { ...this.snapshot(), holder: null, session_revision: null, kept: null } : null;
+    if (!row && this.doNotAsk) row = { v: 1, binding: this.binding, doNotAsk: true };
     if (this.started && typeof this.holder === 'string' && !this.elsewhere) {
       const operation = crypto.randomUUID();
       if ((await this.sendClose(operation)).outcome === 'unanswered') row = { ...(row ?? { v: 1, binding: this.binding }), holder: this.holder, closing: operation };

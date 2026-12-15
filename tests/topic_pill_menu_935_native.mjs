@@ -174,49 +174,23 @@ async function check(device) {
 
     await open(carbon);
     await whisperDraft('carbon', 'A draft to review before sending.', 'agent-a', true);
-    const multiple = '@carbon @Lin Now tell both people.';
-    await writing.fill(multiple);
-    await who.filter({ hasText: /^Tell carbon and Lin · everyone here/ }).waitFor();
-    const tellNotice = sheet.locator('#inline-notice').filter({ hasText: '@Lin makes this a Tell that everyone in the topic sees. Remove @Lin to keep whispering carbon, or choose Tell everyone.' });
-    await tellNotice.waitFor();
-    assert.equal(await sheet.locator('#inline-send').isDisabled(), true);
+    const privateNames = '@carbon @Lin This can stay private.';
+    await writing.fill(privateNames);
+    await who.filter({ hasText: /^Whisper to carbon · only you two/ }).waitFor();
+    assert.equal(await sheet.locator('#inline-send').isDisabled(), false);
     assert.equal(await sheet.locator('#inline-send .send-word').textContent(), 'Whisper');
     assert.equal(await sheet.locator('#inline-design').isVisible(), false);
     assert.ok(await writing.evaluate(field => field.classList.contains('whispering')));
-    await page.screenshot({ path: join(output, 'desktop-confirm-tell.png') });
-    await writing.fill('@carbon Now tell both people.');
-    await tellNotice.waitFor({ state: 'hidden' });
-    await who.filter({ hasText: /^Whisper to carbon · only you two/ }).waitFor();
-    await sheet.locator('#inline-send:enabled').waitFor();
-    await writing.fill(multiple);
-    await tellNotice.waitFor();
-    const confirm = tellNotice.getByRole('button', { name: 'Tell everyone', exact: true });
-    const unsolicited = [];
-    const observe = request => {
-      if (request.url().endsWith('/api/command') && ['submission.prepare', 'message.send'].includes(request.postDataJSON()?.kind)) {
-        unsolicited.push(request);
-      }
-    };
-    page.on('request', observe);
-    try {
-      await writing.press('Meta+Enter');
-      await tellNotice.waitFor();
-      await who.focus();
-      await page.keyboard.press('Shift+Tab');
-      await confirm.and(page.locator(':focus')).waitFor();
-      await page.keyboard.press('Enter');
-      await tellNotice.waitFor({ state: 'hidden' });
+    await page.screenshot({ path: join(output, 'desktop-whisper-prose-names.png') });
+    await sendWhisper('agent-a', privateNames);
 
-      await writing.fill('@carbon Now tell both people.');
-      await who.click();
-      await sheet.locator('#inline-intent-row [data-intent="whisper"]').click();
-      await sheet.locator('#inline-who-done').click();
-      await writing.fill(multiple);
-      await confirm.waitFor();
-      await confirm.press('Space');
-      await tellNotice.waitFor({ state: 'hidden' });
-      assert.equal(unsolicited.length, 0, 'confirming the audience and the blocked send shortcut do not publish writing');
-    } finally { page.off('request', observe); }
+    await open(carbon);
+    await whisperDraft('carbon', 'Choose to send publicly.', 'agent-a', true);
+    await writing.fill('@carbon @Lin Now tell both people.');
+    await who.click();
+    await sheet.locator('#inline-intent-row [data-intent="tell"]').click();
+    await sheet.locator('#inline-who-done').click();
+    await who.filter({ hasText: /^Tell carbon and Lin · everyone here/ }).waitFor();
     const [tellPreparation, tellPublication] = await Promise.all([
       command('submission.prepare'), command('message.send'), sheet.locator('#inline-send').click(),
     ]);
@@ -252,25 +226,13 @@ async function check(device) {
     const withMention = '@carbon ' + body;
     await writing.fill(withMention);
     await escape(sheet);
-    const notice = page.locator('#inline-notice');
     await open(lin);
-    await row('Whisper Lin…').click();
-    await notice.filter({ hasText: 'This draft starts with @carbon. Remove it to whisper Lin.' }).waitFor();
-    assert.equal(await writing.inputValue(), withMention, 'the menu leaves conflicting leading addressing intact');
-    await who.filter({ hasText: /^Ask carbon ·/ }).waitFor();
-    await escape(sheet);
-    await notice.waitFor({ state: 'hidden' });
-    await open(lin);
-    await row('Whisper Lin…').click();
-    await notice.filter({ hasText: 'This draft starts with @carbon.' }).waitFor();
-    await writing.fill(body);
-    await notice.waitFor({ state: 'hidden' });
-    await escape(sheet);
-    await open(lin);
-    await whisperDraft('Lin', body, 'visitor-person', false);
-    await notice.waitFor({ state: 'hidden' });
+    await whisperDraft('Lin', withMention, 'visitor-person', false);
+    assert.equal(await writing.inputValue(), withMention);
+    await who.filter({ hasText: /^Whisper to Lin · only you two/ }).waitFor();
+    assert.equal(await sheet.locator('#inline-notice').isVisible(), false);
     await page.screenshot({ path: join(output, 'desktop-whisper-retargeted-draft.png') });
-    await sendWhisper('visitor-person', body);
+    await sendWhisper('visitor-person', withMention);
 
     await open(lin);
     assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),
@@ -325,7 +287,7 @@ async function check(device) {
     await open(relay);
     assert.equal(await relay.getAttribute('data-visiting'), '');
     assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),
-      ['Ask Relay…', 'Whisper Relay…', 'Open its page', 'Add to topic']);
+      ['Ask Relay…', 'Whisper Relay…', 'Open its page', 'Have Relay follow this topicIt reads every message here, which uses more of its allowance.']);
     await whisperDraft('Relay', 'A private note to the visiting agent.', 'relay', true);
     const rosterView = /\/api\/view(?:\?|$)/;
     let releaseRoster;
@@ -361,7 +323,7 @@ async function check(device) {
     await page.locator('body[data-ready=true]').waitFor();
     await open(relay);
     assert.equal(await relay.getAttribute('data-visiting'), '', 'whispering does not add the visitor to the topic');
-    await change(row('Add to topic'), 'relay', true);
+    await change(menu.getByRole('menuitem', { name: /^Have Relay follow this topic/u }), 'relay', true);
     await page.waitForFunction(() => !document.querySelector('button[data-topic-agent="relay"]')?.hasAttribute('data-visiting'));
     await open(people.getByRole('button', { name: 'Tony', exact: true }));
     assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Copy @name']);

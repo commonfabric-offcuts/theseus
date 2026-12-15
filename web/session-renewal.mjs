@@ -34,7 +34,11 @@ export class SessionRenewal {
       const deadline = new Deadline(options.passiveSession ? 5000 : 10000, 'The session check did not finish.');
       const abort = () => deadline.controller.abort();
       signal?.addEventListener('abort', abort, { once: true });
-      this.running = deadline.bound(this.read({ ...options, signal: deadline.signal })).catch(error => {
+      const connection = this.api.connectionFence;
+      this.running = deadline.bound(this.read({ ...options, signal: deadline.signal })).then(result => {
+        if (result) this.api.connectionAnswered?.(this.bootstrap, connection);
+        return result;
+      }).catch(error => {
         if (!deadline.signal.aborted) throw error;
         return null;
       }).finally(() => {
@@ -60,7 +64,7 @@ export class SessionRenewal {
     let token, html;
     try {
       const response = await this.fetcher('/', { credentials: 'same-origin', cache: 'no-store', signal,
-        ...(passiveSession ? { headers: { 'X-AIM-Session-Check': 'passive' } } : {}) });
+        headers: { 'X-AIM-Session-Check': passiveSession ? 'passive' : 'active' } });
       if (!response.ok) return null;
       html = await response.text();
       token = sessionIn(html);

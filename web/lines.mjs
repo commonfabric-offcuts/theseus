@@ -28,12 +28,18 @@ export const lineText = what => [...new Set(parts(what).filter(words).map(part =
 // Each connection line until something answers after its latest failure: what
 // it says, and when that failure was.
 const connection = new Map();
+// A line with persistent status text and controls can repaint its own
+// contents while sharing the visibility and dismissal of the other lines.
+export function showLineVisibility(element, visible, { dismissible = true } = {}) {
+  element.hidden = !visible;
+  if (dismissible) finishPageNotice(element);
+}
+
 const paint = (element, given) => {
   const controls = given.filter(part => !words(part));
   element.textContent = lineText(given);
   if (controls.length) element.append(' ', ...controls);
-  element.hidden = !given.length;
-  finishPageNotice(element);
+  showLineVisibility(element, given.length > 0);
 };
 const settle = (element, { given, at }) => {
   if (answeredAfter(at)) connection.delete(element);

@@ -300,6 +300,15 @@ human owner on its anchor outcome; a Mac invitation can anchor on an
 outcome its inviter owns or coordinates. Existing team permissions apply
 to each outcome independently.
 
+Hosted Add (`workspace.hosted_seat_add`) takes a plain display name. The New
+agent card and Core refuse Markdown delimiters in a new name. These include
+backticks, asterisks, underscores, tildes, square brackets and angle brackets.
+Core reports `NAME_MARKUP` and the card asks for a plain name in the name field.
+If an ended seat still reserves the requested name or its canonical ID, Core
+reports `SEAT_NAME_RESERVED`. The card explains that the name stays with the
+seat's history and asks for a different name. Finalized retirement still
+allows display-name reuse with a new actor ID.
+
 A Mac invitation uses `workspace.agent_invite`. The inline creation
 request includes `setup: {roles, prompt}`, enabling the setup instructions
 in its paste prompt. Its new-agent intent refuses an already held name.
@@ -506,6 +515,33 @@ If Core returns `RESYNC_REQUIRED`, reopen All Topics from the first page.
 The card preview shows up to three such topics with a public post in the
 last 14 days. All Topics can continue past that window.
 
+`workspace_team_card_messages` takes `{workspace_id, actor_ids, topic_id?, allow_missing?, include_overflow?}`.
+Request it when the agent cards are visible. It checks the same outcome and
+agent roster as `workspace_team_cards`, accepts up to 32 agents
+(`limits.team_card_message_agents`), and returns `{instance_id, items}` in request order. Each item has
+`{actor_id, asks_you: {count, items}, latest}`. With `allow_missing: true`,
+agents no longer in the roster are omitted.
+
+`asks_you.count` counts the agent's open public Asks to the reader in the
+outcome, including when a topic is selected. It uses For you's admission and
+Checking rules. Each of the two newest Asks has `root_id`, `message_id`,
+`topic_id`, `topic_title`, `sent_ms`, and `wait`, with a question excerpt of up
+to 280 characters and the same answer controls (including `ask_id` and
+revisions) as For you. For an edited Ask, the excerpt uses the current wording
+after any protected reply prefix. Use the existing answer commands on those
+controls. One dossier can contain multiple Asks.
+
+With `include_overflow: true`, each card showing Asks also has `more_for_you`.
+It counts the agent's other open public waits, including previews, after
+excluding the Asks shown on that card. The overflow count and linked For you
+list cover the outcome even when `topic_id` is given.
+
+`latest` contains the two newest readable public messages in the outcome, or
+in the selected topic when `topic_id` is given. Each has `message_id`,
+`topic_id`, `topic_title`, `sent_ms`, and a plain `excerpt` of up to 180
+characters. Entries use message order, newest first. Both sections exclude
+whispers and withdrawn or removed messages.
+
 `last_recorded_act` is `{recorded_ms, source}` for the newest successful
 write with a readable shared source. Sources identify messages, Notebook
 pages, topics, pipeline pieces or outcomes. Recorded refusals, private
@@ -652,8 +688,9 @@ that the agent is working.
 
 Press an agent’s name in the topic header to open the Agents grid at
 their card. The card scrolls into view, takes focus and lights briefly.
-A visiting agent’s name takes you to their Add pill. The count still opens
-the oldest question or wait. Right-click on a team agent’s title name to open
+An outcome agent can receive an addressed message while visiting. Use the
+topic’s + menu to have them follow every message. Their count opens the
+oldest question or wait. Right-click on a team agent’s title name to open
 Setup, or on a topic-only agent’s title name to change their color.
 The **Agent settings** row in a topic header pill menu opens that agent’s
 page with Setup open for readers who can edit its Prompt, Roles, Outcomes
@@ -671,7 +708,7 @@ column when there is less than 760px of room. The Outputs panel uses one
 column below 310px, two from 310px, and three from 480px, measured within
 that panel. Each output preview starts on its own line.
 The message box sends a new dossier in the current topic with the selected
-agent addressed. Leading @names can add recipients while keeping the
+agent addressed. Prose @names can add recipients while keeping the
 agent. To chips show the recipients the send will keep. Message… beside
 Agent view opens the same page with focus in its composer. A confirmed send
 adds the writer's new dossier at the top of With you using the send receipt,

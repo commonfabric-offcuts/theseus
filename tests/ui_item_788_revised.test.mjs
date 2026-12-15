@@ -25,7 +25,10 @@ function fixture(t, { writable = true, pages = [page()], next = null, ready = tr
     n.getBoundingClientRect = () => ({ left: 0, top: 0, width: 20, height: 20, right: 20, bottom: 20 });
     return n;
   };
+  doc.documentElement = doc.createElement('html');
+  doc.documentElement.hasAttribute = name => doc.documentElement.getAttribute(name) !== null;
   doc.body = doc.createElement('body'); doc.body.root = true;
+  doc.documentElement.append(doc.body);
   doc.getElementById = id => [doc.body, ...doc.body.descendants()].find(n => n.id === id) ?? null;
   doc.addEventListener = () => {}; doc.visibilityState = 'visible';
   const previous = globalThis.document; globalThis.document = doc;

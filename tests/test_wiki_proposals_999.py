@@ -62,6 +62,39 @@ class WikiProposalsCase(ReaderCase):
     def named_page(name, kind="Project", field="Observation"):
         return {"new_page": {"name": name, "kind": kind}, "field": field, "section": "Research", "value": "Local"}
 
+    def test_placement_queue_pages_open_facts_and_finds_exact_row(self):
+        page = self.wiki_page("Travel", 0)
+        other = self.wiki_page("Home", 1)
+        placement = {"page_id": page, "section": "Travel"}
+        at = dict(placement, field="Address")
+        ids = []
+        for index, place in enumerate([at, at, dict(at, section="About"), dict(at, page_id=other), None], 1):
+            with patch("aim_next.wiki_proposals._now_ms", return_value=index):
+                ids.append(self.committed(self.propose(placement=place))["fact_id"])
+        self.committed(self.propose(kind="question", placement=at))
+        def fact_ids(queue):
+            return [fact["fact_id"] for group in queue["groups"] for fact in group["facts"]]
+
+        first = self.queue(placement=placement, limit=1)
+        self.assertEqual(first["placement"], placement)
+        self.assertEqual(first["count"], 2)
+        self.assertEqual(fact_ids(first), [ids[1]])
+        self.assertEqual(fact_ids(self.queue(placement=placement, cursor=first["next_cursor"])), [ids[0]])
+        self.assertEqual(fact_ids(self.queue(placement=placement, fact_id=ids[0])), [ids[0]])
+        self.assertEqual(fact_ids(self.queue(placement=placement, fact_id=ids[2])), [])
+        self.assertEqual(fact_ids(self.queue(request_page_id=page)), [])
+        self.assertEqual(self.queue()["count"], 6)
+        sections = {"wiki_id": "wiki-main", "page_id": page}
+        self.assertEqual(self.store.view("owner", "knowledge_wiki_sections", sections)["items"], [])
+        shown = self.store.view("owner", "knowledge_wiki_sections", dict(sections, proposed=True, limit=1))
+        after = self.store.view("owner", "knowledge_wiki_sections",
+                                dict(sections, proposed=True, cursor=shown["next_cursor"]))
+        self.assertEqual([row["name"] for row in shown["items"] + after["items"]], ["Travel", "About"])
+        self.rejected(self.store.view("owner", "knowledge_proposed", {"wiki_id": "wiki-other", "placement": placement}),
+                      "FORBIDDEN")
+        self.committed(self.record([(ids[0], 1)]))
+        self.assertEqual(fact_ids(self.queue(placement=placement, fact_id=ids[0])), [])
+
     def test_record_groups_new_pages_and_undo_retires_them(self):
         first, second, third = [
             self.committed(self.propose(placement=placement, why="new page: Keep em Out!"))["fact_id"]
