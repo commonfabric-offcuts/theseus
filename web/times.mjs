@@ -37,6 +37,13 @@ export function shownTime(ms, now = clock.now(), relativeYesterday = true) {
   return datedTime(ms);
 }
 
+export function pictureTime(ms, now = clock.now()) {
+  const when = new Date(ms);
+  const time = hours(when);
+  return dayStart(ms) === dayStart(now) ? time
+    : `${when.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${time}`;
+}
+
 // A shown time as a <time> element: its words follow the day (repaintTimes),
 // its title keeps the date.
 export function timeNode(ms, doc, { dateYesterday = false } = {}) {

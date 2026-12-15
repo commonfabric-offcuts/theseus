@@ -1,7 +1,7 @@
 import { attemptOf, notTaken } from './api.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { checkedView } from './freshness.mjs';
-import { messagePreview } from './message-preview.mjs';
+import { dossierPreview } from './message-preview.mjs';
 
 export const matchesDone = (position, done) => {
   const saved = position?.aside_done;
@@ -53,8 +53,8 @@ export async function prepareDetachedDone({ api, instanceId, authority, current,
     let latest;
     try { latest = await latestPosition(); } catch { return; }
     if (!current() || !matchesDone(latest, done)) return;
-    const title = before.name?.text || (source.dossier?.first && messagePreview(source.dossier.first)) ||
-      messagePreview(source) || 'Dossier';
+    const title = before.name?.text || (source.dossier?.first && dossierPreview(source.dossier.first)) ||
+      dossierPreview(source) || 'Dossier';
     const onNotice = wikiOffer && doneFiling ? notice => doneFiling({ notice, root, title, wikiOffer, current }) : undefined;
     showDossierUndo(doc, `Marked done “${title}”`, async () => {
       const write = async revision => {

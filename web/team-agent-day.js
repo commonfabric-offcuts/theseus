@@ -422,6 +422,21 @@ export class TeamAgentDay {
     if (lostFocus) group.heading.focus({ preventScroll: true });
   }
 
+  repaintPictureTitles() {
+    for (const group of [this.waiting, this.working]) {
+      for (const [id, item] of group.rows) {
+        if (!item.title_from) continue;
+        const card = group.cards.get(id)?.card;
+        const destination = card?.querySelector('.agent-day-question-link, .agent-day-cover-heading a');
+        if (!destination) continue;
+        const title = this.cover.title(item);
+        destination.title = title;
+        if (item.wait) destination.textContent = `in ${title} ›`;
+        else destination.querySelector('.agent-day-cover-title').textContent = title;
+      }
+    }
+  }
+
   topicGroup(name, label) {
     const line = element(this.doc, 'p', 'agent-day-topic-group');
     line.hidden = true;

@@ -5382,6 +5382,90 @@ test('item 655 B1 unloaded unnamed roots and replies use the first line while si
   assert.equal(f.readerDossierName(source), 'The unnamed first line.', 'a reply uses its root, not its own words');
 });
 
+test('a standalone picture keeps its Reader title when the dossier position arrives', async () => {
+  const { f, p, source, setPosition } = await starred655();
+  const titleFrom = { sender: 'Tony', sent_ms: new Date(2026, 10, 5, 7, 9).getTime(), pictures: 1 };
+  Object.assign(source, { body: '', dossier: { root_id: 'old-root', name: null, alone: true,
+    first: { body: '', title_from: titleFrom } } });
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: null });
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+  await f.present(p);
+  await settle();
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: { text: 'Harbor map' } });
+  await f.present(p);
+  await settle();
+  assert.equal(f.readerDossierName(source), 'Harbor map');
+  source.removal = { kind: 'retracted' };
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: null });
+  await f.present(p);
+  await settle();
+  assert.equal(f.readerDossierName(source), null);
+});
+
+test('a cleared name or a split reveals the standalone picture title in Reader', async () => {
+  const { f, p, source, setPosition } = await starred655();
+  const attachments = [{ id: 'picture', content_type: 'image/png' }];
+  const title_from = { sender: 'Tony', sent_ms: new Date(2026, 10, 5, 7, 9).getTime(), pictures: 1 };
+  const opening = { body: '\u0085', attachments };
+  Object.assign(source, { body: opening.body,
+    dossier: { root_id: 'old-root', name: { text: 'Harbor map' }, alone: true, first: opening } });
+  const apiView = f.api.view;
+  let reads = 0;
+  f.api.view = async (kind, args, options) => {
+    if (kind !== 'topic_messages' || !args.message_ids) return apiView(kind, args, options);
+    assert.deepEqual(Array.from(args.message_ids), ['old-root']);
+    reads++;
+    return { instance_id: 'fixture', items: [{ ...opening, id: 'old-root', title_from }] };
+  };
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: { text: 'Harbor map' } });
+  await f.present(p);
+  await settle();
+  source.attachments = attachments;
+  f.enableFreshness({});
+  const refresh = () => f.fresh.options.refresh('acts', 2, (name, args) => f.api.view(name, args), () => true);
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: null });
+  await refresh();
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+  setPosition({ root_id: 'old-root', has_other_messages: true, name: null });
+  await refresh();
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: null });
+  source.dossier = { root_id: 'former-root', name: null, alone: false, first: { body: 'Former opening', attachments: [] } };
+  await refresh();
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+  assert.equal(reads, 3);
+});
+
+test('editing the Reader opening replaces its standalone attachment title', async () => {
+  const { f, p, source, setPosition } = await starred655();
+  const attachments = [{ id: 'picture', content_type: 'image/png' }];
+  const title_from = { sender: 'Tony', sent_ms: new Date(2026, 10, 5, 7, 9).getTime(), pictures: 1 };
+  const opening = { body: '', attachments, title_from };
+  Object.assign(source, { body: opening.body, title_from, revision: 1,
+    dossier: { root_id: 'old-root', name: null, alone: true, first: opening } });
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: null });
+  await f.present(p);
+  await settle();
+  source.attachments = attachments;
+  f.reader.source = source;
+  f.reader.sourceBody = f.get('source-body');
+  f.reader.redrawSource = () => {};
+  f.enableFreshness({});
+  const read = latest => (name, args) => name === 'source' ? latest : f.api.view(name, args);
+  await f.fresh.options.refresh('edit:old-root', 2, read({ revision: 2, body: 'Harbor map', attachments }), () => true);
+  assert.equal(f.readerDossierName(source), null);
+  await f.fresh.options.refresh('edit:old-root', 3, read({ revision: 3, ...opening }), () => true);
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+
+  source.source_ref.id = 'old-reply';
+  setPosition({ root_id: 'old-root', has_other_messages: true, name: null });
+  const readRoot = latest => (name, args) => name === 'topic_messages'
+    ? { instance_id: 'fixture', items: [{ id: 'old-root', ...latest }] } : f.api.view(name, args);
+  await f.fresh.options.refresh('edit:old-root', 4, readRoot({ ...opening, revision: 4, title_from: undefined, body: 'Harbor map' }), () => true);
+  assert.equal(f.readerDossierName(source), 'Harbor map');
+});
+
 test('item 655 B2 freshness follows unloaded rename clear join split and loaded singleton without a stale cached name', async () => {
   const { f, p, source, setPosition } = await starred655();
   setPosition({ root_id: 'old-root', has_other_messages: true, name: { text: 'Old name' } });

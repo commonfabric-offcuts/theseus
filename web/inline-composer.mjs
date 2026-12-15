@@ -24,7 +24,7 @@ import { holdsWriting, written, WRITING_FIELDS } from './editor.mjs';
 import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 import { CardDesignPicker } from './card-design-picker.mjs';
 import { isPictureAttachment } from './api.mjs';
-import { messagePreview } from './message-preview.mjs';
+import { dossierPreview } from './message-preview.mjs';
 
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   clientX >= left && clientX < right && clientY >= top && clientY < bottom;
@@ -961,7 +961,7 @@ export class InlineComposer {
     const item = { id: 'writing-preview', body: editor.draft.body, attachments };
     this.designPicker.update({ editor, recipients, readOnly, item, inline: !this.popped,
       hasWriting: written(editor.draft) || attachments.length > 0,
-      context: { title: messagePreview(item) || 'Dossier', titleFromWords: true, author: this.callbacks.designAuthor,
+      context: { title: dossierPreview(item) || 'Dossier', titleFromWords: true, author: this.callbacks.designAuthor,
         mentionPeople: this.callbacks.designMentionPeople?.(editor.context.topicId) ?? this.members(editor),
         loadImage: file => this.callbacks.uploads(editor).preview(file.id) } });
   }

@@ -1,13 +1,13 @@
 // The reader's starred dossiers under loaded topic rows (715). Each topic is
 // read in bounded star pages; the existing guard owns every navigation.
-import { messagePreview } from './message-preview.mjs';
+import { dossierPreview } from './message-preview.mjs';
 import { routeHref, paintUnread, landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
 import { bindingOf, checkedView, readFailure, supportsAdmission } from './freshness.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { answeredSince, attemptOf, heard, sessionRefused, unreached } from './api.mjs';
 
 const PAGE = 50, TOPICS_PER_PAGE = 20;
-export const dossierTitle = item => item.name || messagePreview({ ...item, preview: true }) || 'Untitled dossier';
+export const dossierTitle = item => item.name || dossierPreview({ ...item, preview: true }) || 'Untitled dossier';
 export function dossierRows(stars) {
   const seen = new Set();
   return stars.filter(star => {
@@ -157,7 +157,9 @@ export class OutlineDossiers {
       stars: state.stars.map(star => this.pageStars
         ? { topic_id: star.topic_id, star: star.star, item_id: star.item_id, title: star.title, owner_scope: star.owner_scope }
         : { topic_id: star.topic_id, star: star.star, dossier: {
-          id: star.dossier.id, name: dossierTitle(star.dossier), unread: star.dossier.unread, addressed: star.dossier.addressed,
+          id: star.dossier.id, name: star.dossier.title_from ? star.dossier.name : dossierTitle(star.dossier),
+          ...(star.dossier.title_from && { title_from: star.dossier.title_from }),
+          unread: star.dossier.unread, addressed: star.dossier.addressed,
           oldest_unread: star.dossier.oldest_unread?.id ? { id: star.dossier.oldest_unread.id } : undefined,
           removal: star.dossier.removal?.kind === 'retracted' ? { kind: 'retracted' } : undefined,
         } }),
@@ -547,5 +549,11 @@ export class OutlineDossiers {
     for (const node of [...state.box.children]) if(!nodes.includes(node)) node.remove();
     state.box.dataset.loaded = String(state.loaded);
     this.outline.scheduleSnapshot?.();
+  }
+
+  repaintPictureTitles() {
+    for (const state of this.states.values()) {
+      if (state.stars.some(star => star.dossier?.title_from)) this.paint(state);
+    }
   }
 }

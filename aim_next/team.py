@@ -19,6 +19,7 @@ from .data_subjects import answer_dismissals, discussion_answers
 from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
 from .covers import dossier_question_ids
 from .delivery import _now_ms
+from .dossier_attachment_titles import AttachmentTitles, wordless_sql
 from .dossier_feed import addressed_open_roots, dossier_title, public_open_roots
 from .for_you_checks import check_confirmations, checking_key, checking_records, pending_checks, wait_order
 from .for_you_releases import acknowledge_release, release_notice_words, release_notices
@@ -565,20 +566,28 @@ class Team(TeamOutputs):
             {"actor": actor, "workspace": workspace, "member": member})}
 
     def _team_agent_titles(self, db, actor, roots):
-        return {row["id"]: row for row in db.execute(
-            "SELECT m.id,r.kind AS removal," + revision("m") + " AS revision,"
+        found = {row["id"]: dict(row) for row in db.execute(
+            "SELECT m.id,m.author_id,m.sent_ms,m.attachments,t.workspace_id,r.kind AS removal," + revision("m") + " AS revision,"
+            + wordless_sql() + " AS wordless,"
             + words("m", chars=AGENT_DOSSIER_OPENING_CHARS + 1, plain=True) + " AS body,"
             "(SELECT json_extract(a.value,'$.name') FROM message_acts a "
             "WHERE a.message_id=m.id AND a.kind='name' AND a.owner='' ORDER BY a.revision DESC LIMIT 1) AS name "
             "FROM json_each(:roots) requested CROSS JOIN messages m ON m.id=requested.value "
-            "LEFT JOIN message_removals r ON r.message_id=m.id WHERE " + VISIBLE,
+            "JOIN topics t ON t.id=m.topic_id LEFT JOIN message_removals r ON r.message_id=m.id WHERE " + VISIBLE,
             {"actor": actor, "roots": _json(roots)})}
+        wordless = {root: json.loads(row["attachments"]) for root, row in found.items()
+                    if row["wordless"] and not (row["name"] or row["removal"] or withheld(root))}
+        titles = AttachmentTitles(db, wordless.values())
+        for root, attachments in wordless.items():
+            row = found[root]
+            row.update(titles.fields(row["workspace_id"], row["author_id"], row["sent_ms"], attachments))
+        return found
 
     def _team_agent_title(self, source):
         if source["name"]:
             return source["name"]
         opening_text, _ = card_first_line(source["body"], limit=AGENT_DOSSIER_OPENING_CHARS)
-        return mark(source["id"], source["revision"], opening_text)
+        return mark(source["id"], source["revision"], opening_text) or source.get("attachment_name", "")
 
     def _team_agent_with_you(self, db, actor, workspace, member, cursor):
         topics = db.execute(
@@ -618,6 +627,8 @@ class Team(TeamOutputs):
                     "title": (source["name"] or "Message retracted") if retracted else self._team_agent_title(source),
                     "acts": {key: value[key] for key in ("cover", "cover_revision", "cover_nature",
                                                          "answered_choices", "answered_choices_at_ms") if key in value}}
+            if "title_from" in source:
+                item["title_from"] = source["title_from"]
             if row.get("reply_to"):
                 item["reply_to"] = row["reply_to"]
             if own_openings:
@@ -676,6 +687,8 @@ class Team(TeamOutputs):
             root = row["root_id"]
             item = {"root_id": root, "topic_id": row["topic_id"], "title": self._team_agent_title(roots[root]),
                     "wait": wait}
+            if "title_from" in roots[root]:
+                item["title_from"] = roots[root]["title_from"]
             if describe is not None:
                 describe(item, row, source)
             size = len(_json(plain(item)).encode("utf-8")) + 1
@@ -701,9 +714,13 @@ class Team(TeamOutputs):
         for row in page:
             source, prompt, preview = row["source"]
             text = prompt.get("text") or self._team_wait_row(db, actor, source, prompt, preview)["text"]
-            items.append(dict(row["check"], root_id=row["root_id"], topic_id=row["topic_id"],
-                              ask_id=prompt["ask_id"], text=text, sent_ms=source["sent_ms"],
-                              title=self._team_agent_title(titles[row["root_id"]])))
+            title = titles[row["root_id"]]
+            view = dict(row["check"], root_id=row["root_id"], topic_id=row["topic_id"],
+                        ask_id=prompt["ask_id"], text=text, sent_ms=source["sent_ms"],
+                        title=self._team_agent_title(title))
+            if "title_from" in title:
+                view["title_from"] = title["title_from"]
+            items.append(view)
         return {"checking": items, "checking_count": count,
                 "checking_next_cursor": list(page[-1]["position"]) if len(rows) > len(page) else None}
 
@@ -1438,12 +1455,17 @@ class Team(TeamOutputs):
                 waiting[author]["wait_counts"][kind] += 1
         if waiting:
             roots = list(dict.fromkeys(summary["first"]["root_id"] for summary in waiting.values()))
+            sources = self._team_agent_titles(db, actor, roots)
             titles = {root: (dossier_title(root, row["revision"], row["name"],
-                                           "" if row["removal"] == "retracted" else row["body"]) or "Untitled dossier")
-                      for root, row in self._team_agent_titles(db, actor, roots).items()}
+                                           "" if row["removal"] == "retracted" else row["body"])
+                              or row.get("attachment_name") or "Untitled dossier")
+                      for root, row in sources.items()}
             for summary in waiting.values():
                 first = summary["first"]
                 first["dossier_title"] = titles.get(first["root_id"], "")
+                source = sources.get(first["root_id"], {})
+                if "title_from" in source:
+                    first["title_from"] = source["title_from"]
         return waiting
 
     def _team_wait_row(self, db, actor, source, wait, preview, *, for_you=False):
