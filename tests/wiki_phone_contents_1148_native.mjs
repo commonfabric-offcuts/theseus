@@ -37,28 +37,56 @@ try {
     return page;
   };
 
-  const open = async (width, mobile, name = 'Harbor Field Guide Learns', count = 6, retry = false) => {
+  const open = async (width, mobile, name = 'Harbor Field Guide Learns', count = 6,
+    { retry = false, firstPaintDelay = null } = {}) => {
     const page = await newPageAt(width, mobile);
     const reads = [];
     page.on('request', request => {
       if (new URL(request.url()).pathname === '/api/view') reads.push(request.postDataJSON().name);
     });
-    if (retry) {
-      let failed = false;
-      await page.route(url => url.pathname === '/api/view', route => {
-        if (failed || route.request().postDataJSON().name !== 'knowledge_wiki_contents') return route.continue();
-        failed = true;
+    let firstContentsRead = true;
+    if (retry || firstPaintDelay) await page.route(url => url.pathname === '/api/view', async route => {
+      if (!firstContentsRead || route.request().postDataJSON().name !== 'knowledge_wiki_contents') return route.continue();
+      firstContentsRead = false;
+      if (retry) {
         return route.fulfill({ status: 503, json: { error: { code: 'UNREADABLE_CONTENTS', message: 'Contents read failed.' } } });
-      });
-    }
+      }
+      await new Promise(resolve => setTimeout(resolve, firstPaintDelay));
+      return route.continue();
+    });
     await page.goto(origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
     assert.deepEqual(reads.filter(name => name.startsWith('knowledge_')), []);
     await page.getByRole('tab', { name: /^Knowledge/ }).click();
+    if (firstPaintDelay !== null) await page.evaluate(() => {
+      window.frontPaints = [];
+      function sample() {
+        const frame = document.querySelector('.wiki-page-frame');
+        const title = frame?.querySelector('.wiki-overview-header .wiki-page-title');
+        const firstRow = frame?.querySelector('.wiki-contents-row[data-page-key]:not([data-page-key=""])');
+        const state = {
+          title: title?.getClientRects().length ? Math.round(title.getBoundingClientRect().top) : null,
+          list: Boolean(firstRow?.getClientRects().length),
+          opening: frame?.querySelector('.wiki-page-body [role=status]')?.textContent === 'Opening wiki…',
+        };
+        const prior = window.frontPaints.at(-1);
+        if (!prior || prior.title !== state.title || prior.list !== state.list || prior.opening !== state.opening) {
+          window.frontPaints.push(state);
+        }
+        requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    });
     await page.getByRole('button', { name, exact: true }).click();
     const frame = page.locator('.wiki-page-frame');
     const rail = frame.getByRole('complementary', { name: 'Wiki Contents' });
-    if (retry) await rail.getByRole('button', { name: 'Retry Contents', exact: true }).tap();
+    if (retry) {
+      const retryButton = rail.getByRole('button', { name: 'Retry Contents', exact: true });
+      await retryButton.waitFor();
+      const title = frame.getByRole('heading', { name, exact: true });
+      assert.equal(await title.evaluate(heading => heading === document.activeElement), true);
+      await retryButton.tap();
+    }
     await rail.locator('.wiki-contents-count').filter({ hasText: new RegExp('^' + count + '$') })
       .waitFor({ state: 'attached' });
     return { page, rail, frame, reads };
@@ -344,10 +372,27 @@ try {
     await direct.close();
   }
 
-  const retry = await open(390, true, 'Records with 8 pages', 8, true);
+  const retry = await open(390, true, 'Records with 8 pages', 8, { retry: true });
   assert.equal(await retry.rail.getByRole('button', { name: /^Contents · 8/ }).getAttribute('aria-expanded'), 'true',
     'a successful Contents retry applies the front default');
   await retry.page.close();
+
+  for (const firstPaintDelay of [0, 900]) {
+    const slow = await open(390, true, 'Records with 8 pages', 8, { firstPaintDelay });
+    const title = slow.frame.getByRole('heading', { name: 'Records with 8 pages', exact: true });
+    await title.waitFor();
+    const frames = await slow.page.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return window.frontPaints;
+    });
+    const visibleTitle = frames.filter(state => state.title !== null);
+    assert.ok(visibleTitle.length > 0 && visibleTitle.every(state => state.list), JSON.stringify(frames));
+    assert.equal(new Set(visibleTitle.map(state => state.title)).size, 1, JSON.stringify(frames));
+    if (firstPaintDelay) assert.ok(frames.some(state => state.opening && state.title === null && !state.list));
+    assert.equal(await title.evaluate(heading => heading === document.activeElement), true);
+    console.log(engine, 'front paints', firstPaintDelay, JSON.stringify(frames));
+    await slow.page.close();
+  }
 
   for (const [width, mobile, expanded] of [[760, false, 'true'], [761, true, 'false']]) {
     const boundary = await open(width, mobile, 'Records with 8 pages', 8);

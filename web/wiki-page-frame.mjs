@@ -89,6 +89,8 @@ export class WikiPageFrame {
     this.contents = new Map();
     this.frontContentsClosed = false;
     this.awaitingWikiDestination = !initialOverview;
+    this.openingRecordsFront = initialOverview && wiki.purpose === 'keeps' &&
+      this.doc.defaultView.matchMedia(narrowContentsMedia).matches;
     this.questionRows = new Map();
     this.pageId = null;
     this.abort = new AbortController();
@@ -163,7 +165,11 @@ export class WikiPageFrame {
     this.card = factCard(cardHost, () => this.active(), layout);
     this.article.append(this.pageBody, cardHost);
     host.replaceChildren(this.article, this.rail);
-    this.showOverview(openingTiming);
+    if (this.openingRecordsFront) {
+      const opening = this.node('p', 'knowledge-status', 'Opening wiki…');
+      opening.setAttribute('role', 'status');
+      this.pageBody.append(opening);
+    } else this.showOverview(openingTiming);
     this.doc.body.dataset.topicWiki = '';
   }
 
@@ -419,6 +425,7 @@ export class WikiPageFrame {
         this.paintContents();
       }
       if (!cursor && this.smallRecordsOverview() && !this.frontContentsClosed) this.setContentsOpen(true);
+      this.finishOpeningRecordsFront();
       this.search.refresh();
       return true;
     } catch (error) {
@@ -440,6 +447,7 @@ export class WikiPageFrame {
         this.paintContentsStatus('This wiki is no longer available.', true);
       } else if (read) throw error;
       else {
+        this.finishOpeningRecordsFront();
         this.paintContentsStatus(this.button('Retry Contents', () => this.loadContents(cursor)), true);
       }
     } finally {
@@ -451,12 +459,19 @@ export class WikiPageFrame {
 
   isRecordsOverview() {
     return !this.awaitingWikiDestination && this.wiki.purpose === 'keeps' &&
-      Boolean(this.pageBody.querySelector('.wiki-overview-header'));
+      (this.openingRecordsFront || Boolean(this.pageBody.querySelector('.wiki-overview-header')));
   }
 
   smallRecordsOverview() {
     return this.isRecordsOverview() && this.pageCount != null && this.pageCount <= 8 &&
       this.doc.defaultView.matchMedia(narrowContentsMedia).matches;
+  }
+
+  finishOpeningRecordsFront() {
+    if (!this.openingRecordsFront) return;
+    this.openingRecordsFront = false;
+    if (!this.overviewDrawn) this.showOverview();
+    if (!this.newPageSheet) this.pageBody.querySelector('.wiki-page-title')?.focus({ preventScroll: true });
   }
 
   paintContentsStatus(content, recovery = false) {
@@ -578,6 +593,7 @@ export class WikiPageFrame {
   }
 
   closePage() {
+    this.openingRecordsFront = false;
     this.firstTabPreviews.clear();
     this.headerActions.reset();
     this.closeResearchHome();
