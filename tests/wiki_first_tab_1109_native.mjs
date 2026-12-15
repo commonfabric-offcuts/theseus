@@ -6,6 +6,8 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const [output, engine = 'chromium', mode = 'standard'] = process.argv.slice(2);
 const minimal = mode === 'minimal';
+const sparse = mode === 'sparse';
+const configuredFirst = mode === 'configured' || mode === 'line-only';
 const measureAtTop = mode === 'top';
 await mkdir(output, { recursive: true });
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
@@ -17,7 +19,7 @@ try {
   const { origin } = await control({ method: 'ready' });
   const seed = await control({ method: 'wiki_first_tab_setup', mode: measureAtTop ? 'standard' : mode });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  const looks = mode === 'extended' || mode === 'configured' ? [['black', 390]] : minimal ? [['black', 1280], ['paper', 390]] :
+  const looks = sparse ? [['black', 1280], ['paper', 390]] : mode === 'extended' || configuredFirst ? [['black', 390]] : minimal ? [['black', 1280], ['paper', 390]] :
     [['black', 1280], ['black', 390], ['paper', 1280], ['paper', 320]];
   for (const [look, width] of looks) {
     let release;
@@ -51,7 +53,7 @@ try {
       assert.deepEqual(calls, []);
       const frame = page.locator('.wiki-page-frame');
       await frame.getByRole('link', { name: new RegExp('^' + seed.title) }).click();
-      if (mode === 'configured') {
+      if (configuredFirst) {
         await frame.locator('.wiki-timeline').waitFor();
         assert.deepEqual(calls, []);
         assert.equal(await frame.locator('.wiki-first-tab-previews').count(), 0);
@@ -76,10 +78,36 @@ try {
       }
       await frame.getByRole('link', { name: 'Milestones', exact: true }).waitFor();
       await frame.getByRole('link', { name: 'Records we need', exact: true }).waitFor();
-      await frame.locator('.wiki-first-tab-preview-body[aria-busy]').first().waitFor();
+      await frame.locator('.wiki-first-tab-preview-body[aria-busy]:visible').first().waitFor();
       if (mode === 'extended') {
         await frame.getByRole('button', { name: 'More facts', exact: true }).click();
         await frame.locator('[data-wiki-open-question]').waitFor();
+      }
+      if (sparse) {
+        const heading = frame.getByRole('link', { name: 'Records we need', exact: true });
+        const count = frame.getByRole('link', { name: '1 open question ›', exact: true });
+        await count.waitFor();
+        assert.equal(await frame.getByRole('link', { name: 'Future work', exact: true }).count(), 0);
+        assert.equal(await frame.getByRole('link', { name: 'Depth chart', exact: true }).count(), 0);
+        const before = await heading.evaluate(element => element.getBoundingClientRect().top);
+        release();
+        const fact = frame.locator('.wiki-first-tab-preview').getByRole('button', { name: 'One dated event' });
+        await fact.waitFor();
+        await frame.locator('.wiki-first-tab-preview .wiki-table-view').waitFor();
+        const after = await heading.evaluate(element => element.getBoundingClientRect().top);
+        assert.ok(Math.abs(after - before) <= 2, JSON.stringify({ width, before, after }));
+        assert.deepEqual(calls, ['Milestones', 'Short work log', 'Records we need']);
+        const short = frame.locator('.wiki-first-tab-preview').filter({ has: page.getByRole('link', {
+          name: 'Short work log', exact: true,
+        }) });
+        assert.ok((await short.boundingBox()).height < 210);
+        const compactTable = frame.locator('.wiki-first-tab-preview').filter({ has: page.getByRole('link', {
+          name: 'Records we need', exact: true,
+        }) });
+        assert.ok((await compactTable.boundingBox()).height < 240);
+        report.checks.push({ mode, width, previewCalls: calls, before, after });
+        await context.close();
+        continue;
       }
       const position = () => firstSentence.evaluate(element => element.getBoundingClientRect().top);
       const nextHeading = frame.getByRole('link', { name: 'Records we need', exact: true });
@@ -96,7 +124,14 @@ try {
       const records = frame.locator('.wiki-first-tab-preview').filter({ has: page.getByRole('link', {
         name: 'Records we need', exact: true,
       }) });
-      await records.getByRole('link', { name: 'All 8 ›', exact: true }).waitFor();
+      try {
+        await records.getByRole('link', { name: 'All 8 ›', exact: true }).waitFor();
+        await records.locator('.wiki-table-view').waitFor();
+        await frame.locator('.wiki-first-tab-preview .wiki-timeline-fact').first().waitFor();
+      } catch (error) {
+        report.unfilled = { mode, look, width, calls, labels: await frame.locator('.wiki-first-tab-preview').allTextContents() };
+        throw error;
+      }
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const after = measureAtTop ? await headingPosition() : await position();
       if (measureAtTop) assert.equal(await page.evaluate(() => document.scrollingElement.scrollTop), 0);
@@ -142,6 +177,8 @@ try {
         await page.setViewportSize({ width: 390, height: 844 });
         await facts.nth(3).waitFor({ state: 'detached' });
         assert.equal(await facts.count(), 3);
+        const timelineBlock = frame.locator('.wiki-first-tab-preview[data-preview-kind="timeline"]').first();
+        assert.ok((await timelineBlock.boundingBox()).height < 550);
         await page.setViewportSize({ width, height: 800 });
         await facts.nth(5).waitFor();
         assert.deepEqual(calls, ['Milestones', 'Records we need']);

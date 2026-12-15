@@ -149,6 +149,8 @@ def _rows(db, query, params, order, cursor, types, limit, *, descending=False, p
     if preview is not None:
         # Count every matching row, not only the ones shown.
         preview["total"] = db.execute("SELECT count(*) FROM (" + query + ")", params).fetchone()[0]
+        if limit == 0:
+            return []
     operator, direction = ("<", " DESC") if descending else (">", " ASC")
     if cursor is not None:
         if not isinstance(cursor, list) or len(cursor) != len(types) or any(
@@ -394,6 +396,21 @@ class WikiViews:
         page = _bounded_page(answer, rows, limit, project, lambda item: [*prefix, *key(item)])
         # A preview reads a Timeline from its latest date, so its place can't continue the saved order.
         return page if preview is None else dict(page, **preview, next_cursor=None)
+
+    def _preview_counts(self, db, actor, page, wiki_id, section):
+        """The totals a preview would return, from the same queries, without reading its rows."""
+        setting = self._page_view_setting(db, page["id"], section)
+        counts = {}
+        if setting["kind"] == "table":
+            if setting.get("rows") == "records":
+                self._read_record_table(db, actor, page, wiki_id, setting, section, None, 0, counts)
+            else:
+                self._read_page_table(db, actor, setting, wiki_id, None, 0, counts)
+        elif setting["kind"] in ("timeline", "checklist"):
+            # The day only orders a Timeline's questions, so any day gives the same counts.
+            self._read_page_fact_view(db, actor, page, setting, section, None, 0, preview=counts,
+                                      timeline_day=0 if setting["kind"] == "timeline" else None)
+        return {("row_count" if key == "total" else key): count for key, count in counts.items()}
 
     def _read_page_chart(self, db, actor, page, setting, section, wiki_id, cursor, limit, preview=None):
         filters = setting["filter"]

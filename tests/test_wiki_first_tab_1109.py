@@ -40,3 +40,19 @@ class WikiFirstTabPreviewTests(WikiTimelineQuestionCase):
         got = self.store.view("owner", "knowledge_wiki_sections", {"wiki_id": self.wiki, "page_id": self.page, "disputed": True, "proposed": True})
         self.assertEqual([(row["name"], row["kind"]) for row in got["items"]],
                          [("Dates", "timeline"), ("Plain", "sentences")])
+
+    def test_counts_cover_the_views_the_client_can_draw(self):
+        plain = self.committed(self.command("knowledge.add", {
+            "subject": "Pier", "words": "A plain section comes first.", "sources": [],
+        }, {"topic_id": "t1"}))
+        self.committed(self.command("knowledge.place", {"page_id": self.page, "field": "Note", "section": "About"},
+                                    {"fact_id": plain["fact_id"]}, {"fact_revision": plain["fact_revision"]}))
+        self.fact("Step", DAY)
+        self.question("Open question?", field="Q")
+        self.setting()
+        args = {"wiki_id": self.wiki, "page_id": self.page, "disputed": True}
+        plain_read = self.store.view("owner", "knowledge_wiki_sections", args)
+        self.assertTrue(all("row_count" not in row for row in plain_read["items"]))
+        picked = self.store.view("owner", "knowledge_wiki_sections", dict(args, preview_kinds=["timeline"]))
+        self.assertEqual([(row["name"], row.get("row_count"), row.get("questions")) for row in picked["items"]],
+                         [("About", None, None), ("Dates", 1, 1)])
