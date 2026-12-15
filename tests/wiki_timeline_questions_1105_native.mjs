@@ -174,22 +174,42 @@ try {
   assert.equal(await replacement.count(), 0);
   assert.equal(await question.locator('.wiki-timeline-when').textContent(), 'Not known yet');
 
-  await answer.click({ trial: true });
-  const secondHit = await answer.boundingBox();
-  await page.mouse.move(secondHit.x + secondHit.width / 2, secondHit.y + secondHit.height / 2);
-  await page.mouse.down();
+  const releaseHeader = Promise.withResolvers();
+  const readsHeader = request => {
+    if (!request.url().endsWith('/api/view')) return false;
+    const { name, args } = request.postDataJSON();
+    return name === 'knowledge_wiki_sections' && args.page_id === wikiPage && !args.cursor;
+  };
+  let holdHeader = true;
+  const holdRename = async route => {
+    if (!holdHeader || !readsHeader(route.request())) return route.fallback();
+    holdHeader = false;
+    await releaseHeader.promise;
+    await route.continue().catch(() => {});
+  };
+  await page.route('**/api/view', holdRename);
   try {
-    const [refresh] = await Promise.all([
-      page.waitForResponse(async response => response.url().endsWith('/api/view') &&
-        response.ok() && response.request().postDataJSON().name === 'knowledge_wiki_sections' &&
-        (await response.json()).page.name === 'Harbor restoration'),
+    const [request, rename] = await Promise.all([
+      page.waitForRequest(readsHeader),
       control({ method: 'wiki_timeline_rename', page: wikiPage, step: 'held-press', name: 'Harbor restoration' }),
     ]);
-    await refresh.finished();
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    assert.equal(await frame.getByRole('heading', { name: 'Harbor restoration' }).count(), 0);
+    assert.equal(rename.status, 'committed');
+    await answer.click({ trial: true });
+    const secondHit = await answer.boundingBox();
+    await page.mouse.move(secondHit.x + secondHit.width / 2, secondHit.y + secondHit.height / 2);
+    await page.mouse.down();
+    try {
+      const received = page.waitForResponse(response => response.request() === request);
+      releaseHeader.resolve();
+      assert.equal((await (await received).json()).page.name, 'Harbor restoration');
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await frame.getByRole('heading', { name: 'Harbor restoration' }).count(), 0);
+    } finally {
+      await page.mouse.up();
+    }
   } finally {
-    await page.mouse.up();
+    releaseHeader.resolve();
+    await page.unroute('**/api/view', holdRename);
   }
   await frame.getByRole('heading', { name: 'Harbor restoration' }).waitFor();
   const editor = question.getByRole('textbox', { name: 'Answer value' });
