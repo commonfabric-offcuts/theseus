@@ -11,7 +11,7 @@ import json
 import shutil
 from pathlib import Path
 import sys
-from threading import Thread
+from threading import Thread, get_ident
 import time
 from unittest.mock import patch
 
@@ -1224,7 +1224,10 @@ def main():
                     view = case.store.view("owner", "for_you", {"window": True})
                     check = next(row for row in view["checking"] if row["ask_id"] == request["ask"])
                     due = check["checked_ms"] + stale_asks.HOUR_MS
-                    with patch("time.time", return_value=(due + 0.25) / 1000):
+                    # Keep the real clock on the HTTP threads while this fixture advances Core.
+                    fixture_thread, wall_time = get_ident(), time.time
+                    due_time = (due + 0.25) / 1000
+                    with patch("time.time", new=lambda: due_time if get_ident() == fixture_thread else wall_time()):
                         result = case.store.settle_health_due(due)
                     assert result["status"] == "settled", result
                     answer = {"closed_ms": due}
