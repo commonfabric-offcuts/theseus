@@ -111,3 +111,14 @@ test('a connection notice can move to the page after its tray was removed', () =
   connection.dismiss();
   assert.deepEqual(f.shown(), []);
 });
+
+test('waiting notices are released if a detached tray empties on its own', () => {
+  const f = fixture();
+  let removed = 0, shown = false;
+  for (const name of ['First', 'Second', 'Third']) f.show(name, { undo: true });
+  f.show('Fourth', { undo: true, removed: () => removed++, whenShown: () => { shown = true; } });
+  f.doc.body.querySelector('.toast-tray').remove();
+  f.advance(100);
+  assert.equal(removed, 1);
+  assert.equal(shown, false);
+});

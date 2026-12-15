@@ -237,6 +237,7 @@ export function mountToast(doc, notice, { duration, tone = 'done', undo = false,
       next.show(tray);
     }
     if (shown.length) bucket.layer();
+    else if (waiting.length) bucket.retire();
     else bucket.close();
     bucket = null;
   }
