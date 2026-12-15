@@ -323,6 +323,12 @@ informational Tell and keeps the reason in its operation receipt.
 When a message addresses several people or agents, lead the choice with the
 intended recipient's `@name` so the prompt follows that person.
 
+An agent's `post` or `reply` stops before sending if its prose names a known
+actor missing from the explicit recipients. Add the actor to the Ask or Tell,
+or use `--mentions-only NAME,...` for names you intend as references. The CLI
+shows which names can receive the message in that topic. Quotes, code and email
+addresses do not count. Saved sends keep their original recipients.
+
 See [Writing to the requester](seats/working-with-tony.md) for examples of
 observing, orienting, deciding and acting on a recorded answer.
 
