@@ -2496,28 +2496,6 @@ function rememberListAnchor(landing = false) {
   anchorWatch?.observe();
   anchorWatch?.mutations.takeRecords();
 }
-// The visible page prefix cannot be scrolled away to make room for an arrival
-// while also keeping the card below it still. New above stands for that card
-// until it can enter above the window or the reader chooses another view.
-function holdTopArrivals(saved) {
-  if (!saved || saved.interaction || saved.y !== 0 || saved.topicViews !== views ||
-      retired || topicUnavailable || authorityReviewPending() || saved.list.hidden ||
-      !saved.list.isConnected || !saved.newest || anchorActing) return;
-  const incoming = entries(saved.list).filter(entry => Number(entry.dataset.seq) > saved.newest &&
-    views.messages.get(entry.dataset.id)?.topic_id === topic.id &&
-    views.messages.get(entry.dataset.id).author_id !== bootstrap.actor &&
-    (bootstrap.actor_kind !== 'human' || visitNew?.has(entry.dataset.id)));
-  if (!(saved.tops.get(saved.anchor) > 0) || !saved.anchor?.isConnected) return;
-  const state = stackState(saved.list), edge = saved.anchor.getBoundingClientRect().top;
-  let changed = false;
-  for (const entry of incoming) {
-    const box = entry.getBoundingClientRect();
-    if (!drawn(saved.list, entry.dataset.id) || box.top < 0 || box.top >= edge ||
-        !(entry.compareDocumentPosition(saved.anchor) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-    state.waiting.add(entry.dataset.id); newAbove.add(entry.dataset.id); changed = true;
-  }
-  if (changed) { releaseRetiredAnchorReferences(saved); anchorHold = saved; feedOf().arrange(); }
-}
 function releaseTopArrivals(absorb = false, releaseReplyOrder = false) {
   const list = $('messages'), waiting = stackState(list).waiting;
   if (retired || topicUnavailable || authorityReviewPending() || !list.isConnected || list.hidden) return;
@@ -2563,7 +2541,7 @@ function clearScrolledRoom() {
   anchorHold = listEndHold = null;
   anchorWatch?.interaction.rebase();
 }
-function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null } = {}) {
+function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false } = {}) {
   // A refresh can paint after the port moved but before its scroll event.
   if (!anchorDepth) {
     writingPlaceScrolled();
@@ -2571,10 +2549,10 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
   }
   const preserveReading = incoming || recordReading !== null;
   const list = $('messages'), sourceViews = views, access = listAccessEpoch;
-  const mayHold = !act && !closingWriting && !anchorDepth && (!anchorActing || preserveReading);
+  const mayHold = !holdHeader && !act && !closingWriting && !anchorDepth && (!anchorActing || preserveReading);
   if (mayHold) anchorWatch?.interaction.settle();
   const interaction = mayHold ? feedInteraction(list) : null;
-  const restoreWindows = mayHold ? messageWindows?.holdReadingPlace?.(pictureStrip) : null;
+  const restoreWindows = mayHold || holdHeader ? messageWindows?.holdReadingPlace?.(pictureStrip) : null;
   const paintHeld = () => {
     if (act) {
       anchorHold = null;
@@ -2589,6 +2567,17 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
 
     // Nested stack arrangements belong to the same repaint and the same hold.
     if (anchorDepth || anchorActing && !act && !preserveReading) return paint();
+    if (holdHeader) {
+      anchorHold = listEndHold = null;
+      anchorDepth++;
+      try { return paint(); }
+      finally {
+        anchorDepth--;
+        restoreWindows?.();
+        anchorWatch?.interaction.rebase();
+        rememberListAnchor();
+      }
+    }
     // Each paint captures its own list and arrival identities. A saved
     // dossier replaces only the element and position used for restoration.
     if (anchorHold) {
@@ -2625,7 +2614,6 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     finally {
       heldReadingCard = priorReadingCard;
       recordListArrivals(saved, revised);
-      if (saved.arrivals?.size) holdTopArrivals(saved);
       for (const [entry, item] of previous?.arrivalOwners ?? []) {
         if (currentArrival(entry, item) && !saved.arrivals?.has(entry)) {
           saved.arrivals ??= new Map();
@@ -2643,7 +2631,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
   };
   // A local submission may be the visible reading owner while it is absent
   // from canonical selectors. Nested paints and deliberate acts keep theirs.
-  const result = !interaction && !act && !anchorDepth && (!anchorActing || preserveReading) ? keepPendingSendPlace(list, paintHeld, {
+  const result = !holdHeader && !interaction && !act && !anchorDepth && (!anchorActing || preserveReading) ? keepPendingSendPlace(list, paintHeld, {
     current: () => Boolean(registry && views && !registry.disposed && !retired && !topicUnavailable &&
       !authorityReviewPending() && views === sourceViews && listAccessEpoch === access),
     restore: restorePendingSendPlace, keepPageAnchor: true,
@@ -2750,9 +2738,44 @@ function topicHeaderInView() {
     return box.height > 0 && box.bottom > top && box.top < bottom;
   });
 }
+
+function holdFeedArrivals(list, ids) {
+  if (!ids?.size || retired || topicUnavailable || authorityReviewPending() || list.hidden || list.inert) return false;
+  const holdHeader = topicHeaderInView();
+  const messages = views.messages;
+  const incoming = new Set([...ids].filter(id => {
+    const item = messages.get(id);
+    return item && !item.removal && item.topic_id === topic.id && item.author_id !== bootstrap.actor;
+  }));
+  if (!incoming.size) return false;
+  holdVisibleReplyPlaces(list, incoming, messages, id => messageEntries.get(id), bootstrap.actor, { includeOffscreen: holdHeader });
+  if (holdHeader) {
+    const { waiting } = stackState(list);
+    for (const id of incoming) {
+      if (messages.get(id).reply_to || messageEntries.has(id) || !eligibleAboveArrival(id)) continue;
+      waiting.add(id);
+      newAbove.add(id);
+    }
+  }
+  return holdHeader;
+}
+
+const eligibleAboveArrival = id => bootstrap.actor_kind !== 'human' || visitNew?.has(id);
+
+function offerHeldRepliesAbove(list) {
+  let changed = false;
+  releaseReplyPlaces(list, { offscreen: true, offerAbove: id => {
+    const item = views.messages.get(id);
+    if (!item || item.removal || !messageEntries.get(id)?.isConnected || newAbove.has(id) || !eligibleAboveArrival(id)) return;
+    newAbove.add(id);
+    newBelow.delete(id);
+    changed = true;
+  } });
+  if (changed) { paintNewAbove(); paintNewBelow(); }
+}
+
 const canFollowRecord = () => !topicAgents && !topicKnowledgeHost && document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
-  !typingField(document.activeElement) && !activeWritingPlace() &&
-  (!stackState($('messages')).replyPlaces?.size || !topicHeaderInView());
+  !typingField(document.activeElement) && !activeWritingPlace() && !topicHeaderInView();
 const smoothRecord = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
 const canJumpNew = list => !retired && !topicUnavailable && !authorityReviewPending() && list.isConnected &&
   !list.hidden && !list.inert && document.scrollingElement && !document.querySelector('dialog[open]');
@@ -3087,24 +3110,23 @@ function followRecordArrival(entry, { current, interrupted, offerBelow }) {
   requestAnimationFrame(follow);
 }
 
-function beforeRecordArrival(ids, interaction = null) {
+function beforeRecordArrival(ids, interaction = null, holdHeader = false) {
   recordFoldEnd?.();
   recordFoldEnd = null;
   const list = $('messages'), state = stackState(list), source = views, gesture = readingGesture, roots = new Set();
-  holdVisibleReplyPlaces(list, ids, views.messages, id => messageEntries.get(id), bootstrap.actor);
   for (const id of ids) {
     const item = views.messages.get(id);
     if (item?.stack_position?.root_id) roots.add(item.stack_position.root_id);
   }
   let before = null;
-  if (!interaction) {
+  if (!interaction && !holdHeader) {
     const candidates = [...list.querySelectorAll('[data-id][data-seq], .dossier-cover, .stack-earlier')]
       .filter(node => !node.closest('[hidden], .record-fold-space') &&
         (node.dataset.id === undefined || messageEntries.get(node.dataset.id) === node));
     const divider = state.replyLineHeld;
     before = captureRecordFolds(list, entries(list), candidates, roots, { preferred: divider });
   }
-  return { ids, before, roots, source, gesture, nearBottom: !interaction && !state.replyLineHeld && feedDistance() <= 120,
+  return { ids, before, roots, source, gesture, nearBottom: !holdHeader && !interaction && !state.replyLineHeld && feedDistance() <= 120,
     prior: new Set([...roots].flatMap(id => [...state.arrivalFolds.get(id)?.ids ?? []])) };
 }
 
@@ -3193,19 +3215,7 @@ function watchListAnchor() {
     if (pressHold.down || anchorDepth || anchorActing) { scheduleReplyOrder(); return; }
     // The header or cover owns the reading position while it is visible.
     // Offer the arrivals in their held dossiers without compensating the page.
-    if (topicHeaderInView()) {
-      let changed = false;
-      releaseReplyPlaces(list, { offscreen: true, offerAbove: id => {
-        const item = views.messages.get(id);
-        if (!item || item.removal || !messageEntries.get(id)?.isConnected || newAbove.has(id) ||
-            bootstrap.actor_kind === 'human' && !visitNew?.has(id)) return;
-        newAbove.add(id);
-        newBelow.delete(id);
-        changed = true;
-      } });
-      if (changed) { paintNewAbove(); paintNewBelow(); }
-      return;
-    }
+    if (topicHeaderInView()) { offerHeldRepliesAbove(list); return; }
     if (!releaseReplyPlaces(list, { offscreen: true })) return;
     const saved = captureListAnchor({ interaction: feedInteraction(list) });
     saved.baseline = true;
@@ -3285,7 +3295,7 @@ function watchListAnchor() {
     }
     if (anchorHold?.y !== window.scrollY || nested) anchorHold = null;
     if (listEndHold?.y !== window.scrollY || nested) listEndHold = null;
-    if (stackState(list).waiting?.size && list.getBoundingClientRect().top < 0) releaseTopArrivals(true);
+    if (!nested && stackState(list).waiting?.size && !topicHeaderInView()) releaseTopArrivals(true);
     rememberListAnchor();
     trimWritingRooms();
     paintNewBelow();
@@ -3991,9 +4001,9 @@ function paintViews(kind, reactionId = null) {
     }, null, { incoming: true });
     noteRead(); return;
   }
+  const holdHeader = kind === 'messages' && holdFeedArrivals($('messages'), arrivalsForFeed);
   const paint = () => keepListAnchor(() => {
   if (kind === 'messages') {
-    if (!recordArrival) holdVisibleReplyPlaces($('messages'), arrivalsForFeed, views.messages, id => messageEntries.get(id), bootstrap.actor);
     topicAgents?.page?.topicRoster?.paintFirst();
   }
   const reading = kind === 'messages' ? readingLatest($('messages'), id => messageEntries.get(id)) : null;
@@ -4072,11 +4082,12 @@ function paintViews(kind, reactionId = null) {
   if (kind === 'messages') {
     paintMessageContext(); syncCardReplies(); paintSubmittedWriting();
   }
-  }, null, { incoming: kind === 'messages', coverChange: kind === 'messages' });
+  }, null, { incoming: kind === 'messages', coverChange: kind === 'messages', holdHeader });
   const recordArrival = kind === 'messages' && arrivalsForFeed?.size && topic?.kind === 'topic' &&
     document.scrollingElement && !$('messages').hidden
-    ? beforeRecordArrival(arrivalsForFeed, feedInteraction($('messages'))) : null;
+    ? beforeRecordArrival(arrivalsForFeed, holdHeader ? null : feedInteraction($('messages')), holdHeader) : null;
   paint();
+  if (holdHeader) offerHeldRepliesAbove($('messages'));
   if (recordArrival) afterRecordArrival(recordArrival);
   if (kind === 'messages') noteRead();
 }
@@ -9585,7 +9596,7 @@ async function initialize() {
   dossierHeads = new DossierHeads({ topicId,
     read: (name, args) => api.view(name, args, { readClass: 'background' }).then(answer => checkedView(answer, bootstrap.instance_id)),
     current: () => views === headViews && !registry?.disposed && !topicUnavailable && !authorityReviewPending(),
-    changed: () => keepListAnchor(() => paintViews('messages')) });
+    changed: () => paintViews('messages') });
   const result = opening?.header ?? validate(await api.view('topic', { topic_id: topicId })); topic = result.topic;
   views.topic = topic; views.participants = result.participants;
   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');

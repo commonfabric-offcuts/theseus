@@ -2848,7 +2848,7 @@ export function repaintStackReading(list, ids, messages) {
 
 // A live reply can change the order key before it is painted. Capture only
 // the dossiers receiving those replies, while their old sections are in place.
-export function holdVisibleReplyPlaces(list, arrivals, messages, entryFor, viewer) {
+export function holdVisibleReplyPlaces(list, arrivals, messages, entryFor, viewer, { includeOffscreen = false } = {}) {
   if (!arrivals?.size || list.hidden || list.inert) return;
   const state = stackState(list), roots = new Map();
   for (const id of arrivals) {
@@ -2873,7 +2873,7 @@ export function holdVisibleReplyPlaces(list, arrivals, messages, entryFor, viewe
       for (const id of replies) hold.arrivals.add(id);
       continue;
     }
-    if (!replyPlaceVisible(list, state.sections.get(stack.id) ?? entryFor(stack.id))) continue;
+    if (!includeOffscreen && !replyPlaceVisible(list, state.sections.get(stack.id) ?? entryFor(stack.id))) continue;
     const position = positionOf(stack);
     state.replyPlaces.set(root, { orderKey: keyOf(stack), orderTie: stack.orderTie ?? stack.lifted,
       placeRevision: position?.place_revision ?? 0, asideRevision: position?.aside_revision ?? 0,

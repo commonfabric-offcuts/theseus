@@ -7,6 +7,7 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const output = process.argv[2];
 const engine = process.env.AIM_ENGINE ?? 'chromium';
+const headerOnly = process.env.AIM_FEED_HEADER_ONLY === '1';
 const { [engine]: launcher } = await import(pathToFileURL(join(process.env.AIM_PLAYWRIGHT_CORE, 'index.mjs')));
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--other-person']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -29,8 +30,10 @@ try {
     const scenarios = ['pointer', 'typing', 'first', 'passive', 'offscreen', 'new-above'];
     if (width === 1280) scenarios.push('dock');
     if (width !== 320) scenarios.push('home-above', 'home-scroll', 'top-dossier');
+    if (width !== 320) scenarios.push('header-away', 'header-hover', 'header-held-focus');
     if (width === 390) scenarios.push('new-line-scroll', 'new-line-above');
     for (const scenario of scenarios) {
+      if (headerOnly && !scenario.startsWith('header-')) continue;
       const lineCase = scenario.startsWith('new-line');
       const topic = `feed-order-${width}-${scenario}`;
       const observations = { width, scenario, errors: [] };
@@ -86,6 +89,82 @@ try {
         await page.locator('body[data-ready=true]').waitFor();
         await dossier(high).waitFor();
         await dossier(low).waitFor();
+        if (scenario.startsWith('header-')) {
+          const header = page.locator('#main > .topic-header');
+          const offer = count => page.getByRole('button', { name: new RegExp(`^Read ${count} new messages? above`) });
+          let heldReply;
+          if (scenario === 'header-held-focus') {
+            await position(low, height - 200);
+            heldReply = await post('held-reply', 'A reply to the visible dossier.', low);
+            await dossier(low).locator(`[data-id="${heldReply}"]`).first().waitFor({ state: 'attached' });
+            assert.equal((await measure()).order[0], high, 'the reply was held before Home');
+            if (width === 1280 && engine === 'chromium') await page.keyboard.press('Home');
+            else await page.getByRole('button', { name: 'Back to top: Station transfer' }).click();
+            await page.waitForFunction(() => scrollY === 0);
+            await offer(1).waitFor();
+          } else {
+            await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+          }
+          const topCard = dossier(high).locator('.message-card').first();
+          if (scenario === 'header-hover') {
+            const box = await topCard.boundingBox();
+            await page.mouse.move(box.x + box.width / 2, Math.max(2, box.y + 12));
+            assert.equal(await topCard.evaluate(node => node.matches(':hover')), true);
+          } else {
+            await page.mouse.move(2, 2);
+          }
+          if (heldReply) {
+            assert.equal(await topCard.evaluate(node => {
+              node.focus({ preventScroll: true });
+              return node === document.activeElement;
+            }), true);
+            // Keep part of the prefix on screen while exercising the same
+            // rule away from the exact document origin.
+            const partial = await header.evaluate(node => Math.floor(node.getBoundingClientRect().bottom / 2));
+            await page.evaluate(top => window.scrollTo({ top, behavior: 'instant' }), partial);
+            await page.waitForFunction(top => Math.abs(scrollY - top) <= 1, partial);
+          }
+          const before = observations.before = await measure();
+          const prefix = await header.boundingBox();
+          assert.ok(prefix.y + prefix.height > 0, 'the fixture leaves part of the header visible');
+          const below = await dossier(tail).boundingBox();
+          assert.ok(below.y >= height, 'the receiving dossier begins below the viewport');
+          let count = heldReply ? 1 : 0;
+          let last;
+          const expectHeld = async id => {
+            await page.locator(`#messages [data-id="${id}"]`).first().waitFor({ state: 'attached' });
+            const held = await measure();
+            observations.held ??= [];
+            observations.held.push({ ...held, count });
+            assert.deepEqual(held.order, before.order, 'an arrival cannot reorder the header-visible feed');
+            near(held.y, before.y, 'the reader stays at the same scroll position');
+            near(held.high, before.high, 'the first dossier stays at the same screen position');
+            await offer(count).waitFor();
+          };
+          const kinds = scenario === 'header-hover' ? ['new', 'below', 'new', 'below'] : ['below', 'new', 'below', 'new'];
+          for (const [index, kind] of kinds.entries()) {
+            last = await post(`${kind}-${index}`, 'Board update ' + index, kind === 'below' ? tail : null);
+            count++;
+            await expectHeld(last);
+          }
+          if (scenario === 'header-hover') {
+            await page.mouse.move(2, 2);
+            const delta = await page.locator('#messages').evaluate(node => Math.ceil(node.getBoundingClientRect().top) + 90);
+            await page.mouse.wheel(0, delta);
+            await page.waitForFunction(id => document.querySelector('#messages > .reply-stack')?.dataset.stack === id, tail);
+            const released = observations.released = await measure();
+            near(released.high, before.high - delta, 'scrolling past the header preserves the visible dossier');
+          } else {
+            await offer(count).click();
+            const released = observations.released = await measure();
+            assert.equal(released.order[0], last, 'New above applies the saved order');
+            const focused = await page.evaluate(() => document.activeElement?.closest('#messages [data-id]')?.dataset.id);
+            assert.ok(focused, 'New above focuses a message in the feed');
+            assert.equal(released.padding, 0);
+          }
+          assert.deepEqual(observations.errors, []);
+          continue;
+        }
         if (scenario === 'top-dossier') {
           await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
           await page.waitForFunction(() => scrollY === 0);
