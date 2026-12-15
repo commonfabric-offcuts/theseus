@@ -472,7 +472,7 @@ class Conversation:
         deferred_superseded = [] if blocks is not None else None
         deferred_reopened = [] if blocks is not None else None
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot,
-                                         mail=delivery is not None,
+                                         mail=delivery is not None, label_key=dossier_exchanges.label_key(exchange),
                                          deferred_superseded_blocks=deferred_superseded,
                                          deferred_reopened_topics=deferred_reopened)
         if delivery is not None:
@@ -637,7 +637,7 @@ class Conversation:
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
-                 message_id=None, addressed_only=False):
+                 message_id=None, addressed_only=False, label_key=None):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -675,7 +675,13 @@ class Conversation:
             message_design.require_opening(topic["kind"],
                                            reply=parent is not None, private=private is not None,
                                            delegated=writer != actor)
-        basis = reply_passages.validate(self, db, writer, snapshot)
+        # Core can put its recovery below its own outage. Public agent replies
+        # still validate a passage or an explicit reason.
+        health_recovery = (internal_notice and topic["kind"] == "conversation" and private is None
+                           and actor == writer == HEALTH_ACTOR and parent is not None
+                           and parent["author_id"] == actor and parent["reply_to"] is None
+                           and not any(field in snapshot for field in reply_passages.FIELDS))
+        basis = None if health_recovery else reply_passages.validate(self, db, writer, snapshot)
         intent = self._intent(db, actor, snapshot)
         ambiguous = snapshot.get("intent") == DEFAULT_REPLY and intent == "ask" and reply_intent(
             snapshot["body"], snapshot["attachments"]) is None
@@ -798,9 +804,9 @@ class Conversation:
                                                {"stands": divergence, "waiting": [], "payload": None,
                                                 "birth": {"nature": "Question" if intent == "ask" else "Tracking"}}, 1)
             cover_affected = [{"kind": "acts", "id": topic_id, "version": cover_version}]
-        covered, superseded = [], []
+        covered, superseded, replaced = [], [], []
         if not record_only and supersede_questions:
-            covered, superseded = self._supersede_questions(db, actor, topic, message_id)
+            covered, superseded, replaced = self._supersede_questions(db, actor, topic, message_id, label_key)
         covered += self._link_ask_cover(db, actor, topic, message_id, linked)
         # Positions are part of publication, not a browser observation (item 731).
         from .dossier_order import published, published_root
@@ -840,7 +846,7 @@ class Conversation:
         # still pending where it counts, is settled as reading it on screen
         # would. An agent's deliveries are its work, which it acknowledges
         # itself (delivery.ack), so its replies settle nothing.
-        if snapshot.get("reply_to") and self._actor(db, actor)["kind"] == "human":
+        if parent is not None and not health_recovery and self._actor(db, actor)["kind"] == "human":
             # A human cannot receive the synthetic answer delivery for an agent's Ask.
             answered = db.execute("SELECT d.* FROM deliveries d INDEXED BY ordinary_message_delivery "
                                   "CROSS JOIN delivery_groups g ON g.id=d.group_id "
@@ -928,6 +934,8 @@ class Conversation:
             self._change(db, "actor", member, "waiting", topic_id, version)
         result = {"message_id": message_id, "seq": sequence, "topic": {"id": topic_id, "version": version},
                   "delivery": {"queued": len(audience), "unavailable_subscribers": sorted(unavailable)}, **advisory}
+        if replaced:
+            result["replaced_questions"] = replaced
         if answers_wait and settles:
             result["answered_ask"] = {"id": parent["id"], "at_ms": sent_ms}
         if basis is not None:
@@ -936,7 +944,7 @@ class Conversation:
             result["whisper"] = True
         # A person's reply folds the message it answers for them (Stacks._fold_answered).
         folded = []
-        if fold_answered and not question_back:
+        if fold_answered and not question_back and not health_recovery:
             folded = self._fold_answered(db, actor, snapshot["reply_to"]) if snapshot.get("reply_to") else []
             if not record_only and snapshot.get("reply_to"):
                 folded += self._fold_author_answered(db, actor, snapshot["reply_to"])

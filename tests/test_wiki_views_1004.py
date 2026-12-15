@@ -140,6 +140,10 @@ class WikiViewsCase(ReaderCase):
         saved_again = self.committed(self.setting("chart", "Prices", expected=1, **options))
         self.assertFalse(saved_again["changed"])
         first = self.read_view("Prices", wiki_id=self.wiki, limit=1)
+        preview = self.read_view("Prices", wiki_id=self.wiki, limit=1, preview=True)
+        self.assertEqual(preview["items"], first["items"])
+        self.assertEqual(preview["total"], 2)
+        self.assertIsNone(preview["next_cursor"])
         second = self.read_view("Prices", wiki_id=self.wiki, cursor=first["next_cursor"], limit=1)
         points = first["items"] + second["items"]
         self.assertEqual([(p["fact_id"], p["date_ms"], p["amount"], p["unit"], p["proposed"]) for p in points],

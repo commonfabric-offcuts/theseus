@@ -69,12 +69,16 @@ def check_continuation(store, db, actor, message, previous):
         raise Refusal("INVALID_CONTINUATION", problem)
 
 
+def label_key(exchange):
+    return " ".join(exchange["label"].casefold().split()) if exchange else None
+
+
 def write_label(db, message, actor, exchange):
     display = exchange["label"]
     db.execute(
         "INSERT INTO message_exchanges(message_id,actor_id,label,label_key,continues,revision,at_ms)"
         " SELECT id,?,?,?,?,1,sent_ms FROM messages WHERE id=?",
-        (actor, display, " ".join(display.casefold().split()), exchange.get("continues"), message),
+        (actor, display, label_key(exchange), exchange.get("continues"), message),
     )
 
 
