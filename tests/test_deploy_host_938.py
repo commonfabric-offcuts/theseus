@@ -8,6 +8,7 @@ actual backup, fast-forward, migration, process signals and verification.
 """
 
 from contextlib import redirect_stdout
+import hashlib
 import io
 import json
 import os
@@ -18,12 +19,13 @@ import signal
 import socket
 import sqlite3
 import subprocess
+from tempfile import TemporaryDirectory
 import time
 import unittest
 from unittest import mock
 import urllib.request
 
-from tools import deploy, release_check, runner_runtime
+from tools import codex_transition, deploy, release_check, runner_runtime
 from test_codex_host import AGENT, HostCase, INSTANCE, ROOT
 
 
@@ -51,14 +53,12 @@ class Events:
                 left = deadline - time.monotonic()
                 self.case.assertGreater(left, 0, 'missing %s; events=%r; stderr=%s' %
                                         (name, self.events[-8:], (self.directory / 'stderr.log').read_text()[-2000:]))
-                self.case.assertIsNone(self.process.poll(), 'runner ended before ' + name)
+                self.case.assertIsNone(self.process.poll(), 'runner ended before %s; events=%r; stderr=%s' %
+                                      (name, self.events[-8:], (self.directory / 'stderr.log').read_text()[-2000:]))
                 self.watch.control(None, 1, min(left, 5))
 
 
-class DeployHost938Case(HostCase):
-    turns = [{'hold': 'steer', 'reply': 'held writing kept', 'reply_to_delivery': True},
-             {'hold': 'interrupt'}, {'reply': 'continued', 'reply_to_delivery': True}]
-
+class DeployHostFixture(HostCase):
     def setUp(self):
         super().setUp()
         self.repo = self.root / 'checkout'
@@ -146,7 +146,8 @@ class DeployHost938Case(HostCase):
         print(json.dumps({'fixture_cleanup': 'deploy938', 'groups': sorted(groups), 'observations': observations}))
         self.assertEqual(remaining, [], 'owned deploy fixture group did not drain before directory cleanup')
 
-    def perform(self, target, hook=None):
+    def perform(self, target, hook=None, *, executable_review=None, number=1, evidence_name='deploy-evidence',
+                train=None):
         summary = self.root / 'check.json'
         # As in test_tools_deploy, this is an input fixture for the deploy's
         # release-check contract, not a claim that broad suites ran here.
@@ -154,7 +155,7 @@ class DeployHost938Case(HostCase):
             'tree_unchanged': True, 'passed': True, 'required': list(release_check.REQUIRED),
             'steps': [{'name': name, 'exit': 0, 'passed': True} for name in release_check.REQUIRED]}))
         real_start, real_run = deploy.start, deploy.run
-        self.evidence = self.root / 'deploy-evidence'
+        self.evidence = self.root / evidence_name
 
         def start(*args, **kwargs):
             process = real_start(*args, **kwargs)
@@ -167,7 +168,8 @@ class DeployHost938Case(HostCase):
         with mock.patch.object(deploy, 'start', start), mock.patch.object(deploy, 'run', run), \
                 redirect_stdout(io.StringIO()):
             try:
-                deploy.deploy(self.deploy_config, target, self.evidence, summary, False, number=1, no_items=True)
+                deploy.deploy(self.deploy_config, target, self.evidence, summary if train is None else None,
+                              False, number=number, no_items=True, executable_review=executable_review, train=train)
             except deploy.Refused:
                 for stage in ('04-backup', '06-migrate', '07-server', '09-runner'):
                     path = self.evidence / (stage + '.json')
@@ -177,6 +179,11 @@ class DeployHost938Case(HostCase):
 
     def read_record(self, name):
         return json.loads((self.evidence / (name + '.json')).read_text())
+
+
+class DeployHost938Case(DeployHostFixture):
+    turns = [{'hold': 'steer', 'reply': 'held writing kept', 'reply_to_delivery': True},
+             {'hold': 'interrupt'}, {'reply': 'continued', 'reply_to_delivery': True}]
 
     def test_held_turn_delivery_retry_and_stop_continue_across_real_compatible_cutover(self):
         self.open_topic('Keep this work through the web release')
@@ -436,6 +443,320 @@ class DeployHost938Case(HostCase):
         self.assertIsNone(self.server.poll())
         self.assertIsNone(self.host.poll())
         self.assertFalse((self.evidence / '03-stopped.json').exists())
+
+
+class DeployCodexTransitionCase(DeployHostFixture):
+    def provision(self, config=None, profile=None, *, extra=()):
+        source = self.root / 'connector-status.json'
+        source.write_text(json.dumps({'fixture_status': {'url': 'https://example.invalid/mcp'}}))
+        source.chmod(0o600)
+        return super().provision(config, profile, extra=('--permission-mode', 'full',
+            '--model', 'gpt-6.1-terra', '--reasoning-effort', 'high', '--mcp-servers', str(source), *extra))
+
+    def review(self, previous, candidate):
+        def executable(path):
+            return {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+        path = self.root / ('transition-to-' + candidate.name + '.json')
+        path.write_text(json.dumps({'v': 1, 'instance_id': INSTANCE,
+            'previous': executable(previous), 'candidate': executable(candidate),
+            'connectors': {AGENT: {'fixture_status': {'auth_status': 'oAuth', 'required_tools': ['status_probe']}}}}))
+        path.chmod(0o600)
+        return {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+
+    def read_judged_fixture(self, config, target, evidence, train, known_reds, github):
+        # Pin the offline train receipt to the real fixture Git checkout. The
+        # GitHub producer and its verdict are exercised in test_tools_train.
+        live = self.git('rev-parse', 'HEAD')
+        items, _ = deploy.shipped_between(config, live, target)
+        return {'file': str(train), 'pr': 12, 'kind': 'judged-first', 'merge_commit': target,
+                'merged_tree': self.git('rev-parse', target + '^{tree}'), 'release_branch': 'fixture',
+                'live': live, 'items': [{'item': item, 'approved_head': target, 'review': 'fixture'} for item in items],
+                'hosted_run': None, 'judgment': 'passed'}
+
+    def staged_binary(self):
+        candidate = self.root / 'codex-candidate'
+        candidate.write_text(self.codex.read_text().replace('0.167.0-alpha.3.2', '0.177.4'))
+        candidate.chmod(0o700)
+        return candidate
+
+    def attested_signatures(self):
+        run = subprocess.run
+
+        def attest(argv, **options):
+            # The fixture executables are Python scripts. The version probes
+            # and every other subprocess use the real executable.
+            if argv[:3] == ['/usr/bin/codesign', '--verify', '--strict']:
+                return subprocess.CompletedProcess(argv, 0)
+            return run(argv, **options)
+
+        return mock.patch.object(codex_transition.subprocess, 'run', side_effect=attest)
+
+    def test_forward_and_reverse_use_the_same_full_deploy_and_keep_existing_threads(self):
+        self.act('workspace.create', {'id': 'w1', 'title': 'Host transition', 'team': [AGENT], 'coordinator': None}, {})
+        workspace = self.store.view('lead', 'workspace', {'workspace_id': 'w1'})['workspace']
+        added = self.act('workspace.hosted_seat_add', {'name': 'Fixture scribe', 'role': 'Read fixture evidence.',
+                         'model': 'gpt-6.1-terra', 'reasoning_effort': 'high'},
+                         {'workspace_id': 'w1'}, {'workspace_revision': workspace['version']})
+        seat = added['seat_request_id']
+        self.events.event('seat_step', seat_id=seat, state='ready')
+        before = self.store.hosted_seat_executable_plans(str(self.codex))[0]
+        self.events.event('host_resume', thread=before['thread_id'])
+
+        old_version, new_version = '0.167.0-alpha.3.2', '0.177.4'
+        candidate_binary = self.staged_binary()
+        broker = self.repo / 'aim_next' / 'codex_broker.py'
+        old_code = broker.read_text()
+        self.assertIn(old_version, old_code)
+        broker.write_text(old_code.replace(old_version, new_version))
+        forward = self.commit('scratch reviewed version')
+        broker.write_text(old_code)
+        reverse = self.commit('scratch reviewed reversal')
+        self.git('reset', '--hard', self.base)
+        forward_review = self.review(self.codex, candidate_binary)
+        reverse_review = self.review(candidate_binary, self.codex)
+
+        train = self.root / 'train.json'
+        with self.attested_signatures(), \
+                mock.patch.object(deploy, 'take_train', side_effect=self.read_judged_fixture), \
+                mock.patch.object(deploy, 'admit', return_value={'judged': True}):
+            with self.assertRaisesRegex(deploy.Refused, 'without a reviewed executable transition'):
+                self.perform(forward, evidence_name='missing-review', train=train)
+            with self.assertRaisesRegex(deploy.Refused, 'differs from the reviewed file'):
+                self.perform(forward, executable_review=dict(forward_review, sha256='0' * 64),
+                             evidence_name='stale-review', train=train)
+            with self.assertRaisesRegex(deploy.Refused, 'requires a judged-first train'):
+                self.perform(forward, executable_review=forward_review, evidence_name='missing-train')
+            self.assertIsNone(self.host.poll())
+            self.assertIsNone(self.server.poll())
+            self.assertEqual(self.git('rev-parse', 'HEAD'), self.base)
+            for number, target, review, expected in [
+                    (1, forward, forward_review, candidate_binary), (2, reverse, reverse_review, self.codex)]:
+                self.perform(target, executable_review=review, number=number,
+                             evidence_name='transition-%s' % number, train=train)
+                self.assertEqual(self.read_record('06-codex-transition')['status'], 'changed')
+                proof = self.read_record('09-codex-transition-ready')
+                self.assertEqual(proof['revision'], target)
+                self.assertGreater(proof['seconds_until_ready'], 0)
+                self.assertEqual(self.git('rev-parse', 'HEAD'), target)
+                self.assertEqual(json.loads(self.config.read_text())['codex_executable'], str(expected))
+                managed = self.store.hosted_seat_executable_plans(str(expected))[0]
+                self.assertEqual([managed[key] for key in ('id', 'thread_id', 'model', 'reasoning_effort')],
+                                 [before[key] for key in ('id', 'thread_id', 'model', 'reasoning_effort')])
+                print(json.dumps({'direction': number, 'seconds_until_ready': proof['seconds_until_ready']}))
+        reads = [line['in']['params'] for line in self.wire() if line.get('in', {}).get('method') == 'mcpServerStatus/list']
+        self.assertGreaterEqual(len(reads), 3)
+        self.assertEqual({entry['detail'] for entry in reads}, {'toolsAndAuthOnly'})
+        methods = {line['in']['method'] for line in self.wire() if 'in' in line}
+        self.assertFalse({'tools/call', 'resources/read', 'mcpServer/oauth/login'} & methods)
+
+    def test_interrupted_route_write_resumes_the_admitted_transition_once(self):
+        candidate_binary = self.staged_binary()
+        broker = self.repo / 'aim_next' / 'codex_broker.py'
+        broker.write_text(broker.read_text().replace('0.167.0-alpha.3.2', '0.177.4'))
+        target = self.commit('scratch transition that loses its deploy process')
+        self.git('reset', '--hard', self.base)
+        review = self.review(self.codex, candidate_binary)
+        train = self.root / 'train.json'
+        replace, start = codex_transition._replace, deploy.start
+
+        def interrupted(*args):
+            replace(*args)
+            raise InterruptedError('deploy interrupted after replacing a route')
+
+        def capture_start(*args, **kwargs):
+            process = start(*args, **kwargs)
+            self.started.append(process)
+            return process
+
+        with self.attested_signatures(), \
+                mock.patch.object(deploy, 'take_train', side_effect=self.read_judged_fixture), \
+                mock.patch.object(deploy, 'admit', return_value={'judged': True}), redirect_stdout(io.StringIO()):
+            with mock.patch.object(codex_transition, '_replace', side_effect=interrupted):
+                with self.assertRaisesRegex(deploy.Refused, 'deploy interrupted after replacing a route'):
+                    self.perform(target, executable_review=review, train=train)
+            self.assertEqual(self.git('rev-parse', 'HEAD'), target)
+            self.assertIsNotNone(self.host.poll())
+            self.assertIsNotNone(self.server.poll())
+            self.assertEqual(json.loads(self.config.read_text())['codex_executable'], str(candidate_binary))
+            self.assertIsNotNone(codex_transition.load_pending(self.deploy_config))
+            self.assertFalse((self.evidence / '11-release.json').exists())
+            with self.assertRaisesRegex(deploy.Refused, 'resume the pending'):
+                self.perform(target, executable_review=review, train=train, evidence_name='different-try')
+            self.evidence = self.root / 'deploy-evidence'
+            with mock.patch.object(deploy, 'start', side_effect=capture_start):
+                with mock.patch.object(deploy, 'publish_deployment', side_effect=InterruptedError('before release write')):
+                    with self.assertRaisesRegex(InterruptedError, 'before release write'):
+                        deploy.resume_codex_transition(self.deploy_config, self.evidence)
+                self.assertIsNotNone(codex_transition.load_pending(self.deploy_config))
+                self.assertFalse((self.evidence / '11-release.json').exists())
+                deploy.resume_codex_transition(self.deploy_config, self.evidence)
+            with self.assertRaisesRegex(deploy.Refused, 'give the evidence directory'):
+                deploy.resume_codex_transition(self.deploy_config, self.evidence)
+        self.assertEqual(len(self.started), 4, 'only one replacement server and supervisor were launched')
+        self.assertIsNone(codex_transition.load_pending(self.deploy_config))
+        self.assertEqual(self.read_record('09-codex-transition-ready')['revision'], target)
+        self.assertEqual(self.read_record('11-release')['records'][-1]['commit'], target)
+
+    def test_interruption_between_the_captured_stop_signals_keeps_a_resumable_journal(self):
+        binary = self.staged_binary()
+        broker = self.repo / 'aim_next' / 'codex_broker.py'
+        broker.write_text(broker.read_text().replace('0.167.0-alpha.3.2', '0.177.4'))
+        target = self.commit('scratch transition interrupted during stop')
+        self.git('reset', '--hard', self.base)
+        review = self.review(self.codex, binary)
+        train = self.root / 'train.json'
+        wait_exit, start = deploy.wait_exit, deploy.start
+
+        def lose_deploy(pid):
+            wait_exit(pid)
+            raise InterruptedError('after first stop')
+
+        def capture_start(*args, **kwargs):
+            process = start(*args, **kwargs)
+            self.started.append(process)
+            return process
+
+        with self.attested_signatures(), mock.patch.object(deploy, 'take_train', side_effect=self.read_judged_fixture), \
+                mock.patch.object(deploy, 'admit', return_value={'judged': True}), redirect_stdout(io.StringIO()):
+            with mock.patch.object(deploy, 'wait_exit', side_effect=lose_deploy):
+                with self.assertRaisesRegex(InterruptedError, 'after first stop'):
+                    self.perform(target, executable_review=review, train=train)
+            self.assertIsNotNone(self.host.poll())
+            self.assertIsNone(self.server.poll())
+            self.assertEqual(self.git('rev-parse', 'HEAD'), self.base)
+            self.assertIsNotNone(codex_transition.load_pending(self.deploy_config))
+            with mock.patch.object(deploy, 'start', side_effect=capture_start):
+                deploy.resume_codex_transition(self.deploy_config, self.evidence)
+        self.assertIsNotNone(self.server.poll())
+        self.assertEqual(len(self.started), 4)
+        self.assertEqual(self.read_record('11-release')['records'][-1]['commit'], target)
+        self.assertIsNone(codex_transition.load_pending(self.deploy_config))
+
+    def test_recovers_the_server_after_activation_without_replacing_the_runner(self):
+        binary = self.staged_binary()
+        broker = self.repo / 'aim_next' / 'codex_broker.py'
+        broker.write_text(broker.read_text().replace('0.167.0-alpha.3.2', '0.177.4'))
+        target = self.commit('scratch transition with interrupted release publication')
+        self.git('reset', '--hard', self.base)
+        review = self.review(self.codex, binary)
+        train = self.root / 'train.json'
+        start = deploy.start
+
+        def capture_start(*args, **kwargs):
+            process = start(*args, **kwargs)
+            self.started.append(process)
+            return process
+
+        with self.attested_signatures(), mock.patch.object(deploy, 'take_train', side_effect=self.read_judged_fixture), \
+                mock.patch.object(deploy, 'admit', return_value={'judged': True}), redirect_stdout(io.StringIO()):
+            with mock.patch.object(deploy, 'publish_deployment', side_effect=InterruptedError('before release write')):
+                with self.assertRaisesRegex(InterruptedError, 'before release write'):
+                    self.perform(target, executable_review=review, train=train)
+            stopped_server, supervisor = self.started[-2:]
+            request = self.read_record('09-codex-transition-ready')['request_sha256']
+            owner = self.store.hosted_executable_activation(request)
+            self.assertIsNotNone(owner)
+            verified_at = self.read_record('10-verify')['deployed_at']
+            stopped_server.terminate()
+            stopped_server.wait(timeout=10)
+            self.assertIsNone(supervisor.poll())
+            self.assertFalse((self.evidence / '11-release.json').exists())
+            with mock.patch.object(deploy, 'start', side_effect=capture_start):
+                # The first observation finds no server. Simulate a foreign
+                # listener at the final process read after the healthy probes.
+                with mock.patch.object(deploy, 'running_servers', side_effect=[[], [1]]):
+                    with self.assertRaisesRegex(deploy.Refused, 'did not pass verification again'):
+                        deploy.resume_codex_transition(self.deploy_config, self.evidence)
+                self.assertFalse((self.evidence / '11-release.json').exists())
+                deploy.resume_codex_transition(self.deploy_config, self.evidence)
+        self.assertEqual(len(self.started), 5, 'the recovery launches only one replacement server')
+        self.assertEqual(self.read_record('07-server-recovery')['pid'], self.started[-1].pid)
+        self.assertIsNone(supervisor.poll())
+        self.assertEqual(self.store.hosted_executable_activation(request), owner)
+        self.assertEqual(self.read_record('11-release')['records'][-1]['deployed_at'], verified_at)
+        self.assertIsNone(codex_transition.load_pending(self.deploy_config))
+
+    def test_failed_readiness_can_land_a_reviewed_reversal_without_recording_the_failed_commit(self):
+        candidate_binary = self.staged_binary()
+        broker = self.repo / 'aim_next' / 'codex_broker.py'
+        original = broker.read_text()
+        broker.write_text(original.replace('0.167.0-alpha.3.2', '0.177.4'))
+        target = self.commit('scratch transition with failed readiness\n\nPipeline: 1135')
+        broker.write_text(original)
+        revert = self.commit('scratch reviewed fast-forward reversal\n\nTrain-Item: Revert 1135')
+        self.git('reset', '--hard', self.base)
+        forward = self.review(self.codex, candidate_binary)
+        reverse = self.review(candidate_binary, self.codex)
+        train = self.root / 'train.json'
+        start = deploy.start
+        verify = deploy.verify_executable_transition
+
+        def capture_start(*args, **kwargs):
+            process = start(*args, **kwargs)
+            self.started.append(process)
+            return process
+
+        def refuse_activation(*args):
+            verify(*args)
+            raise deploy.Refused('unready fixture')
+
+        with self.attested_signatures(), \
+                mock.patch.object(deploy, 'take_train', side_effect=self.read_judged_fixture), \
+                mock.patch.object(deploy, 'admit', return_value={'judged': True}), redirect_stdout(io.StringIO()):
+            with mock.patch.object(deploy, 'verify_executable_transition', side_effect=refuse_activation):
+                with self.assertRaisesRegex(deploy.Refused, 'unready fixture'):
+                    self.perform(target, executable_review=forward, train=train)
+            self.assertFalse((self.evidence / '11-release.json').exists())
+            with self.assertRaisesRegex(deploy.Refused, 'unverified Codex transition'):
+                deploy.server_starts(self.deploy_config, require_ready_for=target)
+            candidate_binary.unlink()
+            with mock.patch.object(deploy, 'start', side_effect=capture_start):
+                deploy.resume_codex_transition(self.deploy_config, self.evidence, revert=revert, train=train, review=reverse)
+        self.evidence /= 'reversal'
+        releases_recorded = self.read_record('11-release')['records']
+        self.assertEqual([(row['previous'], row['commit']) for row in releases_recorded], [(self.base, revert)])
+        self.assertEqual(releases_recorded[0]['items'], [])
+        self.assertEqual(json.loads(self.config.read_text())['codex_executable'], str(self.codex))
+        self.assertEqual(self.read_record('09-codex-transition-ready')['revision'], revert)
+        self.assertIsNone(codex_transition.load_pending(self.deploy_config))
+
+
+class CodexActivationEvidenceCase(unittest.TestCase):
+    def test_a_visible_receipt_without_the_runner_core_confirmation_does_not_activate(self):
+        owner = {'pid': 42, 'version': 7, 'started_ms': 100}
+        receipt = {'owner': owner, 'request_sha256': 'a' * 64}
+        transition = mock.Mock()
+        transition.store.hosted_executable_activation.return_value = None
+        with TemporaryDirectory() as folder:
+            directory = Path(folder)
+            ready = directory / 'codex-transition-active-7.json'
+            ready.write_text(json.dumps(receipt))
+            ready.chmod(0o600)
+            with mock.patch.object(deploy, 'current_transition_owner', return_value=owner), \
+                    mock.patch.object(deploy.time, 'monotonic', side_effect=[0, 0, 9]), \
+                    mock.patch.object(deploy.time, 'sleep'):
+                with self.assertRaisesRegex(deploy.Refused, 'did not confirm activation'):
+                    deploy.confirm_transition_activation(transition, directory, receipt)
+            transition.store.hosted_executable_activation.assert_called_once_with('a' * 64)
+            transition.store.hosted_executable_activation.return_value = owner
+            with mock.patch.object(deploy, 'current_transition_owner', return_value=owner):
+                deploy.confirm_transition_activation(transition, directory, receipt)
+
+    def test_a_new_request_does_not_hide_the_prior_generation_that_activated(self):
+        request = 'a' * 64
+        first = {'pid': 42, 'version': 7, 'started_ms': 100}
+        second = {'pid': 43, 'version': 8, 'started_ms': 200}
+        original = {'owner': first, 'request_sha256': request}
+        transition = mock.Mock()
+        transition.store.hosted_executable_activation.return_value = first
+        with TemporaryDirectory() as folder:
+            directory = Path(folder)
+            for name, value in (('codex-transition-active-7.json', original),
+                                ('codex-transition-admitted.json', dict(original, owner=second))):
+                path = directory / name
+                path.write_text(json.dumps(value))
+                path.chmod(0o600)
+            self.assertEqual(deploy.saved_transition_activation(transition, directory), original)
 
 
 if __name__ == '__main__':

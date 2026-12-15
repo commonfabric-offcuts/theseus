@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -155,6 +156,9 @@ class EffectsLoop:
         self.storage_clock, self.storage_sleep = self.clock.monotonic, self.clock.sleep
         self.running = False
         self.stop_after_host_close = False
+        self.transition_proof = None
+        self.transition_unverified = False
+        self.transition_admission = None
         # Hosted routes share this process: their children's output and exits
         # arrive through the same watch, and their claims settle from responses.
         self.hosted = frozenset(hosted)
@@ -332,7 +336,17 @@ class EffectsLoop:
         self.acquire_wall = None
         self._event('acquired')
         self._publish_hosted_routes()
-        if self.host is not None:
+        if self.transition_proof is not None:
+            from .codex_transition import verify
+            try:
+                self.transition_admission = verify(self, self.transition_proof)
+            except codex_host.HostFault as error:
+                # Keep the owned runner available for an ordinary clean stop
+                # and reversal, without delivering work on an unverified host.
+                self.transition_unverified = True
+                self._event('codex_transition_unverified', reason=error.reason)
+            self.transition_proof = None
+        elif self.host is not None:
             self.host.start()
         return None
 
@@ -897,7 +911,18 @@ class EffectsLoop:
                 # input, and wait for each exit (design §6.3).
                 if self.host is not None:
                     self.host.advance_deadlines()
-                if self.seats is not None:
+                if self.transition_admission is not None:
+                    from .codex_transition import finalize
+                    try:
+                        active = finalize(self, *self.transition_admission)
+                    except codex_host.HostFault as error:
+                        active = True
+                        self.transition_unverified = True
+                        self._event('codex_transition_unverified', reason=error.reason)
+                    if active:
+                        self.transition_admission = None
+                        self.host.verifying_transition = self.transition_unverified
+                if self.seats is not None and not self.transition_unverified and self.transition_admission is None:
                     self.seats.tick()
                     self._publish_hosted_routes()
                 if self.watch.stopped and (self.host is None or self.host.stop_step(self.watch.stop_count)):
@@ -911,6 +936,9 @@ class EffectsLoop:
                 if renew and now >= max(self.gates['renew'],self.short_at):
                     result = self._renew()
                     if result: return result
+                    continue
+                if self.transition_unverified or self.transition_admission is not None:
+                    self._wait(max(0, min(1, self.renew_at - now if not renew else self.gates['renew'] - now)))
                     continue
                 if (self.token is None and now >= self.gates['acquire']
                         and (self.acquire_wall is None or wall >= self.acquire_wall)):
@@ -1044,12 +1072,17 @@ def run_foreground(profile_path, runner_id, routes_path, *, resume_version=None,
         except (OSError, TypeError, ValueError):
             emit({'event': 'owner_signal_configuration_invalid'})
             signal = None
+        live_revision = _live_revision(selected_executable)
+        from .codex_transition import PROOF_ENV, load as load_transition_proof
+        transition_proof = load_transition_proof(os.environ.get(PROOF_ENV), profile.instance_id, live_revision,
+                                                profile.db_path.parent)
         loop = EffectsLoop(profile,store,guard,watch,routes,
             selected_executable=executable,resume_version=resume_version,resume_reason=resume_reason,emit=emit,
             hosted=hosted,host_log=host_log,operator_routes=routes_path,seat_template=seat_template,
             seat_directory=host_dir or str(profile.db_path.parent / 'hosted-runner'), owner_signal=signal,
-            live_revision=_live_revision(selected_executable),
+            live_revision=live_revision,
             machine_sampler=lambda: machine_health.sample(profile.db_path.parent), profile_path=profile_path)
+        loop.transition_proof = transition_proof
         result = loop.run()
     except (Exception,KeyboardInterrupt) as error:
         # Startup messages are fixed and contain no route/profile or exception
