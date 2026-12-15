@@ -55,7 +55,7 @@ export function wikiLinkTools(frame, trigger, page) {
   const say = words => {
     notice.textContent = words;
     win.clearTimeout(timeout);
-    timeout = win.setTimeout(() => { notice.textContent = ''; }, 2000);
+    if (words) timeout = win.setTimeout(() => { notice.textContent = ''; }, 2000);
   };
   const copy = async () => {
     const mine = attempt = {};
@@ -81,5 +81,5 @@ export function wikiLinkTools(frame, trigger, page) {
     ...(phone && typeof win.navigator.share === 'function' ? [{ label: 'Share…', glyph: 'link', act: share }] : []),
     { label: 'Copy link', glyph: 'copy', act: copy },
   ];
-  return { tools, items };
+  return { tools, items, say };
 }

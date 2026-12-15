@@ -1,3 +1,4 @@
+import { glyph } from './glyphs.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { wikiLinkTools } from './wiki-links.mjs';
@@ -17,6 +18,7 @@ export class WikiHeaderActions {
     this.trigger = frame.button('⋯', () => this.open(), 'wiki-link-tool wiki-header-more');
     this.trigger.setAttribute('aria-haspopup', 'menu');
     this.trigger.setAttribute('aria-expanded', 'false');
+    this.star = frame.button('', () => this.toggleStar(), 'wiki-link-tool wiki-page-star');
     this.line = frame.node('p', 'wiki-page-subtitle wiki-description');
     this.status = frame.node('p', 'knowledge-status wiki-header-status');
     this.status.setAttribute('role', 'status');
@@ -35,8 +37,16 @@ export class WikiHeaderActions {
     this.page = page;
     const action = page ? 'Page actions' : 'Wiki actions';
     this.trigger.setAttribute('aria-label', action);
-    const { tools, items } = wikiLinkTools(this.frame, this.trigger, page);
+    const { tools, items, say } = wikiLinkTools(this.frame, this.trigger, page);
     this.linkItems = items;
+    this.sayStar = say;
+    const showStar = this.writing && page && page.id !== this.wiki.home_page_id &&
+      typeof page.starred === 'boolean' && Number.isSafeInteger(page.star_revision);
+    header.toggleAttribute('data-page-star', Boolean(showStar));
+    if (showStar) {
+      this.paintStar(page);
+      tools.insertBefore(this.star, this.trigger);
+    }
     header.firstElementChild.after(tools);
     header.append(this.status);
     if (page) {
@@ -61,12 +71,88 @@ export class WikiHeaderActions {
     this.menu?.close(false);
     this.closeForm(false);
     this.say('');
+    this.sayStar?.('');
+    this.starState = null;
     this.page = null;
   }
 
   say(words) {
     this.status.textContent = words;
     this.status.hidden = !words;
+  }
+
+  get starKey() { return JSON.stringify([this.key, 'star']); }
+
+  paintStar({ starred, star_revision }) {
+    const key = this.starKey;
+    if (this.starState?.key !== key || this.starState.revision <= star_revision) {
+      this.starState = { key, starred, revision: star_revision };
+    }
+    const pressed = this.starState.starred;
+    const attempt = this.pending.get(key);
+    const label = attempt?.needsCheck ? 'Check star change' : pressed ? 'Unstar this page' : 'Star this page';
+    if (this.star.getAttribute('aria-pressed') !== String(pressed)) {
+      this.star.setAttribute('aria-pressed', String(pressed));
+      this.star.replaceChildren(glyph(pressed ? 'starred' : 'star', this.doc, 18));
+    }
+    this.star.setAttribute('aria-label', label);
+    this.star.title = label;
+    this.star.setAttribute('aria-disabled', String(Boolean(attempt?.sending)));
+  }
+
+  async refreshStar(read) {
+    if (!this.frame.active() || !this.star.isConnected || !this.page) return;
+    const key = this.starKey;
+    const current = () => this.frame.active() && this.star.isConnected && this.starKey === key;
+    try {
+      const answer = await read('knowledge_wiki_sections', { wiki_id: this.wiki.id, page_id: this.page.id });
+      if (current() && answer.page?.id === this.page.id && typeof answer.page.starred === 'boolean' &&
+          Number.isSafeInteger(answer.page.star_revision)) this.paintStar(answer.page);
+    } catch (error) {
+      if (!current()) return;
+      if (error.details?.error?.code !== 'FORBIDDEN') throw error;
+      this.frame.pageUnavailable();
+    }
+  }
+
+  async toggleStar() {
+    if (!this.frame.active() || !this.star.isConnected) return;
+    const key = this.starKey, state = this.starState;
+    const active = () => this.frame.active() && this.star.isConnected && this.starKey === key;
+    let attempt = this.pending.get(key);
+    if (!attempt) {
+      const target = { wiki_id: this.wiki.id, page_id: this.page.id };
+      const request = this.request('knowledge.page_star', target, { starred: !state.starred }, { star_revision: state.revision });
+      this.pending.set(key, attempt = { request });
+    }
+    if (attempt.sending) return;
+    attempt.sending = true;
+    this.star.setAttribute('aria-disabled', 'true');
+    this.sayStar('');
+    try {
+      const { request } = attempt;
+      const saved = await wikiReceipt(command => this.writing.api.command(command), request);
+      if (saved?.wiki_id !== request.target.wiki_id || saved.page_id !== request.target.page_id ||
+          saved.starred !== request.args.starred || !Number.isSafeInteger(saved.star_revision) ||
+          saved.star_revision <= request.expected.star_revision) throw Error('The star could not be confirmed.');
+      this.pending.delete(key);
+      if (!active()) return;
+      this.paintStar(saved);
+      if (saved.starred && this.starState.revision === saved.star_revision) this.sayStar('Starred · it’s in your sidebar');
+    } catch (error) {
+      if (error.recorded) this.pending.delete(key);
+      else attempt.needsCheck = true;
+      if (!active()) return;
+      if (error.code === 'REVISION_CONFLICT') {
+        await this.refreshStar(this.frame.view.bind(this.frame)).catch(() => {});
+        if (active()) this.sayStar('This star changed. Try again.');
+      } else {
+        this.sayStar(error.recorded ? 'Couldn’t change the star.' : 'Couldn’t confirm. Press again to check.');
+      }
+    } finally {
+      attempt.sending = false;
+      if (active()) this.paintStar({ starred: this.starState.starred, star_revision: this.starState.revision });
+    }
   }
 
   retryStatus(words) {

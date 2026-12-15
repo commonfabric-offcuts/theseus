@@ -8632,6 +8632,12 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     actorRead: cursor => shell.fileChangesRead(cursor),
     actorChanges: items => {
       messageWindows?.cross?.changed(items);
+      const wiki = topicKnowledge?.wikiFrame;
+      if (wiki?.pageId) {
+        const star = JSON.stringify([wiki.wiki.id, wiki.pageId]);
+        const changed = items.findLast(item => item.resource_kind === 'wiki_page_star' && item.resource_id === star);
+        if (changed) freshness.invalidate('wiki_page_star', changed.seq);
+      }
       const discussions = topicKnowledge?.activeDiscussions;
       const discussionChange = items.some(item =>
         ['delivery', 'whisper', 'withdrawal', 'removal'].includes(item.resource_kind));
@@ -8685,6 +8691,10 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     refresh: async (key, version, read, current) => {
       if (key === 'knowledge') { await topicKnowledge?.reread(read); return true; }
       if (key === 'knowledge_card') { await topicKnowledge?.rereadCard(read); return true; }
+      if (key === 'wiki_page_star') {
+        await topicKnowledge?.wikiFrame?.headerActions.refreshStar(read);
+        return true;
+      }
       if (key === 'wiki_discussions') { await topicKnowledge?.refreshDiscussions(read); return true; }
       if (key === 'actors') {
         if (version > 0) {

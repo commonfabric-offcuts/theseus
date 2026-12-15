@@ -1,7 +1,7 @@
 // The reader's starred dossiers under loaded topic rows (715). Each topic is
 // read in bounded star pages; the existing guard owns every navigation.
 import { messagePreview } from './message-preview.mjs';
-import { routeHref, paintUnread, landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
+import { routeHref, topicWikiTarget, paintUnread, landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
 import { bindingOf, checkedView, readFailure, supportsAdmission } from './freshness.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { answeredSince, attemptOf, heard, sessionRefused, unreached } from './api.mjs';
@@ -23,7 +23,7 @@ const starTopicId = ({ dataset }) => dataset.topicId ?? dataset.starTopicId;
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   left <= clientX && clientX < right && top <= clientY && clientY < bottom;
 
-// The two projections of a newly visible topic share one request. Batch
+// The starred projections of a newly visible topic share one request. Batch
 // before reaching the document's foreground queue, and send one slice at a
 // time even when a large group has just opened.
 export class OutlineStarPages {
@@ -100,8 +100,9 @@ export class OutlineStarPages {
 }
 
 export class OutlineDossiers {
-  constructor(outline, {pages = false} = {}) {
+  constructor(outline, {pages = false, wiki = false} = {}) {
     this.pageStars = pages;
+    this.wikiStars = wiki;
     this.outline = outline; this.states = new Map(); this.epoch = 0;
     this.observer = new outline.doc.defaultView.MutationObserver(records => {
       // Painting these children cannot change which topic parents are drawn.
@@ -218,6 +219,10 @@ export class OutlineDossiers {
   }
   sync() {
     if (!this.outline.handles || this.outline.starsPaused && !this.saved?.size) return;
+    if (this.wikiStars && !this.outline.handles.bootstrap.read_formats?.outline_star_pages?.includes('outline-star-pages-v2')) {
+      if (this.states.size) this.reset();
+      return;
+    }
     const parents = this.parents(), ids = new Set(parents.map(starTopicId));
     for (const [id, state] of this.states) {
       if (!ids.has(id) && state.visible) {
@@ -233,7 +238,7 @@ export class OutlineDossiers {
       const saved = this.saved?.get(id);
       if (!state) {
         const box = this.outline.doc.createElement('div');
-        box.className = 'ol-dossiers' + (this.pageStars?' ol-pages':''); box.dataset.parentTopicId = id;
+        box.className = 'ol-dossiers' + (this.wikiStars ? ' ol-wiki-pages' : this.pageStars ? ' ol-pages' : ''); box.dataset.parentTopicId = id;
         state = {id, box, stars:[], next:null, extent:null, links:new Map(), loaded:false, busy:null, error:null};
         this.states.set(id, state);
         if (saved) {
@@ -262,8 +267,11 @@ export class OutlineDossiers {
     // TopicRail can redraw the rows. Keep each known child immediately after
     // its parent, with Notebook pages after the dossier rows.
     const anchor = parent.dataset.starTopicId ? parent.parentElement : parent;
-    const after = this.pageStars && anchor.nextElementSibling?.matches('.ol-dossiers:not(.ol-pages)')
-      ? anchor.nextElementSibling : anchor;
+    let after = anchor;
+    if ((this.pageStars || this.wikiStars) && after.nextElementSibling?.matches('.ol-dossiers:not(.ol-pages,.ol-wiki-pages)')) {
+      after = after.nextElementSibling;
+    }
+    if (this.wikiStars && after.nextElementSibling?.matches('.ol-pages')) after = after.nextElementSibling;
     if (after.nextElementSibling !== box) {
       after.after(box);
       this.viewport?.observe(box);
@@ -348,11 +356,11 @@ export class OutlineDossiers {
     const reading = state.busy = Promise.resolve().then(async () => {
       let accepted = false;
       try {
-        const name = this.pageStars ? 'memory_stars' : 'stars';
+        const name = this.wikiStars ? 'wiki_page_stars' : this.pageStars ? 'memory_stars' : 'stars';
         const readPage = async cursor => {
           if (!current()) return null;
           const batch = !more && cursor === null && !scoped && !state.error &&
-            handles.bootstrap.read_formats?.outline_star_pages?.includes('outline-star-pages-v1');
+            handles.bootstrap.read_formats?.outline_star_pages?.includes(this.wikiStars ? 'outline-star-pages-v2' : 'outline-star-pages-v1');
           const raw = batch
             ? await this.outline.starPages.first(handles, name, state.id, () => mine() && state.visible && state.inViewport)
             : await this.outline.read(name, {topic_id:state.id, limit:PAGE, ...(cursor === null ? {} : {cursor})}, 'foreground', current);
@@ -364,7 +372,9 @@ export class OutlineDossiers {
           }
           const answer = checkedView(raw, handles.bootstrap.instance_id);
           if (!Array.isArray(answer.items) || answer.items.some(s => s.topic_id !== state.id || !Number.isSafeInteger(s.star) ||
-              (this.pageStars ? !s.item_id : !s.dossier?.id)) ||
+              (this.wikiStars
+                ? !['wiki_id', 'page_id', 'wiki_name', 'page_name'].every(key => typeof s[key] === 'string' && s[key])
+                : this.pageStars ? !s.item_id : !s.dossier?.id)) ||
               !(answer.next_cursor === null || Number.isSafeInteger(answer.next_cursor) && (cursor === null || answer.next_cursor < cursor)))
             throw Error('The outline stars could not be confirmed.');
           return answer;
@@ -464,14 +474,28 @@ export class OutlineDossiers {
   paint(state) {
     const doc = this.outline.doc, nodes = [], alive = new Set();
     const focusedRetry = state.box.querySelector?.('[data-retry]') === doc.activeElement;
-    for (const star of this.pageStars?state.stars:dossierRows(state.stars)) {
-      const item = star.dossier, id = this.pageStars?star.item_id:item.id, title = this.pageStars?(star.title||'Notebook page'):dossierTitle(item);
-      const target=this.pageStars?{kind:star.owner_scope?.kind??'topic',id:star.owner_scope?.id??state.id,page:id}:{kind:'topic',id:state.id,message:id,land:'dossier'};
+    const pageRows = this.pageStars || this.wikiStars;
+    for (const star of pageRows ? state.stars : dossierRows(state.stars)) {
+      const item = star.dossier;
+      const id = this.wikiStars ? JSON.stringify([star.wiki_id, star.page_id]) : this.pageStars ? star.item_id : item.id;
+      const title = this.wikiStars ? star.page_name : this.pageStars ? star.title || 'Notebook page' : dossierTitle(item);
+      const target = this.wikiStars ? topicWikiTarget(state.id, star.wiki_id, star.page_id)
+        : this.pageStars ? { kind: star.owner_scope?.kind ?? 'topic', id: star.owner_scope?.id ?? state.id, page: id }
+          : { kind: 'topic', id: state.id, message: id, land: 'dossier' };
       let link = state.links.get(id);
       if (!link) {
-        link = doc.createElement('a'); link.className = 'ol-dossier'; if(this.pageStars){link.classList.add('ol-page');link.dataset.pageId=id;}else link.dataset.dossierId = id; link.tabIndex = -1;
+        link = doc.createElement('a');
+        link.className = 'ol-dossier';
+        if (this.wikiStars) {
+          link.classList.add('ol-wiki-page');
+          link.dataset.wikiPageId = star.page_id;
+        } else if (this.pageStars) {
+          link.classList.add('ol-page');
+          link.dataset.pageId = id;
+        } else link.dataset.dossierId = id;
+        link.tabIndex = -1;
         link.onclick = event => {
-          if (option(event)) {
+          if (option(event) && !this.wikiStars) {
             if (this.pageStars) {
               if (this.outline.handles?.floatStarredPage?.(link.pageTarget.page, link)) event.preventDefault();
             } else {
@@ -482,7 +506,7 @@ export class OutlineDossiers {
           } else if (!plain(event)) return;
           event.preventDefault();
           const target = landsOnUnread(event.target, event) && link.unreadTarget ? link.unreadTarget : link.pageTarget;
-          if (this.pageStars || target !== link.pageTarget) return this.outline.open(target, link.title);
+          if (pageRows || target !== link.pageTarget) return this.outline.open(target, link.title);
           const handles = this.outline.handles, epoch = this.epoch;
           // The shell may hold a navigation while it changes runs. Only
           // this run’s still-current outline row can authorize a local landing.
@@ -502,9 +526,16 @@ export class OutlineDossiers {
         link.replaceChildren('★ ', words);
       }
       words.replaceChildren(title);
+      const source = this.wikiStars ? ' · ' + star.wiki_name : '';
+      if (source) {
+        const wiki = doc.createElement('span');
+        wiki.className = 'ol-wiki-page-source';
+        wiki.textContent = source;
+        words.append(wiki);
+      }
       link.unreadTarget = null;
       let counted = '';
-      if (!this.pageStars) {
+      if (!pageRows) {
         const badge = paintUnread(words, item);
         if (badge) {
           counted = `, ${item.unread} unread`;
@@ -517,7 +548,8 @@ export class OutlineDossiers {
       }
       words.classList.toggle('retracted-words', item?.removal?.kind === 'retracted');
       paintRemoval(link, item, doc);
-      link.title = title; link.setAttribute('aria-label', (this.pageStars?'Starred page: ':'Starred dossier: ') + title + counted);
+      link.title = title + source;
+      link.setAttribute('aria-label', (pageRows ? 'Starred page: ' : 'Starred dossier: ') + link.title + counted);
       link.href = routeHref(target);
       alive.add(id); nodes.push(link);
     }
@@ -525,7 +557,7 @@ export class OutlineDossiers {
       if (link === doc.activeElement) state.parent.focus();
       state.links.delete(id);
     }
-    const noun=this.pageStars?'pages':'dossiers';
+    const noun = this.wikiStars ? 'Wiki pages' : this.pageStars ? 'pages' : 'dossiers';
     if (state.error) {
       const notice = doc.createElement('span'); notice.className='muted'; notice.setAttribute('role','status');
       notice.textContent = state.error.kind === 'forbidden' ? `Starred ${noun} are unavailable.` : `Starred ${noun} could not be read.`;

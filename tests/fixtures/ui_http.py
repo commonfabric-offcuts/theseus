@@ -531,6 +531,12 @@ def main():
             factory = server.store_factory
             server.store_factory = lambda: GatedStore(factory(), gate)
             return server
+        if "--migrate-wiki-stars" in sys.argv:
+            from aim_next.migrations import migrate
+            assert migrate(path, instance, binding, "105")["schema_version"] == "105"
+            applied = migrate(path, instance, binding, "106")
+            assert applied["from_version"] == "105" and applied["migrated"], applied
+
         core_only = "--core-only-783" in sys.argv
         if core_only:
             build = server_module.web_build.load(Path(__file__).resolve().parents[2] / "web")

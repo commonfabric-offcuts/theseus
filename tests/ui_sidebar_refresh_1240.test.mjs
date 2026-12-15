@@ -183,6 +183,12 @@ test('scoped Notebook/private star changes and opaque outcome keys preserve exac
   assert.deepEqual([...(await changes.next()).dirty],['outcomes']);first.accept();assert.equal((await changes.next()).dirty.size,0);
 });
 
+test('a private Wiki star change invalidates only supported Wiki sidebars', () => {
+  const windows = [{ scope: { kind: 'actor' }, items: [key('wiki_page_star', '["w","kp-page"]')] }];
+  assert.deepEqual([...owner.sidebarInvalidation(windows, context())], []);
+  assert.deepEqual([...owner.sidebarInvalidation(windows, { ...context(), wikiPages: true })], ['wikiPages']);
+});
+
 test('continuation failure and foreign binding cannot advance a sidebar checkpoint',async()=>{
   assert.ok(owner,'sidebar change owner exists');let broken=false,foreign=false;
   const changes=new owner.SidebarChanges({bootstrap,current:()=>true,context,read:async(_name,args)=>{

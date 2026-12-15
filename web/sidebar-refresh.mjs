@@ -18,7 +18,12 @@ export function mergeSidebarDirty(pending, dirty) {
 export function sidebarInvalidation(windows, context) {
   const dirty = new Set(); dirty.sidebar = true;
   dirty.topicWorkspaces = new Set(); dirty.starTopics = new Set(); dirty.pageTopics = new Set();
-  const all = () => { names.forEach(name => dirty.add(name)); dirty.topicWorkspaces = dirty.starTopics = dirty.pageTopics = null; return dirty; };
+  const all = () => {
+    names.forEach(name => dirty.add(name));
+    if (context.wikiPages) dirty.add('wikiPages');
+    dirty.topicWorkspaces = dirty.starTopics = dirty.pageTopics = null;
+    return dirty;
+  };
   const stars = topic => {
     const ids = topic ? [topic] : context.starredTopics;
     for (const id of ids) if (context.starredTopics.has(id)) { dirty.add('stars'); dirty.starTopics?.add(id); }
@@ -39,6 +44,7 @@ export function sidebarInvalidation(windows, context) {
       else if (kind === 'outcome_color') dirty.add('counts');
       else if (kind === 'topic_order') { dirty.add('topics'); dirty.topicWorkspaces?.add(id); }
       else if (['acts', 'dossier_move'].includes(kind)) { dirty.add('stars'); dirty.add('counts'); dirty.starTopics?.add(id); }
+      else if (kind === 'wiki_page_star') { if (context.wikiPages) dirty.add('wikiPages'); }
       else if (kind === 'memory_star') { dirty.add('pages'); dirty.pageTopics = null; }
       else if (kind === 'memory_read') page(id);
       else if (['delivery', 'waiting', 'mark', 'whisper'].includes(kind)) {

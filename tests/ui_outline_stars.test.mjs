@@ -157,25 +157,55 @@ test('1005 navigation retains starred nodes and fences a late read before a fres
   f.queue.push(f.page([star(3,'fresh')]));await f.subject.load(f.state);assert.equal(f.state.stars[0].dossier.id,'fresh');
 });
 
-test('the two visible star projections share one read and follow a byte-limited prefix', async () => {
+test('the visible star projections share one read and follow a byte-limited prefix', async () => {
   const handles = { bootstrap: { instance_id: 'instance' } }, calls = [];
   const outline = { handles, async read(name, { topic_ids }) {
     calls.push({ name, topic_ids });
     const topic_id = topic_ids[0];
-    return { instance_id: 'instance', items: [{ topic_id, stars: topic_id + '-dossiers', memory_stars: topic_id + '-pages' }],
+    return { instance_id: 'instance', items: [{ topic_id, stars: topic_id + '-dossiers', memory_stars: topic_id + '-pages', wiki_page_stars: topic_id + '-wiki-pages' }],
       next_cursor: topic_ids.length > 1 ? topic_id : null };
   } };
   const pages = new OutlineStarPages(outline);
   const answers = await Promise.all([
     pages.first(handles, 'stars', 't', () => true),
     pages.first(handles, 'memory_stars', 't', () => true),
+    pages.first(handles, 'wiki_page_stars', 't', () => true),
     pages.first(handles, 'memory_stars', 'u', () => true),
   ]);
-  assert.deepEqual(answers, ['t-dossiers', 't-pages', 'u-pages']);
+  assert.deepEqual(answers, ['t-dossiers', 't-pages', 't-wiki-pages', 'u-pages']);
   assert.deepEqual(calls, [
     { name: 'outline_star_pages', topic_ids: ['t', 'u'] },
     { name: 'outline_star_pages', topic_ids: ['u'] },
   ]);
+});
+
+test('Wiki star rows keep both IDs and leave modified clicks to the browser', () => {
+  const doc = miniDocument(), box = doc.byId('wiki-stars'), opened = [];
+  const outline = { doc, open: target => opened.push(target) };
+  const subject = Object.assign(Object.create(OutlineDossiers.prototype), { outline, wikiStars: true });
+  const row = { star: 2, topic_id: 't', page_id: 'kp-pier', wiki_id: 'wiki-w1',
+    page_name: 'Outer Pier', wiki_name: 'Harbor records' };
+  const state = { id: 't', box, links: new Map(), next: null,
+    stars: [row, { ...row, star: 1, wiki_id: 'wiki-w2' }] };
+  subject.paint(state);
+  const [first, second] = box.children;
+  assert.equal(first.text, '★ Outer Pier · Harbor records');
+  assert.equal(first.href, '?topic=t&wiki=wiki-w1&page=kp-pier');
+  assert.equal(second.href, '?topic=t&wiki=wiki-w2&page=kp-pier');
+  const click = flags => {
+    let prevented = false;
+    second.onclick({ button: 0, ...flags, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  assert.equal(click({ metaKey: true }), false);
+  assert.equal(click({ altKey: true }), false);
+  assert.deepEqual(opened, []);
+  assert.equal(click({}), true);
+  assert.deepEqual(opened, [{ kind: 'topic', id: 't', wiki: 'wiki-w2', wikiPage: 'kp-pier' }]);
+  state.stars = [{ ...state.stars[1], page_name: 'North Pier' }];
+  subject.paint(state);
+  assert.deepEqual(box.children, [second]);
+  assert.equal(second.title, 'North Pier · Harbor records');
 });
 
 test('scrolling a star page away while it waits for transport quietly defers it', async () => {
