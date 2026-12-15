@@ -2,10 +2,13 @@
 const copy = value => structuredClone(value);
 const realTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
 const finite = value => Number.isFinite(value) && value >= 0 ? Math.min(value, 3600000) : 0;
+const reportMs = value => Math.round(value * 1000) / 1000;
 const terminalSamples = new Set(['agents_open', 'wiki_open', 'fold']);
 const burdenKeys = ['loaded_messages', 'retained_messages', 'rendered_cards', 'window_limit'];
 const id = () => crypto.randomUUID();
 const endpointPhase = name => name.endsWith('_dom') || ['input', 'reply_focused', 'composer_settled', 'action_end', 'frame1', 'frame2'].includes(name);
+const admissionPriority = 5;
+const requestPriority = 6;
 
 // Journal and queue detail can fill a trace before its final request starts.
 // Keep request milestones and paint while either limit still has room for them.
@@ -15,11 +18,11 @@ function phasePriority(name) {
     case 'api_queue': return 1;
     case 'response_decoded': return 2;
     case 'session_queue': return 3;
+    case 'server_admission': return admissionPriority;
     case 'fetch_dispatch':
     case 'response_headers':
-    case 'server_admission':
-    case 'server_store': return 5;
-    default: return endpointPhase(name) ? 6 : 4;
+    case 'server_store': return requestPriority;
+    default: return endpointPhase(name) ? 7 : 4;
   }
 }
 
@@ -34,6 +37,29 @@ function phaseToDrop(phases, below = Infinity) {
     }
   }
   return drop;
+}
+
+function trimReportPhases(row, tooLarge, below) {
+  while (tooLarge(row)) {
+    const drop = phaseToDrop(row.phases, below);
+    if (drop < 0) return;
+    row.phases.splice(drop, 1);
+    row.dropped_phases++;
+  }
+}
+
+function compactRequestOperations(row) {
+  const operations = new Map();
+  for (const phase of row.phases) {
+    if (phase.name === 'fetch_dispatch' && phase.request && phase.operation) {
+      operations.set(phase.request, phase.operation);
+    }
+  }
+  // The dispatch still correlates the operation with every milestone sharing its request ID.
+  const phases = row.phases.map(phase =>
+    phase.name !== 'fetch_dispatch' && operations.get(phase.request) === phase.operation
+      ? { ...phase, operation: null } : phase);
+  return { ...row, phases };
 }
 
 export function timingCall(timing, method, ...args) {
@@ -299,10 +325,23 @@ class ActionTrace {
   }
   snapshot() {
     const row = copy(this.row); row.lost_records = this.owner.localDropped; row.report_failures = this.owner.failedReports;
-    while (new TextEncoder().encode(JSON.stringify(row)).length > 4096 && row.phases.length) {
-      row.phases.splice(phaseToDrop(row.phases), 1);
-      row.dropped_phases++;
+    const encoder = new TextEncoder();
+    const tooLarge = record => encoder.encode(JSON.stringify(record)).length > 4096;
+    if (!tooLarge(row)) return row;
+    // Round only the oversized snapshot, keeping microsecond resolution.
+    for (const phase of row.phases) {
+      phase.at_ms = reportMs(phase.at_ms);
+      if (phase.duration_ms !== null) phase.duration_ms = reportMs(phase.duration_ms);
     }
+    if (row.kind === 'send') {
+      trimReportPhases(row, tooLarge, admissionPriority);
+      if (!tooLarge(row)) return row;
+      const compact = compactRequestOperations(row);
+      trimReportPhases(compact, tooLarge, requestPriority);
+      if (!tooLarge(compact)) return compact;
+      // If the required milestones still cannot fit, retain the original links for survivors.
+    }
+    trimReportPhases(row, tooLarge);
     return row;
   }
 }
