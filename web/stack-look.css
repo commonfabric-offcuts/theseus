@@ -291,6 +291,7 @@
   .reply-stack[data-unframed=true] > .stack-tools { inset-block-start:.2rem; height:2.75rem; }
   .reply-stack[data-unframed=true] > .stack-tools > .stack-tool[data-tool=reply] { display:grid; }
   .reply-stack[data-unframed=true] > .stack-tools > .stack-tool:not([data-tool=reply],[data-tool=menu]) { display:none; }
+  .reply-stack[data-unframed=true] .message-card > .message-reactions > .reaction-count[data-react=thumb][data-thumb-chip] { display:inline-flex; }
 }
 
 /* A folder an agent began wears that agent's colour, body and tab alike (item 477): a step deeper than its cards,

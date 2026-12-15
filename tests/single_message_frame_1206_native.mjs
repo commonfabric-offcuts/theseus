@@ -159,7 +159,10 @@ try {
             const picker = page.getByRole('dialog', { name: 'Add emoji reaction' });
             await picker.getByRole('textbox', { name: 'Any emoji' }).fill('👍');
             await press(picker.getByRole('button', { name: 'Add', exact: true }));
-            await card(opening).locator('.message-emoji [data-emoji="👍"][aria-pressed=true]').waitFor();
+            const acknowledgement = card(opening).locator('.message-reactions > [data-react=thumb][aria-pressed=true]');
+            await acknowledgement.waitFor();
+            await press(acknowledgement);
+            await acknowledgement.waitFor({ state: 'hidden' });
           } else if (!author) {
             await press(thumb);
             await thumb.and(stack(opening).locator('[aria-pressed=true]')).waitFor();
