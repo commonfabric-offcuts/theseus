@@ -11,6 +11,7 @@ from .invite import name_key
 from .knowledge import RESEARCH_AGENT_KEY, _knowledge_text
 from .delivery import _now_ms
 from .operation_records import committed_result
+from .wiki_recording import require_person_to_disable, require_wiki_recording
 
 
 PURPOSES = ('keeps', 'learns')
@@ -301,6 +302,8 @@ class WikiRecords:
         values = self._wiki_settings(db, topic, args, wiki)
         if all(wiki[key] == value for key, value in values.items()):
             return {'wiki_id': wiki['id'], 'topic_revision': topic['version']}, []
+        if wiki["approve_first"] and not values["approve_first"]:
+            require_person_to_disable(db, actor)
         keeper_changed = values['keeper_id'] != wiki['keeper_id']
         previous = self._wiki_keeper_id(db, wiki) if keeper_changed else None
         db.execute(
@@ -339,6 +342,7 @@ class WikiRecords:
         wiki = self._wiki(db, actor, target['wiki_id'])
         topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
         _revision(envelope['expected'], 'topic_revision', topic['version'])
+        require_wiki_recording(db, actor, wiki, removing=True)
         return self._set_wiki_state(db, topic, wiki, 'archived')
 
     def _command_wiki_restore(self, db, actor, envelope):
@@ -381,14 +385,18 @@ class WikiRecords:
         receipt = self._wiki_keeper_tell(db, wiki['id'], self._wiki_keeper_id(db, wiki))
         if receipt is None:
             return None
-        handed = db.execute("SELECT 1 FROM message_exposures WHERE actor_id=? AND message_id=?",
-                            (receipt['keeper_id'], receipt['message_id'])).fetchone()
-        return dict(receipt, read=handed is not None)
+        return dict(receipt, read=self._wiki_keeper_read_tell(db, receipt))
 
-    def _tell_wiki_keeper(self, db, actor, operation, topic, wiki, keeper_id, *, setup=False, scheduled=False):
+    @staticmethod
+    def _wiki_keeper_read_tell(db, receipt):
+        return db.execute("SELECT 1 FROM message_exposures WHERE actor_id=? AND message_id=?",
+                          (receipt['keeper_id'], receipt['message_id'])).fetchone() is not None
+
+    def _tell_wiki_keeper(self, db, actor, operation, topic, wiki, keeper_id, *,
+                          setup=False, ask_again=False, scheduled=False):
         wiki_id = wiki['id']
         receipt = self._wiki_keeper_tell(db, wiki_id, keeper_id)
-        if receipt is not None and not scheduled:
+        if receipt is not None and not ((ask_again or scheduled) and self._wiki_keeper_read_tell(db, receipt)):
             return dict(wiki_id=wiki_id, topic_revision=topic['version'], keeper_tell=receipt, changed=False), []
         name = re.sub(r'([\\`*_[\]<>~:/?#-])', r'\\\1', ' '.join(wiki['name'].split()))
         if setup:
@@ -417,10 +425,14 @@ class WikiRecords:
     def _command_wiki_tell_keeper(self, db, actor, envelope):
         target, args = envelope['target'], envelope['args']
         finish_setup = args.get('finish_setup', False)
-        if set(target) != {'wiki_id'} or set(args) - {'keeper_id', 'finish_setup'} or type(finish_setup) is not bool:
+        ask_again = args.get('ask_again', False)
+        if (set(target) != {'wiki_id'} or set(args) - {'keeper_id', 'finish_setup', 'ask_again'}
+                or type(finish_setup) is not bool or type(ask_again) is not bool):
             raise Refusal('INVALID_ARGUMENT', 'Name the Wiki whose keeper should receive the Tell')
         wiki = self._wiki(db, actor, target['wiki_id'])
         topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
+        if ask_again and (wiki['mode'] != 'learns' or finish_setup):
+            raise Refusal('INVALID_ARGUMENT', 'Ask again after setting up a Research Wiki')
         setup = self._wiki_tell_record(db, wiki['id'])
         pending = setup.get('waiting_for_questions', False)
         if pending and (not finish_setup or setup.get('setup_by')):
@@ -435,7 +447,8 @@ class WikiRecords:
             db.execute("DELETE FROM metadata WHERE key=?", (KEEPER_TELL_KEY + wiki['id'],))
             version, affected = self._wiki_changed(db, topic, wiki['id'])
             return dict(wiki_id=wiki['id'], topic_revision=version, keeper_tell=None, changed=False), affected
-        return self._tell_wiki_keeper(db, actor, envelope['operation_id'], topic, wiki, keeper_id)
+        return self._tell_wiki_keeper(db, actor, envelope['operation_id'], topic, wiki, keeper_id,
+                                      ask_again=ask_again)
 
     def _tell_keeper_when_questions_are_saved(self, db, actor, operation, topic, wiki):
         setup = self._wiki_tell_record(db, wiki['id'])

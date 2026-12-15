@@ -58,3 +58,29 @@ def save_note(command, home):
     return command("memory.revise", "1153-note-save", {
         "title": "Tidal ecology", "body": "Survey season starts in autumn.", "attachments": [], "references": [],
     }, {"item_id": note}, {"item_revision": 1})
+
+
+def list_sample(command, state):
+    home = state["home"]
+    for key, subject, words in (
+        ("breakwater", "The north breakwater and its long approach at low tide", "Being built"),
+        ("platform", "Observation platform", "Proposed"),
+        ("dock", "Survey dock", "Closed"),
+        ("marsh", "Marsh trail", "Open"),
+        ("yard", "Equipment yard", "Planned"),
+    ):
+        add_section_fact(command, home, key, "Sites", words, subject=subject, field="Status")
+    add_section_fact(command, home, "from", "Sites", "Field notes", subject="Marsh trail", field="From")
+    add_section_fact(command, home, "finding-open", "Sites", "Dry at ebb", subject="Marsh trail")
+    for key, words in (("older", "The depth chart still says 60 cm."), ("newer", "The old sign says the trail is closed.")):
+        value = add_section_fact(command, home, key, "Sites", words, subject="Marsh trail")
+        command("knowledge.mark_wrong", "1149-dispute-" + key, {}, {"fact_id": value["fact_id"]},
+                {"fact_revision": value["fact_revision"]})
+    destination = command("knowledge.wiki_page_create", "1149-row-destination", {
+        "name": "Marsh trail", "kind": "Place", "allow_duplicate": False, "instructions": "",
+        "attachments": [], "photo_ref": None,
+    }, {"wiki_id": state["wiki"]})["result"]["page_id"]
+    command("knowledge.page_view_set", "1149-methods-table", {
+        "section": "Methods", "kind": "table", "columns": ["Finding"],
+    }, {"page_id": home}, {"view_revision": 0})
+    return dict(state, row_page=destination)

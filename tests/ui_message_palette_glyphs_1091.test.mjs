@@ -18,11 +18,11 @@ test('1091 native glyph policy checks icon-only marks, offered states and actual
   for(const change of [{glyphs:[]},{drawing:approved('pencil')},{pressed:'true'},{ariaLabel:'Archive'},
     {glyph:{left:0,right:18,top:0,bottom:18,width:18,height:18}},{row:{...target,height:20}}])assert.ok(check({...mark(),...change}).length,JSON.stringify(change));
 });
-test('1091 native glyph policy permits only named real key/start captions with44px coarse targets',()=>{
+test('1091 native glyph policy permits only named real key and grouped captions with44px coarse targets',()=>{
   assert.deepEqual(check(key()),[]);
-  const start={...key(),kind:'start',key:'Start a new dossier',label:'Start a new dossier',ariaLabel:'Start a new dossier',title:'Start a new dossier',text:'Dossier'};
+  const start={...key(),kind:'segment',key:'Start a new dossier',label:'Start a new dossier',ariaLabel:'This topic',title:'Start a new dossier',text:'This topic'};
   assert.deepEqual(check(start),[]);
   for(const change of [{key:'Retract'},{glyphs:['up']},{ariaLabel:''},{title:'other'},{text:''},{row:{...target,height:20}}])assert.ok(check({...key(),...change}).length,JSON.stringify(change));
-  assert.ok(check({...start,label:'Start a topic from this',ariaLabel:'Start a topic from this',title:'Start a topic from this'}).length,'one start cannot masquerade as the other');
+  assert.ok(check({...start,label:'Start a topic from this',ariaLabel:'Start a topic from this',title:'Start a topic from this'}).length,'one action cannot masquerade as the other');
   assert.ok(check({...key(),menu:'This page'}).length,'the message exception cannot remove a Notebook glyph');
 });

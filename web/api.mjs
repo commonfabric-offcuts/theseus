@@ -3,6 +3,18 @@ import { POSITION_FORMAT, offeredPositionFormat, expandPositions } from './dossi
 
 const pictureTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 export const isPictureAttachment = attachment => pictureTypes.has(attachment?.content_type);
+
+const browserAbortWords = /^(?:signal is aborted without reason|the operation was aborted|this operation was aborted)\.?$/i;
+const abortWords = error => typeof error === 'string' ? error : error?.message;
+export const isReadCancellation = error => error?.name === 'AbortError' ||
+  error?.code === 20 || browserAbortWords.test(abortWords(error) ?? '');
+const cancelledRead = () => new DOMException('The read was cancelled.', 'AbortError');
+function readReason(signal) {
+  const reason = signal?.reason;
+  if (reason == null || browserAbortWords.test(abortWords(reason) ?? '') ||
+      reason?.code === 20 && reason.name !== 'AbortError') return cancelledRead();
+  return reason;
+}
 // An attempt that did not end in an answer the page can use. details is
 // Theseus's own answer, when it gave one: it answers every request it reads
 // with JSON (server.py _error and send_error), so an attempt without it got no
@@ -211,7 +223,7 @@ export class Deadline {
   failure() {
     for (const attempt of out.get(this.signal) ?? []) this.began = Math.max(this.began ?? attempt.began, attempt.began);
     if (this.began !== undefined) unansweredAttempt(this.began);
-    this.controller.abort();
+    this.controller.abort(new DOMException('The request deadline passed.', 'AbortError'));
     return Object.assign(new AttemptError(this.words, 0, null), this.began === undefined ? {} : { began: this.began }, this.code ? { code: this.code } : {});
   }
   // What the wait settles with, or this deadline's failure once it passes.
@@ -282,7 +294,7 @@ function readLane(limit, defer) {
       if (started) return;
       const at = waiting.indexOf(ticket);
       if (at >= 0) waiting.splice(at, 1);
-      reject(signal.reason ?? new DOMException('The read was cancelled.', 'AbortError'));
+      reject(readReason(signal));
       drain();
     };
     const start = () => {
@@ -307,10 +319,18 @@ function readLane(limit, defer) {
   });
 }
 
-// Leave spare places in the foreground server queue. The background lane
-// has one active read and two waiters.
+// Leave spare places in the foreground server queue. Background reads can
+// occupy one active place and two waiters.
 const foregroundRead = readLane(4, true);
 const backgroundRead = readLane(3, false);
+const BACKGROUND_TRANSPORT_MS = 20_000;
+
+function boundBackgroundTransport(send, callerSignal) {
+  if (callerSignal?.aborted) return Promise.reject(readReason(callerSignal));
+  const deadline = new Deadline(BACKGROUND_TRANSPORT_MS, 'Updates are taking longer than usual.');
+  const signal = callerSignal ? AbortSignal.any([callerSignal, deadline.signal]) : deadline.signal;
+  return deadline.bound(send(signal));
+}
 
 const BUSY_BACKOFF_MS = [250, 750, 1500];
 function orderedViewArgs(_key, value) {
@@ -321,7 +341,7 @@ function busyPause(ms, signal) {
   return new Promise((resolve, reject) => {
     const cancelled = () => {
       clearTimeout(timer); signal?.removeEventListener('abort', cancelled);
-      reject(signal?.reason ?? new DOMException('The request was cancelled.', 'AbortError'));
+      reject(readReason(signal));
     };
     const timer = setTimeout(() => { signal?.removeEventListener('abort', cancelled); resolve(); }, ms);
     signal?.addEventListener('abort', cancelled, { once: true });
@@ -342,7 +362,7 @@ export async function repeatBusyRead(read, current, cancelled = () => new DOMExc
 
 export function waitForRead(wait, signal) {
   if (!signal) return wait;
-  const cancelled = () => signal.reason ?? new DOMException('The request was cancelled.', 'AbortError');
+  const cancelled = () => readReason(signal);
   if (signal.aborted) return Promise.reject(cancelled());
   let abort;
   const cancellation = new Promise((_, reject) => {
@@ -394,7 +414,7 @@ export class Api {
   }
 
   async waitForPeople(signal) {
-    const cancelled = () => signal.reason ?? new DOMException('The request was cancelled.', 'AbortError');
+    const cancelled = () => readReason(signal);
     while (this.peopleCheck && !this.signedOut) {
       await waitForRead(this.peopleCheck.ready, signal);
     }
@@ -444,7 +464,9 @@ export class Api {
           if (read && !foreground && options?.whileBusy && !options.whileBusy())
             throw new DOMException('The read was cancelled.', 'AbortError');
           this.rememberPeopleRead(reading);
-          return this.attempt(path, data, options);
+          return read && !foreground
+            ? boundBackgroundTransport(signal => this.attempt(path, data, { ...options, signal }), signal)
+            : this.attempt(path, data, options);
         };
         return foreground ? foregroundRead(job, options?.signal) : job();
       }, options?.signal, reading);
@@ -475,6 +497,18 @@ export class Api {
   }
   async attempt(path, data, { signal, readClass, timing, passiveSession } = {}) {
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
+    const background = readClass === 'background' && (path === '/api/view' || path === '/api/bootstrap');
+    const receive = operation => {
+      if (!background || !signal) return operation();
+      signal.throwIfAborted();
+      // Dispatch under the session checked by the lane before yielding.
+      const pending = operation();
+      if (signal.aborted) {
+        Promise.resolve(pending).catch(() => {});
+        signal.throwIfAborted();
+      }
+      return waitForRead(pending, signal);
+    };
     const request = timingCall(timing, 'requestId'), operation = data?.operation_id ?? null;
     timingCall(timing, 'link', operation);
     timingCall(timing, 'count', 'requests');
@@ -486,7 +520,7 @@ export class Api {
     if (path === '/api/view') this.openingTiming?.starAttempt?.(data.name);
     let response;
     try {
-      response = await this.fetcher(url, {
+      response = await receive(() => this.fetcher(url, {
         method: data === undefined ? 'GET' : 'POST',
         credentials: 'same-origin', cache: 'no-store',
         headers: { Authorization: `Bearer ${this.token}`, ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -494,7 +528,7 @@ export class Api {
           ...((path === '/api/view' || path === '/api/bootstrap') && readClass ? { 'X-AIM-Read-Class': readClass } : {}) },
         ...(data === undefined ? {} : { body: JSON.stringify(data) }),
         ...(signal ? { signal } : {}),
-      });
+      }));
     } catch (error) {
       throw interrupted('Connection interrupted. Confirmation is unknown; your writing is kept.', error);
     }
@@ -507,7 +541,7 @@ export class Api {
       }
     } catch { /* Optional observations cannot refuse an action. */ }
     let body;
-    try { body = await response.json(); } catch (error) {
+    try { body = await receive(() => response.json()); } catch (error) {
       throw new AttemptError('Theseus returned an unreadable response. Confirmation is unknown.', response.status, null, { cause: error });
     }
     timingCall(timing, 'mark', 'response_decoded', fields);
@@ -554,7 +588,7 @@ export class Api {
     if (holds?.size && openingBackgroundViews.has(name)) return waitForRead(Promise.all(holds), options?.signal).then(results => {
       const { signal, whileBusy } = options ?? {};
       if (results.includes(false) || signal?.aborted || whileBusy && !whileBusy())
-        throw signal?.reason ?? new DOMException('The read was cancelled.', 'AbortError');
+        throw readReason(signal);
       return this.view(name, args, options);
     });
     const positions = name === 'topic_messages' || name === 'stack_positions';
@@ -592,7 +626,7 @@ export class Api {
         signal?.removeEventListener('abort', abort);
         if (--flight.readers === 0 && !flight.settled) {
           flight.forget();
-          flight.controller.abort();
+          flight.controller.abort(cancelledRead());
         }
         return true;
       };
@@ -601,8 +635,8 @@ export class Api {
           // The last reader gets the transport's normal cancellation result,
           // including an AttemptError for an interrupted response body.
           flight.forget();
-          flight.controller.abort(signal.reason);
-        } else if (finish()) reject(signal.reason);
+          flight.controller.abort(readReason(signal));
+        } else if (finish()) reject(readReason(signal));
       };
       signal?.addEventListener('abort', abort, { once: true });
       flight.answer.then(answer => {
@@ -633,7 +667,10 @@ export class Api {
     // unrecorded refusal for this delivery of the saved operation.
     const retryable = answer => isBusy(answer) && (answer?.recorded === false || Boolean(read && current));
     for (let retry = 0; ; retry++) {
-      if (signal?.aborted || current && !current()) throw signal?.reason ?? new DOMException('The request was cancelled.', 'AbortError');
+      if (signal?.aborted || current && !current()) {
+        if (read) throw readReason(signal);
+        throw signal?.reason ?? new DOMException('The request was cancelled.', 'AbortError');
+      }
       const delay = BUSY_BACKOFF_MS[retry] ?? (current ? 3000 + Math.random() * 1000 : null);
       let receipt;
       try { receipt = await send(); }
