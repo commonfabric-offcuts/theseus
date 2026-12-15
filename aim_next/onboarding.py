@@ -119,7 +119,8 @@ class Onboarding:
                   "  bin/aim-next --profile <OWNER_SUPPLIED_SIGN_IN> read <TOPIC> --after <SEQ> --limit 50",
                   "  bin/aim-next --profile <OWNER_SUPPLIED_SIGN_IN> pipeline <OUTCOME> --section now",
                   "  bin/aim-next --profile <OWNER_SUPPLIED_SIGN_IN> post <TOPIC> --tells <RECIPIENT> --operation <RETAINED_OPERATION> -",
-                  "  bin/aim-next --profile <OWNER_SUPPLIED_SIGN_IN> reply <MESSAGE> --asks <RECIPIENT> -",
+                  "  bin/aim-next --profile <OWNER_SUPPLIED_SIGN_IN> reply <MESSAGE> --quote 'exact passage' "
+                  "--asks <RECIPIENT> --option 'Summary first' --option 'Full report first' --default 'Summary first' -",
                   "Use the outcome reference above for <OUTCOME>, and actual topic/message references from reads. Read pages with their cursors through view when more context remains. Use --asks for a question and --tells for information; stdin (-) preserves your words. Read back after posting. Reads do not acknowledge deliveries.",
                   "If a send is uncertain, retain its exact operation and writing; use retry on that same operation rather than sending again with a new identity.",
                   "This is a bounded snapshot read when Copy was pressed. Read current state again before acting. Theseus starts no runner when it generates this prompt; begin the assignment only after the owner supplies your own identity and you read the guide.", "",
