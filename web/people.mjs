@@ -107,7 +107,7 @@ const element = (tag, props = {}, ...children) => {
 
 function reachTip(answer, label) {
   if (answer.disabled) return `${label} is switched off, so a message to them is refused.`;
-  return `A message to ${label} is refused until they are in this topic.${answer.add ? '' : " Its creator or the outcome's owner can add them."}`;
+  return `A message to ${label} is refused until they are in this topic.`;
 }
 
 export function visitingAddressTip(name, answer, nameOf = nameForId) {
@@ -318,7 +318,7 @@ export class PeoplePanel {
       this.topicChanges = new Map();
       this.topicArrivals = new Set();
     }
-    this.busy = false; this.error = ''; this.people = []; this.manage = false; this.pills = new Map(); this.removers = new Map(); this.namers = new Map();
+    this.busy = false; this.error = ''; this.people = []; this.manage = false; this.mayAdd = false; this.pills = new Map(); this.removers = new Map(); this.namers = new Map();
     this.chips = element('div', { className: 'chips' });
     this.opener = element('button', { type: 'button', className: 'choice-chip add-chip', textContent: '+ Add' });
     this.opener.setAttribute('aria-expanded', 'false'); this.opener.title = label;
@@ -428,11 +428,11 @@ export class PeoplePanel {
       this.openerWord.textContent = open ? 'Done' : '+ Add';
       this.opener.title = open ? 'Done' : this.label;
     }
-    if (this.topicAdd && changed && this.manage) this.paint();
+    if (this.topicAdd && changed && this.mayAdd) this.paint();
     if (open) {
       this.opened();
       this.paintChoices();
-      const target = this.topicAdd ? this.choiceField() ?? this.opener : this.manage ? this.input : this.beforeChoice ?? this.input;
+      const target = this.topicAdd ? this.choiceField() ?? this.opener : this.mayAdd ? this.input : this.beforeChoice ?? this.input;
       target.focus();
     }
     else if (restoreFocus) this.opener.focus();
@@ -450,17 +450,19 @@ export class PeoplePanel {
 
   paintChoices() {
     if (this.row.hidden) return;
-    if (this.topicAdd && this.placement?.active && this.manage && !this.topicFilter) {
+    if (this.topicAdd && this.placement?.active && this.mayAdd && !this.topicFilter) {
       this.topicFilter = element('input', { type: 'text', autocomplete: 'off', placeholder: 'Find a name' });
       this.topicFilter.setAttribute('aria-label', 'Find someone to add');
       this.topicFilter.oninput = () => this.paintChoices();
       this.row.insertBefore(this.topicFilter, this.choices);
     }
     const field = this.choiceField();
-    const addable = this.manage ? this.addable() : [], typed = Boolean(field?.value.trim());
-    if (this.input) this.input.hidden = !this.manage;
-    if (this.topicFilter) this.topicFilter.hidden = field !== this.topicFilter || !this.manage;
-    if (this.heading) this.heading.textContent = `On ${this.topicAdd.title()}`;
+    const addable = this.mayAdd ? this.addable() : [], typed = Boolean(field?.value.trim());
+    if (this.input) this.input.hidden = !this.mayAdd;
+    if (this.topicFilter) this.topicFilter.hidden = field !== this.topicFilter || !this.mayAdd;
+    const hasTeam = this.topicAdd?.hasTeam?.() !== false;
+    if (this.heading) this.heading.textContent = hasTeam ? `On ${this.topicAdd.title()}` : 'People and agents';
+    if (this.directory) this.directory.hidden = !hasTeam;
     if (this.followHeading) this.followHeading.hidden = !addable.some(person => person.kind === 'agent');
     const was = new Map([...this.choices.children].filter(chip => chip.dataset?.id !== undefined).map(chip => [chip.dataset.id, chip]));
     const at = document.activeElement, held = this.choices.contains(at) ? at.dataset?.id : undefined;
@@ -481,7 +483,7 @@ export class PeoplePanel {
             if (this.topicAdd && (this.row.hidden || document.activeElement && document.activeElement !== document.body &&
                 !this.row.contains(document.activeElement))) return;
             const next = this.topicAdd ? [...this.choices.children].find(choice => choice.dataset.id) : this.choices.children[0];
-            (next ?? this.input ?? this.directory).focus();
+            (next ?? this.input ?? (this.directory.hidden ? this.opener : this.directory)).focus();
           };
           if (this.topicAdd) return this.changeTopic(person, true, { settled });
           return this.submit(() => this.add(person.id), () => this.paintChoices(), settled);
@@ -496,9 +498,11 @@ export class PeoplePanel {
       chip.disabled = this.busy;
       return chip;
     });
-    if (this.manage && !addable.length) {
+    if (this.mayAdd && !addable.length) {
       this.none ??= element('span', { className: 'muted' });
-      this.none.textContent = this.topicAdd ? (typed ? 'No matching team members.' : 'No other team members to add.')
+      this.none.textContent = this.topicAdd && hasTeam
+        ? (typed ? 'No matching team members.' : 'No other team members to add.')
+        : this.topicAdd ? (typed ? 'No matching names.' : 'No one else to add.')
         : typed ? 'No one by that name yet. Return adds it as typed.' : 'Everyone is already here.';
       chips.push(this.none);
     }
@@ -506,19 +510,22 @@ export class PeoplePanel {
     for (const choice of this.extraChoices ?? []) chips.push(choice);
     if (this.extraChoice) chips.push(this.extraChoice);
     placeChips(this.choices, chips);
-    if (held !== undefined) (chips.find(chip => chip.dataset?.id === held) ?? field ?? this.directory).focus();
+    if (held !== undefined) (chips.find(chip => chip.dataset?.id === held) ?? field ?? (this.directory?.hidden ? this.opener : this.directory)).focus();
   }
 
-  paint(people = this.people, manage = this.manage, revision = this.revision) {
-    this.people = people; this.manage = manage; this.revision = revision;
+  // Team callers supply one permission for both actions. Topics supply Add separately.
+  paint(people = this.people, manage, revision = this.revision, mayAdd = manage) {
+    this.people = people; this.revision = revision;
+    this.manage = manage ?? this.manage;
+    this.mayAdd = mayAdd ?? this.mayAdd;
     for (const [id, change] of this.topicChanges ?? []) {
       if (revision >= change.version) this.topicChanges.delete(id);
     }
     this.paintPeople();
     // "+ Add" stays the same node after the pills, so a repaint never takes its focus.
     if (this.placement?.active) {
-      if (!manage && !this.row.hidden) this.toggle(false, false);
-    } else if (manage || this.beforeChoice && !this.beforeChoice.hidden) {
+      if (!this.mayAdd && !this.row.hidden) this.toggle(false, false);
+    } else if (this.mayAdd || this.beforeChoice && !this.beforeChoice.hidden) {
       if (this.opener.parentNode !== this.chips) this.chips.insertBefore(this.opener, this.trailing);
     }
     else { this.opener.remove(); this.toggle(false, false); }
@@ -580,7 +587,7 @@ export class PeoplePanel {
     });
     // "+ Add", when shown, stays after the pills, the same node.
     if (this.opener.parentNode === this.chips) pills.push(this.opener);
-    if (!this.placement?.place(this.pills, this.chips, present ?? this.presentPeople(), this.manage ? this.opener : null)) {
+    if (!this.placement?.place(this.pills, this.chips, present ?? this.presentPeople(), this.mayAdd ? this.opener : null)) {
       if (this.trailing) pills.push(this.trailing);
       placeChips(this.chips, pills);
     }
@@ -637,7 +644,8 @@ export class PeoplePanel {
   // the gap before the next topic read, and that read resumes ownership.
   async changeTopic(person, present, { settled = () => {}, undo = {}, dialog = null, refused = null } = {}) {
     const id = person && actorId(person);
-    if (!id || !this.topicAdd || !this.manage || this.busy || this.topicAdd.current?.() === false) return false;
+    if (!id || !this.topicAdd || this.busy || this.topicAdd.current?.() === false) return false;
+    if (!(present ? this.mayAdd : this.manage)) return false;
     if (this.presentPeople().some(person => person.actor_id === id) === present) return false;
     const changing = { ...person, actor_id: id };
     const revision = Math.max(this.revision ?? 0, ...Array.from(this.topicChanges.values(), change => change.version));
@@ -649,7 +657,7 @@ export class PeoplePanel {
       applied = true;
       this.topicChanges.set(id, { person: changing, present, version });
       if (present) this.topicArrivals.add(id);
-      if (undo) this.showTopicUndo(changing, present, dialog, undo);
+      if (undo && (present ? this.manage : this.mayAdd)) this.showTopicUndo(changing, present, dialog, undo);
       this.topicAdd.arrived?.(id, present);
     }, settled, refused);
     this.topicAdd.changed?.();

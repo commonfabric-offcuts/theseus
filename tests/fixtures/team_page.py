@@ -315,7 +315,10 @@ def main():
                                         workspace, {"workspace_revision": version}))
         if "--topic-add-reader" in sys.argv:
             reader = "visitor-person"
-            case.committed(case.command("participation.set", {"actor_id": reader, "present": True}, {"topic_id": "t1"}))
+            workspace = {"workspace_id": "w1"}
+            version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+            case.committed(case.command("workspace.member_set", {"actor_id": reader, "present": True},
+                                        workspace, {"workspace_revision": version}))
         if "--topic-pill-menu-reader" in sys.argv:
             reader = "visitor-person"
         write_profile(profile, case.path, case.store.instance_id, reader, binding=case.binding)
@@ -423,17 +426,27 @@ def main():
                             for actor in helpers[:count - 2]:
                                 case.committed(case.command("participation.set", {"actor_id": actor, "present": True},
                                                             {"topic_id": topic}))
-                    answer = {"cynthia": cynthia}
+                    workspace = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]
+                    answer = {"cynthia": cynthia, "conversation": workspace["conversation_id"]}
+                elif request["method"] == "topic-add-reader-leaves-team":
+                    workspace, target = {"workspace_id": "w1"}, {"topic_id": "t1"}
+                    version = case.store.view("owner", "topic", target)["topic"]["version"]
+                    case.committed(case.command("participation.set", {"actor_id": reader, "present": True},
+                                                target, {"topic_revision": version}))
+                    version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                    answer = case.committed(case.command("workspace.member_set", {"actor_id": reader, "present": False},
+                                                         workspace, {"workspace_revision": version}))
                 elif request["method"] == "desktop-header-crossed-waits":
                     answer = case.crossed_header_waits()
                 elif request["method"] == "desktop-header-ask":
                     actor = request["actor"]
                     words = request["words"]
+                    recipient = request.get("recipient", "owner")
                     answer = case.post(words, ms=int(time.time() * 1000), actor=actor, intent="ask",
                                        topic=request.get("topic", "t1"),
-                                       addressees=["owner"], divergence_reason="A separate desktop header fixture question.",
+                                       addressees=[recipient], divergence_reason="A separate desktop header fixture question.",
                                        ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
-                                           "actor_id": "owner", "text": words, "options": ["Yes", "Later"],
+                                           "actor_id": recipient, "text": words, "options": ["Yes", "Later"],
                                            "default": "Later", "reason": None,
                                        }]})
                 elif request["method"] == "desktop-header-unread":

@@ -290,9 +290,9 @@ export async function headerChecks({ check, page, until, control, view, facts, s
     await p.key('Escape');
     await until(async () => !await isOpen(p), 'Escape closes it');
     // The owner takes the reader off the team: the outcome names no coordinator,
-    // the reader still takes part, and the controls go while the page stays open.
+    // the reader still takes part and can still add people.
     await control({ method: 'outcome_change', operation_id: 'header-coordinator-cleared', sender: facts.agent, workspace_id: made.workspace_id, member: facts.actor, present: false });
-    await until(async () => { const m = await managing(p); return !m.rename && !m.add && !m.removes.length; }, 'Rename, the add field and the remove buttons go without a reload');
+    await until(async () => { const m = await managing(p); return !m.rename && m.add && !m.removes.length; }, 'Rename and Remove go without a reload, while Add stays');
     assert.equal(await p.evaluate(`document.querySelector('#topic-title').textContent`), 'Renamed by its coordinator', 'the topic stays open');
     assert.deepEqual(p.errors, []);
   });
@@ -300,12 +300,12 @@ export async function headerChecks({ check, page, until, control, view, facts, s
   await check('header an open topic page shows its outcome handed to the reader, and handed on again, without a reload', async () => {
     const made = await control({ method: 'agent_topic', operation_id: 'header-handover', title: 'Handed over', body: 'Yours soon.', team: true });
     const p = await openTopic('header-handover', made, 'Handed over');
-    assert.deepEqual(await managing(p), { rename: false, add: false, removes: [] }, 'a member who neither owns, coordinates nor started it manages nothing');
+    assert.deepEqual(await managing(p), { rename: false, add: true, removes: [] }, 'a team member can add people');
     await control({ method: 'outcome_change', operation_id: 'header-handover-to-reader', sender: facts.agent, workspace_id: made.workspace_id, owner: facts.actor });
     await until(async () => { const m = await managing(p); return m.rename && m.add; }, 'the new owner\'s Rename and add field arrive without a reload');
     assert.equal((await view('workspace', { workspace_id: made.workspace_id })).workspace.owner_id, facts.actor);
     await control({ method: 'outcome_change', operation_id: 'header-handover-back', sender: facts.actor, workspace_id: made.workspace_id, owner: facts.agent });
-    await until(async () => { const m = await managing(p); return !m.rename && !m.add; }, 'handed back, they go again without a reload');
+    await until(async () => { const m = await managing(p); return !m.rename && m.add && !m.removes.length; }, 'handed back, only Add stays without a reload');
     assert.deepEqual(p.errors, []);
   });
 

@@ -6,12 +6,14 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium, webkit } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const [output] = process.argv.slice(2);
+const readerOnly = process.argv.includes('--reader-only');
 await mkdir(output, { recursive: true });
 
 const results = [];
-for (const width of [1280, 390, 320]) {
+for (const width of readerOnly ? [1280, 390] : [1280, 390, 320]) {
   const phone = width < 761;
-  const browser = await (phone ? webkit.launch() : chromium.launch({ executablePath: process.env.AIM_CHROME }));
+  const engine = process.env.AIM_ENGINE ?? (phone ? 'webkit' : 'chromium');
+  const browser = await (engine === 'webkit' ? webkit.launch() : chromium.launch({ executablePath: process.env.AIM_CHROME }));
   const context = await browser.newContext({
     viewport: { width, height: 850 }, hasTouch: phone, isMobile: phone,
     colorScheme: width === 390 ? 'dark' : 'light', reducedMotion: 'reduce',
@@ -28,12 +30,15 @@ for (const width of [1280, 390, 320]) {
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(url);
     await page.locator('body[data-ready=true]').waitFor();
+    const closeForYou = page.getByRole('button', { name: 'Close For you', exact: true });
+    if (await closeForYou.isVisible()) await closeForYou.click();
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   };
   try {
+    const press = locator => phone ? locator.tap() : locator.click();
     const { origin } = await fixture.control({ method: 'ready' });
     await fixture.control({ method: 'topic-add-crowds' });
-    const press = locator => phone ? locator.tap() : locator.click();
-    for (const count of [1, 4, 12]) {
+    for (const count of readerOnly ? [] : [1, 4, 12]) {
       await open(origin + '/?topic=add-crowd-' + count);
       const roster = page.locator('.topic-header-roster');
       const add = roster.getByRole('button', { name: 'Add to this topic', exact: true });
@@ -149,20 +154,88 @@ for (const width of [1280, 390, 320]) {
       page = null;
     }
     await open(origin + '/?topic=add-crowd-4');
-    await press(page.getByRole('button', { name: 'Add to this topic', exact: true }));
-    await press(page.getByRole('button', { name: 'Someone else? All agents ›', exact: true }));
-    const gallery = page.locator('.topic-agents-list .team-grid');
-    await gallery.waitFor();
-    await page.locator('.topic-agent-roster button:focus').waitFor();
+    const managerRoster = page.locator('.topic-header-roster');
+    await press(managerRoster.getByRole('button', { name: 'Add to this topic', exact: true }));
+    await managerRoster.locator('.pill-remove').first().waitFor({ state: 'attached' });
+    if (!readerOnly) {
+      await press(page.getByRole('button', { name: 'Someone else? All agents ›', exact: true }));
+      await page.locator('.topic-agents-list .team-grid').waitFor();
+      await page.locator('.topic-agent-roster button:focus').waitFor();
+    }
     await page.close();
     page = null;
 
-    const readonly = await reader.control({ method: 'ready' });
-    await open(readonly.origin + '/?topic=t1');
-    const readonlyRoster = page.locator('.topic-header-roster');
-    await readonlyRoster.locator('.person-pill').first().waitFor();
-    assert.equal(await readonlyRoster.locator('.add-chip').count(), 0, 'a topic participant without manage permission gets no Add');
-    results.push({ width, readonly: true });
+    const { origin: readerOrigin } = await reader.control({ method: 'ready' });
+    const { cynthia, conversation } = await reader.control({ method: 'topic-add-crowds', counts: [] });
+    await reader.control({ method: 'desktop-header-ask', actor: 'relay', recipient: 'visitor-person',
+      words: 'Can you read this as a visitor?' });
+    await open(readerOrigin + '/?topic=t1');
+    const roster = page.locator('.topic-header-roster');
+    const add = roster.getByRole('button', { name: 'Add to this topic', exact: true });
+    const choose = roster.locator('.topic-add-row');
+    const remove = roster.getByRole('button', { name: /^Remove / });
+    const select = async (button, actorId) => {
+      const response = page.waitForResponse(reply => {
+        if (!reply.url().endsWith('/api/command')) return false;
+        const command = reply.request().postDataJSON();
+        return command?.kind === 'participation.set' && command.args?.actor_id === actorId;
+      });
+      response.catch(() => {});
+      await press(button);
+      const reply = await response;
+      assert.equal(reply.request().postDataJSON().args.present, true);
+      const receipt = await reply.json();
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
+      return receipt.result.actor_id;
+    };
+    await add.waitFor();
+    await press(add);
+    await choose.waitFor();
+    assert.equal(await remove.count(), 0, 'a reader has no Remove buttons with the picker open');
+    const added = [];
+    added.push(await select(choose.getByRole('button', { name: 'Cynthia', exact: true }), cynthia));
+    added.push(await select(choose.getByRole('button', { name: 'Have Reviewer follow this topic', exact: true }), 'agent-b'));
+    assert.equal(await roster.locator('.topic-participation-undo').count(), 0);
+    await press(roster.getByRole('button', { name: 'Done', exact: true }));
+
+    const visitor = roster.locator('button[data-topic-team="relay"][data-visiting]:visible');
+    if (!await visitor.isVisible()) await press(roster.locator('.topic-header-more'));
+    await visitor.press('Shift+F10');
+    const menu = page.getByRole('menu', { name: 'People pill actions' });
+    added.push(await select(menu.getByRole('menuitem', { name: 'Have Relay follow this topic', exact: true }), 'relay'));
+    await menu.waitFor({ state: 'detached' });
+
+    await press(page.locator('#new-message'));
+    await press(page.locator('#inline-recipient-open'));
+    const field = page.locator('#inline-recipient-input');
+    await field.fill('z-extra');
+    await field.press('Enter');
+    const addRecipient = page.getByRole('button', { name: 'Add to topic (gets all its messages)', exact: true });
+    added.push(await select(addRecipient, 'z-extra'));
+    assert.deepEqual(added, [cynthia, 'agent-b', 'relay', 'z-extra']);
+    await page.screenshot({ path: join(output, `${width}-reader.png`) });
+    await page.close();
+
+    await open(readerOrigin + '/?topic=' + conversation);
+    await page.locator('#participants .person-pill').first().waitFor();
+    assert.equal(await page.locator('#participants .add-chip, #participants .pill-remove').count(), 0);
+    await page.close();
+
+    await open(readerOrigin + '/?team=w1');
+    await page.locator('#team-people .person-pill').first().waitFor();
+    assert.equal(await page.locator('#team-people .add-chip, #team-people .pill-remove').count(), 0);
+    await page.close();
+
+    await reader.control({ method: 'topic-add-reader-leaves-team' });
+    await open(readerOrigin + '/?topic=t1');
+    const topicOnlyRoster = page.locator('.topic-header-roster');
+    await press(topicOnlyRoster.getByRole('button', { name: 'Add to this topic', exact: true }));
+    const topicOnlyPicker = topicOnlyRoster.locator('.topic-add-row');
+    await topicOnlyPicker.getByText('People and agents', { exact: true }).waitFor();
+    assert.equal(await topicOnlyPicker.getByRole('button', { name: /All agents/ }).count(), 0);
+    const topicOnlyAdded = await select(topicOnlyPicker.getByRole('button', { name: 'Have Watcher follow this topic', exact: true }), 'watcher');
+    results.push({ width, engine, readerAdded: added, topicOnlyAdded, readerCanRemove: false,
+      conversationCanAdd: false, teamCanAdd: false });
     assert.deepEqual(errors, []);
   } catch (error) {
     if (page) {
