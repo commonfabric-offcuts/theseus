@@ -39,7 +39,23 @@ try {
     if (request.url().endsWith('/api/view')) reads.push(request.postDataJSON().name);
     if (request.url().endsWith('/api/command')) commands.push(request.postDataJSON());
   });
-  await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
+  await page.addInitScript(webkit => {
+    localStorage.setItem('theseus-look', 'black');
+    if (!webkit) return;
+    let unloading = false;
+    window.addEventListener('pagehide', () => { unloading = true; }, { capture: true });
+    const fetchFromPage = window.fetch;
+    window.fetch = (input, options) => {
+      // These fixture reloads can cancel a best-effort measurement before the old document closes.
+      if (unloading && input === '/api/command' && options?.method === 'POST' &&
+          JSON.parse(options.body).kind === 'performance.record') {
+        return Promise.resolve(new Response('{}', {
+          headers: { 'Content-Type': 'application/json' },
+        }));
+      }
+      return fetchFromPage(input, options);
+    };
+  }, engine === 'webkit');
   const openKnowledge = async topic => {
     leaving = true;
     try {
