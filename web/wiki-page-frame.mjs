@@ -1322,10 +1322,11 @@ export class WikiPageFrame {
         if (refresh && !cancelledMore && !this.sectionHasLaterPage && snapshot === this.sectionSnapshot) {
           for (const fact of answer.items) {
             this.updateFactDiscussion(fact, countedAt);
-            if (fact.answer_options) this.questionRows.get(fact.fact_id)?.update(fact, false);
+            if (fact.answer || fact.answer_options) this.questionRows.get(fact.fact_id)?.update(fact, false);
           }
           await readPins();
-          if (this.card.cardSnapshot) await this.card.rereadCard(read);
+          await this.refreshQuestionChoices(read, current);
+          if (current() && this.card.cardSnapshot) await this.card.rereadCard(read);
           return;
         }
         if (refresh && this.discussions?.unprotected) return;
@@ -1355,7 +1356,10 @@ export class WikiPageFrame {
         // A topic update can arrive before these rows are appended.
         this.discussions.controls.refreshCounts?.();
       }
-      if (refresh && this.card.cardSnapshot) await this.card.rereadCard(read);
+      if (refresh) {
+        await this.refreshQuestionChoices(read, current);
+        if (current() && this.card.cardSnapshot) await this.card.rereadCard(read);
+      }
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
@@ -1428,6 +1432,13 @@ export class WikiPageFrame {
     return false;
   }
 
+  async refreshQuestionChoices(read, current) {
+    for (const row of this.questionRows.values()) {
+      if (!current()) return;
+      if (row.root.isConnected) await row.refreshPicker?.(read);
+    }
+  }
+
   async loadNotes(list, read, current) {
     const page = this.page;
     if (this.notesTab && this.notesTab.page.notes_page_id === page.notes_page_id && this.notesTab.host === list) {
@@ -1463,7 +1474,7 @@ export class WikiPageFrame {
   }
 
   questionAction(fact, timeline = false, page = this.page) {
-    if (!fact.answer_options || !this.proposals) return null;
+    if (!fact.answer && !(fact.answer_options && this.proposals)) return null;
     let row = this.questionRows.get(fact.fact_id);
     if (!row) {
       row = new WikiQuestionRow(this, fact, timeline, page);
