@@ -209,14 +209,14 @@ export class Uploads {
   rememberPictureSize(entry, width, height) {
     if (width > 0 && height > 0) this.pictureSizes.set(entry, { width, height });
   }
-  async rememberPngSize(entry, file) {
+  async rememberPngSize(entry, file, signal) {
     const picture = await pngPicture(file);
-    if (!picture) return;
+    if (!picture || signal.aborted) return;
     // A decoder supplies the displayed axes when PNG EXIF can orient them.
     const basis = picture.exif ? await globalThis.createImageBitmap?.(file) : picture;
     if (!basis) return;
     const { width, height } = shownSize(basis.width, basis.height, picture.scale);
-    this.rememberPictureSize(entry, width, height);
+    if (!signal.aborted) this.rememberPictureSize(entry, width, height);
     if (picture.exif) basis.close();
   }
   previewSelectionSize(id) {
@@ -290,7 +290,8 @@ export class Uploads {
       const blob = await this.prepare(e, a);
       if (!allowed()) return;
       if (a.role === 'image' && e.file.type === 'image/png' && !this.pictureSizes.has(e)) {
-        await this.rememberPngSize(e, blob).catch(() => { /* the loaded thumbnail can still supply the size */ });
+        await waitForRead(this.rememberPngSize(e, blob, signal), signal)
+          .catch(() => { /* the loaded thumbnail can still supply the size */ });
         if (!allowed()) return;
       }
       if (a.begin_response?.status !== 'committed' || a.begin_response.recorded !== true) {
