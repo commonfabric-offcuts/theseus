@@ -3694,16 +3694,6 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     }
   });
 
-  const openOrderReader = async (p, input, id) => {
-    const target = card(id) + ' > .message-preview';
-    for (let attempt = 0; attempt < 2 && await readerOn(p) === null; attempt++) {
-      await centre(p, target);
-      await press(p, input, target);
-      await twoFrames(p);
-    }
-    await until(async () => (await readerOn(p))?.includes('Item 731 b4'), 'the latest reply opens in the Reader');
-  };
-
   const showBeforeReply = async (p, id) => {
     const selector = `#messages > .reply-stack[data-stack="${id}"]`;
     await centre(p, selector);
@@ -3808,7 +3798,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await p.close(); p = await open(key + '-returned-order', device, topic, ids.b, '', query);
         await dossierTheme(p, theme);
         await becomes(order, [ids.b, ids.a, ids.c], 'reopening reads the saved order of both replies');
-        await openOrderReader(p, input, ids.b4);
+        await openReader(p, input, ids.b4, 'Item 731 b4');
         await centre(p, '#reader-star'); await press(p, input, '#reader-star');
         await until(async () => (await actsOf(topic, ids.b4))?.starred === true, 'native star is recorded');
         for (const selector of ['#reader-star', '#reader-aside']) {
@@ -3829,7 +3819,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
             'the join sheet names the destination');
           await p.point(confirm);
           await until(async () => (await positionIn(topic,ids.a)).root_id===ids.c, 'native join records the actual destination dossier');
-          assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.a1))}).closest('.reply-stack').dataset.stack`),ids.c,'joined messages are actually under C');
+          await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card(ids.a1))})?.closest('.reply-stack')?.dataset.stack === ${JSON.stringify(ids.c)}`),
+            'joined messages are drawn under C');
           await p.key('z',4);
           await until(async () => (await positionIn(topic,ids.a)).root_id===ids.a,'native Undo splits back to A');
           await becomes(order,[ids.b,ids.a,ids.c],'split back restores the source position');
