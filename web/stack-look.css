@@ -2474,6 +2474,8 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
   border-radius:1rem;padding:.12rem .35rem;
   background:var(--agent-tag,var(--row-hover));color:var(--ink);font-weight:600}
 .for-you-release-badge{flex:none;background:var(--soft)}
+.for-you-deadline .for-you-place{grid-template-columns:max-content minmax(1em,1fr);max-width:100%}
+.for-you-deadline .cover-answer{display:inline-grid;place-items:center;min-block-size:44px;min-inline-size:44px;text-decoration:none}
 .for-you-dot{flex:0 0 .38rem;height:.38rem;border-radius:50%;background:var(--agent-tag,var(--muted))}
 :is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-source{font-size:.93rem;overflow-wrap:anywhere}
 .for-you-context{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
@@ -2523,7 +2525,7 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 .for-you-link:focus-visible .for-you-link-label{outline:2px solid var(--focus);outline-offset:-2px}
 .for-you-sheet .for-you-link{min-inline-size:2.75rem;min-block-size:2.75rem}
 .for-you-footer,:is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-actions{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
-.for-you-window .for-you-list-row:not([data-release-item]) .agent-card-wait-meta{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.for-you-window .for-you-list-row:not([data-release-item],[data-notice-id]) .agent-card-wait-meta{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
 .for-you-sheet .for-you-pop{display:none}
 .for-you-footer{flex-wrap:nowrap}
 .for-you-dossier{display:flex;align-items:baseline;gap:.22rem;flex:1;min-width:0;color:var(--muted);text-decoration:none}

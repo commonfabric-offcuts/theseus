@@ -3561,6 +3561,26 @@ async function openWikiDiscussion(subject, opener) {
   if (current()) stayedWhy('This discussion is no longer available.');
 }
 
+async function openWikiDeadline(route) {
+  const landing = landingSerial;
+  const current = () => topic?.id === route.id && landingSerial === landing && !retired;
+  if (!current()) return;
+  if (route.act === 'wiki-deadline-fact') {
+    await showTopicKnowledge();
+    const knowledge = topicKnowledge;
+    if (!current() || !knowledge?.closeWiki(false) || !await knowledge.closeFileDiscussion()) return;
+    if (current() && knowledge.active()) {
+      await knowledge.showCard(route.choice, $('main'), false, null, { requireCurrent: true });
+    }
+    return;
+  }
+  const [wikiId, pageId] = route.choice.split(':');
+  const { wiki } = await knowledgeControls(current).read('knowledge_wiki', { wiki_id: wikiId });
+  if (!current() || wiki.id !== wikiId || wiki.topic_id !== route.id) return;
+  await showTopicKnowledge();
+  if (current()) await topicKnowledge?.openWiki(wiki, pageId, false, current);
+}
+
 const retiringWikiWriters = new Map();
 function keepRetiringWikiWriter(writer) {
   const retiredWriting = retiringWikiWriters.get(writer);
@@ -10499,6 +10519,7 @@ async function initialize() {
       .read('knowledge_wiki', { wiki_id: route.choice });
     if (wiki.id === route.choice && wiki.topic_id === route.id && wiki.purpose === 'keeps') await openWikiTonight(wiki);
   });
+  if (['wiki-page', 'wiki-deadline-fact'].includes(route.act) && consumeMenuRoute(route)) run(() => openWikiDeadline(route));
 }
 // One handoff to the shell-owned outline, things rail and phone drawers for
 // both topic and outcome pages. The shell owns their lifetime and read queue.
@@ -11048,6 +11069,9 @@ async function openDestination(target, title, from = null, writtenQuery = false,
     if (!topic && pageHere && target.kind === 'workspace' && target.id === pageHereOutcome) {
       return run(async () => pageHere.open(await pageSource(page), from?.isConnected ? from : document.activeElement));
     }
+  }
+  if (target.kind === 'topic' && target.id === topic?.id && ['wiki-page', 'wiki-deadline-fact'].includes(target.act)) {
+    return run(() => openWikiDeadline(target));
   }
   // A page whose start failed has no navigation; leave it for the destination.
   if (!topicNavigation) { shell.leave(routeHref(target)); return; }
@@ -12431,7 +12455,8 @@ function paintPhoneForYou() {
   const count = phoneTopicWaits;
   const sheetAvailable = phoneSheetAvailable(Boolean(topicAnswerCount));
   const checking = sheetAvailable && forYouWindow.hasChecking;
-  chip.hidden = count === 0 && !checking && !topicAnswerCount;
+  const deadlines = sheetAvailable && forYouWindow.hasDeadlines;
+  chip.hidden = count === 0 && !checking && !deadlines && !topicAnswerCount;
   if (sheetAvailable) {
     if (!chip.hasAttribute('aria-haspopup')) {
       chip.setAttribute('aria-haspopup', 'dialog');
@@ -12457,7 +12482,7 @@ function paintPhoneForYou() {
 
 async function openPhoneForYou(opener) {
   const record = topic, landing = landingSerial;
-  if (!record || (!phoneTopicWaits && !topicAnswerCount && !forYouWindow?.hasChecking)) return;
+  if (!record || (!phoneTopicWaits && !topicAnswerCount && !forYouWindow?.hasChecking && !forYouWindow?.hasDeadlines)) return;
   const current = () => imageWindowsCurrent() && landingSerial === landing && topic?.id === record.id && opener.isConnected;
   if (!current()) return;
   const panel = forYouWindow ?? (topicAnswerCount ? await openForYouWindow() : null);
@@ -12562,6 +12587,10 @@ async function openForYouWindow() {
       const receipt = await pipelineSend('for_you.release_ack', target, {}, {}, operation);
       if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The release could not be acknowledged.');
       return true;
+    },
+    acknowledgeDeadline: async (noticeId, timeZone, operation) => {
+      const receipt = await pipelineSend('for_you.wiki_deadline_ack', { notice_id: noticeId }, { time_zone: timeZone }, {}, operation);
+      if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The comment deadline could not be acknowledged.');
     },
     checkAsk: (askId, operation) => changeAskCheck('check', askId, operation),
     uncheckAsk: (askId, questionId, operation) =>

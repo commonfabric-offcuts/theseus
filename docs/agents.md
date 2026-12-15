@@ -896,6 +896,28 @@ Its dismissal survives refresh and reload. Retrying the same
 OK is safe. The action does not mark the dossier read or settle its Ask or
 payload.
 
+The release-aware For you list also returns Research Wiki comment deadline
+notices. A current “You can” fact gets a notice for the people who can open
+its page when the first date is recorded. It gets another seven days before
+the date when the first recording is earlier than that. These dates use the
+reader's calendar. Readers who join later can still see the deadline on the page.
+For you checks the current fact, date, Wiki and page access each time.
+
+Set `wiki_deadlines: true` to include these notices and optionally give the
+reader's IANA `deadline_time_zone`. The default is UTC. The `wiki_deadline`
+object has `id`, `wiki_id`, `page_id`, `fact_id`, and `date_ms`.
+The row's title is the Wiki page name and its topic and workspace identify the
+page's own outcome. The notice shares the paged list and does not count as
+waiting. `wiki_deadline_count` covers the selected scope, and notices outside a
+scoped outcome contribute to `elsewhere_deadlines`. The window can refresh at
+the next start or expiry using `wiki_deadline_refresh_in_ms`. Core determines
+visibility on read. `release_only` reads
+shipment notices only. Open shows the Wiki page or opens the fact in its own
+topic when the page is only shown in a Wiki in another outcome.
+👍 sends `for_you.wiki_deadline_ack` with target `{notice_id}` and optional
+`time_zone` in args, using the same zone as the read.
+It clears only that reader's selected notice. Repeated acknowledgments are safe.
+
 ## Prompt versions
 
 Schema 81 gives each agent a separate prompt history. Its migration copies

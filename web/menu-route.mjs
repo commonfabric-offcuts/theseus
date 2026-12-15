@@ -4,7 +4,9 @@ export const dossierMenuRoute = key => key === 'rename' ? { act: 'rename' } : { 
 export function menuRouteValid(route) {
   if (!route.act) return !route.choice;
   if (['topic-rename', 'topic-settings', 'topic-write'].includes(route.act)) return route.kind === 'topic' && !route.message && !route.page && !route.at && !route.land && !route.choice;
-  if (route.act === 'wiki-tonight') return route.kind === 'topic' && !route.message && !route.page && !route.at && !route.land && Boolean(route.choice);
+  if (['wiki-tonight', 'wiki-page', 'wiki-deadline-fact'].includes(route.act)) return route.kind === 'topic' &&
+    !route.message && !route.page && !route.at && !route.land &&
+    (route.act === 'wiki-page' ? /^[^:]+:[^:]+$/u.test(route.choice ?? '') : Boolean(route.choice));
   if (route.act === 'discussion-answer') return route.kind === 'topic' && Boolean(route.message) &&
     /^(fact|file):.+$/u.test(route.choice ?? '') && !route.land && !route.at && !route.page;
   if (['onboarding', 'outcome-rename'].includes(route.act)) return route.kind === 'workspace' && !route.page && !route.choice;

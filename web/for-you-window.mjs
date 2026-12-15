@@ -35,6 +35,9 @@ const checkFreshLimit = 4 * 60 * 60 * 1000;
 const checkDayLimit = 24 * 60 * 60 * 1000;
 const waitSource = item => item.wait.ask_id ?? item.wait.message_id;
 const answerKey = item => 'answer:' + item.message_id + ':' + item.revision;
+const isNotice = item => Boolean(item?.release || item?.wiki_deadline);
+const deadlineDate = new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric', timeZone: 'UTC' });
+const deadlineTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
 
 function askSinceMs(wait) {
   if (Number.isFinite(wait?.confirmed_ms)) return wait.confirmed_ms;
@@ -75,12 +78,13 @@ function sameWaitTarget(previous, next) {
     previous.wait?.message_id === next.wait?.message_id &&
     previous.wait?.revision === next.wait?.revision;
 }
-const rowId = item => item.release
+const rowId = item => item.wiki_deadline ? `deadline:${item.wiki_deadline.id}` : item.release
   ? `release:${item.release.item}`
   : item.root_id;
 const plainClick = event => !event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
-function noticeHeading({ release, wait }) {
+function noticeHeading({ release, wiki_deadline, wait }) {
+  if (wiki_deadline) return 'You can comment until ' + deadlineDate.format(wiki_deadline.date_ms);
   if (release.items) return wait.text;
   return release.title ? `Live: ${release.title} (${release.item})` : `Live: item ${release.item}`;
 }
@@ -206,11 +210,11 @@ function forYouContext(doc, wait, heading, title) {
 }
 
 export class ForYouWindow {
-  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
+  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
     reply, keepReply, popOut = null, isPoppedOut = () => false, raisePoppedOut = () => false, isAnswered = () => false, changed, dismissed, dismissalChanged, notice,
     readSource, watchSourceChanges, paintAttachments, dismissedAnswers = new Map(), openAnswer, thumbAnswer,
     replyToAnswer, keepAnswerReply, answerDismissed }) {
-    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, checkAsk, uncheckAsk, now,
+    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
       reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, dismissalChanged, notice, readSource, paintAttachments });
     Object.assign(this, { dismissedAnswers, openAnswer, thumbAnswer, replyToAnswer, keepAnswerReply, answerDismissed });
     this.answers = new Map();
@@ -236,6 +240,8 @@ export class ForYouWindow {
     this.count = 0;
     this.elsewhere = 0;
     this.elsewhereReleases = 0;
+    this.elsewhereDeadlines = 0;
+    this.deadlineCount = 0;
     this.everywhere = false;
     this.pages = 1;
     this.serial = 0;
@@ -328,6 +334,17 @@ export class ForYouWindow {
     }, delay);
   }
 
+  refreshAtDeadline(delay) {
+    this.win?.clearTimeout?.(this.deadlineTimer);
+    this.deadlineTimer = null;
+    if (Number.isFinite(delay)) {
+      this.deadlineTimer = this.win.setTimeout(() => {
+        this.deadlineTimer = null;
+        this.refresh(0);
+      }, Math.min(2 ** 31 - 1, Math.max(1, delay)));
+    }
+  }
+
   available() {
     return !this.listeners.signal.aborted && (this.phone.matches || this.desktop.matches) &&
       this.current() && this.doc.visibilityState === 'visible';
@@ -340,6 +357,7 @@ export class ForYouWindow {
   readArgs(cursor, { workspace = this.readWorkspace(), releases = true } = {}) {
     const answerTopic = this.answerTopic();
     return { window: true, releases, ...(workspace ? { workspace_id: workspace } : {}),
+      ...(releases ? { wiki_deadlines: true, deadline_time_zone: deadlineTimeZone } : {}),
       ...(this.dismissed.size ? { dismissed: Object.fromEntries(this.dismissed) } : {}),
       ...(answerTopic ? { answer_topic_id: answerTopic } : {}),
       ...(this.dismissedAnswers?.size ? { dismissed_answers: Object.fromEntries(this.dismissedAnswers) } : {}),
@@ -361,7 +379,8 @@ export class ForYouWindow {
     this.allPagesOpen = this.wantsMore = false;
     this.checkingPages = 1;
     this.answerPages = 1;
-    this.elsewhere = this.elsewhereReleases = 0;
+    this.elsewhere = this.elsewhereReleases = this.elsewhereDeadlines = this.deadlineCount = 0;
+    this.refreshAtDeadline();
     this.loaded = false;
     if (this.list?.parentElement) this.list.parentElement.scrollTop = 0;
     this.refresh(0);
@@ -399,7 +418,7 @@ export class ForYouWindow {
   }
 
   answeredRow(item) {
-    if (item.release) return false;
+    if (isNotice(item)) return false;
     const id = waitSource(item);
     const feedback = answerFeedback(this.doc, id, this.reader, item.wait.revision);
     if (this.showingAnswer(item, feedback)) return false;
@@ -413,7 +432,7 @@ export class ForYouWindow {
   }
 
   showingAnswer(item, feedback) {
-    if (item.release || !item.wait) return false;
+    if (isNotice(item) || !item.wait) return false;
     feedback ??= answerFeedback(this.doc, waitSource(item), this.reader, item.wait.revision);
     const origin = feedback?.origin?.deref();
     return Boolean(origin && (feedback.phase === 'sending' || feedback.showingSaved) &&
@@ -421,15 +440,15 @@ export class ForYouWindow {
   }
 
   openRow(item) {
-    return !item.release && item.root_id === this.root;
+    return !isNotice(item) && item.root_id === this.root;
   }
 
   poppedRow(item) {
-    return !item.release && this.isPoppedOut(item);
+    return !isNotice(item) && this.isPoppedOut(item);
   }
 
   keepRowReply(row) {
-    return row.item.release || ((this.openRow(row.item) || this.poppedRow(row.item))
+    return isNotice(row.item) || ((this.openRow(row.item) || this.poppedRow(row.item))
       && !row.element.querySelector('.card-reply-composer:not([hidden])'))
       || this.keepReply(row.item);
   }
@@ -517,7 +536,7 @@ export class ForYouWindow {
 
   needsTopicPage() {
     return Boolean(this.scope?.searchPages && !this.scope.everywhere && this.cursor != null && this.topic.count &&
-      ![...this.rows.values()].some(row => !row.result && !row.item.release && !this.answeredRow(row.item) && this.readRows.get(rowId(row.item)) === this.topic.id));
+      ![...this.rows.values()].some(row => !row.result && !isNotice(row.item) && !this.answeredRow(row.item) && this.readRows.get(rowId(row.item)) === this.topic.id));
   }
 
   seekTopicPage() {
@@ -526,7 +545,7 @@ export class ForYouWindow {
   }
 
   scopeCounts(visible, shownCount = this.count) {
-    const topics = visible.filter(row => !row.item.release).map(row => this.readRows.get(rowId(row.item)))
+    const topics = visible.filter(row => !isNotice(row.item)).map(row => this.readRows.get(rowId(row.item)))
       .filter(topic => topic !== undefined);
     const here = topics.filter(topic => topic === this.topic.id).length;
     const complete = this.loaded && (this.cursor == null || topics.length >= shownCount);
@@ -686,6 +705,9 @@ export class ForYouWindow {
       this.count = answer.count;
       this.elsewhere = answer.elsewhere ?? 0;
       this.elsewhereReleases = answer.elsewhere_releases ?? 0;
+      this.elsewhereDeadlines = answer.elsewhere_deadlines ?? 0;
+      this.deadlineCount = answer.wiki_deadline_count ?? 0;
+      this.refreshAtDeadline(answer.wiki_deadline_refresh_in_ms);
     }
     if (refreshing && this.arrivals) {
       const changedWorkspace = this.loadedWorkspace !== workspace;
@@ -862,6 +884,10 @@ export class ForYouWindow {
 
   get hasChecking() {
     return this.checkingCount > 0 && this.loadedWorkspace === this.readWorkspace();
+  }
+
+  get hasDeadlines() {
+    return this.deadlineCount > 0 || this.elsewhereDeadlines > 0;
   }
 
   applyChecking(answer, append = false) {
@@ -1107,7 +1133,7 @@ export class ForYouWindow {
     const restore = holdInteraction(body, interaction);
     if (!restore && !body?.scrollTop) return null;
     const bounds = body.getBoundingClientRect(), visible = [];
-    const idOf = element => element.dataset.releaseItem ? `release:${element.dataset.releaseItem}` : element.dataset.dossier;
+    const idOf = element => element.dataset.noticeId ?? (element.dataset.releaseItem ? `release:${element.dataset.releaseItem}` : element.dataset.dossier);
     // A changed wait can replace the selected row. Use its stable ID before
     // falling back to another row that survived the refresh.
     const selected = interaction?.node.closest('.for-you-list-row');
@@ -1336,8 +1362,9 @@ export class ForYouWindow {
     const tally = forYouTitle(this.sheetTitle, count);
     const emptyHere = !first && !this.visibleAnswers().length && this.loaded && this.cursor == null && !this.everywhere;
     const topicNarrowed = this.scope && !this.scope.everywhere;
-    const otherOutcomes = this.elsewhere || this.elsewhereReleases;
-    const widenTopic = topicNarrowed && (!otherOutcomes || this.scopeCounts(visible, shownCount).elsewhere !== '0');
+    const otherOutcomes = this.elsewhere || this.elsewhereReleases || this.elsewhereDeadlines;
+    const widenTopic = topicNarrowed && (!otherOutcomes || this.scopeCounts(visible, shownCount).elsewhere !== '0' ||
+      visible.some(row => row.item.wiki_deadline && !this.inTopic(row)));
     const footer = this.outcomeScopeLabel(visible, shownCount, { skipTopic: !widenTopic, empty: emptyHere });
     this.sheetScopeButton.onclick = () => {
       if (this.everywhere || widenTopic) {
@@ -1424,7 +1451,7 @@ export class ForYouWindow {
     const excludedCount = activeRows.filter(row => this.readRows.has(rowId(row.item)) && this.answeredRow(row.item)).length;
     const settling = [...this.rows.values()].some(row => row.result);
     const shownCount = this.workspace && (this.loadedWorkspace ?? null) !== workspace
-      ? visible.filter(row => !row.item.release).length : Math.max(0, this.count - excludedCount);
+      ? visible.filter(row => !isNotice(row.item)).length : Math.max(0, this.count - excludedCount);
     const here = row => this.inTopic(row);
     const shown = this.scope ? visible.find(here) ?? (this.scope.everywhere ? visible[0] : null) : visible[0];
     const first = shown?.item;
@@ -1434,7 +1461,8 @@ export class ForYouWindow {
       this.paintPhone(first, visible, count, shownCount);
       return;
     }
-    const elsewhere = this.onDesktopOutcome() && !this.everywhere && (this.elsewhere > 0 || this.elsewhereReleases > 0);
+    const elsewhere = this.onDesktopOutcome() && !this.everywhere &&
+      (this.elsewhere > 0 || this.elsewhereReleases > 0 || this.elsewhereDeadlines > 0);
     const checking = this.hasChecking;
     const answerRows = this.visibleAnswers();
     const answers = answerRows.length > 0;
@@ -1476,7 +1504,7 @@ export class ForYouWindow {
     if (first || this.scope || elsewhere || checking || answers) {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
-      const peek = first?.release ? noticeHeading(first)
+      const peek = isNotice(first) ? noticeHeading(first)
         : first ? `${this.nameOf(first.wait.author_id)}: ${withoutInlineEmphasis(first.wait.text)}` : '';
       const byline = peek ? ` — ${peek}` : (emptyOutcome ? ' — Nothing here needs you' : '');
       if (frame.byline.textContent !== byline) frame.byline.textContent = byline;
@@ -1778,6 +1806,10 @@ export class ForYouWindow {
       const noun = this.elsewhereReleases === 1 ? 'release notice' : 'release notices';
       links.push(`${this.elsewhereReleases} ${noun} elsewhere`);
     }
+    if (this.elsewhereDeadlines) {
+      const noun = this.elsewhereDeadlines === 1 ? 'comment deadline' : 'comment deadlines';
+      links.push(`${this.elsewhereDeadlines} ${noun} elsewhere`);
+    }
     return links.length ? links.join(' · ') + ' ›' : '';
   }
 
@@ -1787,11 +1819,12 @@ export class ForYouWindow {
   }
 
   key(item) {
-    return item.release ? rowId(item)
+    return isNotice(item) ? rowId(item)
       : JSON.stringify([item.root_id, item.cover_revision, waitSource(item), item.wait.revision, item.wait.confirmed_ms ?? null]);
   }
 
   drawRow(item, checkTier = askCheckTier(item, (this.now ?? Date.now)())) {
+    if (item.wiki_deadline) return this.drawDeadline(item);
     const { doc, reader, nameOf } = this, { wait, release, topic_id: topic, title } = item;
     const place = node(doc, 'span', 'for-you-place');
     const pill = release ? node(doc, 'span', 'for-you-agent for-you-release-badge', `Release ${release.number}`)
@@ -2069,6 +2102,53 @@ export class ForYouWindow {
     return entry;
   }
 
+  drawDeadline(item) {
+    const { doc } = this;
+    const deadline = item.wiki_deadline;
+    const id = rowId(item);
+    const element = node(doc, 'div', 'for-you-list-row for-you-deadline');
+    element.dataset.noticeId = id;
+    const target = deadline.wiki_id
+      ? { kind: 'topic', id: item.topic_id, act: 'wiki-page', choice: `${deadline.wiki_id}:${deadline.page_id}` }
+      : { kind: 'topic', id: item.topic_id, act: 'wiki-deadline-fact', choice: deadline.fact_id };
+    const link = node(doc, 'a', 'cover-answer', 'Open');
+    link.href = routeHref(target);
+    const place = node(doc, 'span', 'for-you-place');
+    place.append(node(doc, 'span', 'for-you-agent for-you-release-badge', 'Comment deadline'),
+      node(doc, 'span', 'for-you-topic', item.title));
+    const card = forYouRow(doc, { kind: 'release', text: noticeHeading(item) }, null, place);
+    const actions = node(doc, 'div', 'agent-card-wait-actions');
+    const thumb = node(doc, 'button', 'cover-answer cover-accept', '👍');
+    thumb.setAttribute('aria-label', 'Acknowledge comment deadline');
+    const status = node(doc, 'span', 'cover-answer-status');
+    status.setAttribute('role', 'status');
+    const entry = { item, element, actions, status, result: false, checkTier: null };
+    const current = () => element.isConnected && this.available() && !this.fenced &&
+      !entry.result && !entry.superseded && this.rows.get(id) === entry;
+    link.onclick = async event => {
+      if (!plainClick(event)) return;
+      event.preventDefault();
+      if (current() && (!this.sheet?.open || await this.closeSheet()) && current()) this.navigate(target, item.title, link);
+    };
+    thumb.onclick = async () => {
+      if (!current() || thumb.disabled) return;
+      thumb.disabled = true;
+      status.textContent = '';
+      try {
+        await this.acknowledgeDeadline(deadline.id, deadlineTimeZone, entry.operation ??= crypto.randomUUID());
+        await this.settle(entry, 'Acknowledged');
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        thumb.disabled = false;
+      }
+    };
+    actions.append(link, thumb);
+    card.append(actions, status);
+    element.append(card);
+    return entry;
+  }
+
   async peel(entry, { point = null, opener = null } = {}) {
     const { item, element } = entry;
     if (this.phone.matches || !this.available() || !element.isConnected || entry.result || entry.checking ||
@@ -2085,7 +2165,7 @@ export class ForYouWindow {
     if (!meta || !this.list?.contains(meta) || event.target.closest('a, button, input, textarea, [contenteditable]')) return;
     const rowElement = meta.closest('.for-you-list-row');
     const entry = rowElement && this.rows.get(rowElement.dataset.dossier);
-    if (!entry || entry.item.release || this.openRow(entry.item) || this.poppedRow(entry.item) ||
+    if (!entry || isNotice(entry.item) || this.openRow(entry.item) || this.poppedRow(entry.item) ||
         entry.element !== rowElement || entry.result || entry.checking || entry.superseded || rowElement.hidden) return;
     const box = rowElement.getBoundingClientRect();
     this.tear = {
@@ -2188,7 +2268,8 @@ export class ForYouWindow {
       // A read started without this dismissal cannot restore its row or count.
       ++this.serial;
     }
-    if (!row.item.release && this.readRows.has(rowId(row.item))) this.count = Math.max(0, this.count - 1);
+    if (!isNotice(row.item) && this.readRows.has(rowId(row.item))) this.count = Math.max(0, this.count - 1);
+    if (row.item.wiki_deadline) this.deadlineCount = Math.max(0, this.deadlineCount - 1);
     const focus = row.element.contains(this.doc.activeElement);
     if (receipt !== 'chip') {
       const status = node(this.doc, 'p', 'for-you-result', words ? `✓ ${words}` : '');
@@ -2259,6 +2340,7 @@ export class ForYouWindow {
     this.answers.clear();
     this.answerCount = 0;
     this.answerCursor = null;
+    this.refreshAtDeadline();
     this.arrivals?.reset();
     ++this.serial;
     this.win?.clearTimeout?.(this.ageTimer);
@@ -2281,6 +2363,7 @@ export class ForYouWindow {
     this.stop?.();
     this.stopSourceChanges?.();
     this.win.clearTimeout(this.refreshTimer);
+    this.refreshAtDeadline();
     this.win.clearTimeout(this.emptyTimer);
     this.win.clearTimeout(this.ageTimer);
     if (this.placement) this.win.cancelAnimationFrame(this.placement);
