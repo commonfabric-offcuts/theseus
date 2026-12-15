@@ -78,7 +78,12 @@ class Questions(AskReview):
                      archived=bool(topic['archived']))
         closed = self._question_closed(db, message_id)
         if closed:
-            return dict(value, state=closed['kind'], by=closed['by'], at_ms=closed['at_ms'], superseded_by=closed['superseded_by'])
+            value.update(state=closed['kind'], by=closed['by'], at_ms=closed['at_ms'], superseded_by=closed['superseded_by'])
+            if closed['kind'] == 'resolved' and db.execute(
+                    "SELECT 1 FROM messages m JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id "
+                    "WHERE m.id=? AND o.kind='for_you.check'", (message_id,)).fetchone():
+                value['check_closed'] = True
+            return value
         withdrawn = self._withdrawal_value(db, message_id)
         if withdrawn:
             return dict(value, state='withdrawn', **withdrawn)

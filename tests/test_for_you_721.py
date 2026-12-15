@@ -295,6 +295,11 @@ class ForYouCase(ReaderCase):
         self.committed(self.command("for_you.uncheck", target=target, expected=expected))
         self.assertEqual(changes(reader, cursor=after["checkpoint"])["items"], [])
 
+    def check_card_wait(self, check, topic="t1"):
+        page = self.store.view("owner", "topic_messages", {"topic_id": topic, "message_ids": [check]})
+        card, = page["items"]
+        return card["awaiting_reply"], card["awaiting_ask_reply"]
+
     def test_check_posts_once_and_pull_back_restores_the_open_ask(self):
         ask = self.ask("Choose the review date")
         self.assertEqual(self.for_you()["count"], 1)
@@ -317,6 +322,7 @@ class ForYouCase(ReaderCase):
         self.assertEqual(own_card["body"], source["body"])
         self.assertNotIn("check_guidance", own_card["question"])
         self.assertEqual(source["question"]["waiting_on"], ["agent-a"])
+        self.assertEqual(self.check_card_wait(question), (True, True))
         self.assertEqual(self.store.view("owner", "source", {"kind": "message", "id": ask})
                          ["question"]["waiting_on"], ["owner"])
         self.assertEqual(self.sql("SELECT id FROM messages WHERE reply_to=?", (ask,)), [(question,)])
@@ -330,6 +336,7 @@ class ForYouCase(ReaderCase):
         self.assertIsNone(page["checking_next_cursor"])
         undone = self.committed(self.command("for_you.uncheck", target={"ask_id": ask}))
         self.assertEqual(undone, {"ask_id": ask, "changed": True})
+        self.assertEqual(self.check_card_wait(question), (False, False))
         repeated = self.committed(self.command("for_you.uncheck", target={"ask_id": ask}))
         self.assertEqual(repeated, {"ask_id": ask, "changed": False})
         page = self.for_you()
@@ -506,11 +513,13 @@ class ForYouCase(ReaderCase):
         marker = self.committed(self.check_ask(ask))
         check = marker["question_id"]
         before = self.sql("SELECT * FROM message_reactions")
+        self.assertEqual(self.check_card_wait(check), (True, True))
         self.assertEqual(self.settle_check(marker, now=marker["checked_ms"] + stale_asks.HOUR_MS - 1)["status"], "early")
         self.assertEqual(self.settle_check(marker)["status"], "settled")
         for message in (ask, check):
             question = self.source({"kind": "message", "id": message})["question"]
             self.assertEqual((question["state"], question["by"], question["waiting_on"]), ("resolved", "theseus", []))
+        self.assertEqual(self.check_card_wait(check), (False, False))
         self.assertEqual(self.for_you()["items"], [])
         self.assertEqual(self.for_you()["checking"], [])
         self.assertEqual(self.sql("SELECT * FROM message_reactions"), before)

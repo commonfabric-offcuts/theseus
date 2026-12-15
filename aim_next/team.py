@@ -952,12 +952,12 @@ class Team(TeamOutputs):
     def _command_for_you_uncheck(self, db, actor, envelope):
         ask_id = self._for_you_check_target(db, actor, envelope)
         expected = envelope["expected"].get("checking_question_id")
-        if expected is not None:
-            # The command's write transaction keeps this check and its deletion together.
-            checked = checking_records(db, actor, {ask_id})
-            marker = checked.get(ask_id)
-            if marker is None or marker["question_id"] != expected or check_confirmations(db, checked):
-                return {"ask_id": ask_id, "changed": False}, []
+        # The command's write transaction keeps this check and its deletion together.
+        checked = checking_records(db, actor, {ask_id})
+        marker = checked.get(ask_id)
+        confirmed = check_confirmations(db, checked)
+        if marker is None or expected is not None and (marker["question_id"] != expected or confirmed):
+            return {"ask_id": ask_id, "changed": False}, []
         changed = db.execute("DELETE FROM metadata WHERE key=?", (checking_key(actor, ask_id),)).rowcount != 0
         if changed:
             # Pull back can restore a count without publishing a message.
@@ -966,9 +966,13 @@ class Team(TeamOutputs):
                                "WHERE m.id=:ask AND m.private_to IS NULL AND " + READABLE,
                                {"ask": ask_id, "actor": actor}).fetchone()
             if topic is not None:
+                closed = None if confirmed else stale_asks.close_check_question(
+                    self, db, topic, actor, marker["question_id"])
                 version = self._touch_topic(db, topic)
                 message = db.execute("SELECT * FROM messages WHERE id=?", (ask_id,)).fetchone()
                 self._question_changed(db, actor, message, version)
+                if closed is not None:
+                    self._question_changed(db, actor, closed, version)
                 self._change(db, "actor", actor, "waiting", topic["id"], version)
         return {"ask_id": ask_id, "changed": changed}, []
 

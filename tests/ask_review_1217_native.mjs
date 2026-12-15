@@ -42,6 +42,20 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
       await page.locator('body[data-ready=true]').waitFor();
       await observer.locator('body[data-ready=true]').waitFor();
       const press = locator => phone ? locator.tap() : locator.click();
+      const pressCheck = async button => {
+        const [response] = await Promise.all([
+          page.waitForResponse(response => response.url().endsWith('/api/command') &&
+            response.request().postDataJSON()?.kind === 'for_you.check'),
+          press(button),
+        ]);
+        const receipt = await response.json();
+        assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+        return page.locator(`#messages .message-card[data-id="${receipt.result.question_id}"]`);
+      };
+      const noWaitingDots = async card => {
+        await card.getByText('Is this still needed?', { exact: true }).waitFor();
+        await card.locator('.reply-wait').waitFor({ state: 'detached' });
+      };
       const cover = page.locator('#messages .dossier-cover').filter({ hasText: 'Can the crew start on Monday?' }).first();
       const otherCover = observer.locator('#messages .dossier-cover').first();
       const waiting = cover.locator('.cover-reader-wait').filter({ hasText: 'Can the crew start on Monday?' });
@@ -57,7 +71,8 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
       assert.equal(await check.evaluate(el => el.nextElementSibling?.getAttribute('aria-label')), 'Close as stale');
       assert.equal(await otherCover.getByRole('button', { name: 'Still needed?' }).count(), 0);
       await screenshot('open');
-      await press(check);
+      const firstCheck = await pressCheck(check);
+      await firstCheck.locator('.reply-wait').waitFor();
       const pull = waiting.getByRole('button', { name: 'Pull back' });
       await pull.waitFor();
       await check.waitFor({ state: 'hidden' });
@@ -80,7 +95,12 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
       await screenshot('checking');
       await press(pull);
       await check.waitFor();
-      await press(check);
+      await noWaitingDots(firstCheck);
+      await page.reload();
+      await page.locator('body[data-ready=true]').waitFor();
+      await noWaitingDots(firstCheck);
+      await check.waitFor();
+      await pressCheck(check);
       await pull.waitFor();
       await control({ method: 'for-you-checking-response-783', ask, withdraw: false });
       await waiting.getByText('Yes, I still need your answer.', { exact: false }).waitFor();
@@ -88,7 +108,8 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
       await kept.waitFor();
       assert.equal(await kept.innerText(), 'Still needed');
       await screenshot('confirmed');
-      await press(waiting.getByRole('button', { name: 'Ask if still needed' }));
+      const silentCheck = await pressCheck(waiting.getByRole('button', { name: 'Ask if still needed' }));
+      await silentCheck.locator('.reply-wait').waitFor();
       await pull.waitFor();
       const { closed_ms: closedMs } = await control({ method: 'ask-review-1217-expire', ask });
       const closed = cover.locator('.cover-closed-asks');
@@ -100,7 +121,11 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
       assert.equal(await page.getByText(/wait on Ask .* closed after an hour/).count(), 0);
       await otherCover.getByText('Closed without an answer', { exact: true }).waitFor();
       assert.equal(await otherCover.getByRole('button', { name: 'Answer anyway' }).count(), 0);
+      await noWaitingDots(silentCheck);
       await screenshot('closed');
+      await page.reload();
+      await page.locator('body[data-ready=true]').waitFor();
+      await noWaitingDots(silentCheck);
       await press(closed.getByRole('button', { name: 'Answer anyway' }));
       const [sent] = await Promise.all([
         page.waitForResponse(response => response.url().endsWith('/api/command') &&

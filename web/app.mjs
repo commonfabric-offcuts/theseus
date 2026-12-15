@@ -7456,6 +7456,10 @@ function learnQuestionState({ message_id, question }) {
       waitingChanged = JSON.stringify(known.waiting_on ?? []) !== JSON.stringify(item.question?.waiting_on ?? []);
       item.awaiting_ask_reply = Boolean(known.waiting_on?.length);
       item.awaiting_reply = item.awaiting_ask_reply || item.awaiting_edit_ask === true;
+    } else if (known.check_closed === true && item.author_id === bootstrap.actor) {
+      waitingChanged = item.awaiting_reply === true || item.awaiting_ask_reply === true;
+      item.awaiting_reply = false;
+      item.awaiting_ask_reply = false;
     }
     item.question = known;
   }
@@ -7469,7 +7473,7 @@ function learnQuestionState({ message_id, question }) {
   const card = cardIn(messageEntries.get(message_id)), author = card?.querySelector('.message-author');
   if (author && item) {
     paintCardAuthor(author, item);
-    if (item.added_edit_asks?.length) paintAwaiting(card, item);
+    if (known.check_closed === true || item.added_edit_asks?.length) paintAwaiting(card, item);
     paintCardChoiceRows(card, item);
     paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document, null, { nameOf: displayActor });
   }
