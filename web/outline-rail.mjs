@@ -1441,7 +1441,7 @@ export class OutlineRail {
     message.setAttribute('role', 'status');
     const done = closedTopicGroup(doc, 'done', folder.folder.name), archived = closedTopicGroup(doc, 'archived', folder.folder.name);
     const glyphs = topicFooter(doc, done, archived, (row, control) => this.pickFooter(row, control));
-    const footer = element(doc, 'div', { className: 'ol-folder-foot' }, glyphs, done.details, archived.details);
+    const footer = element(doc, 'div', { className: 'ol-folder-foot ol-topic-foot' }, glyphs, done.details, archived.details);
     const area = element(doc, 'div', { className: 'ol-folder-topics' }, message, host, more, retry, footer);
     folder.body.append(area);
     const pages = new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true,

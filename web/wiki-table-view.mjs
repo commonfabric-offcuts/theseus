@@ -251,7 +251,7 @@ export function renderView({ host, view, items, hasMore, openFact, openPage }) {
   return section;
 }
 
-export function createSentences({ host, page, section, wiki, pressHold, renderSentences, readPage, unavailable }) {
+export function createSentences({ host, page, section, wiki, pressHold, renderSentences, closeNames, readPage, unavailable }) {
   const doc = host.ownerDocument;
   const prose = node(doc, 'div', '', 'wiki-section-prose wiki-table-sentences');
   const more = node(doc, 'button', 'More sentences', 'wiki-control');
@@ -291,9 +291,10 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
         await pressHold.over();
         if (!allowed()) return;
       }
-      const nextSignature = JSON.stringify(items.map(({ fact_id, fact_revision }) => [fact_id, fact_revision]));
+      const nextSignature = JSON.stringify(items.map(({ fact_id, fact_revision, names }) => [fact_id, fact_revision, names]));
       if (signature !== nextSignature) {
         const focus = prose.contains(doc.activeElement) ? doc.activeElement.dataset.factId : null;
+        closeNames();
         prose.replaceChildren();
         renderSentences(prose, items);
         prose.hidden = !items.length;
@@ -333,6 +334,7 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
         facts = [];
         pages = 0;
         wanted = 1;
+        closeNames();
         prose.replaceChildren();
         status.textContent = '';
         more.hidden = true;
@@ -342,6 +344,9 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
         return load(false, read ?? readPage);
       }
     },
-    dispose() { active = false; },
+    dispose() {
+      active = false;
+      closeNames();
+    },
   };
 }
