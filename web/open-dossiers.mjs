@@ -1276,7 +1276,12 @@ export class OpenDossiers {
     let next = list.firstElementChild;
     let displayed = page.items.values();
     view.orderDeferred = false;
-    if (!releaseOrder && this.holdsRowOrder(view)) {
+    const holdOrder = !releaseOrder && this.holdsRowOrder(view);
+    // A personal placement advances its own revision. Its page can arrive
+    // after the move or Undo has already received the command receipt.
+    const placed = holdOrder && [...page.items.values()].some(row =>
+      row.placement?.place_revision > rows.get(row.root_id)?.placeRevision);
+    if (holdOrder && !placed) {
       const pending = new Map(page.items), held = [];
       for (const item of list.children) {
         const id = item.querySelector(ROW)?.dataset.openDossier;
@@ -1294,6 +1299,7 @@ export class OpenDossiers {
       const id = row.root_id;
       if (!rows.has(id)) rows.set(id, this.makeRow(id, view === this.rail?.list));
       const controls = rows.get(id);
+      controls.placeRevision = saved.placement?.place_revision;
       const folded = this.archiveFolds.has(id);
       if (controls.item.hidden !== folded) controls.item.hidden = folded;
       controls.button.toggleAttribute('data-kept', row.kept === true);
