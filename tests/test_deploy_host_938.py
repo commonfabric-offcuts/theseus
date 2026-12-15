@@ -364,7 +364,7 @@ class DeployHost938Case(HostCase):
         self.assertTrue((earlier/'owned-elsewhere').exists())
         self.assertEqual(self.read_record('04-backup')['discarded'], True)
 
-    def test_busy_online_backup_retries_after_the_server_stops(self):
+    def test_transient_sqlite_busy_retries_while_the_live_server_is_still_serving(self):
         target = self.candidate()
         server_exits = []
 
@@ -381,11 +381,12 @@ class DeployHost938Case(HostCase):
             return real(argv, **kwargs)
 
         self.perform(target, block_copy)
-        self.assertEqual(len(server_exits), 2)
-        self.assertIsNone(server_exits[0])
-        self.assertIsNotNone(server_exits[1])
+        self.assertEqual(server_exits, [None, None])
         backup = self.read_record('04-backup')
-        self.assertEqual((backup['mode'], backup['fallback_reason']), ('stopped', 'DATABASE_BUSY'))
+        self.assertEqual((backup['mode'], backup['fallback_reason']), ('online', None))
+        self.assertEqual([(attempt['result'], attempt['phase']) for attempt in backup['attempts']],
+                         [('DATABASE_BUSY', 'profile_binding'), ('verified', 'complete')])
+        self.assertTrue(all(attempt['elapsed_seconds'] > 0 for attempt in backup['attempts']))
         self.assertEqual(list((self.instance/'backups').iterdir()), [Path(backup['path'])])
 
     def test_older_backup_source_skips_online_before_loading_newer_tools(self):

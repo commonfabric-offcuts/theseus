@@ -524,16 +524,21 @@ A deploy of the live HEAD itself is a restart: it ships nothing, so it needs nei
 It refuses, still before stopping anything, when a `Pipeline` trailer does not name item numbers; when no commit names an item, unless `--no-items` says the release ships none; when whether the live code keeps release records, the live release records, those the repository keeps, the commits and their trailers, a server run record, or whether one commit comes before another cannot be read; when a record names an item an earlier release shipped; when `--release` is missing where it is needed or does not follow the latest release, or is given to a restart; when `--live-since` is missing where it is needed or given where a run record already says, or where the live HEAD is recorded; when one commit would be two releases; or when any record would not pass the store's own checks.
 
 When the live database and candidate use the same schema, the deploy uses the
-deployed code and bound server profile to back up while HTTP still serves. SQLite
-copies in 64-page steps with a 20-second copy deadline. A retryable
-`DATABASE_BUSY`, or deployed code that predates the deadline, takes the stopped
-backup path. A different schema always takes the stopped backup path. After
+deployed code and the admitted server profile to back up while HTTP still serves.
+SQLite copies in 64-page steps with a 20-second copy deadline and a 250 ms busy
+cutoff. After a retryable `DATABASE_BUSY`, Deploy pauses briefly and gives
+online retries a total of six more seconds. Each retry uses a private staging
+directory and the same admitted binding. If busy retries run out, Deploy uses the
+stopped backup. A different schema or deployed code that predates the online
+deadline also takes the stopped backup path. After
 the online snapshot, deploy rechecks the checkout, process identities and
 applicable release and runner guards. A refusal before the server stop removes the
 bundle that attempt created.
 
-`04-backup.json` records the backup mode, any fallback reason, and the
-seconds from the online SQLite snapshot to the server stop. Writes in that
+`04-backup.json` records the backup mode, any fallback reason, and each online
+attempt's result, elapsed time, and failure phase. Older backup code can report
+SQLite waiting and copying as one phase. The record also gives the seconds from
+the online SQLite snapshot to the server stop. Writes in that
 interval remain live. Restoring that bundle brings back the earlier snapshot.
 Attachment removal can return retryable storage busy while the snapshot
 holds its shared lock. `07-server.json` records `unreachable_seconds` from

@@ -113,6 +113,7 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
     bundle_identity = None
     complete = False
     discard_partial = bounded_copy
+    phase = 'copying'
     try:
         root.mkdir(mode=0o700)
         bundle_identity = io.identity(io.checked(root, True, 'BUNDLE_INVALID'))
@@ -121,7 +122,9 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
         fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         os.close(fd)
         with authority.shared() as fence, blob_lock(authority):
+            phase = 'sqlite_wait'
             with io.connection(path, code='ORIGINAL_UNAVAILABLE', policy='live') as source:
+                phase = 'copying'
                 snapshot = sqlite3.connect(str(target), isolation_level=None)
                 try:
                     started = time.perf_counter()
@@ -130,9 +133,11 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
                         # SQLITE_BUSY/LOCKED constants introduced later.
                         # A writer can restart the copy without a busy status.
                         elapsed = time.perf_counter() - started
+                        waiting = status in (5, 6)
                         if ((bounded_copy and elapsed >= SQLITE_COPY_TIMEOUT_SECONDS)
-                                or (status in (5, 6) and elapsed >= .25)):
-                            raise RecoveryError('DATABASE_BUSY', retryable=True)
+                                or (waiting and elapsed >= .25)):
+                            raise RecoveryError('DATABASE_BUSY', retryable=True,
+                                                evidence={'phase': 'sqlite_wait' if waiting else 'copying'})
                     with timings.phase('copy'):
                         source.backup(snapshot, pages=64, progress=progress, sleep=.01)
                     snapshot_at_ms = time.time_ns() // 1_000_000
@@ -173,15 +178,17 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
         return result
     except RecoveryError as error:
         discard_partial = discard_partial or error.code == 'DATABASE_BUSY'
+        error.evidence.setdefault('phase', phase)
         raise
     except (OSError, sqlite3.Error, KeyboardInterrupt, ValueError, UnicodeError) as error:
         code = 'DATABASE_BUSY' if io.busy(error) else 'BACKUP_UNCONFIRMED'
         discard_partial = discard_partial or code == 'DATABASE_BUSY'
-        raise RecoveryError(code, retryable=code == 'DATABASE_BUSY', evidence={'bundle_path': str(root)}) from error
+        raise RecoveryError(code, retryable=code == 'DATABASE_BUSY',
+                            evidence={'bundle_path': str(root), 'phase': phase}) from error
     finally:
         if discard_partial and not complete and bundle_identity is not None:
             try:
                 discard(root, bundle_identity)
             except (OSError, RecoveryError) as error:
                 raise RecoveryError('BACKUP_UNCONFIRMED', 'Could not discard the partial backup',
-                                    evidence={'bundle_path': str(root)}) from error
+                                    evidence={'bundle_path': str(root), 'phase': phase}) from error
