@@ -277,19 +277,23 @@ class ForYouCase(ReaderCase):
         ask = self.ask("Choose the review date")
         checked = self.committed(self.check_ask(ask))
         reader = {"kind": "actor", "id": "owner"}
+        recipient = {"kind": "actor", "id": "agent-a"}
         topic = {"kind": "topic", "id": "t1"}
 
-        def changes(scope, **args):
-            return self.store.view("owner", "changes", {"scope": scope, **args})
+        def changes(scope, actor="owner", **args):
+            return self.store.view(actor, "changes", {"scope": scope, **args})
 
         personal = changes(reader)["checkpoint"]
+        agent = changes(recipient, actor="agent-a")["checkpoint"]
         shared = changes(topic)["checkpoint"]
         target = {"ask_id": ask}
-        expected = {"checking_question_id": checked["question_id"]}
+        check = checked["question_id"]
+        expected = {"checking_question_id": check}
         self.committed(self.command("for_you.uncheck", target=target, expected=expected))
         after = changes(reader, cursor=personal)
-        self.assertEqual([(row["resource_kind"], row["resource_id"]) for row in after["items"]],
-                         [("question", ask), ("waiting", "t1")])
+        for page in (after, changes(recipient, actor="agent-a", cursor=agent)):
+            self.assertEqual([(row["resource_kind"], row["resource_id"]) for row in page["items"]],
+                             [("question", ask), ("question", check), ("waiting", "t1")])
         self.assertEqual([(row["resource_kind"], row["resource_id"])
                           for row in changes(topic, cursor=shared)["items"]], [("topic", "t1")])
         self.committed(self.command("for_you.uncheck", target=target, expected=expected))

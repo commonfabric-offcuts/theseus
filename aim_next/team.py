@@ -973,6 +973,8 @@ class Team(TeamOutputs):
                 self._question_changed(db, actor, message, version)
                 if closed is not None:
                     self._question_changed(db, actor, closed, version)
+                    for recipient in json.loads(closed["addressees"]):
+                        self._change(db, "actor", recipient, "waiting", topic["id"], version)
                 self._change(db, "actor", actor, "waiting", topic["id"], version)
         return {"ask_id": ask_id, "changed": changed}, []
 
