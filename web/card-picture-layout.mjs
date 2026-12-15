@@ -6,9 +6,15 @@ export function pictureRows(pictures, { width, height, minimum, gap, tallWidth }
   const heightFor = group => Math.min(height,
     (width - gap * (group.length - 1)) / group.reduce((sum, picture) => sum + picture.ratio, 0),
     ...group.map(picture => picture.height));
-  const finish = () => {
+  const finish = (last = false) => {
     if (!row.length) return;
-    const size = heightFor(row);
+    let size = heightFor(row);
+    const preceding = rows[rows.length - 1]?.[0];
+    if (last && row.length === 1 && preceding) {
+      const picture = row[0];
+      const minimumHeight = Math.min(width, picture.width, minimum) / picture.ratio;
+      size = Math.min(size, Math.max(minimumHeight, preceding.foldAt ?? preceding.height));
+    }
     rows.push(row.map(({ ratio }) => ({ width: ratio * size, height: size })));
     row = [];
   };
@@ -30,6 +36,6 @@ export function pictureRows(pictures, { width, height, minimum, gap, tallWidth }
     if (row.length && next.some(each => each.ratio * nextHeight < minimum)) finish();
     row.push({ ...picture, ratio });
   }
-  finish();
+  finish(true);
   return rows;
 }

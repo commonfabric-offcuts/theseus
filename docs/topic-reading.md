@@ -337,7 +337,9 @@ Pictures from people keep their aspect ratio and fit the card, their natural
 size and a height of up to the smaller of 80% of the window and 46rem.
 Pictures can share a row at a common height when each is at least 220px wide
 (140px on a phone). An image more than 2.2 times as wide as it is tall takes
-its own row. Pictures more than three times as tall as they are wide show
+its own row. A lone picture on the last row uses the preceding row's height
+when its size and the minimum width allow it. Pictures more than three times
+as tall as they are wide show
 their top at up to 26rem wide, with **Show all** to reveal the rest.
 
 Agents' pictures and compact previews use squares the right rail's thumbnail
@@ -360,8 +362,8 @@ the topic becomes one the reader can no longer read, the thumbnails go at once
 with the right rail's pictures, and the page releases their bytes. A click,
 tap, Return or Space on a displayed thumbnail opens the image. A desktop with
 a fine pointer uses a floating window, and a phone or coarse pointer uses the
-full-screen viewer with an **Actual size** control. See [Opening images](images.md#opening-images) for the
-window controls. A press elsewhere on the card opens the Reader. A message with
+full-screen viewer with an **Actual size** control. See
+[Opening images](images.md#opening-images) for the window controls. A press elsewhere on the card opens the Reader. A message with
 no image, a file that is not an image and a message shown as one row draw no
 thumbnails.
 
