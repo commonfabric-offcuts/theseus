@@ -82,7 +82,7 @@ from .tool_records import Records as ToolRecords
 from .withdrawal import Withdrawal, WITHDRAWAL_SCHEMA
 from .questions import Questions, QUESTION_SCHEMA
 from .answer_delivery import AnswerDelivery, ANSWER_UP
-from .action_performance import ActionPerformance
+from .action_performance import ActionPerformance, COMPLETION_SAMPLE_KINDS
 from .refresh_delivery import RefreshDelivery, REQUEST_UP
 from . import message_edit, removal
 from .removal import Removal, REMOVAL_UP
@@ -676,10 +676,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 reading = actor, result["acknowledged"]
             # A private observation adds no browser content and must not wake the page's refresh readers.
             # If the same transaction publishes a health notice, _health_commit still advances content.
-            opening_sample = (kind == "performance.record" and receipt["status"] == "committed"
-                              and writer is None and identity["kind"] == "human"
-                              and all(row["kind"] == "topic_open" for row in envelope["args"]["records"]))
-            self._health_commit(db, now, content_unchanged=opening_sample, read_through=reading)
+            opening_sample = completion_sample = False
+            if kind == "performance.record" and receipt["status"] == "committed" and writer is None and identity["kind"] == "human":
+                kinds = {row["kind"] for row in envelope["args"]["records"]}
+                opening_sample = kinds == {"topic_open"}
+                completion_sample = not COMPLETION_SAMPLE_KINDS.isdisjoint(kinds)
+            # Team follows even commits that leave the feed's content version alone.
+            self._health_commit(db, now, always=not completion_sample,
+                                content_unchanged=opening_sample or completion_sample, read_through=reading)
             db.commit()
             hold.released()
             return receipt

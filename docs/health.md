@@ -548,6 +548,21 @@ outline visibility/access and starred retry owners keep their decisions.
 This removes redundant setters at the measured scheduling sites; actual
 CPU/style relief is measured separately with the same fixed input after ship.
 
+## Action phase observations
+
+The browser reports `agents_open`, `wiki_open` and `fold` through its existing
+private `performance.record` batch. Agents includes the first Topic or Outcome
+grid. Wiki includes the first Contents or page content, plus any required
+module load. Fold covers a card or dossier's saved fold and the resulting
+paint. The report includes the real existing request's browser phases and the
+server's admission and store durations when supplied. Missing timings remain
+absent. The same bounded action schema and own-tab Health view apply.
+
+These observations join the existing view reads and neither refresh the page
+nor clear an in-flight view. One terminal observation is queued per action.
+Sending the batch does not hold the user action. A retry uses the same batch
+identity and words.
+
 ## Topic opening observations
 
 A signed-in browser submits one completed `topic_open` record through

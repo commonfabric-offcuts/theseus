@@ -1,7 +1,7 @@
 import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoots, visibleWaitTotal, waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
-import { ActionTimings, TopicOpeningTiming, actionReporter, timingCall } from './action-timing.mjs';
+import { ActionTimings, TopicOpeningTiming, actionReporter, finishUnpainted, timingCall } from './action-timing.mjs';
 import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, openAttachment, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
 import { fileArchive } from './image-rail-menu.mjs';
 let actionTimings = null;
@@ -4352,7 +4352,12 @@ function feedOf() {
     readNamed: (name, args) => api.view(name, args, { readClass: 'foreground' }),
     authority: () => registry.runtime.current,
     // The page's own act, once Core answers it, tells the Reader's neighbours whether it could have moved them (item 426).
-    send: async envelope => { const receipt = await api.command(envelope); if (receipt?.status === 'committed') views.ownAct(envelope.kind, receipt.result); return receipt; },
+    beginTiming,
+    send: async (envelope, timing) => {
+      const receipt = await api.command(envelope, { timing });
+      if (receipt?.status === 'committed') views.ownAct(envelope.kind, receipt.result);
+      return receipt;
+    },
     quiet: item => agentTalk(item, bootstrap.actor, bootstrap.actor_kind, whisperPeople().kindOf), filterHost: $('agent-coordination-show'),
     keep: newOnPage, unread: newOnPage, headerUnread: topic?.kind === 'topic' ? dossierForYou : undefined,
     acted: clearVisitNew, captureArchive: captureArchiveReading,
@@ -8919,7 +8924,7 @@ async function initialize() {
     try {
       actionTimings = new ActionTimings({ instanceId: bootstrap.instance_id,
         build: document.querySelector('script[type="module"][src]')?.src?.match(/\/b\/([^/]+)\//)?.[1] ?? 'unversioned',
-        burden: () => ({ loaded_messages: views?.messages?.size ?? 0, retained_messages: feedMessages()?.size ?? 0,
+        burden: () => ({ loaded_messages: views?.messages?.size ?? 0, retained_messages: views ? (feedMessages()?.size ?? 0) : 0,
           rendered_cards: [...messageEntries.values()].filter(entry => entry.isConnected).length, window_limit: 300 }),
         report: actionReporter({ instanceId: bootstrap.instance_id, send: envelope => api.command(envelope),
           authority: () => registry?.runtime?.current ?? bootstrap.authority }) });
@@ -10506,7 +10511,7 @@ async function openWikiReadingMode(record, opener) {
 const railReadCurrent = () => !retired && (!registry || !registry.disposed);
 
 function readyRails(workspaceId, handles = {}, options = {}) {
-  shell.ready({ api, bootstrap, live, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
+  shell.ready({ api, bootstrap, live, beginTiming, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
@@ -11346,7 +11351,8 @@ async function initializeOutcomePage(route) {
     setTimeout(() => { if (!retired) void run(openForYouWindow); }, 0);
 }
 // The pipeline's views and commands (item 84; docs/pipeline.md).
-const pipelineView=async(name,args,openingTrigger)=>checkedView(await api.view(name,args,{readClass:'foreground',openingTrigger}),bootstrap.instance_id);
+const pipelineView = async (name, args, openingTrigger, timing) => checkedView(
+  await api.view(name, args, { readClass: 'foreground', openingTrigger, timing }), bootstrap.instance_id);
 // The pipeline page names each change's operation (pipeline.mjs change), so a change sent again is the same one.
 function pipelineSend(kind,target,args,expected={},operation_id=crypto.randomUUID()) {
   const {authority_id,authority_epoch}=bootstrap.authority;
@@ -11533,6 +11539,7 @@ async function initializePeopleAdminPage({ person }) {
 }
 
 async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(route))) {
+  let openingTiming = beginTiming('agents_open');
   status('');
   drawFeed(false, 'topic-pending', 'inline-composer', 'topic-navigation');
   document.querySelector('.rail').hidden = true;
@@ -11543,8 +11550,10 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
   host.hidden = false;
   const current = () => !retired && !shell.peopleFenced && !api.signedOut;
   let TeamCardViews;
+  const moduleLoaded = timingCall(openingTiming, 'span', 'module_load');
   try { ({ TeamCardViews } = await loadTeamCardViews(shell, current)); }
   catch (error) {
+    finishUnpainted(openingTiming, 'agents_grid_dom');
     if (!current()) return;
     const notice = node('div');
     host.replaceChildren(notice);
@@ -11556,8 +11565,8 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
     });
     document.body.dataset.ready = 'true';
     return;
-  }
-  if (!current()) return;
+  } finally { timingCall(moduleLoaded, 'call'); }
+  if (!current()) { finishUnpainted(openingTiming, 'agents_grid_dom'); return; }
   const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor,
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
     readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source)).blob,
@@ -11572,15 +11581,22 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
         kind: 'conversation', id: route.id, member: row.actor_id, ...(waiting && { wait: waiting }),
       }, displayActor(row.actor_id), opener));
     },
-    read: (name, args) => pipelineView(name, args), reload: () => teamRefresh.afterAction(), send: pipelineSend,
+    read: (name, args, timing) => pipelineView(name, args, undefined, timing),
+    reload: () => teamRefresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: route.id },
       { actor_id, present: true }, { workspace_revision }, operation) });
-  teamRefresh = followTeamCommits({ load: () => page.load(), live, onError: failed });
+  teamRefresh = followTeamCommits({ load: () => {
+    const timing = openingTiming;
+    openingTiming = null;
+    return page.load(timing);
+  }, live, onError: failed });
   const stop = teamRefresh.dispose;
   teamRefresh.dispose = () => { stop(); cards.dispose(); };
   shell.guard(() => cards.holdsRetirement());
   colors.listen(() => { if (!retired) page.paintIdentityColors(); });
   await Promise.all([colors.load('foreground').catch(() => {}), teamRefresh.refresh(), directoryRead?.catch(() => {})]);
+  finishUnpainted(openingTiming, 'agents_grid_dom');
+  openingTiming = null;
   if (current() && page.answer?.items.some(row => opaquePersonId(row.actor_id))) page.paint();
   if (!current()) return;
   if (resume?.outside && page.answer) page.showOutside(true);
@@ -11609,14 +11625,14 @@ function closeTopicKnowledge(force = false) {
 
 function knowledgeControls(current) {
   return {
-    current, pressHold, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
+    current, pressHold, beginTiming, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
     wikiWriting: { api, bootstrap, tell: (wiki, page, options) => {
       if (current() && topic?.id === wiki.topic_id && !outcomeReached && !authorityReviewPending()) {
         inline?.popWikiMessage(wiki, page, options);
       }
     } },
-    read: async (name, args, signal, whileBusy, readClass = 'foreground') => checkedView(
-      await api.view(name, args, { readClass, signal, whileBusy }), bootstrap.instance_id),
+    read: async (name, args, signal, whileBusy, readClass = 'foreground', timing) => checkedView(
+      await api.view(name, args, { readClass, signal, whileBusy, timing }), bootstrap.instance_id),
     envelope: command => {
       const { authority_id, authority_epoch } = bootstrap.authority;
       return { v: 1, instance_id: bootstrap.instance_id, ...command,
@@ -11983,6 +11999,7 @@ async function showTopicAgents({ member = null, gridMember = null, opener = null
 
 async function loadTopicAgents(showing, options, current, undoCurrent) {
   if (!current()) return;
+  let openingTiming = beginTiming('agents_open');
   const { host } = showing, topicId = topic.id, workspace = topic.workspace_id;
   const { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting, focusComposer } = options;
   const reopenTeam = () => openDestination({ kind: 'team', id: workspace, member }, 'Team');
@@ -11992,8 +12009,10 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   host.replaceChildren(openingNote);
   const openingFocus = document.activeElement;
   let CardViews, openSetup;
+  const moduleLoaded = timingCall(openingTiming, 'span', 'module_load');
   try { ({ TeamCardViews: CardViews, openInlineAgentSetup: openSetup } = await loadTeamCardViews(shell, current)); }
   catch (error) {
+    finishUnpainted(openingTiming, 'agents_grid_dom');
     if (current()) {
       const notice = node('div');
       host.replaceChildren(notice);
@@ -12006,8 +12025,8 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       });
     }
     return;
-  }
-  if (!current()) return;
+  } finally { timingCall(moduleLoaded, 'call'); }
+  if (!current()) { finishUnpainted(openingTiming, 'agents_grid_dom'); return; }
   const list = node('div', undefined, 'topic-agents-list');
   host.replaceChildren(list);
   const cardOptions = {
@@ -12046,7 +12065,8 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     },
     createAgent: topic.kind === 'conversation' ? null : { api, bootstrap },
     shell, reloadAfterUpdate: () => reloadAgents(topic.id, { outside: page.outside, creation: true }),
-    read: pipelineView, reload: () => showing.refresh.afterAction(), send: pipelineSend,
+    read: (name, args, timing) => pipelineView(name, args, undefined, timing),
+    reload: () => showing.refresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: workspace },
       { actor_id, present: true }, { workspace_revision }, operation),
     topicAgents: { topicId: topic.id, setup, sourceName, outside, startCreation: startAction,
@@ -12300,7 +12320,9 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       page.backTarget().focus({ preventScroll: true });
   };
   showing.refresh = followTeamCommits({ load: async () => {
-    const loaded = await page.load();
+    const timing = openingTiming;
+    openingTiming = null;
+    const loaded = await page.load(timing);
     if (loaded) {
       showing.directMember = null;
       refreshTopicPillActions();
@@ -12316,6 +12338,8 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     page.backTarget().focus({ preventScroll: true });
   }
   await showing.refresh.refresh();
+  finishUnpainted(openingTiming, 'agents_grid_dom');
+  openingTiming = null;
   if (outside && current() && page.answer) {
     if (document.activeElement === page.backTarget()) page.topicRoster.focus();
     void page.showOutside(true);

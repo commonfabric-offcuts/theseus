@@ -1,3 +1,4 @@
+import { finishPaint } from './action-timing.mjs';
 import { NOT_TAKEN, notTaken } from './api.mjs';
 import { linkNode } from './links.mjs';
 import { ResearchHomeSections } from './wiki-research-sections.mjs';
@@ -151,31 +152,31 @@ export class ResearchHome {
     return !this.abort.signal.aborted && this.current();
   }
 
-  async view(args, read) {
+  async view(args, read, timing) {
     const response = await (read ? read('knowledge_research', args) :
-      this.read('knowledge_research', args, this.abort.signal, () => this.active()));
+      this.read('knowledge_research', args, this.abort.signal, () => this.active(), undefined, timing));
     if (response.wiki_id !== this.wikiId) throw Error('This Research Home belongs to another wiki.');
     return response;
   }
 
-  async load(read = null) {
+  async load(read = null, timing) {
     if (this.loading) {
       await this.loading.catch(() => {});
       if (!this.active()) return;
-      return this.load(read);
+      return this.load(read, timing);
     }
-    const job = this.loading = this.loadHome(read);
+    const job = this.loading = this.loadHome(read, timing);
     try { await job; }
     finally { if (this.loading === job) this.loading = null; }
   }
 
-  async loadHome(read) {
+  async loadHome(read, timing) {
     if (!this.snapshot) this.loadStatus.textContent = 'Loading Research Home…';
     const request = this.request = Symbol();
     const current = () => this.active() && request === this.request;
     const countedAt = this.discussions?.nextCountRead();
     try {
-      const result = await this.view({ wiki_id: this.wikiId }, read);
+      const result = await this.view({ wiki_id: this.wikiId }, read, timing);
       if (!current()) return;
       const opening = result.opening_question;
       const questions = this.groups.get('open_questions');
@@ -209,6 +210,7 @@ export class ResearchHome {
       questions.pages = pages;
       this.loadStatus.textContent = '';
       if (snapshot === this.snapshot) {
+        finishPaint(timing, 'wiki_content_dom');
         await Promise.all([
           this.picture.update(result, result.home_page_id, current), this.homeSections.load(result.home_page_id, read),
         ]);
@@ -228,6 +230,7 @@ export class ResearchHome {
         }
       });
       this.paintAction();
+      finishPaint(timing, 'wiki_content_dom');
       await Promise.all([
         this.picture.update(result, result.home_page_id, current), this.homeSections.load(result.home_page_id, read),
       ]);

@@ -2,12 +2,46 @@
 const copy = value => structuredClone(value);
 const realTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
 const finite = value => Number.isFinite(value) && value >= 0 ? Math.min(value, 3600000) : 0;
+const terminalSamples = new Set(['agents_open', 'wiki_open', 'fold']);
 const burdenKeys = ['loaded_messages', 'retained_messages', 'rendered_cards', 'window_limit'];
 const id = () => crypto.randomUUID();
 const endpointPhase = name => name.endsWith('_dom') || ['input', 'reply_focused', 'composer_settled', 'action_end', 'frame1', 'frame2'].includes(name);
 
 export function timingCall(timing, method, ...args) {
   try { return timing?.[method]?.(...args); } catch { return undefined; }
+}
+
+export function finishPaint(timing, phase) {
+  if (!timing || timingCall(timing, 'hasEndpoint', phase)) return;
+  timingCall(timing, 'endpoint', phase);
+  timingCall(timing, 'finish');
+}
+
+export function finishUnpainted(timing, phase) {
+  if (timing && !timingCall(timing, 'hasEndpoint', phase)) timingCall(timing, 'finish', 'incomplete');
+}
+
+export function loadTimedModule(timing, load) {
+  const end = timingCall(timing, 'span', 'module_load');
+  const loading = load();
+  return end ? loading.finally(() => timingCall(end, 'call')) : loading;
+}
+
+// A shared view can already be dispatched when the first timed reader joins.
+// Retain its bounded phase offsets until the readers receive the answer.
+export class SharedReadTiming {
+  constructor() { this.phases = []; this.counts = new Map(); }
+
+  mark(name, fields) {
+    if (this.phases.length < 32) this.phases.push({ name, fields, at: performance.now() });
+  }
+
+  count(name) { this.counts.set(name, (this.counts.get(name) ?? 0) + 1); }
+
+  apply(trace) {
+    for (const { name, fields, at } of this.phases) timingCall(trace, 'observedMark', name, at, fields);
+    for (const [name, count] of this.counts) timingCall(trace, 'count', name, count);
+  }
 }
 
 // One pending diagnostic envelope, including its original authority, survives an
@@ -73,7 +107,8 @@ export class ActionTimings {
     if (this.reporting) return this.reporting;
     this.timers.clearTimeout(this.flushTimer); this.flushTimer = undefined; this.demand = false;
     if (!this.flight) {
-      const actions = [...this.dirty].map(key => this.records.get(key)).filter(trace => trace && trace.row.kind !== 'idle');
+      const actions = [...this.dirty].map(key => this.records.get(key)).filter(trace =>
+        trace && trace.row.kind !== 'idle' && (!terminalSamples.has(trace.row.kind) || trace.terminalAt !== undefined));
       actions.sort((a, b) => Number(this.pendingActions.has(b.row.id)) - Number(this.pendingActions.has(a.row.id)));
       const idle = this.idleTrace && !this.idleTrace.retired ? this.idleTrace : null;
       const traces = actions.slice(0, idle ? 15 : 16);
@@ -119,7 +154,8 @@ export class ActionTimings {
           for (const entry of list.getEntries()) for (const trace of this.records.values()) {
             const end = trace.row.outcome === 'running' ? this.now() : trace.start + trace.row.elapsed_ms;
             const overlap = Math.min(end, entry.startTime + entry.duration) - Math.max(trace.start, entry.startTime);
-            if (trace.retired || !(overlap > 0)) continue;
+            if (trace.retired || !(overlap > 0) ||
+                (terminalSamples.has(trace.row.kind) && trace.terminalAt !== undefined)) continue;
             trace.change(() => { trace.row.long_tasks.count++; trace.row.long_tasks.duration_ms += finite(overlap); });
           }
           const overhead = finite(this.now() - began);
@@ -186,7 +222,13 @@ class ActionTrace {
     });
   }
   requestId() { return this.owner.uuid(); }
-  count(name) { if (this.terminalAt !== undefined) return; this.change(() => { if (Object.hasOwn(this.row.counts, name)) this.row.counts[name]++; }); }
+  observedMark(name, at, fields) {
+    this.mark(name, { at_ms: finite(at - this.start), ...fields });
+  }
+  count(name, by = 1) {
+    if (this.terminalAt !== undefined) return;
+    this.change(() => { if (Object.hasOwn(this.row.counts, name)) this.row.counts[name] += by; });
+  }
   hasEndpoint(name) { return this.endpoints.has(name); }
   endpoint(name) {
     if (this.endpoints.has(name) || this.retired || this.terminalAt !== undefined) return;
