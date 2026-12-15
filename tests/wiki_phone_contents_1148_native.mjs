@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [engine = 'chromium', look = 'black', scheme = 'dark', output] = process.argv.slice(2);
+const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-frame-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+const pageErrors = [];
+let browser;
+
+try {
+  const { origin, actor } = await control({ method: 'ready' });
+  const { wiki } = await control({ method: 'wiki_frame_setup', second_wiki: true, discussions: true });
+  const discussion = await control({ method: 'wiki_frame_unread_start', wiki });
+  browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  if (output) await mkdir(output, { recursive: true });
+
+  const open = async (width, mobile) => {
+    const page = await browser.newPage({ viewport: { width, height: 844 }, colorScheme: scheme,
+      hasTouch: mobile, isMobile: mobile });
+    const reads = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/view') reads.push(request.postDataJSON().name);
+    });
+    page.on('pageerror', error => pageErrors.push(error.message));
+    page.setDefaultTimeout(12000);
+    await page.addInitScript(theme => localStorage.setItem('theseus-look', theme), look);
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    assert.deepEqual(reads.filter(name => name.startsWith('knowledge_')), []);
+    await page.getByRole('tab', { name: /^Knowledge/ }).click();
+    await page.getByRole('button', { name: 'Harbor Field Guide Learns', exact: true }).click();
+    const frame = page.locator('.wiki-page-frame');
+    const rail = frame.getByRole('complementary', { name: 'Wiki Contents' });
+    await rail.locator('.wiki-contents-count').filter({ hasText: /^6$/ }).waitFor({ state: 'attached' });
+    return { page, rail, frame, reads };
+  };
+
+  const { page, rail, frame, reads } = await open(390, true);
+  const toggle = rail.getByRole('button', { name: /^Contents · 6/ });
+  const back = rail.getByRole('button', { name: '‹ Wikis', exact: true });
+  const search = rail.getByRole('button', { name: 'Search this wiki', exact: true });
+  const newPage = rail.getByRole('button', { name: '＋ New page', exact: true });
+  const list = rail.locator('.wiki-contents-list');
+  assert.equal(await toggle.count(), 1, 'phones start with a Contents disclosure');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await list.isVisible(), false);
+  const bar = await Promise.all([back, toggle, search, newPage].map(button => button.boundingBox()));
+  assert.ok(bar.every(box => box.width >= 44 && box.height >= 44 && Math.abs(box.y - bar[0].y) < 1),
+    JSON.stringify(bar));
+  assert.ok(await toggle.evaluate(button => button.scrollWidth <= button.clientWidth));
+  const contrast = () => toggle.evaluate(button => {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    const layer = color => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+    };
+    const luminance = () => {
+      const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).map(component => {
+        const value = component / 255;
+        return value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
+      });
+      return .2126 * r + .7152 * g + .0722 * b;
+    };
+    const style = getComputedStyle(button);
+    layer(getComputedStyle(button.closest('.wiki-page-frame')).backgroundColor);
+    layer(style.backgroundColor);
+    const background = luminance();
+    layer(style.color);
+    const text = luminance();
+    return (Math.max(background, text) + .05) / (Math.min(background, text) + .05);
+  });
+  assert.ok(await contrast() >= 4.5);
+  await toggle.hover();
+  assert.ok(await contrast() >= 4.5);
+  const heading = frame.locator('.wiki-page-title').filter({ hasText: /^Harbor Field Guide$/ });
+  const start = await heading.boundingBox();
+  assert.ok(start.y < bar[0].y + 135, JSON.stringify({ bar, start }));
+  if (output) await page.screenshot({ path: join(output, 'closed.png') });
+
+  const narrow = await open(320, true);
+  const reply = 'A new project discussion reply while Contents is closed.';
+  await control({ method: 'wiki_frame_cli_reply', parent: discussion.fact_root, body: reply });
+  for (const phone of [{ page, rail }, narrow]) {
+    const summary = phone.rail.getByRole('button', { name: /^Contents · 6/ });
+    const unread = summary.locator('.discussion-unread');
+    await unread.filter({ hasText: /^1 new$/ }).waitFor();
+    assert.equal(await summary.getAttribute('aria-expanded'), 'false');
+    assert.ok(await summary.evaluate(button => button.scrollWidth <= button.clientWidth));
+    assert.equal(await unread.evaluate(mark => {
+      const box = mark.getBoundingClientRect();
+      return mark.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }), true);
+    await summary.tap();
+    assert.equal(await unread.isVisible(), false);
+    const projectMark = phone.rail.locator('[data-page-key="' + discussion.page_id + '"] .discussion-unread');
+    await projectMark.filter({ hasText: /^1 new$/ }).waitFor();
+    await summary.tap();
+    await unread.waitFor();
+    if (output) await phone.page.screenshot({ path: join(output, 'unread-' + phone.page.viewportSize().width + '.png') });
+  }
+  await narrow.page.close();
+
+  const contentsReads = reads.filter(name => name === 'knowledge_wiki_contents').length;
+  await toggle.tap();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  await list.waitFor({ state: 'visible' });
+  assert.equal(reads.filter(name => name === 'knowledge_wiki_contents').length, contentsReads);
+  const milo = rail.getByRole('button', { name: /^Milo/ });
+  assert.ok((await milo.boundingBox()).height >= 44);
+  const contents = await control({ method: 'agent_view', actor, name: 'knowledge_wiki_contents', args: { wiki_id: wiki } });
+  const west = contents.items.find(item => item.name === 'West Pier');
+  const refreshed = page.waitForResponse(async response => {
+    const request = response.request();
+    return new URL(request.url()).pathname === '/api/view' && request.postDataJSON().name === 'knowledge_wiki_contents' &&
+      (await response.json()).items?.some(item => item.name === 'West Dock');
+  });
+  await milo.scrollIntoViewIfNeeded();
+  const pressed = await milo.boundingBox();
+  await page.mouse.move(pressed.x + pressed.width / 2, pressed.y + pressed.height / 2);
+  await page.mouse.down();
+  try {
+    assert.equal((await control({ method: 'wiki_frame_rename', page: west.id, name: 'West Dock' })).status, 'committed');
+    await (await refreshed).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await milo.boundingBox(), pressed);
+    assert.equal(await rail.getByRole('button', { name: /^West Dock/ }).count(), 0);
+  } finally {
+    await page.mouse.up();
+  }
+  const selected = frame.getByRole('heading', { name: 'Milo', exact: true });
+  await selected.waitFor();
+  assert.equal(await selected.evaluate(node => node === document.activeElement), true);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await list.isVisible(), false);
+
+  await search.tap();
+  const query = rail.getByRole('searchbox', { name: 'Search this wiki', exact: true });
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  await query.fill('West Dock');
+  await rail.getByRole('button', { name: 'West Dock', exact: true }).tap();
+  await frame.getByRole('heading', { name: 'West Dock', exact: true }).waitFor();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await query.isVisible(), false);
+  await newPage.tap();
+  const sheet = page.getByRole('dialog', { name: 'New page' });
+  await sheet.waitFor();
+  await sheet.getByRole('button', { name: 'Cancel', exact: true }).tap();
+
+  await search.tap();
+  await query.fill('Milo');
+  await rail.getByRole('button', { name: 'Milo', exact: true }).waitFor();
+  await page.route('**/api/view', async route => {
+    const { name, args } = route.request().postDataJSON();
+    if (name !== 'knowledge_wiki_contents' || args.wiki_id !== wiki) return route.continue();
+    return route.fulfill({ status: 403, json: { error: { code: 'FORBIDDEN', message: 'Wiki access ended.' } } });
+  });
+  const grass = contents.items.find(item => item.name === 'Harbor grass');
+  assert.equal((await control({ method: 'wiki_frame_rename', page: grass.id, name: 'Broadleaf grass' })).status, 'committed');
+  const unavailable = rail.getByText('This wiki is no longer available.', { exact: true });
+  await unavailable.waitFor();
+  await rail.getByRole('button', { name: 'Contents', exact: true }).tap();
+  assert.equal(await unavailable.isVisible(), true);
+  assert.equal(await list.getByRole('button', { includeHidden: true }).count(), 0);
+
+  await back.tap();
+  await page.getByRole('button', { name: 'Harbor Archive', exact: true }).tap();
+  await frame.getByRole('heading', { name: 'Harbor Archive', exact: true }).waitFor();
+  const archiveToggle = rail.getByRole('button', { name: 'Contents · 0', exact: true });
+  assert.equal(await archiveToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await list.isVisible(), false);
+  const empty = rail.getByText('No pages in this wiki yet.', { exact: true });
+  assert.equal(await empty.isVisible(), false);
+  await archiveToggle.tap();
+  await empty.waitFor();
+  await page.close();
+
+  const desktop = await open(1280, false);
+  assert.equal(await desktop.rail.getByRole('button', { name: /^Contents/ }).isVisible(), false);
+  const overview = desktop.frame.locator('.wiki-page-title').filter({ hasText: /^Harbor Field Guide$/ });
+  assert.ok((await desktop.rail.boundingBox()).x > (await overview.boundingBox()).x);
+  await desktop.rail.getByRole('button', { name: /^Milo/ }).click();
+  await desktop.frame.getByRole('heading', { name: 'Milo', exact: true }).waitFor();
+  assert.equal(await desktop.rail.locator('.wiki-contents-list').isVisible(), true);
+  await desktop.rail.getByRole('button', { name: 'Search this wiki', exact: true }).click();
+  await desktop.rail.getByRole('searchbox', { name: 'Search this wiki', exact: true }).fill('West Dock');
+  const result = desktop.rail.getByRole('button', { name: 'West Dock', exact: true });
+  await result.waitFor();
+  await desktop.page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await desktop.rail.getByRole('button', { name: /^Contents/ }).getAttribute('aria-expanded'), 'true');
+  assert.equal(await result.isVisible(), true);
+  assert.deepEqual(pageErrors, []);
+  console.log(engine, look, scheme, 'phone Contents and desktop rail pass');
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  assert.equal((await exit).code, 0, errors());
+}
