@@ -1421,6 +1421,67 @@ def main():
                         answer = command("knowledge.supersede", "1107-sites-status", {
                             "subject": "North Pier", "words": "Ready for survey", "sources": [],
                         }, {"fact_id": site["fact_id"]}, {"fact_revision": site["fact_revision"]})
+                    elif "--wiki-picture-fixture" in sys.argv and request["method"] == "wiki_picture_setup":
+                        from wiki_research_home_1028 import research_home_fixture
+                        answer = research_home_fixture(command, store, path, actor, sources[0]["id"])
+                        on_team("1150-reader")
+                        target = {"wiki_id": answer["wiki"]}
+                        frame = store().view(actor, "knowledge_wiki_contents", target)
+                        concept = next(page for page in frame["items"] if page["name"] == "Tidal flow")
+                        answer["concept"] = concept["id"]
+                        command("wiki.update", "1150-approve", {"approve_first": True}, target,
+                                {"topic_revision": frame["topic_revision"]})
+                    elif "--wiki-picture-fixture" in sys.argv and request["method"] == "wiki_picture_offer":
+                        variant, wiki, home, concept, keeper = (
+                            request[key] for key in ("variant", "wiki", "home", "concept", "keeper"))
+                        page = concept if variant == "page" else home
+                        args = {"wiki_id": wiki, "page_id": page}
+                        revision = store().view(actor, "knowledge_wiki_sections", args).get("picture_revision", 0)
+                        op = "1150-offer-" + variant
+                        size = [484, 16] if variant == "shallow" else [484, 280]
+                        attached = published(op, [{"name": "Tidal chart.png", "png": size}], keeper)
+                        message = command("message.post", op + "-source", {
+                            "body": "A synthetic chart of the unnamed test estuary.",
+                            "divergence_reason": "Separate fixture source for the offered chart",
+                            "attachments": attached,
+                        }, {"topic_id": "t1"}, sender=keeper)["result"]["message_id"]
+                        picture = {
+                            "message_id": message, "media_id": attached[0]["id"], "noun": "plan" if variant == "newer" else "map",
+                            "alt": request["alt"],
+                            "legend": [{"colour": "#447768", "words": "W" * 128 if variant == "shallow" else "Open"},
+                                       {"colour": "#663344", "words": "Closed"}],
+                            "source": {"name": "Estuary survey", "date_ms": 1704067200000,
+                                       "url": "https://example.org/estuary"},
+                            "pins": [
+                                {"number": 1, "x": 48, "y": 40, "main": True,
+                                 "target": {"section": "Research findings", "row": "Finding 1"}},
+                                {"number": 2, "x": 51, "y": 40,
+                                 "target": {"section": "Research findings", "row": "Finding 2"}},
+                                {"number": 3, "x": 76, "y": 76, "target": {"page_id": concept}},
+                                {"number": 9, "x": 0, "y": 100, "target": {
+                                    "section": "Open questions", "row": "Did the inlet change?"}},
+                            ] if variant != "page" else [],
+                        }
+                        answer = command("knowledge.page_picture_set", op, picture, args,
+                                         {"picture_revision": revision}, sender=keeper)
+                        assert answer["result"]["offered"] is True, answer
+                        answer["carrier"] = message
+                    elif "--wiki-picture-fixture" in sys.argv and request["method"] == "wiki_picture_refresh":
+                        operation = request["operation"]
+                        label = "Research observation " + operation
+                        fact = command("knowledge.add", operation + "-add", {
+                            "subject": label, "words": label + ".", "sources": [],
+                        }, {"topic_id": "t1"})["result"]
+                        answer = command("knowledge.place", operation + "-place", {
+                            "page_id": request["home"], "section": "Research findings", "field": label,
+                        }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+                    elif "--wiki-picture-fixture" in sys.argv and request["method"] == "wiki_picture_agent_reader":
+                        assert reader_server is None
+                        reader_server = serve(as_actor="fixture-notebook-agent")
+                        reader_thread = threading.Thread(target=reader_server.serve_forever,
+                                                         kwargs={"poll_interval": 0.01}, daemon=True)
+                        reader_thread.start()
+                        answer = {"origin": reader_server.origin}
                     elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_setup":
                         from wiki_research_home_1028 import research_home_fixture
                         answer = research_home_fixture(command, store, path, actor, sources[0]["id"])

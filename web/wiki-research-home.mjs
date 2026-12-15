@@ -1,6 +1,7 @@
 import { NOT_TAKEN, notTaken } from './api.mjs';
 import { linkNode } from './links.mjs';
 import { ResearchHomeSections } from './wiki-research-sections.mjs';
+import { findWikiPictureRow, markWikiPictureDestination } from './wiki-picture.mjs';
 import { headlineOf } from './wiki-research-headline.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { wikiSettingReceipt } from './wiki-reading-mode.mjs';
@@ -41,7 +42,7 @@ export function loadResearchHomeStyle(doc) {
 
 export class ResearchHome {
   constructor({ host, wikiId, workspaceId, read, current, envelope, send, pendingActions,
-    openSource, openPage, openHomePage, openFact, keeper, refreshContents, discussions, canPaint, frame, renderers }) {
+    openSource, openPage, openHomePage, openFact, keeper, refreshContents, discussions, canPaint, frame, renderers, picture }) {
     Object.assign(this, { host, wikiId, workspaceId, read, current, envelope, send, pendingActions,
       openSource, openPage, openHomePage, openFact, keeper, refreshContents, discussions, canPaint });
     this.doc = host.ownerDocument;
@@ -58,7 +59,12 @@ export class ResearchHome {
     this.answerPreview.classList.add('research-home-answer-preview');
     this.answerSources = this.node('span');
     this.openingDetails = this.node('div', 'research-home-opening-details');
-    this.hero.append(this.headline, this.openingDetails);
+    this.picture = picture({
+      current: () => this.active(), refresh: () => this.load(),
+      fallback: () => this.headline.hidden ? frame.pageBody.querySelector('.wiki-page-title') : this.headline,
+      visit: target => frame.visitPicture(target, this),
+    });
+    this.hero.append(this.headline, this.picture.root, this.openingDetails);
     this.header = this.node('div', 'research-home-meta');
     this.keeperState = this.node('span', 'research-home-keeper-state');
     this.keeperAction = this.button('', () => this.changeKeeperStatus(this.keeperRequest), 'keeper-action');
@@ -202,7 +208,12 @@ export class ResearchHome {
       }
       questions.pages = pages;
       this.loadStatus.textContent = '';
-      if (snapshot === this.snapshot) return this.homeSections.load(result.home_page_id, read);
+      if (snapshot === this.snapshot) {
+        await Promise.all([
+          this.picture.update(result, result.home_page_id, current), this.homeSections.load(result.home_page_id, read),
+        ]);
+        return;
+      }
       this.snapshot = snapshot;
       this.homePageId = result.home_page_id;
       this.homePage.hidden = !this.homePageId;
@@ -217,12 +228,15 @@ export class ResearchHome {
         }
       });
       this.paintAction();
-      await this.homeSections.load(result.home_page_id, read);
+      await Promise.all([
+        this.picture.update(result, result.home_page_id, current), this.homeSections.load(result.home_page_id, read),
+      ]);
     } catch (error) {
       if (!this.active() || request !== this.request) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
         this.discussions?.closeIn(this.host, true);
         this.homeSections.clear();
+        await this.picture.update({}, null, current);
         this.paintOpening(null, null, countedAt);
         this.opening.hidden = true;
         this.snapshot = null;
@@ -264,6 +278,7 @@ export class ResearchHome {
     if (item) {
       this.opening.dataset.questionId = this.opening.dataset.factRow = id;
       this.opening.dataset.questionLabel = question;
+      this.headline.dataset.wikiPictureRow = item.subject;
       if (this.openingDiscussion) {
         this.openingSubject.label = question;
         this.discussions.paintCount(this.openingDiscussion, item.thread_count, question, countedAt);
@@ -272,6 +287,7 @@ export class ResearchHome {
       delete this.opening.dataset.questionId;
       delete this.opening.dataset.factRow;
       delete this.opening.dataset.questionLabel;
+      delete this.headline.dataset.wikiPictureRow;
     }
     const answer = item?.answer;
     const now = Date.now();
@@ -523,6 +539,7 @@ export class ResearchHome {
       if (entry.button) entry.button.dataset.researchFocus = 'question-discussion:' + item.id;
     }
     if (entry.item !== item) {
+      entry.row.dataset.wikiPictureRow = item.subject;
       entry.subject.label = label;
       if (entry.button) this.discussions.paintCount(entry.button, count, label, countedAt);
       entry.item = item;
@@ -709,9 +726,32 @@ export class ResearchHome {
     await this.refreshContents();
   }
 
+  async findPictureRow(section, row, current) {
+    const questions = section === 'Open questions' ? this.groups.get('open_questions') : null;
+    const panel = questions ?? this.homeSections.panels.get(section);
+    if (!panel) return false;
+    let previous;
+    for (let index = 0; current() && this.active(); index += 1) {
+      const destination = questions
+        ? findWikiPictureRow(this.hero, row) ?? findWikiPictureRow(questions.rows, row)
+        : findWikiPictureRow(panel.body, row);
+      if (destination) {
+        markWikiPictureDestination(destination);
+        return true;
+      }
+      const cursor = JSON.stringify(panel.cursor);
+      if (index === 12 || !panel.cursor || panel.more.disabled || cursor === previous) break;
+      previous = cursor;
+      if (questions) await this.more('open_questions');
+      else await this.homeSections.moreFacts(panel);
+    }
+    return false;
+  }
+
   dispose() {
     this.keeperPolicy?.close(false);
     this.abort.abort();
+    this.picture.dispose();
     this.homeSections.clear();
   }
 }

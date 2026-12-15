@@ -112,6 +112,7 @@ from .research_wikis import ResearchWikis
 from .wiki_proposals import WikiProposals
 from .knowledge_wiki import WIKI_PLACEMENT_INDEX_UP, WIKI_UP
 from .wiki_records import WikiRecords
+from .wiki_recording import command_actor as wiki_recording_actor
 from .wiki_suggestions import WikiSuggestions
 from .wiki_frame import WikiFrameViews
 from .wiki_views import WikiViews
@@ -642,9 +643,12 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                     raise Refusal("UNKNOWN_COMMAND", "Unsupported command kind")
                 since = db.execute("SELECT coalesce(max(seq),0) FROM changes").fetchone()[0]
                 token = delegation.current_act.set(act)
+                # Reuse the authenticated writer for Wiki policy checks.
+                recording_actor = wiki_recording_actor.set((db, actor, identity["kind"]))
                 try:
                     result, affected = (effect if effect is not None else handler)(db, actor, envelope)
                 finally:
+                    wiki_recording_actor.reset(recording_actor)
                     delegation.current_act.reset(token)
                 # A reached, archived or completed outcome is kept to read: nothing a command writes may land in it (D42, 4.5, item 404).
                 self._refuse_closed(db, actor, kind, since)
