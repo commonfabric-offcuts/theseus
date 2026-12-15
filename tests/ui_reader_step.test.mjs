@@ -28,6 +28,7 @@ function reader(t, { admits, writes }) {
     sessions: { reply, note }, mode: 'reply', presentation: {}, source: { source_ref: context.sourceRef, body: 'Quoted passage' },
     field: document.createElement('textarea'), $: id => elements[id],
     selectedPassage: () => 'Quoted passage', insertText: text => inserted.push(text), disarm() {},
+    paintStatus() { this.paintChoice(); },
     callbacks: { admits: () => admits, writes: () => writes, reach: () => ({ reachable: true }),
       edit: editor => acts.push(['edit', editor.context.kind]), send: () => acts.push(['send']), saveNote: editor => acts.push(['saveNote', editor.context.kind]),
       people: () => ({ kindOf: name => kinds[name], everyone: ['fable', 'warp'] }) },

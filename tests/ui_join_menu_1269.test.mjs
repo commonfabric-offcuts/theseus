@@ -31,6 +31,12 @@ for (const phone of [false, true]) for (const dismissal of ['Cancel', 'Escape', 
   if (dismissal === 'anchor scroll') {
     m.anchor.getBoundingClientRect = () => ({ top: 120, left: 50, right: 100, bottom: 160 });
     f.listeners.find(x => x.type === 'scroll').fn({ target: f.list });
+    if (phone) {
+      assert.equal(m.root.isConnected, true);
+      assert.equal(f.doc.activeElement.text, 'Cancel');
+      assert.equal(f.calls.length, 0);
+      key(f, m, 'Escape');
+    }
   }
   assert.equal(m.root.isConnected, false); activate({ stopPropagation() {} }); await f.feed.chain;
   assert.equal(f.calls.length, 0); assert.equal(JSON.stringify([...f.messages]), facts);

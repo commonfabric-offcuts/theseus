@@ -5,6 +5,7 @@ import json
 from .contract import Refusal, _bounded_page, _identifier, _json, _page_size, _revision
 from .delivery import _now_ms
 from .invite import name_key
+from .wiki_recording import require_page_recording
 
 
 LINK_WINDOW_MIN = 64
@@ -97,6 +98,7 @@ class WikiFactLinks:
         return [facts[fact_id] for fact_id in requested]
 
     def _write_page_links(self, db, actor, envelope, page, facts, linked, *, undo_of=None):
+        require_page_recording(db, actor, page["id"], removing=True)
         operation, now = envelope["operation_id"], _now_ms()
         result = {"page_id": page["id"], "linked": linked, "changed": False, "facts": []}
         if undo_of is not None:

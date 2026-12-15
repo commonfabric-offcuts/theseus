@@ -4,6 +4,9 @@ from datetime import datetime, timedelta, timezone
 
 """Isolated Team cards with real Core reads and synthetic hosted receipts."""
 
+from base64 import b64decode
+from hashlib import sha256
+from io import BytesIO
 import json
 import shutil
 from pathlib import Path
@@ -15,7 +18,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
-from aim_next import delegation
+from aim_next import delegation, media_removal, reply_passages
 from aim_next.hosted_seats import ACTIVE_LIMIT
 from aim_next.hosted_prompts import _write as write_applied_prompt
 from aim_next.profile import write_profile
@@ -52,6 +55,47 @@ class TeamPreview(TeamCase):
     def post(self, body, *, ms, actor="owner", topic="t1", **fields):
         with patch("aim_next.conversation._now_ms", return_value=ms):
             return self.committed(self.timed_command(ms, "message.post", {"body": body, **fields}, topic, actor))["message_id"]
+
+    def for_you_resources(self):
+        now = int(time.time() * 1000)
+        picture = b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+        )
+        files = [(f"preview-{index}.png", "image/png", picture) for index in range(1, 6)]
+        files.append(("workshop.txt", "text/plain", b"Fixture workshop notes"))
+        attachments = []
+        for name, content_type, data in files:
+            media_id = "for-you-" + name
+            publish = "publish-" + media_id
+            self.committed(self.command("media.begin", {
+                "name": name, "content_type": content_type, "size_bytes": len(data),
+                "sha256": sha256(data).hexdigest(), "publish_operation_id": publish,
+            }, {"media_id": media_id}, {"media_revision": 0}, actor="agent-a"))
+            self.committed(self.store.publish_media("agent-a", {
+                "v": 1, "instance_id": "test-instance", "operation_id": publish,
+                "kind": "media.publish", "target": {"media_id": media_id}, "args": {},
+                "expected": {"media_revision": 1, "authority": self.pin},
+            }, BytesIO(data)))
+            attachments.append({"id": media_id})
+
+        def ask(text, body, offset, files=(), root=None, **extra):
+            return self.post(body, ms=now + offset, actor="agent-a", addressees=["owner"], intent="ask",
+                             attachments=list(files), ask_wait={"root_id": root, "cover_revision": 0, "questions": [{
+                                 "actor_id": "owner", "text": text, "options": ["Keep", "Change"],
+                                 "default": "Keep", "reason": None,
+                             }]}, **extra)
+
+        offscreen = ask("Old question?", "Old question?", 0)
+        for index in range(4):
+            ask(f"Text-only question {index}?", f"Text-only question {index}?", index + 1)
+        title = "Which workshop plan should we keep?"
+        body = title + "\n\n" + "The background is here. " * 400 + "\n\n" + " ".join(
+            f"[Plan {index}](https://example.test/plan-{index})" for index in range(1, 5))
+        quoted = " ".join(f"https://example.test/old-{index}" for index in range(1, 4))
+        root = self.post(quoted, ms=now - 1)
+        passage = {"source": {"kind": "message", "id": root, "revision": 1}, "start": 0, "end": len(quoted)}
+        main = ask(title, body, 5, attachments, root=root, reply_to=root, reply_passage=passage)
+        return {"main": main, "root": root, "offscreen": offscreen, "remove": attachments[-1]["id"]}
 
     def crossed_header_waits(self):
         topic = "t-crossed-waits"
@@ -147,6 +191,41 @@ class TeamPreview(TeamCase):
         ended = self.committed(self.command("workspace.hosted_seat_add", {"name": "Ended seat", "role": "Read the handoff."},
                                            {"workspace_id": "w1"}, {"workspace_revision": version}))["agent"]["id"]
         self.sql("UPDATE hosted_seats SET end_state='ended',end_by='owner',end_ms=?,end_version=1 WHERE agent_id=?", (now, ended))
+
+    def agent_card_messages(self):
+        now = int(time.time() * 1000)
+        def ask(words, offset, topic="t1"):
+            return self.post(words, ms=now + offset, actor="agent-a", topic=topic, intent="ask", addressees=["owner"],
+                             ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                 "actor_id": "owner", "text": words, "options": ["Tonight", "Wait for morning"],
+                                 "default": "Tonight", "reason": None,
+                             }]})
+        first_words = "Could you check the first update?"
+        first = self.post(first_words, ms=now - 6000, actor="agent-a", intent="ask", addressees=["owner"],
+                          ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                              "actor_id": "owner", "text": first_words, "options": [], "default": None,
+                              "reason": "A written reply is needed.",
+                          }]})
+        preview = self.post("Draft proof for the carry", ms=now - 5500, actor="agent-a")
+        cover = self.store.view("agent-a", "dossier_cover", {"message_id": preview})
+        self.committed(self.command("stack.cover", {"payload": {
+            "kind": "preview", "message_id": preview, "text": "Review the draft proof",
+        }}, {"message_id": preview}, {"cover_revision": cover["cover_revision"]}, actor="owner"))
+        oldest = ask("Could you read the older note?", -5000, "build-topic")
+        permission = "May I take the release lock for 20 minutes?"
+        other = self.post(permission, ms=now - 4000, actor="agent-a", topic="build-topic", intent="ask",
+                          addressees=["owner"], go_ahead=True,
+                          ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                              "actor_id": "owner", "text": permission, "options": [],
+                              "default": None, "reason": "Go ahead.",
+                          }]})
+        latest_ask = ask("Ship the carry tonight, or wait for the morning run? " +
+                         "Mmmmmmmmmmm Wmmmmmmmmmm Mmmmmmmmmmm " * 6, -3000)
+        latest = self.post("The carry passed both browsers and waits for Audit.", ms=now - 2000, actor="agent-a")
+        outside = self.post("Moved the station transfer into its own topic.", ms=now - 1000,
+                            actor="agent-a", topic="build-topic")
+        return {"newest_ask": latest_ask, "other_ask": other, "oldest_ask": oldest, "first_ask": first, "preview": preview,
+                "latest": latest, "other_latest": outside}
 
     def prepare_long_card_copy(self):
         commits = ("a11edc42" + "a" * 32, "1ff10753" + "b" * 32, "3467c029" + "c" * 32)
@@ -731,6 +810,17 @@ def main():
                         {"payload": {"text": "Review the mock in this dossier", "kind": "preview", "message_id": preview}},
                         {"message_id": first}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
                     answer = {"preview": preview}
+                elif request["method"] == "for-you-resources":
+                    answer = case.for_you_resources()
+                elif request["method"] == "for-you-resource-edit":
+                    ref = {"kind": "message", "id": request["source"]}
+                    source = case.store.view("agent-a", "source", {"source_ref": ref})
+                    revised = reply_passages.prefix(source["reply_basis"]) + "The revised question? [New plan](https://example.test/new)"
+                    answer = case.committed(case.command("message.edit", {"body": revised},
+                        {"message_id": ref["id"]}, {"message_revision": 1}, actor="agent-a"))
+                elif request["method"] == "for-you-resource-remove":
+                    approved = media_removal.plan(case.store, "owner", {"media_ids": [request["file"]]})
+                    answer = media_removal.remove(case.store, "owner", dict(approved, operation_id="for-you-remove-picture"))
                 elif request["method"] == "for-you-link-pills":
                     now = int(time.time() * 1000)
 
@@ -987,6 +1077,12 @@ def main():
                     member = bool(case.sql("SELECT 1 FROM workspace_members WHERE workspace_id='setup-extra' AND actor_id=?", (actor,)))
                     enabled = bool(case.sql("SELECT enabled FROM actors WHERE id=?", (actor,))[0][0])
                     answer = {"seat": seat["seat"], "prompt": prompt["prompt"], "roles": roles, "member": member, "enabled": enabled}
+                elif request["method"] == "agent-card-messages-1185":
+                    answer = case.agent_card_messages()
+                elif request["method"] == "agent-card-withdraw-1185":
+                    for identity in request["asks"]:
+                        case.committed(case.command("message.withdraw", target={"message_id": identity}, actor="agent-a"))
+                    answer = None
                 elif request["method"] == "topic-author-post":
                     identity = case.post("The next build is ready to check.", ms=int(time.time() * 1000),
                                          actor="agent-a", addressees=["owner"], intent="tell")

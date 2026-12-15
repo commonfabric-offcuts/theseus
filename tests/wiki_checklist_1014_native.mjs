@@ -44,7 +44,7 @@ try {
   assert.deepEqual(report.reads, []);
   await page.getByRole('tab', { name: /^Knowledge/ }).click();
   await page.getByRole('button', { name: 'Project log', exact: true }).click();
-  await page.getByRole('button', { name: /^Harbor project/ }).click();
+  await page.getByRole('link', { name: /^Harbor project/ }).click();
   const frame = page.locator('.wiki-page-frame');
   assert.deepEqual(report.modules, []);
   const tasks = frame.getByRole('tab', { name: 'Tasks', exact: true });
@@ -83,15 +83,48 @@ try {
   const restored = (await accepted(restoring)).result;
   await open.waitFor();
 
+  const permitName = permitRow.getByRole('button', { name: 'Confirm the permit', exact: true });
+  await permitName.focus();
+  const previousName = await permitName.elementHandle();
   const agentDone = await control({ method: 'wiki_checklist_agent_done', fact: data.task, revision: restored.fact_revision });
   assert.equal(agentDone.status, 'committed');
   await frame.getByRole('heading', { name: 'Tasks · 1 open' }).waitFor();
-  await permitRow.getByRole('button', { name: 'Confirm the permit', exact: true }).press('Enter');
+  assert.equal(await previousName.evaluate(node => node.isConnected), false, 'the remote update repaints the task name');
+  assert.equal(await permitName.evaluate(node => node.ownerDocument.activeElement === node), true,
+    'keyboard focus stays on the task name after a remote repaint');
+  await previousName.dispose();
+  await permitName.press('Enter');
   const card = frame.locator('.wiki-fact-card-host .knowledge-card');
   await card.getByRole('button', { name: 'Show history', exact: true }).press('Enter');
   await card.getByText(new RegExp('^Checked by ' + agent)).waitFor();
   assert.equal(await card.locator('.knowledge-task-history li').count(), 3);
   await card.getByRole('button', { name: 'Close', exact: true }).press('Enter');
+
+  const { fact: spareTask } = await view('knowledge_fact', { fact_id: await otherRow.getAttribute('data-fact-id') });
+  await otherRow.focus();
+  const previousCheckbox = await otherRow.elementHandle();
+  const spareDone = await control({ method: 'wiki_checklist_agent_done', fact: spareTask.fact_id,
+    revision: spareTask.fact_revision });
+  assert.equal(spareDone.status, 'committed');
+  await frame.getByRole('heading', { name: 'Tasks · 0 open' }).waitFor();
+  assert.equal(await previousCheckbox.evaluate(node => node.isConnected), false, 'the remote update repaints the checkbox');
+  assert.equal(await otherRow.evaluate(node => node.ownerDocument.activeElement === node), true,
+    'keyboard focus stays on the checkbox after a remote repaint');
+  await previousCheckbox.dispose();
+
+  await permitName.press('Enter');
+  const closeCard = card.getByRole('button', { name: 'Close', exact: true });
+  await closeCard.waitFor();
+  const previousOpener = await permitName.elementHandle();
+  const agentRestored = await control({ method: 'wiki_checklist_agent_done', fact: spareTask.fact_id,
+    revision: spareDone.result.fact_revision, done: false });
+  assert.equal(agentRestored.status, 'committed');
+  await frame.getByRole('heading', { name: 'Tasks · 1 open' }).waitFor();
+  assert.equal(await previousOpener.evaluate(node => node.isConnected), false, 'the card opener was repainted');
+  await previousOpener.dispose();
+  await closeCard.press('Enter');
+  assert.equal(await permitName.evaluate(node => node.ownerDocument.activeElement === node), true,
+    'closing the card returns focus to the task name after a remote repaint');
 
   await frame.getByRole('button', { name: '＋ Add task', exact: true }).press('Enter');
   const field = frame.getByRole('textbox', { name: 'New task', exact: true });
@@ -121,7 +154,9 @@ try {
   await application.waitFor();
   assert.equal(await application.count(), 1);
   assert.equal(await field.inputValue(), '');
-  assert.equal(report.writes.filter(write => write.kind === 'knowledge.task_add').length, 2);
+  const addIds = report.writes.filter(write => write.kind === 'knowledge.task_add').map(write => write.operation_id);
+  assert.ok(addIds.length >= 2);
+  assert.deepEqual([...new Set(addIds)], [originalAdd]);
 
   await notes.press('Enter');
   const offer = frame.getByRole('button', { name: '1 task found · Add to Tasks', exact: true });
@@ -288,7 +323,7 @@ try {
     await phone.locator('body[data-ready=true]').waitFor();
     await phone.getByRole('tab', { name: /^Knowledge/ }).click();
     await phone.getByRole('button', { name: 'Project log', exact: true }).click();
-    await phone.getByRole('button', { name: /^Harbor project/ }).click();
+    await phone.getByRole('link', { name: /^Harbor project/ }).click();
     await phone.getByRole('tab', { name: 'Tasks', exact: true }).press('Enter');
     const box = phone.getByRole('checkbox', { name: 'Find backup keys', exact: true });
     const hit = box.locator('..');

@@ -446,7 +446,9 @@ main>#outcomes-home{margin-bottom:.4rem}
 .text-action{min-height:2.5rem;padding:0;border:0;border-radius:.25rem;background:none;color:var(--muted);font-size:.85rem;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:.2em}
 .text-action:hover{background:none;color:var(--ink);text-decoration-color:currentColor}
 /* One line gets something in (quick-create.mjs): a box about a sentence wide, then a quiet status, or the refusal in plain words. */
-.one-line{display:grid;gap:.3rem;margin:0 0 .75rem;min-width:0}
+.one-line,.ol-folder-rename{display:grid;gap:.3rem;min-width:0}
+.one-line{margin:0 0 .75rem}
+.ol-folder-rename input,
 .one-line input{width:100%;max-width:32rem;min-width:0;min-height:2.75rem;border:1px solid var(--line);border-radius:.5rem;background:var(--panel);color:var(--ink);padding:.45rem .7rem}
 .one-line input[id^="new-notebook-"]::placeholder{color:var(--muted);opacity:1}
 .one-line-state{margin:0;font-size:.85rem;color:var(--alert);overflow-wrap:anywhere}.one-line-state.quiet{color:var(--muted)}.one-line-state a{margin-left:.15rem}
@@ -513,7 +515,7 @@ textarea.whispering,textarea.whispering:focus{border:1px dashed var(--whisper-li
 .destination-chips{display:flex;flex-wrap:wrap;gap:.35rem}.destination-title{color:var(--ink)}
 .destination-chips .choice-chip,.audience .choice-chip{min-height:2.25rem;padding:.2rem .75rem;font-size:.85rem}
 /* Answered by: the team's names in the row, then a field a name wide that adds on Return. */
-.audience .answerer-chips{display:contents}.audience.answered-by input{flex:0 1 12rem;width:12rem;max-width:100%}.audience.answered-by>button:not(.someone){display:none}
+.audience .answerer-chips{display:contents}.audience.answered-by input{flex:0 1 12rem;width:12rem;max-width:100%}.audience.answered-by>button:not(.someone,.recipient-everyone){display:none}
 .feed-filter{display:flex;justify-content:flex-end;margin:0 0 .6rem}
 /* One row above the feed: "N messages marked unread · Read it" at its left when it shows, the view filters side by side at its right; it wraps only when the row cannot hold them, and takes no room when none shows. */
 .feed-filters{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:.4rem .5rem;margin:0 0 .6rem}
@@ -1251,9 +1253,6 @@ body:has(.rail.open){overflow:hidden}
 /* Writing that goes elsewhere (In: Conversation) says so on a line of its own under the chip, while writing. */
 .composer>.compose-head{flex-wrap:wrap;row-gap:.2rem}
 .compose-head>.destination-note{flex:1 0 100%;margin:0;padding-left:.2rem}
-.compose-head>.visitor-addresses{flex:1 0 100%;min-width:0;overflow-wrap:anywhere}
-.visitor-addresses .chip{flex-wrap:wrap;max-width:100%;white-space:normal}
-@media (any-pointer:coarse){.visitor-addresses button{min-height:44px}}
 .composer>.reply-target{grid-area:title;margin:0 0 .3rem;min-width:0}
 .card-reply-composer>.reply-target{padding-right:2rem}
 .reply-target{color:var(--muted);font-size:.8rem;line-height:1.35;overflow-wrap:anywhere}
@@ -1364,6 +1363,10 @@ dialog.naming-sheet[open] input.name-filter{flex:none;width:100%;max-width:none;
 .plus-path-hint kbd{font-family:monospace}
 @media (pointer:coarse){.plus-path-hint{display:none}.plus-panel .tile{min-width:44px;min-height:44px}}
 .attachment-file-page{margin:12vh auto 2rem;max-width:36rem;padding:1.5rem;color:var(--ink);overflow-wrap:anywhere}
+.attachment-file-page[data-picture]{max-width:min(100%,72rem);margin-block:0;padding:1rem}
+.attachment-file-picture{display:block;max-width:100%;height:auto;margin:0 auto 1rem;border-radius:.4rem}
+.attachment-file-page[data-picture] h1{font-size:1rem;margin:0}
+@media(max-width:760px),(pointer:coarse){.attachment-file-page a{display:inline-flex;align-items:center;min-height:44px}}
 .attachment-file-page p{color:var(--muted)}
 :root{--sent-file-bg:#101010;--sent-file-line:#242525;--sent-file-ink:#e5e5e5}
 :root[data-look=paper]{--sent-file-bg:#1b1f20;--sent-file-line:#2e3333;--sent-file-ink:#e0e8e5}
@@ -1751,6 +1754,17 @@ textarea.message-edit-field:focus-visible{outline:none}
   --soft:color-mix(in srgb,currentColor 14%,transparent);
   --line:color-mix(in srgb,currentColor 30%,transparent)
 }
+.message-edit-asks{
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:0 .6rem;margin-block-start:.45rem;
+  min-inline-size:0;overflow-wrap:anywhere;color:var(--muted);
+  font:.75rem/1.5 ui-monospace,SFMono-Regular,Menlo,monospace
+}
+.message-edit-asks strong{color:var(--ink);font-weight:650}
+.message-edit-asks button{
+  min-block-size:44px;border:0;background:none;padding:0;font:inherit;color:inherit;
+  text-decoration:underline;text-underline-offset:.2em
+}
+.message-edit-to{display:block;font-size:.78rem;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
 .message-edit-bar{
   display:flex;flex-wrap:wrap;align-items:baseline;column-gap:.4rem;min-width:0;
   font:.75rem/1.4 ui-monospace,SFMono-Regular,Menlo,monospace
@@ -2024,6 +2038,32 @@ dialog:not([open])>.composer-edge,dialog.notebook-mode>.composer-edge,dialog[dat
 .dossier-move-choices button { white-space: normal; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 .dossier-move button:focus-visible { outline: 2px solid var(--focus); }
 .dossier-move-status { color: var(--muted); max-width: 40rem; }
+.dossier-lift { width: min(28rem, calc(100vw - 24px)); height: fit-content; max-height: calc(var(--vv-height, 100dvh) - 24px); margin: auto; padding: 1.25rem; border-radius: .9rem; background: var(--panel); }
+.dossier-lift h2 { margin-block-end: .35rem; font-size: 1.2rem; }
+.dossier-lift-title { display: grid; gap: .35rem; margin-block-start: 1rem; color: var(--muted); font-size: .85rem; }
+.dossier-lift-title input { min-height: 44px; width: 100%; padding: .55rem .7rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--paper); color: var(--ink); font: inherit; font-size: 1rem; }
+.dossier-lift-summary, .dossier-lift-reason { font-size: .85rem; color: var(--muted); }
+.dossier-lift-followers { min-width: 0; margin: 1rem 0 0; padding: 0; border: 0; }
+.dossier-lift-followers legend { width: 100%; padding: 0; font-size: .85rem; color: var(--muted); }
+.dossier-lift-count { float: inline-end; }
+.dossier-lift-followers > p { margin-block-start: .65rem; }
+.dossier-lift-followers-list { margin-top: .35rem; }
+.dossier-lift-follower { min-height: 44px; display: grid; grid-template-columns: 1.25rem minmax(0, 1fr) auto; align-items: center; gap: .45rem; padding: .25rem .4rem; border-block-start: 1px solid var(--line); overflow-wrap: anywhere; }
+.dossier-lift-follower input { width: 1rem; height: 1rem; margin: 0; accent-color: #3d7a62; }
+.dossier-lift-follower span:first-of-type { grid-column: 2; }
+.dossier-lift-follower input + span, .dossier-lift-follower > span:first-child { font-weight: 600; }
+.dossier-lift-reason { text-align: end; max-width: min(12rem, 37vw); }
+.dossier-lift-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; margin-block-start: 1rem; }
+.dossier-lift-actions button { min-width: 44px; padding-inline: .9rem; border: 1px solid var(--line); border-radius: .4rem; text-align: center; }
+.dossier-lift-actions button[type=submit]:enabled { border-color: var(--focus); font-weight: 650; }
+.dossier-lift .dossier-move-status button { padding-inline: .7rem; border: 1px solid var(--line); border-radius: .4rem; }
+.dossier-lift-actions button:disabled { color: var(--muted); }
+.dossier-lift-actions kbd { margin-inline-start: .4rem; color: var(--muted); font-size: .8em; }
+@media(max-width: 760px) {
+  .dossier-lift { padding: 1rem; }
+  .dossier-lift-actions kbd { display: none; }
+}
+
 /* Item 790: readable handoff, bounded by the device in both themes. */
 .onboarding-sheet { height: auto; overflow: auto; width: min(44rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); box-sizing: border-box; padding: 1rem; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: .7rem; }
 .onboarding-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
@@ -2179,16 +2219,42 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .release-toast { position:fixed; right:1rem; bottom:calc(1rem + env(safe-area-inset-bottom)); z-index:95; display:flex; align-items:center; gap:.7rem; max-width:min(28rem,calc(100vw - 2rem)); padding:.35rem .7rem; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:.5rem; box-shadow:0 .25rem 1rem color-mix(in srgb,var(--ink) 12%,transparent); }
 .release-toast a { display:flex; align-items:center; min-height:2.75rem; overflow-wrap:anywhere; }
 .release-toast button { flex:none; min-width:2.75rem; min-height:2.75rem; padding:0 .5rem; }
-.card-reply-undo-tray { position:fixed; right:1rem; bottom:calc(1rem + env(safe-area-inset-bottom)); z-index:95; display:grid; justify-items:end; gap:.4rem; }
-.card-reply-undo-tray > .release-toast { position:static; }
+.connection-toast { inset:auto 1rem calc(1rem + env(safe-area-inset-bottom)) auto; margin:0; box-sizing:border-box; gap:.65rem; padding:.45rem .85rem; min-height:2.75rem; border-radius:.6rem; font-size:.875rem; line-height:1.35; }
+.connection-toast::before, .connection-toast[data-connecting]::after { content:''; border-radius:50%; }
+.connection-toast::before { flex:none; width:9px; height:9px; background:var(--accent); }
+.connection-toast[data-connecting]::after { position:absolute; left:calc(.85rem - 4px); top:calc(50% - 8.5px); width:17px; height:17px; background:color-mix(in srgb,var(--accent) 24%,transparent); animation:connection-pulse 1.6s ease-in-out infinite; pointer-events:none; }
+@keyframes connection-pulse { 50% { transform:scale(1.16); opacity:.55; } }
+.connection-toast-fade { opacity:0; transition:opacity 180ms ease-out; pointer-events:none; }
+.connection-toast small { color:var(--muted); font-size:inherit; }
+.connection-toast a { color:var(--muted); text-decoration:underline; text-underline-offset:3px; white-space:nowrap; }
+.connection-toast button { border:1px solid var(--line); border-radius:.45rem; background:transparent; color:inherit; font-weight:600; white-space:nowrap; }
+.connection-toast button:last-child[aria-label="Dismiss update notice"] { border-color:transparent; }
+.connection-phone-copy { display:none; }
 @media (max-width:760px) {
-  .card-reply-undo-tray { bottom:calc(4rem + env(safe-area-inset-bottom)); }
+  .connection-toast { gap:.5rem; padding-block:.25rem; font-size:.9375rem; }
+  .connection-desktop-copy { display:none; }
+  .connection-phone-copy { display:inline; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .connection-toast[data-connecting]::after { animation:none; }
+  .connection-toast-fade { transition:none; }
+}
+html[data-reconnecting] :is([data-unreached], #topic-reconnecting) { display:none; }
+#updates-status[data-lagging] { background: var(--panel); color: var(--muted); border-color: var(--line); }
+#updates-status[data-lagging] .page-notice-close { display: none; }
+html:has(.connection-toast:popover-open) #updates-status[data-lagging] { display: none; }
+html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) { cursor:progress; }
+
+:is(.card-reply-undo-tray,.wiki-undo-tray) { position:fixed; right:1rem; bottom:calc(1rem + env(safe-area-inset-bottom)); z-index:95; display:grid; justify-items:end; gap:.4rem; }
+:is(.card-reply-undo-tray,.wiki-undo-tray) > .release-toast { position:static; }
+@media (max-width:760px) {
+  :is(.card-reply-undo-tray,.wiki-undo-tray) { bottom:calc(4rem + env(safe-area-inset-bottom)); }
 }
 @media (min-width:761px) {
   .for-you-window:not([hidden])[data-folded="true"] { anchor-name:--for-you-folded; }
-  body:has(.for-you-window:not([hidden])[data-folded="true"]) .card-reply-undo-tray { bottom:calc(4rem + env(safe-area-inset-bottom)); }
+  body:has(.for-you-window:not([hidden])[data-folded="true"]) :is(.card-reply-undo-tray,.wiki-undo-tray,.connection-toast) { bottom:calc(4rem + env(safe-area-inset-bottom)); }
   @supports (bottom:anchor(--for-you-folded top)) and (position-try-fallbacks:--reply-undo-below-for-you) {
-    body:has(.for-you-window:not([hidden])[data-folded="true"]) .card-reply-undo-tray {
+    body:has(.for-you-window:not([hidden])[data-folded="true"]) :is(.card-reply-undo-tray,.wiki-undo-tray,.connection-toast) {
       bottom:max(calc(4rem + env(safe-area-inset-bottom)), calc(anchor(--for-you-folded top) + .5rem));
       position-try-fallbacks:--reply-undo-below-for-you;
     }

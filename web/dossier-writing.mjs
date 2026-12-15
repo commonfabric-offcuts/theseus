@@ -26,5 +26,6 @@ export function dossierWriting(source, left, { link, names, kindOf, actor, moveR
   }
   const quote = (source.body ?? '').split('\n').map(line => '> ' + line).join('\n');
   const body = quote + '\n\n[Source message](' + link + ')' + (draft.body ? '\n\n' + draft.body : '') + '\n';
-  return { ...noWriting(), body, addressees, ...choice, caret: { start: body.length, end: body.length } };
+  return { ...noWriting(), body, addressees, mention_exclusions: draft.mention_exclusions ?? null,
+    ...choice, caret: { start: body.length, end: body.length } };
 }
