@@ -848,7 +848,7 @@ def _advice_arg(value):
     if not CONTROL.search(value):
         return shlex.quote(value)
     # Keep a pasted argument intact while the terminal displays one command line.
-    escaped = CONTROL.sub(lambda match: "\\u%04x" % ord(match.group()),
+    escaped = CONTROL.sub(lambda match: "".join("\\%03o" % byte for byte in match.group().encode("utf-8")),
                           value.replace("\\", "\\\\").replace("'", "\\'"))
     return "$'" + escaped + "'"
 

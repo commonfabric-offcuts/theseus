@@ -131,6 +131,9 @@ class AgentPostingCarryCase(ReaderCase):
         self.assertIn("UNADDRESSED_MENTION", advice)
         self.assertIn("Use --decide for a decision, or add --no-decision REASON", advice)
 
+    def test_multiline_mention_advice_preserves_argument_bytes(self):
+        self.assertEqual(cli._advice_arg("One\nTwo'\x80"), "$'One\\012Two\\'\\302\\200'")
+
     def test_topic_name_can_match_when_an_outside_actor_uses_the_same_name(self):
         import sqlite3
         with sqlite3.connect(self.path) as db:
