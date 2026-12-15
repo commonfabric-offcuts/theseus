@@ -28,16 +28,29 @@ try {
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   if (output) await mkdir(output, { recursive: true });
 
-  const open = async (width, mobile, name = 'Harbor Field Guide Learns', count = 6) => {
+  const newPageAt = async (width, mobile) => {
     const page = await browser.newPage({ viewport: { width, height: 844 }, colorScheme: scheme,
       hasTouch: mobile, isMobile: mobile });
+    page.on('pageerror', error => pageErrors.push(error.message));
+    page.setDefaultTimeout(12000);
+    await page.addInitScript(theme => localStorage.setItem('theseus-look', theme), look);
+    return page;
+  };
+
+  const open = async (width, mobile, name = 'Harbor Field Guide Learns', count = 6, retry = false) => {
+    const page = await newPageAt(width, mobile);
     const reads = [];
     page.on('request', request => {
       if (new URL(request.url()).pathname === '/api/view') reads.push(request.postDataJSON().name);
     });
-    page.on('pageerror', error => pageErrors.push(error.message));
-    page.setDefaultTimeout(12000);
-    await page.addInitScript(theme => localStorage.setItem('theseus-look', theme), look);
+    if (retry) {
+      let failed = false;
+      await page.route('**/api/view', route => {
+        if (failed || route.request().postDataJSON().name !== 'knowledge_wiki_contents') return route.continue();
+        failed = true;
+        return route.abort('failed');
+      });
+    }
     await page.goto(origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
     assert.deepEqual(reads.filter(name => name.startsWith('knowledge_')), []);
@@ -45,6 +58,7 @@ try {
     await page.getByRole('button', { name, exact: true }).click();
     const frame = page.locator('.wiki-page-frame');
     const rail = frame.getByRole('complementary', { name: 'Wiki Contents' });
+    if (retry) await rail.getByRole('button', { name: 'Retry Contents', exact: true }).tap();
     await rail.locator('.wiki-contents-count').filter({ hasText: new RegExp('^' + count + '$') })
       .waitFor({ state: 'attached' });
     return { page, rail, frame, reads };
@@ -248,6 +262,7 @@ try {
   assert.equal(await result.isVisible(), true);
   await desktop.page.close();
 
+  let smallRecordHref;
   for (const width of [320, 390]) {
     const name = 'Records with 8 pages';
     const small = await open(width, true, name, 8);
@@ -256,9 +271,14 @@ try {
     const record = small.rail.getByRole('link', { name: /^Record 1\b/ });
     const front = small.frame.getByRole('heading', { name, exact: true });
     const recordHeading = small.frame.getByRole('heading', { name: 'Record 1 in 8', exact: true });
+    const searchButton = small.rail.getByRole('button', { name: 'Search this wiki', exact: true });
 
     assert.equal(await disclosure.getAttribute('aria-expanded'), 'true', 'eight-page Records front page opens');
     await record.waitFor();
+    smallRecordHref = await record.getAttribute('href');
+    await searchButton.tap();
+    await searchButton.tap();
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true', 'dismissing search keeps Contents open');
     if (output) await small.page.screenshot({ path: join(output, 'records-front-' + width + '.png') });
     await record.tap();
     await recordHeading.waitFor();
@@ -270,6 +290,9 @@ try {
     assert.equal(await disclosure.getAttribute('aria-expanded'), 'true', 'returning to the front reopens Contents');
 
     await disclosure.tap();
+    await smallList.waitFor({ state: 'hidden' });
+    await searchButton.tap();
+    await searchButton.tap();
     await smallList.waitFor({ state: 'hidden' });
     await small.page.goForward();
     await recordHeading.waitFor();
@@ -288,10 +311,42 @@ try {
   }
 
   const large = await open(390, true, 'Records with 9 pages', 9);
-  assert.equal(await large.rail.getByRole('button', { name: /^Contents · 9/ }).getAttribute('aria-expanded'), 'false');
+  const largeToggle = large.rail.getByRole('button', { name: /^Contents · 9/ });
+  assert.equal(await largeToggle.getAttribute('aria-expanded'), 'false');
   assert.equal(await large.rail.locator('.wiki-contents-list').isVisible(), false);
   if (output) await large.page.screenshot({ path: join(output, 'records-large-390.png') });
+  await largeToggle.tap();
+  const ninth = large.rail.getByRole('link', { name: /^Record 9 in 9/ });
+  const deletedHref = await ninth.getAttribute('href');
+  await ninth.tap();
+  await large.frame.getByRole('button', { name: 'Page actions' }).tap();
+  await large.frame.getByRole('menuitem', { name: 'Delete page…' }).tap();
+  await large.frame.getByRole('button', { name: 'Delete page', exact: true }).tap();
+  await large.frame.getByRole('heading', { name: 'Records with 9 pages', exact: true }).waitFor();
+  const reducedToggle = large.rail.getByRole('button', { name: /^Contents · 8/ });
+  await reducedToggle.waitFor();
+  assert.equal(await reducedToggle.getAttribute('aria-expanded'), 'true', 'retiring the ninth page refreshes the front default');
   await large.page.close();
+
+  for (const [href, heading] of [[smallRecordHref, 'Record 1 in 8'], [deletedHref, 'This page was deleted']]) {
+    const direct = await newPageAt(390, true);
+    await direct.addInitScript(() => {
+      window.contentsOpenings = 0;
+      new MutationObserver(records => {
+        window.contentsOpenings += records.filter(record => record.oldValue === null).length;
+      }).observe(document, { subtree: true, attributes: true, attributeOldValue: true,
+        attributeFilter: ['data-contents-open'] });
+    });
+    await direct.goto(new URL(href, origin).href);
+    await direct.getByRole('heading', { name: heading, exact: true }).waitFor();
+    assert.equal(await direct.evaluate(() => window.contentsOpenings), 0, 'a page link never opens the overview Contents');
+    await direct.close();
+  }
+
+  const retry = await open(390, true, 'Records with 8 pages', 8, true);
+  assert.equal(await retry.rail.getByRole('button', { name: /^Contents · 8/ }).getAttribute('aria-expanded'), 'true',
+    'a successful Contents retry applies the front default');
+  await retry.page.close();
 
   for (const [width, mobile, expanded] of [[760, false, 'true'], [761, true, 'false']]) {
     const boundary = await open(width, mobile, 'Records with 8 pages', 8);

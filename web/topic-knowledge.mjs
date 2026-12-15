@@ -296,9 +296,11 @@ export class TopicKnowledge {
     }
   }
 
-  async openWiki(wiki, pageId = null, refreshContents = false, requested = () => true, remember = true) {
+  async openWiki(wiki, pageId = null, refreshContents = false, requested = () => true, remember = true,
+    { initialOverview = !pageId } = {}) {
     if (!this.active() || !requested()) return;
-    if (this.wikiOpening?.id === wiki.id && this.wikiOpening.pageId === pageId && this.wikiOpening.requested()) return;
+    if (this.wikiOpening?.id === wiki.id && this.wikiOpening.pageId === pageId &&
+        this.wikiOpening.initialOverview === initialOverview && this.wikiOpening.requested()) return;
     const selected = remember && this.beginWikiChoice?.();
     let replaced = false;
     if (selected) {
@@ -319,7 +321,7 @@ export class TopicKnowledge {
       }
       return existing;
     }
-    const opening = this.wikiOpening = { id: wiki.id, pageId, requested };
+    const opening = this.wikiOpening = { id: wiki.id, pageId, requested, initialOverview };
     const timing = timingCall(this, 'beginTiming', 'wiki_open');
     let loadingFrame = false;
     const current = () => this.active() && this.wikiOpening === opening;
@@ -341,7 +343,7 @@ export class TopicKnowledge {
       const host = this.node('div', 'wiki-page-frame');
       const workspaceId = wiki.workspace_id ?? this.topic.workspace_id;
       const frame = new WikiPageFrame({
-        host, wiki, read: this.read, current: () => this.active() && this.wikiFrame === frame,
+        host, wiki, read: this.read, initialOverview, current: () => this.active() && this.wikiFrame === frame,
         beginTiming: this.beginTiming, openingTiming: pageId ? null : timing,
         writing: this.wikiWriting && { ...this.wikiWriting, workspaceId, topicId: this.topic.id,
           envelope: this.envelope, pendingActions: this.pendingActions },
@@ -419,10 +421,7 @@ export class TopicKnowledge {
       const loaded = await frame.loadContents(null, null, timing);
       if (pageId && frame.active() && !frame.pageId && !frame.proposalOpening && current()) {
         await frame.openPage(pageId, true, null, null, undefined, request, timing);
-      } else if (!pageId && !home && loaded && current()) {
-        frame.openSmallRecordsContents();
-        finishPaint(timing, 'wiki_content_dom');
-      }
+      } else if (!pageId && !home && loaded && current()) finishPaint(timing, 'wiki_content_dom');
     } finally {
       if (!home) settle();
     }
