@@ -714,7 +714,16 @@ class Knowledge:
     def _command_knowledge_supersede(self, db, actor, envelope):
         fact = self._knowledge_write_target(db, actor, envelope, ("current", "wrong"))
         workspace, topic_id = fact["workspace_id"], fact["topic_id"]
-        fields, sources = self._knowledge_fields(db, actor, topic_id, envelope["args"], default_kind=fact["kind"])
+        args = envelope["args"]
+        fields, sources = self._knowledge_fields(db, actor, topic_id, {
+            key: value for key, value in args.items() if key != "date_ms"
+        }, default_kind=fact["kind"])
+        date = fact["date_ms"]
+        if "date_ms" in args:
+            if fact["kind"] != "question" or fields[1] != "fact" or fact["about"] is None:
+                raise Refusal("INVALID_ARGUMENT", "Give a date when answering a Wiki question")
+            from .knowledge_pages import _wiki_date
+            date = _wiki_date(args["date_ms"])
         require_page_recording(db, actor, fact["about"], fact_ids=(fact["id"],))
         checks_value_slot = fields[1] != "question" and (fact["state"] == "wrong" or fact["kind"] == "question")
         renamed_value = fields[1] != "question" and fields[2] != fact["subject"]
@@ -724,8 +733,8 @@ class Knowledge:
         new_id, added = self._insert_knowledge_fact(db, actor, operation, workspace, topic_id,
                                                     fields, sources, fact["pinned"], now,
                                                     placement=(fact["about"], fact["field"], fact["section"], None))
-        if fact["date_ms"] is not None:
-            db.execute("UPDATE knowledge_facts SET date_ms=? WHERE id=?", (fact["date_ms"], new_id))
+        if date is not None:
+            db.execute("UPDATE knowledge_facts SET date_ms=? WHERE id=?", (date, new_id))
         if fact["kind"] == fields[1] == "task":
             db.execute("UPDATE knowledge_facts SET (done_ms,done_by)=(SELECT done_ms,done_by FROM knowledge_facts "
                        "WHERE id=?) WHERE id=?", (fact["id"], new_id))

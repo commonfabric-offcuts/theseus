@@ -1,3 +1,4 @@
+import { discussionMark, paintDiscussionMark, readDiscussionMarks, receiveDiscussionMarks } from './discussion-mark.mjs';
 import { notTaken, NOT_TAKEN } from './api.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { messageOf } from './links.mjs';
@@ -8,6 +9,7 @@ const count = value => value.toLocaleString();
 const pluralFacts = value => count(value) + (value === 1 ? ' fact' : ' facts');
 const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const states = { current: 'Current', superseded: 'Replaced', retired: 'Retired', wrong: 'Disputed' };
+const sourceLabels = { message: 'Message', page: 'Notebook page', file: 'File' };
 
 function httpUrl(words) {
   try {
@@ -195,14 +197,17 @@ export class TopicKnowledge {
         const focused = this.doc.activeElement?.dataset.wikiId;
         if (!cursor) this.wikiRows.replaceChildren();
         for (const wiki of answer.items) {
-          const open = this.button(wiki.name, () => this.openWiki({ ...wiki, topic_id: answer.topic_id }), 'topic-wiki-choice');
+          const open = this.button('', () => this.openWiki({ ...wiki, topic_id: answer.topic_id }), 'topic-wiki-choice');
+          open.append(this.node('span', 'topic-wiki-label', wiki.name));
           open.dataset.wikiId = wiki.id;
           if (wiki.purpose === 'learns') {
-            open.append(this.doc.createTextNode(' '), this.node('span', 'topic-wiki-purpose', 'Learns'));
+            open.append(this.node('span', 'topic-wiki-purpose', 'Learns'));
           }
+          open.append(discussionMark(this.doc));
           this.wikiRows.append(open);
           if (focused === wiki.id) open.focus({ preventScroll: true });
         }
+        this.paintWikiDiscussionMarks(answer);
         this.wikiCursor = answer.next_cursor;
         this.wikiMore.hidden = !this.wikiCursor;
         this.wikiMore.textContent = 'More wikis';
@@ -312,6 +317,16 @@ export class TopicKnowledge {
           envelope: this.envelope, pendingActions: this.pendingActions },
         openWiki: (destination, id, requested) => this.openWiki(destination, id, false, requested),
         back: () => this.closeWiki(), discussion: this.discussion,
+        parentCurrent: () => this.active(),
+        onArchive: async () => {
+          if (this.wikiFrame === frame) this.closeWiki(false, true);
+          if (this.active()) await this.loadWikis();
+        },
+        onRestore: async wiki => {
+          if (!this.active()) return;
+          await this.loadWikis();
+          if (this.active()) await this.openWiki(wiki);
+        },
         proposals: { pressHold: this.pressHold, envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions,
           startWiki: this.wikiWriting && (source => this.newWiki(source)) },
         research: {
@@ -362,6 +377,40 @@ export class TopicKnowledge {
     if (restore) [...this.wikiRows.children].find(button => button.dataset.wikiId === frame.wiki.id)
       ?.focus({ preventScroll: true });
     return true;
+  }
+
+  paintWikiDiscussionMarks(answer, refs = answer.items.map(wiki => wiki.id)) {
+    this.wikiUnread = receiveDiscussionMarks(this.wikiUnread, answer, refs);
+    for (const row of this.wikiRows.children) {
+      paintDiscussionMark(row.querySelector('.discussion-unread'), this.wikiUnread.counts[row.dataset.wikiId]);
+    }
+  }
+
+  async refreshDiscussions(read) {
+    if (!this.active()) return;
+    try {
+      const wikiRows = async () => {
+        const topicId = this.topic.id;
+        const refs = [...this.wikiRows.children].map(row => row.dataset.wikiId);
+        for await (const marks of readDiscussionMarks(read, 'knowledge_wikis', { topic_id: topicId }, refs)) {
+          if (!this.active() || marks.answer.topic_id !== topicId) return;
+          const paint = () => {
+            if (!this.active()) return;
+            if (this.pressHold?.within(this.wikiRows)) void this.pressHold.over().then(paint);
+            else this.paintWikiDiscussionMarks(marks.answer, marks.refs);
+          };
+          paint();
+        }
+      };
+      await Promise.all([wikiRows(), this.wikiFrame?.refreshDiscussions(read)]);
+    } catch (error) {
+      if (!this.active()) return;
+      if (error.details?.error?.code !== 'FORBIDDEN') throw error;
+      this.closeWiki(false, true);
+      this.wikiRows.replaceChildren();
+      this.newWikiButton.hidden = true;
+      this.wikis.hidden = true;
+    }
   }
 
   async reread(read) {
@@ -509,7 +558,7 @@ export class TopicKnowledge {
   addSources(host, sources = [], inline = false, topicId = null) {
     for (const source of sources) {
       if (inline && host.childElementCount) this.addSourceSeparator(host);
-      const label = source.label || source.ref;
+      const label = source.label || sourceLabels[source.kind] || source.ref;
       const url = source.kind === 'url' && httpUrl(source.ref);
       let chip;
       if (url) {

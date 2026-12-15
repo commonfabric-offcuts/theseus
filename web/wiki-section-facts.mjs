@@ -1,5 +1,5 @@
 const pinReads = new WeakMap();
-const factKey = ({ thread_count, ...fact }) => JSON.stringify(fact);
+const factKey = ({ thread_count, message_count, unread_count, ...fact }) => JSON.stringify(fact);
 const hasOpenEnd = words => !/[.!?…:;]["”’)]*$/.test(words.trim());
 const figureLimit = 4;
 const shortValue = value => Boolean(value) && !/[\r\n]/u.test(value) && [...value].length <= 14;
@@ -65,7 +65,8 @@ export function appendWikiSentences(frame, prose, facts, { readPage = false, inl
         paragraph.toggleAttribute('data-own-lines', ownLines);
         prose.insertBefore(paragraph, held);
       }
-      words = pressableWords(frame, fact, 'wiki-prose-sentence', fact.words);
+      words = frame.factWords(fact, 'wiki-prose-sentence',
+        () => pressableWords(frame, fact, 'wiki-prose-sentence', fact.words));
       words.toggleAttribute('data-open-end', hasOpenEnd(fact.words));
       paragraph.append(words, ' ');
     }
@@ -111,9 +112,10 @@ function fieldRow(frame, fact) {
 }
 
 function figureButton(frame, fact, label, words) {
-  const button = frame.factWords({ ...fact, words }, 'wiki-figure-button');
-  const name = frame.node('span', 'knowledge-small-caps wiki-figure-label', label);
-  const value = frame.node('span', 'wiki-figure-value', words);
+  const shown = { ...fact, words };
+  const parts = frame.markedFactWords(shown);
+  const button = frame.card.factButton(shown);
+  const value = frame.node('span', 'wiki-figure-value');
   const source = fact.source;
   const sourceName = source?.label?.trim() || (source && (sourceNames[source.kind] ?? source.ref));
   let review;
@@ -125,8 +127,27 @@ function figureButton(frame, fact, label, words) {
   from.title = from.textContent;
   button.setAttribute('aria-label', label + ' ' + words);
   button.setAttribute('aria-describedby', from.id);
-  button.replaceChildren(name, value, from);
-  return button;
+  // The row uses display: contents. Picture pins land on the visible fact control.
+  button.dataset.wikiPictureRow = fact.subject;
+  if (!parts) {
+    const name = frame.node('span', 'knowledge-small-caps wiki-figure-label', label);
+    value.textContent = words;
+    button.classList.add('wiki-figure-button');
+    button.replaceChildren(name, value, from);
+    return button;
+  }
+
+  // Marked-name buttons and the fact button are siblings. Placing them inside
+  // the fact button would make the same tap both open an offer and open the card.
+  const figure = frame.node('div', 'wiki-figure-with-name');
+  button.classList.add('knowledge-small-caps', 'wiki-figure-label', 'wiki-figure-name-fact');
+  button.textContent = label;
+  value.append(...parts);
+  figure.append(button, value, from);
+  figure.addEventListener('click', event => {
+    if (!event.target.closest('button, a, .wiki-fact-name-popover')) button.click();
+  });
+  return figure;
 }
 
 function paintPinnedValue(frame, row, fact, words, figure) {
@@ -140,10 +161,10 @@ function paintPinnedValue(frame, row, fact, words, figure) {
   const previous = value.firstElementChild;
   const button = figure ? figureButton(frame, fact, name, words.trim())
     : frame.factWords({ ...fact, words }, 'wiki-value-words');
-  // A figure's row uses display: contents. Picture pins need its visible button.
-  if (figure) button.dataset.wikiPictureRow = fact.subject;
-  if (previous) previous.replaceWith(button);
-  else value.prepend(button);
+  if (previous) {
+    frame.closeNameIn(previous);
+    previous.replaceWith(button);
+  } else value.prepend(button);
   if (figure) return;
   const pin = frame.node('span', 'wiki-pin-mark');
   pin.setAttribute('aria-hidden', 'true');
@@ -185,7 +206,9 @@ function sectionReading(frame, list, section) {
 export function appendWikiSectionFacts(frame, list, section, facts, countedAt, retained) {
   const reading = sectionReading(frame, list, section);
   const prose = reading.querySelector('.wiki-section-prose');
-  appendWikiSentences(frame, prose, facts, { readPage: true });
+  const descriptionId = frame.page?.description?.fact_id;
+  appendWikiSentences(frame, prose, descriptionId ? facts.filter(fact => fact.fact_id !== descriptionId) : facts,
+    { readPage: true });
   const fields = list.querySelector(':scope > .wiki-section-fields');
   const present = new Set([...fields.children].map(row => row.dataset.factRow));
   let before = retained ?? null;
@@ -214,6 +237,7 @@ export function resetWikiProse(frame, prose, facts, nextCursor, includePinned = 
       if (restoreFocus) talk.offPageClose.focus({ preventScroll: true });
     }
   } else if (frame.discussions?.closeIn(prose) === false) return false;
+  frame.closeNameIn(prose);
   for (const child of [...prose.children]) if (child !== held) child.remove();
   return true;
 }
@@ -223,6 +247,7 @@ export function resetWikiSectionFacts(frame, list, section, facts, nextCursor) {
   const fields = list.querySelector(':scope > .wiki-section-fields');
   if (!reading || reading.dataset.section !== section) {
     frame.discussions?.closeIn(list);
+    frame.closeNameIn(list);
     list.replaceChildren();
     return null;
   }
@@ -232,10 +257,13 @@ export function resetWikiSectionFacts(frame, list, section, facts, nextCursor) {
   const keep = fields.contains(row) && facts.some(fact => factKey(fact) === row.dataset.factKey);
   if (!keep) {
     frame.discussions?.closeIn(fields);
+    frame.closeNameIn(fields);
     fields.replaceChildren();
   } else {
     for (const child of [...fields.children]) {
-      if (child !== row) child.remove();
+      if (child === row) continue;
+      frame.closeNameIn(child);
+      child.remove();
     }
   }
   for (const child of [...list.children]) {
@@ -322,7 +350,9 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       }
       const kept = new Set(rows);
       for (const child of [...values.children]) {
-        if (!kept.has(child)) child.remove();
+        if (kept.has(child)) continue;
+        frame.closeNameIn(child);
+        child.remove();
       }
       let next = values.firstElementChild;
       for (const row of [...figureRows, ...valueRows]) {
@@ -354,6 +384,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     }
     if (!await frame.canPaintWikiList(list, current) || !current()) return;
     if (cursor === null && frame.discussions?.closeIn(values) !== false) {
+      frame.closeNameIn(values);
       values.replaceChildren();
     }
     previous?.remove();

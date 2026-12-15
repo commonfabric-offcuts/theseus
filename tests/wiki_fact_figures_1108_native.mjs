@@ -202,6 +202,30 @@ try {
       assert.equal(disputed.status, 'committed');
       await notesPins.getByText('Disputed', { exact: true }).waitFor();
       assert.equal(await frame.getByText('No facts in this section.', { exact: true }).count(), 0);
+
+      await press(frame.getByRole('tab', { name: 'Contacts', exact: true }));
+      const contacts = frame.getByRole('region', { name: 'Contacts pinned facts' });
+      const factButton = contacts.getByRole('button', { name: 'Coordinator Mira Lane', exact: true });
+      const marked = contacts.getByRole('button', { name: 'Mira Lane', exact: true });
+      await press(factButton);
+      await card.getByText('Mira Lane is the coordinator.', { exact: true }).waitFor();
+      await press(closeCard);
+      await card.waitFor({ state: 'hidden' });
+      await press(marked);
+      const offer = contacts.getByRole('dialog', { name: 'Mira Lane', exact: true });
+      await offer.getByRole('button', { name: 'Make a page for Mira Lane', exact: true }).waitFor();
+      assert.equal(await card.isVisible(), false, 'a marked name opens its offer without opening the fact card');
+      await offer.screenshot({ path: join(output, engine + '-marked-name-offer.png') });
+      const unpinned = await control({ method: 'wiki_panels_unpin', fact: seeded.name_pin });
+      assert.equal(unpinned.status, 'committed');
+      await offer.waitFor({ state: 'hidden' });
+      await factButton.waitFor({ state: 'detached' });
+
+      await press(contacts.getByRole('button', { name: 'Outer', exact: true }));
+      const existing = contacts.getByRole('dialog', { name: 'Outer', exact: true });
+      await existing.getByText('Outer Pier already has a page', { exact: true }).waitFor();
+      await press(existing.getByRole('button', { name: 'Open ›', exact: true }));
+      await frame.getByRole('heading', { name: 'Outer Pier', exact: true }).waitFor();
     }
     assert.deepEqual(pageErrors, []);
     report.push({ key, layout, restingMin, hoverMin, heldMin });
