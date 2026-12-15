@@ -5,8 +5,8 @@ import json
 from .contract import Refusal, _bounded_page, _identifier, _json, _page_size, _revision
 from .delivery import _now_ms
 from .invite import name_key
-from .knowledge import RECALL_READABLE, TEXT_LIMIT, _knowledge_result, _knowledge_text
-from .knowledge_pages import _label, _wiki_date, wiki_record_key
+from .knowledge import RECALL_READABLE, TEXT_LIMIT, _knowledge_result, _knowledge_text, _validation_status
+from .knowledge_pages import WIKI_ANSWER, _label, _wiki_date, wiki_record_key
 from .wiki_recording import require_page_recording
 
 
@@ -18,6 +18,12 @@ MAX_COLUMNS = 8
 CELL_VALUES = 3
 DISPUTED_VALUES = 2
 UNDATED = 2**63 - 1
+DAY_MS = 86_400_000
+TIMELINE_QUESTION = (
+    "(f.kind='question' AND f.state='current' "
+    "AND (coalesce(f.field,'')<>'' OR NOT EXISTS (SELECT 1 FROM (SELECT 1) seed "
+    + WIKI_ANSWER.format(question="f.id") + ")))"
+)
 RECORD_FACTS = """
     FROM knowledge_facts f INDEXED BY knowledge_page_facts
     WHERE f.about=:page AND f.state=:state AND f.section=:section AND f.workspace_id=:workspace
@@ -83,7 +89,7 @@ def wiki_view_cursor(name, cursor):
                 and isinstance(key, str) and 0 < len(key) <= TEXT_LIMIT * 4):
             return
         raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding Wiki view response")
-    lengths = (3,) if name == "knowledge_task_history" else (3, 4)
+    lengths = (3,) if name == "knowledge_task_history" else (3, 4, 5)
     if (not isinstance(cursor, list) or len(cursor) not in lengths
             or type(cursor[0]) is not int or cursor[0] < 0
             or any(not (type(value) is int and -(2**63) <= value < 2**63
@@ -305,6 +311,18 @@ class WikiViews:
         if cursor is not None and cursor[0] != setting["view_revision"]:
             raise Refusal("REVISION_CONFLICT", "The Wiki view settings changed. Read its first page again.")
         after = cursor[1:] if cursor is not None else None
+        prefix = [setting["view_revision"]]
+        timeline_day = None
+        if setting["kind"] == "timeline" and "timeline_day_ms" in args:
+            timeline_day = _wiki_date(args["timeline_day_ms"])
+            if timeline_day is None or timeline_day % DAY_MS:
+                raise Refusal("INVALID_ARGUMENT", "Give the reader's calendar day as UTC midnight")
+            wiki = self._wiki(db, actor, args.get("wiki_id"))
+            self._require_table_membership(db, wiki["id"], page["id"])
+            if cursor is not None and (len(cursor) != 5 or after[0] != timeline_day):
+                raise Refusal("REVISION_CONFLICT", "The Timeline day changed. Read its first page again.")
+            after = after[1:] if after is not None else None
+            prefix.append(timeline_day)
         if setting["kind"] == "table":
             wiki = self._wiki(db, actor, args.get("wiki_id"))
             self._require_table_membership(db, wiki["id"], page["id"])
@@ -314,24 +332,37 @@ class WikiViews:
             else:
                 rows, project, key = self._read_page_table(db, actor, setting, wiki["id"], after, limit)
         else:
-            rows, project, key = self._read_page_fact_view(db, actor, page, setting, section, after, limit)
-        return _bounded_page(answer, rows, limit, project, lambda item: [setting["view_revision"], *key(item)])
+            rows, project, key = self._read_page_fact_view(
+                db, actor, page, setting, section, after, limit, timeline_day=timeline_day,
+            )
+        return _bounded_page(answer, rows, limit, project, lambda item: [*prefix, *key(item)])
 
-    def _read_page_fact_view(self, db, actor, page, setting, section, cursor, limit):
+    def _read_page_fact_view(self, db, actor, page, setting, section, cursor, limit, *, timeline_day=None):
         timeline = setting["kind"] == "timeline"
         params = {"page": page["id"], "section": section, "workspace": page["workspace_id"]}
         filters = setting["filter"]
+        state_filter = "f.state='current'" if timeline_day is None else "f.state IN ('current','wrong')"
         base = (" FROM knowledge_facts f INDEXED BY knowledge_page_facts "
-                "WHERE f.about=:page AND f.state='current' AND f.section=:section AND f.workspace_id=:workspace")
+                f"WHERE f.about=:page AND {state_filter} AND f.section=:section AND f.workspace_id=:workspace")
         if timeline:
             sort = "f.date_ms"
-            base += " AND f.date_ms IS NOT NULL"
-            for key, sql in (("field", "f.field=:field"), ("from_ms", "f.date_ms>=:from_ms"),
-                             ("through_ms", "f.date_ms<=:through_ms")):
+            dates = "f.date_ms IS NOT NULL"
+            for key, operator in (("from_ms", ">="), ("through_ms", "<=")):
                 if key in filters:
-                    base += " AND " + sql
-                    params[key] = name_key(filters[key]) if key == "field" else filters[key]
+                    dates += f" AND f.date_ms{operator}:{key}"
+                    params[key] = filters[key]
+            if "field" in filters:
+                base += " AND f.field=:field"
+                params["field"] = name_key(filters["field"])
             order, types = (sort, "f.id"), (int, str)
+            if timeline_day is None:
+                base += " AND " + dates
+            else:
+                sort = "(CASE WHEN f.kind='question' THEN :day ELSE f.date_ms END)"
+                rank = "(f.kind<>'question')"
+                params["day"] = timeline_day
+                base += " AND ((f.kind<>'question' AND " + dates + ") OR " + TIMELINE_QUESTION + ")"
+                order, types = (sort, rank, "f.id"), (int, int, str)
         else:
             sort = f"coalesce(f.date_ms,{UNDATED})" if setting["order"] == "due" else "-f.created_ms"
             base += " AND f.kind='task'"
@@ -349,8 +380,17 @@ class WikiViews:
                   "f.date_ms,f.done_ms,f.done_by,CASE WHEN f.kind='task' THEN ("
                   "SELECT l.target_id FROM knowledge_links l WHERE l.fact_id=f.id AND l.rel='task_from' "
                   "AND l.target_kind='name' LIMIT 1) END AS from_name," + sort + " AS sort_key")
+        if timeline:
+            select += ",f.state,f.confirmed_by,f.wrong_by"
+        if timeline_day is not None:
+            select += (",f.id AS fact_id,f.topic_id,f.section,f.field AS field_key,"
+                       "(SELECT k.cardinality FROM knowledge_fields k WHERE k.topic_id=:topic AND k.name_key=f.field) "
+                       "AS field_cardinality")
+            params["topic"] = page["topic_id"]
         rows = _rows(db, select + base, params, order, cursor, types, limit,
                      descending=setting["order"] == "reverse_date")
+        questions = [row for row in rows[:limit] if row["kind"] == "question"] if timeline_day is not None else []
+        existing_answers = self._questions_with_existing_answers(db, page, questions) if questions else set()
         actor_kind = self._actor(db, actor)["kind"]
         owners = self._visible_task_owners(db, page["workspace_id"],
                                           [row["id"] for row in rows[:limit] if row["kind"] == "task"])
@@ -361,9 +401,20 @@ class WikiViews:
             item["fact_id"] = item.pop("id")
             if item["from_name"] is None:
                 del item["from_name"]
+            if timeline:
+                item["validation_status"] = _validation_status(row)
+                del item["state"], item["confirmed_by"], item["wrong_by"]
+            if timeline_day is not None:
+                del item["field_key"]
+                cardinality = item.pop("field_cardinality")
+                if item["kind"] == "question":
+                    existing = item["fact_id"] in existing_answers
+                    item["answer_options"] = {"inline": cardinality != "one" or not existing, "existing": existing}
             return item
 
         def key(item):
+            if timeline_day is not None:
+                return [item["sort_key"], int(item["kind"] != "question"), item["fact_id"]]
             tie = [] if timeline else [int(item["done_ms"] is not None)]
             return [*tie, item["sort_key"], item["fact_id"]]
 
