@@ -195,11 +195,12 @@ def format_batch(notices, origin, *, ask_text=True):
     """Fit consecutive notices in one Signal, preserving every source link."""
     entries, used = [], 0
     separator = " | "
+    connector_link = ""
     for notice in notices:
         connector = "connector_alert" in notice
         if "machine_alert" in notice or connector:
             first = notice["connector_alert"] if connector else notice["machine_alert"]
-            prefix = "Health: "
+            prefix = "" if connector else "Health: "
             link = f"{origin.rstrip('/')}/?health="
         else:
             first = next(
@@ -214,24 +215,35 @@ def format_batch(notices, origin, *, ask_text=True):
                 prefix = f"{author} needs you: " if ask_text else f"{author} asks you "
             query = {"topic": notice["topic_id"], "message": notice["message_id"]}
             link = f"{origin.rstrip('/')}/?{urlencode(query)}"
-        required = len(prefix) + len(link) + bool(first) + (len(separator) if entries else 0)
+        previous_connector = bool(entries and entries[-1][4])
+        boundary = (1 if connector or previous_connector else len(separator)) if entries else 0
         if connector:
-            required += len(first)
+            required = boundary + len(first) + (0 if connector_link else 1 + len(link))
+        else:
+            required = boundary + len(prefix) + len(link) + bool(first)
         if used + required > SIGNAL_LIMIT:
             break
         entries.append((notice["id"], prefix, first, link, connector))
         used += required
+        if connector:
+            connector_link = link
     if not entries:
         raise ValueError("A Signal notice needs a source link that fits")
     lines = []
     for index, (_, prefix, first, link, connector) in enumerate(entries):
-        if not connector:
-            allowance = (SIGNAL_LIMIT - used) // (len(entries) - index)
-            if len(first) > allowance:
-                first = first[:allowance - 1] + "…" if allowance else ""
-            used += len(first)
+        if index:
+            lines.append("\n" if connector or entries[index - 1][4] else separator)
+        if connector:
+            lines.append(first)
+            continue
+        allowance = (SIGNAL_LIMIT - used) // (len(entries) - index)
+        if len(first) > allowance:
+            first = first[:allowance - 1] + "…" if allowance else ""
+        used += len(first)
         lines.append(prefix + (first + " " if first else "") + link)
-    return [entry[0] for entry in entries], separator.join(lines)
+    if connector_link:
+        lines.extend(("\n", connector_link))
+    return [entry[0] for entry in entries], "".join(lines)
 
 
 def oldest_notice(db, recipient):

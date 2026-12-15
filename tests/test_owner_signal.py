@@ -109,8 +109,7 @@ class OwnerSignalCase(ReaderCase):
         start = 10_000
         notice = "connector:fixture-1"
         another = "connector:fixture-2"
-        words = ("agent-a: fixture_connector needs sign-in. Sign in again in Codex. "
-                 "The next host restart picks up the new sign-in.")
+        words = "agent-a can't use fixture_connector until you sign in again."
         with patch("aim_next.delivery._now_ms", return_value=start) as clock, \
                 self.store.runner_guard("connector-signal") as guard:
             token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
@@ -123,8 +122,9 @@ class OwnerSignalCase(ReaderCase):
             batch = self.store.claim_owner_signal(guard, token, revisions)["batch"]
             self.assertEqual(batch["recipient"], "other-reader")
             self.assertEqual(batch["notice_ids"], [notice, another])
-            self.assertIn(words, batch["body"])
-            self.assertIn(words.replace("fixture_connector", "second_connector"), batch["body"])
+            self.assertEqual(batch["body"].splitlines(), [
+                words, words.replace("fixture_connector", "second_connector"), "https://example.ts.net/?health=",
+            ])
             self.store.finish_owner_signal(guard, token, batch["id"], batch["attempt"], "not_sent")
             self.assertIn("owner_signal", self.store.view("other-reader", "health", {})["red"])
 
@@ -1034,6 +1034,22 @@ class OwnerSignalCase(ReaderCase):
 
 
 class SignalMessageTest(unittest.TestCase):
+    def test_connector_lines_share_a_health_link_even_with_an_ask_between_them(self):
+        origin = "https://example.ts.net"
+        notices = [
+            {"id": "connector:one", "connector_alert": "agent-a can't use gmail until you sign in again."},
+            {"id": "ask:one", "topic_id": "t-1", "message_id": "m-1", "author_id": "design", "body": "Review this."},
+            {"id": "connector:two", "connector_alert": "agent-a can't use drive until you sign in again."},
+        ]
+        ids, body = format_batch(notices, origin)
+        self.assertEqual(ids, [notice["id"] for notice in notices])
+        self.assertEqual(body.splitlines(), [
+            notices[0]["connector_alert"],
+            f"design needs you: Review this. {origin}/?topic=t-1&message=m-1",
+            notices[2]["connector_alert"],
+            f"{origin}/?health=",
+        ])
+
     def test_batched_aside_preserves_exact_reply_links(self):
         origin = "https://example.ts.net:5193"
         first = {"id": "first", "topic_id": "t-1", "message_id": "m-1", "author_id": "design",

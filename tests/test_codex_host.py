@@ -1461,16 +1461,22 @@ class ConnectorRoutesCase(HostCase):
         self.assertEqual(len(notices), 1)
         notice = json.loads(notices[0][0])
         self.assertEqual(notice["recipient"], "lead")
-        self.assertIn("remote_probe needs sign-in", notice["connector_alert"])
-        self.assertIn("next host restart", notice["connector_alert"])
+        self.assertEqual(notice["connector_alert"], f"{AGENT} can't use remote_probe until you sign in again.")
         self.assertNotIn("fixture-token", notices[0][0])
         self.assertNotIn("mcp.example.org", notices[0][0])
         owner_health = self.store.view("lead", "health", {})
         affected = next(agent for agent in owner_health["agents"] if agent["actor_id"] == AGENT)
-        issue, = owner_health["connector_sign_in"]
-        self.assertEqual((issue["actor_id"], issue["names"]), (AGENT, ["remote_probe"]))
+        self.assertEqual(owner_health["connector_sign_in"], [
+            f"{AGENT} can't use remote_probe until you sign in again. "
+            "Ask tony-hands for the sign-in links. They work after the next restart.",
+        ])
         self.assertNotIn("failing", affected)
-        self.assertNotIn("remote_probe", json.dumps(self.store.view("observer", "health", {})))
+        for viewer in (AGENT, "observer"):
+            health = self.store.view(viewer, "health", {})
+            self.assertEqual(health["connector_sign_in"], [
+                "An agent needs its owner to sign in to a connection again. Its owner can see which one here.",
+            ])
+            self.assertNotIn("remote_probe", json.dumps(health))
         start, = self.requests('turn/start')
         self.assertIn("remote_probe", start["input"][-1]["text"])
         self.assertNotIn("local_probe", start["input"][-1]["text"])
@@ -1496,8 +1502,7 @@ class ConnectorRoutesCase(HostCase):
         self.assertEqual(visible("observer"), [])
         ids, signal = owner_signal.format_batch(visible("lead"), "https://board.example")
         self.assertEqual(ids, [notice["id"]])
-        self.assertIn("remote_probe needs sign-in", signal)
-        self.assertIn("https://board.example/?health=", signal)
+        self.assertEqual(signal.splitlines(), [notice["connector_alert"], "https://board.example/?health="])
 
         script.write_text('{}')
         third = self.runner()

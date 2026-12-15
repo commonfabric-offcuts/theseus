@@ -10,7 +10,8 @@ from .contract import ACTOR_SEAT_ENDED, _json
 
 PREFIX = 'hosted_connector_health.v1:'
 NAME = re.compile(r'[A-Za-z0-9_-]+')
-SIGN_IN = 'Sign in again in Codex. The next host restart picks up the new sign-in.'
+SIGN_IN = 'Ask tony-hands for the sign-in links. They work after the next restart.'
+OTHER_WORDS = 'An agent needs its owner to sign in to a connection again. Its owner can see which one here.'
 
 
 def connector_label(name):
@@ -48,7 +49,7 @@ def record(db, actor, owner, names, now):
         notice = 'connector:' + uuid.uuid4().hex if can_notify else None
         current[connector] = {'name': label, 'notice': notice}
         if notice is not None:
-            words = f'{actor[:80]}: {label} needs sign-in. {SIGN_IN}'
+            words = f"{actor[:80]} can't use {label} until you sign in again."
             owner_signal.record_connector_alert(db, notice, words, actor, owner, now)
     snapshot = {'owner_id': owner, 'connectors': current}
     if (row is None and not current) or snapshot == previous:
@@ -66,16 +67,19 @@ def record(db, actor, owner, names, now):
 
 def active(db):
     return db.execute(
-        "SELECT a.id,a.name,value FROM metadata m JOIN actors a ON a.id=substr(m.key,?) "
+        "SELECT a.id,value FROM metadata m JOIN actors a ON a.id=substr(m.key,?) "
         "WHERE m.key>=? AND m.key<? AND a.kind='agent' AND a.enabled=1 AND NOT " + ACTOR_SEAT_ENDED
         + " ORDER BY m.key", (len(PREFIX) + 1, PREFIX, PREFIX[:-1] + ';'))
 
 
 def visible(db, viewer):
     found = []
-    for actor, name, value in active(db):
+    for actor, value in active(db):
         status = json.loads(value)
-        if viewer in (actor, status['owner_id']):
+        if viewer == status['owner_id']:
             connectors = sorted(connector['name'] for connector in status['connectors'].values())
-            found.append({'actor_id': actor, 'name': name, 'names': connectors, 'action': SIGN_IN})
-    return found
+            joined = connectors[0]
+            if len(connectors) > 1:
+                joined = ', '.join(connectors[:-1]) + ' or ' + connectors[-1]
+            found.append(f"{actor} can't use {joined} until you sign in again. {SIGN_IN}")
+    return found or [OTHER_WORDS]

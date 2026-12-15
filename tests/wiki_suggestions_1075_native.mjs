@@ -39,7 +39,26 @@ try {
     if (request.url().endsWith('/api/view')) reads.push(request.postDataJSON().name);
     if (request.url().endsWith('/api/command')) commands.push(request.postDataJSON());
   });
-  await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
+  await page.addInitScript(webkit => {
+    localStorage.setItem('theseus-look', 'black');
+    if (!webkit) return;
+    let unloading = false;
+    window.addEventListener('pagehide', event => { if (event.isTrusted) unloading = true; }, { capture: true });
+    const fetchFromPage = window.fetch;
+    window.fetch = (input, options) => {
+      // These fixture reloads can cancel a best-effort measurement before the old document closes.
+      if (unloading && input === '/api/command' && options?.method === 'POST') {
+        let kind;
+        try { kind = JSON.parse(options.body)?.kind; } catch { /* Forward unfamiliar requests. */ }
+        if (kind === 'performance.record') {
+          return Promise.resolve(new Response('{}', {
+            headers: { 'Content-Type': 'application/json' },
+          }));
+        }
+      }
+      return fetchFromPage(input, options);
+    };
+  }, engine === 'webkit');
   const openKnowledge = async topic => {
     leaving = true;
     try {
@@ -91,20 +110,39 @@ try {
   await banner('Shorebirds').waitFor();
 
   const holdAcrossRefresh = async (button, otherSuggestion, others) => {
+    const count = value => suggestions.getByRole('button', { name: value + ' more possible wikis · show', exact: true });
+    const previousCount = count(others + 1), nextCount = count(others);
+    await previousCount.waitFor();
     await button.scrollIntoViewIfNeeded();
     const original = await button.elementHandle();
     const box = await button.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     try {
-      await control({ method: 'wiki_suggestions_park', name: otherSuggestion, wiki: managed.wiki });
-      await suggestions.getByRole('button', { name: others + ' more possible wikis · show', exact: true }).waitFor();
+      const parked = control({ method: 'wiki_suggestions_park', name: otherSuggestion, wiki: managed.wiki });
+      if (phone) {
+        const changed = parked.then(() => read('knowledge_wiki_contents', managed.wiki));
+        const response = await page.waitForResponse(async response => {
+          if (!response.url().endsWith('/api/view') || !response.ok()) return false;
+          const { name, args } = response.request().postDataJSON();
+          if (name !== 'knowledge_wiki_contents' || args.wiki_id !== managed.wiki || 'unread_refs' in args) return false;
+          return (await response.json()).unread_commit_seq >= (await changed).unread_commit_seq;
+        });
+        await response.finished();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(await previousCount.isVisible(), true, 'The old suggestion count stays visible through the phone press');
+        assert.equal(await nextCount.isVisible(), false, 'The new count waits for release on the phone');
+      } else {
+        await parked;
+        await nextCount.waitFor();
+      }
       assert(await button.evaluate((node, initial) => node === initial, original),
         'The current action stayed in place while a different suggestion was dismissed');
     } finally {
       await page.mouse.up();
       await original.dispose();
     }
+    if (phone) await nextCount.waitFor();
   };
   await holdAcrossRefresh(start, 'Garden', 4);
   await name.waitFor();

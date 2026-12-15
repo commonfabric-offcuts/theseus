@@ -505,10 +505,11 @@ The host checks every other connector before handing work. All other
 unconfirmed responses leave the thread unavailable with
 `mcp_settings_not_applied`.
 
-The wake names connectors that still need sign-in. Health shows them to the
-seat and its owner, and queues one owner Signal notice per connector incident.
-Completing sign-in takes effect on the next host restart. A healthy attach
-clears the Health condition and retires any unsent notice for it.
+The wake names the connectors that still need sign-in. Health gives the owner
+one line per affected seat with its connector names and directions to get the
+sign-in links. Other viewers see a general notice. Signal sends the owner
+one line per connector incident. Completing sign-in takes effect on the next
+host restart. A healthy attach clears the condition and retires unsent notices.
 
 ### Dispatch
 

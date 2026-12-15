@@ -1293,12 +1293,7 @@ def report_lines(answer, at):
                 retry = _count(retrying, "message", "messages") + " will try again"
                 uncertain = f", and {unconfirmed:,} may not have arrived" if unconfirmed else ""
                 problems.append(f"Signal to {person['name']}: {retry}{uncertain}.")
-    connectors = answer.get("connector_sign_in") or ()
-    for connector in connectors:
-        for name in connector["names"]:
-            problems.append(f"{connector['actor_id']}: {name} needs sign-in. {connector['action']}")
-    if "connector_sign_in" in red and not connectors:
-        problems.append("A hosted connector needs sign-in. Its owner can see which one in Health.")
+    problems.extend(answer.get("connector_sign_in", ()))
     for agent in answer.get("agents") or ():
         failing, parked = agent.get("failing"), agent.get("not_answering")
         if failing:
