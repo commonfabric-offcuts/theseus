@@ -4,6 +4,7 @@ import json
 import uuid
 
 from .contract import LIMITS, READABLE, Refusal, _identifier, _json
+from .data_subjects import discussion_counts, fact_thread_counts
 from .delivery import _now_ms
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .invite import name_key
@@ -11,19 +12,29 @@ from .knowledge import RECALL_READABLE, RESEARCH_UNAVAILABLE, _knowledge_text
 from .message_edit import reading
 from .removal import ACTIVE, VISIBLE as MESSAGE_NOT_UNSENT
 from .whispers import VISIBLE
+from .wiki_recording import require_page_recording, require_wiki_recording
 
 
 QUESTION_SECTION = "Open questions"
 WEEK_MS = 7 * 24 * 60 * 60 * 1000
 HOME_LIMIT = 100
 
-HOME_PAGE = """
-    SELECT p.id FROM knowledge_wiki_pages member INDEXED BY knowledge_wiki_contents
+HOME_MEMBERSHIP = """
+    FROM knowledge_wiki_pages member INDEXED BY knowledge_wiki_contents
     CROSS JOIN knowledge_pages p ON p.id=member.page_id
+    {picture_join}
     WHERE member.wiki_id=? AND member.position=0 AND p.workspace_id=?
       AND p.kind='home' AND p.state='current'
     ORDER BY member.page_id LIMIT 1
 """
+HOME_PAGE = "SELECT p.id " + HOME_MEMBERSHIP.format(picture_join="")
+HOME_PAGE_WITH_PICTURE = (
+    "SELECT p.id,p.workspace_id,p.state,picture.config AS picture_config "
+    + HOME_MEMBERSHIP.format(picture_join="""
+        LEFT JOIN knowledge_page_views picture
+          ON picture.page_id=p.id AND picture.section='' AND picture.kind='picture'
+    """)
+)
 
 QUESTION_WIKIS = """
     SELECT wiki.* FROM knowledge_pages p
@@ -92,7 +103,7 @@ SOURCE_VISIBLE = """
 """
 
 QUESTION_ROWS = """
-    SELECT q.id,q.revision,q.subject,q.words,q.created_ms FROM knowledge_facts q INDEXED BY knowledge_page_facts
+    SELECT q.id,q.revision,q.subject,q.words,q.created_ms,q.topic_id FROM knowledge_facts q INDEXED BY knowledge_page_facts
     WHERE q.about=:home AND q.state='current' AND q.section=:section
       AND q.workspace_id=:workspace AND q.kind='question'
 """
@@ -107,7 +118,37 @@ def _questions_after(selection):
     return f"SELECT * FROM ({same_time}) UNION ALL SELECT * FROM ({older})" + QUESTION_ORDER
 
 
-QUESTION_DETAILS = """
+# The first question keeps its original position when someone rewords it.
+OPENING_QUESTION_ID = """
+    WITH RECURSIVE saved AS MATERIALIZED (
+        SELECT id,state,superseded_by,created_ms,pinned,rowid AS saved_order
+        FROM knowledge_facts INDEXED BY knowledge_page_facts
+        WHERE about=:home AND state IN ('current','superseded') AND section=:section
+          AND workspace_id=:workspace AND kind='question'
+    ), slots(id,created_ms,saved_order) AS (
+        SELECT id,created_ms,saved_order FROM saved
+        WHERE id NOT IN (SELECT superseded_by FROM saved
+                          WHERE state='superseded' AND superseded_by IS NOT NULL)
+        UNION ALL
+        SELECT replacement.id,slot.created_ms,slot.saved_order
+        FROM slots slot JOIN saved earlier ON earlier.id=slot.id
+        JOIN saved replacement ON replacement.id=earlier.superseded_by
+        WHERE earlier.state='superseded'
+    )
+    SELECT slot.id FROM slots slot JOIN saved question ON question.id=slot.id
+    WHERE question.state='current'
+    ORDER BY question.pinned DESC,slot.created_ms,slot.saved_order LIMIT 1
+"""
+
+RESEARCH_ANSWER_ID = """
+    SELECT answer.id FROM knowledge_links link INDEXED BY knowledge_link_target
+    CROSS JOIN knowledge_facts answer ON answer.id=link.fact_id
+    WHERE link.target_kind='fact' AND link.target_id=q.id AND link.rel='answers'
+      AND answer.workspace_id=:workspace AND answer.kind<>'question' AND answer.state IN ('current','wrong')
+    ORDER BY answer.created_ms DESC,answer.id LIMIT 1
+"""
+
+QUESTION_DETAIL_COLUMNS = """
     SELECT q.*,a.id AS answer_id,a.revision AS answer_revision,a.subject AS answer_subject,
            a.words AS answer_words,a.state AS answer_state,
            (SELECT json_object('count',coalesce(max(readable_count),0),'preview',json_group_array(
@@ -124,18 +165,54 @@ QUESTION_DETAILS = """
             WHERE link.fact_id=q.id AND link.rel='find_out' AND link.target_kind='dossier'
               AND m.private_to IS NULL AND """ + SOURCE_MESSAGE_READABLE + " AND " + MESSAGE_NOT_UNSENT + """
             ORDER BY m.seq DESC LIMIT 1) AS find_out
+"""
+
+QUESTION_DETAIL_ROWS = """
     FROM questions q
-    LEFT JOIN knowledge_facts a ON a.id=(
-        SELECT answer.id FROM knowledge_links link INDEXED BY knowledge_link_target
-        CROSS JOIN knowledge_facts answer ON answer.id=link.fact_id
-        WHERE link.target_kind='fact' AND link.target_id=q.id AND link.rel='answers'
-          AND answer.workspace_id=:workspace AND answer.kind<>'question' AND answer.state IN ('current','wrong')
-        ORDER BY answer.created_ms DESC,answer.id LIMIT 1)
+    LEFT JOIN knowledge_facts a ON a.id=(""" + RESEARCH_ANSWER_ID + """)
     ORDER BY q.created_ms DESC,q.id
 """
 
+QUESTION_DETAILS = QUESTION_DETAIL_COLUMNS + QUESTION_DETAIL_ROWS
 OPEN_QUESTIONS = "WITH questions AS MATERIALIZED (" + QUESTION_ROWS + QUESTION_ORDER + ")" + QUESTION_DETAILS
 OPEN_QUESTIONS_AFTER = "WITH questions AS MATERIALIZED (" + _questions_after(QUESTION_ROWS) + ")" + QUESTION_DETAILS
+
+# Follow only rewordings within this Home. A replacement occupies its original
+# question's slot even when it is newer than the newest page of questions.
+# Select the slot from metadata and then fetch only the winning question's prose.
+OPENING_QUESTION = """
+    WITH RECURSIVE saved_questions AS MATERIALIZED (
+        SELECT fact.id,fact.state,fact.superseded_by,fact.created_ms,fact.pinned,fact.rowid AS saved_order
+        FROM knowledge_facts fact INDEXED BY knowledge_page_facts
+        WHERE fact.about=:home AND fact.state IN ('current','superseded') AND fact.section=:section
+          AND fact.workspace_id=:workspace AND fact.kind='question'
+    ), slots(id,created_ms,root_order) AS (
+        SELECT id,created_ms,saved_order FROM saved_questions
+        WHERE id NOT IN (SELECT superseded_by FROM saved_questions
+                          WHERE state='superseded' AND superseded_by IS NOT NULL)
+        UNION ALL
+        SELECT replacement.id,slot.created_ms,slot.root_order
+        FROM slots slot JOIN saved_questions earlier ON earlier.id=slot.id
+        JOIN saved_questions replacement ON replacement.id=earlier.superseded_by
+        WHERE earlier.state='superseded'
+    ), opening_slot AS MATERIALIZED (
+        SELECT slot.id,slot.root_order FROM slots slot
+        JOIN saved_questions saved ON saved.id=slot.id AND saved.state='current'
+        ORDER BY saved.pinned DESC,slot.created_ms,slot.root_order LIMIT 1
+    ), questions AS MATERIALIZED (
+        SELECT opening.id,opening.revision,opening.subject,opening.words,opening.created_ms,opening.topic_id,slot.root_order
+        FROM opening_slot slot CROSS JOIN knowledge_facts opening ON opening.id=slot.id
+    )
+""" + QUESTION_DETAIL_COLUMNS + """,
+    coalesce((SELECT h.at_ms FROM knowledge_history h INDEXED BY knowledge_history_target
+              WHERE h.target_kind='fact' AND h.target_id=a.id AND h.workspace_id=:workspace
+                AND (h.act IN ('added','recorded') OR (
+                    h.act='linked' AND json_extract(h.detail,'$.rel')='answers'
+                    AND json_extract(h.detail,'$.target_kind')='fact'
+                    AND json_extract(h.detail,'$.target_id') IN (SELECT id FROM slots WHERE root_order=q.root_order)
+                ))
+              ORDER BY h.at_ms DESC LIMIT 1), a.created_ms) AS answer_recorded_ms
+""" + QUESTION_DETAIL_ROWS
 
 FRONTIER_ROWS = """
     SELECT q.id,q.revision,q.subject,q.words,q.why,q.created_ms FROM knowledge_facts q INDEXED BY knowledge_page_facts
@@ -176,7 +253,7 @@ RECORDED_BY_KEEPER = """
 
 
 def _question_view(row):
-    item = {key: row[key] for key in ("id", "revision", "subject", "words")}
+    item = {key: row[key] for key in ("id", "revision", "subject", "words", "topic_id")}
     answer = None
     if row["answer_id"] is not None:
         sources = []
@@ -235,9 +312,11 @@ class ResearchWikis:
         row = db.execute(HOME_PAGE, (wiki["id"], wiki["workspace_id"])).fetchone()
         return row["id"] if row else None
 
-    def _ensure_research_home(self, db, wiki, now):
+    def _ensure_research_home(self, db, wiki, now, *, question_author=None):
         home = self._research_home(db, wiki)
         if home is not None:
+            if question_author is not None:
+                require_page_recording(db, question_author, home)
             return home, []
         home = "kp-" + uuid.uuid4().hex
         db.execute("INSERT INTO knowledge_pages(id,workspace_id,topic_id,name,name_key,kind,created_ms) "
@@ -256,9 +335,10 @@ class ResearchWikis:
             raise Refusal("INVALID_ARGUMENT", "Give between one and 100 questions")
         questions = [_knowledge_text(question, "Question", required=True).strip() for question in questions]
         wiki = self._research_wiki(db, actor, target["wiki_id"])
-        self._wiki_topic(db, actor, wiki["topic_id"])
+        topic = self._wiki_topic(db, actor, wiki["topic_id"])
         now = _now_ms()
-        home, affected = self._ensure_research_home(db, wiki, now)
+        require_wiki_recording(db, actor, wiki)
+        home, affected = self._ensure_research_home(db, wiki, now, question_author=actor)
         facts = []
         for question in questions:
             fact, change = self._insert_knowledge_fact(
@@ -269,7 +349,13 @@ class ResearchWikis:
             facts.append({"fact_id": fact, "fact_revision": 1})
             affected.append(change)
         self._signal_knowledge_topic(db, wiki["topic_id"])
-        return {"wiki_id": wiki["id"], "home_page_id": home, "facts": facts}, affected
+        receipt, changes = self._tell_keeper_when_questions_are_saved(
+            db, actor, envelope["operation_id"], topic, wiki,
+        )
+        result = {"wiki_id": wiki["id"], "home_page_id": home, "facts": facts}
+        if receipt is not None:
+            result["keeper_tell"] = receipt
+        return result, affected + changes
 
     def _research_question(self, db, actor, workspace, envelope):
         question = self._knowledge_fact(db, actor, envelope["args"]["question_id"])
@@ -300,11 +386,13 @@ class ResearchWikis:
         if researcher is None or researcher["id"] == actor:
             raise Refusal("FORBIDDEN", RESEARCH_UNAVAILABLE)
         words = db.execute("SELECT words FROM knowledge_facts WHERE id=?", (question["id"],)).fetchone()[0]
-        instructions = (
-            f"Research this recorded question for Wiki {wiki['id']}. Reply here with sourced findings. "
-            "Follow the Wiki’s approval setting when recording findings, then link the current answer "
-            f"with `know link ANSWER --answers {question['id']}`."
-        )
+        if wiki["approve_first"]:
+            record = (f"Offer the answer with `know propose {wiki['id']} TOPIC --answers {question['id']} …`. "
+                      "Use this Find out topic and cite your findings reply. The person can record the offer.")
+        else:
+            record = f"Link the current answer with `know link ANSWER --answers {question['id']}`."
+        instructions = (f"Research this recorded question for Wiki {wiki['id']}. Reply here with sourced findings. "
+                        + record)
         result, affected = self._open_research_dossier(
             db, actor, envelope["operation_id"], workspace, researcher["id"], words, instructions,
             "The Wiki question has a sourced answer or a record of what is still open.",
@@ -332,7 +420,32 @@ class ResearchWikis:
         return {"keeper_id": keeper_id, "cadence": wiki["cadence"],
                 "approve_first": bool(wiki["approve_first"]), "last_run_ms": wiki["last_run_ms"],
                 "recorded_last_week": recorded, "research_agent_id": researcher_id,
-                "research_agent_name": researcher["name"] if researcher else None, "digest": digest}
+                "research_agent_name": researcher["name"] if researcher else None, "digest": digest,
+                "keeper_tell": self._wiki_keeper_tell_projection(db, wiki)}
+
+    def _view_knowledge_wiki_check(self, db, actor, args):
+        wiki = self._wiki(db, actor, args.get("wiki_id"))
+        result = {"instance_id": self.instance_id, "wiki_id": wiki["id"], "purpose": wiki["mode"],
+                  "opening_answer": None}
+        if wiki["mode"] != "learns":
+            return result
+        home = self._research_home(db, wiki)
+        if home is None:
+            return result
+        row = db.execute(
+            "WITH opening AS (" + OPENING_QUESTION_ID + ") "
+            "SELECT q.id AS question_id,a.id AS answer_id,a.words FROM opening q "
+            "LEFT JOIN knowledge_facts a ON a.id=(" + RESEARCH_ANSWER_ID + ")",
+            {"home": home, "section": QUESTION_SECTION, "workspace": wiki["workspace_id"]},
+        ).fetchone()
+        if row is not None:
+            limit = 160
+            words = row["words"]
+            length = len(words.replace("\r", "\n").partition("\n")[0]) if words is not None else None
+            result["opening_answer"] = {"question_id": row["question_id"], "fact_id": row["answer_id"],
+                                        "first_line_characters": length, "limit": limit,
+                                        "fits": length is not None and 0 < length <= limit}
+        return result
 
     def _view_knowledge_research(self, db, actor, args):
         wiki = self._research_wiki(db, actor, args.get("wiki_id"))
@@ -342,17 +455,41 @@ class ResearchWikis:
         answer = {"instance_id": self.instance_id, "wiki_id": wiki["id"], "partial": {}, "next_cursor": {}}
         params = {"wiki": wiki["id"], "workspace": wiki["workspace_id"], "actor": actor, "section": QUESTION_SECTION,
                   "limit": HOME_LIMIT + 1, "after": after, "after_id": after_id}
-        if section is None or section in ("open_questions", "frontier"):
-            params["home"] = self._research_home(db, wiki)
-            answer["home_page_id"] = params["home"]
+        if section is None:
+            home = db.execute(HOME_PAGE_WITH_PICTURE, (wiki["id"], wiki["workspace_id"])).fetchone()
+            params["home"] = answer["home_page_id"] = home["id"] if home else None
+        elif section in ("open_questions", "frontier"):
+            params["home"] = answer["home_page_id"] = self._research_home(db, wiki)
         if section is None or section == "open_questions":
             current = reading.get()
             now = current.now if current else _now_ms()
             params["hold_since"] = now - LIMITS["edit_hold_ms"]
             params["agent"] = self._actor(db, actor)["kind"] == "agent"
+        opening = None
         if section is None:
             answer["header"] = self._research_header(
                 db, wiki, dict(params, since=_now_ms() - WEEK_MS))
+            if home is not None and home["picture_config"] is not None:
+                answer.update(self._page_picture(db, actor, home, wiki["id"], config=home["picture_config"]))
+            if params["home"] is not None:
+                row = db.execute(OPENING_QUESTION, params).fetchone()
+                if row is not None:
+                    opening = _question_view(row)
+                    if opening["answer"] is not None:
+                        opening["answer"]["recorded_ms"] = row["answer_recorded_ms"]
+            answer["opening_question"] = opening
+        question_rows, counts, messages, unread = [], {}, {}, {}
+        if "open_questions" in sections:
+            sql = OPEN_QUESTIONS_AFTER if after_id is not None else OPEN_QUESTIONS
+            question_rows = db.execute(sql, params).fetchall()
+            refs = [row["id"] for row in question_rows[:HOME_LIMIT]]
+            if opening is not None and opening["id"] not in refs:
+                refs.append(opening["id"])
+            counts = fact_thread_counts(db, actor, wiki["workspace_id"], refs)
+            messages, unread = discussion_counts(db, actor, wiki["topic_id"], wiki["workspace_id"], "fact", refs)
+            if opening is not None:
+                opening.update(thread_count=counts.get(opening["id"], 0),
+                               message_count=messages.get(opening["id"], 0), unread_count=unread.get(opening["id"], 0))
         # Count the real envelope before dividing space among its sections,
         # then account for each section's actual continuation as it grows.
         for key in sections:
@@ -363,12 +500,14 @@ class ResearchWikis:
         section_bytes = (LIMITS["summary_utf8_bytes"] - envelope_bytes) // len(sections)
         for key, (first_sql, after_sql, order_key, kind) in sections.items():
             sql = after_sql if after_id is not None else first_sql
-            rows = db.execute(sql, dict(params, kind=kind)).fetchall()
+            rows = question_rows if key == "open_questions" else db.execute(sql, dict(params, kind=kind)).fetchall()
             items, remaining = answer[key], section_bytes
             position = [wiki["id"], key, after, after_id]
             for row in rows[:HOME_LIMIT]:
                 if key == "open_questions":
                     item = _question_view(row)
+                    item.update(thread_count=counts.get(row["id"], 0),
+                                message_count=messages.get(row["id"], 0), unread_count=unread.get(row["id"], 0))
                 else:
                     item = {name: value for name, value in dict(row).items() if name != order_key}
                 size = len(_json(item).encode("utf-8")) + bool(items)
