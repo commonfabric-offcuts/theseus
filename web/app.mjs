@@ -2518,7 +2518,8 @@ function releaseTopArrivals(absorb = false, releaseReplyOrder = false) {
       saved.baseline = true;
       if (released.length) recordListArrivals(saved, released);
       restoreListAnchor(saved, { painted: true });
-      rememberListAnchor(true);
+      anchorWatch?.interaction.rebase();
+      rememberListAnchor();
     }
   }
 }
