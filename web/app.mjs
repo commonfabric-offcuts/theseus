@@ -8694,7 +8694,11 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
         }
         await refreshDirectory(true); return current();
       }
-      if (key === 'workspace_members') return refreshMembers({ view: read }, current);
+      if (key === 'workspace_members') {
+        const team = await refreshMembers({ view: read }, current);
+        if (team && current()) await topicKnowledge?.rereadNotePeople();
+        return team;
+      }
       if (key === 'dossier_draft') {
         const result = await registry.refreshSharedReply(topic.id, read, current, true);
         if (result?.retired && current() && inline?.presentation === result.presentation) {
@@ -8754,9 +8758,14 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
         const removal = await readRemoval(read, id);
         if (!current()) return false;
         learnMessageRemoval({ message_id: id, removal });
+        await topicKnowledge?.rereadNoteMentions(read, id);
         return true;
       }
-      if (key.startsWith('edit:')) return messageEdited(key, version, read, current);
+      if (key.startsWith('edit:')) {
+        const edited = await messageEdited(key, version, read, current);
+        if (edited !== false && current()) await topicKnowledge?.rereadNoteMentions(read, key.slice('edit:'.length));
+        return edited;
+      }
       // The edit session of one of the person's messages moved (docs/message-edit.md): another device may have taken it.
       if (key.startsWith('edit_session:')) {
         if (!messageEdit?.writing) return true;
@@ -8794,6 +8803,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
           }
         }
         if (key === 'topic' && done !== false && current()) {
+          await topicKnowledge?.rereadNoteMentions(read);
           const source = registry.current?.source;
           // Archival and legacy waits can change without an exact question act.
           // Read only the question in the open Reader, never unloaded history.
@@ -11895,11 +11905,17 @@ function closeTopicKnowledge(force = false) {
 function knowledgeControls(current) {
   return {
     current, pressHold, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
-    wikiWriting: { api, bootstrap, tell: (wiki, page, options) => {
-      if (current() && topic?.id === wiki.topic_id && !outcomeReached && !authorityReviewPending()) {
-        inline?.popWikiMessage(wiki, page, options);
-      }
-    } },
+    wikiWriting: {
+      api, bootstrap,
+      tell: (wiki, page, options) => {
+        if (current() && topic?.id === wiki.topic_id && !outcomeReached && !authorityReviewPending()) {
+          inline?.popWikiMessage(wiki, page, options);
+        }
+      },
+      watchNoteTopic: (id, changed) => live?.listen(event => {
+        if (topic?.id !== id && refreshesContent(event)) changed();
+      }),
+    },
     read: async (name, args, signal, whileBusy, readClass = 'foreground') => checkedView(
       await api.view(name, args, { readClass, signal, whileBusy }), bootstrap.instance_id),
     envelope: command => {

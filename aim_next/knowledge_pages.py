@@ -632,7 +632,7 @@ class WikiPages(WikiNotes, WikiFactLinks):
         def project(row):
             item = dict(row, names=names.get(row["fact_id"], []), validation_status=_validation_status(row))
             del item["marked_names"], item["confirmed_by"], item["wrong_by"], item["field_key"]
-            if pinned is not True or not item["unchecked"]:
+            if not item["unchecked"] or (not wiki_page and pinned is not True):
                 del item["unchecked"]
             cardinality = item.pop("field_cardinality")
             if (wiki_page and item["kind"] == "question" and item["state"] == "current"
@@ -744,6 +744,9 @@ class WikiPages(WikiNotes, WikiFactLinks):
 
     def _view_knowledge_page_discussion_counts(self, db, actor, args):
         page = self._wiki_frame_page(db, actor, args.get("wiki_id"), args.get("page_id"))
+        disputed = args.get("disputed", False)
+        if type(disputed) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Disputed must be true or false")
         refs = args.get("refs")
         limit = LIMITS["knowledge_subject_refs"]
         if not isinstance(refs, list) or len(refs) > limit:
@@ -751,8 +754,8 @@ class WikiPages(WikiNotes, WikiFactLinks):
         refs = list(dict.fromkeys(_identifier(ref, "fact ref") for ref in refs))
         readable = [row[0] for row in db.execute(
             "SELECT f.id FROM json_each(?) requested CROSS JOIN knowledge_facts f ON f.id=requested.value "
-            "WHERE f.about=? AND f.workspace_id=? AND f.state='current'",
-            (json.dumps(refs), page["id"], page["workspace_id"]),
+            "WHERE f.about=? AND f.workspace_id=? AND f.state IN ('current',?)",
+            (json.dumps(refs), page["id"], page["workspace_id"], "wrong" if disputed else "current"),
         )] if refs else []
         threads = fact_thread_counts(db, actor, page["workspace_id"], readable)
         messages, unread = discussion_counts(db, actor, page["topic_id"], page["workspace_id"], "fact", readable)
