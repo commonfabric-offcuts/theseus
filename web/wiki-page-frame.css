@@ -544,6 +544,27 @@
 }
 .topic-knowledge .wiki-question-tools > .wiki-control:hover:enabled { text-decoration: underline; text-underline-offset: .2em; }
 .topic-knowledge .wiki-question-tools > .wiki-control:is(:disabled, [aria-label="Question actions"]) { color: var(--knowledge-muted); }
+.topic-knowledge .wiki-question-answer {
+  min-width: 0;
+  max-width: 100%;
+  text-align: start;
+  font-weight: 400;
+}
+/* The answer reads as the page does, as on a research Home; only its label is small and coloured. */
+.topic-knowledge :is(.wiki-question-tools, .wiki-question-choices) > .wiki-question-answer {
+  color: var(--knowledge-ink);
+  font: 400 1rem / 1.5 var(--knowledge-serif);
+}
+.wiki-question-answer strong { color: var(--knowledge-accent); font: 650 .75rem / 1 system-ui, sans-serif; }
+.wiki-question-answer[data-contested] strong { color: var(--knowledge-amber); }
+.wiki-question-answer-words {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .wiki-question-save { display: flex; gap: .4rem; margin-inline-start: auto; }
 .wiki-question-controls :is(.knowledge-status, .wiki-question-choices) { flex: 1 0 100%; }
 .wiki-question-controls .knowledge-status:empty { display: none; }
