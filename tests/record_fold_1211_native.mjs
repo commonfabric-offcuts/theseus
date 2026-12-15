@@ -97,6 +97,7 @@ try {
         const typed = await look();
         assert.equal(typed.field?.value, 'Keep this draft in place. ');
         assert.ok(Math.abs(typed.field.top - held.field.top) <= 12, 'typing only moves the viewport to expose the caret');
+        await page.mouse.move(Math.round(width / 2), 240);
         await page.mouse.wheel(0, 60);
         await page.waitForFunction(y => scrollY !== y, typed.y);
         assert.equal((await look()).pad, 0, 'one page scroll leaves no writing room behind');

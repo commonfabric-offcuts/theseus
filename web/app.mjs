@@ -3428,7 +3428,7 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
   if (acted) {
     const end = Math.max(0, document.documentElement.scrollHeight - innerHeight);
     const extra = short > 0 ? short : window.scrollY + moved - end;
-    if (extra > 0) {
+    if (extra > .5) {
       const side = short > 0 ? 'padding-top' : 'padding-bottom';
       const padding = parseFloat(getComputedStyle(list).getPropertyValue(side)) || 0;
       keep(list, side, `${padding + extra}px`);
@@ -3436,7 +3436,7 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
     return position() - top;
   }
   const home = $('new-message-sheet'), resting = home.parentElement === list && !home.open && home.contains(hold);
-  if (!(short > 0) || !resting && !list.contains(hold) && !(list.compareDocumentPosition(hold) & Node.DOCUMENT_POSITION_FOLLOWING)) return moved;
+  if (!(short > .5) || !resting && !list.contains(hold) && !(list.compareDocumentPosition(hold) & Node.DOCUMENT_POSITION_FOLLOWING)) return moved;
   const [room, side] = resting ? [home, '--hold-room'] : [list, list.contains(hold) ? 'padding-top' : 'padding-bottom'];
   keep(room, side, `${short}px`);
   return position() - top;
