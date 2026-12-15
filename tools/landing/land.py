@@ -10,6 +10,7 @@ KIT = Path(__file__).resolve().parent
 sys.path.insert(0, str(KIT))
 import config, decisions, execution_compare, github_commands, land_detached, runner_visible  # noqa: E402
 import startup_archive_carry  # noqa: E402
+from core_reads import retry_busy_read  # noqa: E402
 from github_commands import run  # noqa: E402
 from shipping_instance import configured_instance, select_instance  # noqa: E402
 from turn_boundary import wait_boundary  # noqa: E402
@@ -55,8 +56,16 @@ def read_merge(merge):
 def remote_base():
     return github_git(WT, 'ls-remote', REMOTE, 'refs/heads/'+BRANCH).split()[0]
 
+def read_core(*args):
+    argv = CLI + list(args)
+    result = retry_busy_read(lambda: subprocess.run(argv, capture_output=True, text=True))
+    if result.returncode:
+        raise github_commands.CommandFailed(argv, result)
+    return result.stdout
+
 def item(name):
-    raw = run(CLI+['item',WORKSPACE,str(ITEMS[0])]); (OUT/name).write_text(raw)
+    raw = read_core('item', WORKSPACE, str(ITEMS[0]))
+    (OUT/name).write_text(raw)
     return json.JSONDecoder().raw_decode(raw)[0]['item']
 
 def require_offer(observed):
@@ -115,7 +124,7 @@ def before_merge(attempt):
     carry_read = None
     if not REUSE_COMBINE and not (observed.get('piece') or {}).get('freeze') and 'carry_read' in SPEC:
         ref = SPEC['carry_read']
-        raw = run(CLI + ['read', ref['topic'], '--after', str(ref['seq'] - 1), '--limit', '1'])
+        raw = read_core('read', ref['topic'], '--after', str(ref['seq'] - 1), '--limit', '1')
         carry_read = decisions.message_from_read([json.loads(line) for line in raw.splitlines() if line.strip()],
                                                  ref['id'])
     authority = decisions.merge_authority(SPEC, observed, REUSE_COMBINE, carry_read)
@@ -194,7 +203,7 @@ try:
             assert not merge_record.exists(), 'The saved group merge no longer matches GitHub'
             read_group_offer()
     assert remote_base() == (group_resume_merge or BASE)
-    latest = json.loads(run(CLI+['releases','--limit','1']))['items'][0]
+    latest = json.loads(read_core('releases', '--limit', '1'))['items'][0]
     assert latest['release']==RELEASE-1 and latest['commit']==BASE, latest
     if not GROUP_ORDINARY:
         pr=read_pr()
