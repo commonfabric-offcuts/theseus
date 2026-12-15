@@ -101,7 +101,7 @@ class Questions(AskReview):
 
     def _read_question(self, db, actor, message_id):
         from .ask_choice_views import ask_rows
-        from .stale_asks import card_checks
+        from .stale_asks import ask_actions_available, card_checks
         question = self._question_value(db, actor, message_id)
         if question is not None:
             rows = ask_rows(db, actor, message_id, question["waiting_on"])
@@ -109,10 +109,7 @@ class Questions(AskReview):
                 question["choice_rows"] = rows
             message = db.execute("SELECT id,topic_id,author_id,go_ahead FROM messages WHERE id=?", (message_id,)).fetchone()
             if self._actor_kind(db, message["author_id"]) == "agent":
-                topic = db.execute("SELECT archived,replaced_by,workspace_id FROM topics WHERE id=?",
-                                   (message["topic_id"],)).fetchone()
-                can_act = (not topic["archived"] and topic["replaced_by"] is None
-                           and self._closed(db, topic["workspace_id"]) is None and self._actor_kind(db, actor) == "human")
+                can_act = ask_actions_available(db, actor, message["topic_id"])
                 checks = card_checks(db, actor, message, question, can_act)
                 if checks:
                     question["checks"] = checks

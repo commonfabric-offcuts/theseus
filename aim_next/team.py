@@ -907,7 +907,7 @@ class Team(TeamOutputs):
                 continue
             checked = checking_records(db, actor, {ask_id})
             prior = checked.get(ask_id)
-            if prior is not None and not check_confirmations(db, checked):
+            if prior is not None and not stale_asks.may_check_again(db, prior, ask["author_id"]):
                 return dict(prior, ask_id=ask_id, changed=False), []
             break
         else:
@@ -931,6 +931,11 @@ class Team(TeamOutputs):
                                   "reply_without_quote": "The reader requested a check on the whole Ask."})
         posted, affected = self._publish(db, actor, envelope["operation_id"], ask["topic_id"], snapshot,
                                          supersede_questions=False, message_id=question_id)
+        if prior is not None and not check_confirmations(db, checked):
+            topic = self._topic(db, actor, ask["topic_id"])
+            closed = stale_asks.close_check_question(self, db, topic, actor, prior["question_id"])
+            if closed is not None:
+                self._question_changed(db, actor, closed, topic["version"])
         marker = {"question_id": posted["message_id"], "checked_ms": checked_ms}
         db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                    (checking_key(actor, ask_id), _json(marker)))

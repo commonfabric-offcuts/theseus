@@ -810,8 +810,8 @@ tooltip “Still needed?” and the accessible name “Ask if still needed”.
 `for_you.check` takes target `{ask_id}` and empty arguments. A person can
 check any public Ask in a dossier that still waits on them. One transaction
 posts a question back to the asker and records a marker for the reader and
-the original Ask. A repeat of the same operation keeps its receipt. Another press while the
-check is unanswered reuses the marker and question ID.
+the original Ask. A repeat of the same operation keeps its receipt. Another press before
+the asker replies publicly reuses the marker and question ID.
 The check quotes the original Ask and gives copyable commands for keeping it
 with a one-line reason or withdrawing it. The original Ask continues waiting
 on that reader during the check. An ordinary reply that
@@ -846,7 +846,10 @@ question and replaces the marker in the same transaction.
 Core closes the original Ask for that reader after an hour of silence from
 the asker. It also closes the check and tells the asker what happened. A
 public reply to the check stops the clock, including a question back or a
-partial reply. Pull back and an answer to the original Ask also stop it.
+partial reply. A reply removed before the deadline leaves the clock running.
+After a question back or a partial reply, the reader can check again if the
+original Ask still waits on them. Pull back and an answer to the original
+Ask also stop the clock.
 After downtime Core gives the asker a full hour again. Checks already open
 before this behavior was released keep their existing state. A silent close
 applies no default, records no answer, and leaves any other person's wait in

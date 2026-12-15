@@ -7,8 +7,9 @@ from heapq import nsmallest
 
 from .contract import LIMITS, READABLE, Refusal, _identifier, _json
 from .outcome_asks import record_ask
+from .outcome_end import ENDED
 from .query_links import query_link
-from .removal import value as removal_value
+from .removal import ACTIVE, value as removal_value
 from .standing_conversation import is_conversation
 
 
@@ -31,6 +32,28 @@ def silence_closed(db, ask, reader):
     return json.loads(row[0]) if row else None
 
 
+def ask_actions_available(db, actor, topic):
+    return db.execute(
+        "SELECT 1 FROM topics t JOIN workspaces w ON w.id=t.workspace_id "
+        "JOIN actors a ON a.id=:actor AND a.enabled=1 AND a.kind='human' "
+        "WHERE t.id=:topic AND NOT t.archived AND t.replaced_by IS NULL AND " + READABLE +
+        " AND NOT EXISTS (SELECT 1 FROM outcome_reached WHERE workspace_id=w.id) AND NOT (" + ENDED + ")",
+        {"actor": actor, "topic": topic},
+    ).fetchone() is not None
+
+
+def _public_check_reply(db, question, author):
+    return db.execute(
+        "SELECT 1 FROM messages m INDEXED BY message_reply_links "
+        "WHERE m.reply_to=? AND m.author_id=? AND m.private_to IS NULL AND " + ACTIVE + " LIMIT 1",
+        (question, author),
+    ).fetchone() is not None
+
+
+def may_check_again(db, marker, author):
+    return marker.get("clock_stopped", False) or _public_check_reply(db, marker["question_id"], author)
+
+
 def open_check(db, ask, author, reader, can_act):
     from .blocking import first_line
     from .for_you_checks import check_confirmations, checking_records
@@ -41,10 +64,12 @@ def open_check(db, ask, author, reader, can_act):
     marker = checked.get(ask)
     if marker is None:
         return {"reader_id": reader, "author_id": author, "can_check": True} if can_act else None
-    row = {"reader_id": reader, "author_id": author, **marker}
+    row = {"reader_id": reader, "author_id": author, "question_id": marker["question_id"],
+           "checked_ms": marker["checked_ms"]}
     confirmation = check_confirmations(db, checked).get(ask)
     if confirmation is None:
         row["can_pull_back"] = can_act
+        row["can_check"] = can_act and may_check_again(db, marker, author)
         return row
     row["confirmed_ms"], seq = confirmation
     row["can_check"] = can_act
@@ -88,7 +113,6 @@ def card_checks(db, actor, message, question, can_act):
 def cover_closures(db, actor, root, archived):
     from .blocking import first_line
     from .message_edit import current_words, revision, withheld
-    from .removal import ACTIVE
     from .stacks import StackRoots
 
     key = CLOSED_ROOT + _json(root) + ":"
@@ -97,19 +121,27 @@ def cover_closures(db, actor, root, archived):
         "FROM metadata i CROSS JOIN metadata c ON c.key=i.value "
         "JOIN messages m ON m.id=json_extract(c.value,'$.ask_id') "
         "WHERE i.key>=? AND i.key<? AND m.private_to IS NULL AND " + ACTIVE +
+        " AND NOT EXISTS (SELECT 1 FROM message_withdrawals x WHERE x.message_id=m.id) "
         " ORDER BY i.key DESC", (key, key[:-1] + ";")).fetchall()
     if not records:
         return []
     roots = StackRoots(db, actor)
     rows = []
+    availability = {}
     for ask in records:
         if withheld(ask["id"]) or roots.root(ask["id"]) != root:
             continue
         closed = json.loads(ask["value"])
         words = current_words(db, ask["id"], shape=first_line)[0]
+        can_reply = False
+        if not archived and actor == closed["reader_id"]:
+            topic = ask["topic_id"]
+            if topic not in availability:
+                availability[topic] = ask_actions_available(db, actor, topic)
+            can_reply = availability[topic]
         rows.append({"ask": dict(id=ask["id"], topic_id=ask["topic_id"], sent_ms=ask["sent_ms"],
                                  revision=ask["revision"], body=words),
-                     "check": closed_check(db, actor, ask, closed, not archived)})
+                     "check": closed_check(db, actor, ask, closed, can_reply)})
     return rows
 
 
@@ -127,7 +159,7 @@ def next_due(db):
 
 
 def _due_check(store, db, entry):
-    from .for_you_checks import checking_records
+    from .for_you_checks import checking_key, checking_records
 
     reader, ask_id = entry["reader"], entry["ask_id"]
     marker = checking_records(db, reader, {ask_id}).get(ask_id)
@@ -138,10 +170,9 @@ def _due_check(store, db, entry):
     ask = db.execute("SELECT * FROM messages WHERE id=?", (ask_id,)).fetchone()
     if ask is None:
         return None
-    if db.execute(
-            "SELECT 1 FROM messages INDEXED BY message_reply_links "
-            "WHERE reply_to=? AND author_id=? AND private_to IS NULL LIMIT 1",
-            (entry["question_id"], ask["author_id"])).fetchone():
+    if _public_check_reply(db, entry["question_id"], ask["author_id"]):
+        db.execute("UPDATE metadata SET value=? WHERE key=?",
+                   (_json(dict(marker, clock_stopped=True)), checking_key(reader, ask_id)))
         return None
     try:
         topic = store._topic(db, reader, ask["topic_id"])
@@ -156,6 +187,15 @@ def _due_check(store, db, entry):
     return ask, topic, marker
 
 
+def close_check_question(store, db, topic, actor, question_id):
+    question = db.execute("SELECT * FROM messages WHERE id=?", (question_id,)).fetchone()
+    if (question is None or store._question_closed(db, question_id)
+            or store._withdrawal_value(db, question_id) or removal_value(db, question_id)):
+        return None
+    store._close_question(db, actor, topic, question, "resolved")
+    return question
+
+
 def _close_for_reader(store, db, topic, ask, marker, reader, now):
     from .health import HEALTH_ACTOR
     from .stacks import StackRoots
@@ -167,7 +207,7 @@ def _close_for_reader(store, db, topic, ask, marker, reader, now):
     root = StackRoots(db, reader).root(ask["id"])
     db.execute("INSERT INTO metadata VALUES (?,?),(?,?)", (key, _json(closed),
         CLOSED_ROOT + _json(root) + f":{now:019d}:" + key, key))
-    if len(members) == 1:
+    if all(silence_closed(db, ask["id"], member) for member in members):
         store._close_question(db, HEALTH_ACTOR, topic, ask, "resolved")
     else:
         store._set_linked_wait(db, reader, ask["id"], False, by=HEALTH_ACTOR)
@@ -177,10 +217,7 @@ def _close_for_reader(store, db, topic, ask, marker, reader, now):
         else:
             store._topic_ask_answered(db, topic, reader, ask)
 
-    check = db.execute("SELECT * FROM messages WHERE id=?", (marker["question_id"],)).fetchone()
-    if (check is not None and store._question_closed(db, check["id"]) is None
-            and not store._withdrawal_value(db, check["id"]) and not removal_value(db, check["id"])):
-        store._close_question(db, HEALTH_ACTOR, topic, check, "resolved")
+    check = close_check_question(store, db, topic, HEALTH_ACTOR, marker["question_id"])
     store._sync_blocked_piece_for_message(db, ask["id"], now=now)
     store._sync_linked_attention(db, topic, reader)
     version = store._touch_topic(db, topic)

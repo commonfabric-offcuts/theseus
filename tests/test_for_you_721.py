@@ -488,6 +488,13 @@ class ForYouCase(ReaderCase):
         with patch("time.time", return_value=(now + 0.25) / 1000):
             return self.store.settle_health_due(due)
 
+    def ask_two_people(self, topic="t1"):
+        readers = ["owner", "other-reader"]
+        return self.post("Which gate?", topic, intent="ask", addressees=readers,
+                         ask_wait={"root_id": None, "cover_revision": 0, "questions": [
+                             {"actor_id": reader, "text": "Which gate?", "options": ["East", "West"],
+                              "default": "Wait", "reason": None} for reader in readers]})
+
     def test_silent_check_closes_the_ask_and_the_check_without_an_answer(self):
         ask = self.ask("Which gate?", go_ahead=True)
         marker = self.committed(self.check_ask(ask))
@@ -516,11 +523,7 @@ class ForYouCase(ReaderCase):
 
     def test_silent_close_only_ends_one_readers_wait_even_for_an_old_ask(self):
         self.participation("other-reader", True)
-        readers = ["owner", "other-reader"]
-        ask = self.post("Which gate?", intent="ask", addressees=readers,
-                        ask_wait={"root_id": None, "cover_revision": 0, "questions": [
-                            {"actor_id": reader, "text": "Which gate?", "options": ["East", "West"],
-                             "default": "Wait", "reason": None} for reader in readers]})
+        ask = self.ask_two_people()
         self.ask("Another Ask to owner")
         marker = self.committed(self.check_ask(ask))
         self.sql("DELETE FROM ask_cover_links WHERE ask_id=? AND actor_id='owner'", (ask,))
@@ -532,7 +535,92 @@ class ForYouCase(ReaderCase):
                                     expected={"message_revision": 1}, actor="other-reader"))
         reply = self.post("East anyway", actor="owner", reply_to=ask, intent="tell", addressees=["agent-a"])
         self.assertEqual(self.source({"kind": "message", "id": reply})["reply_to"], ask)
-        self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["waiting_on"], [])
+        final = self.source({"kind": "message", "id": ask})["question"]
+        self.assertEqual((final["state"], final["waiting_on"]), ("answered", []))
+
+    def test_removing_answer_anyway_preserves_silent_closure_in_topic_and_conversation(self):
+        self.participation("other-reader", True)
+        conversation = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
+                                    target={"workspace_id": "w1"}, expected={"workspace_revision": version}))
+        for topic in ("t1", conversation):
+            with self.subTest(topic=topic):
+                ask = self.ask_two_people(topic)
+                self.settle_check(self.committed(self.check_ask(ask)))
+                for kind in ("message.unsend", "message.retract"):
+                    reply = self.post("East anyway", topic, actor="owner", reply_to=ask, intent="tell", addressees=["agent-a"])
+                    self.committed(self.command(kind, target={"message_id": reply}))
+                    self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE ask_message_id=?", (ask,)),
+                                     [("other-reader",)])
+                    self.assertEqual(self.sql("SELECT actor_id FROM conversation_waits WHERE ask_id=? AND actor_id='owner'",
+                                              (ask,)), [])
+                self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["waiting_on"], ["other-reader"])
+
+    def test_silence_for_all_recipients_closes_the_ask_without_recording_answers(self):
+        self.participation("other-reader", True)
+        ask = self.ask_two_people()
+        first = self.committed(self.check_ask(ask))
+        second = self.committed(self.check_ask(ask, actor="other-reader"))
+        self.settle_check(first)
+        self.settle_check(second)
+        final = self.source({"kind": "message", "id": ask})["question"]
+        self.assertEqual((final["state"], final["by"], final["waiting_on"]), ("resolved", "theseus", []))
+        self.assertEqual({row["reader_id"] for row in final["checks"]}, {"owner", "other-reader"})
+        self.assertEqual(self.sql("SELECT * FROM answer_receipts WHERE message_id=?", (ask,)), [])
+
+    def test_a_removed_reply_before_the_deadline_does_not_stop_silent_closure(self):
+        for removal in ("unsent", "retracted"):
+            with self.subTest(removal=removal):
+                ask = self.ask("Still needed after " + removal + "?")
+                marker = self.committed(self.check_ask(ask))
+                reply = self.post("Please keep it.", reply_to=marker["question_id"], intent="tell", addressees=["owner"])
+                # Seed a removal record for an agent reply. People already have
+                # retraction verbs, while agents currently edit or withdraw.
+                self.sql("INSERT INTO message_removals VALUES (?,?,?,?,?)",
+                         (reply, removal, "agent-a", marker["checked_ms"] + 1, "fixture-remove-" + removal))
+                self.settle_check(marker)
+                self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["state"], "resolved")
+
+    def test_closed_cover_asks_follow_withdrawal_and_read_only_topic_state(self):
+        self.participation("other-reader", True)
+        ask = self.ask_two_people()
+        self.settle_check(self.committed(self.check_ask(ask)))
+        self.committed(self.command("message.withdraw", target={"message_id": ask}, actor="agent-a"))
+        cover = self.store.view("owner", "dossier_cover", {"message_id": ask})["cover"] or {}
+        self.assertNotIn("closed_asks", cover)
+
+        ask = self.ask("Should we choose a gate?")
+        self.settle_check(self.committed(self.check_ask(ask)))
+
+        def actionable():
+            cover = self.store.view("owner", "dossier_cover", {"message_id": ask})["cover"]
+            return cover["closed_asks"][0]["check"].get("can_reply", False)
+
+        replacement = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
+        self.assertTrue(actionable())
+        self.sql("UPDATE topics SET replaced_by=? WHERE id='t1'", (replacement,))
+        self.assertFalse(actionable())
+        self.sql("UPDATE topics SET replaced_by=NULL WHERE id='t1'")
+        self.assertTrue(actionable())
+        self.sql("INSERT INTO outcome_reached VALUES ('w1','Reached','[]','owner',1)")
+        self.assertFalse(actionable())
+
+    def test_a_partial_reply_stops_the_clock_and_allows_a_fresh_check(self):
+        topic = self.conversation("w2")
+        ask = self.ask("Can we use the earlier gate?", topic=topic)
+        marker = self.committed(self.check_ask(ask))
+        self.post("I'm checking the schedule.", topic, reply_to=marker["question_id"],
+                  intent="tell", addressees=["owner"], part=True)
+        self.settle_check(marker)
+        checked = self.source({"kind": "message", "id": ask})["question"]["checks"][0]
+        self.assertTrue(checked["can_check"])
+        self.assertNotIn("confirmed_ms", checked)
+        second = self.committed(self.check_ask(ask))
+        self.assertNotEqual(second["question_id"], marker["question_id"])
+        self.assertEqual(self.source({"kind": "message", "id": marker["question_id"]})["question"]["state"], "resolved")
+        self.settle_check(second)
+        self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["state"], "resolved")
 
     def test_question_back_pullback_and_answer_at_minute_59_each_stop_the_clock(self):
         for keeps in ("question back", "pull back", "answer"):
@@ -557,6 +645,16 @@ class ForYouCase(ReaderCase):
                     self.assertIsNone(stale_asks.silence_closed(db, ask, "owner"))
                 state = self.source({"kind": "message", "id": ask})["question"]["state"]
                 self.assertEqual(state, "answered" if keeps == "answer" else "waiting")
+                if keeps == "question back":
+                    checked = self.source({"kind": "message", "id": ask})["question"]["checks"][0]
+                    self.assertTrue(checked["can_check"])
+                    self.assertNotIn("confirmed_ms", checked)
+                    with patch("time.time", return_value=(marker["checked_ms"] + stale_asks.HOUR_MS + 1) / 1000):
+                        renewed = self.committed(self.check_ask(ask))
+                    self.assertTrue(renewed["changed"])
+                    self.assertNotEqual(renewed["question_id"], marker["question_id"])
+                    self.settle_check(renewed)
+                    self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["state"], "resolved")
 
     def test_late_clock_grants_a_new_hour_and_legacy_markers_keep_waiting(self):
         legacy = self.ask("An older check")
