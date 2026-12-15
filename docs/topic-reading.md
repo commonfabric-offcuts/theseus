@@ -542,12 +542,14 @@ The current phone header reserves no pinned-bar space.
 
 ## New arrivals above the reading place (785)
 
-At document top, an outside arrival that would enter between the visible
-header and the card being read waits behind the existing New above marker.
-Its real card stays connected but hidden, outside dossier layout; its record
-still contributes to header New and Only new. Nothing in view moves. The
-marker draws it and takes the reader to it. Scrolling until the insertion
-point is above the window draws it through the same reading hold. A deliberate
+While any of the topic header or cover is visible, incoming messages keep the
+feed in its current order and leave the page scroll position unchanged, even
+with a dossier hovered or focused. A new dossier waits outside the visible
+feed. A reply to a dossier already in the feed appears in that dossier and
+keeps its earlier place. New above counts the unseen arrivals waiting to move
+up. Clicking it restores the saved order and lands on the first offered
+message in that order. Scrolling past the header or cover restores the order
+while keeping the content being read in place. A deliberate
 view change draws it explicitly at its destination: opening a message,
 a confirmed own send to this topic, New, either More, or feed navigation.
 Feed navigation keys draw it only with focus in the feed, outside writing,
