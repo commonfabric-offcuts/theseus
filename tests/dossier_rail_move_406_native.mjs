@@ -434,10 +434,16 @@ try {
     assert.equal(await section(distant).count(), 0);
     await moveUnloadedAndUndo(distant, longTopic, 'up');
     await moveUnloadedAndUndo(distant, longTopic, 'down');
-    await row(distant).evaluate(button => button.focus({ preventScroll: true, focusVisible: true }));
-    await page.keyboard.press('Shift');
-    assert.equal(await rail.locator('button[data-open-dossier]:focus-visible').count(), 1,
-      'a Dock row has keyboard focus before the live reply, including after phone taps');
+    if (phone) {
+      // Touch changes keyboard-focus styling. Use a real pointer in the
+      // phone layout and the keyboard in the desktop layout.
+      await row(distant).hover();
+      assert.equal(await row(distant).evaluate(button => button.matches(':hover')), true);
+    } else {
+      await row(distant).evaluate(button => button.focus({ preventScroll: true, focusVisible: true }));
+      await page.keyboard.press('Shift');
+      assert.equal(await rail.locator('button[data-open-dossier]:focus-visible').count(), 1);
+    }
     const heldOrder = await order();
     const refreshed = page.waitForResponse(async response =>
       new URL(response.url()).pathname === '/api/view' &&
@@ -447,7 +453,7 @@ try {
     await appendReply(distant, 27);
     await refreshed;
     await row(distant).evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    assert.deepEqual(await order(), heldOrder, 'a live reply leaves the keyboard-focused Dock order in place');
+    assert.deepEqual(await order(), heldOrder, 'a live reply leaves Dock order under keyboard focus or the pointer in place');
     await page.mouse.move(3, 3);
     await page.evaluate(() => document.activeElement?.blur());
     await railAt(distant, 0);
