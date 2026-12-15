@@ -337,8 +337,12 @@ test('read failure classification retains typed errors including bootstrap and c
   assert.equal(fresh.readFailure({ error: { code: 'FUTURE_NONRETRYABLE' } }).kind, 'diagnostic');
   assert.equal(fresh.readFailure(new AttemptError('unreadable', 200)).kind, 'diagnostic');
   assert.equal(fresh.readFailure(new AttemptError('offline')).kind, 'retry');
-  for (const words of ['signal is aborted without reason', 'The operation was aborted.']) {
-    const cancelled = fresh.readFailure(new DOMException(words, 'AbortError'));
+  for (const error of [
+    new DOMException('signal is aborted without reason', 'AbortError'),
+    new Error('The operation was aborted.'),
+    Object.assign(new Error('Legacy browser cancellation'), { code: 20 }),
+  ]) {
+    const cancelled = fresh.readFailure(error);
     assert.deepEqual([cancelled.kind, cancelled.message], ['retry', ''], 'a cancelled read is asked again quietly');
   }
 });

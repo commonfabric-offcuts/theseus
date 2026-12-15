@@ -35,7 +35,7 @@ try {
     await press(page.getByRole('tab', { name: /^Knowledge/ }));
     await press(page.getByRole('button', { name: 'Harbor records', exact: true }));
     const frame = page.locator('.wiki-page-frame');
-    const openHarbor = frame.getByRole('button', { name: /^Main Harbor/ });
+    const openHarbor = frame.getByRole('link', { name: /^Main Harbor/ });
     await openHarbor.waitFor();
     assert.ok(!reads.some(({ name, args }) =>
       ['knowledge_page', 'knowledge_wiki_sections', 'knowledge_page_destination'].includes(name) ||

@@ -745,6 +745,14 @@ def main():
                 attached.append({"id": media_id})
             return attached
 
+        def wiki_document_fact(key, page, title, sources):
+            fact = command("knowledge.add", key + "-fact", {
+                "subject": title, "words": title, "sources": sources,
+            }, {"topic_id": "t1"})["result"]
+            return command("knowledge.place", key + "-place", {
+                "page_id": page, "field": title, "section": "About",
+            }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+
         def agent_message(request):
             operation = request["operation_id"]
             # The person may write one too, so their own message is drawn, or
@@ -1881,6 +1889,39 @@ def main():
                                           unplaced_mention=extra["fact_id"])
                         if request.get("project_status"):
                             answer.update(project_page=pages["Project"], plant_page=pages["Plant"])
+                        if request.get("documents"):
+                            page = pages["Project"]
+                            files = published("wiki-documents", [
+                                {"name": "Signed quote.pdf", "pdf": "%PDF-1.4\n%%EOF\n"},
+                                {"name": "January bill.png", "png": [120, 60]},
+                                {"name": "February bill.txt", "text": "February bill summary."},
+                                {"name": "City permit for the shore installation and inspection with every survey record.pdf",
+                                 "pdf": "%PDF-1.4\n%%EOF\n"},
+                                {"name": "Installation.zip", "text": "archive"},
+                                {"name": "Meter photo.png", "png": [120, 60]},
+                                {"name": "Warranty.pdf", "pdf": "%PDF-1.4\n%%EOF\n"},
+                                {"name": "Live survey.txt", "text": "Live survey observation."},
+                                {"name": "Z archive.txt", "text": "An archived survey observation."},
+                            ], actor)
+                            grouped = command("message.post", "wiki-documents-bills", {
+                                "body": "Two monthly bills.", "attachments": files[1:3],
+                            }, source)["result"]["message_id"]
+                            command("message.post", "wiki-documents-carrier", {
+                                "body": "Direct document citations.", "attachments": files[:1] + files[3:8],
+                            }, source)
+                            command("message.post", "wiki-documents-archive", {
+                                "body": "An archived document.", "attachments": files[8:],
+                            }, topic)
+                            note = command("knowledge.page_notes_open", "wiki-documents-notebook",
+                                           {}, {"page_id": pages["Place"]})["result"]["item_id"]
+                            quote = {"kind": "file", "ref": files[0]["id"]}
+                            bills = {"kind": "message", "ref": grouped, "label": "Power bills"}
+                            other_citations = [{"kind": "file", "ref": files[index]["id"]} for index in (3, 4, 5, 6, 8)]
+                            initial = [quote, bills, *other_citations, {"kind": "page", "ref": note, "label": "Field notebook"}]
+                            wiki_document_fact("wiki-document-recorded", page, "14 panels were signed for", initial)
+                            wiki_document_fact("wiki-document-signed", page, "Signed quote includes a meter", [quote])
+                            answer.update(documents_page=page, quote=quote["ref"], live_file=files[7]["id"],
+                                          archive_file=files[8]["id"], grouped_file=files[2]["id"])
                         if request.get("notes"):
                             agent = on_team("wiki-notes-tab")
                             page = pages["Project"]
@@ -2065,6 +2106,14 @@ def main():
                             }, {"topic_id": "t1"}, sender=worker)
                             assert asked["status"] == "committed", asked
                         answer = {"ok": True}
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_document_cite":
+                        answer = wiki_document_fact("wiki-document-live", request["page"], "A new survey is recorded",
+                                                    [{"kind": "file", "ref": ref} for ref in request["files"]])
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_document_remove":
+                        from aim_next import media_removal
+                        fixture = store()
+                        record = media_removal.plan(fixture, actor, {"media_ids": [request["file"]]})
+                        answer = media_removal.remove(fixture, actor, dict(record, operation_id=request["operation"]))
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_discuss":
                         answer = command("message.post", "wiki-paged-reply-" + request["fact_id"], {
                             "body": "Another participant added a discussion.",
