@@ -1461,7 +1461,7 @@ button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent
 .cover-ask-field {
   block-size:100%; min-block-size:0; resize:none; color:var(--ink); background:color-mix(in srgb, var(--accent) 9%, transparent);
 }
-.cover-ask-field:hover:not(:disabled) { border-color:color-mix(in srgb, var(--accent) 70%, var(--line)); }
+.cover-ask-field:hover:not(:disabled, :focus) { border-color:color-mix(in srgb, var(--accent) 70%, var(--line)); }
 .cover-ask-field:focus { border-color:var(--accent); }
 .cover-ask-field::placeholder { color:transparent; }
 .cover-ask-placeholder {
