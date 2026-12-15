@@ -1821,7 +1821,8 @@ def main():
                         subjects = [{"kind": "fact", "ref": fact["fact_id"]},
                                     {"kind": "file", "ref": file[0]["id"]}]
                         roots = [command("message.post", "wiki-unread-root-" + str(index), {
-                            "body": "A topic discussion about " + subject["kind"] + ".",
+                            "body": ("What does the project say about the " + subject["kind"] + "?"
+                                     if request.get("questions") else "A topic discussion about " + subject["kind"] + "."),
                             "subjects": [subject],
                         }, topic) for index, subject in enumerate(subjects)]
                         assert all(root["status"] == "committed" for root in roots), roots
@@ -1836,6 +1837,32 @@ def main():
                                   "fact_root": roots[0]["result"]["message_id"],
                                   "file_root": roots[1]["result"]["message_id"],
                                   "unrelated": unrelated["result"]["message_id"]}
+                        if request.get("questions"):
+                            loose = published("wiki-unread-standalone", [{"name": "Field notes.txt", "text": "Survey notes."}], actor)
+                            loose_carrier = command("message.post", "wiki-unread-loose-carrier", {
+                                "body": "The separate field notes.", "attachments": loose,
+                            }, topic)
+                            assert loose_carrier["status"] == "committed", loose_carrier
+                            loose_question = command("message.post", "wiki-unread-loose-question", {
+                                "body": "Where are the field notes kept?",
+                                "subjects": [{"kind": "file", "ref": loose[0]["id"]}],
+                            }, topic)
+                            assert loose_question["status"] == "committed", loose_question
+                            answer["loose_root"] = loose_question["result"]["message_id"]
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_for_you_waits":
+                        worker = on_team("wiki-for-you-waits")
+                        for index in range(2):
+                            text = "When can you review the survey " + str(index + 1) + "?"
+                            asked = command("message.post", "wiki-for-you-wait-" + str(index), {
+                                "body": text, "intent": "ask", "addressees": [actor],
+                                "divergence_reason": "This question has its own survey.",
+                                "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [
+                                    {"actor_id": actor, "text": text, "options": ["Now", "Tomorrow"],
+                                     "default": "Tomorrow", "reason": None},
+                                ]},
+                            }, {"topic_id": "t1"}, sender=worker)
+                            assert asked["status"] == "committed", asked
+                        answer = {"ok": True}
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_discuss":
                         answer = command("message.post", "wiki-paged-reply-" + request["fact_id"], {
                             "body": "Another participant added a discussion.",
