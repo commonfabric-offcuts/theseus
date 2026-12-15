@@ -19,7 +19,7 @@ import time
 import uuid
 
 from .authority import AuthorityError
-from .contract import LIMITS, Refusal, StoreError
+from .contract import LIMITS, Refusal, StoreError, _identifier
 from .effects_watch import NativeWatch, WatchError, WatchStopped
 from .topic_state import STATES
 from .profile import ProfileError, load_profile
@@ -2185,7 +2185,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         lines.extend([
             "Fill in the choices and the default, then write one question on stdin.",
             "%s --asks %s --option '' --option '' --default \"I'll wait.\" -" % (example, shlex.quote(options.asks)),
-            'What happens if nobody answers? If you\'ll wait, say "I\'ll wait."',
+            "Use the default to say what happens if nobody answers. Leave the choice to the person.",
+            'If you\'ll wait, say "I\'ll wait."',
             "Asking more than one thing? Send each as its own reply with its own --exchange label.",
             "The person can always press Other… and write their own answer.",
             'Use --open-answer "REASON" when only the person can supply the answer, such as a name or number.',
@@ -2329,6 +2330,15 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         ids = list(dict.fromkeys(addressees))
         if len(ids) > LIMITS["recipients"]:
             self.refuse("TOO_MANY_RECIPIENTS", "Recipients exceed the limit. Nothing was sent.")
+        if check_recipients:
+            guidance = ("--decide takes person IDs." if self.options.decide is not None
+                        else "--asks takes person or agent IDs.")
+            for identity in ids:
+                try:
+                    _identifier(identity, "recipient ID")
+                except Refusal:
+                    self.refuse("INVALID_RECIPIENT", guidance + " Use IDs of up to 200 characters without control characters."
+                                " Nothing was sent.")
         lookup = {"ids": ids}
         if not check_recipients:
             lookup["kind"] = "human"
@@ -2337,7 +2347,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             known = {member["id"] for member in members}
             unavailable = [identity for identity in ids if identity not in known]
             if unavailable:
-                self.refuse("INVALID_RECIPIENT", "--asks takes person or agent IDs. Unavailable recipients: "
+                self.refuse("INVALID_RECIPIENT", guidance + " Unavailable recipients: "
                             + ", ".join(unavailable) + ". Nothing was sent.")
         sender = getattr(self.options, "for_actor", None) or self.actor
         return [member["id"] for member in members if agent and member["kind"] == "human" and member["id"] in ids

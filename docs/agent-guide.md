@@ -15,7 +15,8 @@ Every example writes `aim-next` for the whole command with your own profile:
 ## Ask a person one question
 
 Give two to four choices and use `--default` to say what happens if nobody
-answers. The person can always press **Other…** and write their own answer.
+answers. Leave the choice to the person. They can always press **Other…**
+and write their own answer.
 
 ```sh
 aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner \

@@ -65,6 +65,7 @@ class AgentPostingCarryCase(ReaderCase):
         ])
         self.assertLess(lines.index(example), next(i for i, line in enumerate(lines) if "Other…" in line))
         self.assertLess(advice.index("Other…"), advice.index('--open-answer "REASON"'))
+        self.assertIn("Leave the choice to the person.", advice)
         self.assertIn('If you\'ll wait, say "I\'ll wait."', advice)
         self.assertIn("Send each as its own reply with its own --exchange label.", advice)
         filled = example.replace("PASSAGE", "Opening").replace("--option ''", "--option Summary", 1)
@@ -161,6 +162,19 @@ class AgentPostingCarryCase(ReaderCase):
                 self.assertIn("--asks takes person or agent IDs", advice)
                 self.assertIn("week, colour, scope", advice)
                 self.assertNotIn("GO_AHEAD_REQUIRED", advice)
+        for malformed in ("x" * 201, "week\tcolour"):
+            with self.subTest(length=len(malformed)):
+                code, _, advice = self.run_cli("reply", self.root(), "--asks", malformed,
+                                              "--quote", "Opening", "Which week?")
+                self.assertEqual(code, 2)
+                self.assertIn("INVALID_RECIPIENT", advice)
+                self.assertIn("--asks takes person or agent IDs", advice)
+        code, _, advice = self.run_cli("reply", self.root(), "--decide", "unknown",
+                                     "--option", "A", "--option", "B", "--default", "I'll wait.",
+                                     "--quote", "Opening", "Which week?")
+        self.assertEqual(code, 2)
+        self.assertIn("INVALID_RECIPIENT: --decide takes person IDs.", advice)
+        self.assertNotIn("--asks", advice)
         self.assertEqual((self.public(), self.sql("SELECT * FROM operations")), before)
 
     def test_cli_reports_only_the_unanswered_ask_it_replaces_on_send_and_retry(self):
