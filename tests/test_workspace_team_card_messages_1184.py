@@ -13,8 +13,10 @@ class TeamCardMessagesCase(ReaderCase):
     ask = for_you_fixture.ForYouCase.ask
     check_ask = for_you_fixture.ForYouCase.check_ask
     conversation = for_you_fixture.ForYouCase.conversation
+    cover = for_you_fixture.ForYouCase.cover
     for_you = for_you_fixture.ForYouCase.for_you
     post = for_you_fixture.ForYouCase.post
+    preview = for_you_fixture.ForYouCase.preview
     topic = card_fixture.CardReadCase.topic
 
     def cards(self, reader="owner", **scope):
@@ -72,6 +74,26 @@ class TeamCardMessagesCase(ReaderCase):
         }, target={"topic_id": "t1"}, actor="agent-a"))["message_id"]
         row, = self.cards()["items"][1]["latest"]
         self.assertEqual((row["message_id"], row["excerpt"]), (reply, "The agent's own words."))
+
+    def test_overflow_includes_scoped_previews_and_omits_shown_asks(self):
+        self.topic("t2")
+        self.ask("An older Ask in the other topic", topic="t2")
+        self.preview("Local preview", "Review the local preview")
+        self.preview("Other preview", "Review the other preview", topic="t2")
+        self.ask("Show this Ask from the other topic", topic="t2")
+        self.ask("Show this Ask from this topic")
+        checking = self.ask("Keep this under Checking", topic="t2")
+        self.committed(self.check_ask(checking))
+
+        no_asks, whole = self.cards(include_overflow=True)["items"]
+        _, local = self.cards(include_overflow=True, topic_id="t1")["items"]
+        _, other = self.cards(include_overflow=True, topic_id="t2")["items"]
+        self.assertEqual(whole["asks_you"], local["asks_you"])
+        self.assertEqual(whole["asks_you"]["count"], 3)
+        self.assertNotIn("more_for_you", no_asks)
+        self.assertEqual([whole["more_for_you"], local["more_for_you"], other["more_for_you"]], [3, 3, 3])
+        self.assertNotIn("more_for_you", self.cards()["items"][1])
+        self.assertEqual(self.cards(include_overflow=1)["error"]["code"], "INVALID_ARGUMENT")
 
     def edit_quoted_ask(self):
         cited = ("A long quoted passage with 🧭.\n\n" * 300).strip()

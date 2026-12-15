@@ -26,7 +26,7 @@ export function messagePaletteParts(items) {
     else if(key==='Copy Link')link=item;
     else if(key==='Mark read'||key==='Mark unread'){if(!marks.has('read'))marks.set('read',item);}
     else if(key==='star'||key==='aside'&&!item.showLabel)marks.set(key,item);
-    else if(keyItems.has(key))keys.push(item);
+    else if(keyItems.has(key)&&item.description===undefined)keys.push(item);
     else if(['Unsend','Retract','Delete'].includes(item.label))danger.push(item);
     else rows.push(item);
   }
@@ -52,7 +52,9 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor}) {
   const buttonFor=item=>{
     const button=makeButton(item,items.indexOf(item));button.dataset.menuKey=keyOf(item);
     button.dataset.menuLabel=item.label;button.dataset.menuKeys=item.keys??'';
-    button.setAttribute('aria-label',item.label);button.title=item.tooltip??item.label;return button;
+    button.setAttribute('aria-label',item.label);
+    if(item.description)button.setAttribute('aria-description',item.description);
+    button.title=item.tooltip??item.label;return button;
   };
   const separator=()=>{const node=element('div','palette-sep');node.setAttribute('role','separator');return node;};
   const marksRow=element('div','palette-marks'),markButtons=parts.marks.map(item=>{
