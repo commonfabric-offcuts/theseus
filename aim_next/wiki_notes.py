@@ -139,7 +139,8 @@ class WikiNotes:
 
     def _wiki_notes_revision(self, db, page):
         return db.execute(
-            'SELECT i.id,r.revision,r.author_id,r.operation_id,r.body,r.draft,r.deleted FROM memory_items i '
+            'SELECT i.id,r.revision,r.author_id,r.operation_id,r.body,r.draft,r.deleted,'
+            'json_array_length(r.attachments) AS attachment_count FROM memory_items i '
             'JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision '
             "WHERE i.id=? AND i.scope_kind='workspace' AND i.scope_id=?",
             (page['notes_page_id'], page['workspace_id']),
@@ -313,7 +314,7 @@ class WikiNotes:
         params = dict(page=page['id'], actor=actor, cursor=cursor, limit=limit + 1,
                       agent=self._actor_kind(db, actor) == 'agent')
         rows = db.execute(
-            'SELECT l.item_id,l.revision,substr(r.title,1,256) AS title '
+            'SELECT l.item_id,l.revision,substr(r.title,1,256) AS title,i.scope_kind,i.scope_id '
             'FROM page_links l INDEXED BY page_links_page CROSS JOIN memory_items i ON i.id=l.item_id '
             'CROSS JOIN memory_revisions r ON r.item_id=i.id AND r.revision=l.revision '
             "LEFT JOIN topics t ON i.scope_kind='topic' AND t.id=i.scope_id "
@@ -326,6 +327,7 @@ class WikiNotes:
         ).fetchall()
         return _bounded_page({'instance_id': self.instance_id, 'page_id': page['id']}, rows, limit,
                              lambda row: {'item_id': row['item_id'], 'title': row['title'],
+                                          'owner_scope': {'kind': row['scope_kind'], 'id': row['scope_id']},
                                           'source': {'kind': 'memory', 'id': row['item_id'],
                                                      'revision': row['revision']}},
                              'item_id')

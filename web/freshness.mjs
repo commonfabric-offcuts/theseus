@@ -1,5 +1,5 @@
 // Scoped read state only. This module owns no editor, operation or delivery.
-import { busyCode } from './api.mjs';
+import { busyCode, unreached } from './api.mjs';
 const copy = structuredClone;
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const integer = x => Number.isSafeInteger(x) && x >= 0;
@@ -18,7 +18,10 @@ export function supportsAdmission(bootstrap) {
 export function readFailure(value) {
   const error = value?.details?.error ?? value?.error ?? value;
   const code = error?.code, status = value?.status ?? 0;
-  const result = kind => ({ kind, code: code ?? 'READ_FAILED', message: busyCode(code) ? '' : error?.message ?? value?.message ?? 'The view could not be read.' });
+  // A browser's own AbortError carries code 20, and Chrome's says "signal is aborted without reason".
+  // A cancelled read is asked again, and says nothing.
+  const cancelled = value?.name === 'AbortError';
+  const result = kind => ({ kind, code: code ?? 'READ_FAILED', ...(unreached(value) ? { unreached: true } : {}), message: cancelled || busyCode(code) ? '' : error?.message ?? value?.message ?? 'The view could not be read.' });
   if (['AUTHORITY_CHANGED', 'INVALID_BINDING'].includes(code)) return result('authority');
   if (code === 'READ_SUPERSEDED') return result('superseded');
   if (code === 'CLEANUP_DEFERRED') return result('defer');
@@ -29,7 +32,7 @@ export function readFailure(value) {
   if (busyCode(code) || code === 'RESOURCE_NOT_CURRENT' || error?.retryable === true ||
       status >= 500 && ['REQUEST_UNCONFIRMED', 'CAPABILITIES_UNAVAILABLE'].includes(code)) return result('retry');
   if (!code && status >= 500 && status < 600) return result('retry');
-  if (!code && (value?.name === 'AbortError' || value?.name === 'AttemptError' && status === 0 || value instanceof TypeError)) return result('retry');
+  if (cancelled || !code && (value?.name === 'AttemptError' && status === 0 || value instanceof TypeError)) return result('retry');
   return result('diagnostic');
 }
 

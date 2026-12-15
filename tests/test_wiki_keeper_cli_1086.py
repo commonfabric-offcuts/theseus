@@ -55,6 +55,13 @@ class WikiKeeperCLICase(AgentVerbCase):
         self.assertEqual(result["fact_revision"], 1)
         return result
 
+    def test_propose_date_without_a_task_or_placement(self):
+        wiki = self.wiki()
+        fact = self.offered(wiki, "--subject", "Date", "--words", "Opening observation", "--date-ms", "0")
+        rows = self.store.view("owner", "knowledge_proposed", {"wiki_id": wiki})["groups"][0]["facts"]
+        self.assertEqual([(row["fact_id"], row["date_ms"]) for row in rows], [(fact["fact_id"], 0)])
+        self.assertNotIn("task", rows[0])
+
     def test_mine_pages_both_sections_and_checks_current_scope(self):
         self.topic("t-shared")
         self.topic("t-other")

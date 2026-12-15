@@ -426,13 +426,17 @@ def _knowledge_result(fact_id, revision, changed=True):
     return {"fact_id": fact_id, "fact_revision": revision, "changed": changed}
 
 
-def _validation(fact):
-    status = "unchecked"
+def _validation_status(fact):
     if fact["state"] == "wrong" or fact["wrong_by"] is not None:
-        status = "disputed"
-    elif fact["confirmed_by"] is not None:
-        status = "validated"
-    return dict(validation_status=status, confirmed_by=fact["confirmed_by"], confirmed_ms=fact["confirmed_ms"],
+        return "disputed"
+    if fact["confirmed_by"] is not None:
+        return "validated"
+    return "unchecked"
+
+
+def _validation(fact):
+    return dict(validation_status=_validation_status(fact), confirmed_by=fact["confirmed_by"],
+                confirmed_ms=fact["confirmed_ms"],
                 wrong_by=fact["wrong_by"], wrong_ms=fact["wrong_ms"])
 
 
@@ -555,13 +559,19 @@ class Knowledge:
             origin = {"page_id": page["id"], "section": section}
             context = {"wiki_id": wiki["id"], **origin, "columns": setting["columns"],
                        "page_kind": setting["filter"].get("page_kind")}
+            placement = ("Use placement={new_page: {name, kind}, section, field, value} for each field of a new option. "
+                         "Use a page_id instead when updating an existing option. ")
+            if setting.get("rows") == "records":
+                context["rows"] = "records"
+                placement = ("Use the option's name as args.subject for every field of that option. "
+                             "For each value use placement={page_id, section, field, value} with the Table's "
+                             "page_id and section from the JSON above. ")
             instructions = (
                 "Research options for this Table:\n\n```json\n" + _json(context) + "\n```\n\n"
                 "Reply in this dossier with your sourced findings. Use the raw knowledge.propose command "
                 "with target.wiki_id from the Table and target.topic_id from this Find out topic. "
                 "Give args.subject, words, why, and source={kind: message, ref: your findings message ID}. "
-                "Use placement={new_page: {name, kind}, section, field, value} for each field of a new option. "
-                "Use a page_id instead when updating an existing option. For every proposal set "
+                + placement + "For every proposal set "
                 "args.offered_for to " + _json(origin) + ". Reply with the options and any open questions."
             )
             done_when = "The Table has sourced options to review."
@@ -615,7 +625,7 @@ class Knowledge:
     def _knowledge_fact(self, db, actor, fact_id):
         row = db.execute(
             "SELECT id,workspace_id,topic_id,kind,state,pinned,revision,confirmed_by,confirmed_ms,wrong_by,wrong_ms,"
-            "about,field,section,value,date_ms,superseded_by "
+            "about,field,section,subject,value,date_ms,superseded_by "
             "FROM knowledge_facts WHERE id=?",
             (_identifier(fact_id, "fact_id"),)).fetchone()
         if row is None:
@@ -665,12 +675,13 @@ class Knowledge:
         return {"kind": "knowledge", "id": fact_id, "version": revision}
 
     def _insert_knowledge_fact(self, db, actor, operation, workspace, topic_id, fields, sources, pinned, now,
-                               *, placement=(None, None, None, None), state="current", why=None, aside_reason=None, names=()):
+                               *, placement=(None, None, None, None), state="current", why=None,
+                               aside_reason=None, names=(), date_ms=None):
         fact_id = "k-" + uuid.uuid4().hex
         db.execute("INSERT INTO knowledge_facts(id,workspace_id,topic_id,dossier_id,kind,subject,words,unchecked,"
-                   "pinned,author_id,created_ms,about,field,section,value,state,why,aside_reason) "
-                   "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                   (fact_id, workspace, topic_id, *fields, pinned, actor, now, *placement, state, why, aside_reason))
+                   "pinned,author_id,created_ms,about,field,section,value,state,why,aside_reason,date_ms) "
+                   "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (fact_id, workspace, topic_id, *fields, pinned, actor, now, *placement, state, why, aside_reason, date_ms))
         db.executemany("INSERT INTO knowledge_sources(fact_id,kind,ref,label) VALUES (?,?,?,?)",
                        [(fact_id, kind, ref, label) for (kind, ref), label in sources.items()])
         if names:
@@ -704,8 +715,9 @@ class Knowledge:
         workspace, topic_id = fact["workspace_id"], fact["topic_id"]
         fields, sources = self._knowledge_fields(db, actor, topic_id, envelope["args"], default_kind=fact["kind"])
         checks_value_slot = fields[1] != "question" and (fact["state"] == "wrong" or fact["kind"] == "question")
-        if fact["about"] is not None and checks_value_slot:
-            self._check_wiki_correction(db, fact)
+        renamed_value = fields[1] != "question" and fields[2] != fact["subject"]
+        if fact["about"] is not None and (checks_value_slot or renamed_value):
+            self._check_wiki_correction(db, fact, fields[2], renamed=not checks_value_slot)
         now, operation = _now_ms(), envelope["operation_id"]
         new_id, added = self._insert_knowledge_fact(db, actor, operation, workspace, topic_id,
                                                     fields, sources, fact["pinned"], now,
@@ -717,7 +729,8 @@ class Knowledge:
                        "WHERE id=?) WHERE id=?", (fact["id"], new_id))
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
                        "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
-                       "AND rel='task_owner' AND target_kind='actor'", (new_id, fact["id"]))
+                       "AND ((rel='task_owner' AND target_kind='actor') OR "
+                       "(rel='task_from' AND target_kind='name'))", (new_id, fact["id"]))
         if fact["kind"] == fields[1] == "question":
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
                        "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
@@ -1066,13 +1079,14 @@ class Knowledge:
                     if anchor is None or anchor["deleted"] or (actor_kind == "agent" and anchor["draft"]):
                         return None
             elif kind == "file":
+                # Name the message that carries the file for its uploader too. A preview needs it.
+                carrier = visible_file_carrier(db, actor, None, ref)
+                if carrier is not None:
+                    return dict(visible, source_ref={"kind": "message", "id": carrier["id"]})
                 owned = db.execute("SELECT 1 FROM media_intents i WHERE i.id=? AND i.actor_id=? AND "
                                    + FILE_AVAILABLE, (ref, actor)).fetchone()
                 if not owned:
-                    carrier = visible_file_carrier(db, actor, None, ref)
-                    if carrier is None:
-                        return None
-                    return dict(visible, source_ref={"kind": "message", "id": carrier["id"]})
+                    return None
         except Refusal:
             return None
         return visible if kind in SOURCE_KINDS else None

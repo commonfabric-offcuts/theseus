@@ -1,0 +1,255 @@
+.wiki-page-body[data-research-overview] {
+  max-inline-size: 610px;
+}
+
+.wiki-page-body[data-research-overview] > .knowledge-small-caps {
+  color: var(--knowledge-ink);
+}
+
+.wiki-page-body[data-research-overview] > .wiki-page-title {
+  margin-block: .45rem 0;
+  color: var(--knowledge-muted);
+  font: 600 17px / 1.4 var(--knowledge-serif);
+}
+
+.research-home {
+  margin-block-start: .35rem;
+  color: var(--knowledge-ink);
+}
+
+.research-home-headline {
+  margin: 0;
+  font: 600 36px / 1.14 var(--knowledge-serif);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.research-home-headline-button {
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.research-home-headline-button:focus-visible {
+  outline: 2px solid var(--knowledge-accent);
+  outline-offset: 3px;
+}
+
+.research-home-headline-button:hover {
+  text-decoration: underline;
+  text-underline-offset: .13em;
+}
+
+.research-home-answer-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+  white-space: pre-wrap;
+}
+
+.research-home-details {
+  margin: .5rem 0 0;
+  color: var(--knowledge-muted);
+  font: 400 17px / 1.45 var(--knowledge-serif);
+  overflow-wrap: anywhere;
+}
+
+.research-home-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .35rem;
+  margin-block-start: .6rem;
+  color: var(--knowledge-muted);
+  font-size: .82rem;
+  line-height: 1.5;
+}
+
+.research-home-status-words {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .2rem .35rem;
+}
+.research-home-status-words > :empty { display: none; }
+.research-home-status-words > .wiki-keeper { margin: 0; }
+.research-home-recent {
+  color: color-mix(in srgb, var(--knowledge-amber) 70%, var(--knowledge-ink));
+}
+.research-home-opening-details > .research-home-recent { margin-block: .45rem 0; }
+.research-home-sections > [data-research-focus="more:home-sections"]:not([hidden]) { display: block; }
+.research-home > [data-research-focus="home-page"]:not([hidden]) {
+  display: block;
+  margin-block-start: 8px;
+}
+
+@media (max-width: 600px) {
+  .research-home-headline { font-size: 28px; }
+  .research-home-headline .research-home-headline-button { padding-block: 8px; }
+  .research-home-meta :is(.wiki-keeper-control, .wiki-discussion-button) {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+  .research-home-lead .research-home-source > :is(a, button) {
+    display: inline-block;
+    padding: 17px 8px;
+    margin: -17px -4px;
+  }
+}
+
+.research-home :is(a, .research-home-page, .research-home-source-button) {
+  color: var(--knowledge-accent);
+}
+
+.research-home-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .55rem;
+}
+.research-home-feedback .knowledge-status { margin-block: .5rem; }
+.research-home :is(.research-home-feedback .knowledge-status, .research-home-load):empty { display: none; }
+
+.research-home-section {
+  margin-block: 1.3rem;
+}
+.research-home-section > h3 { margin: 0 0 .6rem; }
+.research-home-sections .wiki-control,
+.research-home > [data-research-focus="home-notes"] { min-height: 44px; }
+
+.research-home-rows {
+  display: grid;
+  gap: .55rem;
+  margin: 0 0 .5rem;
+  padding: 0;
+  list-style: none;
+}
+.research-home-row {
+  min-width: 0;
+  padding: .75rem .9rem;
+  border: 1px solid var(--knowledge-line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+:is(.research-home-row, .research-home-open-card) > a {
+  display: inline-block;
+  margin-block-start: .4rem;
+  font-size: .83rem;
+}
+
+.research-home-question-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .35rem .7rem;
+}
+.research-home-question {
+  flex: 1 1 12rem;
+  margin: 0;
+  font: 600 1.12rem / 1.35 var(--knowledge-serif);
+}
+.research-home-chip {
+  border: 1px solid var(--knowledge-line);
+  border-radius: 999px;
+  padding: .12rem .42rem;
+  color: var(--knowledge-muted);
+  font-size: .74rem;
+  line-height: 1.35;
+}
+.research-home-chip[data-status=answered] { color: var(--knowledge-accent); }
+.research-home-chip[data-status=contested] {
+  color: color-mix(in srgb, var(--knowledge-amber) 70%, var(--knowledge-ink));
+}
+.research-home-question-status {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+}
+.research-home :is(.research-home-meta, .research-home-question-status) > .wiki-discussion-button[data-quiet] {
+  opacity: .75;
+}
+.research-home .research-home-meta > .wiki-discussion-button:is(:hover, :focus-visible, [aria-expanded=true]) {
+  opacity: 1;
+}
+.research-home-open-card + .wiki-discussion { margin-block-start: .65rem; }
+
+.research-home-answer {
+  margin: .4rem 0 0;
+  font: 400 1rem / 1.5 var(--knowledge-serif);
+  white-space: pre-wrap;
+}
+.research-home-source {
+  margin-inline-start: .24em;
+  font: 600 .72rem / 1 system-ui, sans-serif;
+}
+.research-home-source-button,
+.research-home-page {
+  border: none;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.research-home-page { font: 600 1rem / 1.4 var(--knowledge-serif); }
+.research-home :is(.research-home-page, .research-home-source-button, a):hover {
+  text-decoration: underline;
+}
+
+.research-home-description,
+.research-home-empty {
+  margin: .25rem 0 0;
+  color: var(--knowledge-muted);
+  line-height: 1.45;
+}
+.research-home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+  margin-block-start: .65rem;
+}
+.research-home :is(.research-home-row, .research-home-open-card) > .wiki-control { margin-block-start: .5rem; }
+
+/* A page or source: the whole row opens it. */
+.research-home-link {
+  position: relative;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: .55rem .8rem;
+}
+.research-home .research-home-link > .research-home-page { min-height: 0; margin: 0; }
+.research-home-link > .research-home-page::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.research-home-link:hover { background: color-mix(in srgb, var(--knowledge-ink) 5%, var(--knowledge-paper)); }
+.research-home-link > .research-home-description { margin: 0; font-size: .82rem; }
+.research-home-link:hover > .research-home-description {
+  color: color-mix(in srgb, var(--knowledge-muted) 90%, var(--knowledge-ink));
+}
+
+/* A Frontier question: its words, with Drop and Keep beside them. */
+.research-home-frontier {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem .75rem;
+  padding: .55rem .8rem;
+  border-style: dashed;
+}
+.research-home-frontier > .research-home-question-head {
+  flex: 1 1 14rem;
+  flex-direction: column;
+  align-items: stretch;
+  gap: .1rem;
+  min-width: 0;
+}
+.research-home-frontier .research-home-question { flex: none; font-size: 1rem; }
+.research-home-frontier .research-home-description { margin: 0; font-size: .82rem; }
+.research-home-frontier > .research-home-actions { flex: none; margin-block-start: 0; }
