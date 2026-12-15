@@ -358,6 +358,7 @@ VIEWS = {
                        "fact_id", "pinned", "page_subject", "fields", "cursor", "limit"},
     "knowledge_page_discussion_counts": {"wiki_id", "page_id", "refs", "disputed"},
     "knowledge_page_sources": {"page_id", "cursor", "limit", "documents"},
+    "knowledge_page_photos": {"wiki_id", "page_id", "cursor", "limit", "overview"},
     "knowledge_page_source_facts": {"page_id", "kind", "ref", "cursor", "limit"},
     "knowledge_question_answers": {"wiki_id", "page_id", "fact_id", "cursor", "limit"},
     "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit", "settings_only", "prefer_list", "preview",
@@ -572,6 +573,9 @@ def _view_arguments(name, args):
         _identifier(args["reader"], "reader")
         if "workspace_id" in args:
             raise Refusal("INVALID_ARGUMENT", "Choose reader or workspace_id")
+    if name == "knowledge_page_photos" and "overview" in args:
+        if type(args["overview"]) is not bool or (args["overview"] and args.keys() & {"cursor", "limit"}):
+            raise Refusal("INVALID_ARGUMENT", "A photo overview does not take a cursor or limit")
     if name in ("topic_messages", "stack_positions") and "position_format" in args:
         from .dossier_positions import FORMAT
         if args["position_format"] != FORMAT:
@@ -755,6 +759,8 @@ def _view_arguments(name, args):
             _identifier(cursor, "message or Notebook cursor")
         elif name in ("knowledge_page_note_facts", "knowledge_page_linked_from"):
             _identifier(cursor, "fact cursor")
+        elif name == "knowledge_page_photos":
+            _identifier(cursor, "photo cursor")
         elif type(cursor) is not int or not 0 <= cursor <= 9223372036854775807:
             raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
     return args
