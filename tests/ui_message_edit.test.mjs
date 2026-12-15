@@ -437,6 +437,40 @@ async function opened(...args) {
   await settle();
   return made;
 }
+
+test('edit opt-out is device-only and survives abandoning words Core already kept', async () => {
+  const { w, core, store } = await opened();
+  const scout = { id: 'scout', name: 'Scout', kind: 'agent' };
+  w.members = [scout, { id: 'reader', kind: 'human' }];
+  w.edit('New words @scout @reader');
+  assert.deepEqual(w.envelope().args.asks, ['scout']);
+  await w.toggleAsk();
+  assert.equal(Object.hasOwn(w.envelope().args, 'asks'), false);
+  await w.flushDraft();
+  assert.equal(w.value, w.kept);
+  const second = writer(core, deviceStore(core));
+  second.w.members = [scout];
+  second.w.value = w.value;
+  assert.deepEqual(second.w.envelope().args.asks, ['scout']);
+  await w.abandon();
+  assert.equal(store.held.doNotAsk, true);
+  assert.equal(Object.hasOwn(store.held, 'value'), false);
+  const returned = writer(core, store);
+  await returned.w.load();
+  assert.equal(returned.w.doNotAsk, true);
+});
+
+test('an edit rebuilds mention choices against the newer words and earlier asks on conflict', async () => {
+  const { w } = writer();
+  w.members = ['scout', 'keeper', 'writer'].map(id => ({ id, kind: 'agent' }));
+  w.message.addressees = ['scout'];
+  w.value = 'New words @scout @keeper @writer';
+  assert.deepEqual(w.envelope().args.asks, ['keeper', 'writer']);
+  w.conflict = { revision: 2, body: 'Words @keeper', added_edit_asks: ['writer'] };
+  assert.deepEqual(w.newAgents, []);
+  w.conflict.body = null;
+  assert.deepEqual(w.newAgents, []);
+});
 // A command whose answer the test gives: answer() lets it through Core, lose() drops it unanswered.
 function heldBack(core) {
   let release;

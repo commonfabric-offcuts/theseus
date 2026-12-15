@@ -1096,13 +1096,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def _public_file(self, name, *, page_bearer=None):
         query = urlsplit(self.path).query
-        body = self.server.build.asset(name, query)
+        page = name.lstrip("/") in ("", "index.html")
+        placeholder = b"__AIM_SESSION_TOKEN__"
+        body = None
+        if page and self.headers.get("X-AIM-Session-Check") in ("active", "passive"):
+            # Open pages need the session, not the cold page's module preloads.
+            # Both listeners choose the bearer before calling this method.
+            if placeholder in self.server.build.files.get("index.html", b""):
+                body = b'<!doctype html><meta name="aim-next-session" content="__AIM_SESSION_TOKEN__">'
+        if body is None:
+            body = self.server.build.asset(name, query)
         if body is None:
             raise RequestError(404, "NOT_FOUND", "No such public asset.")
-        if name.lstrip("/") in ("", "index.html"):
+        if page:
             if page_bearer is None:
                 raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
-            body = body.replace(b"__AIM_SESSION_TOKEN__", html.escape(page_bearer, quote=True).encode())
+            body = body.replace(placeholder, html.escape(page_bearer, quote=True).encode())
             return self._send(200, body, 'text/html; charset=utf-8')
         packed = self.server.build.gzip_asset(name, query)
         encoded = packed is not None and web_build.accepts_gzip(self.headers.get_all("Accept-Encoding", []))
