@@ -417,6 +417,14 @@ the same placement and current revision changes nothing.
 Creating from Wiki Contents adds the page to that Wiki and makes its Notes in
 the same command. The Notes start with the optional instructions and their
 attachments. The photo, if present, must name an image in those attachments.
+A person's Create with text or an instruction attachment tells the Wiki's
+available keeper to propose facts from the saved Notes. This Tell records the
+Wiki and page as subjects and commits with the page. It uses the Notes pause
+identity for the saved revision, so a Live pause cannot tell the keeper twice.
+Create does not send Notebook mentions. A missing or unreachable keeper, an
+empty description, and an agent's Create leave out the Tell. The receipt
+reports whether the Tell was sent as `description_requested`. Review uses the
+existing Notes proposals for that description before the Notes change.
 An exact current name or a current name that begins with the same whole words
 requires `allow_duplicate: true`. Undo names the creator's recorded operation
 and retires both the page and its Notes together if they still match what was
@@ -694,13 +702,17 @@ sections. Facts for the front page go on Home.
 The Read mode of each Wiki tab starts with its pinned values, followed by
 the section's fact sentences. Fields is the complete field/value list for
 that section, including unpinned facts. Pinned values appear in the panel
-and Fields. Other values read as continuous paragraphs with each fact
-available as a separate action. A question opens its discussion under its
-row. A fact with a discussion shows its count after the sentence and opens
-the thread under the paragraph. Opening a fact card loads the count with one
-scoped subject read. Its Discuss action still opens the thread if the count
-read fails or there are no messages. The panel reads `knowledge_page`
-with `pinned: true`, using an independent cursor so a pin remains visible
+and Fields. The first four pinned values of up to 14 characters appear as
+figures above the other pinned rows. Each figure opens the fact card. A
+figure names its readable source when available. A recorded unchecked note
+or disputed status appears in amber. Other section values read
+as continuous paragraphs with each fact available as a separate action.
+A question opens its discussion under its row. A fact with a discussion
+shows its count after the sentence and opens the thread under the paragraph.
+Opening a fact card loads the count with one scoped subject read. Its Discuss
+action still opens the thread if the count read fails or there are no messages.
+The panel reads `knowledge_page` with `pinned: true`, `sources: true`,
+and `disputed: true`, using an independent cursor so a pin remains visible
 even when its fact sentence is on a later page. This read searches one
 bounded window of the section's indexed facts per request, and a sparse
 window can continue even without a pin. Whether a question gets answer
