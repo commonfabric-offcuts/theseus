@@ -15,7 +15,7 @@ let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const width of widths) for (const mode of ['away', 'batch', 'typing', 'new-above']) {
+  for (const width of widths) for (const mode of ['away', 'batch', 'typing', 'new-above', 'selection']) {
     if (selected && selected !== mode) continue;
     const topic = 'record-fold-' + width + '-' + mode;
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Station transfer' }] });
@@ -31,7 +31,7 @@ try {
       return receipt.result.message_id;
     };
     let below;
-    if (mode === 'away' || mode === 'new-above') {
+    if (mode === 'away' || mode === 'new-above' || mode === 'selection') {
       for (let index = 0; index < 5; index++) below = await post(
         ('Ferry roster ' + index + '. ' + 'The crew checked the gate. '.repeat(22) + '\n\n').repeat(3));
     }
@@ -71,7 +71,7 @@ try {
         await entry(previous).locator('.message-preview').first().click();
         await field.fill('Keep this draft in place.');
       }
-      await page.evaluate(y => window.scrollTo({ top: y, behavior: 'instant' }), mode === 'away' || mode === 'new-above' ? 16 : 0);
+      await page.evaluate(y => window.scrollTo({ top: y, behavior: 'instant' }), mode === 'away' || mode === 'new-above' || mode === 'selection' ? 16 : 0);
       if (mode === 'typing') await field.scrollIntoViewIfNeeded();
       await page.waitForTimeout(500);
       const before = await look();
@@ -117,6 +117,39 @@ try {
         assert.ok(settled.dossierBottom <= 0, 'the dossier is off screen');
         near(settled.below, immediate, 'applying the fold keeps the current card in place');
         assert.equal(settled.pad, 0);
+      }
+      if (mode === 'selection') {
+        const second = await post('A second reply. ' + 'The plan holds. '.repeat(8), root);
+        await entry(second).waitFor({ state: 'attached' });
+        await page.waitForTimeout(650);
+        assert.equal((await look()).record, false, 'the fold still waits after a second arrival');
+
+        const words = await entry(previous).evaluate(card => {
+          const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+          let text = walker.nextNode();
+          while (text && !text.data.includes('The crew reads')) text = walker.nextNode();
+          if (!text) throw Error('The fixture could not find the older reply text.');
+          const start = text.data.indexOf('The crew reads');
+          const selection = document.getSelection();
+          selection.setBaseAndExtent(text, start, text, start + 24);
+          return selection.toString();
+        });
+        assert.match(words, /^The crew reads/);
+        await entry(below).evaluate(node =>
+          window.scrollBy({ top: node.getBoundingClientRect().top + 25, behavior: 'instant' }));
+        await page.waitForTimeout(650);
+        const offscreen = await look();
+        assert.ok(offscreen.dossierBottom <= 0, 'the selected dossier is off screen');
+        assert.equal(await page.evaluate(() => document.getSelection().toString()), words,
+          'scrolling past the dossier preserves the selected words');
+        assert.equal(offscreen.record, false, 'the waiting fold has not swallowed the selection');
+
+        await page.evaluate(() => {
+          document.getSelection().removeAllRanges();
+          window.scrollBy({ top: 24, behavior: 'instant' });
+        });
+        await page.locator('#messages [data-stack="' + root + '"] .stack-record-toggle').waitFor();
+        assert.equal((await look()).pad, 0);
       }
       if (mode === 'new-above') {
         await page.evaluate(() => window.scrollBy({ top: 160, behavior: 'instant' }));
