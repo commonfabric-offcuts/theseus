@@ -8743,11 +8743,13 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       if (id === topic.id) topicSharedLinks?.refresh();
       topicKnowledge?.activeDiscussions?.refreshFilesFrom(id);
       if (topicKnowledge?.wikiFrame?.documents?.visible()) freshness.invalidate('wiki_documents', seq);
+      if (topicKnowledge?.wikiFrame?.pagePhotos) freshness.invalidate('wiki_photos', seq);
     },
     messageChange: (id, seq) => shell.messageEdited(id, seq),
     fileWorkspaceChange: (id, seq) => {
       shell.fileWorkspaceChanged(id, seq);
       if (topicKnowledge?.wikiFrame?.documents?.visible()) freshness.invalidate('wiki_documents', seq);
+      if (topicKnowledge?.wikiFrame?.pagePhotos) freshness.invalidate('wiki_photos', seq);
     },
     tagChange: (topics, workspaces) => {
       if (topics.has(topic?.id) || workspaces.has(topic?.workspace_id)) stackFeed?.shelf?.refresh();
@@ -8810,6 +8812,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       if (key === 'knowledge_card') { await topicKnowledge?.rereadCard(read); return true; }
       if (key === 'wiki_discussions') { await topicKnowledge?.refreshDiscussions(read); return true; }
       if (key === 'wiki_documents') { await topicKnowledge?.wikiFrame?.documents?.read(read); return true; }
+      if (key === 'wiki_photos') { await topicKnowledge?.wikiFrame?.pagePhotos?.read(read, current); return true; }
       if (key === 'actors') {
         if (version > 0) {
           // An actor change can affect the enabled roster without a team or topic edit.
