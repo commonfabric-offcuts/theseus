@@ -3,7 +3,11 @@ const CROPS = {
   broadsheet: ['whole', 'photo', 'headline'],
   poster: ['whole', 'photo', 'headline'],
   clipping: ['whole', 'photo', 'headline'],
-  swiss: ['whole', 'headline'],
+  swiss: ['whole', 'photo', 'headline'],
+  editorial: ['whole', 'photo'],
+  night: ['whole', 'photo'],
+  riso: ['whole', 'photo'],
+  telegram: ['whole', 'photo'],
 };
 
 export function cardDesignCrops(family, photo) {

@@ -97,13 +97,42 @@ try {
           continue;
         }
         await verify(design, frame, 'feed', width);
+        if (frame.family === 'swiss' && frame.type === 'two') {
+          await card.getByRole('button', { name: 'See the plain message', exact: true }).click();
+          const plain = card.locator(':scope > .card-images[data-whole-pictures]');
+          await plain.waitFor();
+          assert.equal(await plain.locator('.card-image').count(), 2);
+          await card.getByRole('button', { name: 'Hide the plain message', exact: true }).click();
+          await plain.waitFor({ state: 'hidden' });
+        }
         if (frame.family === 'poster' && ['wide', 'two'].includes(frame.type)) await verifyPicker(page, card, frame, width);
         if (frame.crop === 'whole') {
-          await card.locator(':scope > .message-author').getByRole('button', { name: 'Pop out message', exact: true })
-            .or(card.getByRole('button', { name: 'Pop out message', exact: true })).first().click();
-          const window = page.locator(`.message-window .message-card[data-id="${frame.message}"] > .designed-card`);
-          await verify(window, frame, 'window', width);
-          await page.locator('.message-window').getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+          // Pop-outs open on desktop. To exercise narrow windows, resize the
+          // real window with its handle while leaving the desktop viewport open.
+          if (!touch) {
+            await card.hover({ position: { x: 12, y: 12 } });
+            await card.getByRole('button', { name: 'Pop out message', exact: true }).click();
+            const panel = page.locator(`.message-window[data-window-message="${frame.message}"]`);
+            const window = panel.locator('.message-card > .designed-card');
+            await verify(window, frame, 'window', width);
+            for (const narrow of [390, 320]) {
+              const size = await panel.boundingBox();
+              const grip = await panel.locator('.message-window-resize').boundingBox();
+              const minimum = await page.locator('#things').evaluate(node => node.getBoundingClientRect().width || 240);
+              const target = Math.max(narrow, minimum);
+              if (Math.abs(size.width - target) > 2) {
+                await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+                await page.mouse.down();
+                await page.mouse.move(grip.x + grip.width / 2 + target - size.width, grip.y + grip.height / 2, { steps: 7 });
+                await page.mouse.up();
+                await page.waitForFunction(({ id, wanted }) =>
+                  Math.abs(document.querySelector(`.message-window[data-window-message="${id}"]`).getBoundingClientRect().width - wanted) < 2,
+                { id: frame.message, wanted: target });
+              }
+              await verify(window, frame, 'window', target);
+            }
+            await panel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+          }
           const words = design.locator('h3, [data-designed-words], .design-poster-word').first();
           await words.click({ button: 'right' });
           await page.getByRole('menuitem', { name: 'Open in Reader', exact: true }).press('Enter');
@@ -163,7 +192,11 @@ async function verify(design, frame, surface, width) {
     if (whole || index > 0)
       await picture.locator('xpath=self::*[@data-picture-loaded]').waitFor({ state: 'attached' });
   }
-  const facts = await design.evaluate((root, whole) => {
+  const tallFold = design.locator('.card-picture-toggle[aria-expanded=false]');
+  if (whole && frame.type === 'tall' && await tallFold.count()) {
+    await tallFold.click({ force: surface === 'picker' });
+  }
+  const facts = await design.evaluate(root => {
     const geometry = [...root.querySelectorAll('img.image-thumb')].map(image => {
       const box = image.getBoundingClientRect(), style = getComputedStyle(image);
       return { name: image.alt, width: box.width, height: box.height, top: box.top, left: box.left,
@@ -186,8 +219,8 @@ async function verify(design, frame, surface, width) {
       heading: heading?.textContent, words: words?.textContent, nightVeil: copy && getComputedStyle(copy).backgroundImage,
       nightCopyTop: copy?.getBoundingClientRect().top, noteTop: clipping?.getBoundingClientRect().top,
       firstBottom: firstImage?.getBoundingClientRect().bottom, textStyles,
-      collapsed: whole && Boolean(root.querySelector('.card-picture-toggle')) };
-  }, whole);
+      collapsed: Boolean(root.querySelector('[data-picture-folded]')) };
+  });
   assert.deepEqual(facts.geometry.map(item => item.name), expected);
   if (whole) {
     assert.ok(facts.scroll <= Math.ceil(facts.width) + 1);

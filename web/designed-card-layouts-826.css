@@ -259,12 +259,17 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-.designed-swiss .design-whole-picture {
+.designed-swiss :is(.design-whole-picture, .design-other-pictures) {
   margin: 0 clamp(.85rem, 4cqi, 2rem) clamp(.85rem, 4cqi, 2rem);
 }
 
 [data-design-whole] .designed-night {
   align-content: start;
+}
+
+.design-night-pictures > .design-other-pictures {
+  margin: 0;
+  padding: 0 clamp(.85rem, 4.5cqi, 2.1rem) clamp(1rem, 4.5cqi, 2.1rem);
 }
 
 [data-design-whole] .design-night-copy {

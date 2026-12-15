@@ -953,17 +953,19 @@ export class InlineComposer {
       return;
     }
     const { editor } = this;
+    const uploads = this.callbacks.uploads(editor);
     const attachments = currentImages(editor).filter(image => image.attempts[image.choice]?.role !== 'explicit-download').map(image => ({
       id: image.selection_id,
       name: image.file?.name ?? image.ready_descriptor?.name,
       content_type: image.ready_descriptor?.content_type ?? image.file?.type,
+      ...uploads.previewSelectionSize?.(image.selection_id),
     })).filter(isPictureAttachment);
     const item = { id: 'writing-preview', body: editor.draft.body, attachments };
     this.designPicker.update({ editor, recipients, readOnly, item, inline: !this.popped,
       hasWriting: written(editor.draft) || attachments.length > 0,
       context: { title: messagePreview(item) || 'Dossier', titleFromWords: true, author: this.callbacks.designAuthor,
         mentionPeople: this.callbacks.designMentionPeople?.(editor.context.topicId) ?? this.members(editor),
-        loadImage: file => this.callbacks.uploads(editor).preview(file.id) } });
+        loadImage: file => uploads.preview(file.id) } });
   }
   // Whisper, Tell or Ask (whisper-choice.mjs), and who will see it, above the writing.
   paintChoice(status = this.state()) {

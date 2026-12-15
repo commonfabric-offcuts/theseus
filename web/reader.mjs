@@ -628,9 +628,9 @@ export class Reader {
     this.compose?.fit();
   }
 
-  captureVisiblePlace() {
+  captureVisiblePlace(parts = this.sourceBody.children) {
     const top = this.sourceBody.getBoundingClientRect().top;
-    const span = [...this.sourceBody.children].find(part => part.getBoundingClientRect().bottom > top);
+    const span = [...parts].find(part => part.getBoundingClientRect().bottom > top);
     return span ? { span, offset: span.getBoundingClientRect().top - top } : null;
   }
 

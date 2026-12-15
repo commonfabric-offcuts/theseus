@@ -39,12 +39,14 @@ export class CardDesignPicker {
     this.large = this.previewSlot(doc);
     this.large.addEventListener('load', event => {
       const attachment = event.target.parentElement?.cardAttachment;
-      if (!attachment || attachment.id !== this.leadPicture?.id) return;
+      if (!this.current || !attachment || attachment.id !== this.leadPicture?.id) return;
       const { naturalWidth: width, naturalHeight: height } = event.target;
       const allowed = photoCanCrop({ ...attachment, width, height });
-      if (this.cropPhoto === allowed) return;
-      this.cropPhoto = allowed;
-      if (!this.panel.hidden) this.show();
+      this.state.cropPicture = allowed ? attachment.id : null;
+      if (this.cropPhoto !== allowed) {
+        this.cropPhoto = allowed;
+        if (!this.panel.hidden) this.show();
+      }
     }, true);
     this.previewArt = node(doc, 'div', 'design-picker-current');
     this.previewArt.inert = true;
@@ -55,9 +57,7 @@ export class CardDesignPicker {
     const fitPending = new Set();
     const win = doc.defaultView;
     this.thumbnails = new ResizeObserver(entries => {
-      for (const { target } of entries) {
-        fitPending.add(target.matches('.designed-card') ? target.parentElement : target);
-      }
+      for (const { target } of entries) fitPending.add(target);
       if (this.fitFrame) return;
       this.fitFrame = win.requestAnimationFrame(() => {
         this.fitFrame = null;
@@ -65,9 +65,7 @@ export class CardDesignPicker {
           if (!host?.isConnected || !this.grid.contains(host)) continue;
           const frame = host.querySelector(':scope > .designed-card');
           if (!frame?.offsetWidth) continue;
-          const widthScale = host.clientWidth / frame.offsetWidth;
-          const scale = String(frame.hasAttribute('data-design-whole') && frame.offsetHeight
-            ? Math.min(widthScale, host.clientHeight / frame.offsetHeight) : widthScale);
+          const scale = String(host.clientWidth / frame.offsetWidth);
           if (frame.style.getPropertyValue('--design-thumb-scale') !== scale) frame.style.setProperty('--design-thumb-scale', scale);
         }
         fitPending.clear();
@@ -199,9 +197,11 @@ export class CardDesignPicker {
     this.hasWriting = current.hasWriting;
     this.inline = current.inline;
     const leadPicture = cardImages(item)[0];
-    if (newDraft || this.leadPicture?.id !== leadPicture?.id) this.cropPhoto = false;
     this.leadPicture = leadPicture;
-    if (leadPicture?.width && leadPicture?.height) this.cropPhoto = photoCanCrop(leadPicture);
+    if (leadPicture?.width && leadPicture?.height) {
+      this.state.cropPicture = photoCanCrop(leadPicture) ? leadPicture.id : null;
+    }
+    this.cropPhoto = Boolean(leadPicture && this.state.cropPicture === leadPicture.id);
     const subject = [isNewsDraft(item.body), Boolean(leadPicture)].join(':');
     if (!this.state.customized && this.state.subject !== subject) this.state.choices = null;
     this.state.subject = subject;
@@ -303,7 +303,6 @@ export class CardDesignPicker {
       if (render.design !== design || render.key !== key || this.last === null) {
         this.paint(render, design, key);
         this.thumbnails.observe(render);
-        if (render.firstElementChild?.matches('.designed-card')) this.thumbnails.observe(render.firstElementChild);
       }
     }
     if (this.large.design !== this.selected || this.large.key !== key || this.last === null) {
@@ -331,7 +330,7 @@ export class CardDesignPicker {
     try {
       const saved = JSON.parse(this.local?.getItem('theseus-design-draft:' + editor.key) ?? 'null');
       if (saved?.id !== editor.draft.id || saved?.generation !== editor.draft.generation) return null;
-      const { choices, index, loudness, steer, lockFamily, lockPalette, subject, customized, toggled, enabled } = saved.state;
+      const { choices, index, loudness, steer, lockFamily, lockPalette, subject, cropPicture, customized, toggled, enabled } = saved.state;
       let switchedOn = enabled;
       if (typeof switchedOn !== 'boolean') {
         if (toggled === true) {
@@ -352,7 +351,7 @@ export class CardDesignPicker {
           ![0, 1, 2].includes(loudness)) return { enabled: switchedOn };
       return { choices, index, loudness, steer: DESIGN_STEERS.some(option => option.id === steer) ? steer : null,
         lockFamily: lockFamily === true, lockPalette: lockPalette === true, writtenAt: Date.now(),
-        subject, customized: customized === true, enabled: switchedOn };
+        subject, cropPicture, customized: customized === true, enabled: switchedOn };
     } catch { return null; }
   }
 

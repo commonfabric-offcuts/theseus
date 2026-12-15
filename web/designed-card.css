@@ -541,7 +541,8 @@
 }
 
 .design-other-pictures {
-  padding: clamp(.85rem, 4cqi, 2rem);
+  grid-column: 1 / -1;
+  margin-block-start: .8rem;
 }
 
 :is(.design-whole-picture, .design-other-pictures) > .card-images {
@@ -588,8 +589,8 @@
   --muted: #372614;
 }
 
-.design-clipping .design-whole-picture::before,
-.design-clipping .design-whole-picture::after {
+.design-clipping .design-whole-picture:has([data-picture-loaded])::before,
+.design-clipping .design-whole-picture:has([data-picture-loaded])::after {
   content: '';
   position: absolute;
   inset-block-end: calc(100% - .25rem);

@@ -3474,6 +3474,12 @@ function paintReaderDesign(host, source) {
     author: displayActor(source.author) ?? '',
     mentionPeople: designMentionPeople(source.topic_id),
     loadImage: cardImageBytes(id),
+    holdLayout: paint => {
+      const parts = host.querySelectorAll(':scope > :not(.designed-card), .designed-card :is(h3, [data-designed-words], .card-image, figcaption)');
+      const place = reader.captureVisiblePlace(parts);
+      paint();
+      reader.restoreVisiblePlace(place);
+    },
   });
 }
 

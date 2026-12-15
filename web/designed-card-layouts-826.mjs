@@ -75,7 +75,7 @@ export function nightOpacity(ground, inks) {
   return 1;
 }
 
-function drawNight(doc, item, { title, author, picture, whole, copy }, adjustInk) {
+function drawNight(doc, item, { title, author, picture, whole, copy, remaining }, adjustInk) {
   const sheet = layout(doc, 'night');
   if (!whole) {
     const { ground, ink, accent } = item.design.palette;
@@ -90,7 +90,10 @@ function drawNight(doc, item, { title, author, picture, whole, copy }, adjustInk
   if (title) column.append(element(doc, 'h3', 'design-night-headline', title));
   column.append(...copy.words('designed-edition-words', whole && title), ...copy.links('design-night-link'));
   sheet.append(column);
-  return sheet;
+  if (!remaining) return sheet;
+  const edition = element(doc, 'div', 'designed-edition design-night-pictures');
+  edition.append(sheet, remaining);
+  return edition;
 }
 
 // Map grayscale coverage to this edition's selected first ink and paper.
@@ -138,7 +141,7 @@ function drawRiso(doc, item, { title, picture, whole, copy }, adjustInk) {
   return sheet;
 }
 
-function drawTelegram(doc, item, { author, picture, copy }) {
+function drawTelegram(doc, item, { author, picture, copy, remaining }) {
   const sheet = layout(doc, 'telegram');
   const header = element(doc, 'header', 'design-telegram-header', 'Telegram');
   if (Number.isFinite(item.sent_ms)) {
@@ -151,6 +154,7 @@ function drawTelegram(doc, item, { author, picture, copy }) {
   sheet.append(header, address, ...copy.words('designed-edition-words'), ...copy.links('design-telegram-link'));
   const figure = picture('designed-edition-photo');
   if (figure) sheet.append(figure);
+  if (remaining) sheet.append(remaining);
   sheet.append(element(doc, 'span', 'design-telegram-stamp', 'Received'));
   return sheet;
 }

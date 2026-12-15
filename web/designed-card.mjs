@@ -258,10 +258,11 @@ export function paintDesignedCard(card, item, context) {
   const whole = design.crop === 'whole' && pictures.length > 0;
   const figure = whole ? pictureFigure(doc, item, pictures, 'design-whole-picture', context.loadImage) : null;
   const picture = className => figure ?? pictureFigure(doc, item, pictures.slice(0, 1), className, context.loadImage);
-  const layout = family.draw(doc, item, { ...context, title, copy, whole, picture });
   const remaining = whole ? null : pictureFigure(doc, item, pictures.slice(1), 'design-other-pictures', context.loadImage);
+  const layout = family.draw(doc, item, { ...context, title, copy, whole, picture, remaining });
+  if (remaining && !remaining.parentElement) layout.append(remaining);
   frame.toggleAttribute('data-design-whole', whole);
-  frame.replaceChildren(...(remaining ? [layout, remaining] : [layout]));
+  frame.replaceChildren(layout);
   if (figure || remaining) layoutDesignedPictures(figure ?? remaining, context.holdLayout);
   state.key = key;
   return true;

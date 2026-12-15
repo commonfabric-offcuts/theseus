@@ -36,7 +36,7 @@ const unavailable = new WeakSet();
 const sizeOf = ({ width, height } = {}) => Number.isSafeInteger(width) && width > 0 &&
   Number.isSafeInteger(height) && height > 0 ? { width, height } : null;
 
-function wholePictures(strip, withLayout, foldTall = true) {
+function wholePictures(strip, withLayout) {
   const existing = layouts.get(strip);
   if (!withLayout) {
     existing?.dispose();
@@ -82,7 +82,7 @@ function wholePictures(strip, withLayout, foldTall = true) {
           tile.style.setProperty('--picture-height', `${entry.height}px`);
           tile.style.marginInlineEnd = i === row.length - 1 ? `${unused}px` : '';
           tile.toggleAttribute('data-picture-loaded', dimensions.has(tile));
-          if (foldTall) paintTallPicture(tile, entry);
+          paintTallPicture(tile, entry);
         }
       }
     }, null, { incoming: true, pictureStrip: strip });
@@ -203,13 +203,12 @@ export function paintCardImages(card, item, read, persisted = true) {
 
 export function layoutCardPictures(card, item, holdLayout) {
   const strip = card.querySelector(':scope > .card-images');
-  if (strip) wholePictures(strip, item.author_kind === 'human' && !item.design ? holdLayout : null);
+  if (strip) wholePictures(strip, item.author_kind === 'human' ? holdLayout : null);
 }
 
-// A Design's whole image stays open, including a long screenshot.
 export function layoutDesignedPictures(figure, holdLayout = paint => paint()) {
   const strip = figure.querySelector(':scope > .card-images');
-  if (strip) wholePictures(strip, holdLayout, false);
+  if (strip) wholePictures(strip, holdLayout);
 }
 
 // A local submission has now been matched to an authorized canonical record.

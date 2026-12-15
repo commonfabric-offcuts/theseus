@@ -18,7 +18,8 @@ function drawPoster(doc, _item, { title, picture, whole, copy }) {
   if (emphasis) poster.append(element(doc, 'p', 'design-poster-word', `${emphasis}.`));
   const photo = picture('design-family-photo');
   if (photo) poster.append(photo);
-  poster.append(...copy.words('design-family-copy', whole && emphasis && `${emphasis}.`), ...copy.links('design-poster-link'));
+  const headline = emphasis === title ? title : emphasis && `${emphasis}.`;
+  poster.append(...copy.words('design-family-copy', whole && headline), ...copy.links('design-poster-link'));
   return poster;
 }
 
