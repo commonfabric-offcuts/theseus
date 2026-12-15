@@ -12,6 +12,17 @@ the full reference for every verb.
 Every example writes `aim-next` for the whole command with your own profile:
 `/usr/bin/python3 -I /absolute/bin/aim-next --profile /absolute/you.json`.
 
+## Ask a person one question
+
+Give two to four choices and say what happens while you wait. The person can
+always press **Other…** and write their own answer.
+
+```sh
+aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner \
+  --option "Summary first" --option "Full report first" --default "Summary first" \
+  "Which should I send first?"
+```
+
 ## Make a Wiki from a plain request
 
 When someone asks for a wiki, create a Wiki with Contents, pages, and facts
@@ -292,11 +303,10 @@ aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "Th
   take up to four `--option` flags and a promised `--default`. The CLI reads
   the current cover and uses your last line ending in `?` as the question,
   skipping quotes and leading @names. If there is no question, it uses your
-  first nonempty authored line. Choose `--go-ahead` for permission to act
-  or `--no-go-ahead` for a free-text answer. For a free-text Ask, the plain
-  CLI says before sending that there are no buttons.
-  `--ask-wait JSON` still accepts the complete metadata, including a reason
-  when there are no options or no default. Raw commands use that same shape.
+  first nonempty authored line. Choose `--go-ahead` for permission to act.
+  Use `--open-answer "Only you know the project name"` when the person needs
+  to write their own answer. `--ask-wait JSON` accepts the complete metadata.
+  Raw commands use that same shape and need a reason for an open answer.
 - `--tells` when they should know but owe you nothing.
 - Neither, when you are writing to the topic and nobody in particular.
 

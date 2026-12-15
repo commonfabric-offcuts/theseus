@@ -56,6 +56,7 @@ import uuid
 from .contract import ACTOR_SEAT_ENDED, Refusal, _prefix
 from .database_contention import longest_write
 from .query_links import query_link
+from .removal import unsent
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS, release_workspace_id
@@ -832,6 +833,23 @@ class Health:
             db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (DUE_KEY, str(due)))
         return True
 
+    @staticmethod
+    def _health_notice_ids(announced, key):
+        entry = announced.get(key)
+        notices = entry.get("notices") if isinstance(entry, dict) else None
+        return notices if isinstance(notices, dict) else {}
+
+    def _health_recovery_parent(self, db, announced, workspace_id, topic_id, cleared):
+        # The saved references name open conditions only. Seek the one shared
+        # root by primary key, without scanning older Conversation notices.
+        ids = [self._health_notice_ids(announced, key).get(workspace_id) for key in cleared]
+        if not ids or not all(isinstance(mid, str) and mid == ids[0] for mid in ids):
+            return None
+        root = db.execute(
+            "SELECT id FROM messages WHERE id=? AND topic_id=? AND author_id=? "
+            "AND reply_to IS NULL AND private_to IS NULL", (ids[0], topic_id, HEALTH_ACTOR)).fetchone()
+        return root["id"] if root and not unsent(db, root["id"]) else None
+
     def _health_tell(self, db, now, routes, every):
         """When what is told changed, keep it and post one notice per outcome concerned; returns
         whether it wrote. What was last told is kept in metadata only to post the difference: it is
@@ -847,48 +865,69 @@ class Health:
             return False
         went_red = {key: fact for key, fact in told.items() if key not in announced}
         went_green = {key: self._health_cleared(db, key, now) for key in announced if key not in told}
-        db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                   (ANNOUNCED_KEY, json.dumps({key: {"actor_id": fact.get("actor_id")} for key, fact in told.items()},
-                                              sort_keys=True, separators=(",", ":"))))
+        kept = {key: {"actor_id": fact.get("actor_id"), "notices": dict(self._health_notice_ids(announced, key))}
+                for key, fact in told.items()}
         # Who each change concerns: an agent's change, that agent; the runner's, every agent it wakes.
         concerned = {}
         for key in set(went_red) | set(went_green):
             agents = sorted(routes) if key == "runner" else [key.split(":", 1)[1]]
             for agent in agents:
                 concerned.setdefault(agent, set()).add(key)
-        if not concerned:
-            return True
-        marks = ",".join("?" * len(concerned))
         outcomes, about = {}, {}
-        for workspace_id, agent in db.execute(
-                "SELECT workspace_id,actor_id FROM workspace_members WHERE actor_id IN (%s) "
-                "UNION SELECT id,coordinator_id FROM workspaces WHERE coordinator_id IN (%s) ORDER BY 1,2" % (marks, marks),
-                list(concerned) * 2):
-            outcomes.setdefault(workspace_id, set()).update(concerned[agent])
-            about.setdefault(workspace_id, set()).add(agent)
+        if concerned:
+            marks = ",".join("?" * len(concerned))
+            for workspace_id, agent in db.execute(
+                    "SELECT workspace_id,actor_id FROM workspace_members WHERE actor_id IN (%s) "
+                    "UNION SELECT id,coordinator_id FROM workspaces WHERE coordinator_id IN (%s) ORDER BY 1,2" % (marks, marks),
+                    list(concerned) * 2):
+                outcomes.setdefault(workspace_id, set()).update(concerned[agent])
+                about.setdefault(workspace_id, set()).add(agent)
         for workspace_id in sorted(outcomes):
             keys = outcomes[workspace_id]
             conversation = self._conversation_of(db, workspace_id)
             if conversation is None:
                 continue
-            lines = notice_lines({key: went_red[key] for key in keys if key in went_red},
-                                 {key: went_green[key] for key in keys if key in went_green}, told)
+            red = {key: went_red[key] for key in keys if key in went_red}
+            green = {key: went_green[key] for key in keys if key in went_green}
+            lines = notice_lines(red, green, told)
             body = "Health: %s\n\nThe Health page, under the instance name, says more; agents can run aim-next health." % " ".join(lines)
             if not self._health_author(db):
-                return True
+                break
             # The people in it see the link light; only an agent the notice is not about gets it as work.
             people = {row[0] for row in db.execute("SELECT p.actor_id FROM topic_participants p JOIN actors a ON a.id=p.actor_id "
                                                    "WHERE p.topic_id=? AND p.active=1 AND a.kind='human'", (conversation["id"],))}
+            settled_for = about[workspace_id] | people
+            snapshot = {"body": body, "attachments": [], "quotes": [], "addressees": []}
+            if not red:
+                parent = self._health_recovery_parent(db, announced, workspace_id, conversation["id"], green)
+                if parent:
+                    snapshot["reply_to"] = parent
+            if "runner" in keys:
+                coordinator = db.execute(
+                    "SELECT a.id FROM workspaces w JOIN actors a ON a.id=w.coordinator_id "
+                    "JOIN topic_participants p ON p.actor_id=a.id AND p.topic_id=? AND p.active=1 "
+                    "WHERE w.id=? AND a.kind='agent' AND a.enabled=1 AND NOT " + ACTOR_SEAT_ENDED,
+                    (conversation["id"], workspace_id)).fetchone()
+                if coordinator:
+                    actor = coordinator["id"]
+                    if "runner" in green and not (concerned.get(actor, set()) & (keys - {"runner"})):
+                        settled_for.discard(actor)
+                    if actor not in settled_for:
+                        snapshot.update(intent="tell", addressees=[actor])
             db.execute("SAVEPOINT health_notice")
             try:
-                self._publish(db, HEALTH_ACTOR, "health-" + uuid.uuid4().hex, conversation["id"],
-                              {"body": body, "attachments": [], "quotes": [], "addressees": []}, topic=conversation,
-                              settled_for=about[workspace_id] | people)
+                result, _ = self._publish(db, HEALTH_ACTOR, "health-" + uuid.uuid4().hex, conversation["id"],
+                                          snapshot, topic=conversation, settled_for=settled_for)
             except Refusal:
                 # A notice that cannot be posted there (its conversation is full,
                 # say) leaves the act it reports alone; the page still says it.
                 db.execute("ROLLBACK TO health_notice")
+            else:
+                for key in red:
+                    kept[key]["notices"][workspace_id] = result["message_id"]
             db.execute("RELEASE health_notice")
+        db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                   (ANNOUNCED_KEY, json.dumps(kept, sort_keys=True, separators=(",", ":"))))
         return True
 
     def _health_due(self, db, now, reds, asks, notice_started):

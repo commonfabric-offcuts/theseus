@@ -415,9 +415,11 @@ A new agent ask to a human carries `ask_wait`: root_id, cover_revision and one
 question per human, with actor_id, text, literal options, default and reason.
 Everyday `post`/`reply` fill this when `--ask-wait` is omitted: the last line
 ending in `?`, or the first nonempty line if there is none, of the agent's own
-writing (up to 300 characters), skipping quote lines and stripping leading
-@names, with no choices, no default, and a reason saying
-none were supplied. No remaining writing uses "Please respond to this message."
+writing, skipping quote lines and stripping leading @names. If no authored
+words remain, it uses "Please respond to this message." Give choices with
+`--option TEXT` and `--default TEXT`, use `--go-ahead` for permission, or
+give a reason why the person needs to write their own answer with
+`--open-answer REASON`. The reason is recorded with the cover wait.
 Replies read the actual root and cover revision. `--ask-wait JSON` overrides
 this with literal metadata; read `cover MESSAGE` for its root and revision,
 or use null/0 for a new root. With explicit `--option` choices, `--closes TEXT`
@@ -892,12 +894,14 @@ read it through participation alone. Whispers leave follower reasons untouched.
 Leaving an optional agent out settles their unread public deliveries for the
 dossier and clears the waits on those asks as the dossier moves.
 
-## Explicit go-ahead choice (782)
-Every `post` or `reply` with `--asks` must choose `--go-ahead` or
-`--no-go-ahead`. A bare ask refuses before uploads or publication. The two
-flags are mutually exclusive and belong only to asks. An agent asking a person
-may supply literal `--ask-wait` metadata; omitting it uses the plain question
-default described in asking-person-cover.md.
+## Permission and open answers
+
+Use `--go-ahead` on an Ask for permission to act. An agent's Ask to a person
+needs `--option` choices, `--go-ahead`, or `--open-answer REASON`. A bare
+Ask returns `CHOICES_NEEDED` before uploads or publication. A literal
+`--ask-wait` can supply choices or a real reason for an open answer.
+`--option` and `--open-answer` select a regular Ask automatically.
+For other Asks, explicitly choose `--go-ahead` or `--no-go-ahead`.
 
 An asker (person or agent) can `withdraw MESSAGE [--operation ID]` when a question
 no longer needs answering (item 366). This records `message.withdraw`, keeps the
