@@ -54,7 +54,7 @@ try {
   const { origin } = await control({ method: 'ready' });
   await control({ method: 'navigation_topics', topics: [{ id: 'fixture-retina', title: 'Picture size check' }] });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: 'dark',
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark',
     reducedMotion: 'reduce', deviceScaleFactor: 2 });
   await context.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
   const page = await context.newPage();
@@ -74,24 +74,32 @@ try {
       rawWidth: img.naturalWidth, available: img.parentElement.clientWidth }));
   };
   async function compose(words, buffer, name, mimeType = 'image/png') {
+    report.phase = 'Open composer for ' + name;
     await page.locator('#new-message:visible').first().click();
-    await page.locator('#inline-plus-button').press('Enter');
-    const chooser = page.waitForEvent('filechooser');
-    await page.locator('#inline-choose-image').press('Space');
-    await (await chooser).setFiles({ name, mimeType, buffer });
+    const field = page.locator('#new-message-sheet[open] #inline-writing-body');
+    await field.fill(words);
+    // Return sends from a composer button. Space activates the file controls.
+    await page.locator('#inline-plus-button').press('Space');
+    report.phase = 'Choose ' + name;
+    const add = page.locator('#inline-plus-panel:not([hidden]) #inline-choose-image');
+    await add.waitFor();
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), add.press('Space')]);
+    await chooser.setFiles({ name, mimeType, buffer });
     const done = page.locator('#inline-plus-done');
-    if (await done.isVisible()) await done.press('Enter');
-    await page.locator('#inline-writing-body').fill(words);
+    if (await done.isVisible()) await done.press('Space');
+    report.phase = 'Send ' + name;
     await page.waitForFunction(() => {
       const send = document.querySelector('#inline-send');
       return send && !send.disabled && send.getAttribute('aria-disabled') !== 'true';
     });
-    await page.locator('#inline-send').press('Enter');
+    await field.press('Meta+Enter');
   }
 
   const sendHeld = new Promise(resolveHeld => { resumeSend = resolveHeld; });
+  const sends = request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/command' &&
+    request.postDataJSON().kind === 'message.send';
   const heldRoute = async route => {
-    if (route.request().postDataJSON().kind === 'message.send') await sendHeld;
+    if (sends(route.request())) await sendHeld;
     await route.continue();
   };
   await page.route('**/api/command', heldRoute);
@@ -113,13 +121,15 @@ try {
     };
     requestAnimationFrame(capture);
   });
+  const request = page.waitForRequest(sends);
   await compose('Marked Retina picture.', retina, 'small-2x.png');
-  const pending = messages.locator('[data-pending-send]').filter({ hasText: 'Marked Retina picture.' }).first();
-  await widths(picture(pending));
+  await request;
+  // The card may move after the first paint. Use the recorded frames rather
+  // than measuring a later card at its old location in the feed.
   await page.waitForFunction(() => window.retinaPendingWidths.length > 0 && window.retinaPendingPainted.length > 0);
   report.pending = await page.evaluate(() => window.retinaPendingWidths);
   report.pendingPainted = await page.evaluate(() => window.retinaPendingPainted);
-  await pending.screenshot({ path: join(output, 'pending-retina.png') });
+  await page.screenshot({ path: join(output, 'pending-retina.png') });
   resumeSend();
   await card('Marked Retina picture.').waitFor();
   await page.unroute('**/api/command', heldRoute);
