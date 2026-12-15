@@ -27,7 +27,8 @@ try {
     const expectedNetworkErrors = new Set(['view', 'command'].map(endpoint =>
       `Fetch API cannot load ${origin}/api/${endpoint} due to access control checks.`));
     page.on('pageerror', error => {
-      if (engine !== 'webkit' || !expectedNetworkErrors.has(error.message)) pageErrors.push(error.stack);
+      const firstLine = error.stack?.split('\n', 1)[0] ?? error.message;
+      if (engine !== 'webkit' || !expectedNetworkErrors.has(firstLine)) pageErrors.push(error.stack);
     });
     const lazyModule = [];
     page.on('request', req => {

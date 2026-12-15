@@ -372,6 +372,12 @@ function recoveredCard({ editor, attempts }) {
     !uploadWork(editor) && !currentImages(editor).length && !imageBarrier(editor);
 }
 
+// A captured image is only ready for another topic once it is in the saved draft.
+export const writingImagesAttached = editors => editors.every(editor => currentImages(editor).every(image =>
+  image.origin === 'retained-ref' ? editor.draft.attachments.some(ref => ref.id === image.retained_ref?.id) :
+  image.ready_descriptor && image.association?.cycle_id === editor.clientCycleId &&
+  editor.draft.attachments.some(ref => ref.id === image.association.media_id)));
+
 export class TopicNavigation {
   constructor({ registry, topicId, current = topicId ? {kind:'topic',id:topicId} : {kind:'root'}, navigate, navigateTarget, beforeLeave, sending }) {
     Object.assign(this, { registry, topicId, current, navigate, navigateTarget, beforeLeave, sending }); this.serial = 0;
@@ -410,10 +416,7 @@ export class TopicNavigation {
     };
     // An image Theseus already holds (one the draft names, retained from it) loses nothing when the page leaves,
     // even while this page is still checking it; only an image still on its way to Theseus holds the press.
-    const imagesAttached = () => editors.every(editor => currentImages(editor).every(image =>
-      image.origin === 'retained-ref' ? editor.draft.attachments.some(ref => ref.id === image.retained_ref?.id) :
-      image.ready_descriptor && image.association?.cycle_id === editor.clientCycleId &&
-      editor.draft.attachments.some(ref => ref.id === image.association.media_id)));
+    const imagesAttached = () => writingImagesAttached(editors);
     try {
       sendGuard();
       if (!imagesAttached()) throw Error('Stayed here: finish, retry, or remove the selected image before changing topics.');

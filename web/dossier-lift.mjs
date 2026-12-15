@@ -1,4 +1,4 @@
-import { attemptOf } from './api.mjs';
+import { attemptOf, Deadline } from './api.mjs';
 import { moveEnvelope } from './dossier-move.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { showLine } from './lines.mjs';
@@ -20,7 +20,8 @@ const attempts = new Map();
 
 async function sendExact(send, request) {
   let receipt, failure;
-  try { receipt = await send(request); }
+  const deadline = new Deadline(8000, 'The move request timed out.');
+  try { receipt = await deadline.bound(send(request, deadline.signal)); }
   catch (error) { failure = error; receipt = attemptOf(error)?.details; }
   if (receipt?.instance_id === request.instance_id && receipt.operation_id === request.operation_id &&
       receipt.kind === request.kind) return { receipt, failure };
@@ -136,7 +137,9 @@ export function openDossierLift({ anchor, messageId, rootId, topicId, oldTitle, 
     retry.hidden = true;
     try {
       const saved = attempts.get(key);
-      const answer = saved?.info ?? await read('dossier_move_targets', { message_id: messageId, limit: 1 });
+      const deadline = new Deadline(8000, 'Reading the dossier timed out.');
+      const answer = saved?.info ?? await deadline.bound(read('dossier_move_targets',
+        { message_id: messageId, limit: 1 }, { whileBusy: active, signal: deadline.signal }));
       if (!active()) return;
       if (answer.topic_id !== topicId || answer.root_id !== rootId || !Number.isSafeInteger(answer.move_revision) || !answer.new_topic) {
         terminal = true;
@@ -166,7 +169,6 @@ export function openDossierLift({ anchor, messageId, rootId, topicId, oldTitle, 
     if (busy || !active() || terminal || (!attempt && move.disabled)) return;
     busy = true;
     retry.hidden = true;
-    cancel.disabled = true;
     showLine(status, 'Moving dossier…');
     controls();
     try {
@@ -180,6 +182,7 @@ export function openDossierLift({ anchor, messageId, rootId, topicId, oldTitle, 
         attempt = { info, request };
         attempts.set(key, attempt);
       }
+      cancel.disabled = true;
       attempt.flight ??= sendExact(send, attempt.request).finally(() => { attempt.flight = null; });
       const { receipt, failure } = await attempt.flight;
       if (receipt?.status === 'committed' || receipt?.recorded) {

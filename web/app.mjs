@@ -66,7 +66,7 @@ import { captureArchivedNew } from './archive-new.mjs';
 import { resolveTopicLink, topicLinkNeedsLookup } from './topic-link-route.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
 import { readBuildUnread } from './things-rail.mjs';
-import { readTopicList, readOutcomeUnread, TopicPages, WorkspacePages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, paintChanged, changedSince, firstActiveQuestionOf, questionOf as topicQuestionOf } from './topic-navigation.mjs';
+import { readTopicList, readOutcomeUnread, TopicPages, WorkspacePages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, paintChanged, changedSince, writingImagesAttached, firstActiveQuestionOf, questionOf as topicQuestionOf } from './topic-navigation.mjs';
 import { ImagePage } from './image-page.mjs';
 import { OnboardingPrompt } from './onboarding.mjs';
 import { OutcomeRail } from './outcomes.mjs';
@@ -6361,7 +6361,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
     more: moves => anchor && openMessageMenu({ anchor, items: cardMenuActs(item, moves, anchor), label: 'Move or join', sheet: true }) }) : { first: [], last: [] };
   const move = [];
   if (available && !ended && (remote || !topic?.archived) && (item.stack_position?.can_move || item.dossier?.can_move)) {
-    if (!item.whisper) move.push({ label: 'Move dossier to a new topic', glyph: 'movetopic',
+    if (!item.whisper && !item.withheld) move.push({ label: 'Move dossier to a new topic', glyph: 'movetopic',
       act: () => run(() => liftDossier(item, anchor)) });
     move.push({ label: 'Move to topic…', glyph: 'movetopic', act: () => moveDossier(item.id, anchor) });
   }
@@ -6746,27 +6746,33 @@ async function liftDossier(item, anchor) {
   };
   const keepWriting = async () => {
     if (owner.hasInFlightSend) throw Error('Wait for the send to finish before moving the dossier.');
-    const editors = [...owner.sessions.values()].map(session => session.editor);
+    const drafts = [...owner.sessions.values()].map(({ editor }) => ({ editor, version: editor.localVersion, dirty: editor.dirty }));
+    const editors = drafts.map(({ editor }) => editor);
+    const keep = Error('Finish saving your writing and images before moving the dossier.');
     await owner.keepEditorsLocal(editors);
-    await Promise.all(editors.filter(editor => editor.dirty).map(editor => owner.flush(editor)));
-    if (owner.hasUnprotectedWriting) throw Error('Finish saving your writing and images before moving the dossier.');
+    if (!writingImagesAttached(editors)) throw keep;
+    const saved = await Promise.all(drafts.map(({ editor, dirty }) => dirty ? owner.flush(editor) : null));
+    if (owner.hasUnprotectedWriting || !writingImagesAttached(editors) || drafts.some(({ editor, version, dirty }, i) =>
+      editor.localVersion !== version || dirty && (editor.dirty || editor.ackVersion < version ||
+        saved[i] && (saved[i].status !== 'committed' || saved[i].recorded !== true)))) throw keep;
   };
   const topicAt = result => ({ ...topicTarget(result.topic_id, result.root_id), land: 'dossier' });
   dossierLift = openDossierLift({
     anchor, messageId: item.id, rootId: item.stack_position?.root_id ?? item.dossier?.root_id ?? item.id,
-    topicId: source.id, oldTitle: source.title, ...scope, actorName: displayActor, keepWriting,
+    topicId: source.id, oldTitle: source.title, ...scope, current: () => scope.current() && !shell.between,
+    actorName: displayActor, keepWriting,
     moved: (request, result) => {
       refresh();
       const offerUndo = () => offerLiftUndo({
         doc: document, oldTitle: source.title, binding: scope.binding, request, result,
-        send: envelope => {
+        send: (envelope, signal) => {
           const handles = shell.handles, activeApi = handles?.api ?? client;
           if (shell.peopleFenced || activeApi.signedOut ||
               (handles && (handles.bootstrap?.actor !== scope.binding.actorId ||
                 handles.bootstrap?.instance_id !== scope.binding.instanceId))) {
             throw Object.assign(Error('Sign back in to undo this move.'), { code: 'LIFT_UNDO_UNAVAILABLE' });
           }
-          return activeApi.command(envelope);
+          return activeApi.command(envelope, { signal });
         },
         returned: undone => {
           shell.topicChanged();
@@ -6812,8 +6818,9 @@ function topicWriteScope() {
     samePin(authority, owner.runtime.current);
   return {
     current, binding: { instanceId, authority, actorId: bootstrap.actor },
-    read: async (name, args) => checkedView(await client.view(name, args, { readClass: 'foreground', whileBusy: current }), instanceId),
-    send: request => client.command(request, { whileBusy: current }),
+    read: async (name, args, options) => checkedView(await client.view(name, args,
+      { readClass: 'foreground', whileBusy: current, ...options }), instanceId),
+    send: (request, signal) => client.command(request, { whileBusy: current, signal }),
   };
 }
 
