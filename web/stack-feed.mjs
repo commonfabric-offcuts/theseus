@@ -1,3 +1,4 @@
+import { finishPaint, timingCall } from './action-timing.mjs';
 import { touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
 import { StarredFoldFeedback, starredFoldDrag } from './starred-fold-feedback.mjs';
 import { checkedView } from './freshness.mjs';
@@ -192,7 +193,7 @@ export class StackFeed {
   // being up over the page, it goes to that place at once.
   // reply(id, card): the Reader on a message, the cursor in the reply (a title bar's Reply). menu(item, anchor):
   // the menu a right-click on a message opens, from anchor (a title bar's ⋯). colorOf: as arrangeStacks takes it.
-  constructor({ list, messages, viewer, instanceId, authority, send, keep, unread, headerUnread, nameOf, actorName = nameOf, quiet = () => false, filterHost = null, reread = () => {}, starsChanged = () => {}, status = () => {}, line = () => null,
+  constructor({ list, messages, viewer, instanceId, authority, send, beginTiming, keep, unread, headerUnread, nameOf, actorName = nameOf, quiet = () => false, filterHost = null, reread = () => {}, starsChanged = () => {}, status = () => {}, line = () => null,
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, replyToDossier = null, canReplyToDossier = () => true, menu = () => {},
     earlierReplies = null, readCoverRevisions = null, readCoverRevision = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
@@ -200,7 +201,7 @@ export class StackFeed {
     focusOpenHeading = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
     openCover = null, canOpenLoadedDossier = null, openLoadedDossier = null, coverSlot = null, floatingEntry = null,
     writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
-    Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
+    Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
     this.replyToDossier = replyToDossier;
     this.canReplyToDossier = canReplyToDossier;
@@ -723,12 +724,19 @@ export class StackFeed {
   // holds: one not settled shows once Core says it is recorded. also: what
   // else it shows at once, as [message id, acts] (Option's fold, on several).
   act(kind, item, args, also = [], { quiet = false, committed = null, refused = null, envelope = null, recorded = null, projected = false } = {}) {
+    const folding = kind === 'message.fold' && args.folded || kind === 'message.fold_through' ||
+      kind === 'stack.level' && (args.level === 'folded' || args.level === 'head');
+    const timing = folding ? timingCall(this, 'beginTiming', 'fold') : null;
+    const queued = timingCall(timing, 'span', 'session_queue');
     const shown = shownAct(kind, args, this.viewer, this.clock());
     const shows = [[item.id, shown], ...also];
     if (!quiet && !QUIET.has(kind)) for (const [id] of shows) this.acted(id);
     for (const [id, mark] of shows) this.pending.set(id, [...this.pending.get(id) ?? [], mark]);
     this.made.set(shown, ++this.makes);
-    const sent = this.chain.then(() => this.send(kind, item, args, envelope, recorded, projected)).finally(() => {
+    const sent = this.chain.then(() => {
+      timingCall(queued, 'call');
+      return this.send(kind, item, args, envelope, recorded, projected, timing);
+    }).finally(() => {
       for (const [id, mark] of shows) {
         const left = (this.pending.get(id) ?? []).filter(each => each !== mark);
         if (left.length) this.pending.set(id, left); else this.pending.delete(id);
@@ -737,7 +745,15 @@ export class StackFeed {
       this.settled(item.id);
     });
     this.chain = sent.catch(() => {});
-    sent.then(result => committed?.(result), error => this.failed({ kind, item, args, committed, refused, recorded, projected }, error, true));
+    sent.then(result => {
+      committed?.(result);
+      if (this.gone) timingCall(timing, 'finish', 'incomplete', 'retired');
+      else finishPaint(timing, 'fold_dom');
+    }, error => {
+      const unconfirmed = timing && error instanceof ActFailure && waiting(error);
+      timingCall(timing, 'finish', unconfirmed ? 'incomplete' : 'failed', unconfirmed ? 'transport' : 'unknown');
+      this.failed({ kind, item, args, committed, refused, recorded, projected }, error, true);
+    });
     return sent;
   }
   tagDossier(item, tag, applied, { committed, refused, pending }) {
@@ -858,7 +874,7 @@ export class StackFeed {
     if (changed) this.press.after('stacks', () => this.arrange());
   }
   // Sends an act, or sends again the exact request of one not settled (made).
-  async send(kind, item, args, made = null, recorded = null, projected = false) {
+  async send(kind, item, args, made = null, recorded = null, projected = false, timing = null) {
     const current = this.messages().get(item.id) ?? item;
     // Trash uses the revision of the choice, including the receipt an Undo
     // reverses. An intervening remote change must reach Core as a conflict.
@@ -874,7 +890,7 @@ export class StackFeed {
       finishArchive = this.archiveReads.get(envelope.operation_id);
     }
     let receipt;
-    try { receipt = await this.commandOf(envelope); } catch (error) { throw new ActFailure(envelope, { error }); }
+    try { receipt = await this.commandOf(envelope, timing); } catch (error) { throw new ActFailure(envelope, { error }); }
     if (receipt?.status !== 'committed') {
       if (clearing && receipt?.recorded === true && receipt.operation_id === envelope.operation_id)
         this.archiveReads.delete(envelope.operation_id);
@@ -1645,10 +1661,12 @@ export class StackFeed {
   }
   hasOpenCardReply(id) { return cardIn(this.cardEntryFor(id))?.getAttribute('data-card-reply') != null; }
   applySavedFold(item, focus) {
+    const timing = timingCall(this, 'beginTiming', 'fold');
     this.state.peeked.delete(item.id);
     foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), () => this.arrange(), true);
     if (focus) this.focusOn(item.id);
     if (item.yours?.note === true) this.say(NOTE_FOLD);
+    finishPaint(timing, 'fold_dom');
     return true;
   }
   foldReason(item, on) {
