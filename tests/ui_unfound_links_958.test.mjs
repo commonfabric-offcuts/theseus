@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { resolveTopicLink, topicLinkNeedsLookup } from '../web/topic-link-route.mjs';
-import { parseRoute, routeHref } from '../web/topic-navigation.mjs';
+import { isKnowledgeRoute, parseRoute, routeHref } from '../web/topic-navigation.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
 import { bindingOf } from '../web/freshness.mjs';
 import { movesInPlace } from '../web/in-place-navigation.mjs';
@@ -18,8 +18,8 @@ const query=text=>parseRoute(new URL(text,'https://fixture/'));
 const refusal=code=>Object.assign(Error('Read refused'),{details:{error:{code}}});
 function fixture({surface='message',read=async()=>{throw refusal('FORBIDDEN');},opening=null}={}) {
   const calls=[], notices=[], writing={body:'Exact unsaved writing',selection:[3,8]}, opener={isConnected:true};
-  const context=vm.createContext({resolveTopicLink,topicLinkNeedsLookup,routeHref,TopicOpeningTiming,bindingOf,movesInPlace,openingTopic,
-    landingSerial:0,retired:false,reader:null,topic:{id:'t-current',workspace_id:'w1'},views:{},
+  const context=vm.createContext({resolveTopicLink,topicLinkNeedsLookup,routeHref,isKnowledgeRoute,TopicOpeningTiming,bindingOf,movesInPlace,openingTopic,
+    landingSerial:0,retired:false,reader:null,topicKnowledgeHost:null,topic:{id:'t-current',workspace_id:'w1'},views:{},
     bootstrap:{instance_id:'i'},linkOwnerScope:null,pageHereOutcome:null,
     api:{view:async(name,args,options)=>{calls.push(['read',name,args,options]);return read(name,args);}},
     topicNavigation:{serial:0,current:opening?{kind:'topic',id:'t-current'}:null,cancelPending(){this.serial++;},
@@ -30,7 +30,7 @@ function fixture({surface='message',read=async()=>{throw refusal('FORBIDDEN');},
     notebookSheet:surface==='sheet'?{showing:true,current:{say:words=>notices.push(['sheet',words])}}:null,
     linkNotice:surface==='cards'?words=>notices.push(['cards',words]):null,
     stayedWhy:error=>notices.push([surface,error.message]),
-    shell:{handles:{},leave:href=>calls.push(['leave',href]),stayed:()=>{}},
+    shell:{handles:{},route:()=>({kind:'topic',id:'t-current'}),leave:href=>calls.push(['leave',href]),stayed:()=>{}},
     registry:{current:{opener,writing}},document:{activeElement:opener},
     $:()=>({}),showLine:()=>{},run:job=>job(),
     openNotebook:async id=>calls.push(['openNotebook',id]),

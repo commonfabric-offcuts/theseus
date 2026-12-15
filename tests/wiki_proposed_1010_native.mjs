@@ -114,7 +114,7 @@ try {
   await badge(3).waitFor();
   await collapsedAside.waitFor({ state: 'hidden' });
 
-  const pageName = rail.getByRole('button', { name: /^Sam Rivera/ });
+  const pageName = rail.getByRole('link', { name: /^Sam Rivera/ });
   const routePattern = '**/api/command';
   const allow = Promise.withResolvers();
   const resumed = Promise.withResolvers();
@@ -137,7 +137,7 @@ try {
         request.postDataJSON().kind === 'knowledge.record_proposed'),
       queue.getByRole('button', { name: 'Record selected', exact: true }).click(),
     ]);
-    await rail.getByRole('button', { name: 'Rivera household', exact: true }).click();
+    await rail.getByRole('link', { name: 'Rivera household', exact: true }).click();
     await queue.waitFor({ state: 'detached' });
     await badge(3).click();
     await queue.getByText('Saving…', { exact: true }).waitFor();
@@ -247,7 +247,7 @@ try {
     await retry.waitFor();
     const unnumbered = rail.getByRole('button', { name: '✦ Proposed', exact: true });
     await unnumbered.waitFor();
-    await rail.getByRole('button', { name: 'Rivera household', exact: true }).click();
+    await rail.getByRole('link', { name: 'Rivera household', exact: true }).click();
     await queue.waitFor({ state: 'detached' });
     await unnumbered.click();
     await retry.click();
@@ -263,21 +263,27 @@ try {
     await page.unroute(routePattern, loseFirstReceipt);
   }
 
+  await refreshWiki('knowledge_proposed', args => !args.set_aside && args.tonight === false);
   const contents = await control({ method: 'agent_view', actor, name: 'knowledge_wiki_contents', args: { wiki_id: wiki } });
   await selectEarlier.scrollIntoViewIfNeeded();
   const earlierBox = await selectEarlier.boundingBox();
   const earlierNode = await selectEarlier.elementHandle();
   const firstNewOffer = select('Recorded trip 1 in Sam’s travel log.');
-  const incoming = page.waitForResponse(async response => {
+  const waitForProposalCount = count => page.waitForResponse(async response => {
     const request = readRequest(response.request());
     if (request?.name !== 'knowledge_proposed' || request.args.set_aside || request.args.tonight !== false) return false;
-    return (await response.json()).count === 14;
+    return (await response.json()).count === count;
   });
+  const firstBatch = waitForProposalCount(2);
   await page.mouse.move(earlierBox.x + earlierBox.width / 2, earlierBox.y + earlierBox.height / 2);
   await page.mouse.down();
   try {
-    assert.equal((await control({ method: 'wiki_proposed_crowd', wiki, source, keeper, page: contents.items[0].id })).count, 13);
-    await incoming;
+    const placement = { wiki, source, keeper, page: contents.items[0].id };
+    assert.equal((await control({ method: 'wiki_proposed_crowd', ...placement, count: 1 })).count, 1);
+    await (await firstBatch).finished();
+    const incoming = waitForProposalCount(14);
+    assert.equal((await control({ method: 'wiki_proposed_crowd', ...placement, start: 1, count: 12 })).count, 12);
+    await (await incoming).finished();
     await painted();
     assert.equal(await firstNewOffer.count(), 0, 'the new offers wait for the press');
     assert.deepEqual(await selectEarlier.boundingBox(), earlierBox, 'the held checkbox stays under the pointer');
@@ -340,7 +346,7 @@ try {
     if (request?.name !== 'knowledge_wiki_contents' || request.args.wiki_id !== wiki) return false;
     return (await response.json()).items.some(item => item.name === 'Harbor landing');
   });
-  const landing = rail.getByRole('button', { name: /^Harbor landing/ });
+  const landing = rail.getByRole('link', { name: /^Harbor landing/ });
   await page.mouse.move(heldOnPhone.x + heldOnPhone.width / 2, heldOnPhone.y + heldOnPhone.height / 2);
   await page.mouse.down();
   try {
@@ -358,7 +364,7 @@ try {
 
   await rail.getByRole('button', { name: 'Search this wiki' }).click();
   await rail.getByRole('searchbox', { name: 'Search this wiki' }).fill('Harbor');
-  await rail.getByRole('button', { name: 'Harbor landing', exact: true }).waitFor();
+  await rail.getByRole('link', { name: 'Harbor landing', exact: true }).waitFor();
   const releaseSearch = Promise.withResolvers();
   const isHarborSearch = request => {
     const read = readRequest(request);
@@ -370,7 +376,7 @@ try {
     await route.continue().catch(() => {});
   };
   await page.route('**/api/view', holdSearch);
-  const store = rail.getByRole('button', { name: 'Harbor store', exact: true });
+  const store = rail.getByRole('link', { name: 'Harbor store', exact: true });
   try {
     await Promise.all([
       page.waitForRequest(isHarborSearch),

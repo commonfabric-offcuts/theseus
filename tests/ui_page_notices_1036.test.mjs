@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
-import { showLine } from '../web/lines.mjs';
+import { showLine, showLineVisibility } from '../web/lines.mjs';
 import { MentionNotices } from '../web/mention-notices.mjs';
 import { finishPageNotice } from '../web/page-notices.mjs';
 import { readFileSync } from 'node:fs';
@@ -91,17 +91,28 @@ test('1036 closing an Add in flight keeps its real operation and prevents its la
 test('1036 actual updateStatus keeps Retry/authority/manual behavior and a closed update never reopens',()=>{
  const {doc,host}=fixture(),get=id=>doc.byId(id);for(const id of ['updates-status','updates-message','updates-retry'])get(id);
  const notice=get('updates-status');notice.className='notice';host.append(notice);notice.append(get('updates-message'),get('updates-retry'));
+ Object.defineProperty(notice, 'hidden', {
+  get() { return this.getAttribute('hidden') !== null; },
+  set(value) { if (value) this.setAttribute('hidden', ''); else this.removeAttribute('hidden'); },
+ });
  const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8'),body=source.match(/^function updateStatus\(state\) \{[\s\S]*?^\}/m)?.[0];
- const fence=source.match(/^function fenceForYou\(\) \{[\s\S]*?^\}/m)?.[0];assert.ok(body&&fence);
+ const paint=source.match(/^function paintUpdateNotice\(\) \{[\s\S]*?^\}/m)?.[0];
+ const fence=source.match(/^function fenceForYou\(\) \{[\s\S]*?^\}/m)?.[0];assert.ok(body&&fence&&paint);
  let reconnects=0, clearedDossiers=0, closedAgentCard=0, clearedImageWindows=0, clearedNotebookWindows=0, clearedArchiveFlights=0, fencedForYou=0;
  const chip=get('phone-for-you');chip.hidden=false;
- const update=vm.runInNewContext(fence+'\n'+body+';updateStatus',{$:get,finishPageNotice,updateState:null,reconnectRetried:null,listAccessEpoch:0,
+ const releaseToasts = { gap: null };
+ const scope={$:get,showLineVisibility,updateState:null,updatesLagging:false,reconnectRetried:null,listAccessEpoch:0,releaseToasts,
   paintPhoneForYou() {},
   dossierHeads:null,views:null,reader:null,openDossiers:{clear:()=>clearedDossiers++},run:fn=>fn(),reconnect:()=>reconnects++,
   closeWindowAgentCard:()=>closedAgentCard++,imageWindows:{clear:()=>clearedImageWindows++},
-  notebookWindows:{clear:()=>clearedNotebookWindows++},forYouWindow:{fence:()=>fencedForYou++},stackFeed:{cancelArchiveFlights:()=>clearedArchiveFlights++}});
+  notebookWindows:{clear:()=>clearedNotebookWindows++},forYouWindow:{fence:()=>fencedForYou++},stackFeed:{cancelArchiveFlights:()=>clearedArchiveFlights++}};
+ const update=vm.runInNewContext([fence,paint,body,'updateStatus'].join('\n'),scope);
  update({kind:'retry',code:'SERVER_BUSY',message:''});assert.equal(notice.hidden,true);
  update({kind:'retry'});assert.equal(notice.hidden,false);assert.equal(get('updates-retry').textContent,'Retry updates');assert.equal(get('updates-retry').hidden,false);
+ releaseToasts.gap = {};
+ update({ kind: 'retry', message: 'Connection interrupted', unreached: true }); assert.equal(notice.hidden, true);
+ releaseToasts.gap = null;
+ update({ kind: 'retry' }); assert.equal(notice.hidden, false);
  const close=notice.querySelector('button.page-notice-close');assert.ok(close);close.onclick();
  for(const kind of ['current','retry','manual','authority','forbidden','reconnect']){update({kind,message:'Manual state'});assert.equal(notice.hidden,true,kind);}
  assert.equal(reconnects,1,'underlying recovery still runs after presentation is closed');
@@ -112,6 +123,13 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
  assert.equal(clearedArchiveFlights,1,'the authority fence clears flying dossier copies');
  assert.equal(fencedForYou,1,'the authority fence hides For you waits');
  assert.equal(chip.hidden,true,'the authority fence hides the phone chip');
+ scope.updatesLagging=true;
+ update({kind:'retry',code:'SERVER_BUSY',message:''});
+ assert.equal(notice.hidden,false);
+ assert.equal(get('updates-message').textContent,'Still catching up. Updates will appear automatically.');
+ assert.equal(get('updates-retry').hidden,true);
+ scope.updatesLagging=false;update({kind:'current'});
+ assert.equal(notice.hidden,true);
 });
 
 test('1036 actual WakeLights paint keeps a dismissed wake warning hidden across fresh wake facts',()=>{

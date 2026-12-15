@@ -1,10 +1,10 @@
 import { NotebookStart, notebookWriting } from './quick-create.mjs';
-import { paintAddress, paintVisitorAddresses } from './people.mjs';
+import { paintAddress, visitingAddressTip } from './people.mjs';
 import { recipientChoices, writingState, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows } from './image-rows.mjs';
 import { WritingInput } from './writing-input.mjs';
-import { replyChoiceContext, paintChoice, chosen, choiceOf, canWhisper, unnamed, sending, naming, list } from './whisper-choice.mjs';
-import { addressedTo, leadingNames } from './at-names.mjs';
+import { replyChoiceContext, paintChoice, chosen, choiceOf, canWhisper, unnamed, sending, naming, whisperDraft } from './whisper-choice.mjs';
+import { addressedTo, excludeMention, pickedMention, proseNames } from './at-names.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { showLine } from './lines.mjs';
 import { showAgentSendReceipt } from './agent-send-receipt.mjs';
@@ -29,17 +29,12 @@ import { messagePreview } from './message-preview.mjs';
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   clientX >= left && clientX < right && clientY >= top && clientY < bottom;
 
-const imageSendFields = WRITING_FIELDS.filter(field => field !== 'attachments' && field !== 'caret');
+const imageSendFields = [...WRITING_FIELDS, 'wiki_subject'].filter(field => field !== 'attachments' && field !== 'caret');
 
 function draftNames(editor, firstOfferEditor) {
   if (!editor) return [];
   return firstOfferEditor === editor
     ? [...editor.offeredAddressees, ...editor.draft.addressees] : editor.draft.addressees;
-}
-
-function whisperAddressConflict(draft, names) {
-  const recipient = draft.whisper && draft.addressees?.length === 1 ? draft.addressees[0] : null;
-  return recipient && (names.length !== 1 || names[0] !== recipient) ? recipient : null;
 }
 
 function addressedToAgentDay(draft, id) {
@@ -48,6 +43,11 @@ function addressedToAgentDay(draft, id) {
 
 function agentDayWritingIsEmpty(editor, draft = editor.draft) {
   return !(holdsWriting(draft) || currentImages(editor).length || imageBarrier(editor));
+}
+
+function wikiMessageHasContent(editor) {
+  return written(editor.draft) || editor.draft.quotes.length > 0 ||
+    currentImages(editor).length > 0 || imageBarrier(editor);
 }
 
 // The inline DOM adapter shares the existing registry/session/upload owners.
@@ -61,6 +61,21 @@ export class InlineComposer {
       this.coverQuoteLabel.className = 'cover-quote-attribution';
       this.coverQuoteLabel.hidden = true;
       this.field.before(this.coverQuoteLabel);
+    }
+    const chip = !cardReply && !outcome ? this.$('wiki-subject') : null;
+    if (chip) {
+      this.wikiSubjectChip = chip;
+      chip.onclick = () => {
+        const editor = this.editor;
+        if (!this.admits() || this.state().readOnly || !editor?.draft.wiki_subject) return;
+        if (this.discardEmptyWikiMessage()) this.paintRecipients();
+        else {
+          editor.edit({ wiki_subject: null });
+          this.callbacks.edit(editor, this.presentation);
+        }
+        this.paintStatus();
+        this.field.focus();
+      };
     }
     this.kind = this.defaultKind(); this.notebookJobs = new WeakMap();
     this.noteTarget = ''; this.notePages = [];
@@ -146,9 +161,11 @@ export class InlineComposer {
     // then the naming sheet (docs/reader.md).
     this.naming = { opener: this.$('recipient-open'), sheet: this.$('recipient-sheet'), field: this.$('recipient-input'),
       back: [this.$('recipient-back'), this.$('recipient-done')], named: this.$('recipient-named'), add: name => this.addName(name),
-      names: () => draftNames(this.editor, this.firstOfferEditor) };
+      names: () => this.names() };
+    this.$('recipient-everyone').onclick = () => this.addressEveryone();
     this.bar = new ComposeBar({ root: this.root, field: this.field, notice: this.$('notice'), panels: { who: this.$('who-panel'), plus: this.$('plus-panel') },
-      openers: { who: this.$('who-chip'), plus: this.$('plus-button') }, taller: this.$('taller-field'), editor: () => this.editor, naming: this.naming });
+      openers: { who: this.$('who-chip'), plus: this.$('plus-button') }, taller: this.$('taller-field'), editor: () => this.editor, naming: this.naming,
+      changed: (_state, panel) => { if (panel === 'who' && this.editor) this.paintRecipients(); } });
     // New message at the top of a topic page pops this composer up on its
     // own, ready to type; Escape, ✕ or a press outside puts it back in its
     // place in the feed, just above More (reply-stacks.mjs), its writing kept. Shown only where the composer is
@@ -190,12 +207,12 @@ export class InlineComposer {
       const popped = this.popped; this.popped = false; this.opening = Symbol(); this.mode = this.kind = this.defaultKind(); this.noteTarget = '';
       const returnFocus = this.popReturnFocus; this.popReturnFocus = null;
       this.popSent = null;
-      if (this.firstOfferEditor && this.clearFirstOffer()) this.paintRecipients();
+      const discardedWikiMessage = !sending && this.discardEmptyWikiMessage();
+      if ((this.firstOfferEditor && this.clearFirstOffer()) || discardedWikiMessage) this.paintRecipients();
       if (returnFocus === headerPencil || returnFocus === callbacks.headerNote) returnFocus?.setAttribute('aria-expanded', 'false');
       if (sending) sent.closedOpening = this.opening;
       this.paintStatus();
       this.bar.fold();
-      this.clearPillWhisperNotice();
       // The native close event can arrive after a recovery landing has
       // already focused its unread card. Leave newer focus where it landed.
       const active = document.activeElement;
@@ -222,13 +239,11 @@ export class InlineComposer {
     this.input=new WritingInput({field:this.field,editor:()=>this.editor,admits:()=>this.admits(),readOnly:()=>this.state().readOnly,
       members:()=>this.members(),mentions:()=>this.kind==='message',
       changed: editor => {
-        if (this.pillWhisperNotice && list(this.pillWhisperAddress(editor).tokens) !== this.pillWhisperNotice.mentions) {
-          this.clearPillWhisperNotice();
-        }
         this.clearAgentSendReceipt?.();
         this.addressAgentDay(editor);
         this.callbacks.edit(editor, this.presentation);
         this.paintStatus();
+        if (this.bar.panel === 'who') this.paintRecipients();
         this.paintChoice();
         this.images?.update();
       },
@@ -495,7 +510,8 @@ export class InlineComposer {
     }
     const agentLabel = this.agentDay ? `Message ${this.agentDay.name}` : null;
     this.$('writing-title').textContent = agentLabel ?? (this.cardReply ? 'Reply' : searching ? 'Search this outcome' : conversing ? 'Conversation' : note ? this.noteTarget ? 'Add a Notebook card' : 'New Notebook page' : 'New message');
-    this.field.setAttribute('aria-label', agentLabel ?? (this.cardReply ? 'Reply' : conversing ? 'Conversation' : note ? 'Note' : 'New message'));
+    this.field.setAttribute('aria-label', agentLabel ?? (this.cardReply ? this.callbacks.replyLabel ?? 'Reply' :
+      conversing ? 'Conversation' : note ? 'Note' : 'New message'));
     if (note) this.$('send').querySelector('.send-word').textContent = this.noteTarget ? 'Add card' : 'Start page';
     if (this.conversation) this.paintConversation(conversing);
   }
@@ -710,11 +726,15 @@ export class InlineComposer {
     keep();
     this.sheetResize.observe(root, { box: 'border-box' });
   }
-  pop(kind, { returnFocus = null, sent = null } = {}) {
+  pop(kind, { returnFocus = null, sent = null, wikiMessage = false } = {}) {
     if (this.agentDay && !this.agentDay.leave()) return;
     if (!this.sheet || this.sheet.open || this.root.hidden) return;
     const headerNote = this.callbacks.headerNote;
     if (headerNote && returnFocus === headerNote && (headerNote.hidden || headerNote.disabled || this.waitingImageSend())) return;
+    if (!wikiMessage && this.discardEmptyWikiMessage()) {
+      this.drawEditor();
+      this.paintRecipients();
+    }
     this.resetSheetHeight();
     // At rest it is among the dossiers (item 465): a holder keeps its place there, so the feed does not move behind it.
     holdPlace(this.sheet);
@@ -737,6 +757,42 @@ export class InlineComposer {
     if (!this.sheetHeight?.open()) this.trackSheetHeight();
     return true;
   }
+  popWikiMessage(wiki, page, { prefill = '', opener } = {}) {
+    const editor = this.editor;
+    if (!wiki.keeper || page.topic_id !== wiki.topic_id || !this.admits() || this.state().readOnly || editor.conflict ||
+        editor.unavailable || editor.authorityRecovery || editor.dossierSendPending) return;
+    if (this.sheet?.open ? (this.mode ?? this.kind) !== 'message'
+      : !this.pop('message', { returnFocus: opener, wikiMessage: true })) return;
+    const subject = editor.draft.wiki_subject;
+    const samePage = subject?.wiki_id === wiki.id && subject.page_id === page.id;
+    if (wikiMessageHasContent(editor)) {
+      if (samePage) {
+        this.wikiSubjectPage = page;
+        this.paintStatus();
+      } else this.notice('Your existing draft is open. Finish it before starting this Wiki message.');
+      return;
+    }
+    this.wikiSubjectPage = page;
+    editor.edit({ wiki_subject: { wiki_id: wiki.id, page_id: page.id }, addressees: [wiki.keeper.id],
+      intent: 'tell', whisper: false, ...(prefill ? { body: prefill, caret: { start: prefill.length, end: prefill.length } } : {}) });
+    this.callbacks.edit(editor, this.presentation);
+    this.drawEditor();
+    this.paintRecipients();
+    this.paintStatus();
+    this.paintChoice();
+  }
+
+  discardEmptyWikiMessage() {
+    const editor = this.editor;
+    if (!editor?.draft.wiki_subject || wikiMessageHasContent(editor) || !this.admits() || this.state().readOnly ||
+        editor.conflict || editor.dossierSendPending) return false;
+    editor.edit({ wiki_subject: null, addressees: [], intent: null, whisper: null,
+      body: '', caret: { start: 0, end: 0 } });
+    this.wikiSubjectPage = null;
+    this.callbacks.edit(editor, this.presentation);
+    return true;
+  }
+
   popFirstMessage(addressees, returnFocus, sent) {
     this.popWithRecipients(addressees, { returnFocus, sent });
   }
@@ -752,14 +808,6 @@ export class InlineComposer {
     if (this.state().readOnly || editor.conflict || editor.unavailable || editor.authorityRecovery || editor.dossierSendPending ||
         (!explicit && (draft.intent != null || draft.whisper != null || this.names(editor).length))) return true;
     const hasWriting = holdsWriting(draft);
-    if (explicit && intent === 'whisper' && hasWriting) {
-      const { named, tokens } = this.pillWhisperAddress(editor);
-      if (named.length && (named.length !== 1 || named[0] !== addressees[0])) {
-        this.warnPillWhisperAddress(addressees[0], tokens);
-        return true;
-      }
-    }
-    this.clearPillWhisperNotice();
     // An untouched opening leaves no draft behind. The editor applies pill
     // addressing to existing writing or takes it with the first words.
     if (explicit && hasWriting) editor.edit({ addressees, ...chosen(intent) });
@@ -782,6 +830,7 @@ export class InlineComposer {
   }
   show(p, { keepOpen = false } = {}) {
     if (this.presentation !== p && !keepOpen) {
+      this.discardEmptyWikiMessage();
       this.mode = this.kind = this.defaultKind(); this.opening = Symbol(); this.noteTarget = ''; this.notePages = [];
       if (this.sheet?.open) this.sheet.close();
     }
@@ -851,40 +900,6 @@ export class InlineComposer {
     this.noticeVersion = (this.noticeVersion ?? 0) + 1;
     showLine(this.$('notice'), what);
   }
-  pillWhisperAddress(editor, omit = null) {
-    const tokens = [];
-    const named = leadingNames(editor.draft.body, this.members(editor), undefined, (token, actor) => {
-      if (actor !== omit) tokens.push(token);
-    });
-    return { named, tokens };
-  }
-  warnPillWhisperAddress(id, tokens) {
-    const mentions = list(tokens), recipient = this.callbacks.actorLabel?.(id) ?? id;
-    this.notice(`This draft starts with ${mentions}. Remove ${tokens.length === 1 ? 'it' : 'those names'} to whisper ${recipient}.`);
-    this.pillWhisperNotice = { mentions, version: this.noticeVersion };
-  }
-  confirmPublicTell(editor, recipient) {
-    const mentions = list(this.pillWhisperAddress(editor).tokens);
-    const { named, tokens } = this.pillWhisperAddress(editor, recipient);
-    const extra = list(tokens), label = this.callbacks.actorLabel?.(recipient) ?? recipient;
-    const audience = named.includes(recipient)
-      ? `${extra} ${tokens.length === 1 ? 'makes' : 'make'} this a Tell that everyone in the topic sees.`
-      : `${extra} ${tokens.length === 1 ? 'changes' : 'change'} who would receive this message.`;
-    const words = `${audience} Remove ${extra} to keep whispering ${label}, or choose Tell everyone.`;
-    if (this.pillWhisperNotice?.confirmation === words) return;
-    const confirm = this.field.ownerDocument.createElement('button');
-    confirm.type = 'button';
-    confirm.textContent = 'Tell everyone';
-    confirm.onclick = () => {
-      if (this.editor === editor && this.pillWhisperNotice?.confirmation === words) this.choose('tell');
-    };
-    this.notice([words, confirm]);
-    this.pillWhisperNotice = { mentions, confirmation: words, version: this.noticeVersion };
-  }
-  clearPillWhisperNotice() {
-    if (this.pillWhisperNotice && this.pillWhisperNotice.version === this.noticeVersion) this.notice('');
-    this.pillWhisperNotice = null;
-  }
   cancelPicker() {
     const picker = this.imagePicker; this.imagePicker = null;
     picker?.uploads.cancel(picker.token); this.$('image-file').value = ''; this.paintStatus();
@@ -896,38 +911,33 @@ export class InlineComposer {
     const off = name => this.removeName(name, p, editor);
     const offered = this.callbacks.addressable?.() ?? [];
     const people = mentionMatches.length ? [...mentionMatches, ...offered] : offered;
+    const names = this.names(editor);
     paintAddress(this.$('recipient-chips'), this.$('recipient-input'), { people,
       nameOf: this.callbacks.actorLabel, seatEnded: this.callbacks.seatEnded,
-      named: recipientChoices(draftNames(editor, this.firstOfferEditor)).map(({ name }) => name), reach: this.callbacks.reach,
+      named: recipientChoices(names).map(({ name }) => name), reach: this.callbacks.reach,
       topicId: editor.context?.topicId, remove: off,
       toggle: (name, on) => mentionMatches.includes(name) ? this.addName(name, true) : on ? this.addName(name) : off(name),
       summary: { host: this.naming.named, opener: this.naming.opener } });
-    this.callbacks.recipientsPainted?.(draftNames(editor, this.firstOfferEditor));
+    this.callbacks.recipientsPainted?.(names);
     // Who is named may have changed: what Send said goes if no longer true.
     this.bar.settle();
   }
   get kindOf() { return name => this.callbacks.people?.().kindOf(name); }
   // Who the topic's messages can be sent to by name (app.mjs whisperPeople).
   members(editor = this.editor) { return this.callbacks.people?.().members?.(editor?.context?.topicId) ?? []; }
-  // Who the message goes to: the members its leading @names name, else whom its
-  // chips name (at-names.mjs, the rule Core records it by).
   names(editor = this.editor, report) {
     const kept = this.agentDay?.editor === editor ? this.agentDay?.id : undefined;
-    if (editor && (kept || report || this.firstOfferEditor === editor)) {
-      return addressedTo(editor.draft.body, this.members(editor), draftNames(editor, this.firstOfferEditor), report, kept);
+    const exclusions = editor?.draft.mention_exclusions;
+    if (editor && (this.firstOfferEditor === editor && editor.addressingOffer?.intent === 'whisper' ||
+        whisperDraft(editor.draft, Boolean(this.cardReply && this.presentation?.source?.whisper)))) {
+      report?.(null);
+      const names = draftNames(editor, this.firstOfferEditor);
+      return [...new Set(names)];
+    }
+    if (editor && (exclusions || kept || report || this.firstOfferEditor === editor)) {
+      return addressedTo(editor.draft.body, this.members(editor), draftNames(editor, this.firstOfferEditor), report, kept, exclusions ?? []);
     }
     return editor ? addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees) : [];
-  }
-  visitorAddresses(editor, names) {
-    if (!this.callbacks.reach) return null;
-    const named = names ?? addressedTo(editor.draft.body, this.members(editor),
-      editor.draft.addressees.filter(id => !editor.offered?.includes(id)));
-    const whisper = editor.draft.whisper === true ||
-      (this.firstOfferEditor === editor && editor.addressingOffer?.intent === 'whisper');
-    // Core can deliver a private message to a visitor who already has access.
-    return paintVisitorAddresses(this.$('visitor-addresses'), this.field, whisper && named.length === 1 ? [] : named, {
-      reach: this.callbacks.reach, topicId: editor?.context?.topicId, nameOf: this.callbacks.actorLabel,
-    });
   }
   designRecipients(names, draft = this.editor?.draft) {
     const { editor } = this;
@@ -962,7 +972,6 @@ export class InlineComposer {
     if (!editor || this.mode === 'conversation' || this.kind && this.kind !== 'message') {
       this.designPicker?.update(null);
       this.input?.paintMentionProblem(null);
-      this.visitorAddresses?.(editor, []);
       if (editor) this.paintKind();
       return;
     }
@@ -970,29 +979,25 @@ export class InlineComposer {
     const report = problem => this.input?.paintMentionProblem(readOnly ? null : problem,
       matches => this.bar.openMentionChoices(matches, () => { if (this.editor) this.paintRecipients(); }));
     const names = this.names(editor, report);
-    this.visitorAddresses?.(editor, day || readOnly ? [] : undefined);
     const offeredIntent = this.firstOfferEditor === editor && editor.offeredAddressees.length && editor.addressingOffer?.intent;
     const draft = day ? { ...editor.draft, intent: 'tell', whisper: false }
       : offeredIntent ? { ...editor.draft, ...chosen(offeredIntent) } : editor.draft;
+    const everyone = this.$('recipient-everyone');
+    if (everyone) {
+      everyone.hidden = Boolean(day) || !names.length || whisperDraft(draft, Boolean(this.cardReply && this.presentation?.source?.whisper));
+      everyone.disabled = readOnly;
+    }
     const choice = paintChoice(this.$('intent-row'), { draft,
       names, kindOf: this.kindOf,
       nameOf: this.callbacks.actorLabel,
       everyone: this.callbacks.people?.().everyone ?? [], send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
-      to: this.cardReply || day ? null : this.$('writing-to'), onChoose: choice => this.choose(choice) });
-    const conflict = day ? null : whisperAddressConflict(draft, names);
-    const send = this.$('send');
-    send.disabled = sendDisabled || editor.peopleSignedOut === true || choice.waitingForRecipient === true || Boolean(conflict);
-    if (conflict) {
-      send.querySelector('.send-word').textContent = 'Whisper';
-      this.field.classList.add('whispering');
-      if (!readOnly && (this.sheet?.open || this.bar.state === 'writing')) this.confirmPublicTell(editor, conflict);
-    } else if (this.pillWhisperNotice?.confirmation) {
-      this.clearPillWhisperNotice();
-    }
+      to: this.cardReply || day ? null : this.$('writing-to'),
+      recipientTip: id => visitingAddressTip(id, this.callbacks.reach?.(id, editor.context.topicId), this.callbacks.actorLabel),
+      onChoose: choice => this.choose(choice) });
+    this.$('send').disabled = sendDisabled || editor.peopleSignedOut === true || choice.waitingForRecipient === true;
     if (day) this.paintAgentDayTo(names);
-    if (conflict) this.designPicker?.update(null);
-    else if (this.designPicker) this.paintDesign(names, readOnly, draft);
+    if (this.designPicker) this.paintDesign(names, readOnly, draft);
   }
   paintAgentDayTo(names) {
     const to = this.$('writing-to'), doc = to.ownerDocument;
@@ -1014,11 +1019,14 @@ export class InlineComposer {
     const p = this.presentation, editor = this.editor;
     if (this.agentDay || this.kind !== 'message' || !this.admits(p, editor) || this.state().readOnly) { this.paintChoice(); return; }
     const writing = chosen(choice);
+    if (choice === 'whisper') {
+      writing.addressees = this.names(editor);
+      if (editor.draft.wiki_subject) writing.wiki_subject = null;
+    }
     if (this.firstOfferEditor === editor) {
-      writing.addressees = draftNames(editor, this.firstOfferEditor);
+      writing.addressees ??= draftNames(editor, this.firstOfferEditor);
       this.clearFirstOffer();
     }
-    this.clearPillWhisperNotice();
     editor.edit(writing); this.callbacks.edit(editor, p); this.paintChoice();
   }
   // Names someone in the message (a name typed in the name field, compose-bar.mjs
@@ -1029,6 +1037,8 @@ export class InlineComposer {
     if (this.agentDay && !fromMention || this.kind !== 'message' || !this.admits(p, editor) || this.state().readOnly) return false;
     if (fromMention) {
       if (!this.input.chooseMention(name, this.agentDay?.id)) return false;
+      const patch = pickedMention(editor.draft, name);
+      if (Object.hasOwn(patch, 'mention_exclusions')) editor.edit(patch);
     } else if (!draftNames(editor, this.firstOfferEditor).includes(name)) {
       // Named writing defaults to Ask; adding names holds no private choice (whisper-choice.mjs).
       editor.edit({ addressees: [...editor.draft.addressees, name], ...(this.cardReply ?
@@ -1040,11 +1050,30 @@ export class InlineComposer {
   removeName(name, p = this.presentation, editor = this.editor) {
     if (this.agentDay || this.kind !== 'message' || !this.admits(p, editor) || this.state().readOnly) return;
     const rest = draftNames(editor, this.firstOfferEditor).filter(value => value !== name);
+    const stillNamed = this.names(editor).some(id => id !== name);
+    const mentioned = proseNames(editor.draft.body, this.members(editor)).includes(name);
     // The Agents pencil distinguishes declining everyone from opening untouched.
     if (this.firstOfferEditor === editor) this.clearFirstOffer();
-    const choice = rest.length ? {} : this.popSent ? chosen('tell') : unnamed;
-    editor.edit({ addressees: rest, ...choice });
-    this.callbacks.edit(editor, p); this.paintRecipients(); this.paintChoice();
+    editor.declineAddressee(name);
+    const privateDraft = whisperDraft(editor.draft, Boolean(this.cardReply && this.presentation?.source?.whisper));
+    const choice = privateDraft ? { mention_exclusions: editor.draft.mention_exclusions ?? [] }
+      : stillNamed ? {} : this.popSent ? chosen('tell') : unnamed;
+    editor.edit({ addressees: rest, ...choice,
+      ...(mentioned ? { mention_exclusions: excludeMention(editor.draft.mention_exclusions, name) } : {}) });
+    this.callbacks.edit(editor, p, { addressEveryone: choice === unnamed });
+    this.paintRecipients(); this.paintChoice();
+  }
+  addressEveryone() {
+    const p = this.presentation, editor = this.editor;
+    if (this.agentDay || this.kind !== 'message' || !this.admits(p, editor) || this.state().readOnly) return;
+    if (this.firstOfferEditor === editor) this.clearFirstOffer();
+    editor.offerAddressees([]);
+    this.naming.field.value = '';
+    const excluded = excludeMention(editor.draft.mention_exclusions, ...proseNames(editor.draft.body, this.members(editor)));
+    editor.edit({ addressees: [], mention_exclusions: excluded.length ? excluded : null, ...unnamed });
+    this.callbacks.edit(editor, p, { addressEveryone: true });
+    this.paintRecipients(); this.paintChoice();
+    this.$('who-done').focus({ preventScroll: true });
   }
   paintImages() {
     const p = this.presentation, editor = this.editor, uploads = this.callbacks.uploads(editor), host = this.$('attachments');
@@ -1062,6 +1091,18 @@ export class InlineComposer {
     }, id => uploads.preview(id));
   }
   paintStatus() {
+    const chip = this.wikiSubjectChip, subject = this.editor?.draft.wiki_subject;
+    if (chip) {
+      chip.hidden = !subject || (this.mode ?? this.kind) !== 'message';
+      if (!chip.hidden) {
+        const page = this.wikiSubjectPage;
+        const title = page?.id === subject.page_id ? page.name : 'this Wiki page';
+        const label = 'About ' + title + ': ×';
+        if (chip.textContent !== label) chip.textContent = label;
+        chip.setAttribute('aria-label', 'Remove subject: ' + title);
+        chip.disabled = this.state().readOnly;
+      }
+    }
     if (!this.editor) return;
     const state = this.state(), editor = this.editor, active = this.admits();
     if (editor.restoredVersion === editor.localVersion && this.field.value !== editor.draft.body) this.drawEditor();
@@ -1236,12 +1277,14 @@ export class InlineComposer {
       const ready = this.state();
       if (ready.sendDisabled || ready.readOnly) return;
     }
+    if (editor.draft.wiki_subject && (this.mode ?? this.kind) !== 'message') {
+      this.notice('Remove the Wiki page subject in Dossier before using this writing somewhere else.');
+      return;
+    }
     if (this.mode === 'conversation') return this.sendToConversation(p, editor);
     if (this.kind && this.kind !== 'message') return this.startPage();
     // A name typed in To and not named: Send waits, and says so (compose-bar.mjs).
     if (this.bar.holdSend()) return;
-    const addVisitor = !this.agentDay && this.visitorAddresses?.(editor);
-    if (addVisitor) { addVisitor.focus(); return; }
     const agentDay = this.agentDay;
     const agentPageAddressee = agentDay?.id;
     if (agentPageAddressee) {
@@ -1250,17 +1293,12 @@ export class InlineComposer {
     }
     const captureSend = this.cardReply && this.callbacks.captureSend?.(p, this.field);
     // The writing goes as the choice shows: a whisper, or a tell or ask that says so, to
-    // whom the line said; Core records a leading @name's members itself (addressing.py).
+    // whom the line said; Core resolves prose @names during preparation (addressing.py).
     try {
       const archive = this.cardReply && this.callbacks.checkReplyTarget
         ? await this.callbacks.checkReplyTarget(editor, p, this.$('reply-target')) : undefined;
       if (archive === null || !this.admits(p, editor)) return;
       const names = this.names(editor);
-      const conflict = whisperAddressConflict(editor.draft, names);
-      if (conflict) {
-        this.confirmPublicTell(editor, conflict);
-        return;
-      }
       const design = this.designPicker?.value(editor, this.designRecipients(names));
       const choice = sending(editor.draft, names, this.kindOf, replyChoiceContext(this.cardReply ? p?.source : null, editor.context.topicId));
       if (choice.whisper && !canWhisper(names, this.kindOf)) return;
