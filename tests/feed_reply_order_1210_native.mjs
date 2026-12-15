@@ -53,7 +53,7 @@ try {
       const low = await post('low', 'Night crew routine', null, scenario === 'first' ? 'fixture-other-person' : agent);
       if (scenario !== 'first') await post('low-reply', 'The crew reads the board first.', low, agent, lineCase);
       const high = await post('high', 'Overnight debrief');
-      await post('high-reply', paragraphs(15), high);
+      await post('high-reply', paragraphs(15), high, agent, scenario === 'header-cold-reply');
       const page = await browser.newPage({ viewport: { width, height }, hasTouch: width < 761 && scenario !== 'header-hover',
         colorScheme: width === 390 ? 'dark' : 'light' });
       page.setDefaultTimeout(12000);
@@ -134,7 +134,6 @@ try {
           if (scenario === 'header-cold-reply') assert.equal(below, null, 'the old dossier was outside the initial feed');
           else assert.ok(below.y >= height, 'the receiving dossier begins below the viewport');
           let count = heldReply ? 1 : 0;
-          let last;
           const expectHeld = async id => {
             await page.locator(`#messages [data-id="${id}"]`).first().waitFor({ state: 'attached' });
             const held = await measure();
@@ -156,13 +155,14 @@ try {
             continue;
           }
           const kinds = scenario === 'header-hover' ? ['new', 'below', 'new', 'below'] : ['below', 'new', 'its reply', 'its reply', 'below'];
-          let heldRoot;
+          let heldRoot, firstTailReply;
           for (const [index, kind] of kinds.entries()) {
-            last = await post(`arrival-${index}`, 'Board update ' + index,
+            const arrival = await post(`arrival-${index}`, 'Board update ' + index,
               kind === 'below' ? tail : kind === 'its reply' ? heldRoot : null);
-            if (kind === 'new') heldRoot = last;
+            if (kind === 'new') heldRoot = arrival;
+            if (kind === 'below') firstTailReply ??= arrival;
             count++;
-            await expectHeld(last);
+            await expectHeld(arrival);
           }
           if (scenario === 'header-hover') {
             await page.mouse.move(2, 2);
@@ -175,7 +175,7 @@ try {
             await offer(count).click();
             const released = observations.released = await measure();
             assert.equal(released.order[0], tail, 'New above applies the saved order');
-            await newAboveLanding(last);
+            await newAboveLanding(firstTailReply);
             assert.equal(released.padding, 0);
           }
           assert.deepEqual(observations.errors, []);
