@@ -32,7 +32,14 @@ try {
   const readFact = page.locator('.wiki-section-prose [data-subject="fact:' + setup.fact_id + '"]');
   const question = page.locator('.wiki-prose-fact [data-subject="fact:' + setup.question_id + '"]');
   const cardFact = page.locator('.knowledge-card [data-subject="fact:' + setup.fact_id + '"]');
-  const sourceFile = page.locator('[data-subject="file:' + setup.file_id + '"]');
+  const fileSubject = '[data-subject="file:' + setup.file_id + '"]';
+  const fileSurfaces = ['.knowledge-card', '.wiki-page-documents']
+    .map(host => page.locator(host).locator(fileSubject + ':visible'));
+  const checkFileButtons = async check => {
+    await Promise.all(fileSurfaces.map(surface => surface.first().waitFor()));
+    const buttons = (await Promise.all(fileSurfaces.map(surface => surface.all()))).flat();
+    await Promise.all(buttons.map(check));
+  };
   const mark = node => node.locator('.discussion-unread');
   const expectUnread = async (node, visible = true) => {
     await mark(node).waitFor({ state: visible ? 'visible' : 'hidden' });
@@ -98,11 +105,11 @@ try {
   await openProject();
   await page.getByRole('button', { name: 'Fields', exact: true }).click();
   await page.getByRole('button', { name: 'The checklist has one entry.', exact: true }).click();
-  await expectUnread(sourceFile, false);
+  await checkFileButtons(button => expectUnread(button, false));
   const filed = 'The CLI updated the checklist discussion.';
   await control({ method: 'wiki_frame_cli_reply', parent: setup.file_root, body: filed });
   await expectUnread(knowledge);
-  await expectUnread(sourceFile);
+  await checkFileButtons(button => expectUnread(button));
   if (evidence) await page.screenshot({ path: join(evidence, `${engine}-${look}-${width}-file.png`) });
   await page.keyboard.press('Escape');
   await page.getByRole('tab', { name: 'Feed', exact: true }).click();
@@ -113,9 +120,11 @@ try {
   await openProject();
   await page.getByRole('button', { name: 'Fields', exact: true }).click();
   await page.getByRole('button', { name: 'The checklist has one entry.', exact: true }).click();
-  await sourceFile.filter({ hasText: '💬 2' }).waitFor();
-  await expectUnread(sourceFile, false);
-  assert.equal(await sourceFile.textContent(), '💬 2');
+  await checkFileButtons(async button => {
+    await button.filter({ hasText: '💬 2' }).waitFor();
+    await expectUnread(button, false);
+    assert.equal(await button.textContent(), '💬 2');
+  });
   assert.deepEqual(pageErrors, []);
   console.log(engine, look, width, 'shows and clears live Wiki and Files discussion marks');
 } finally {

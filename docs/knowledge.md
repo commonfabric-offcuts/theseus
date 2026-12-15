@@ -169,8 +169,8 @@ and the Pencil’s unscoped Research use the outcome’s research agent.
 When a proposal's `answers` includes the words of a still-open question,
 Proposed and File to wiki show those words beneath the proposed answer.
 
-On a Wiki page, each current question in `knowledge_page` has an
-`answer_options` object. `inline` is false when its one-value field already
+On a Wiki page, a current question with no linked answer in `knowledge_page` has
+an `answer_options` object. `inline` is false when its one-value field already
 has a current answer candidate, and `existing` says whether that field has
 any current facts to choose from. The picker reads
 `knowledge_question_answers` with `wiki_id`, `page_id`, `fact_id` (the
@@ -180,6 +180,14 @@ has record sections, both reads follow the value's slot. A question in a
 record uses its normalized subject and section. Questions in the ordinary
 page slot exclude record subjects, and changing the display does not merge
 existing record slots.
+
+A current fieldless question with linked answers stays in its existing place.
+The same page read returns `answer` with the newest linked fact's `fact_id`,
+`words`, `value`, `validation_status`, and the total `count`. The summary and
+the answer list include current and disputed facts in the question's outcome,
+newest first, with fact ID breaking ties. The existing `knowledge_question_answers`
+read pages those linked facts for a fieldless question. Opening an answer uses the
+ordinary fact-card read.
 
 Saving an inline answer uses `knowledge.supersede` with `kind: "fact"`.
 Its Undo retires only the fact returned by that receipt. Choosing an
@@ -506,6 +514,17 @@ message stays one source even when it carries several files. It includes an
 `attachment_count` and an ordered `attachments` list with `media_id`,
 `name`, `content_type`, and `size_bytes` for each available file. Pending
 and removed files are excluded.
+
+Pass `documents: true` to list the page’s readable files, Notebook
+citations, and cited messages with available files. A cited message
+with multiple files remains one document. Documents are ordered by
+current fact count descending, then by display name, kind and reference.
+Each item includes `document_name`. Files and messages with a readable
+carrier also include its `source_ref` and `topic_id` for file opening and
+discussion.
+The response gives `document_count` and a cursor for this order. The Wiki
+reads this list only when a page is open and fetches its supporting facts
+when the reader opens them.
 
 `knowledge_page_source_facts` takes `page_id`, `kind`, and `ref` from a
 cited source, with optional `cursor` and `limit`. It returns current facts
