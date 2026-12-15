@@ -19,7 +19,7 @@ import time
 import uuid
 
 from .authority import AuthorityError
-from .contract import LIMITS, Refusal, StoreError
+from .contract import LIMITS, Refusal, StoreError, _identifier
 from .effects_watch import NativeWatch, WatchError, WatchStopped
 from .topic_state import STATES
 from .profile import ProfileError, load_profile
@@ -2052,7 +2052,10 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             if options.attach:
                 self.refuse("INVALID_ARGUMENT", "--mail-delivery takes ready media references in its JSON")
             args.update(mail)
-        decision_question, decision_people = None, None
+        people = None
+        if options.asks is not None and not saved_request:
+            people = self.human_addressees(addressees, check_recipients=True)
+        decision_question = None
         if options.decide is not None:
             decision_question = _first_decision_question(args["body"])
             if decision_question is None:
@@ -2062,8 +2065,9 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             if decision_question is None:
                 self.refuse("DECISION_QUESTION_REQUIRED", "If you use a bold opening, give it one sentence and "
                             "put the decision question immediately after it. Otherwise start with the question. Nothing was sent.")
-            decision_people = self.human_addressees(addressees)
-            if set(decision_people) != set(addressees):
+            if people is None:
+                people = self.human_addressees(addressees)
+            if set(people) != set(addressees):
                 self.refuse("INVALID_ARGUMENT", "--decide asks named people. Nothing was sent.")
         if options.no_decision is not None:
             if options.tells is None or not options.no_decision.strip() or len(options.no_decision) > 300:
@@ -2084,10 +2088,10 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 self.refuse("INVALID_ARGUMENT", "--ask-wait needs a JSON object; nothing was sent")
             if saved_request and options.asks is not None and options.go_ahead is None:
                 options.go_ahead = False
-        people = decision_people
+        if (not saved_request and people and not options.option and (options.go_ahead or options.open_answer is not None)
+                and _ask_count(args["body"]) > 1):
+            self.refuse_ask_choices(people, args["body"])
         if options.asks is not None and not options.go_ahead and not saved_request:
-            if people is None:
-                people = self.human_addressees(addressees)
             if options.open_answer is not None and not people:
                 self.refuse("INVALID_ARGUMENT", "--open-answer belongs to an agent Ask to a person. Nothing was sent.")
             if people and not options.option and options.open_answer is None:
@@ -2146,6 +2150,9 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         held = result.get("blocks")
         self.out.plain("posted %s in %s (%s deliveries queued)%s" % (result["message_id"], result["topic"]["id"], result["delivery"]["queued"],
                                                                      "; it holds %s %s until it is answered" % (held["kind"], held["ref"]) if held else ""))
+        for question in result.get("replaced_questions", []):
+            label = f" (exchange: {question['label']})" if question["label"] is not None else ""
+            self.out.plain(f"Replaced unanswered Ask #{question['seq']} {question['message_id']}{label}.")
         if options.reply_to:
             self.namer_hint(result["message_id"])
         if options.reply_to and options.asks is None and not getattr(options, "for_actor", None):
@@ -2176,8 +2183,11 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             reason = options.divergence_reason or "REASON FOR A NEW SUBJECT"
             example += " --divergence-reason " + shlex.quote(reason)
         lines.extend([
-            "Fill in the choices and the default. Keep your other flags and write your question on stdin.",
-            "%s --asks %s --option '' --option '' --default '' -" % (example, shlex.quote(options.asks)),
+            "Fill in the choices and the default, then write one question on stdin.",
+            "%s --asks %s --option '' --option '' --default \"I'll wait.\" -" % (example, shlex.quote(options.asks)),
+            "Use the default to say what happens if nobody answers. Leave the choice to the person.",
+            'If you\'ll wait, say "I\'ll wait."',
+            "Asking more than one thing? Send each as its own reply with its own --exchange label.",
             "The person can always press Other… and write their own answer.",
             'Use --open-answer "REASON" when only the person can supply the answer, such as a name or number.',
         ])
@@ -2313,11 +2323,35 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             {"actor_id": person, "text": text, "options": options, "default": default, "reason": reason, **closing_choice}
             for person in people]}
 
-    def human_addressees(self, addressees):
-        if self.view("capabilities", {})["actor_kind"] != "agent":
+    def human_addressees(self, addressees, *, check_recipients=False):
+        agent = self.view("capabilities", {})["actor_kind"] == "agent"
+        if not agent and not check_recipients:
             return []
-        named = set(addressees) - {getattr(self.options, "for_actor", None) or self.actor}
-        return [person["id"] for person in self.pages("actors", {"kind": "human"}) if person["id"] in named]
+        ids = list(dict.fromkeys(addressees))
+        if len(ids) > LIMITS["recipients"]:
+            self.refuse("TOO_MANY_RECIPIENTS", "Recipients exceed the limit. Nothing was sent.")
+        if check_recipients:
+            guidance = ("--decide takes person IDs." if self.options.decide is not None
+                        else "--asks takes person or agent IDs.")
+            for identity in ids:
+                try:
+                    _identifier(identity, "recipient ID")
+                except Refusal:
+                    self.refuse("INVALID_RECIPIENT", guidance + " Use IDs of up to 200 characters without control characters."
+                                " Nothing was sent.")
+        lookup = {"ids": ids}
+        if not check_recipients:
+            lookup["kind"] = "human"
+        members = self.pages("actors", lookup)
+        if check_recipients:
+            known = {member["id"] for member in members}
+            unavailable = [identity for identity in ids if identity not in known]
+            if unavailable:
+                self.refuse("INVALID_RECIPIENT", guidance + " Unavailable recipients: "
+                            + ", ".join(unavailable) + ". Nothing was sent.")
+        sender = getattr(self.options, "for_actor", None) or self.actor
+        return [member["id"] for member in members if agent and member["kind"] == "human" and member["id"] in ids
+                and member["id"] != sender]
 
     def namer_hint(self, message_id):
         """After posting, offer the shared first-cover or naming act that the current read permits."""

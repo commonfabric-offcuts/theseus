@@ -438,6 +438,12 @@ asked person's `attention` lists it (see [attention.md](attention.md#asked-and-w
 Already-recorded legacy asks and ordinary human asks keep broad topic clearing.
 An Ask back to the original asker opens its own wait and leaves the original
 question on its cover. Unrelated writing never clears a new linked question.
+A new Ask can replace an older one in the same dossier when the author and
+addressees match and both Asks share an exchange label or both have no label.
+Label matching ignores case and differences in whitespace. If an unanswered
+Ask was replaced, `post` and `reply` report it. The publish receipt includes
+`replaced_questions` with the older Ask's `message_id`, `seq`, and `label`
+(null for an unlabeled Ask).
 Manual cover waiting edits leave linked questions in place.
 
 An ask that offers to do something, or asks permission, adds `--go-ahead`
@@ -680,6 +686,7 @@ present}`); only the owner hands the outcome to a member with `workspace.owner_s
 {owner_id}`, the same target and expected; the `owner` verb); and anyone with
 workspace access reads `workspace_members`.
 The `actors` view lists every enabled person and agent who can be named.
+Pass `ids` to look up only the listed actor IDs, up to the recipient limit.
 Retain an opening's publish request before sending it; on uncertainty look up
 that operation, and resend the identical request only.
 
@@ -901,6 +908,11 @@ needs `--option` choices, `--go-ahead`, or `--open-answer REASON`. A bare
 Ask returns `CHOICES_NEEDED` before uploads or publication. A literal
 `--ask-wait` can supply choices or a real reason for an open answer.
 `--option` and `--open-answer` select a regular Ask automatically.
+With `--go-ahead` or `--open-answer`, multiple authored questions or numbered
+items require separate Asks when no choices are given. Use `--exchange` on
+each reply to keep its wait open alongside the others.
+Use person or agent IDs with `--asks`. An unavailable ID is reported before
+the CLI asks for a permission or answer mode.
 For other Asks, explicitly choose `--go-ahead` or `--no-go-ahead`.
 
 An asker (person or agent) can `withdraw MESSAGE [--operation ID]` when a question
