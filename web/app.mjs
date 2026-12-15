@@ -11532,6 +11532,19 @@ async function initializePeopleAdminPage({ person }) {
   document.body.dataset.ready = 'true';
 }
 
+function agentCardMessageActions(workspace, current, topicId = null) {
+  const reply = (item, opener, answered) => run(() => item.topic_id === topic?.id
+    ? replyToChoice(item.wait, opener, answered)
+    : openDestination(topicTarget(item.topic_id, item.message_id), item.topic_title, opener));
+  return {
+    topicId, current, reply,
+    openForYou: opener => run(async () => {
+      const panel = await openForYouWindow({ teamWorkspace: workspace });
+      if (current() && opener.isConnected) return panel?.openOutcome(opener);
+    }),
+  };
+}
+
 async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(route))) {
   status('');
   drawFeed(false, 'topic-pending', 'inline-composer', 'topic-navigation');
@@ -11558,7 +11571,16 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
     return;
   }
   if (!current()) return;
-  const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor,
+  const messageActions = agentCardMessageActions(route.id, current);
+  const refreshAnswers = () => forYouWindow?.refresh(0);
+  const authority = () => bootstrap.authority;
+  reactions = new Reactions({
+    api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, doc: document, authority, current,
+    recorded: refreshAnswers, resolved: refreshAnswers,
+  });
+  const choices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority, current, refresh: refreshAnswers });
+  configureAskChoices(() => choices);
+  const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor, messageActions,
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
     readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source)).blob,
     read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });
@@ -12016,7 +12038,9 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source)).blob,
     read: readTopicAgentCard,
   };
-  const cards = showing.cards = new CardViews({ host: list, ...cardOptions });
+  const cards = showing.cards = new CardViews({
+    host: list, ...cardOptions, messageActions: agentCardMessageActions(workspace, current, topicId),
+  });
   const startAction = () => {
     showing.memberRequest = null;
     showing.dayFailure?.remove();
@@ -12434,9 +12458,10 @@ async function openPhoneForYou(opener) {
   if (phoneTopicWaits) return desktopTopicBar.jumpToWait();
 }
 
-async function openForYouWindow() {
+async function openForYouWindow({ teamWorkspace = null } = {}) {
   const current = () => imageWindowsCurrent() && !outcomeReached && !freshness?.stopped && shell.page === thisRun;
-  if (!forYouViewport()?.matches || !current()) return;
+  const team = teamWorkspace && shell.route()?.kind === 'team' && shell.route().id === teamWorkspace;
+  if (bootstrap.actor_kind !== 'human' || !(team || forYouViewport()?.matches) || !current()) return;
   if (forYouWindow) return forYouWindow;
   const { ForYouWindow } = await import('./for-you-window.mjs');
   if (!current()) return;
@@ -12447,7 +12472,7 @@ async function openForYouWindow() {
   }), bootstrap.instance_id);
   const sourceOf = item => item.wait.ask_id ?? item.wait.message_id;
   const route = shell.route();
-  const workspace = topic?.workspace_id ?? (route?.kind === 'workspace' ? route.id : null);
+  const workspace = topic?.workspace_id ?? (team ? teamWorkspace : route?.kind === 'workspace' ? route.id : null);
   const openWait = (item, opener) => openDestination({
     ...topicTarget(item.topic_id, sourceOf(item)), land: item.wait.ask_id ? 'question' : true,
   }, item.title, opener);
@@ -12463,7 +12488,8 @@ async function openForYouWindow() {
   };
   let readingFrame;
   forYouWindow = new ForYouWindow({
-    layer, workspace, phoneChip: topic ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou, live, current, reader: bootstrap.actor,
+    layer, workspace, phoneChip: topic || team ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou,
+    live, current, reader: bootstrap.actor,
     heightKey: 'theseus-for-you-height:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]),
     nameOf: displayActor, colorOf: colorShown, notice: status,
     dismissed: forYouDismissals(),

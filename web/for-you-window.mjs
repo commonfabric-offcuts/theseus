@@ -441,10 +441,24 @@ export class ForYouWindow {
     if (this.scope) this.paint();
   }
 
-  openTopic(opener) {
+  openOutcome(opener) {
+    if (this.topic) return this.openTopic(opener, true);
+    if (!this.available() || !this.workspace || this.fenced) return false;
+    this.closed = null;
+    if (this.phone.matches) return this.openSheet(null, true);
+    const frame = this.frame ?? this.create();
+    frame.state.folded = false;
+    this.paint(true);
+    if (frame.panel.hidden) return false;
+    frame.raise();
+    frame.title.focus({ preventScroll: true });
+    return true;
+  }
+
+  openTopic(opener, everywhere = false) {
     if (!this.available() || !this.topic || this.fenced) return false;
     this.finishScope();
-    this.scope = { opener, everywhere: false, searchPages: initialTopicPages };
+    this.scope = { opener, everywhere, searchPages: initialTopicPages };
     if (this.onDesktopOutcome() || this.everywhere) {
       this.everywhere = false;
       this.resetPages();

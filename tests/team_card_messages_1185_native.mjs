@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, engine = 'chromium', size = '1280', look = 'black', colorScheme = 'dark'] = process.argv.slice(2);
+const width = Number(size);
+const phone = width === 390;
+const { [engine]: browserType } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+await mkdir(output, { recursive: true });
+const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
+const fixture = fixtureControl(child);
+let browser, activePage;
+try {
+  const { origin } = await fixture.control({ method: 'ready' });
+  const ids = await fixture.control({ method: 'agent-card-messages-1185' });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  const context = await browser.newContext({ viewport: { width, height: 930 }, colorScheme,
+    hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
+  await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
+  const page = activePage = await context.newPage();
+  const reads = [], errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', request => {
+    if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/api/view') return;
+    const view = request.postDataJSON();
+    if (view.name === 'workspace_team_card_messages') reads.push(view.args);
+  });
+  const press = locator => phone ? locator.tap() : locator.click();
+  const card = page.locator('.team-agent-card[data-team-actor="agent-a"]');
+  const asks = card.getByRole('region', { name: 'Asks you' });
+  const latest = card.getByRole('region', { name: 'Latest' });
+  const panel = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
+  const question = id => asks.locator(`[data-agent-card-ask="${id}"]`);
+  const listed = id => panel.locator(`.for-you-list-row[data-dossier="${id}"]`);
+  const inTopic = 'The carry passed both browsers and waits for Audit.';
+  const outsideTopic = 'Moved the station transfer into its own topic.';
+
+  await page.goto(origin + '/?topic=t1');
+  await page.locator('body[data-ready=true]').waitFor();
+  assert.deepEqual(reads, [], 'opening a topic leaves agent message reads idle');
+  await press(page.getByRole('tab', { name: 'Agents', exact: true }));
+  await asks.getByRole('heading', { name: 'Asks you · 3', exact: true }).waitFor();
+  await latest.getByText(inTopic, { exact: true }).waitFor();
+  assert.equal(await latest.getByText(outsideTopic, { exact: true }).count(), 0);
+  assert.deepEqual(await asks.locator('[data-agent-card-ask]').evaluateAll(rows => rows.map(row => row.dataset.agentCardAsk)),
+    [ids.newest_ask, ids.other_ask]);
+  assert.equal(reads.length, 1, 'the Agents visit batches its visible cards');
+  assert.equal(reads[0].topic_id, 't1');
+  assert.ok(reads[0].actor_ids.includes('agent-a'));
+  assert.ok(!reads[0].actor_ids.includes('visitor'), 'a nonmember card supplies no previews');
+  assert.ok(await card.evaluate(node => {
+    const y = selector => node.querySelector(selector).getBoundingClientRect().top;
+    return y('.agent-card-where') < y('.agent-card-messages') && y('.agent-card-messages') < y('.agent-card-queue');
+  }), 'the new sections sit between the working line and queue');
+
+  const line = question(ids.newest_ask).locator('.agent-card-ask-words');
+  const metrics = await line.evaluate(node => {
+    const luma = color => {
+      const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      canvas.fillStyle = color;
+      canvas.fillRect(0, 0, 1, 1);
+      const [r, g, b] = [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => {
+        const c = v / 255;
+        return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+      });
+      return .2126 * r + .7152 * g + .0722 * b;
+    };
+    const foreground = luma(getComputedStyle(node).color);
+    const background = luma(getComputedStyle(node.parentElement).backgroundColor);
+    return { height: node.offsetHeight, fullHeight: node.scrollHeight, line: parseFloat(getComputedStyle(node).lineHeight),
+      contrast: (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05) };
+  });
+  assert.ok(metrics.contrast >= 4.5, JSON.stringify(metrics));
+  assert.ok(metrics.fullHeight > metrics.height && Math.abs(metrics.height - 3 * metrics.line) <= 1, JSON.stringify(metrics));
+  const choose = question(ids.newest_ask).getByRole('button', { name: /^Tonight/ });
+  const reply = question(ids.newest_ask).getByRole('button', { name: 'Reply…', exact: true });
+  assert.equal(await reply.evaluate(node => getComputedStyle(node).borderTopStyle), 'dashed');
+  if (phone) for (const control of [choose, reply, latest.getByText(inTopic, { exact: true }).locator('..')]) {
+    const box = await control.boundingBox();
+    assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
+  }
+  await card.screenshot({ path: join(output, 'agent-messages.png') });
+  await press(reply);
+  await page.locator('#reader[open] #source-body').getByText(/Ship the carry tonight/).waitFor();
+  await page.locator('#reader[open] #writing-body').waitFor();
+  await press(page.locator('#reader-close'));
+  await page.locator('#reader').waitFor({ state: 'hidden' });
+
+  const more = asks.getByRole('button', { name: '+1 more in For you ›', exact: true });
+  await press(more);
+  await listed(ids.newest_ask).waitFor();
+  await listed(ids.other_ask).waitFor();
+  if (phone) await panel.getByRole('button', { name: 'Close For you', exact: true }).tap();
+
+  await press(choose);
+  await asks.getByRole('heading', { name: 'Asks you · 2', exact: true }).waitFor();
+  assert.equal(await question(ids.newest_ask).count(), 0);
+  await question(ids.oldest_ask).waitFor();
+  if (phone) await press(page.locator('#phone-for-you'));
+  await listed(ids.oldest_ask).waitFor();
+  assert.equal(await listed(ids.newest_ask).count(), 0, 'the same answer clears For you');
+  assert.deepEqual(errors, []);
+
+  const team = activePage = await context.newPage();
+  const teamReads = [];
+  team.on('request', request => {
+    if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/api/view') return;
+    const view = request.postDataJSON();
+    if (view.name === 'workspace_team_card_messages') teamReads.push(view.args);
+  });
+  await team.goto(origin + '/?team=w1');
+  const teamCard = team.locator('.team-agent-card[data-team-actor="agent-a"]');
+  const teamLatest = teamCard.getByRole('region', { name: 'Latest' });
+  await teamLatest.getByText(outsideTopic, { exact: true }).waitFor();
+  assert.equal(teamReads.length, 1);
+  assert.equal(teamReads[0].topic_id, undefined);
+  if (!phone) assert.ok(teamReads[0].actor_ids.length >= 2, JSON.stringify(teamReads));
+  const teamAsks = teamCard.getByRole('region', { name: 'Asks you' });
+  await press(teamAsks.getByRole('button', { name: /Go ahead/ }));
+  await teamAsks.getByRole('heading', { name: 'Asks you · 1', exact: true }).waitFor();
+  assert.equal(await teamAsks.locator(`[data-agent-card-ask="${ids.other_ask}"]`).count(), 0);
+  const link = teamLatest.getByRole('link').filter({ hasText: outsideTopic });
+  assert.ok((await link.getAttribute('href')).includes('message=' + ids.other_latest));
+  await press(link);
+  await team.waitForURL(url => url.searchParams.get('topic') === 'build-topic' &&
+    url.searchParams.get('message') === ids.other_latest);
+  await team.getByText(outsideTopic, { exact: true }).first().waitFor();
+} catch (error) {
+  await activePage?.screenshot({ path: join(output, 'failure.png'), timeout: 4000 }).catch(() => {});
+  console.error(fixture.errors());
+  throw error;
+} finally {
+  await browser?.close();
+  child.stdin.end();
+  assert.equal((await fixture.exit).code, 0, fixture.errors());
+}
