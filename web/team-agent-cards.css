@@ -824,6 +824,9 @@ dialog.agent-calendar-dialog {
 }
 
 .agent-card-messages[hidden] { display: none; }
+.agent-card-messages:has([data-agent-card-asks]) ~ .agent-card-waits:not(:has(.card-reply-composer:not([hidden]))) {
+  display: none;
+}
 .agent-card-message-section {
   display: grid;
   min-inline-size: 0;

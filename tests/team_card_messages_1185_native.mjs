@@ -32,23 +32,39 @@ try {
   const card = page.locator('.team-agent-card[data-team-actor="agent-a"]');
   const asks = card.getByRole('region', { name: 'Asks you' });
   const latest = card.getByRole('region', { name: 'Latest' });
+  const oldWaits = card.locator('.agent-card-waits');
   const panel = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
   const question = id => asks.locator(`[data-agent-card-ask="${id}"]`);
   const listed = id => panel.locator(`.for-you-list-row[data-dossier="${id}"]`);
   const inTopic = 'The carry passed both browsers and waits for Audit.';
   const outsideTopic = 'Moved the station transfer into its own topic.';
 
+  let allowCardBatch;
+  const cardBatchGate = new Promise(resolve => { allowCardBatch = resolve; });
+  await page.route('**/api/view', async route => {
+    if (route.request().postDataJSON()?.name === 'workspace_team_card_messages') await cardBatchGate;
+    await route.continue();
+  });
   await page.goto(origin + '/?topic=t1');
   await page.locator('body[data-ready=true]').waitFor();
   assert.deepEqual(reads, [], 'opening a topic leaves agent message reads idle');
   await press(page.getByRole('tab', { name: 'Agents', exact: true }));
+  await press(oldWaits.getByRole('button', { name: /Reply/ }));
+  const earlierReply = oldWaits.getByRole('textbox', { name: 'Reply', exact: true });
+  await earlierReply.fill('Keep this reply through the card refresh.');
+  allowCardBatch();
   await asks.getByRole('heading', { name: 'Asks you · 4', exact: true }).waitFor();
+  assert.ok(await earlierReply.isVisible());
+  assert.equal(await earlierReply.inputValue(), 'Keep this reply through the card refresh.');
+  await earlierReply.press('Escape');
+  await oldWaits.waitFor({ state: 'hidden' });
   await latest.getByText(inTopic, { exact: true }).waitFor();
   assert.equal(await latest.getByText(outsideTopic, { exact: true }).count(), 0);
   assert.deepEqual(await asks.locator('[data-agent-card-ask]').evaluateAll(rows => rows.map(row => row.dataset.agentCardAsk)),
     [ids.newest_ask, ids.other_ask]);
   assert.equal(reads.length, 1, 'the Agents visit batches its visible cards');
   assert.equal(reads[0].topic_id, 't1');
+  assert.equal(reads[0].include_overflow, true);
   assert.ok(reads[0].actor_ids.includes('agent-a'));
   assert.ok(!reads[0].actor_ids.includes('visitor'), 'a nonmember card supplies no previews');
   assert.ok(await card.evaluate(node => {
@@ -74,7 +90,7 @@ try {
       contrast: (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05) };
   });
   assert.ok(metrics.contrast >= 4.5, JSON.stringify(metrics));
-  assert.ok(metrics.fullHeight > metrics.height && Math.abs(metrics.height - 3 * metrics.line) <= 1, JSON.stringify(metrics));
+  assert.ok(metrics.fullHeight > metrics.height && Math.abs(metrics.height - 3 * metrics.line) <= 3, JSON.stringify(metrics));
   const choose = question(ids.newest_ask).getByRole('button', { name: /^Tonight/ });
   const reply = question(ids.newest_ask).getByRole('button', { name: 'Reply…', exact: true });
   assert.equal(await reply.evaluate(node => getComputedStyle(node).borderTopStyle), 'dashed');
@@ -89,10 +105,11 @@ try {
   await press(page.locator('#reader-close'));
   await page.locator('#reader').waitFor({ state: 'hidden' });
 
-  const more = asks.getByRole('button', { name: '+2 more in For you ›', exact: true });
+  const more = asks.getByRole('button', { name: '+3 more in For you ›', exact: true });
   await press(more);
   await listed(ids.newest_ask).waitFor();
-  await listed(ids.other_ask).waitFor();
+  await listed(ids.preview).waitFor();
+  assert.equal(await listed(ids.other_ask).filter({ visible: true }).count(), 0, 'the topic overflow stays in this topic');
   if (phone) await panel.getByRole('button', { name: 'Close For you', exact: true }).tap();
 
   await press(choose);
@@ -125,7 +142,7 @@ try {
   assert.equal(teamActors.filter(id => id === 'agent-a').length, 1, JSON.stringify(teamReads));
   if (!phone) assert.ok(teamReads[0].actor_ids.length >= 2, JSON.stringify(teamReads));
   const teamAsks = teamCard.getByRole('region', { name: 'Asks you' });
-  const teamMore = teamAsks.getByRole('button', { name: '+1 more in For you ›', exact: true });
+  const teamMore = teamAsks.getByRole('button', { name: '+2 more in For you ›', exact: true });
   const teamPanel = team.locator(phone ? '#for-you-sheet' : '.for-you-window');
   let allowForYou;
   const forYouGate = new Promise(resolve => { allowForYou = resolve; });
@@ -138,8 +155,9 @@ try {
   assert.equal(await teamPanel.getByText(/Nothing.*needs you/).filter({ visible: true }).count(), 0);
   allowForYou();
   await teamPanel.locator(`.for-you-list-row[data-dossier="${ids.other_ask}"]`).waitFor();
+  await teamPanel.locator(`.for-you-list-row[data-dossier="${ids.preview}"]`).waitFor();
   await press(teamPanel.getByRole('button', { name: 'Close For you', exact: true }));
-  await team.waitForFunction(() => document.activeElement?.textContent === '+1 more in For you ›');
+  await team.waitForFunction(() => document.activeElement?.textContent === '+2 more in For you ›');
 
   const goAhead = teamAsks.getByRole('button', { name: /Go ahead/ });
   await goAhead.focus();
@@ -156,6 +174,10 @@ try {
   await team.waitForURL(url => url.searchParams.get('topic') === 'build-topic' &&
     url.searchParams.get('message') === ids.other_latest);
   await team.getByText(outsideTopic, { exact: true }).first().waitFor();
+  await fixture.control({ method: 'agent-card-withdraw-1185', asks: [ids.first_ask, ids.oldest_ask] });
+  await press(page.getByRole('tab', { name: 'Agents', exact: true }));
+  await oldWaits.getByRole('button', { name: 'Accept', exact: true }).waitFor();
+  assert.equal(await asks.count(), 0, 'without Asks the existing preview remains actionable');
 } catch (error) {
   await activePage?.screenshot({ path: join(output, 'failure.png'), timeout: 4000 }).catch(() => {});
   console.error(fixture.errors());

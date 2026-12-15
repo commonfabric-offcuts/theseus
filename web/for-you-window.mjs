@@ -443,7 +443,6 @@ export class ForYouWindow {
   }
 
   openOutcome(opener) {
-    if (this.topic) return this.openTopic(opener, true);
     if (!this.available() || !this.workspace || this.fenced) return false;
     this.finishOutcome();
     this.outcomeOpener = opener;
@@ -479,10 +478,10 @@ export class ForYouWindow {
     return true;
   }
 
-  openTopic(opener, everywhere = false) {
+  openTopic(opener) {
     if (!this.available() || !this.topic || this.fenced) return false;
     this.finishScope();
-    this.scope = { opener, everywhere, searchPages: initialTopicPages };
+    this.scope = { opener, everywhere: false, searchPages: initialTopicPages };
     if (this.onDesktopOutcome() || this.everywhere) {
       this.everywhere = false;
       this.resetPages();

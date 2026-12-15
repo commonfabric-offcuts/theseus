@@ -506,7 +506,7 @@ If Core returns `RESYNC_REQUIRED`, reopen All Topics from the first page.
 The card preview shows up to three such topics with a public post in the
 last 14 days. All Topics can continue past that window.
 
-`workspace_team_card_messages` takes `{workspace_id, actor_ids, topic_id?, allow_missing?}`.
+`workspace_team_card_messages` takes `{workspace_id, actor_ids, topic_id?, allow_missing?, include_overflow?}`.
 Request it when the agent cards are visible. It checks the same outcome and
 agent roster as `workspace_team_cards`, accepts up to 32 agents
 (`limits.team_card_message_agents`), and returns `{instance_id, items}` in request order. Each item has
@@ -521,6 +521,12 @@ to 280 characters and the same answer controls (including `ask_id` and
 revisions) as For you. For an edited Ask, the excerpt uses the current wording
 after any protected reply prefix. Use the existing answer commands on those
 controls. One dossier can contain multiple Asks.
+
+With `include_overflow: true`, each card showing Asks also has `more_for_you`.
+It counts the agent's other open public waits, including previews, after
+excluding the Asks shown on that card. It uses the selected topic when
+`topic_id` is given and the outcome otherwise, matching the For you list the
+link opens.
 
 `latest` contains the two newest readable public messages in the outcome, or
 in the selected topic when `topic_id` is given. Each has `message_id`,

@@ -200,7 +200,17 @@ class TeamPreview(TeamCase):
                                  "actor_id": "owner", "text": words, "options": ["Tonight", "Wait for morning"],
                                  "default": "Tonight", "reason": None,
                              }]})
-        ask("Could you check the first update?", -6000)
+        first_words = "Could you check the first update?"
+        first = self.post(first_words, ms=now - 6000, actor="agent-a", intent="ask", addressees=["owner"],
+                          ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                              "actor_id": "owner", "text": first_words, "options": [], "default": None,
+                              "reason": "A written reply is needed.",
+                          }]})
+        preview = self.post("Draft proof for the carry", ms=now - 5500, actor="agent-a")
+        cover = self.store.view("agent-a", "dossier_cover", {"message_id": preview})
+        self.committed(self.command("stack.cover", {"payload": {
+            "kind": "preview", "message_id": preview, "text": "Review the draft proof",
+        }}, {"message_id": preview}, {"cover_revision": cover["cover_revision"]}, actor="owner"))
         oldest = ask("Could you read the older note?", -5000)
         permission = "May I take the release lock for 20 minutes?"
         other = self.post(permission, ms=now - 4000, actor="agent-a", topic="build-topic", intent="ask",
@@ -214,7 +224,7 @@ class TeamPreview(TeamCase):
         latest = self.post("The carry passed both browsers and waits for Audit.", ms=now - 2000, actor="agent-a")
         outside = self.post("Moved the station transfer into its own topic.", ms=now - 1000,
                             actor="agent-a", topic="build-topic")
-        return {"newest_ask": latest_ask, "other_ask": other, "oldest_ask": oldest,
+        return {"newest_ask": latest_ask, "other_ask": other, "oldest_ask": oldest, "first_ask": first, "preview": preview,
                 "latest": latest, "other_latest": outside}
 
     def prepare_long_card_copy(self):
@@ -1069,6 +1079,10 @@ def main():
                     answer = {"seat": seat["seat"], "prompt": prompt["prompt"], "roles": roles, "member": member, "enabled": enabled}
                 elif request["method"] == "agent-card-messages-1185":
                     answer = case.agent_card_messages()
+                elif request["method"] == "agent-card-withdraw-1185":
+                    for identity in request["asks"]:
+                        case.committed(case.command("message.withdraw", target={"message_id": identity}, actor="agent-a"))
+                    answer = None
                 elif request["method"] == "topic-author-post":
                     identity = case.post("The next build is ready to check.", ms=int(time.time() * 1000),
                                          actor="agent-a", addressees=["owner"], intent="tell")

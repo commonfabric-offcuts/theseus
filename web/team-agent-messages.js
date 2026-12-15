@@ -87,7 +87,7 @@ export class TeamCardMessages {
     this.reading = true;
     try {
       const { items } = await this.read('workspace_team_card_messages', {
-        workspace_id: this.workspace, actor_ids: ids, allow_missing: true,
+        workspace_id: this.workspace, actor_ids: ids, allow_missing: true, include_overflow: true,
         ...(this.options.topicId && { topic_id: this.options.topicId }),
       });
       if (!this.current()) return;
@@ -131,6 +131,7 @@ export class TeamCardMessages {
     if (value?.asks_you?.count) {
       const asks = element(doc, 'section', 'agent-card-message-section');
       asks.setAttribute('aria-label', 'Asks you');
+      asks.dataset.agentCardAsks = '';
       const heading = element(doc, 'h3', 'agent-card-label', `Asks you · ${value.asks_you.count}`);
       heading.tabIndex = -1;
       asks.append(heading);
@@ -166,7 +167,7 @@ export class TeamCardMessages {
         article.append(meta, words, actions);
         asks.append(article);
       }
-      const more = value.asks_you.count - value.asks_you.items.length;
+      const more = value.more_for_you;
       if (more > 0) {
         const link = button(doc, 'agent-card-message-more', `+${more} more in For you ›`, opener => {
           if (current()) return options.openForYou(opener);
@@ -208,6 +209,11 @@ export class TeamCardMessages {
     host.hidden = !sections.length;
     if (focused) {
       (this.focusTarget(host, active) || page.buttons.get(row.actor_id)?.get('agent'))?.focus({ preventScroll: true });
+    } else {
+      const oldWaits = active?.closest('.agent-card-waits');
+      if (oldWaits && oldWaits === host.nextElementSibling && !oldWaits.getClientRects().length) {
+        host.querySelector('[data-agent-card-asks] h3')?.focus({ preventScroll: true });
+      }
     }
   }
 
