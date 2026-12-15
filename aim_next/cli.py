@@ -203,6 +203,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| archive-dossier ROOT --for READER --request MESSAGE [--operation ID] | thumb MESSAGE [--off] | react MESSAGE EMOJI [--off] [--operation ID] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N [--attach FILE]... TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
+         "| cover-trial OUTCOME AGENT [on|off] [--operation ID] "
          "| cover MESSAGE [--refresh [--operation ID]] [--expected N] [--nature TEXT] [--stands TEXT | --release-chart OUTCOME [--release-chart-since YYYY-MM-DD] [--release-chart-on-change]] [--now TEXT] [--next TEXT] [--note TEXT] [--waits TEXT --default TEXT]... [--no-waits] "
          "[--why TEXT] [--what TEXT] [--how TEXT] [--when TEXT] [--who TEXT] [--where TEXT] [--settled TEXT] [--log TEXT] "
          "[--payload TEXT --from MESSAGE [--link URL] [--kind answer|decision|preview|page|release] [--done-by MESSAGE]] [--no-payload] "
@@ -396,6 +397,12 @@ def _parser(verbs_out=None):
         post.add_argument("--blocks")
         # --operation ID: a retry sends the same saved request, not another message.
         post.add_argument("--operation")
+        post.add_argument("--cover-ok", action="store_true", help="Confirm the dossier cover still holds")
+        post.add_argument("--cover-root", help="The dossier root from the cover you read")
+        post.add_argument("--cover-revision", type=int, help="The revision of the cover you read")
+        post.add_argument("--stands", help="Update the cover's summary with the reply")
+        post.add_argument("--now", help="Update the cover's Now row with the reply")
+        post.add_argument("--next", dest="cover_next", help="Update the cover's Next row with the reply")
         post.add_argument("--attach", action="append", default=[])
         post.add_argument("--subject")
         post.add_argument("text")
@@ -1030,7 +1037,11 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         error = receipt.get("error")
         if error:
             code = 75 if error.get("retryable") else 2
-            if receipt.get("recorded") is True:
+            cover = (error.get("details") or {}).get("cover_check")
+            if cover is not None and not self.out.as_json:
+                self.cover_retry_hints(error["message"], cover)
+                self.out.problem("Operation %s was not recorded." % envelope["operation_id"])
+            elif receipt.get("recorded") is True:
                 self.out.problem("rejected %s: %s (operation %s)" % (error.get("code"), error.get("message"), envelope["operation_id"]))
             elif error.get("retryable"):
                 self.out.problem("not recorded %s: %s; the request is saved, so `retry %s` sends it unchanged" % (
@@ -1050,6 +1061,57 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             if agent_tldr.AMBIGUOUS in warnings:
                 _diagnostic(self.out.stderr, "TLDR_AMBIGUOUS: Message sent. Check for a sentence break after an abbreviation in the bold TL;DR.")
         return result
+
+    def cover_retry_hints(self, message, cover):
+        def quoted(word):
+            # Keep the hint on one terminal line without changing literal
+            # controls in multiline writing or option values when pasted.
+            if not CONTROL.search(word):
+                return shlex.quote(word)
+            escaped = word.replace("\\", "\\\\").replace("'", "\\'")
+            return "$'" + CONTROL.sub(lambda match: "\\u%04x" % ord(match.group()), escaped) + "'"
+
+        self.out.problem(message)
+        for label in ("stands", "now", "next"):
+            self.out.problem(f"{label.title()}: {_one_line(cover.get(label) or '—', 180)}")
+        fence = ["--cover-root", cover["root_id"], "--cover-revision", str(cover["cover_revision"])]
+        if self.options.verb in ("post", "reply"):
+            # Keep the invocation's binding and writing. A corrected request
+            # has a new operation, since the original outbox file is immutable.
+            value_flags = {"--operation", "--cover-root", "--cover-revision", "--stands", "--now", "--next"}
+            arguments, separator, tail = [], [], []
+            invocation = iter(self.options.invocation)
+            # Global options have their own abbreviation namespace. In
+            # particular, --o here names the outbox, not an operation.
+            for token in invocation:
+                arguments.append(token)
+                if token == self.options.verb:
+                    break
+                if token != "--" and "=" not in token and not "--json".startswith(token):
+                    arguments.append(next(invocation))
+            for token in invocation:
+                if token == "--":
+                    separator, tail = [token], list(invocation)
+                    break
+                flag, equals, literal = token.partition("=")
+                if flag.startswith("--") and any(name.startswith(flag) for name in value_flags):
+                    if not equals:
+                        next(invocation, None)
+                elif flag.startswith("--") and "--ask-wait".startswith(flag):
+                    wait = json.loads(literal if equals else next(invocation))
+                    if isinstance(wait, dict) and {"root_id", "cover_revision"} <= set(wait):
+                        wait.update(root_id=cover["root_id"], cover_revision=cover["cover_revision"])
+                    arguments.extend(("--ask-wait", json.dumps(wait, ensure_ascii=False)))
+                elif not (flag.startswith("--") and "--cover-ok".startswith(flag)):
+                    arguments.append(token)
+            command = ["aim-next", *arguments, *fence]
+            update = [*command, "--now", "", "--next", "", *separator, *tail]
+            confirm = [*command, "--cover-ok", *separator, *tail]
+            self.out.problem("Update the cover with the reply: " + " ".join(map(quoted, update)))
+            self.out.problem("If the cover still holds: " + " ".join(map(quoted, confirm)))
+        else:
+            self.out.problem("Update the cover with the reply: " + shlex.join([*fence, "--now", "", "--next", ""]))
+            self.out.problem("If the cover still holds: " + shlex.join([*fence, "--cover-ok"]))
 
     def envelope(self, kind, target, args, expected=None, operation=None):
         envelope = {"v": 1, "instance_id": self.profile.instance_id, "operation_id": operation or "cli-" + uuid.uuid4().hex,
@@ -2133,6 +2195,9 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             # --blocks release:44, or piece:p-…: Core checks it names this outcome's piece or release, and that the post asks.
             kind, _, ref = options.blocks.partition(":")
             args["blocks"] = {"kind": kind.strip(), "ref": ref.strip()}
+        check = self.reply_cover_check()
+        if check is not None:
+            args["cover_check"] = check
         if options.attach:
             args["attachments"] = self.attach()
         if options.asks is not None and options.ask_wait is None:
@@ -2165,8 +2230,24 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                         audit_copies.retire(instance, done, self.actor)
                     except (OSError, ValueError) as error:
                         self.out.problem("The verdict was recorded. Audit copy cleanup: %s" % error)
-        self.post_cover_hint(result["message_id"], args["body"], sending_at)
+        if result.get("cover_check") is None:
+            self.post_cover_hint(result["message_id"], args["body"], sending_at)
         self.post_edit_hint({"message_id": result["message_id"]})
+
+    def reply_cover_check(self):
+        options = self.options
+        update = {key: value for key, value in (("stands", options.stands), ("now", options.now), ("next", options.cover_next))
+                  if value is not None}
+        if not update and not options.cover_ok and options.cover_revision is None and options.cover_root is None:
+            return None
+        if not options.reply_to or bool(update) == options.cover_ok:
+            self.refuse("INVALID_ARGUMENT", "On a reply, use --cover-ok or update --stands, --now or --next.")
+        if options.cover_root is None or options.cover_revision is None:
+            self.refuse("INVALID_ARGUMENT", "Supply --cover-root and --cover-revision from the cover you read.")
+        check = {"root_id": options.cover_root, "cover_revision": options.cover_revision}
+        if update:
+            check["update"] = update
+        return check
 
     def refuse_ask_choices(self, people, body):
         starts_with = "Not sent. Give %s something to press." % ", ".join(people)
@@ -2945,12 +3026,14 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None):
     stdin = sys.stdin.buffer if stdin is None else stdin
     stdout = sys.stdout if stdout is None else stdout
     stderr = sys.stderr if stderr is None else stderr
-    if (sys.argv[1:] if argv is None else list(argv)) == ['--hosted-activity-version']:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv == ['--hosted-activity-version']:
         stdout.write('1\n')
         return 0
     parser = _parser()
     try:
         options = parser.parse_args(argv)
+        options.invocation = argv
         selected = options.broker if options.broker is not None else options.profile
         if not selected or not Path(selected).is_absolute():
             raise UsageError()
