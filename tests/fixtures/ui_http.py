@@ -2002,9 +2002,10 @@ def main():
                             "subject": "Vet", "words": "Harbor health checked again", "sources": [],
                         }, {"fact_id": request["fact"]}, {"fact_revision": 2})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_rename":
+                        page_id = request["page"]
                         name = request["name"]
-                        answer = command("knowledge.page_rename", f"wiki-frame-rename-{name}", {"name": name},
-                                         {"page_id": request["page"]})
+                        answer = command("knowledge.page_rename", f"wiki-frame-rename-{page_id}-{name}",
+                                         {"name": name}, {"page_id": page_id})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_rename_wiki":
                         topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
                         answer = command("wiki.update", "wiki-frame-rename-wiki", {"name": request["name"]},

@@ -72,6 +72,15 @@ try {
   const rail = page.getByRole('complementary', { name: 'Wiki Contents' });
   const openWiki = name => press(page.getByRole('button', { name, exact: true }));
   const proposed = count => rail.getByRole('button', { name: count ? '✦ Proposed · ' + count : '✦ Proposed', exact: true });
+  const revealContents = async () => {
+    if (!phone) return;
+    const toggle = rail.getByRole('button', { name: /^Contents/ });
+    if (await toggle.getAttribute('aria-expanded') === 'false') await press(toggle);
+  };
+  const openProposed = async count => {
+    await revealContents();
+    await press(proposed(count));
+  };
   const queue = page.locator('.wiki-proposal-queue');
   const suggestions = queue.getByRole('region', { name: 'Possible new wikis' });
   const banner = name => suggestions.getByRole('heading', { name, exact: true });
@@ -84,9 +93,10 @@ try {
 
   await openKnowledge(managed.topic_id);
   await openWiki('Household records');
+  await revealContents();
   await proposed().waitFor();
   assert.equal(initialSuggestionReads(), 0, 'Wiki Contents did not fetch the suggestions list');
-  await press(proposed());
+  await openProposed();
   await banner('Shorebirds').waitFor();
   assert.equal(initialSuggestionReads(), 1);
   assert.equal(await suggestions.getByRole('heading', { level: 3 }).count(), 1);
@@ -253,7 +263,7 @@ try {
   assert.deepEqual(createCommands()[0].args.from_suggestion, { wiki_id: managed.wiki, suggestion_id: firstFact.suggestion_id });
   const created = page.locator('.kept-dossier-toast').filter({ hasText: 'Created “Coastal birds”' });
   await press(created.getByRole('button', { name: 'Open', exact: true }));
-  await press(proposed(2));
+  await openProposed(2);
   const transferred = queue.getByRole('checkbox', { name: /^Select The (first|next) survey/ });
   await transferred.nth(1).waitFor();
   assert.equal(await transferred.count(), 2);
@@ -261,7 +271,7 @@ try {
 
   await openKnowledge(managed.topic_id);
   await openWiki('Household records');
-  await press(proposed());
+  await openProposed();
   await banner('Watersheds').waitFor();
   const lost = Promise.withResolvers();
   const loseCreateReceipt = async route => {
@@ -294,13 +304,14 @@ try {
   await press(page.getByRole('button', { name: /New wiki…/ }));
   assert.equal(await name.inputValue(), 'Watersheds');
   await press(dialog.getByRole('button', { name: 'Try Create again', exact: true }));
+  await revealContents();
   await proposed(1).waitFor();
   assert.equal(createCommands().length, 3);
   assert.deepEqual(createCommands()[1], createCommands()[2], 'Reload recovered the exact original operation');
 
   await openKnowledge(shared.topic_id);
   await openWiki('Shared survey');
-  await press(proposed());
+  await openProposed();
   await banner('Travel archive').waitFor();
   const { wiki } = await read('knowledge_wiki_contents', shared.wiki);
   assert.ok(wiki.keeper_name);
