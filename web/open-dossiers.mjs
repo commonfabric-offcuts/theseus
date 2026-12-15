@@ -14,6 +14,7 @@ import { noTagMatches } from './dossier-tag-panel.mjs';
 import { revealSelection } from './reveal.mjs';
 import { glyph } from './glyphs.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
+import { attachmentTitle } from './message-preview.mjs';
 
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
@@ -501,7 +502,8 @@ export class OpenDossiers {
   get cursor() { return this.railPage.cursor; }
 
   titleOf(root) {
-    return this.railPage.items.get(root)?.title || this.unfiltered.items.get(root)?.title;
+    const rail = this.railPage.items.get(root), original = this.unfiltered.items.get(root);
+    return attachmentTitle(rail) || rail?.title || attachmentTitle(original) || original?.title;
   }
 
   pageFor(node) {
@@ -513,6 +515,8 @@ export class OpenDossiers {
   }
 
   projectPlacement(row) {
+    const title = attachmentTitle(row);
+    if (title) row = { ...row, title };
     if (!row?.placement) return row;
     const local = this.placements.get(row.root_id);
     if (!local || row.placement.aside_revision >= local.aside_revision) return row;
