@@ -62,7 +62,7 @@ try {
     };
     await page.route('**/api/view', deferFirstPins);
     try {
-      await press(frame.getByRole('button', { name: /^Main Harbor/ }));
+      await press(frame.getByRole('link', { name: /^Main Harbor/ }));
       await firstSentence.scrollIntoViewIfNeeded();
       const point = await firstSentence.evaluate(node => {
         for (const rect of node.getClientRects()) {
@@ -93,9 +93,8 @@ try {
       releaseFirstPins();
       await page.unroute('**/api/view', deferFirstPins);
     }
-    await about.getByRole('button', { name: 'Every hour', exact: true }).waitFor();
+    await about.getByRole('button', { name: 'Ferries Every hour', exact: true }).waitFor();
     assert.equal(await about.locator('.wiki-pinned-row').count(), 1);
-    assert.equal(await about.locator('.wiki-pin-mark').count(), 1);
     await firstSentence.waitFor();
     assert.equal(await prose.getByText('Harbor ferries cross every hour.', { exact: true }).count(), 0, 'a pinned fact shows only in the panel');
     await dossiers.waitFor();
@@ -120,7 +119,7 @@ try {
     assert.equal(await fields.getByRole('button', { name: 'Every hour', exact: true }).count(), 0);
     await press(frame.getByRole('button', { name: 'Read', exact: true }));
     const safety = frame.getByRole('region', { name: 'Safety pinned facts' });
-    await safety.getByRole('button', { name: 'Weekdays', exact: true }).waitFor();
+    await safety.getByRole('button', { name: 'Clinic Weekdays', exact: true }).waitFor();
     await prose.getByRole('button', { name: 'Who issues the storm warnings?', exact: true }).waitFor();
     await prose.getByText('Not known yet', { exact: true }).waitFor();
     await prose.getByRole('button', { name: 'Answer', exact: true }).waitFor();
@@ -176,7 +175,7 @@ try {
     await linkedFact.waitFor();
     assert.equal(await footer.getByRole('listitem').count(), 13);
     await footer.getByText('Outer Pier', { exact: true }).waitFor();
-    const pinned = safety.getByRole('button', { name: 'Weekdays', exact: true });
+    const pinned = safety.getByRole('button', { name: 'Clinic Weekdays', exact: true });
     await pinned.focus();
     await pinned.evaluate(button => { window.reviewedPin = button; });
     await linkedFact.evaluate(button => { window.reviewedLink = button; });
@@ -216,9 +215,9 @@ try {
     const card = frame.getByRole('dialog', { name: 'Fact card' });
     await card.getByText('The pier lantern flashes twice.', { exact: true }).waitFor();
     await press(card.getByRole('button', { name: 'Close', exact: true }));
-    await press(frame.getByRole('button', { name: /^Outer Pier/ }));
+    await press(frame.getByRole('link', { name: /^Outer Pier/ }));
     await frame.getByRole('heading', { name: 'Outer Pier', exact: true }).waitFor();
-    await about.getByRole('button', { name: 'Two flashes', exact: true }).waitFor();
+    await about.getByRole('button', { name: 'Light Two flashes', exact: true }).waitFor();
     const olderField = frame.locator('.wiki-section-fields').getByText('Two flashes', { exact: true });
     assert.equal(await olderField.count(), 0);
     const sentences = frame.locator('.wiki-prose-sentence');
@@ -232,7 +231,7 @@ try {
     await olderField.waitFor({ state: 'attached' });
     assert.equal(await frame.locator('.wiki-section-prose').getByText('The pier lantern flashes twice.').count(), 0);
     assert.equal(await about.locator('.wiki-pinned-row').count(), 1);
-    const pagedPin = about.getByRole('button', { name: 'Two flashes', exact: true });
+    const pagedPin = about.getByRole('button', { name: 'Light Two flashes', exact: true });
     await pagedPin.focus();
     await pagedPin.evaluate(button => { window.reviewedPin = button; });
     const refreshedPins = page.waitForResponse(response => {
@@ -258,14 +257,14 @@ try {
         await route.fulfill({ status: 403, json: { error: { code: 'FORBIDDEN', message: 'No access to this Wiki page.' } } });
       };
       await page.route('**/api/view', refusePins);
-      await press(frame.getByRole('button', { name: /^Main Harbor/ }));
+      await press(frame.getByRole('link', { name: /^Main Harbor/ }));
       await frame.locator('.wiki-section-prose').getByRole('button', { name: 'Spare fuel is stored inland.', exact: true }).waitFor();
       denyPins();
       await frame.getByText('This page is no longer available.', { exact: true }).waitFor();
       assert.equal(await frame.getByRole('button', { name: 'Spare fuel is stored inland.', exact: true }).count(), 0);
       await page.unroute('**/api/view', refusePins);
     }
-    await press(frame.getByRole('button', { name: /^Main Harbor/ }));
+    await press(frame.getByRole('link', { name: /^Main Harbor/ }));
     if (look === 'paper') {
       await press(frame.getByRole('tab', { name: 'Operations' }));
       const operations = frame.getByRole('region', { name: 'Operations pinned facts' });
@@ -307,7 +306,7 @@ try {
           await original.dispose();
         }
       };
-      const radio = operations.getByRole('button', { name: 'Channel four', exact: true });
+      const radio = operations.getByRole('button', { name: 'Radio Channel four', exact: true });
       await pressThrough(radio, 'pinned', 'A neighboring pin was added.');
       await factCard.getByText('The radio uses channel four.', { exact: true }).waitFor();
       await closeCard.click();

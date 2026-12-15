@@ -218,3 +218,43 @@ test('1170 cancelling the last reader retains the interrupted body result', asyn
     name: 'AttemptError', status: 200, message: 'Theseus returned an unreadable response. Confirmation is unknown.',
   });
 });
+
+test('1169 cancelled reads give direct notices the same words in every browser', async () => {
+  const fetcher = async () => assert.fail('cancelled reads should not reach transport');
+  const api = new Api('fixture', fetcher);
+  const opening = api.holdOpeningReads();
+  const notice = promise => promise.catch(error => error.message);
+  const cancelled = 'The read was cancelled.';
+  try {
+    for (const reason of [
+      undefined,
+      new DOMException('signal is aborted without reason', 'AbortError'),
+      new DOMException('The operation was aborted.', 'AbortError'),
+      Object.assign(new Error('Legacy browser cancellation'), { code: 20 }),
+    ]) {
+      const controller = new AbortController();
+      controller.abort(reason);
+      assert.equal(await notice(api.view('source', {}, { signal: controller.signal })), cancelled);
+      assert.equal(await notice(api.view('changes', {}, { signal: controller.signal })), cancelled);
+    }
+    const failure = new AbortController();
+    failure.abort(new Error('The notebook cannot be read.'));
+    assert.equal(await notice(api.view('source', {}, { signal: failure.signal })), 'The notebook cannot be read.');
+  } finally {
+    opening.finish(false);
+  }
+
+  const read = held(), request = held();
+  const shared = new Api('fixture', () => { read.resolve(); return request.promise; });
+  const first = shared.view('source');
+  const controller = new AbortController();
+  const second = shared.view('source', {}, { signal: controller.signal });
+  await read.promise;
+  controller.abort(new DOMException('The operation was aborted.', 'AbortError'));
+  try {
+    assert.equal(await notice(second), cancelled);
+  } finally {
+    request.resolve(answer({ id: 'source' }));
+    assert.deepEqual(await first, { id: 'source' });
+  }
+});

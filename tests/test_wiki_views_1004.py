@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from contextlib import closing
+import math
 from unittest.mock import patch
 
+from aim_next import wiki_views
 from aim_next.store import _connect
 from reader_fixture import ReaderCase
 
@@ -96,6 +99,115 @@ class WikiViewsCase(ReaderCase):
                                     filter={"field": "READING", "from_ms": 101}))
         self.assertEqual([x["fact_id"] for x in self.read_view("Tasks")["items"]], [late])
         self.rejected(self.read_view("Tasks", cursor=one["next_cursor"]), "REVISION_CONFLICT")
+
+    def test_chart_value_parser_reads_a_complete_amount_and_unit(self):
+        for value, expected in (
+            ("$212", (212, "$")), ("-€1,200.50", (-1200.5, "€")), ("+.5 kg/m", (0.5, "kg/m")),
+            ("$-21", (-21, "$")), ("-$-21", None),
+            ("12.5%", (12.5, "%")), ("1,234.00", (1234, "")), (" 0 ", (0, "")),
+            (None, None), ("about $212", None), ("1,20 kg", None), ("$212 USD", None),
+            ("4.2 kg each", None), ("9" * 400, None),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(wiki_views.parse_chart_value(value), expected)
+        self.assertEqual(math.copysign(1, wiki_views.parse_chart_value("-$0")[0]), 1)
+
+    def chart_offer(self, wiki, title, field, date, value):
+        return self.committed(self.command("knowledge.propose", {
+            "subject": title, "words": "Quoted amount", "why": "A sourced estimate",
+            "source": {"kind": "message", "ref": self.opening["id"]},
+            "placement": {"page_id": self.page, "field": field, "section": "Prices", "value": value},
+            "date_ms": date,
+        }, {"wiki_id": wiki, "topic_id": "t1"}, actor="agent-b"))["fact_id"]
+
+    def test_chart_pages_one_basis_and_keeps_the_fact_when_an_offer_is_recorded(self):
+        recorded = self.fact(self.page, "Recorded", "Prices", "Price since April", date=100, value="$212")
+        offer = self.chart_offer(self.wiki, "Estimate", "Price since April", 200, "$250")
+        self.fact(self.page, "Different basis", "Prices", "Price since March", date=150, value="€500")
+        self.fact(self.page, "Different section", "Other", "Price since April", date=75, value="€305")
+        self.fact(self.page, "Undated", "Prices", "Price since April", value="€602")
+        self.chart_offer(self.wiki, "Undated offer", "Price since April", None, "€800")
+        other = self.committed(self.command("wiki.create", {"name": "Other Wiki", "purpose": "keeps"},
+                                            {"topic_id": "t1"}))["wiki_id"]
+        self.sql("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,0)", (other, self.page))
+        self.chart_offer(other, "Different Wiki", "Price since April", 125, "€100")
+
+        options = {"filter": {"field": "PRICE since April"}, "expected_unit": "$"}
+        view = self.committed(self.setting("chart", "Prices", **options))["view"]
+        self.assertEqual(view["expected_unit"], "$")
+        self.assertEqual(view["filter"], options["filter"])
+        saved_again = self.committed(self.setting("chart", "Prices", expected=1, **options))
+        self.assertFalse(saved_again["changed"])
+        first = self.read_view("Prices", wiki_id=self.wiki, limit=1)
+        second = self.read_view("Prices", wiki_id=self.wiki, cursor=first["next_cursor"], limit=1)
+        points = first["items"] + second["items"]
+        self.assertEqual([(p["fact_id"], p["date_ms"], p["amount"], p["unit"], p["proposed"]) for p in points],
+                         [(recorded, 100, 212, "$", False), (offer, 200, 250, "$", True)])
+        self.assertEqual(points[1]["sources"][0]["ref"], self.opening["id"])
+        self.assertEqual(points[1]["words"], "Quoted amount")
+        self.assertIsNone(second["next_cursor"])
+        self.rejected(self.read_view("Prices", wiki_id=self.wiki, actor="outsider"), "FORBIDDEN")
+
+        self.committed(self.command("knowledge.record_proposed", {
+            "facts": [{"fact_id": offer, "fact_revision": points[1]["fact_revision"]}],
+        }, {"wiki_id": self.wiki}))
+        current = self.read_view("Prices", wiki_id=self.wiki)["items"]
+        self.assertEqual([(p["fact_id"], p["proposed"]) for p in current], [(recorded, False), (offer, False)])
+        self.assertEqual(current[1]["sources"][0]["ref"], self.opening["id"])
+
+        bounded = {"field": "Price since April", "from_ms": 200, "through_ms": 200}
+        self.committed(self.setting("chart", "Prices", expected=1, filter=bounded, expected_unit="$"))
+        self.assertEqual([p["fact_id"] for p in self.read_view("Prices", wiki_id=self.wiki)["items"]], [offer])
+        self.rejected(self.read_view("Prices", wiki_id=self.wiki, cursor=first["next_cursor"]), "REVISION_CONFLICT")
+
+    def test_chart_refuses_a_bad_value_before_returning_any_page(self):
+        self.fact(self.page, "First", "Prices", "Price", date=100, value="$100")
+        wrong_unit = self.fact(self.page, "Different currency", "Prices", "Price", date=200, value="€200")
+        self.rejected(self.setting("chart", "Prices", filter={"field": "Price"}), "INVALID_ARGUMENT")
+        self.rejected(self.setting("chart", "Prices", expected_unit="$"), "INVALID_ARGUMENT")
+        self.rejected(self.setting("timeline", "Prices", expected_unit="$"), "INVALID_ARGUMENT")
+        self.committed(self.setting("chart", "Prices", filter={"field": "Price"}, expected_unit="$"))
+        refused = self.read_view("Prices", wiki_id=self.wiki, limit=1)["error"]
+        self.assertEqual(refused["code"], "CHART_VALUE_INVALID")
+        self.assertIn(wrong_unit, refused["message"])
+        self.assertIn("Different currency", refused["message"])
+
+        bad_text = self.chart_offer(self.wiki, "Unclear offer", "Price", 300, "about $300")
+        self.committed(self.setting("chart", "Prices", expected=1,
+                                    filter={"field": "Price", "from_ms": 300}, expected_unit="$"))
+        refused = self.read_view("Prices", wiki_id=self.wiki)["error"]
+        self.assertEqual(refused["code"], "CHART_VALUE_INVALID")
+        self.assertIn(bad_text, refused["message"])
+
+    def test_changing_only_the_chart_unit_advances_revision_and_repairs_read(self):
+        filters = {"field": "Price"}
+        original = self.committed(self.setting("chart", "Prices", filter=filters, expected_unit="$"))
+        self.assertEqual(original["view"]["view_revision"], 1)
+        fact = self.fact(self.page, "Price in euros", "Prices", "Price", date=100, value="€212")
+        self.rejected(self.read_view("Prices", wiki_id=self.wiki), "CHART_VALUE_INVALID")
+
+        edited = self.committed(self.setting("chart", "Prices", expected=1, filter=filters, expected_unit="€"))
+        self.assertTrue(edited["changed"])
+        self.assertEqual(edited["view"]["view_revision"], 2)
+        self.assertEqual(edited["view"]["expected_unit"], "€")
+        view = self.read_view("Prices", wiki_id=self.wiki)
+        point, = view["items"]
+        self.assertEqual((point["fact_id"], point["amount"], point["unit"]), (fact, 212, "€"))
+
+        repeated = self.committed(self.setting("chart", "Prices", expected=2, filter=filters, expected_unit="€"))
+        self.assertFalse(repeated["changed"])
+        self.assertEqual(repeated["view"]["view_revision"], 2)
+
+    def test_chart_selects_its_indexed_page_section_and_offer_link(self):
+        params = dict(page=self.page, workspace="w1", section="Prices", wiki=self.wiki, field="price",
+                      from_ms=0, through_ms=1000)
+        with closing(_connect(self.path)[0]) as db:
+            plan = " ".join(row[-1] for row in db.execute(
+                "EXPLAIN QUERY PLAN SELECT f.id,f.value " + wiki_views.CHART_FACTS, params))
+        self.assertIn("SEARCH f USING INDEX knowledge_page_facts (about=? AND state=? AND section=?)", plan)
+        self.assertIn("SEARCH l USING COVERING INDEX", plan)
+        self.assertNotIn("SCAN f", plan)
+        self.assertNotIn("SCAN l", plan)
 
     def test_table_keeps_configured_columns_after_rename_and_reads_ordered_wiki_rows(self):
         first = self.make_page("First vendor", "Vendor")

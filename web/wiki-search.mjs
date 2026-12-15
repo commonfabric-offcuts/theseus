@@ -1,4 +1,5 @@
 import { on, repaint } from './repaint.mjs';
+import { followPlainLink, routeHref, topicWikiTarget } from './topic-navigation.mjs';
 
 const title = all => all ? 'Search all wikis' : 'Search this wiki';
 
@@ -192,10 +193,11 @@ export class WikiSearch {
 
   row(page) {
     const frame = this.frame;
-    const row = frame.contentsButton({ id: page.id, name: page.title, kind: 'pages' });
+    const row = frame.contentsButton({ id: page.id, name: page.title, kind: 'pages' }, false);
     const wiki = page.wiki, elsewhere = wiki && wiki.id !== frame.wiki.id;
     row.classList.add('wiki-search-result');
-    on(row, 'onclick', () => this.open(page));
+    if (elsewhere) row.href = routeHref(topicWikiTarget(wiki.topic_id, wiki.id, page.id));
+    on(row, 'onclick', event => followPlainLink(event, () => this.open(page)));
     row.dataset.key = page.id;
     const matches = page.matches?.filter(match => match.kind === 'knowledge') ?? [];
     if (elsewhere || matches.length) {

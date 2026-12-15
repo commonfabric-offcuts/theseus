@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from aim_next.contract import LIMITS, Refusal
 from aim_next.data_subjects import _FACT_THREAD_COUNTS
+from aim_next.knowledge_pages import ANSWERED_QUESTIONS
 from aim_next.research_wikis import (
     FRONTIER, FRONTIER_AFTER, HOME_PAGE, OPENING_QUESTION, OPEN_QUESTIONS, OPEN_QUESTIONS_AFTER, READING_FIELDS,
     RECORDED_BY_KEEPER, RESEARCH_PAGES,
@@ -390,7 +391,7 @@ class ResearchWikiCase(ReaderCase):
         with patch("aim_next.delivery._now_ms", return_value=renewed + LIMITS["edit_hold_ms"] + 1):
             self.assertEqual(self.home("agent-a")["open_questions"][0]["answer"]["sources"][0]["ref"], message)
 
-    def test_linked_home_question_has_no_open_question_controls(self):
+    def test_linked_home_question_shows_its_answer_and_keeps_its_position(self):
         starting = self.committed(self.questions("Who maintains the pier?"))
         question = starting["facts"][0]["fact_id"]
         args = {"wiki_id": self.wiki, "page_id": starting["home_page_id"]}
@@ -401,6 +402,88 @@ class ResearchWikiCase(ReaderCase):
         after = self.store.view("owner", "knowledge_page", args)["items"][0]
         self.assertEqual((after["fact_id"], after["state"]), (question, "current"))
         self.assertNotIn("answer_options", after)
+        self.assertEqual(after["answer"], {
+            "fact_id": answer, "fact_revision": 2, "created_ms": after["answer"]["created_ms"],
+            "words": "A sourced result.", "value": None, "validation_status": "unchecked", "count": 1,
+        })
+        ordinary = self.store.view("owner", "knowledge_page", {"page_id": starting["home_page_id"]})["items"][0]
+        self.assertNotIn("answer", ordinary)
+        self.assertNotIn("answer_options", ordinary)
+
+    def test_current_and_disputed_answers_page_newest_first_over_indexed_links(self):
+        starting = self.committed(self.questions("Where can we moor?", "Is there a fee?"))
+        question, open_question = (fact["fact_id"] for fact in starting["facts"])
+        args = {"wiki_id": self.wiki, "page_id": starting["home_page_id"]}
+        self.sql("INSERT INTO topics(id,workspace_id,title,creator_id,version) "
+                 "VALUES ('survey','w1','Survey results','owner',1)")
+        with patch("aim_next.knowledge._now_ms", return_value=1000):
+            older = self.add_answer()
+        with patch("aim_next.knowledge._now_ms", return_value=2000):
+            newer = self.add_answer(topic="survey")
+            retired = self.add_answer()
+        for fact in (older, newer, retired):
+            self.committed(self.link(fact, question))
+
+        def changes_at():
+            return self.sql("SELECT max(seq) FROM changes")[0][0]
+
+        def changed_topics(after):
+            return self.sql("SELECT scope_id FROM changes WHERE seq>? AND resource_kind='topic_knowledge' "
+                            "ORDER BY scope_id", (after,))
+
+        before = changes_at()
+        self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": newer}, {"fact_revision": 2}))
+        self.assertEqual(changed_topics(before), [("survey",), ("t1",)])
+        self.committed(self.command("knowledge.retire", {}, {"fact_id": retired}, {"fact_revision": 2}))
+
+        page = {item["fact_id"]: item for item in self.store.view("owner", "knowledge_page", args)["items"]}
+        self.assertIn("answer_options", page[open_question])
+        self.assertEqual(page[question]["answer"]["fact_id"], newer)
+        self.assertEqual(page[question]["answer"]["validation_status"], "disputed")
+        self.assertEqual(page[question]["answer"]["count"], 2)
+        view = "knowledge_question_answers"
+        first = self.store.view("owner", view, dict(args, fact_id=question, limit=1))
+        second = self.store.view("owner", view, dict(args, fact_id=question, limit=1, cursor=first["next_cursor"]))
+        self.assertEqual([item["fact_id"] for item in first["items"] + second["items"]], [newer, older])
+        self.assertEqual(first["items"][0]["validation_status"], "disputed")
+        self.assertIsNone(second["next_cursor"])
+        self.assertEqual(self.store.view("outsider", view, dict(args, fact_id=question))["error"]["code"], "FORBIDDEN")
+
+        plan = [row[3] for row in self.sql("EXPLAIN QUERY PLAN " + ANSWERED_QUESTIONS,
+                                           {"questions": '["' + question + '"]', "workspace": "w1"})]
+        self.assertTrue(any("SEARCH link USING COVERING INDEX knowledge_link_target" in line for line in plan), plan)
+        self.assertTrue(any(line.startswith("SEARCH answer USING INDEX") for line in plan), plan)
+        self.assertFalse(any(line.startswith(("SCAN link", "SCAN answer", "SCAN knowledge_")) for line in plan), plan)
+
+        before = changes_at()
+        replacement = self.committed(self.command("knowledge.supersede", {
+            "subject": "A second survey", "words": "The later survey resolved the dispute.", "sources": [],
+        }, {"fact_id": newer}, {"fact_revision": 3}))["fact_id"]
+        self.assertEqual(changed_topics(before), [("survey",), ("t1",)])
+        refreshed = {item["fact_id"]: item for item in self.store.view("owner", "knowledge_page", args)["items"]}
+        self.assertEqual(refreshed[question]["answer"]["fact_id"], replacement)
+        self.assertEqual(refreshed[question]["answer"]["count"], 2)
+
+        answer_page = self.committed(self.command("knowledge.page_create", {
+            "name": "Survey observations", "kind": "Record",
+        }, {"topic_id": "survey"}))["page_id"]
+        before = changes_at()
+        self.committed(self.command("knowledge.place", {
+            "page_id": answer_page, "field": "Mooring", "section": "About", "value": "East berth", "cardinality": "one",
+        }, {"fact_id": replacement}, {"fact_revision": 1}))
+        self.assertEqual(changed_topics(before), [("survey",), ("t1",)])
+        refreshed = {item["fact_id"]: item for item in self.store.view("owner", "knowledge_page", args)["items"]}
+        self.assertEqual(refreshed[question]["answer"]["value"], "East berth")
+
+        new_value = self.add_answer(topic="survey")
+        before = changes_at()
+        self.committed(self.command("knowledge.place", {
+            "page_id": answer_page, "field": "Mooring", "section": "About", "value": "West berth",
+        }, {"fact_id": new_value}, {"fact_revision": 1}))
+        self.assertEqual(changed_topics(before).count(("t1",)), 1)
+        refreshed = {item["fact_id"]: item for item in self.store.view("owner", "knowledge_page", args)["items"]}
+        self.assertEqual(refreshed[question]["answer"]["fact_id"], older)
+        self.assertEqual(refreshed[question]["answer"]["count"], 1)
 
     def test_linking_an_existing_answer_closes_a_newly_placed_question(self):
         query = self.committed(self.questions("What happened?"))
@@ -481,12 +564,14 @@ class ResearchWikiCase(ReaderCase):
             "body": "What evidence supports that answer?", "subjects": subjects,
         }, {"topic_id": "t1"}))["message_id"]
         self.committed(self.command("message.post", {
-            "body": "The survey explains it.", "subjects": subjects, "reply_to": opening,
+            "body": "The survey explains it.", "reply_to": opening,
         }, {"topic_id": "t1"}))
         for args in ({}, {"section": "open_questions"}):
             rows = {item["id"]: item for item in self.home(**args)["open_questions"]}
             self.assertEqual((rows[first]["topic_id"], rows[first]["thread_count"]), ("t1", 1))
             self.assertEqual(rows[second]["thread_count"], 0)
+            self.assertEqual((rows[first]["message_count"], rows[first]["unread_count"]), (2, 0))
+            self.assertEqual((rows[second]["message_count"], rows[second]["unread_count"]), (0, 0))
 
     def test_sections_stay_bounded_and_read_through_existing_indexes(self):
         def count_reads():
@@ -502,7 +587,7 @@ class ResearchWikiCase(ReaderCase):
         _, one = count_reads()
         self.committed(self.questions(*(f"Question {index}?" for index in range(100))))
         research, many = count_reads()
-        self.assertEqual(len(one), len(no_home) + 2, "Research Home adds the opening read and one discussion batch")
+        self.assertEqual(len(one), len(no_home) + 3, "Research Home adds the opening read and two bounded discussion batches")
         self.assertEqual(len(many), len(one), "Adding more questions does not add individual reads")
         self.assertEqual(sum("ancestors(ref,id,parent)" in sql for sql in many), 1)
         self.assertLessEqual(len(research["open_questions"]), 100)
