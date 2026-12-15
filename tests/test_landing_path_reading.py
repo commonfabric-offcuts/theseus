@@ -24,6 +24,23 @@ def _answer(value, exit_code=0):
 
 
 class LandingPathReadingCase(unittest.TestCase):
+    def test_group_pr_must_be_ready_before_the_landing_offer(self):
+        settings = {"repo": "owner/repo", "release_branch": "release/dev"}
+        spec = {"pr": 12, "base": BASE, "source": CANDIDATE}
+        pr = {"number": 12, "state": "OPEN", "headRefOid": CANDIDATE,
+              "baseRefName": "release/dev", "baseRefOid": BASE, "isDraft": True}
+        with patch.object(release_group.github_commands, "read_command", return_value=json.dumps(pr)) as read:
+            with self.assertRaisesRegex(release_group.Refused, "gh pr ready 12 --repo owner/repo"):
+                release_group._require_group_pr(settings, spec)
+            self.assertIn("isDraft", read.call_args.args[0][-1].split(","))
+            pr["isDraft"] = False
+            read.return_value = json.dumps(pr)
+            self.assertEqual(release_group._require_group_pr(settings, spec), pr)
+            del pr["isDraft"]
+            read.return_value = json.dumps(pr)
+            with self.assertRaisesRegex(release_group.Refused, "did not report the draft state of PR #12"):
+                release_group._require_group_pr(settings, spec)
+
     def test_group_admits_the_two_source_checks_together_then_checks_the_pair(self):
         with tempfile.TemporaryDirectory() as root:
             work = Path(root).resolve()
