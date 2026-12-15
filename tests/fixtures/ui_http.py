@@ -1256,10 +1256,10 @@ def main():
                         }, topic)["message_id"]
                         source = {"kind": "message", "ref": message}
 
-                        def placed(key, at, target, section, field, words, value, pin=False, sources=(), names=()):
+                        def placed(key, at, target, section, field, words, value, pin=False, sources=(), names=(), unchecked=""):
                             with patch("aim_next.knowledge._now_ms", return_value=at):
                                 fact = committed("knowledge.add", key, {
-                                    "subject": field, "words": words, "sources": list(sources), "names": list(names),
+                                    "subject": field, "words": words, "sources": list(sources), "names": list(names), "unchecked": unchecked,
                                 }, topic)
                             fact_target = {"fact_id": fact["fact_id"]}
                             with patch("aim_next.knowledge_pages._now_ms", return_value=at):
@@ -1275,6 +1275,35 @@ def main():
                                pin=True, sources=[source])
                         placed("fuel", 11, page, "About", "Fuel", "Spare fuel is stored inland.", "Inland", sources=[source])
                         placed("clinic", 12, page, "Safety", "Clinic", "The clinic is open on weekdays.", "Weekdays", pin=True)
+                        figure_data = {}
+                        if request.get("figures"):
+                            figures = [
+                                ("multiline", 41, "About", "Multiline", "Line\nTwo", "Survey report", True),
+                                ("long", 40, "About", "Long reading", "123456789012345", "Survey report", True),
+                                ("cost", 39, "About", "Cost", "$18,400", "Installer’s invoice", False),
+                                ("saved", 38, "About", "Saved so far", "≈ $530", "Against last year’s bills", True),
+                                ("switched", 37, "About", "Switched on", " April 24, 2026 ", "Installer’s report", True),
+                                ("estimate", 36, "About", "Paid back", "2036", "Forecast workbook", False),
+                                ("disputed", 35, "Safety", "Old reading", "18 dB", "Previous survey", False),
+                            ]
+                            for key, at, section, label, value, citation, checked in figures:
+                                fact = placed(key, at, page, section, label, f"{label} is {value}.", value,
+                                              pin=True, sources=[dict(source, label=citation)],
+                                              unchecked="Estimate, not checked" if key == "estimate" else "")
+                                target = {"fact_id": fact["fact_id"]}
+                                revision = {"fact_revision": fact["fact_revision"]}
+                                if checked:
+                                    committed("knowledge.confirm", key + "-check", {}, target, revision)
+                                elif key == "disputed":
+                                    committed("knowledge.mark_wrong", key + "-wrong", {}, target, revision)
+                            placed("empty", 34, page, "About", "Blank value", "These words fill the blank value.", "", pin=True)
+                            figure_data["note_pin"] = placed("note-pin", 33, page, "Notes", "Noise limit",
+                                                            "The noise limit is 27 dB.", "27 dB", pin=True)
+                            figure_data["name_pin"] = placed("name-pin", 32, page, "Contacts", "Coordinator",
+                                                            "Mira Lane is the coordinator.", "Mira Lane",
+                                                            pin=True, names=["Mira Lane"])
+                            placed("place-pin", 31, page, "Contacts", "Meeting point",
+                                   "Meet at Outer after the inspection.", "Outer", pin=True, names=["Outer"])
                         if request.get("integrations"):
                             placed("radio", 14, page, "Operations", "Radio", "The radio uses channel four.", "Channel four", pin=True)
                             placed("desk", 15, page, "Operations", "Desk", "The desk is upstairs.", "Upstairs")
@@ -1324,7 +1353,16 @@ def main():
                             "attachments": [], "references": [],
                         }, {"item_id": log_note, "owner_scope": {"kind": "topic", "id": log}}, {"item_revision": 0})
                         answer = {"page": page, "other": other, "message": message, "note": item, "log": log, "log_note": log_note,
-                                  "keeper_name": store().view(actor, "knowledge_wiki_contents", {"wiki_id": wiki})["wiki"]["keeper"]["name"]}
+                                  "keeper_name": store().view(actor, "knowledge_wiki_contents", {"wiki_id": wiki})["wiki"]["keeper"]["name"],
+                                  **figure_data}
+                    elif "--wiki-panels-fixture" in sys.argv and request["method"] == "wiki_panels_unpin":
+                        fact = request["fact"]
+                        answer = command("knowledge.pin", "wiki-panels-unpin", {"pinned": False},
+                                         {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+                    elif "--wiki-panels-fixture" in sys.argv and request["method"] == "wiki_panels_dispute":
+                        fact = request["fact"]
+                        answer = command("knowledge.mark_wrong", "wiki-panels-dispute", {},
+                                         {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                     elif request["method"] == "wiki_panels_neighbor" and (
                             "--wiki-panels-fixture" in sys.argv or "--wiki-frame-fixture" in sys.argv):
                         key, place, words = (request[field] for field in ("key", "place", "words"))
@@ -1395,8 +1433,10 @@ def main():
                             "date_ms": request["date"],
                         }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                     elif "--wiki-research-sections-fixture" in sys.argv and request["method"] == "wiki_research_sections_setup":
-                        from fixtures.research_home_sections_1153 import setup
+                        from fixtures.research_home_sections_1153 import list_sample, setup
                         answer = setup(command, store, path, actor, sources[0]["id"], records=request.get("records", False))
+                        if request.get("list_sample"):
+                            answer = list_sample(command, answer)
                     elif "--wiki-research-sections-fixture" in sys.argv and request["method"] == "wiki_research_sections_add":
                         from fixtures.research_home_sections_1153 import add_section_fact
                         answer = add_section_fact(
@@ -1616,6 +1656,35 @@ def main():
                                 }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                         answer = {"wiki": wiki, "page": pages["Person"], "name": name, "project_name": project_name,
                                   "owner": actor, "health": facts["Health"], "file_refs": file_refs}
+                        if request.get("create_offers"):
+                            keeper = on_team("wiki-create-offers")
+                            command("knowledge.research_agent", "wiki-create-researcher", {"agent_id": keeper},
+                                    {"workspace_id": "w1"})
+                            marked = "Dr. Mira Lane"
+                            fact = command("knowledge.add", "wiki-create-mention", {
+                                "subject": "Appointment", "words": "The appointment is with " + marked + ".",
+                                "sources": [], "names": [marked],
+                            }, topic)["result"]
+                            command("knowledge.place", "wiki-create-mention-place", {
+                                "page_id": pages["Pet"], "field": "Appointment", "section": "About",
+                            }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+                            extra = command("knowledge.add", "wiki-create-other-mention", {
+                                "subject": "Visit", "words": "Milo saw " + marked + ".", "sources": [],
+                            }, topic)["result"]
+                            for family_name in ("North", "West"):
+                                command("knowledge.wiki_page_create", "wiki-create-taylor-" + family_name, {
+                                    "name": "Taylor " + family_name, "kind": "Person", "allow_duplicate": False,
+                                    "instructions": "", "attachments": [], "photo_ref": None,
+                                }, {"wiki_id": wiki})
+                            ambiguous = command("knowledge.add", "wiki-create-ambiguous-name", {
+                                "subject": "Visits", "words": "Taylor visited on Sunday.",
+                                "sources": [], "names": ["Taylor"],
+                            }, topic)["result"]
+                            command("knowledge.place", "wiki-create-ambiguous-place", {
+                                "page_id": pages["Pet"], "field": "Visits", "section": "About",
+                            }, {"fact_id": ambiguous["fact_id"]}, {"fact_revision": ambiguous["fact_revision"]})
+                            answer.update(marked=marked, original=pages["Pet"], mention=fact["fact_id"], keeper=keeper,
+                                          unplaced_mention=extra["fact_id"])
                         if request.get("notes"):
                             agent = on_team("wiki-notes-tab")
                             page = pages["Project"]
@@ -1635,6 +1704,24 @@ def main():
                                 }, {"wiki_id": wiki, "topic_id": "t1"}, sender=agent)
                                 assert result["status"] == "committed", result
                             answer.update(note=note, notes_page=page, line=line)
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_refresh_name_row":
+                        fact = command("knowledge.add", "wiki-create-refresh-fact", {
+                            "subject": "Routine", "words": "Milo usually naps in the morning.", "sources": [],
+                        }, {"topic_id": "t1"})["result"]
+                        answer = command("knowledge.place", "wiki-create-refresh-place", {
+                            "page_id": request["page"], "field": "Routine", "section": "About",
+                        }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_description_offer":
+                        source = {"kind": "page", "ref": request["note"], "revision": request["revision"],
+                                  "line_start": 1, "line_end": 1}
+                        answer = command("knowledge.propose", "wiki-create-description-fact", {
+                            "subject": "Office hours", "words": "Tuesday mornings", "why": "The saved description",
+                            "source": source,
+                            "placement": {"page_id": request["page"], "section": "About", "field": "Office hours"},
+                        }, {"wiki_id": request["wiki"], "topic_id": "t1"}, sender=request["keeper"])
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_pin_match":
+                        answer = command("knowledge.pin", "wiki-create-pin-match", {"pinned": True},
+                                         {"fact_id": request["fact"]}, {"fact_revision": 1})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_search_setup":
                         private_actor = "fixture-notebook-agent"
                         private_topic = command("workspace.create", "wiki-search-private-workspace", {

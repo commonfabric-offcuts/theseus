@@ -31,6 +31,7 @@ export class ResearchHomeSections {
 
   clear(unavailable = false) {
     this.frame.discussions?.closeIn(this.host, true);
+    this.frame.closeNameIn(this.host);
     this.request = null;
     this.page = null;
     if (this.list.contains(this.frame.card.cardOpener)) {
@@ -107,6 +108,8 @@ export class ResearchHomeSections {
       }
       if (held && !held.items.length && !held.status.textContent &&
           !held.root.contains(this.frame.discussions?.active?.host ?? null)) {
+        this.frame.closeNameIn(held.root);
+        held.sentences?.dispose();
         held.deadline.clear();
         this.panels.delete(held.name);
         held.root.remove();
@@ -152,6 +155,7 @@ export class ResearchHomeSections {
     if (changing.some(([, panel]) => this.frame.discussions?.closeIn(panel.root) === false)) return false;
     for (const [name, panel] of changing) {
       if (panel.root.contains(this.frame.card.cardOpener)) this.frame.card.closeCard(false);
+      this.frame.closeNameIn(panel.root);
       panel.sentences?.dispose();
       panel.deadline.clear();
       panel.root.remove();
@@ -230,6 +234,7 @@ export class ResearchHomeSections {
       host, page: this.page, section: panel.name, wiki: { id: this.home.wikiId },
       pressHold: this.frame.proposals?.pressHold,
       renderSentences: (prose, facts) => appendWikiSentences(this.frame, prose, facts),
+      closeNames: () => this.frame.closeNameIn(host),
       readPage: (args, allowed) => this.frame.view('knowledge_page', args, this.home.abort.signal,
         () => current() && allowed()),
       unavailable: () => this.clear(true),
@@ -271,6 +276,7 @@ export class ResearchHomeSections {
     // A view this release can't draw yet shows as sentences, as the page itself does.
     const sentences = panel.kind === 'sentences' || !this.renderers[panel.kind];
     const args = { wiki_id: this.home.wikiId, page_id: this.page.id, section: panel.name };
+    if (!sentences && panel.kind === 'table') args.prefer_list = true;
     let settingChanged = false;
     const readPage = async next => {
       const response = await run(sentences ? 'knowledge_page' : 'knowledge_page_view',
