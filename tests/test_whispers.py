@@ -1137,7 +1137,10 @@ MESSAGE_READS = {
     "aim_next/data_subjects.py": ("subject and file admission precede discussion reads; tags, reply and join ancestry, "
                                 "and counts apply VISIBLE, and reader participation walks only visible members. "
                                 "The addressed probe only tests whether the reader authored the exact parent. "
-                                "Unread begins with the reader's own active pending deliveries and returns counts or visible identities", 16),
+                                "Unread begins with the reader's own active pending deliveries and returns counts or visible identities. "
+                                "For you checks the exact parent under VISIBLE and requires the reader to be its author. "
+                                "The rank, revision and excerpt lookups only revisit those admitted replies and parents. "
+                                "The selected reply receipt is used internally to remove its protected quote or reason", 22),
     "aim_next/knowledge_pages.py": ("attachment metadata for a cited message already admitted by _knowledge_source and _message_access in this read; FILE_AVAILABLE filters the files and no message words are returned", 1),
     "aim_next/search_index.py": ("the derived internal index uses current message facts inside the write transaction; only the search view may return its words", 6),
     "aim_next/changes.py": ("bounded topic-id lookup only for message ids from this reader's private mark/source-cover changes; returns no words, and projected topic rows additionally require a named authorized workspace and current topic access", 1),
