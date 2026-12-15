@@ -19,6 +19,12 @@ function sameChildren(host, nodes) {
   return true;
 }
 
+export function answerCountWords(answers, waiting) {
+  if (!answers) return '';
+  const words = answers + (answers === 1 ? ' answer' : ' answers');
+  return waiting ? ' · ' + words : words + ' for you';
+}
+
 export function placeTopicPeople(ids, previous, waiting, unread, oldest, reader, promote) {
   const available = new Set(ids);
   if (!previous.length) {
@@ -146,7 +152,9 @@ export class TopicHeaderBar {
     this.actions.hidden = true;
     this.waitWords = this.make('span');
     this.waitCount = this.make('span');
-    this.waitWords.append(this.waitCount, this.make('span', 'topic-header-wait-detail', ' for you'));
+    this.waitDetail = this.make('span', 'topic-header-wait-detail', ' for you');
+    this.waitAnswers = this.make('span', 'for-you-answer-count');
+    this.waitWords.append(this.waitCount, this.waitDetail, this.waitAnswers);
     this.wait = this.button('', () => this.openWait(), 'topic-header-wait');
     this.wait.hidden = true;
     if (this.forYou) {
@@ -423,6 +431,8 @@ export class TopicHeaderBar {
     this.knowledgeBadge.hidden = value == null;
   }
 
+  setAnswerCount(value) { this.answerCount = value; }
+
   setKnowledgeUnread(value) {
     if (!this.knowledgeUnread) return;
     const words = paintDiscussionMark(this.knowledgeUnread, value);
@@ -461,19 +471,24 @@ export class TopicHeaderBar {
     }
     const waitingByAuthor = attention?.waiting_by_author;
     this.coverWaits = waitingByAuthor ? Object.values(waitingByAuthor).map(wait => wait.first_message_id).filter(Boolean) : [];
-    const waitHidden = !waiting;
+    const answers = this.answerCount ?? 0;
+    const answerWords = answerCountWords(answers, waiting);
+    const waitHidden = !waiting && !answers;
     const waitingText = String(waiting);
-    const waitWordsText = `${waitingText} for you`;
+    const waitWordsText = waiting ? `${waitingText} for you${answerWords}` : answerWords;
     const reviewHidden = topic.state !== 'review' || !canDone;
     const actionsHidden = waitHidden && reviewHidden;
     const actionsChanged = this.wait.hidden !== waitHidden ||
-      (!waitHidden && this.waitCount.textContent !== waitingText) ||
+      (!waitHidden && (this.waitCount.textContent !== (waiting ? waitingText : '') || this.waitAnswers.textContent !== answerWords)) ||
       this.review.hidden !== reviewHidden;
     if (this.wait.hidden !== waitHidden) this.wait.hidden = waitHidden;
     if (!waitHidden) {
-      if (this.waitCount.textContent !== waitingText) this.waitCount.textContent = waitingText;
+      this.waitMark.hidden = this.waitDetail.hidden = !waiting;
+      this.wait.toggleAttribute('data-answer-only', !waiting);
+      if (this.waitCount.textContent !== (waiting ? waitingText : '')) this.waitCount.textContent = waiting ? waitingText : '';
+      if (this.waitAnswers.textContent !== answerWords) this.waitAnswers.textContent = answerWords;
       if (this.wait.getAttribute('aria-label') !== waitWordsText) this.wait.setAttribute('aria-label', waitWordsText);
-      const waitTitle = waiting === waitTotal(topic.wait_counts) ? waitWords(topic.wait_counts) : waitWordsText;
+      const waitTitle = !answers && waiting === waitTotal(topic.wait_counts) ? waitWords(topic.wait_counts) : waitWordsText;
       if (this.wait.title !== waitTitle) this.wait.title = waitTitle;
     }
     if (this.review.hidden !== reviewHidden) this.review.hidden = reviewHidden;
