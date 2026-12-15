@@ -44,15 +44,16 @@ try {
   const home = panel.locator('.research-home');
   const openQuestions = home.getByRole('heading', { name: 'Open questions', exact: true });
   await openQuestions.waitFor();
-  const title = panel.getByRole('heading', { name: 'Tidal ecology', exact: true });
-  assert.equal(await title.evaluate(el => getComputedStyle(el).color), 'rgb(235, 230, 222)');
+  const title = panel.locator('.wiki-page-title');
+  assert.equal(await title.textContent(), 'Tidal ecology');
+  assert.equal(await title.evaluate(el => getComputedStyle(el).fontSize), '17px');
   assert.equal(modules.filter(path => path.endsWith('.mjs')).length, 1);
   assert.equal(modules.filter(path => path.endsWith('.css')).length, 1);
   assert.equal(views.filter(name => name === 'knowledge_research').length, 1);
-  assert.match(await home.locator('.research-home-meta').innerText(), /Researched weekly by Kiran.*last run.*0 facts this week/);
+  assert.match(await home.locator('.research-home-meta').innerText(), /Kiran\s*▾?\s+looked today/);
   assert.match(await home.getByRole('link', { name: 'Digest ›' }).getAttribute('href'), new RegExp(seeded.digest));
-  await home.getByText('Answered · 4 sources').waitFor();
-  const answered = home.locator('li[data-question-id]').filter({ hasText: 'Why did the eelgrass return?' });
+  const answered = home.locator('.research-home-opening');
+  await answered.getByRole('button', { name: 'Early surveys point to restored tidal flow.', exact: true }).waitFor();
   assert.deepEqual(await answered.locator('sup').allTextContents(), ['1', '2', '3', '+1']);
   assert.equal(await panel.locator('.wiki-contents-row[aria-current=page] .wiki-contents-name').textContent(), 'Tidal ecology');
   await home.getByText('Contested', { exact: true }).waitFor();
@@ -82,11 +83,21 @@ try {
   await concept.scrollIntoViewIfNeeded();
   const pressed = await concept.elementHandle();
   const bounds = await pressed.boundingBox();
+  const refreshed = page.waitForResponse(async response => {
+    if (new URL(response.url()).pathname !== '/api/view' ||
+        response.request().postDataJSON().name !== 'knowledge_research') return false;
+    const result = await response.json().catch(() => ({}));
+    return result.wiki_id === seeded.wiki && Array.isArray(result.frontier) &&
+      !result.frontier.some(item => item.id === dropped);
+  });
+  void refreshed.catch(() => {});
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   await page.mouse.down();
   try {
     await otherTab.locator(`li[data-question-id="${dropped}"]`).getByRole('button', { name: 'Drop' }).click();
-    await frontier(dropped).waitFor({ state: 'detached' });
+    await refreshed;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await frontier(dropped).count(), 1, 'Home waits for the press before painting the live refresh');
     assert.equal(await pressed.evaluate(button => button.isConnected), true);
   } finally {
     await page.mouse.up();
@@ -94,6 +105,7 @@ try {
   }
   await panel.getByRole('heading', { name: 'Tidal flow', exact: true }).waitFor();
   await panel.locator('.wiki-contents-name').getByText('Tidal ecology', { exact: true }).click();
+  await frontier(dropped).waitFor({ state: 'detached' });
   const afterDrop = await view();
   assert.ok(!afterDrop.frontier.some(row => row.id === dropped));
   assert.ok(!afterDrop.open_questions.some(row => row.id === dropped));
@@ -222,7 +234,7 @@ try {
     } finally {
       release();
     }
-    await panel.getByRole('heading', { name: 'New marsh questions', exact: true }).waitFor();
+    await panel.locator('.wiki-page-title').filter({ hasText: /^New marsh questions$/ }).waitFor();
     await panel.locator('.research-home').getByRole('heading', { name: 'When does the marsh flood?' }).waitFor();
     assert.equal(await panel.locator('.wiki-page-body > .wiki-page-header').count(), 0,
       'New Wiki stays on the Research Home instead of opening its backing page');

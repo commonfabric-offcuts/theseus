@@ -3,9 +3,16 @@ import {glyph} from './glyphs.mjs';
 const keyOf=item=>item.key??item.label;
 const pressed=new Set(['Unstar','Mark read','Bring back']);
 const keyItems=new Set(['fold','fold-stack','open-stack','level','move-up','move-down','join-up','join-down','undo','reset','moves']);
-const rowOrder=['Copy text','Ask for update','cover-refresh','Edit','Tags…','Start a topic from this','Start a new dossier','Add to pipeline','Move to topic…','Withdraw question','Show full message','split'];
+const rowOrder=['Copy text','Ask for update','cover-refresh','Edit','Tags…','Start a topic from this','Start a new dossier','Add to pipeline','Move dossier to a new topic','Move to topic…','Withdraw question','Show full message','split'];
 const families=[['fold',['fold','fold-stack','open-stack','level']],['move',['move-up','move-down']],['join',['join-up','join-down']],['',['undo','reset','moves']]];
 const short={reset:'reset place',moves:'move or join…'};
+
+const quote = { label: 'Quote in', glyph: 'topic', choices: new Map([
+  ['Start a new dossier', 'This topic'], ['Start a topic from this', 'New topic'],
+]) };
+const move = { label: 'Move dossier to', glyph: 'movetopic', choices: new Map([
+  ['Move dossier to a new topic', 'New topic…'], ['Move to topic…', 'Another…'],
+]) };
 
 // Classification changes presentation only; exact offered items/acts stay owned
 // by their source. In particular two start buttons never share an action.
@@ -19,16 +26,25 @@ export function messagePaletteParts(items) {
     else if(key==='Copy Link')link=item;
     else if(key==='Mark read'||key==='Mark unread'){if(!marks.has('read'))marks.set('read',item);}
     else if(key==='star'||key==='aside'&&!item.showLabel)marks.set(key,item);
-    else if(keyItems.has(key))keys.push(item);
+    else if(keyItems.has(key)&&item.description===undefined)keys.push(item);
     else if(['Unsend','Retract','Delete'].includes(item.label))danger.push(item);
     else rows.push(item);
   }
   const rank=item=>{const n=rowOrder.indexOf(keyOf(item));return n<0?rowOrder.length:n;};
   rows.sort((a,b)=>rank(a)-rank(b));
-  const topic=rows.find(item=>keyOf(item)==='Start a topic from this'),dossier=rows.find(item=>keyOf(item)==='Start a new dossier');
+  const groups = new Map();
+  const groupedRows = rows.flatMap(item => {
+    const key = keyOf(item);
+    const group = [quote, move].find(group => group.choices.has(key));
+    if (!group) return [item];
+    if (groups.has(group)) return [];
+    const entries = [...group.choices.keys()].flatMap(choice => rows.filter(row => keyOf(row) === choice));
+    groups.set(group, entries);
+    return [{ group, entries }];
+  });
   return {marks:['star','read','aside'].flatMap(key=>marks.has(key)?[marks.get(key)]:[]),link,keys,danger,
     leading:reply?[reply,...leading]:leading,
-    rows:topic&&dossier?rows.flatMap(item=>item===topic?[[topic,dossier]]:item===dossier?[]:[item]):rows};
+    rows: groupedRows};
 }
 
 export function renderMessagePalette({doc,root,items,makeButton,glyphFor}) {
@@ -36,7 +52,9 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor}) {
   const buttonFor=item=>{
     const button=makeButton(item,items.indexOf(item));button.dataset.menuKey=keyOf(item);
     button.dataset.menuLabel=item.label;button.dataset.menuKeys=item.keys??'';
-    button.setAttribute('aria-label',item.label);button.title=item.tooltip??item.label;return button;
+    button.setAttribute('aria-label',item.label);
+    if(item.description)button.setAttribute('aria-description',item.description);
+    button.title=item.tooltip??item.label;return button;
   };
   const separator=()=>{const node=element('div','palette-sep');node.setAttribute('role','separator');return node;};
   const marksRow=element('div','palette-marks'),markButtons=parts.marks.map(item=>{
@@ -53,10 +71,17 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor}) {
   }
   const rowButtons=[],rows=element('div','palette-rows');
   for(const entry of parts.rows) {
-    if(Array.isArray(entry)) {
+    if(entry.group) {
       const pair=element('div','palette-pair'),words=element('span','palette-pair-words'),choices=element('span','palette-seg');
-      pair.setAttribute('role','group');pair.setAttribute('aria-label','Start new');words.textContent='Start new';words.append(glyph('topic',doc));
-      for(const item of entry){const button=buttonFor(item);button.replaceChildren(keyOf(item)==='Start a new dossier'?'Dossier':'Topic');choices.append(button);rowButtons.push(button);}
+      const { group, entries } = entry;
+      pair.setAttribute('role','group');pair.setAttribute('aria-label',group.label);words.textContent=group.label;
+      words.append(glyph(group.glyph,doc));
+      for (const item of entries) {
+        const button = buttonFor(item), label = group.choices.get(keyOf(item));
+        button.replaceChildren(label);
+        button.setAttribute('aria-label', label);
+        choices.append(button);rowButtons.push(button);
+      }
       pair.append(words,choices);rows.append(pair);
     } else {const button=buttonFor(entry);rows.append(button);rowButtons.push(button);}
   }

@@ -33,7 +33,7 @@ try {
   const openWikiPage = async name => {
     await press(page.getByRole('tab', { name: /^Knowledge/ }));
     await press(page.getByRole('button', { name, exact: true }));
-    await press(page.getByRole('complementary', { name: 'Wiki Contents' }).getByRole('button', { name: /^West Pier/ }));
+    await press(page.getByRole('complementary', { name: 'Wiki Contents' }).getByRole('link', { name: /^West Pier/ }));
     await press(page.getByRole('tab', { name: 'Details' }));
   };
   const responseTo = kind => page.waitForResponse(response => new URL(response.url()).pathname === '/api/command'
@@ -55,6 +55,20 @@ try {
   assert.ok(!modules.some(path => /wiki-question-row|wiki-new-page/.test(path)));
   await openWikiPage('Harbor Answers');
   await button(open, 'Answer').waitFor();
+  const discuss = open.locator('.wiki-discussion-button');
+  assert.equal(await discuss.textContent(), '💬');
+  if (phone) {
+    const box = await discuss.boundingBox();
+    assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
+    assert.equal(await discuss.evaluate(node => getComputedStyle(node).opacity), '1');
+  }
+  await press(discuss);
+  const discussion = page.locator('.wiki-section-prose .wiki-discussion');
+  const reply = discussion.getByRole('textbox', { name: /^Reply about/ });
+  await reply.waitFor();
+  assert.equal(await discussion.evaluate(node => node.parentElement.previousElementSibling?.matches('.wiki-prose-fact')), true);
+  await reply.press('Escape');
+  await discussion.waitFor({ state: 'detached' });
   assert.ok(!modules.some(path => path.endsWith('/wiki-new-page.mjs')));
   assert.equal(await button(known, 'Answer').count(), 0, 'the occupied one-value field has no inline Answer');
   await button(known, 'Answered by…').waitFor();

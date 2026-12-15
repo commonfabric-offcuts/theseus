@@ -56,7 +56,8 @@ export function commandRoutes704(p) {
 export function undecidedWhisper704(draft, agent) {
   assert.ok(draft.whisper == null, 'no explicit privacy choice before Send');
   const kindOf = name => name === agent ? 'agent' : 'human';
-  assert.equal(choiceOf(draft, draft.addressees, kindOf, { answeringWhisper: true }).choice, 'whisper', 'reply-to-whisper default is private to its one agent');
+  const state = choiceOf(draft, draft.addressees, kindOf, { answeringWhisper: true });
+  assert.ok(state.choice === 'whisper' && !state.waitingForRecipient, 'reply-to-whisper default is private to its one agent');
   assert.deepEqual(sending(draft, draft.addressees, kindOf, { answeringWhisper: true }), { whisper: true, intent: null });
 }
 
