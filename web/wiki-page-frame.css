@@ -56,8 +56,9 @@
   gap: .8rem .6rem;
   align-items: start;
 }
+.wiki-page-headline { display: flex; align-items: start; gap: .6rem; min-width: 0; flex: 1 1 auto; }
 .wiki-page-name { min-width: 0; flex: 1 1 auto; }
-.wiki-page-header[data-long-title] .wiki-page-name { flex-basis: calc(100% - 3.25rem); }
+.wiki-page-header[data-long-title] .wiki-page-headline { flex-basis: 100%; }
 
 .wiki-page-title {
   margin: .2rem 0 0;
@@ -996,7 +997,9 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   background: transparent;
   color: var(--knowledge-muted);
   font: 600 1.15rem/1 system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
 }
+body:has(.wiki-header-menu) > .wiki-undo-tray { visibility: hidden; }
 .wiki-page-frame .wiki-header-more:is(:hover, [aria-expanded=true]) {
   border-color: var(--knowledge-line);
   color: var(--knowledge-ink);

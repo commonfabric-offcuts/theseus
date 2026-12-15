@@ -92,6 +92,9 @@ try {
   const box = await pageActions.boundingBox();
   const minimum = touch ? 44 : 36;
   assert.ok(box.width >= minimum && box.height >= minimum, JSON.stringify(box));
+  const kind = await frame.locator('.wiki-page-name .knowledge-small-caps').boundingBox();
+  assert.ok(kind.y >= box.y - 2 && kind.y + kind.height / 2 <= box.y + box.height,
+    JSON.stringify({ kind, box }));
   assert.ok(await contrast(pageActions) >= 4.5);
   if (!touch) {
     await pageActions.hover();
@@ -107,6 +110,7 @@ try {
   assert.ok(await contrast(subtitle) >= 4.5);
   await page.screenshot({ path: join(output, 'page-line.png') });
   await choose(pageActions);
+  assert.equal(await page.locator('.wiki-undo-tray').isVisible(), false);
   await page.screenshot({ path: join(output, 'page-menu.png') });
   await press(menu.getByRole('menuitem', { name: 'Edit the line…', exact: true }));
   await page.screenshot({ path: join(output, 'edit-line.png') });

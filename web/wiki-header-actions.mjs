@@ -101,6 +101,7 @@ export class WikiHeaderActions {
       sheet: this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)').matches,
       doc: this.doc, win: this.doc.defaultView,
     });
+    this.menu?.root.classList.add('wiki-header-menu');
   }
 
   openForm(kind, label, submit, button = 'Save') {
