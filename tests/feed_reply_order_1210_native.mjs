@@ -259,6 +259,14 @@ try {
             assert.equal(released.order[0], heldReply ? tail : heldRoot, 'New above applies the saved order');
             await newAboveLanding(heldReply ? tailReply : heldRoot);
             assert.equal(released.padding, 0);
+            if (scenario === 'header-away') {
+              const remaining = page.getByRole('button', { name: /^Read \d+ new messages? below$/ });
+              await remaining.waitFor();
+              await page.locator('button.new-above:visible').waitFor({ state: 'hidden' });
+              const top = (await measure()).y;
+              await remaining.click();
+              await page.waitForFunction(y => scrollY > y, top);
+            }
           }
           assert.deepEqual(observations.errors, []);
           continue;

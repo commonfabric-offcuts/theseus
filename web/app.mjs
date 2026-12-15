@@ -2519,7 +2519,9 @@ function releaseTopArrivals(absorb = false, releaseReplyOrder = false) {
       if (released.length) recordListArrivals(saved, released);
       restoreListAnchor(saved, { painted: true });
       anchorWatch?.interaction.rebase();
+      moveReleasedArrivalsBelow(list);
       rememberListAnchor();
+      paintNewBelow();
     }
   }
 }
@@ -2684,15 +2686,31 @@ function paintNewAboveLabel() {
     newAboveButton.setAttribute('aria-label', `Read ${count} new ${count === 1 ? 'message' : 'messages'} above${destination}`);
   }
 }
-function firstNewAbove(list) {
-  return entries(list).find(entry => {
-    const { id } = entry.dataset, message = views.messages.get(id);
-    return newAbove.has(id) && message && !message.removal && message.topic_id === topic?.id && messageEntries.get(id) === entry;
-  });
+function currentNewAbove(entry) {
+  const id = entry?.dataset.id, message = views.messages.get(id);
+  return entry?.isConnected && newAbove.has(id) && message && !message.removal &&
+    message.topic_id === topic?.id && messageEntries.get(id) === entry;
 }
 
-function jumpToNewAbove(list) {
-  if (retired || topicUnavailable || authorityReviewPending() || !list.isConnected || list.hidden || !firstNewAbove(list)) return;
+function moveReleasedArrivalsBelow(list) {
+  if (!newAbove.size) return;
+  const state = stackState(list), top = readingFeedTop();
+  for (const id of newAbove) {
+    const entry = messageEntries.get(id);
+    if (!currentNewAbove(entry) || state.waitingMembers?.has(id) || messageWindows?.isMoved(id)) continue;
+    const root = entry.closest('.reply-stack')?.dataset.dossier;
+    if (state.replyPlaces?.has(root)) continue;
+    const { box } = arrivalPosition(id, views.messages.get(id), entry);
+    if (!box.height || box.top < top - 1) continue;
+    newAbove.delete(id);
+    if (!newBelow.has(id)) newBelow.set(id, null);
+  }
+}
+
+function jumpToNewAbove(list, requested = null) {
+  const requestedId = requested?.dataset.id;
+  const target = () => requestedId ? messageEntries.get(requestedId) : entries(list).find(currentNewAbove);
+  if (retired || topicUnavailable || authorityReviewPending() || !list.isConnected || list.hidden || !currentNewAbove(target())) return;
   if (topicAgents && !closeTopicAgents(false)) return;
   const state = stackState(list);
   const holdsReleased = Boolean(state.replyPlaces?.size || state.replyLineHeld);
@@ -2705,8 +2723,8 @@ function jumpToNewAbove(list) {
   } else releaseTopArrivals();
   // Choose from the restored order. Hidden first messages were directly
   // ahead of the feed before their dossiers and released ranks were drawn.
-  let entry = firstNewAbove(list);
-  if (!entry) return;
+  let entry = target();
+  if (!currentNewAbove(entry)) return;
   const id = entry.dataset.id, currentTopic = topic, message = views.messages.get(id);
   if (messageWindows?.isMoved(id)) {
     if (focusWindowArrival(id, card => !retired && topic === currentTopic &&
@@ -2734,8 +2752,12 @@ function jumpToNewAbove(list) {
   if (!retired && topic === currentTopic && views.messages.get(id) === message &&
       messageEntries.get(id) === entry && list.isConnected && !list.hidden &&
       entry.isConnected && drawn(list, id) && card.contains(document.activeElement) &&
-      rect.top >= -1 && rect.top < innerHeight && rect.bottom > 0) newAbove.delete(id);
+      rect.top >= -1 && rect.top < innerHeight && rect.bottom > 0) {
+    newAbove.delete(id);
+    moveReleasedArrivalsBelow(list);
+  }
   rememberListAnchor();
+  paintNewBelow();
 }
 const newBelow = new Map();
 let newArrivalSightTimer = null;

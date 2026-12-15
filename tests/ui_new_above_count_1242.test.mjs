@@ -16,6 +16,7 @@ const observerCode = source.slice(observerStart, observerEnd);
 const geometryStart = source.indexOf('function readingFeedTop(');
 const geometryCode = source.slice(geometryStart, observerStart);
 const windowLandingCode = source.slice(source.indexOf('function arrivalFocused('), source.indexOf('function jumpToNewArrival('));
+const arrivalPositionCode = source.slice(source.indexOf('function arrivalPosition('), source.indexOf('function arrivalEarlier('));
 const eligibilityStart = source.indexOf('function readingAllowed()');
 const readStart = source.indexOf('function noteRead()');
 const readEnd = source.indexOf('// A card counts as on screen', readStart);
@@ -46,8 +47,8 @@ function fixture() {
     rememberListAnchor: () => { remembered++; }, readWitness: () => { noteReads++; },
     $: id => ({ messages: list, main })[id], entries: () => list.children,
     stackState: () => ({ waiting: new Set() }), drawn: (_, id) => entries.get(id)?.drawn !== false };
-  const api = new Function(...Object.keys(ports), 'const newAbove = new Set(), newBelow = new Map(); function sightNewArrivals() {} function paintNewBelow() {} let newAboveButton = null;\n' + code + eligibilityCode + readCode.replace('function noteRead()', 'function actualNoteRead()') + geometryCode + windowLandingCode + '\nfunction noteRead(){readWitness(); actualNoteRead();}\n' + observerCode +
-    '\nreturn { paintNewAbove, cardsSeen, offers: newAbove, pill: () => newAboveButton, unavailable: value => { topicUnavailable = value; }, retire: () => { retired = true; }, review: value => { review.open = value; }, reading: value => { readThrough = value; }, layout: value => { laidOut = value; }, landing: value => { unreadLandingBusy = value; }, reader: value => { registry.current = value; }, windows: value => { messageWindows = value; } };')(...Object.values(ports));
+  const api = new Function(...Object.keys(ports), 'const newAbove = new Set(), newBelow = new Map(); function sightNewArrivals() {} function paintNewBelow() {} let newAboveButton = null;\n' + code + eligibilityCode + readCode.replace('function noteRead()', 'function actualNoteRead()') + geometryCode + arrivalPositionCode + windowLandingCode + '\nfunction noteRead(){readWitness(); actualNoteRead();}\n' + observerCode +
+    '\nreturn { paintNewAbove, jumpToNewAbove, cardsSeen, offers: newAbove, below: newBelow, pill: () => newAboveButton, unavailable: value => { topicUnavailable = value; }, retire: () => { retired = true; }, review: value => { review.open = value; }, reading: value => { readThrough = value; }, layout: value => { laidOut = value; }, landing: value => { unreadLandingBusy = value; }, reader: value => { registry.current = value; }, windows: value => { messageWindows = value; } };')(...Object.values(ports));
   const add = (id, extra = {}) => {
     const entry = doc.createElement('article'); entry.dataset.id = id; entry.dataset.seq = String(records.size + 1); entry.drawn = true; entry.top = -100;
     entry.contains = node => node === entry;
@@ -89,6 +90,30 @@ test('1242 activation reveals/scrolls/focuses the current arrival and retires on
   assert.deepEqual([...f.api.offers], ['second']);
   assert.equal(f.counts().scrolls, 1); assert.equal(f.counts().released, 1);
   assert.equal(f.counts().remembered, 1);
+});
+
+test('1210 after landing, remaining arrivals on each side keep the appropriate control', () => {
+  const f = fixture(); f.flags.geometry = true;
+  const chosen = f.add('first-released');
+  const behind = f.add('now-behind'), ahead = f.add('now-ahead');
+  behind.top = -420;
+  ahead.top = 900;
+  f.api.paintNewAbove();
+  f.api.pill().activate();
+  assert.equal(f.doc.activeElement, chosen);
+  assert.deepEqual([...f.api.offers], ['now-behind']);
+  assert.deepEqual([...f.api.below.keys()], ['now-ahead']);
+  assert.equal(f.api.pill().textContent, 'New above · 1 ↑');
+});
+
+test('1210 the combined arrival control keeps its specified upper target', () => {
+  const f = fixture(); f.flags.geometry = true;
+  const first = f.add('first-offered'), requested = f.add('from-combined-control');
+  first.top = -420;
+  f.api.jumpToNewAbove(f.list, requested);
+  assert.equal(f.doc.activeElement, requested);
+  assert.deepEqual([...f.api.offers], ['first-offered']);
+  assert.equal(f.api.below.size, 0);
 });
 
 test('1242 failed focus, stale source and out-of-view activation retain the offered identity', () => {
