@@ -1,5 +1,5 @@
 const pinReads = new WeakMap();
-const factKey = ({ thread_count, ...fact }) => JSON.stringify(fact);
+const factKey = ({ thread_count, message_count, unread_count, ...fact }) => JSON.stringify(fact);
 const hasOpenEnd = words => !/[.!?…:;]["”’)]*$/.test(words.trim());
 const figureLimit = 4;
 const shortValue = value => Boolean(value) && !/[\r\n]/u.test(value) && [...value].length <= 14;

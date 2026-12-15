@@ -481,12 +481,14 @@ class ResearchWikiCase(ReaderCase):
             "body": "What evidence supports that answer?", "subjects": subjects,
         }, {"topic_id": "t1"}))["message_id"]
         self.committed(self.command("message.post", {
-            "body": "The survey explains it.", "subjects": subjects, "reply_to": opening,
+            "body": "The survey explains it.", "reply_to": opening,
         }, {"topic_id": "t1"}))
         for args in ({}, {"section": "open_questions"}):
             rows = {item["id"]: item for item in self.home(**args)["open_questions"]}
             self.assertEqual((rows[first]["topic_id"], rows[first]["thread_count"]), ("t1", 1))
             self.assertEqual(rows[second]["thread_count"], 0)
+            self.assertEqual((rows[first]["message_count"], rows[first]["unread_count"]), (2, 0))
+            self.assertEqual((rows[second]["message_count"], rows[second]["unread_count"]), (0, 0))
 
     def test_sections_stay_bounded_and_read_through_existing_indexes(self):
         def count_reads():
@@ -502,7 +504,7 @@ class ResearchWikiCase(ReaderCase):
         _, one = count_reads()
         self.committed(self.questions(*(f"Question {index}?" for index in range(100))))
         research, many = count_reads()
-        self.assertEqual(len(one), len(no_home) + 2, "Research Home adds the opening read and one discussion batch")
+        self.assertEqual(len(one), len(no_home) + 3, "Research Home adds the opening read and two bounded discussion batches")
         self.assertEqual(len(many), len(one), "Adding more questions does not add individual reads")
         self.assertEqual(sum("ancestors(ref,id,parent)" in sql for sql in many), 1)
         self.assertLessEqual(len(research["open_questions"]), 100)
