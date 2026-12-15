@@ -415,7 +415,7 @@ class WikiPageFrameCase(ReaderCase):
         self.place_fact(remaining, 2, other, 'About', 6)
         self.assertEqual(order(), [('Health', 2)])
         other_sections = self.store.view('agent-a', 'knowledge_wiki_sections', dict(args, page_id=other))
-        self.assertEqual(other_sections['items'], [{'name': 'About', 'first_ms': 5}])
+        self.assertEqual(other_sections['items'], [{'name': 'About', 'first_ms': 5, 'kind': 'sentences'}])
 
     def test_a_line_only_about_keeps_its_order_and_is_marked_on_every_page(self):
         wiki = self.make_wiki('Harbor Field Guide')

@@ -806,7 +806,9 @@ def main():
                 {"draft_id": draft["id"]}, {"draft_revision": draft["revision"]}, sender=sender)
             command("submission.prepare", operation + "-prepare", {
                 "draft_id": draft["id"], "submission_id": operation + "-submission",
-                "send_operation_id": operation}, {"topic_id": topic_id}, {"draft_revision": draft["revision"] + 1}, sender=sender)
+                "send_operation_id": operation,
+                **({"design": request["design"]} if "design" in request else {})},
+                {"topic_id": topic_id}, {"draft_revision": draft["revision"] + 1}, sender=sender)
             if request.get("unsent"):
                 # With "unsent": true the reply is prepared and its send never
                 # made, as a reply left in doubt for good (item 548): a
@@ -1317,6 +1319,31 @@ def main():
                         answer = command("knowledge.page_view_set", "checklist-timeline", {
                             "section": "Tasks", "kind": "timeline", "order": "date",
                         }, {"page_id": request["page"]}, {"view_revision": request.get("revision", 1)})
+                    elif "--wiki-first-tab-fixture" in sys.argv and request["method"] == "wiki_first_tab_setup":
+                        from fixtures.wiki_first_tab_1109 import setup
+                        mode = request.get("mode", "standard")
+                        file_source = None
+                        if mode in {"standard", "extended", "sparse", "interaction"}:
+                            files = published("wiki-first-tab-published", [
+                                {"name": "East Harbor permit.pdf", "pdf": "%PDF-1.4\n%%EOF\n"},
+                            ], actor)
+                            command("message.post", "first-tab-permit", {
+                                "body": "The approved repair permit", "attachments": files,
+                            }, {"topic_id": "t1"})
+                            file_source = {"kind": "file", "ref": files[0]["id"]}
+                        answer = setup(command, on_team("wiki-first-tab"), mode=mode, file_source=file_source)
+                    elif "--wiki-first-tab-fixture" in sys.argv and request["method"] == "wiki_first_tab_add":
+                        from fixtures.wiki_timeline_1012 import add_fact
+                        answer = add_fact(command, request["page"], request.get("key", "first-tab-refresh"),
+                                          request.get("words", "Tide gauge calibrated"), request["day"])
+                    elif "--wiki-first-tab-fixture" in sys.argv and request["method"] == "wiki_first_tab_add_view":
+                        from fixtures.wiki_timeline_1012 import DAY, add_fact
+                        for index in range(6):
+                            add_fact(command, request["page"], f"first-tab-crew-{index}", f"Crew entry {index}",
+                                     request["day"] + index * DAY, section="Crew log")
+                        answer = command("knowledge.page_view_set", "first-tab-crew-view", {
+                            "section": "Crew log", "kind": "timeline", "order": "date",
+                        }, {"page_id": request["page"]}, {"view_revision": 0})
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_setup":
                         from fixtures.wiki_timeline_1012 import setup
                         answer = setup(command, path, request["day"], on_team("wiki-timeline"), actor,
@@ -1789,13 +1816,22 @@ def main():
                         answer = {"origin": reader_server.origin}
                     elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_setup":
                         from wiki_research_home_1028 import research_home_fixture
-                        answer = research_home_fixture(command, store, path, actor, sources[0]["id"])
+                        answer = research_home_fixture(command, store, path, actor, sources[0]["id"],
+                                                       concept_details=request.get("concept_details", False),
+                                                       opening_contested=request.get("opening_contested", False))
                     elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_questions":
                         batch = request["batch"]
                         answer = command("knowledge.wiki_questions", f"1142-questions-{batch}",
                                          {"questions": [f"Survey question {batch}-{index}?"
                                                         for index in range(request["count"])]},
                                          {"wiki_id": request["wiki"]})
+                    elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_concept_move_intro":
+                        section = request["section"]
+                        fact = request["intro"]
+                        assert section in ("What it is", "About")
+                        answer = command("knowledge.place", "1029-move-" + section, {
+                            "page_id": request["page"], "field": "Definition", "section": section,
+                        }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})["result"]
                     elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_rename":
                         target = {"wiki_id": request["wiki"]}
                         revision = store().view(actor, "knowledge_wiki", target)["topic_revision"]

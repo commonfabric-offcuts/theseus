@@ -7,18 +7,22 @@ const listStatusStyles = new Map([
   ['open', 'open'], ['being built', 'building'], ['proposed', 'proposed'], ['closed', 'closed'],
 ]);
 export { createControls } from './wiki-table-controls.mjs';
-const styled = new WeakSet();
+const styled = new WeakMap();
 const recordTables = new WeakMap();
 const recordLists = new WeakMap();
 
-function loadStyle(doc) {
-  if (styled.has(doc)) return;
+export function preparePreview(doc) {
+  if (styled.has(doc)) return styled.get(doc);
   const link = doc.createElement('link');
   link.rel = 'stylesheet';
   link.href = new URL('./wiki-table-view.css', import.meta.url).href;
-  link.onerror = () => { link.remove(); styled.delete(doc); };
+  const ready = new Promise(resolve => {
+    link.onload = resolve;
+    link.onerror = () => { link.remove(); styled.delete(doc); resolve(); };
+  });
+  styled.set(doc, ready);
   doc.head.append(link);
-  styled.add(doc);
+  return ready;
 }
 
 function node(doc, tag, text = '', className = '') {
@@ -88,41 +92,49 @@ function renderRow(doc, columns, item, records, openFact, openPage) {
   return row;
 }
 
-function createTable(doc, labels, records) {
-  const section = node(doc, 'div', '', records ? 'wiki-table-view wiki-records-table' : 'wiki-table-view');
-  const count = node(doc, 'p', '', 'wiki-table-count');
-  section.append(count);
+export function createTable(doc, label, labels) {
+  void preparePreview(doc);
   const scroller = node(doc, 'div', '', 'wiki-table-scroll');
   scroller.tabIndex = 0;
   scroller.setAttribute('role', 'region');
-  scroller.setAttribute('aria-label', 'Wiki table');
+  scroller.setAttribute('aria-label', label);
   const table = node(doc, 'table');
   const head = node(doc, 'thead'), headings = node(doc, 'tr');
   table.setAttribute('role', 'table');
   head.setAttribute('role', 'rowgroup');
   headings.setAttribute('role', 'row');
-  for (const [index, label] of labels.entries()) {
-    const heading = node(doc, 'th', label);
+  for (const column of labels) {
+    const heading = node(doc, 'th', column);
     heading.scope = 'col';
     heading.setAttribute('role', 'columnheader');
-    if (records && index > 0 && label.toLowerCase() === 'status') {
-      heading.classList.add('wiki-record-status-column');
-      section.classList.add('wiki-records-with-status');
-    }
     headings.append(heading);
   }
   head.append(headings);
   const body = node(doc, 'tbody');
   body.setAttribute('role', 'rowgroup');
+  table.append(head, body);
+  scroller.append(table);
+  return { scroller, headings, body };
+}
+
+function createView(doc, labels, records) {
+  const section = node(doc, 'div', '', records ? 'wiki-table-view wiki-records-table' : 'wiki-table-view');
+  const count = node(doc, 'p', '', 'wiki-table-count');
+  const { scroller, headings, body } = createTable(doc, 'Wiki table', labels);
+  if (records) {
+    for (const [index, label] of labels.entries()) {
+      if (index === 0 || label.toLowerCase() !== 'status') continue;
+      headings.children[index].classList.add('wiki-record-status-column');
+      section.classList.add('wiki-records-with-status');
+    }
+  }
   const empty = node(doc, 'td', records ? 'No records match this view.' : 'No pages match this view.', 'wiki-table-empty');
   empty.colSpan = labels.length;
   empty.setAttribute('role', 'cell');
   const emptyRow = node(doc, 'tr');
   emptyRow.setAttribute('role', 'row');
   emptyRow.append(empty);
-  table.append(head, body);
-  scroller.append(table);
-  section.append(scroller);
+  section.append(count, scroller);
   return { section, count, body, emptyRow, rows: new Map() };
 }
 
@@ -215,7 +227,7 @@ function renderList(host, records, items, openFact, openPage) {
 
 export function renderView({ host, view, items, hasMore, openFact, openPage }) {
   const doc = host.ownerDocument;
-  loadStyle(doc);
+  void preparePreview(doc);
   const records = view.rows === 'records';
   if (view.layout === 'list') return renderList(host, records, items, openFact, openPage);
   recordLists.delete(host);
@@ -223,7 +235,7 @@ export function renderView({ host, view, items, hasMore, openFact, openPage }) {
   const shape = JSON.stringify(labels);
   const prior = records && recordTables.get(host);
   const reuse = prior?.shape === shape && prior.section.isConnected;
-  const table = reuse ? prior : createTable(doc, labels, records);
+  const table = reuse ? prior : createView(doc, labels, records);
   const { section, count, body, emptyRow, rows } = table;
   const noun = records ? 'record' : 'option';
   count.textContent = items.length.toLocaleString() + ' ' + noun + (items.length === 1 ? '' : 's') + (hasMore ? ' shown' : '');
