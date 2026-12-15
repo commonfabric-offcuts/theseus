@@ -21,7 +21,7 @@ function fixture(count=7,chosen=3){
  for(let i=0;i<count;i++)add('card-'+i,(i-chosen)*100+10);
  const doc={activeElement:null,documentElement:{scrollHeight:5000},caretPositionFromPoint:()=>null};
  const env={document:doc,window:win,innerWidth:800,innerHeight:800,Node:{DOCUMENT_POSITION_FOLLOWING:4,TEXT_NODE:3},inline:null,registry:{},typingField:()=>false,inView:()=>true,actedListCard:()=>null,firstInView:()=>nodes[chosen],entries:()=>nodes,drawn:(_,id)=>{const n=entries.get(id);return Boolean(n&&n.isConnected&&!n.hidden);},views,topic:{id:'topic'},bootstrap:{actor:'viewer'},messageEntries:entries,authorityReviewPending:()=>flags.authority,retainArrivalAnchor:()=>{retained++;},loadedAfter:()=>null,getComputedStyle:()=>({getPropertyValue:()=>0}),$:id=>({messages:list,main,'new-message-sheet':home})[id]};
- const api=new Function(...Object.keys(env),'let roomy=null,anchorHold=null,listActAnchor=null,retired=false,topicUnavailable=false,readerScrolls=0;const newAbove=new Set();'+capture+record+restore+room+';return {captureListAnchor,restoreListAnchor,recordListArrivals,retire:()=>{retired=true;},unavailable:()=>{topicUnavailable=true;}};')(...Object.values(env));
+ const api=new Function(...Object.keys(env),'let roomy=null,anchorHold=null,listActAnchor=null,retired=false,topicUnavailable=false;const newAbove=new Set();'+capture+record+restore+room+';return {captureListAnchor,restoreListAnchor,recordListArrivals,retire:()=>{retired=true;},unavailable:()=>{topicUnavailable=true;}};')(...Object.values(env));
  return {api,flags,nodes,reads,scrolls,views,entries,list,main,doc,win,add,chosen:()=>nodes[chosen],retained:()=>retained};
 }
 test('1245 capture saves one selected card measurement with a thousand ordered fallback identities',()=>{

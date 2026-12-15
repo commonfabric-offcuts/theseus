@@ -280,7 +280,9 @@ function retirementControl785(s=source, fault=null) {
  m.context.views.messages.set(e.dataset.id,message);m.context.views.messages.set(other.dataset.id,{id:other.dataset.id,topic_id:'isolated-topic'});m.context.messageEntries.set(e.dataset.id,e);m.context.messageEntries.set(other.dataset.id,other);
  m.api.offers.add(e.dataset.id);m.api.offers.add(other.dataset.id);
  m.api.paintNewAbove();
- e.scrollIntoView=()=>{e.y=m.win.scrollY-0.015625;if(fault==='out-of-sight')e.y=m.win.scrollY-8;};
+ m.context.feedViewportTop=()=>0;
+ m.win.scrollTo=({top})=>{assert.equal(top,0,'the arrival fits when the feed is at the top');m.win.scrollY=top;e.y=top-0.015625;
+  if(fault==='out-of-sight')e.y=top-8;};
  e.focus=()=>{m.document.activeElement=e;
   if(fault==='focus')m.document.activeElement=null;
   if(fault==='disconnected')e.isConnected=false;
@@ -441,7 +443,7 @@ test('1210 caret scroll keeps writing room and the first wheel movement gives it
   m.document.activeElement = field;
   m.context.typingField = node => node === field;
   let releases = 0;
-  m.context.testRoom = Object.assign(() => { releases++; }, { scrollY: m.win.scrollY, readerScrolls: 0 });
+  m.context.testRoom = Object.assign(() => { releases++; }, { scrollY: m.win.scrollY, field });
   vm.runInContext('roomy = testRoom;', m.context);
   m.api.watchListAnchor();
   m.dispatch('document', 'input', { type: 'input', target: field });
@@ -450,6 +452,7 @@ test('1210 caret scroll keeps writing room and the first wheel movement gives it
   assert.equal(releases, 0, 'a viewport shift to expose the caret keeps the writing room');
   m.dispatch('document', 'wheel', { type: 'wheel', target: field });
   m.win.scrollY += 1;
+  m.dispatch('document', 'keydown', { type: 'keydown', target: field, key: ' ' });
   vm.runInContext('clearScrolledRoom();', m.context);
   assert.equal(releases, 1, 'the first pixel of a wheel scroll clears the writing room even with focus in the editor');
 });

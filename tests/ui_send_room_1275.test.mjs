@@ -48,7 +48,7 @@ function fixture({y=0, height=1400, cardTop=730, before='', priority=''}={}) {
     ResizeObserver:Observer,MutationObserver:Observer,stackState:()=>({waiting:new Set()}),
     trackInteractionLayout:()=>({rebase(){},settle(){},stop(){}}),observeFlowChildren:()=>()=>{},
     rememberListAnchor:()=>{},arrivalLayoutChanged:()=>false,requestAnimationFrame:()=>1,cancelAnimationFrame(){},
-    clearWritingPlace(){},settleWritingPlace(){},trimWritingRooms(){},writingPlaceScrolled(){},readerScrolls:0});
+    clearWritingPlace(){},settleWritingPlace(){},trimWritingRooms(){},writingPlaceScrolled(){},scrollIntent:null});
   const recordStart=source.indexOf('const newBelow =');
   const recordEnd=source.indexOf('function watchListAnchor(',recordStart);
   assert.ok(recordStart>=0&&recordEnd>recordStart,'Record arrival state used by the anchor watcher');

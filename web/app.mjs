@@ -2280,7 +2280,7 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
 // to the next card below it. roomy gives back the room holdRoom kept.
 let roomy = null, anchorDepth = 0, anchorWatch = null, anchorActing = false, listActAnchor = null, anchorHold = null;
 let savedDossierHold = null, listEndHold = null, readingGesture = 0, heldReadingCard = null;
-let readerScrolls = 0;
+let scrollIntent = null;
 const newAbove = new Set();
 let newAboveButton = null;
 // A later gesture owns its own place (including More and keyboard navigation).
@@ -2539,12 +2539,12 @@ function noteReaderScroll(event) {
   if (!event) return;
   const { type, target, key } = event;
   if ((type === 'input' || type === 'keydown') && typingField(target)) {
-    if (roomy) roomy.readerScrolls = readerScrolls;
+    if (!scrollIntent?.reader) scrollIntent = { field: target };
     return;
   }
   if (type === 'wheel' || type === 'touchmove' ||
       type === 'pointerdown' && target === document.documentElement ||
-      type === 'keydown' && /^(?:PageUp|PageDown|Home|End|ArrowUp|ArrowDown| )$/.test(key)) readerScrolls++;
+      type === 'keydown' && /^(?:PageUp|PageDown|Home|End|ArrowUp|ArrowDown| )$/.test(key)) scrollIntent = { reader: true };
 }
 function clearScrolledRoom() {
   // The event from a compensation still belongs to its hold. Later scrolls
@@ -2552,7 +2552,7 @@ function clearScrolledRoom() {
   if (!roomy || roomy.scrollY === window.scrollY) return;
   // The browser can scroll the page to expose a caret without the reader
   // asking to give back the room that still holds their editor in place.
-  if (roomy.readerScrolls === readerScrolls && typingField(document.activeElement)) {
+  if (roomy.field && scrollIntent?.field === roomy.field && roomy.field === document.activeElement) {
     roomy.scrollY = window.scrollY;
     return;
   }
@@ -2714,12 +2714,11 @@ function jumpToNewAbove(list, entry) {
   entry = messageEntries.get(id) ?? entry;
   const revealed = reveal(entry, { landing: true });
   if (revealed) entry = revealed;
-  if (holdsReleased) {
-    const rect = entry.getBoundingClientRect(), header = feedViewportTop();
-    const start = rect.top + window.scrollY, end = rect.bottom + window.scrollY;
-    const destination = start >= header && end <= innerHeight ? 0 : Math.max(0, Math.round(start - header - 12));
-    window.scrollTo({ top: destination, behavior: 'instant' });
-  } else entry.scrollIntoView({ block: 'start', behavior: 'instant' });
+  const beforeLanding = entry.getBoundingClientRect(), header = feedViewportTop();
+  const start = beforeLanding.top + window.scrollY, end = beforeLanding.bottom + window.scrollY;
+  const viewport = window.visualViewport, bottom = viewport ? viewport.offsetTop + viewport.height : innerHeight;
+  const destination = start >= header && end <= bottom ? 0 : Math.max(0, Math.round(start - header - 12));
+  window.scrollTo({ top: destination, behavior: 'instant' });
   const card = opened(entry);
   card.focus({ preventScroll: true });
   const rect = entry.getBoundingClientRect();
@@ -3269,6 +3268,8 @@ function watchListAnchor() {
     // This owner only records the action frame. Each deliberate destination
     // releases its arrivals itself; writing and card acts keep them hidden.
     if (!actionFrame) actionFrame = requestAnimationFrame(() => {
+      clearScrolledRoom();
+      scrollIntent = null;
       actionFrame = 0; anchorActing = false; settle();
     });
   };
@@ -3300,6 +3301,7 @@ function watchListAnchor() {
     const state = stackState(list);
     state.replyPlaces?.clear();
     state.replyLineHeld = null;
+    scrollIntent = null;
     anchorActing = false; anchorHold = null; listEndHold = null;
     clearWritingPlace();
     trimWritingRooms(true);
@@ -3334,7 +3336,7 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
       if (previous) { roomy = previous; previous(); }
     };
     release.scrollY = window.scrollY;
-    release.readerScrolls = readerScrolls;
+    release.field = typingField(hold) ? hold : null;
     roomy = release;
   };
   const moved = position() - top, short = -(window.scrollY + moved);

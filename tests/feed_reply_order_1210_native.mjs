@@ -69,12 +69,14 @@ try {
         const landed = await card.evaluate(node => {
           const box = node.getBoundingClientRect();
           const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
-          const header = (window.visualViewport?.offsetTop ?? 0) + padding;
-          return { top: box.top, bottom: box.bottom, y: scrollY, header, height: innerHeight,
+          const viewport = window.visualViewport;
+          const header = (viewport?.offsetTop ?? 0) + padding;
+          const viewportBottom = viewport ? viewport.offsetTop + viewport.height : innerHeight;
+          return { top: box.top, bottom: box.bottom, y: scrollY, header, viewportBottom,
             focused: node.contains(document.activeElement) };
         });
         assert.equal(landed.focused, true, 'New above focuses the new message');
-        if (landed.top + landed.y >= landed.header && landed.bottom + landed.y <= landed.height)
+        if (landed.top + landed.y >= landed.header && landed.bottom + landed.y <= landed.viewportBottom)
           assert.equal(landed.y, 0, 'New above stops at the top when the message fits there');
         else near(landed.top, landed.header + 12, 'New above brings a clipped message just below the header');
       };
