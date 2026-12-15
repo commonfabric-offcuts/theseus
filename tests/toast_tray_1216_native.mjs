@@ -57,7 +57,9 @@ try {
           assert.ok(Math.abs(844 - toast.y - toast.height - 64) < 1);
         } else if (where === 'corner') {
           assert.ok(Math.abs(width - toast.x - toast.width - 16) < 1);
-          assert.ok(Math.abs(844 - toast.y - toast.height - 16) < 1);
+          const bottom = toast.y + toast.height;
+          assert.ok(Math.abs(844 - bottom - 16) < 1 || send && Math.abs(send.y - bottom - 8) < 1,
+            JSON.stringify({ toast, send }));
         } else if (where === 'above') {
           assert.ok(Math.abs(toast.x + toast.width - forYou.x - forYou.width) < 1, JSON.stringify({ toast, forYou }));
           assert.ok(Math.abs(toast.y + toast.height + 8 - forYou.y) < 1, JSON.stringify({ toast, forYou }));
@@ -139,9 +141,12 @@ try {
         await heading.click();
         // Put the folded window just below Send so the tray fits above
         // vertically but would cover Send without the collision check.
+        await page.locator('#inline-send').scrollIntoViewIfNeeded();
+        await betweenFrames();
         const dragged = await panel.evaluate(node => {
           const before = node.style.transform;
           const send = document.getElementById('inline-send').getBoundingClientRect();
+          if (send.top < 0 || send.bottom > innerHeight) throw new Error('fixture Send is outside the viewport');
           node.style.transform = `translate(${send.x - 24}px, ${send.y + 16}px)`;
           return before;
         });
