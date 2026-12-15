@@ -185,6 +185,7 @@ export class WikiDiscussions {
     if (!active) return;
     this.active = null;
     active.abort.abort();
+    for (const watcher of active.destinations?.values() ?? []) watcher.abort();
     active.writer?.dispose();
     active.button.setAttribute('aria-expanded', 'false');
     active.host.remove();
@@ -264,13 +265,57 @@ export class WikiDiscussions {
   affects(item) {
     const active = this.active;
     if (!active) return false;
-    if (['acts', 'dossier_move', 'whisper'].includes(item.resource_kind)) return item.resource_id === active.subject.topicId;
+    if (['acts', 'dossier_move', 'whisper'].includes(item.resource_kind)) {
+      return item.resource_id === active.subject.topicId || active.destinations?.has(item.resource_id) === true;
+    }
     return ['edit', 'removal', 'withdrawal'].includes(item.resource_kind) && active.messages?.has(item.resource_id);
   }
 
   async more(active) {
     while (active.reading) await active.reading;
     if (active.current() && active.next) await this.load(active, active.next);
+  }
+
+  async readCards(active, rows, matches) {
+    const groups = new Map();
+    for (const row of rows) {
+      const topicId = row.topic_id ?? active.subject.topicId;
+      if (!groups.has(topicId)) groups.set(topicId, []);
+      groups.get(topicId).push(row.message_id);
+    }
+    const byTopic = await Promise.all([...groups].map(async ([topicId, ids]) => {
+      try {
+        return await readNamedMessagePages(ids, batch => this.frame.view('topic_messages', {
+          topic_id: topicId, message_ids: batch,
+        }, active.abort.signal, matches), matches);
+      } catch (error) {
+        // The index and the message cards are separate reads. Admission can change between them.
+        const code = error?.details?.error?.code ?? error?.code;
+        if (topicId !== active.subject.topicId && code === 'FORBIDDEN') return [];
+        throw error;
+      }
+    }));
+    return byTopic.flatMap(pages => pages ?? []);
+  }
+
+  watchDestinations(active, messages) {
+    if (!this.controls.watchTopic) return;
+    const watched = active.destinations ??= new Map();
+    const current = new Set([...messages.values()].map(item => item.topic_id));
+    current.delete(undefined);
+    current.delete(active.subject.topicId);
+    for (const [topicId, watcher] of watched) {
+      if (current.has(topicId)) continue;
+      watcher.abort();
+      watched.delete(topicId);
+    }
+    for (const topicId of current) {
+      if (watched.has(topicId)) continue;
+      const watcher = new AbortController();
+      watched.set(topicId, watcher);
+      this.controls.watchTopic(topicId, watcher.signal, () => active.current() && !watcher.signal.aborted,
+        () => this.refresh());
+    }
   }
 
   async readMessages(active, cursor) {
@@ -292,11 +337,8 @@ export class WikiDiscussions {
           throw Error('This discussion belongs to a different subject.');
         if (!next) count = answer.thread_count;
         const rows = boundary ? answer.items.filter(item => item.seq >= boundary[0]) : answer.items;
-        const ids = rows.map(item => item.message_id);
-        const pages = await readNamedMessagePages(ids, batch => frame.view('topic_messages', {
-          topic_id: subject.topicId, message_ids: batch,
-        }, abort.signal, matches), matches);
-        if (!matches() || !pages) return;
+        const pages = await this.readCards(active, rows, matches);
+        if (!matches()) return;
         for (const { batch, page } of pages) {
           const admitted = new Set(batch);
           for (const item of page.items) {
@@ -315,6 +357,7 @@ export class WikiDiscussions {
       }
       active.next = next;
       active.messages = messages;
+      this.watchDestinations(active, messages);
       if (!cursor) this.paintCount(active.button, count, subject.label, countedAt);
       const ordered = [...messages.values()].sort((a, b) => a.seq - b.seq);
       const display = JSON.stringify([ordered, next]);

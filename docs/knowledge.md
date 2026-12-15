@@ -1343,10 +1343,12 @@ subjects commit together. The CLI accepts the same kinds in
 
 `knowledge_subject_messages` takes `topic_id`, `kind`, `ref`, and optional
 `limit` and `cursor`. It lists visible messages tagged with the subject
-and their visible descendants in the same topic, including replies without
-a tag. Current dossier joins determine what belongs below a tagged message.
+and their visible descendants, including replies without a tag. Fact
+discussions follow a moved dossier to its current readable topic in the
+fact’s outcome. Other subject kinds stay scoped to the requested topic.
+Current dossier joins determine what belongs below a tagged message.
 Messages appear once, newest first by sequence and message ID, with their
-author, revision, sent time and excerpt. The first page gives
+current `topic_id`, author, revision, sent time and excerpt. The first page gives
 `thread_count`, the number of distinct visible dossiers containing a
 tagged message. Pass `next_cursor` to continue. Unsent, retracted and
 held content is excluded as appropriate to the reader.
@@ -1366,8 +1368,9 @@ Feed messages with visible subjects carry a `subjects` array. Each entry
 has `kind` and `ref`. Data subjects also have the current `title` for the
 chip. Facts placed on a Wiki page can also give its `page` name and the
 fact's `field`. A reader who cannot open the subject sees no chip for it.
-Moving a dossier preserves the stored reference. The chip and discussion
-lookup include the message only while it is in the subject's topic.
+Moving a dossier preserves the stored reference. The Feed chip resolves
+subject labels in the message's topic. The fact's discussion can still list
+the moved dossier when the reader can open its current topic.
 
 The Wiki discussion composer keeps a private draft with source reference
 `{kind: "fact" | "file", id}` and the subject's topic as its destination.
