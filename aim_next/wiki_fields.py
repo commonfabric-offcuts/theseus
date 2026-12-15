@@ -99,8 +99,8 @@ def read_fields(db, actor, options, cursor, params, scope, value_columns):
     if query:
         total = f"(SELECT count(*) FROM knowledge_facts f INDEXED BY knowledge_page_facts WHERE f.about=:page {scope})"
         params["query"] = query
-        scope += (f" AND (instr({FIELD_NAME},:query)>0 OR instr({FIELD_VALUE},:query)>0"
-                  f" OR (instr('not known yet',:query)>0 AND {NOT_KNOWN})"
+        scope += (f" AND (instr({FIELD_NAME},:query)>0"
+                  f" OR instr(CASE WHEN {NOT_KNOWN} THEN 'not known yet' ELSE {FIELD_VALUE} END,:query)>0"
                   f" OR {SOURCE_MATCH})")
     columns = SORT_COLUMNS[sort]
     order = ",".join(f"{column} {direction}" for column in columns)

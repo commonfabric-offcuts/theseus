@@ -102,7 +102,14 @@ try {
     await waitCount('1 of 7 facts');
     const url = fields.getByRole('link', { name: 'Permit supplement' });
     assert.equal(await url.getAttribute('href'), 'https://example.test/permit');
-    await url.locator('mark').getByText('supplement', { exact: true }).waitFor();
+    assert.equal(await url.locator('mark').textContent(), 'supplement');
+    await filter.press('Escape');
+    await waitCount('7 facts in 6 fields');
+    await filter.fill('will the');
+    await waitCount('0 of 7 facts');
+    await filter.fill('not known');
+    await waitCount('1 of 7 facts');
+    await gates.locator('mark').filter({ hasText: /not known/i }).waitFor();
     await filter.press('Escape');
     await waitCount('7 facts in 6 fields');
     await filter.fill('nothing matches this');
