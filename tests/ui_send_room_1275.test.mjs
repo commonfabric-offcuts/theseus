@@ -142,13 +142,13 @@ test('1211 one scroll releases writing room before a passive paint can capture i
   f.call('watchListAnchor');
   f.events.get('scroll')({ target: f.doc });
   assert.equal(f.style.getPropertyValue('padding-top'), '100px', 'the original writing position retains its room');
-  f.win.scrollBy({ top: 30 });
+  f.win.scrollBy({ top: 1 });
   f.events.get('scroll')({ target: f.doc });
   assert.equal(f.style.getPropertyValue('padding-top'), '');
   const saved = f.call('captureListAnchor');
   saved.baseline = true;
   f.call('restoreListAnchor', saved);
-  assert.equal(f.win.scrollY, 30);
+  assert.equal(f.win.scrollY, 1);
   assert.equal(f.style.getPropertyValue('padding-top'), '');
   f.c.anchorWatch.stop();
 });
