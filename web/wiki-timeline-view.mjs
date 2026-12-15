@@ -17,6 +17,7 @@ export function renderView({ host, view, items, hasMore, today, openFact, addSou
     const status = (task ? item.done_ms != null : item.date_ms < today) ? 'done' :
       task ? 'task' : item === next ? 'next' : 'later';
     row.dataset.timelineStatus = status;
+    row.dataset.wikiPictureRow = item.subject;
     const marker = doc.createElement('span');
     marker.className = 'wiki-timeline-marker';
     marker.setAttribute('aria-hidden', 'true');

@@ -1,7 +1,10 @@
 import { NOT_TAKEN, notTaken } from './api.mjs';
 import { linkNode } from './links.mjs';
 import { ResearchHomeSections } from './wiki-research-sections.mjs';
+import { findWikiPictureRow, markWikiPictureDestination } from './wiki-picture.mjs';
 import { headlineOf } from './wiki-research-headline.mjs';
+import { openMessageMenu } from './message-menu.mjs';
+import { wikiSettingReceipt } from './wiki-reading-mode.mjs';
 
 const sections = [
   ['open_questions', 'Open questions', 'No open questions yet.'],
@@ -11,6 +14,10 @@ const sections = [
 ];
 const date = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
+const keeperTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const pauseDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const scheduleWeekday = new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'America/Los_Angeles' });
+const day = 24 * 60 * 60 * 1000;
 const week = 7 * 24 * 60 * 60 * 1000;
 const clockSkewAllowance = 5 * 60 * 1000;
 const styles = new WeakMap();
@@ -35,12 +42,13 @@ export function loadResearchHomeStyle(doc) {
 
 export class ResearchHome {
   constructor({ host, wikiId, workspaceId, read, current, envelope, send, pendingActions,
-    openSource, openPage, openHomePage, openFact, keeper, refreshContents, discussions, canPaint, frame, renderers }) {
+    openSource, openPage, openHomePage, openFact, keeper, refreshContents, discussions, canPaint, frame, renderers, picture }) {
     Object.assign(this, { host, wikiId, workspaceId, read, current, envelope, send, pendingActions,
       openSource, openPage, openHomePage, openFact, keeper, refreshContents, discussions, canPaint });
     this.doc = host.ownerDocument;
     const binding = envelope({ expected: {} });
     this.pendingKey = JSON.stringify(['research-home', binding.instance_id, binding.expected.authority, wikiId]);
+    this.keeperPendingKey = this.pendingKey + ':keeper';
     this.abort = new AbortController();
     this.opening = this.node('div', 'research-home-opening');
     this.hero = this.node('div', 'research-home-lead');
@@ -51,13 +59,25 @@ export class ResearchHome {
     this.answerPreview.classList.add('research-home-answer-preview');
     this.answerSources = this.node('span');
     this.openingDetails = this.node('div', 'research-home-opening-details');
-    this.hero.append(this.headline, this.openingDetails);
+    this.picture = picture({
+      current: () => this.active(), refresh: () => this.load(),
+      fallback: () => this.headline.hidden ? frame.pageBody.querySelector('.wiki-page-title') : this.headline,
+      visit: target => frame.visitPicture(target, this),
+    });
+    this.hero.append(this.headline, this.picture.root, this.openingDetails);
     this.header = this.node('div', 'research-home-meta');
-    this.lastRunStatus = this.node('span');
+    this.keeperState = this.node('span', 'research-home-keeper-state');
+    this.keeperAction = this.button('', () => this.changeKeeperStatus(this.keeperRequest), 'keeper-action');
+    this.policyText = this.node('span', 'research-home-recording-policy');
+    this.policyButton = this.button('', () => this.openKeeperPolicy(), 'keeper-policy');
+    this.policyButton.setAttribute('aria-haspopup', 'menu');
+    this.keeperFeedback = this.node('span', 'knowledge-status');
+    this.keeperFeedback.setAttribute('role', 'status');
     this.digest = this.node('span');
     this.changed = this.node('span', 'research-home-recent');
     const statusWords = this.node('div', 'research-home-status-words');
-    statusWords.append(keeper.root, this.lastRunStatus, this.digest, this.changed);
+    statusWords.append(keeper.root, this.keeperState, this.keeperAction, this.digest, this.changed,
+      this.policyText, this.policyButton, this.keeperFeedback);
     this.header.append(statusWords);
     this.opening.append(this.hero, this.header);
     this.homePage = this.button('All facts and notes on this page ›', () => {
@@ -188,7 +208,12 @@ export class ResearchHome {
       }
       questions.pages = pages;
       this.loadStatus.textContent = '';
-      if (snapshot === this.snapshot) return this.homeSections.load(result.home_page_id, read);
+      if (snapshot === this.snapshot) {
+        await Promise.all([
+          this.picture.update(result, result.home_page_id, current), this.homeSections.load(result.home_page_id, read),
+        ]);
+        return;
+      }
       this.snapshot = snapshot;
       this.homePageId = result.home_page_id;
       this.homePage.hidden = !this.homePageId;
@@ -203,12 +228,15 @@ export class ResearchHome {
         }
       });
       this.paintAction();
-      await this.homeSections.load(result.home_page_id, read);
+      await Promise.all([
+        this.picture.update(result, result.home_page_id, current), this.homeSections.load(result.home_page_id, read),
+      ]);
     } catch (error) {
       if (!this.active() || request !== this.request) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
         this.discussions?.closeIn(this.host, true);
         this.homeSections.clear();
+        await this.picture.update({}, null, current);
         this.paintOpening(null, null, countedAt);
         this.opening.hidden = true;
         this.snapshot = null;
@@ -250,6 +278,7 @@ export class ResearchHome {
     if (item) {
       this.opening.dataset.questionId = this.opening.dataset.factRow = id;
       this.opening.dataset.questionLabel = question;
+      this.headline.dataset.wikiPictureRow = item.subject;
       if (this.openingDiscussion) {
         this.openingSubject.label = question;
         this.discussions.paintCount(this.openingDiscussion, item.thread_count, question, countedAt);
@@ -258,6 +287,7 @@ export class ResearchHome {
       delete this.opening.dataset.questionId;
       delete this.opening.dataset.factRow;
       delete this.opening.dataset.questionLabel;
+      delete this.headline.dataset.wikiPictureRow;
     }
     const answer = item?.answer;
     const now = Date.now();
@@ -301,17 +331,123 @@ export class ResearchHome {
   }
 
   paintHeader(header) {
+    this.keeperHeader = header;
+    this.paintKeeperStatus();
     const drawn = JSON.stringify(header);
     if (this.headerDrawn === drawn) return;
     this.headerDrawn = drawn;
     this.keeper.setResearchOverview(true, header?.keeper_id ? null : header?.research_agent_name);
-    const lastRun = header?.last_run_ms;
-    const when = lastRun && (new Date(lastRun).toDateString() === new Date().toDateString()
-      ? 'today' : date.format(lastRun));
-    this.lastRunStatus.textContent = [when && 'looked ' + when, header?.cadence === 'paused' && 'Paused']
-      .filter(Boolean).join(' · ');
     this.digest.replaceChildren();
     if (header?.digest) this.digest.append('· ', this.dossier('Digest ›', header.digest));
+  }
+
+  paintKeeperStatus() {
+    const header = this.keeperHeader;
+    const { keeper } = this;
+    const canManage = keeper.canManage && keeper.writing?.bootstrap.actor_kind === 'human';
+    const name = header?.research_agent_name || keeper.wiki.keeper_name;
+    const id = header?.research_agent_id;
+    const change = (kind, args, label) => ({ kind, args, label });
+    const tell = name && id && change('wiki.tell_keeper', { keeper_id: id }, 'Tell ' + name);
+    const ask = name && id && change('wiki.tell_keeper', { keeper_id: id, ask_again: true }, 'Ask ' + name);
+    const next = header?.next_due_ms;
+    const lastRun = header?.last_run_ms;
+    const receipt = header?.keeper_tell;
+    const started = lastRun && (!receipt || lastRun >= receipt.told_ms);
+    let words = '', request = null, overdue = false;
+    if (header?.cadence === 'paused') {
+      words = header.paused_ms == null ? 'Paused' : 'Paused since ' + pauseDate.format(header.paused_ms);
+      if (Object.hasOwn(header, 'paused_ms')) request = change('wiki.update', { resume_cadence: true }, 'Start again');
+    } else if (Number.isFinite(next) && Date.now() - next >= day) {
+      overdue = true;
+      words = 'Was due ' + scheduleWeekday.format(next);
+      request = ask;
+    } else if (receipt && !started) {
+      words = receipt.read ? name + ' is looking into this' : 'Sent to ' + name + ', ' + keeperTime.format(receipt.told_ms);
+    } else if (header?.cadence === 'on_request') {
+      words = 'Looks when you ask';
+      request = ask;
+    } else if (header && name && !receipt && !lastRun) {
+      words = name + ' hasn’t been told yet';
+      request = tell;
+    } else if (lastRun) {
+      const when = new Date(lastRun).toDateString() === new Date().toDateString() ? 'today' : date.format(lastRun);
+      words = 'looked ' + when;
+      if (Number.isFinite(next)) words += ' · next ' + scheduleWeekday.format(next);
+    }
+    const pending = this.pendingActions.get(this.keeperPendingKey);
+    const policy = header?.approve_first ? 'Asks before recording' : 'Records by itself';
+    const interactive = Boolean(header && canManage);
+    if (!interactive) this.keeperPolicy?.close(false);
+    this.keeperRequest = request;
+    this.keeperState.classList.toggle('research-home-keeper-overdue', overdue);
+    if (this.keeperState.textContent !== words) this.keeperState.textContent = words;
+    this.keeperAction.hidden = !(interactive && (request || pending));
+    const actionLabel = pending ? (this.keeperSaving ? 'Saving…' : 'Retry ' + pending.label) : request?.label ?? '';
+    if (this.keeperAction.textContent !== actionLabel) this.keeperAction.textContent = actionLabel;
+    this.keeperAction.disabled = Boolean(this.keeperSaving);
+    this.policyText.hidden = !header || interactive;
+    if (this.policyText.textContent !== policy) this.policyText.textContent = policy;
+    this.policyButton.hidden = !interactive;
+    const policyLabel = policy + ' ⌄';
+    if (this.policyButton.textContent !== policyLabel) this.policyButton.textContent = policyLabel;
+    this.policyButton.disabled = Boolean(pending);
+  }
+
+  openKeeperPolicy() {
+    if (!this.active() || this.policyButton.hidden || this.policyButton.disabled) return;
+    if (this.keeperPolicy?.root.isConnected) return this.keeperPolicy.close(true);
+    const choices = [
+      [true, 'Ask before recording', 'Facts wait in Proposed until you record them'],
+      [false, 'Record by itself', 'Facts go straight on the page'],
+    ];
+    this.keeperPolicy = openMessageMenu({
+      anchor: this.policyButton, label: 'Wiki recording policy', fit: true, selectRow: false,
+      sheet: this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)').matches,
+      doc: this.doc, win: this.doc.defaultView,
+      items: choices.map(([approve_first, label, description]) => ({
+        label, description, checked: approve_first === this.keeperHeader.approve_first,
+        glyph: approve_first === this.keeperHeader.approve_first ? 'seat-done' : approve_first ? 'waits' : 'pencil',
+        act: () => approve_first !== this.keeperHeader.approve_first && this.changeKeeperStatus({
+          kind: 'wiki.update', args: { approve_first }, label: 'recording policy',
+        }),
+      })),
+    });
+  }
+
+  async changeKeeperStatus(action) {
+    if (!this.active() || this.keeperSaving || this.policyButton.hidden) return;
+    const key = this.keeperPendingKey;
+    let attempt = this.pendingActions.get(key);
+    if (!attempt) {
+      if (!action) return;
+      const { kind, args, label } = action;
+      const expected = kind === 'wiki.update' ? { topic_revision: this.keeper.revision } : {};
+      attempt = { label, request: this.envelope({
+        operation_id: crypto.randomUUID(), kind, target: { wiki_id: this.wikiId }, args, expected,
+      }) };
+      this.pendingActions.set(key, attempt);
+    }
+    this.keeperSaving = true;
+    this.keeperFeedback.textContent = '';
+    this.paintKeeperStatus();
+    try {
+      const result = await wikiSettingReceipt(request => this.send(request), attempt.request);
+      if (result?.wiki_id !== this.wikiId) throw Error('Couldn’t confirm the Wiki change.');
+      this.pendingActions.delete(key);
+      if (this.active()) await Promise.all([this.load(), this.refreshContents()]);
+    } catch (error) {
+      if (error.recorded) this.pendingActions.delete(key);
+      if (this.active()) {
+        this.keeperFeedback.textContent = error.message;
+        if (error.code === 'FORBIDDEN' || error.code === 'REVISION_CONFLICT') {
+          await Promise.all([this.load(), this.refreshContents()]);
+        }
+      }
+    } finally {
+      this.keeperSaving = false;
+      if (this.active()) this.paintKeeperStatus();
+    }
   }
 
   preserveFocus(paint) {
@@ -403,6 +539,7 @@ export class ResearchHome {
       if (entry.button) entry.button.dataset.researchFocus = 'question-discussion:' + item.id;
     }
     if (entry.item !== item) {
+      entry.row.dataset.wikiPictureRow = item.subject;
       entry.subject.label = label;
       if (entry.button) this.discussions.paintCount(entry.button, count, label, countedAt);
       entry.item = item;
@@ -589,8 +726,32 @@ export class ResearchHome {
     await this.refreshContents();
   }
 
+  async findPictureRow(section, row, current) {
+    const questions = section === 'Open questions' ? this.groups.get('open_questions') : null;
+    const panel = questions ?? this.homeSections.panels.get(section);
+    if (!panel) return false;
+    let previous;
+    for (let index = 0; current() && this.active(); index += 1) {
+      const destination = questions
+        ? findWikiPictureRow(this.hero, row) ?? findWikiPictureRow(questions.rows, row)
+        : findWikiPictureRow(panel.body, row);
+      if (destination) {
+        markWikiPictureDestination(destination);
+        return true;
+      }
+      const cursor = JSON.stringify(panel.cursor);
+      if (index === 12 || !panel.cursor || panel.more.disabled || cursor === previous) break;
+      previous = cursor;
+      if (questions) await this.more('open_questions');
+      else await this.homeSections.moreFacts(panel);
+    }
+    return false;
+  }
+
   dispose() {
+    this.keeperPolicy?.close(false);
     this.abort.abort();
+    this.picture.dispose();
     this.homeSections.clear();
   }
 }

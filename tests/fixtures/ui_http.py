@@ -1363,6 +1363,37 @@ def main():
                         answer = command("knowledge.place", key + "-place", {
                             "page_id": request["other"], "field": "News", "section": "Other",
                         }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+                    elif "--wiki-comment-deadline-fixture" in sys.argv and request["method"] == "wiki_comment_deadline_setup":
+                        from fixtures.research_home_sections_1153 import add_section_fact, setup
+                        answer = setup(command, store, path, actor, sources[0]["id"])
+                        home, wiki = answer["home"], answer["wiki"]
+                        contents = store().view(actor, "knowledge_wiki_contents", {"wiki_id": wiki})
+                        concept = next(row["id"] for row in contents["items"] if row["name"] == "Tidal flow")
+                        answer["concept"] = concept
+                        answer["dated"] = add_section_fact(command, home, "1151-dated", "Dates",
+                            "Send views about the channel to the survey desk.", at=21, field="You can",
+                            date_ms=request["future"])
+                        answer["undated"] = add_section_fact(command, home, "1151-undated", "Findings",
+                            "The survey desk welcomes early notes.", at=11, field="You can")
+                        for number in range(22):
+                            add_section_fact(command, home, "1151-finding-%d" % number, "Findings",
+                                             "Field observation %d." % number, at=12 + number)
+                        answer["ordinary"] = add_section_fact(command, concept, "1151-page", "Dates",
+                            "Send notes about the tide to the survey desk.", at=25, field="You can",
+                            date_ms=request["future"])
+                        command("knowledge.page_view_set", "1151-page-timeline", {
+                            "section": "Dates", "kind": "timeline",
+                        }, {"page_id": concept}, {"view_revision": 0})
+                    elif "--wiki-comment-deadline-fixture" in sys.argv and request["method"] == "wiki_comment_deadline_add":
+                        from fixtures.research_home_sections_1153 import add_section_fact
+                        answer = add_section_fact(command, request["page"], "1151-tide-note", "Dates",
+                            "A later tide measurement is ready.", date_ms=request["date"])
+                    elif "--wiki-comment-deadline-fixture" in sys.argv and request["method"] == "wiki_comment_deadline_change":
+                        fact = request["fact"]
+                        answer = command("knowledge.place", request["operation"], {
+                            "page_id": request["page"], "section": "Dates", "field": "You can",
+                            "date_ms": request["date"],
+                        }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                     elif "--wiki-research-sections-fixture" in sys.argv and request["method"] == "wiki_research_sections_setup":
                         from fixtures.research_home_sections_1153 import setup
                         answer = setup(command, store, path, actor, sources[0]["id"], records=request.get("records", False))
@@ -1390,6 +1421,67 @@ def main():
                         answer = command("knowledge.supersede", "1107-sites-status", {
                             "subject": "North Pier", "words": "Ready for survey", "sources": [],
                         }, {"fact_id": site["fact_id"]}, {"fact_revision": site["fact_revision"]})
+                    elif "--wiki-picture-fixture" in sys.argv and request["method"] == "wiki_picture_setup":
+                        from wiki_research_home_1028 import research_home_fixture
+                        answer = research_home_fixture(command, store, path, actor, sources[0]["id"])
+                        on_team("1150-reader")
+                        target = {"wiki_id": answer["wiki"]}
+                        frame = store().view(actor, "knowledge_wiki_contents", target)
+                        concept = next(page for page in frame["items"] if page["name"] == "Tidal flow")
+                        answer["concept"] = concept["id"]
+                        command("wiki.update", "1150-approve", {"approve_first": True}, target,
+                                {"topic_revision": frame["topic_revision"]})
+                    elif "--wiki-picture-fixture" in sys.argv and request["method"] == "wiki_picture_offer":
+                        variant, wiki, home, concept, keeper = (
+                            request[key] for key in ("variant", "wiki", "home", "concept", "keeper"))
+                        page = concept if variant == "page" else home
+                        args = {"wiki_id": wiki, "page_id": page}
+                        revision = store().view(actor, "knowledge_wiki_sections", args).get("picture_revision", 0)
+                        op = "1150-offer-" + variant
+                        size = [484, 16] if variant == "shallow" else [484, 280]
+                        attached = published(op, [{"name": "Tidal chart.png", "png": size}], keeper)
+                        message = command("message.post", op + "-source", {
+                            "body": "A synthetic chart of the unnamed test estuary.",
+                            "divergence_reason": "Separate fixture source for the offered chart",
+                            "attachments": attached,
+                        }, {"topic_id": "t1"}, sender=keeper)["result"]["message_id"]
+                        picture = {
+                            "message_id": message, "media_id": attached[0]["id"], "noun": "plan" if variant == "newer" else "map",
+                            "alt": request["alt"],
+                            "legend": [{"colour": "#447768", "words": "W" * 128 if variant == "shallow" else "Open"},
+                                       {"colour": "#663344", "words": "Closed"}],
+                            "source": {"name": "Estuary survey", "date_ms": 1704067200000,
+                                       "url": "https://example.org/estuary"},
+                            "pins": [
+                                {"number": 1, "x": 48, "y": 40, "main": True,
+                                 "target": {"section": "Research findings", "row": "Finding 1"}},
+                                {"number": 2, "x": 51, "y": 40,
+                                 "target": {"section": "Research findings", "row": "Finding 2"}},
+                                {"number": 3, "x": 76, "y": 76, "target": {"page_id": concept}},
+                                {"number": 9, "x": 0, "y": 100, "target": {
+                                    "section": "Open questions", "row": "Did the inlet change?"}},
+                            ] if variant != "page" else [],
+                        }
+                        answer = command("knowledge.page_picture_set", op, picture, args,
+                                         {"picture_revision": revision}, sender=keeper)
+                        assert answer["result"]["offered"] is True, answer
+                        answer["carrier"] = message
+                    elif "--wiki-picture-fixture" in sys.argv and request["method"] == "wiki_picture_refresh":
+                        operation = request["operation"]
+                        label = "Research observation " + operation
+                        fact = command("knowledge.add", operation + "-add", {
+                            "subject": label, "words": label + ".", "sources": [],
+                        }, {"topic_id": "t1"})["result"]
+                        answer = command("knowledge.place", operation + "-place", {
+                            "page_id": request["home"], "section": "Research findings", "field": label,
+                        }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+                    elif "--wiki-picture-fixture" in sys.argv and request["method"] == "wiki_picture_agent_reader":
+                        assert reader_server is None
+                        reader_server = serve(as_actor="fixture-notebook-agent")
+                        reader_thread = threading.Thread(target=reader_server.serve_forever,
+                                                         kwargs={"poll_interval": 0.01}, daemon=True)
+                        reader_thread.start()
+                        answer = {"origin": reader_server.origin}
                     elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_setup":
                         from wiki_research_home_1028 import research_home_fixture
                         answer = research_home_fixture(command, store, path, actor, sources[0]["id"])
@@ -1433,7 +1525,8 @@ def main():
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-frame-create", {
-                            "name": "Harbor Field Guide", "purpose": "learns", "keeps": "Life by the harbor",
+                            "name": "Harbor Field Guide", "purpose": "keeps" if request.get("records") else "learns",
+                            "keeps": "Life by the harbor",
                         }, topic)["result"]["wiki_id"]
                         name = "Harbor " + "F" * 293
                         project_name = "Restore the pier and document the harbor survey"
@@ -1598,7 +1691,7 @@ def main():
                         from aim_next.profile import write_profile
                         profile = root / "wiki-frame-agent.profile.json"
                         if not profile.exists():
-                            agent = on_team("wiki-frame-cli-reply")
+                            agent = request.get("sender") or on_team("wiki-frame-cli-reply")
                             write_profile(profile, path, instance, agent, binding=binding)
                         stdout, stderr = io.StringIO(), io.StringIO()
                         code = cli.main(["--profile", str(profile), "--json", "reply", request["parent"],

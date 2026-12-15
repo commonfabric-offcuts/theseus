@@ -304,6 +304,10 @@ delivery, with its latest words.
 
 ## Wiki pages
 
+Use `aim-next wiki show WIKI` to see if it has **Ask before recording** enabled.
+For those Wikis, use `aim-next know propose WIKI TOPIC` to offer a sourced
+change for the person to record. Use `aim-next wiki check WIKI` to check the
+first line of a Research Wiki's opening answer against its 160-character limit.
 Use `aim-next wiki guide` for the ordered authoring steps. Create a Wiki on a
 topic with `aim-next wiki create TOPIC --name NAME --purpose keeps|learns
 [--asked-in MESSAGE] [--keeps TEXT] [--keeper AGENT] [--approve-first] [--operation ID]`.
