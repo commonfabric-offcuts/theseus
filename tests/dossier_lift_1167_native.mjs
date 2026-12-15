@@ -179,6 +179,13 @@ try {
       const later = (await post('A new reply after moving', { topic_id: destination, reply_to: reply, sender: agent,
         addressees: [actor], intent: 'tell', reply_without_quote: 'This reply checks Undo after a new participant message.',
       })).message_id;
+      const destinationWriting = card(reply).locator('.card-reply-composer textarea');
+      if (!await destinationWriting.isVisible()) {
+        await feedMenu(reply);
+        await press(palette.getByRole('menuitem', { name: 'Reply', exact: true }));
+      }
+      const revised = proof + ' with one more line';
+      await destinationWriting.fill(revised);
       await press(page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true }));
       await page.waitForURL(url => url.searchParams.get('topic') === topic);
       const back = await view('source', { source_ref: sourceRef(later) });
@@ -186,7 +193,7 @@ try {
       assert.equal((await view('topic', { topic_id: destination })).topic.archived, true);
       await page.locator('body[data-ready=true]').waitFor();
       await openReader(reply, 'Draft reply target');
-      assert.equal(await writing.inputValue(), proof);
+      assert.equal(await writing.inputValue(), revised, 'Undo carries the latest saved reply back');
       assert.deepEqual(pageErrors, []);
       console.log(cell, 'passed');
     } catch (error) {

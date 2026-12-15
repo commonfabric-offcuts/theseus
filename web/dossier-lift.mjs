@@ -39,7 +39,8 @@ export function offerLiftUndo({ doc, oldTitle, binding, request, result, send, r
     } else if (receipt?.recorded || failure?.code === 'LIFT_UNDO_UNAVAILABLE') {
       showDossierUndo(doc, receipt?.error?.message ?? failure.message);
     } else {
-      showDossierUndo(doc, 'Undo was not confirmed.', undo, undefined, 'Retry Undo');
+      const words = failure?.code === 'LIFT_UNDO_WRITING' ? failure.message : 'Undo was not confirmed.';
+      showDossierUndo(doc, words, undo, undefined, 'Retry Undo');
     }
   };
   showDossierUndo(doc, `Moved from ${oldTitle}`, undo, undefined, 'Undo', { duration: 6000 });

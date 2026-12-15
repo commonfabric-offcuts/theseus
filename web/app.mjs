@@ -6732,6 +6732,19 @@ function moveDossier(id, anchor) {
   });
 }
 
+async function keepWritingBeforeDossierMove(owner) {
+  if (owner.hasInFlightSend) throw Error('Wait for the send to finish before moving the dossier.');
+  const drafts = [...owner.sessions.values()].map(({ editor }) => ({ editor, version: editor.localVersion, dirty: editor.dirty }));
+  const editors = drafts.map(({ editor }) => editor);
+  const keep = Error('Finish saving your writing and images before moving the dossier.');
+  await owner.keepEditorsLocal(editors);
+  if (!writingImagesAttached(editors)) throw keep;
+  const saved = await Promise.all(drafts.map(({ editor, dirty }) => dirty ? owner.flush(editor) : null));
+  if (owner.hasUnprotectedWriting || !writingImagesAttached(editors) || drafts.some(({ editor, version, dirty }, i) =>
+    editor.localVersion !== version || dirty && (editor.dirty || editor.ackVersion < version ||
+      saved[i] && (saved[i].status !== 'committed' || saved[i].recorded !== true)))) throw keep;
+}
+
 async function liftDossier(item, anchor) {
   if (dossierLift?.open || item.topic_id !== topic?.id) return;
   const source = topic, owner = registry, scope = topicWriteScope(), client = api;
@@ -6744,34 +6757,25 @@ async function liftDossier(item, anchor) {
     freshness?.invalidate('dossier_move', 0, true);
     freshness?.request();
   };
-  const keepWriting = async () => {
-    if (owner.hasInFlightSend) throw Error('Wait for the send to finish before moving the dossier.');
-    const drafts = [...owner.sessions.values()].map(({ editor }) => ({ editor, version: editor.localVersion, dirty: editor.dirty }));
-    const editors = drafts.map(({ editor }) => editor);
-    const keep = Error('Finish saving your writing and images before moving the dossier.');
-    await owner.keepEditorsLocal(editors);
-    if (!writingImagesAttached(editors)) throw keep;
-    const saved = await Promise.all(drafts.map(({ editor, dirty }) => dirty ? owner.flush(editor) : null));
-    if (owner.hasUnprotectedWriting || !writingImagesAttached(editors) || drafts.some(({ editor, version, dirty }, i) =>
-      editor.localVersion !== version || dirty && (editor.dirty || editor.ackVersion < version ||
-        saved[i] && (saved[i].status !== 'committed' || saved[i].recorded !== true)))) throw keep;
-  };
   const topicAt = result => ({ ...topicTarget(result.topic_id, result.root_id), land: 'dossier' });
   dossierLift = openDossierLift({
     anchor, messageId: item.id, rootId: item.stack_position?.root_id ?? item.dossier?.root_id ?? item.id,
     topicId: source.id, oldTitle: source.title, ...scope, current: () => scope.current() && !shell.between,
-    actorName: displayActor, keepWriting,
+    actorName: displayActor, keepWriting: () => keepWritingBeforeDossierMove(owner),
     moved: (request, result) => {
       refresh();
       const offerUndo = () => offerLiftUndo({
         doc: document, oldTitle: source.title, binding: scope.binding, request, result,
-        send: (envelope, signal) => {
+        send: async (envelope, signal) => {
           const handles = shell.handles, activeApi = handles?.api ?? client;
           if (shell.peopleFenced || activeApi.signedOut ||
               (handles && (handles.bootstrap?.actor !== scope.binding.actorId ||
                 handles.bootstrap?.instance_id !== scope.binding.instanceId))) {
             throw Object.assign(Error('Sign back in to undo this move.'), { code: 'LIFT_UNDO_UNAVAILABLE' });
           }
+          try { await handles?.keepBeforeDossierMove?.(); }
+          catch (error) { throw Object.assign(Error('Finish saving your writing before retrying Undo.', { cause: error }), { code: 'LIFT_UNDO_WRITING' }); }
+          if (shell.peopleFenced || handles !== shell.handles || signal.aborted) throw Error('The page changed before Undo could be sent.');
           return activeApi.command(envelope, { signal });
         },
         returned: undone => {
@@ -10368,6 +10372,7 @@ async function initialize() {
     readingNavigation: () => releaseTopArrivals(),
     // The rail's Starred takes a star off (stack-feed.mjs); its Notebook section starts the topic's pages and the outcome's.
     unstar: star => stackFeed?.unstar(star), undoFeed: () => stackFeed?.undo(),
+    keepBeforeDossierMove: () => keepWritingBeforeDossierMove(registry),
     dossierInFeed: root => stackFeed?.dossierInFeed(root) ?? false,
     moveRailDossier: (root, way, neighbors) => stackFeed?.moveFromRail(root, way, neighbors),
     undoRailDossier: report => {
