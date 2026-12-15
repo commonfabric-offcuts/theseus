@@ -90,6 +90,70 @@ class WikiRestoreCase(ReaderCase):
         self.assertEqual(self.view('memory_current', {'item_id': created['notes_page_id']})['body'], 'Original notes')
         self.assertEqual(self.search('knowledge_page', wiki_id=wiki), [page])
 
+    def test_description_preserves_history_and_delete_undo_restores_it_in_place(self):
+        wiki = self.make_wiki()
+        self.make_page(wiki, 'Left Bank')
+        page = self.make_page(wiki, 'Quartz Ridge')['page_id']
+        self.make_page(wiki, 'Right Bank')
+        original_fact = self.make_fact(page)
+        contents = self.contents(wiki)
+        target = {'wiki_id': wiki, 'page_id': page}
+
+        def header(actor='owner'):
+            return self.view('knowledge_wiki_sections', target, actor)['page']
+
+        def description(words, current=None, *, actor='owner', op=None):
+            return self.command('knowledge.page_description_set', {
+                'words': words, 'fact_id': current['fact_id'] if current else None,
+            }, target, {'fact_revision': current['fact_revision'] if current else 0}, actor=actor, op=op)
+
+        self.assertIsNone(header()['description'])
+        self.assertTrue(header('agent-b')['can_edit'])
+        self.assertFalse(self.view('knowledge_wiki_contents', {'wiki_id': wiki}, 'agent-b')['can_manage'])
+        self.rejected(description('Outsider', actor='outsider'), 'FORBIDDEN')
+        first = description('A rocky shoreline', actor='agent-b', op='new-line')
+        created = self.committed(first)['description']
+        self.assertEqual(description('A rocky shoreline', actor='agent-b', op='new-line'), first)
+        self.rejected(description('Double submit'), 'REVISION_CONFLICT')
+        self.assertEqual(header()['description'], created)
+        second = self.committed(description('A sandy shoreline', created))['description']
+        self.assertEqual(header()['description'], second)
+        self.rejected(description('Stale writing', created), 'REVISION_CONFLICT')
+        history = self.view('knowledge_page', dict(target, section='About', history=True))['items']
+        self.assertEqual([(row['words'], row['state'], row['field']) for row in history],
+                         [('A sandy shoreline', 'current', 'Description'), ('A rocky shoreline', 'superseded', 'Description')])
+        self.assertEqual(self.view('knowledge_wiki_sections', dict(target, delete_preview=True))['fact_count'], 2)
+
+        initial_revision = header()['page_revision']
+        renamed = self.committed(self.command('knowledge.page_rename', {'name': 'Harbor Ridge'},
+                                              {'page_id': page}, {'page_revision': initial_revision}))
+        self.rejected(self.command('knowledge.page_retire', target={'page_id': page},
+                                   expected={'page_revision': initial_revision}), 'REVISION_CONFLICT')
+        self.assertEqual(header()['description'], second)
+        deleted = self.command('knowledge.page_retire', target={'page_id': page},
+                               expected={'page_revision': renamed['page_revision']}, op='delete-described-page')
+        self.committed(deleted)
+        self.assertNotIn(page, [page_id for page_id, _ in self.contents(wiki)])
+        self.rejected(self.store.view('owner', 'knowledge_wiki_sections', target), 'FORBIDDEN')
+        self.committed(self.restore_page(page, deleted))
+        self.assertEqual(self.contents(wiki), contents)
+        self.assertEqual(header()['description'], second)
+        self.assertEqual({row['fact_id'] for row in self.page(wiki, page)['items']},
+                         {original_fact, second['fact_id']})
+        self.assertIsNone(self.committed(description('', second))['description'])
+        self.assertIsNone(header()['description'])
+
+    def test_description_refusal_rolls_back_new_fact(self):
+        wiki = self.make_wiki()
+        page = self.make_page(wiki, 'Quartz Ridge')['page_id']
+        self.sql("INSERT INTO knowledge_fields VALUES ('t1','Description','description','many')")
+        before = self.sql('SELECT id,state FROM knowledge_facts')
+        self.rejected(self.command('knowledge.page_description_set', {'walk': False, 'words': 'New line'},
+                                   {'wiki_id': wiki, 'page_id': page}, {'fact_revision': 0}), 'INVALID_ARGUMENT')
+        self.rejected(self.command('knowledge.page_description_set', {'fact_id': None, 'words': 'New line'},
+                                   {'wiki_id': wiki, 'page_id': page}, {'fact_revision': 0}), 'FIELD_CARDINALITY')
+        self.assertEqual(self.sql('SELECT id,state FROM knowledge_facts'), before)
+
     def test_delete_undo_checks_receipt_ownership_access_and_generation(self):
         wiki = self.make_wiki()
         page = self.make_page(wiki, 'Quartz Ridge')['page_id']

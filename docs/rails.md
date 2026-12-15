@@ -469,6 +469,12 @@ Without the rail beside the feed, an archived dossier slides out. The green
 pull band fades on release and disappears within 120 ms. Reduced motion
 applies the change directly.
 
+In the Dock, ⌘↑ and ⌘↓ and the row menu's Move up and Move down use the
+reader's personal dossier order. A closed dossier can move or serve as a
+neighbor while it stays closed. An unavailable move stays in the menu with
+its reason. Its shortcut says the same reason and briefly nudges the row
+when motion is enabled.
+
 A swipe in the Dock keeps the first surviving whole row or section in
 place through the fold and refill, within the scroll range left by the change.
 On a narrow screen or touch pointer, the right sheet scrolls through the

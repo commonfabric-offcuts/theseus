@@ -238,6 +238,34 @@ class DataSubjectCase(ReaderCase):
                          [late, tagged])
         self.assertEqual(summaries(), (2, 2, 2, 2))
 
+        destination = "t-moved-discussion"
+        opening = {"opening_id": "moving-wiki-discussion"}
+        self.committed(self.command("opening.save", {
+            "workspace_id": "w1", "topic_id": destination, "title": "Moved discussion",
+            "participants": ["agent-a", "agent-b"], "body": "", "attachments": [],
+        }, opening, {"opening_revision": 0}))
+        self.committed(self.command("opening.publish", target=opening, expected={"opening_revision": 1}))
+        count = self.about(subject)["message_count"]
+        self.committed(self.command("stack.move", {"topic_id": destination}, {"message_id": plain_root},
+                                    {"source_topic_id": "t1", "move_revision": 0}))
+
+        moved = self.about(subject)
+        self.assertEqual(moved["message_count"], count)
+        self.assertEqual(moved["unread_count"], 2)
+        unread = [item for item in moved["items"] if item["unread"]]
+        self.assertEqual([(item["message_id"], item["topic_id"]) for item in unread],
+                         [(late, destination), (tagged, destination)])
+        self.assertEqual(summaries(), (2, 2, 2, 2))
+
+        for item in unread:
+            self.committed(self.command("topic.read_through", {
+                "seq": item["seq"], "from_seq": item["seq"],
+                "seen_revisions": {item["message_id"]: item["revision"]},
+            }, {"topic_id": destination}))
+        self.assertEqual(summaries(), (0, 0, 0, 0))
+        self.assertEqual(self.about(subject)["unread_count"], 0)
+        self.assertEqual(self.about(subject)["message_count"], count)
+
     def test_for_you_shows_the_newest_unread_answer_to_each_own_data_question(self):
         wiki = self.committed(self.command("wiki.create", {
             "name": "Reference", "purpose": "keeps",
@@ -480,7 +508,7 @@ class DataSubjectCase(ReaderCase):
             {**subjects[3], "title": "Allergies", "page": "Sam Rivera", "field": "Allergy Notes"},
         ])
 
-    def test_move_keeps_subject_history_and_projects_it_only_in_its_topic(self):
+    def test_move_keeps_fact_discussion_and_projects_its_chip_only_in_the_origin(self):
         other = "t-other"
         opening = {"opening_id": "opening-other"}
         self.committed(self.command("opening.save", {"workspace_id": "w1", "topic_id": other, "title": "Other",
@@ -498,7 +526,10 @@ class DataSubjectCase(ReaderCase):
         move("t1", other, 0)
         row = self.store.view("owner", "topic_messages", {"topic_id": other, "message_ids": [message]})["items"][0]
         self.assertNotIn("subjects", row)
-        self.assertEqual(self.about(subject)["thread_count"], 0)
+        discussion = self.about(subject)
+        self.assertEqual(discussion["thread_count"], 1)
+        self.assertEqual([(item["message_id"], item["topic_id"]) for item in discussion["items"]],
+                         [(message, other)])
         self.assertEqual(self.sql("SELECT ref FROM message_data_subjects WHERE message_id=?", (message,)),
                          [(subject["ref"],)])
         move(other, "t1", 1)
@@ -645,7 +676,10 @@ class DataSubjectCase(ReaderCase):
                 steps = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + sql)]
                 self.assertTrue(any("SEARCH s USING COVERING INDEX message_data_subject_ref" in step for step in steps),
                                 steps)
-                if "WITH RECURSIVE members" in sql:
+                tables = {"s", "m", "tag", "seed", "g", "d", "f", "t", "w"}
+                self.assertFalse(any(step.startswith("SCAN ") and step.split()[1] in tables
+                                     for step in steps), steps)
+                if sql.lstrip().startswith("WITH RECURSIVE members"):
                     self.assertTrue(any("SEARCH m USING INDEX stack_replies" in step
                                         or "SEARCH m USING INDEX message_reply_links" in step for step in steps), steps)
                     self.assertTrue(any("SEARCH a USING INDEX stack_joins" in step for step in steps), steps)

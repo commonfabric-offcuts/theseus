@@ -386,6 +386,21 @@ def current_words(db, message_id, shape=None, plain=False):
     return (text if plain else mark(message_id, row[1], text), row[1], row[2])
 
 
+def edit_ask_rows(db, message_ids):
+    """Read Asks added by edits to the supplied public messages."""
+    return db.execute(
+        "SELECT d.message_id,d.recipient_id,h.closed FROM json_each(?) wanted "
+        "CROSS JOIN deliveries d INDEXED BY ordinary_message_delivery "
+        "ON d.message_id=wanted.value AND d.revision=1 AND d.answer_id IS NULL "
+        "CROSS JOIN delivery_reasons r ON r.delivery_id=d.id AND r.reason='addressed' "
+        "JOIN messages m ON m.id=d.message_id "
+        "JOIN message_addressees a ON a.topic_id=m.topic_id AND a.actor_id=d.recipient_id AND a.seq=m.seq "
+        "LEFT JOIN health_watches h ON h.source_id=d.message_id AND h.agent_id=d.recipient_id "
+        "WHERE NOT EXISTS (SELECT 1 FROM json_each(m.addressees) original WHERE original.value=d.recipient_id) "
+        "ORDER BY d.recipient_id", (json.dumps(list(message_ids)),),
+    )
+
+
 def edit_ask_fields(db, items, actor):
     """Project the addressed agents added by edits, using the ordinary delivery index."""
     edited_items = {
@@ -395,22 +410,9 @@ def edit_ask_fields(db, items, actor):
     }
     if not edited_items:
         return
-    rows = db.execute(
-        "SELECT d.message_id,d.recipient_id,h.closed FROM json_each(?) wanted "
-        "CROSS JOIN deliveries d INDEXED BY ordinary_message_delivery "
-        "ON d.message_id=wanted.value AND d.revision=1 AND d.answer_id IS NULL "
-        "CROSS JOIN delivery_reasons r ON r.delivery_id=d.id AND r.reason='addressed' "
-        "JOIN messages m ON m.id=d.message_id "
-        "JOIN message_addressees a ON a.topic_id=m.topic_id AND a.actor_id=d.recipient_id AND a.seq=m.seq "
-        "LEFT JOIN health_watches h ON h.source_id=d.message_id AND h.agent_id=d.recipient_id "
-        "ORDER BY d.recipient_id", (json.dumps(list(edited_items)),),
-    )
-    for row in rows:
+    for row in edit_ask_rows(db, edited_items):
         item = edited_items[row["message_id"]]
-        agent = row["recipient_id"]
-        if agent in item["addressees"]:
-            continue
-        item.setdefault("added_edit_asks", []).append(agent)
+        item.setdefault("added_edit_asks", []).append(row["recipient_id"])
         if item.get("author_id") == actor and row["closed"] == 0:
             item["awaiting_edit_ask"] = True
 
