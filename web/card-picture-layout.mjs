@@ -1,3 +1,50 @@
+// A Retina PNG can put its original screen density in pHYs, in pixels per
+// metre. Only known screen densities change the logical size.
+const screenScales = new Map([[144, 2], [192, 2], [216, 3]]);
+const PNG_PREFIX_BYTES = 64 * 1024;
+async function pngMetadata(file, bytes) {
+  let start = 0;
+  let scale, exif = false;
+  for (let at = 33; at + 12 <= file.size;) {
+    // Ancillary chunks can precede pHYs. Skip their contents, reading the
+    // next header when the chunk runs past this window.
+    if (at - start + 21 > bytes.byteLength) {
+      start = at;
+      bytes = new DataView(await file.slice(at, at + PNG_PREFIX_BYTES).arrayBuffer());
+    }
+    const offset = at - start;
+    const length = bytes.getUint32(offset);
+    const kind = bytes.getUint32(offset + 4);
+    const next = at + 12 + length;
+    if (next > file.size || kind === 0x49444154 || kind === 0x49454e44) break;
+    if (kind === 0x70485973 && scale === undefined) { // pHYs
+      scale = 1;
+      if (length === 9 && bytes.getUint8(offset + 16) === 1) {
+        const across = bytes.getUint32(offset + 8);
+        if (across === bytes.getUint32(offset + 12)) scale = screenScales.get(Math.round(across * .0254)) ?? 1;
+      }
+    }
+    if (kind === 0x65584966) exif = true; // eXIf
+    at = next;
+  }
+  return { scale: scale ?? 1, exif };
+}
+
+export async function pngPicture(file) {
+  if (file.type && file.type !== 'image/png' && file.type !== 'image/apng') return null;
+  try {
+    const bytes = new DataView(await file.slice(0, PNG_PREFIX_BYTES).arrayBuffer());
+    if (bytes.byteLength < 33 || bytes.getUint32(0) !== 0x89504e47 || bytes.getUint32(4) !== 0x0d0a1a0a ||
+        bytes.getUint32(8) !== 13 || bytes.getUint32(12) !== 0x49484452) return null;
+    const width = bytes.getUint32(16), height = bytes.getUint32(20);
+    return width && height ? { width, height, ...await pngMetadata(file, bytes) } : null;
+  } catch { return null; }
+}
+
+export const shownSize = (width, height, scale = 1) => ({
+  width: Math.max(1, Math.round(width / scale)), height: Math.max(1, Math.round(height / scale)),
+});
+
 // Keep the send order. Grow a row only while every picture can keep its
 // aspect ratio, its minimum tile width and its native pixel limit. Photos
 // group at thumbnail sizes. Portrait screenshots share only at readable widths.
