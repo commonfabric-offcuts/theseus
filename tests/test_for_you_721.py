@@ -569,6 +569,25 @@ class ForYouCase(ReaderCase):
         self.assertEqual({row["reader_id"] for row in final["checks"]}, {"owner", "other-reader"})
         self.assertEqual(self.sql("SELECT * FROM answer_receipts WHERE message_id=?", (ask,)), [])
 
+    def test_lifting_a_dossier_carries_only_the_recipient_still_waiting(self):
+        self.participation("other-reader", True)
+        earlier = self.ask("Keep the earlier schedule open?")
+        ask = self.ask_two_people()
+        self.settle_check(self.committed(self.check_ask(ask)))
+        self.assertEqual(self.sql("SELECT ask_message_id FROM topic_waiting WHERE topic_id='t1' AND actor_id='owner'"),
+                         [(earlier,)])
+        offer = self.store.view("owner", "dossier_move_targets", {"message_id": ask})["new_topic"]
+        followers = [item["actor_id"] for item in offer["followers"] if item["reason"] or offer["everyone"]]
+        moved = self.committed(self.command("stack.move", {"new_topic": {"title": "Gate decision", "followers": followers}},
+                                            target={"message_id": ask},
+                                            expected={"source_topic_id": "t1", "move_revision": 0}))
+        topic = moved["topic_id"]
+        self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE topic_id=? AND ask_message_id=?", (topic, ask)),
+                         [("other-reader",)])
+        self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["waiting_on"], ["other-reader"])
+        cover = self.store.view("owner", "dossier_cover", {"message_id": ask})["cover"]
+        self.assertEqual(cover["closed_asks"][0]["check"]["reader_id"], "owner")
+
     def test_a_removed_reply_before_the_deadline_does_not_stop_silent_closure(self):
         for removal in ("unsent", "retracted"):
             with self.subTest(removal=removal):
