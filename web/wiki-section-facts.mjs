@@ -283,7 +283,7 @@ function sectionReading(frame, list, section) {
 export function appendWikiSectionFacts(frame, list, section, facts, countedAt, retained) {
   const reading = sectionReading(frame, list, section);
   const prose = reading.querySelector('.wiki-section-prose');
-  const descriptionId = frame.page?.description?.fact_id;
+  const descriptionId = section === 'About' && frame.aboutLineOnly ? null : frame.page?.description?.fact_id;
   appendWikiSentences(frame, prose, descriptionId ? facts.filter(fact => fact.fact_id !== descriptionId) : facts,
     { readPage: true });
   const fields = list.querySelector(':scope > .wiki-section-fields');

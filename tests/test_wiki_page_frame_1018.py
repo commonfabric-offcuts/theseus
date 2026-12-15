@@ -417,7 +417,7 @@ class WikiPageFrameCase(ReaderCase):
         other_sections = self.store.view('agent-a', 'knowledge_wiki_sections', dict(args, page_id=other))
         self.assertEqual(other_sections['items'], [{'name': 'About', 'first_ms': 5}])
 
-    def test_about_tab_needs_a_fact_other_than_the_page_line(self):
+    def test_a_line_only_about_keeps_its_order_and_is_marked_on_every_page(self):
         wiki = self.make_wiki('Harbor Field Guide')
         page = self.make_page('t1', 'Harbor')
         self.put_pages(wiki, [page])
@@ -429,25 +429,41 @@ class WikiPageFrameCase(ReaderCase):
             }, target, {'fact_revision': 0}))['description']
         self.add_fact('t1', page, 'Equipment', 30)
 
-        def assert_sections(expected):
+        def assert_sections(line_only):
             for disputed in (False, True):
-                with self.subTest(disputed=disputed, expected=expected):
+                with self.subTest(disputed=disputed, line_only=line_only):
                     args = dict(target, limit=1, disputed=disputed, proposed=True)
                     answer = self.store.view('agent-a', 'knowledge_wiki_sections', args)
                     self.assertEqual(answer['page']['description'], line)
-                    names = [answer['items'][0]['name']]
+                    self.assertEqual(answer.get('about_line_only', False), line_only)
+                    sections = list(answer['items'])
                     while answer['next_cursor'] is not None:
                         answer = self.store.view('agent-a', 'knowledge_wiki_sections',
                                                  dict(args, cursor=answer['next_cursor']))
-                        names.extend(item['name'] for item in answer['items'])
-                    self.assertEqual(names, expected)
+                        sections.extend(answer['items'])
+                    self.assertEqual([item['name'] for item in sections], ['Health', 'About', 'Equipment'])
+                    self.assertEqual([item['name'] for item in sections if item.get('line_only')],
+                                     ['About'] if line_only else [])
 
-        assert_sections(['Health', 'Equipment'])
+        assert_sections(True)
         about_fact = self.add_fact('t1', page, 'About', 40)
-        assert_sections(['Health', 'About', 'Equipment'])
+        assert_sections(False)
         self.committed(self.command('knowledge.retire', target={'fact_id': about_fact},
                                     expected={'fact_revision': 2}))
-        assert_sections(['Health', 'Equipment'])
+        assert_sections(True)
+
+        topic = {'topic_id': 't1'}
+        subject = {'kind': 'fact', 'ref': line['fact_id']}
+        comment = self.committed(self.command('message.post', {
+            'body': 'The line names the harbor.', 'subjects': [subject],
+        }, topic))['message_id']
+        self.committed(self.command('message.post', {
+            'body': 'The harbor name is correct.', 'reply_to': comment,
+            'reply_without_quote': 'Commenting on the linked line.',
+        }, topic, actor='agent-a'))
+        marked = self.store.view('owner', 'knowledge_wiki_sections', dict(target, limit=1, disputed=True))
+        self.assertEqual([item['name'] for item in marked['items']], ['Health'])
+        self.assertEqual(marked['unread_counts'], {'About': 1})
 
     def test_opening_sections_does_not_scan_another_pages_placements(self):
         wiki = self.make_wiki('Harbor Field Guide')
