@@ -7,6 +7,7 @@ import { fixtureControl } from './fixture_control.mjs';
 const [output, engine = 'chromium', mode = 'standard'] = process.argv.slice(2);
 const minimal = mode === 'minimal';
 const sparse = mode === 'sparse';
+const interaction = mode === 'interaction';
 const configuredFirst = mode === 'configured' || mode === 'line-only';
 const measureAtTop = mode === 'top';
 await mkdir(output, { recursive: true });
@@ -19,7 +20,7 @@ try {
   const { origin } = await control({ method: 'ready' });
   const seed = await control({ method: 'wiki_first_tab_setup', mode: measureAtTop ? 'standard' : mode });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  const looks = sparse ? [['black', 1280], ['paper', 390]] : mode === 'extended' || configuredFirst ? [['black', 390]] : minimal ? [['black', 1280], ['paper', 390]] :
+  const looks = sparse ? [['black', 1280], ['paper', 390]] : mode === 'extended' || configuredFirst ? [['black', 390]] : interaction ? [['black', 1280]] : minimal ? [['black', 1280], ['paper', 390]] :
     [['black', 1280], ['black', 390], ['paper', 1280], ['paper', 320]];
   for (const [look, width] of looks) {
     let release;
@@ -39,7 +40,7 @@ try {
       await page.route('**/api/view', async route => {
         const { name, args } = route.request().postDataJSON();
         if (name === 'knowledge_page_view' && args.preview) {
-          assert.equal(args.limit, 6);
+          assert.equal(args.limit, ['Recent depths', 'Depth history'].includes(args.section) ? 100 : 6);
           calls.push(args.section);
           await wait;
         }
@@ -57,6 +58,7 @@ try {
         await frame.locator('.wiki-timeline').waitFor();
         assert.deepEqual(calls, []);
         assert.equal(await frame.locator('.wiki-first-tab-previews').count(), 0);
+        if (mode === 'line-only') assert.equal(await frame.getByRole('tab', { name: 'About', exact: true }).count(), 0);
         report.checks.push({ mode, width, previewCalls: calls });
         assert.equal(await frame.getByRole('tab', { name: 'Milestones', exact: true }).getAttribute('aria-selected'), 'true');
         await context.close();
@@ -151,6 +153,58 @@ try {
         await frame.getByRole('tab', { name: 'Safety tasks', exact: true }).click();
         await frame.locator('.wiki-checklist input:checked').waitFor();
         report.checks.push({ mode, width, previewCalls: calls, tickPersisted: true });
+        await context.close();
+        continue;
+      }
+      if (interaction) {
+        assert.deepEqual(calls, ['Milestones', 'Records we need', 'Recent depths', 'Depth history']);
+        const recent = frame.locator('.wiki-first-tab-preview').filter({
+          has: page.getByRole('link', { name: 'Recent depths', exact: true }),
+        });
+        const fullChart = recent.locator('.wiki-chart');
+        await fullChart.waitFor();
+        assert.equal(await fullChart.locator('.wiki-chart-dot').count(), 3);
+        assert.equal(await recent.getByRole('link', { name: 'Open the chart ›' }).count(), 0);
+        const history = frame.locator('.wiki-first-tab-preview').filter({
+          has: page.getByRole('link', { name: 'Depth history', exact: true }),
+        });
+        const openChart = history.getByRole('link', { name: 'Open the chart ›', exact: true });
+        await openChart.waitFor();
+        await history.locator('.wiki-first-tab-preview-body[aria-busy]').waitFor({ state: 'hidden' });
+        assert.equal(await history.locator('.wiki-chart').count(), 0);
+        assert.equal(new URL(await openChart.getAttribute('href'), origin).searchParams.get('section'), 'Depth history');
+
+        const lastFact = frame.getByRole('button', { name: seed.milestones.at(-1), exact: true });
+        const newFact = frame.getByRole('button', { name: 'Tide gauge calibrated', exact: true });
+        await lastFact.scrollIntoViewIfNeeded();
+        const box = await lastFact.boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        try {
+          const refresh = page.waitForResponse(response => {
+            if (new URL(response.url()).pathname !== '/api/view') return false;
+            const { name, args } = response.request().postDataJSON();
+            return name === 'knowledge_page_view' && args.preview && args.section === 'Milestones';
+          });
+          await control({ method: 'wiki_first_tab_add', page: seed.page, day: seed.refresh_day });
+          await (await refresh).finished();
+          assert.equal(await newFact.count(), 0, 'a held press defers repainting the preview');
+        } finally {
+          await page.mouse.up();
+        }
+        await newFact.waitFor();
+        const card = frame.locator('.wiki-fact-card-host .knowledge-card');
+        await card.getByText(seed.milestones.at(-1), { exact: true }).waitFor();
+        await card.getByRole('button', { name: 'Close', exact: true }).click();
+
+        await openChart.click();
+        await frame.getByRole('tab', { name: 'Depth history', exact: true })
+          .and(frame.locator('[aria-selected=true]')).waitFor();
+        await frame.locator('.wiki-view-body .wiki-chart').waitFor();
+        assert.equal(await frame.locator('.wiki-view-body .wiki-chart-dot').count(), 101);
+        assert.equal(await frame.locator('.wiki-first-tab-previews').count(), 0);
+        assert.equal(report.pageErrors.length, errorsBefore);
+        report.checks.push({ mode, width, fullChartPoints: 3, historyPoints: 101, heldFactOpenedAcrossRefresh: true });
         await context.close();
         continue;
       }

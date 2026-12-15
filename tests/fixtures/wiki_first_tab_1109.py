@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
+from fixtures.wiki_chart_1110 import add_point
 from fixtures.wiki_timeline_1012 import DAY, add_fact, add_question
 
 
@@ -112,6 +113,15 @@ def setup(command, keeper, *, mode="standard", file_source=None):
     for index, (name, *values) in enumerate(entries[:1] if mode == "sparse" else entries):
         for column, value in zip(("From", "It settles", "Status"), values):
             record(f"table-{index}-{column}", section, name, column, value)
+    if mode == "interaction":
+        for chart, count in (("Recent depths", 3), ("Depth history", 101)):
+            for index in range(count):
+                iso = (date(2026, 1, 1) + timedelta(days=index)).isoformat()
+                add_point(command, page, f"{chart}-{index}", chart, "Depth", f"Depth on {iso}", iso,
+                          f"{4 + index % 5} m")
+            command("knowledge.page_view_set", "first-tab-" + chart, {
+                "section": chart, "kind": "chart", "filter": {"field": "Depth"}, "expected_unit": "m",
+            }, {"page_id": page}, {"view_revision": 0})
     if mode == "extended":
         for number in range(25):
             record(f"progress-{number}", "Repairs and access", f"Progress note {number}", "Detail",
@@ -126,4 +136,5 @@ def setup(command, keeper, *, mode="standard", file_source=None):
             command("knowledge.page_view_set", f"first-tab-{slug}-view", {
                 "section": section, "kind": "checklist", "order": "due",
             }, {"page_id": page}, {"view_revision": 0})
-    return {"wiki": wiki, "page": page, "title": page_title, "milestones": milestones}
+    return {"wiki": wiki, "page": page, "title": page_title, "milestones": milestones,
+            "refresh_day": start + 167 * DAY}
