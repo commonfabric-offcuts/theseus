@@ -80,7 +80,7 @@ try {
     const named = await control({ method: 'stack_act', sender: actor, kind: 'stack.name',
       operation_id: topic + '-name', message_id: id, args: { name } });
     assert.equal(named.status, 'committed', JSON.stringify(named));
-    roots.set(topic, { id, key, body, missingImage, design: { ...design, crop: 'whole', loudness: 1, seed: 42 } });
+    roots.set(topic, { id, key, body, missingImage, design: { ...design, crop: 'photo', loudness: 1, seed: 42 } });
   }
 
   for (const [width, engine] of [[1280, chromium], [390, webkit]]) {
@@ -168,8 +168,8 @@ try {
           if (design.family === 'clipping') {
             assert.equal(await layout.locator('.design-clipping-stamp').textContent(), 'officially kaput');
             if (!missingImage) {
-              assert.equal(await image.evaluate(node => getComputedStyle(node).objectFit), 'contain');
-              assert.ok(await image.evaluate(node => parseFloat(getComputedStyle(node.parentElement).paddingTop)) > 0);
+              assert.equal(await image.evaluate(node => getComputedStyle(node).objectFit), 'cover');
+              assert.notEqual(await image.evaluate(node => getComputedStyle(node.parentElement).clipPath), 'none');
             }
           }
           if (design.family === 'editorial') {

@@ -254,3 +254,47 @@
   block-size: 100%;
   aspect-ratio: auto;
 }
+
+[data-design-whole] .designed-swiss {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.designed-swiss :is(.design-whole-picture, .design-other-pictures) {
+  margin: 0 clamp(.85rem, 4cqi, 2rem) clamp(.85rem, 4cqi, 2rem);
+}
+
+[data-design-whole] .designed-night {
+  align-content: start;
+}
+
+.design-night-pictures > .design-other-pictures {
+  margin: 0;
+  padding: 0 clamp(.85rem, 4.5cqi, 2.1rem) clamp(1rem, 4.5cqi, 2.1rem);
+}
+
+[data-design-whole] .design-night-copy {
+  padding-block-start: 1.1rem;
+  background: var(--design-ground);
+}
+
+.designed-riso .design-whole-picture {
+  border: 3px solid var(--design-ink);
+}
+
+.designed-telegram .design-whole-picture {
+  position: relative;
+  padding: .38rem;
+  border: 1px solid var(--line);
+}
+
+.designed-telegram .design-whole-picture::before {
+  content: '';
+  position: absolute;
+  inset-block-start: -.24rem;
+  inset-inline-start: calc(50% - .275rem);
+  inline-size: .55rem;
+  block-size: .55rem;
+  border-radius: 50%;
+  background: var(--design-accent);
+  pointer-events: none;
+}

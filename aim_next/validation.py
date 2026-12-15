@@ -355,13 +355,13 @@ VIEWS = {
     "knowledge_subject_counts": {"topic_id", "kind", "refs"},
     "knowledge_subject_destination": {"topic_id", "kind", "ref"},
     "knowledge_page": {"page_id", "wiki_id", "section", "history", "disputed", "sources", "discussions",
-                       "fact_id", "pinned", "page_subject", "cursor", "limit"},
+                       "fact_id", "pinned", "page_subject", "fields", "cursor", "limit"},
     "knowledge_page_discussion_counts": {"wiki_id", "page_id", "refs", "disputed"},
     "knowledge_page_sources": {"page_id", "cursor", "limit", "documents"},
     "knowledge_page_photos": {"wiki_id", "page_id", "cursor", "limit", "overview"},
     "knowledge_page_source_facts": {"page_id", "kind", "ref", "cursor", "limit"},
     "knowledge_question_answers": {"wiki_id", "page_id", "fact_id", "cursor", "limit"},
-    "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit", "settings_only", "prefer_list",
+    "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit", "settings_only", "prefer_list", "preview",
                             "timeline_day_ms"},
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
     "knowledge_page_mentions_in": {"page_id", "cursor", "limit"},
@@ -385,7 +385,8 @@ VIEWS = {
     "knowledge_wiki_suggestions": {"wiki_id", "cursor"},
     "knowledge_wikis": {"topic_id", "cursor", "limit", "unread_refs"},
     "knowledge_wiki_contents": {"wiki_id", "cursor", "limit", "unread_refs"},
-    "knowledge_wiki_sections": {"wiki_id", "page_id", "disputed", "proposed", "overview", "delete_preview", "cursor", "limit", "unread_refs"},
+    "knowledge_wiki_sections": {"wiki_id", "page_id", "disputed", "proposed", "overview", "delete_preview",
+                                "cursor", "limit", "unread_refs", "preview_kinds"},
     "knowledge_reading_mode": {"topic_id", "keeper_id"},
     "knowledge_kept": {"section", "cursor", "limit"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
@@ -712,6 +713,9 @@ def _view_arguments(name, args):
         elif name in ("knowledge_wikis", "knowledge_wiki_contents", "knowledge_wiki_sections"):
             from .wiki_frame import frame_cursor
             frame_cursor(name, cursor)
+        elif name == "knowledge_page" and "fields" in args:
+            from .wiki_fields import fields_cursor, fields_options
+            fields_cursor(fields_options(args["fields"]), cursor)
         elif name in ("knowledge_page", "knowledge_page_kinds", "knowledge_page_sources", "knowledge_page_source_facts"):
             from .knowledge_pages import page_cursor
             page_cursor(name, cursor, documents=args.get("documents") is True)
