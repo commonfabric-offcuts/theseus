@@ -8747,11 +8747,13 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       if (id === topic.id) topicSharedLinks?.refresh();
       topicKnowledge?.activeDiscussions?.refreshFilesFrom(id);
       if (topicKnowledge?.wikiFrame?.documents?.visible()) freshness.invalidate('wiki_documents', seq);
+      if (topicKnowledge?.wikiFrame?.pagePhotos) freshness.invalidate('wiki_photos', seq);
     },
     messageChange: (id, seq) => shell.messageEdited(id, seq),
     fileWorkspaceChange: (id, seq) => {
       shell.fileWorkspaceChanged(id, seq);
       if (topicKnowledge?.wikiFrame?.documents?.visible()) freshness.invalidate('wiki_documents', seq);
+      if (topicKnowledge?.wikiFrame?.pagePhotos) freshness.invalidate('wiki_photos', seq);
     },
     tagChange: (topics, workspaces) => {
       if (topics.has(topic?.id) || workspaces.has(topic?.workspace_id)) stackFeed?.shelf?.refresh();
@@ -8814,6 +8816,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       if (key === 'knowledge_card') { await topicKnowledge?.rereadCard(read); return true; }
       if (key === 'wiki_discussions') { await topicKnowledge?.refreshDiscussions(read); return true; }
       if (key === 'wiki_documents') { await topicKnowledge?.wikiFrame?.documents?.read(read); return true; }
+      if (key === 'wiki_photos') { await topicKnowledge?.wikiFrame?.pagePhotos?.read(read, current); return true; }
       if (key === 'actors') {
         if (version > 0) {
           // An actor change can affect the enabled roster without a team or topic edit.
@@ -12025,13 +12028,16 @@ async function openWikiAddress(route, current, access = null, explicit = false) 
     }
     if (!attached()) return false;
     if (wiki?.id !== route.wiki || wiki.topic_id !== route.id) throw Error('The wiki link could not be confirmed.');
-    const frame = await knowledge.openWiki(wiki, null, false, attached, false);
+    const frame = await knowledge.openWiki(wiki, null, false, attached, false, {
+      initialOverview: state !== 'deleted' && !route.wikiPage,
+    });
     if (!attached() || !frame?.active()) return false;
     if (state === 'deleted') {
       if (!await frame.showLinkNotice(route.wikiPage, attached)) return false;
     } else if (route.wikiPage) {
       if (!await frame.openPage(route.wikiPage, true, null, route.wikiSection ?? null, true, { current: attached, explicit })) return false;
-    } else if ((frame.pageId || frame.proposalOpening || !frame.overviewDrawn) && !await frame.openOverview({ current: attached, explicit })) return false;
+    } else if ((frame.pageId || frame.proposalOpening || !frame.overviewDrawn || frame.awaitingWikiDestination) &&
+        !await frame.openOverview({ current: attached, explicit })) return false;
   }
   if (!attached()) return false;
   rememberWikiView(route, explicit);

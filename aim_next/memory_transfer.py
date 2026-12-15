@@ -181,6 +181,8 @@ class MemoryTransfers:
         for item_id, revision, scope in pages:
             self._refresh_page_tags(db, item_id, moved=moved)
             self._change(db, scope["kind"], scope["id"], "memory", item_id, revision)
+            if revision > 1:
+                self._signal_wiki_photo_notes(db, item_id, revision, moved=moved)
             affected.append({"kind": "memory", "id": item_id, "version": revision})
             results.append({"item_id": item_id, "revision": revision, "owner_scope": scope,
                             "source_ref": {"kind": "memory", "id": item_id, "revision": revision},
