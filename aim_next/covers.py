@@ -253,7 +253,7 @@ class Covers:
                 "CROSS JOIN cover_waiting c INDEXED BY topic_cover_waiting ON c.topic_id=r.id) ")
             candidates = "wait_keys k CROSS JOIN cover_waiting c ON c.message_id=k.id "
         outcome = ("CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1"
-                   if asks_only else "JOIN workspaces w")
+                   if asks_only or (topics is not None and workspace_id is not None) else "JOIN workspaces w")
         if asks_only:
             cover = ("CROSS JOIN message_acts a INDEXED BY sqlite_autoindex_message_acts_1 "
                      "ON a.message_id=m.id AND a.kind='cover' AND a.owner='' "
@@ -343,12 +343,18 @@ class Covers:
                           "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " ")
             scope = ""
         else:
-            candidates = ("topics t JOIN workspaces w ON w.id=t.workspace_id "
-                          "CROSS JOIN message_acts a INDEXED BY topic_acts JOIN messages m ON m.id=a.message_id "
-                          "AND a.revision=(SELECT max(b.revision) FROM message_acts b "
-                          "WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner='') ")
-            scope = ("AND t.workspace_id=:workspace " if topics is None
-                     else "AND t.id IN (SELECT value FROM json_each(:topics)) ")
+            if topics is not None and workspace_id is not None:
+                candidates = ("json_each(:topics) requested "
+                              "CROSS JOIN topics t INDEXED BY sqlite_autoindex_topics_1 ON t.id=requested.value "
+                              "CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1 ON w.id=t.workspace_id ")
+                scope = "AND t.workspace_id=:workspace "
+            else:
+                candidates = "topics t JOIN workspaces w ON w.id=t.workspace_id "
+                scope = ("AND t.workspace_id=:workspace " if topics is None
+                         else "AND t.id IN (SELECT value FROM json_each(:topics)) ")
+            candidates += ("CROSS JOIN message_acts a INDEXED BY topic_acts JOIN messages m ON m.id=a.message_id "
+                           "AND a.revision=(SELECT max(b.revision) FROM message_acts b "
+                           "WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner='') ")
         rows = db.execute(prefix +
                           "SELECT a.message_id,a.topic_id,t.workspace_id,m.seq,m.private_to,a.value,a.actor_id AS cover_by,w.owner_id,"
                           "EXISTS(SELECT 1 FROM metadata met WHERE met.key=:met_key||a.message_id AND met.value=w.owner_id) AS met "
@@ -371,6 +377,7 @@ class Covers:
             topics = [topic_id]
         if topics == []:
             return
+        outcome_topics = topics is not None and workspace_id is not None
         ancestry = StackRoots(db, actor)
         visibility = VisibleWaitDossiers(db, actor, ancestry)
         asks_only = ask_authors is not None
@@ -402,7 +409,13 @@ class Covers:
         scope = "" if workspace_id is None else " AND t.workspace_id=:workspace"
         if topics is not None:
             scope = " AND t.id IN (SELECT value FROM json_each(:topics))"
-        if asks_only and workspace_id is not None:
+        if outcome_topics:
+            waiting_topics = (
+                "json_each(:topics) requested "
+                "CROSS JOIN topics t INDEXED BY sqlite_autoindex_topics_1 ON t.id=requested.value "
+                "CROSS JOIN topic_waiting INDEXED BY sqlite_autoindex_topic_waiting_1 ON topic_waiting.topic_id=t.id")
+            scope = " AND t.workspace_id=:workspace"
+        elif asks_only and workspace_id is not None:
             waiting_topics = (
                 "topics t INDEXED BY workspace_topic_order CROSS JOIN topic_waiting "
                 "INDEXED BY sqlite_autoindex_topic_waiting_1 ON topic_waiting.topic_id=t.id")
@@ -414,7 +427,7 @@ class Covers:
         conversation_start = (", (SELECT m.seq FROM messages m WHERE m.id=topic_waiting.ask_message_id) AS oldest_seq"
                               if current_asks else "")
         outcome = ("CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1"
-                   if asks_only else "JOIN workspaces w")
+                   if asks_only or outcome_topics else "JOIN workspaces w")
         places = db.execute(
             "SELECT t.id,t.kind,t.workspace_id" + conversation_start + " FROM " + waiting_topics
             + " " + outcome + " ON w.id=t.workspace_id WHERE topic_waiting.actor_id=:actor AND " + WAITS_FROM_AN_ASK

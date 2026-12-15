@@ -300,6 +300,15 @@ human owner on its anchor outcome; a Mac invitation can anchor on an
 outcome its inviter owns or coordinates. Existing team permissions apply
 to each outcome independently.
 
+Hosted Add (`workspace.hosted_seat_add`) takes a plain display name. The New
+agent card and Core refuse Markdown delimiters in a new name. These include
+backticks, asterisks, underscores, tildes, square brackets and angle brackets.
+Core reports `NAME_MARKUP` and the card asks for a plain name in the name field.
+If an ended seat still reserves the requested name or its canonical ID, Core
+reports `SEAT_NAME_RESERVED`. The card explains that the name stays with the
+seat's history and asks for a different name. Finalized retirement still
+allows display-name reuse with a new actor ID.
+
 A Mac invitation uses `workspace.agent_invite`. The inline creation
 request includes `setup: {roles, prompt}`, enabling the setup instructions
 in its paste prompt. Its new-agent intent refuses an already held name.
@@ -506,7 +515,7 @@ If Core returns `RESYNC_REQUIRED`, reopen All Topics from the first page.
 The card preview shows up to three such topics with a public post in the
 last 14 days. All Topics can continue past that window.
 
-`workspace_team_card_messages` takes `{workspace_id, actor_ids, topic_id?, allow_missing?}`.
+`workspace_team_card_messages` takes `{workspace_id, actor_ids, topic_id?, allow_missing?, include_overflow?}`.
 Request it when the agent cards are visible. It checks the same outcome and
 agent roster as `workspace_team_cards`, accepts up to 32 agents
 (`limits.team_card_message_agents`), and returns `{instance_id, items}` in request order. Each item has
@@ -521,6 +530,11 @@ to 280 characters and the same answer controls (including `ask_id` and
 revisions) as For you. For an edited Ask, the excerpt uses the current wording
 after any protected reply prefix. Use the existing answer commands on those
 controls. One dossier can contain multiple Asks.
+
+With `include_overflow: true`, each card showing Asks also has `more_for_you`.
+It counts the agent's other open public waits, including previews, after
+excluding the Asks shown on that card. The overflow count and linked For you
+list cover the outcome even when `topic_id` is given.
 
 `latest` contains the two newest readable public messages in the outcome, or
 in the selected topic when `topic_id` is given. Each has `message_id`,
