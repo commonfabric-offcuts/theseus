@@ -10,8 +10,9 @@ const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const observations = [];
+// Keep the full edit in the message projection while making the card tall.
 const longWords = Array.from({ length: 28 }, (_, index) =>
-  `Field report ${index + 1}. Bring the survey notes to the crossing.`).join('\n\n');
+  `Field report ${index + 1}. Survey notes.`).join('\n\n');
 const bounds = (a, b, label) => assert.ok(Math.abs(a - b) <= 2, `${label} (${a} vs ${b})`);
 let browser;
 try {
@@ -151,16 +152,19 @@ try {
       await close(ownPanel);
 
       const longPanel = await open(long);
-      const reply = await post('The creek path is clear.', { sender: 'person', reply_to: long.message_id,
-        reply_without_quote: 'Another observation for the record.' });
       const header = longPanel.locator('.message-window-header');
       const headerBox = await header.boundingBox();
+      // Position the window before the reply can fold and resize its source card.
       await drag({ x: headerBox.x + 5, y: headerBox.y + 12 }, 0, 30 - headerBox.y);
+      const reply = await post('The creek path is clear.', { sender: 'person', reply_to: long.message_id,
+        reply_without_quote: 'Another observation for the record.' });
       await longPanel.locator(`.message-card[data-id="${reply.message_id}"]`).waitFor({ state: 'attached' });
       // The reply folds its source for this reader. Restore the long content before resizing.
       const longCard = longPanel.locator(`.message-card[data-id="${long.message_id}"]`);
+      const lastParagraph = longCard.locator(':scope > .message-preview .md-p').last()
+        .filter({ hasText: longWords.split('\n\n').at(-1) });
       await longCard.locator(':scope > .message-folded').click();
-      await longCard.getByText(longWords.split('\n\n').at(-1), { exact: true }).waitFor();
+      await lastParagraph.waitFor();
       const multiple = await geometry(longPanel);
       await resize(longPanel, 0, 465 - multiple.height);
       const preferred = await geometry(longPanel);
@@ -198,9 +202,11 @@ try {
       await resize(longPanel, 0, 150);
       bounds((await geometry(longPanel)).height, widerPanel.height, 'the visible corner stops at the short content');
       await edit(longWords, 2);
-      await body.getByText(/Field report 1\./).first().waitFor({ state: 'attached' });
+      await lastParagraph.waitFor();
       bounds((await geometry(longPanel)).height, preferred.height, 'a growing edit stops at the remembered height');
-      await close(longPanel);
+      // Close by keyboard because the forced narrow layout can overlap the pointer target.
+      await fold.press('Escape');
+      await longPanel.waitFor({ state: 'detached' });
 
       const coverSource = page.locator(`[data-cover-window-source="${cover.message_id}"]`);
       if (width === 390) await tearOut(coverSource.locator('.cover-header-content'));
