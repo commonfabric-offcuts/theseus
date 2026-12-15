@@ -1153,18 +1153,39 @@ export class WikiPageFrame {
     this.sectionView = null;
   }
 
-  async loadConfiguredSection({ page, section, list, cursor, read, backgroundRead, current, status, timing }) {
+  async readMoreSectionRows(first, name, args, depth, read, current, check) {
+    if (depth === 1 || !first.next_cursor) return first;
+    const items = [...first.items];
+    let cursor = first.next_cursor;
+    const seen = new Set();
+    for (let page = 1; cursor && page < depth; page += 1) {
+      const key = JSON.stringify(cursor);
+      if (seen.has(key)) break;
+      seen.add(key);
+      const next = await read(name, { ...args, cursor });
+      if (!current()) return null;
+      check(next);
+      items.push(...next.items);
+      cursor = next.next_cursor;
+    }
+    if (cursor && seen.has(JSON.stringify(cursor))) cursor = null;
+    return { ...first, items, next_cursor: cursor };
+  }
+
+  async loadConfiguredSection({ page, section, list, cursor, depth, read, backgroundRead, current, status, timing }) {
     const now = new Date();
     const today = (cursor ? this.sectionView?.timelineDay : null) ??
       Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
     const args = { wiki_id: this.wiki.id, page_id: page.id, section, timeline_day_ms: today,
       ...(cursor ? { cursor } : {}) };
-    const answer = await read('knowledge_page_view', args);
+    const first = await read('knowledge_page_view', args);
     if (!current()) return true;
-    if (answer.page_id !== page.id || answer.section !== section) {
-      throw Error('The view belongs to a different section.');
-    }
-    const renderer = viewRenderers[answer.view?.kind];
+    const check = answer => {
+      if (answer.page_id !== page.id || answer.section !== section) throw Error('The view belongs to a different section.');
+      if (answer.view?.view_revision !== first.view?.view_revision) throw Error('The view settings changed while reading rows.');
+    };
+    check(first);
+    const renderer = viewRenderers[first.view?.kind];
     if (renderer) this.sectionsWithViews.add(section);
     else this.sectionsWithViews.delete(section);
     if (!renderer || this.fieldMode) {
@@ -1173,8 +1194,15 @@ export class WikiPageFrame {
         this.clearSectionView();
         this.sectionSnapshot = null;
       }
+      if (cursor) {
+        await this.loadSection();
+        return true;
+      }
       return false;
     }
+    const depthToRead = this.sectionView?.view?.kind === first.view.kind ? depth : 1;
+    const answer = await this.readMoreSectionRows(first, 'knowledge_page_view', args, depthToRead, read, current, check);
+    if (!answer || !current()) return true;
     const existing = this.sectionView;
     const needsRenderer = !existing || existing.page.id !== page.id || existing.section !== section ||
       existing.host !== list || existing.view?.kind !== answer.view.kind;
@@ -1229,6 +1257,7 @@ export class WikiPageFrame {
     view.page = this.page;
     await view.update(answer, Boolean(cursor), current, backgroundRead, today);
     if (current()) {
+      if (cursor) this.sectionRowPages += 1;
       this.restoreFactOpener(list, opener);
       finishPaint(timing, 'wiki_content_dom');
     }
@@ -1379,11 +1408,13 @@ export class WikiPageFrame {
       this.sectionFactCursor = null;
       this.clearSectionView();
       this.sectionSnapshot = null;
-      this.sectionHasLaterPage = false;
+      this.sectionRowPages = 1;
       this.clearQuestionRows();
       clear();
     }
     const page = this.page;
+    this.sectionRowPages ??= 1;
+    const depth = refresh && !cursor ? this.sectionRowPages : 1;
     const discussionRefresh = this.discussionRefresh;
     const countedAt = this.discussions?.nextCountRead();
     const status = this.node('p', 'knowledge-status', 'Loading facts…');
@@ -1397,7 +1428,7 @@ export class WikiPageFrame {
       const canPaint = () => current() && !(refresh && this.discussions?.unprotected);
       if ((!cursor || this.sectionView) &&
           await this.loadConfiguredSection({
-            page, section, list, cursor, read: readSection, backgroundRead: read, current: canPaint, status, timing,
+            page, section, list, cursor, depth, read: readSection, backgroundRead: read, current: canPaint, status, timing,
           })) {
         if (canPaint()) {
           if (!cursor) void this.commentDeadline?.load(deadlineScope);
@@ -1409,10 +1440,14 @@ export class WikiPageFrame {
       if (!current()) return;
       const args = { wiki_id: this.wiki.id, page_id: page.id, section, disputed: true,
         discussions: Boolean(this.discussions), ...(cursor ? { cursor } : {}) };
-      const answer = await (read ? read('knowledge_page', args)
-        : this.view('knowledge_page', args, controller.signal, current, undefined, timing));
+      const check = answer => {
+        if (answer.page.id !== page.id) throw Error('The facts belong to a different page.');
+      };
+      const first = await readSection('knowledge_page', args);
       if (!current()) return;
-      if (answer.page.id !== page.id) throw Error('The facts belong to a different page.');
+      check(first);
+      const answer = await this.readMoreSectionRows(first, 'knowledge_page', args, depth, readSection, current, check);
+      if (!answer || !await this.canPaintWikiList(list, current)) return;
       if (!cursor) void this.commentDeadline?.load(deadlineScope, answer);
       const refreshSectionExtras = async () => {
         let pinsRead = false;
@@ -1445,7 +1480,7 @@ export class WikiPageFrame {
         if (refresh && !await this.canPaintWikiList(list, current)) return;
         const snapshot = JSON.stringify([answer.items.map(({ thread_count, message_count, unread_count, ...fact }) => fact),
           answer.next_cursor]);
-        if (refresh && !cancelledMore && !this.sectionHasLaterPage && snapshot === this.sectionSnapshot) {
+        if (refresh && !cancelledMore && snapshot === this.sectionSnapshot) {
           for (const fact of answer.items) {
             this.updateFactDiscussion(fact, countedAt);
             if (fact.answer || fact.answer_options) this.questionRows.get(fact.fact_id)?.update(fact, false);
@@ -1457,7 +1492,6 @@ export class WikiPageFrame {
         }
         if (refresh && this.discussions?.unprotected) return;
         this.sectionSnapshot = snapshot;
-        this.sectionHasLaterPage = false;
         if (refresh) {
           const focus = this.doc.activeElement;
           if (focus?.closest('.wiki-question-controls') && list.contains(focus)) questionFocus = focus;
@@ -1465,7 +1499,10 @@ export class WikiPageFrame {
           if (list.contains(opener)) openerList = opener.closest('.wiki-section-prose, .wiki-section-fields');
           retained = resetWikiSectionFacts(this, list, section, answer.items, answer.next_cursor);
         }
-      } else this.sectionHasLaterPage = true;
+      } else {
+        this.sectionRowPages += 1;
+        this.sectionSnapshot = null;
+      }
       status.remove();
       if (answer.items.length) appendWikiSectionFacts(this, list, section, answer.items, countedAt, retained);
       placeWikiInlineOffers(this, list);
@@ -1816,6 +1853,7 @@ export class WikiPageFrame {
       if (changed || this.section !== selected || this.section === section) {
         if (this.section !== selected) {
           this.sectionSnapshot = null;
+          this.sectionRowPages = 1;
           this.closeFact();
         }
         adjacent.push(this.loadSection(null, read));
