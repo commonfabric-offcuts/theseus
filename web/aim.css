@@ -1842,6 +1842,26 @@ textarea.message-edit-field:focus-visible{outline:none}
 .card-image-name{display:none}
 .card-image:not([data-coming]):not(:has(>img))>.card-image-name{display:block;padding:.3rem;font-size:.66rem;line-height:1.25;color:var(--muted);overflow-wrap:anywhere;overflow:hidden}
 
+/* Human message pictures keep their own aspect ratios. Compact surfaces and
+   designed illustrations continue to use their existing image treatment. */
+.card-images[data-whole-pictures]{--picture-minimum:220px;gap:.6rem;margin-top:.7rem;align-items:flex-start;width:100%}
+.card-images[data-whole-pictures]>.card-image{width:var(--picture-width,4.2rem);height:auto;min-height:var(--picture-height,4.2rem);max-width:100%;border:0;border-radius:.6rem;background:none;outline:1px solid var(--line);outline-offset:-1px}
+.card-images[data-whole-pictures]>.card-image>img.image-thumb{width:100%;height:var(--picture-height,4.2rem);object-fit:contain;border-radius:.6rem}
+.card-images[data-whole-pictures]>.card-image[data-picture-folded]{min-height:var(--picture-fold)}
+.card-images[data-whole-pictures]>.card-image[data-picture-folded]>img.image-thumb{height:var(--picture-fold);object-fit:cover;object-position:top}
+.card-images[data-whole-pictures]>.card-image:not([data-picture-loaded])>img{visibility:hidden}
+.card-picture-toggle{display:block;margin:.35rem 0 0;min-height:2.75rem;max-width:100%;border:0;background:transparent;color:var(--ink);font-size:.8rem}
+.card-image:not([data-picture-loaded])>.card-picture-toggle{display:none}
+.message-card:has(>.card-images[data-whole-pictures]>.card-image[data-picture-loaded])>.message-author .carry-image{display:none}
+@media (max-width:760px){.card-images[data-whole-pictures]{--picture-minimum:140px}}
+
+.image-page-view{max-width:100%;overflow:auto;touch-action:pan-x pan-y pinch-zoom}
+.image-page-view>img{display:block;max-width:100%;height:auto}
+.image-page-view[data-actual-size]{max-height:80dvh}
+.image-page-view[data-actual-size]>img{max-width:none}
+.image-page-zoom{display:none}
+@media (max-width:760px),(pointer:coarse){.image-page-zoom{display:inline-block;margin-inline-start:.65rem;min-height:2.75rem}}
+
 /* "Theseus updated" (a move that found a new build while writing was not yet safe, in-place-navigation.mjs): one line, with Reload in it, a finger's size on a phone. */
 .updated-reload{margin-left:.35rem;padding:.15rem .6rem}
 @media(pointer:coarse),(max-width:760px){.updated-reload{min-height:2.75rem;min-width:2.75rem}}

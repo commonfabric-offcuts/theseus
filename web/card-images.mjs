@@ -20,6 +20,8 @@
 // the message no longer readable) shows the image's name.
 import { paintThumb } from './image-pick.mjs';
 import { isPictureAttachment } from './api.mjs';
+import { pictureRows } from './card-picture-layout.mjs';
+import { keepTop } from './reveal.mjs';
 
 // How near the window a square is read: half a window above and below, so a
 // card scrolled to has its pictures on the way before it shows.
@@ -42,16 +44,121 @@ function forget(host) { if (waiting.delete(host)) near.unobserve(host); }
 // the card (app.mjs,1117).
 export const cardImages = item => (item?.attachments ?? []).filter(file => !file?.removal && isPictureAttachment(file));
 
+const layouts = new WeakMap();
+const dimensions = new WeakMap();
+const sizeOf = ({ width, height }) => width > 0 && height > 0 ? { width, height } : null;
+
+function wholePictures(strip, withLayout) {
+  const existing = layouts.get(strip);
+  if (!withLayout) {
+    existing?.dispose();
+    return;
+  }
+  if (existing) { existing.schedule(); return; }
+  const win = strip.ownerDocument.defaultView;
+  if (!win?.ResizeObserver) return;
+  strip.dataset.wholePictures = '';
+  let frame = 0, previousWidth = 0, previous = '';
+  const schedule = () => { if (!frame) frame = win.requestAnimationFrame(draw); };
+  function draw() {
+    frame = 0;
+    if (!strip.isConnected || !strip.clientWidth) return;
+    const width = strip.clientWidth, style = win.getComputedStyle(strip);
+    const minimum = parseFloat(style.getPropertyValue('--picture-minimum'));
+    const rem = parseFloat(win.getComputedStyle(strip.ownerDocument.documentElement).fontSize);
+    const gap = parseFloat(style.columnGap);
+    const tiles = [...strip.children];
+    const measured = tiles.map(tile => dimensions.get(tile) ?? sizeOf(tile.cardAttachment));
+    const key = JSON.stringify([width, win.innerHeight, rem, minimum, gap,
+      tiles.map((tile, index) => [tile.dataset.key, measured[index], dimensions.has(tile)])]);
+    if (key === previous) return;
+    previous = key;
+    previousWidth = width;
+    if (!measured.some(Boolean)) return;
+    const unknown = { width: rem * 4.2, height: rem * 4.2 };
+    const rows = pictureRows(measured.map(size => size ?? unknown), {
+      width, height: Math.min(.8 * win.innerHeight, 46 * rem), gap, minimum, tallWidth: 26 * rem,
+    });
+    withLayout(() => {
+      let index = 0;
+      for (const row of rows) {
+        const unused = Math.max(0, width - row.reduce((total, entry) => total + entry.width, 0) - gap * (row.length - 1));
+        for (const [i, entry] of row.entries()) {
+          const tile = tiles[index++];
+          tile.style.setProperty('--picture-width', `${entry.width}px`);
+          tile.style.setProperty('--picture-height', `${entry.height}px`);
+          tile.style.marginInlineEnd = i === row.length - 1 ? `${Math.max(0, unused - .25)}px` : '';
+          tile.toggleAttribute('data-picture-loaded', dimensions.has(tile));
+          paintTallPicture(tile, entry);
+        }
+      }
+    });
+  }
+  const loaded = event => {
+    const image = event.target, tile = image.parentElement;
+    if (!image.matches?.('img.image-thumb') || tile?.parentElement !== strip) return;
+    if (event.type === 'error') image.remove();
+    else dimensions.set(tile, { width: image.naturalWidth, height: image.naturalHeight });
+    schedule();
+  };
+  const observer = new win.ResizeObserver(() => { if (strip.clientWidth !== previousWidth) schedule(); });
+  observer.observe(strip);
+  win.addEventListener('resize', schedule);
+  strip.addEventListener('load', loaded, true);
+  strip.addEventListener('error', loaded, true);
+  layouts.set(strip, { schedule, dispose() {
+    observer.disconnect();
+    win.cancelAnimationFrame(frame);
+    win.removeEventListener('resize', schedule);
+    strip.removeEventListener('load', loaded, true);
+    strip.removeEventListener('error', loaded, true);
+    delete strip.dataset.wholePictures;
+    for (const tile of strip.children) {
+      tile.style.removeProperty('--picture-width');
+      tile.style.removeProperty('--picture-height');
+      tile.style.marginInlineEnd = '';
+      paintTallPicture(tile, {});
+    }
+    layouts.delete(strip);
+  } });
+  schedule();
+}
+
+function paintTallPicture(tile, { height, foldAt }) {
+  let toggle = tile.querySelector(':scope > .card-picture-toggle');
+  if (!(foldAt < height)) {
+    toggle?.remove();
+    delete tile.dataset.pictureFolded;
+    return;
+  }
+  tile.style.setProperty('--picture-fold', `${foldAt}px`);
+  if (toggle) return;
+  toggle = tile.ownerDocument.createElement('button');
+  toggle.type = 'button'; toggle.className = 'card-picture-toggle';
+  const show = expanded => {
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.textContent = expanded ? 'Show less ⌃' : 'Show all ⌄';
+    tile.toggleAttribute('data-picture-folded', !expanded);
+  };
+  toggle.onclick = event => {
+    event.stopPropagation();
+    keepTop(toggle, () => show(toggle.getAttribute('aria-expanded') !== 'true'));
+  };
+  toggle.onkeydown = event => { if (event.key === ' ' || event.key === 'Enter') event.stopPropagation(); };
+  show(false);
+  tile.append(toggle);
+}
+
 // Puts card's thumbnails in place after its words (and the excerpt's cue): one
 // strip, each image a square named for a screen reader and under the pointer
 // by its file's name. read(attachment) gives the image's bytes, read through
 // the message, once the square is drawn near the window. Painted again (an
 // edit, a hold lifted), a thumbnail kept stays the same element and is not
 // read again.
-export function paintCardImages(card, item, read, persisted = true) {
+export function paintCardImages(card, item, read, persisted = true, withLayout = null) {
   const images = cardImages(item), doc = card.ownerDocument;
   let strip = card.querySelector(':scope > .card-images');
-  if (!images.length) { strip?.remove(); return; }
+  if (!images.length) { if (strip) dropStrip(strip); return; }
   if (!strip) { strip = doc.createElement('span'); strip.className = 'card-images'; }
   const after = card.querySelector(':scope > .message-preview-cue') ?? card.querySelector(':scope > .message-preview');
   if (after ? after.nextElementSibling !== strip : strip.parentElement !== card) { if (after) after.after(strip); else card.append(strip); }
@@ -76,6 +183,7 @@ export function paintCardImages(card, item, read, persisted = true) {
     host.setAttribute('aria-label', `Image: ${name}`); host.title = name;
     host.querySelector('.card-image-name').textContent = name;
   });
+  wholePictures(strip, item.author_kind === 'human' && !item.design ? withLayout : null);
 }
 
 // A local submission has now been matched to an authorized canonical record.
@@ -101,5 +209,11 @@ export function adoptCardImages(card, item, read) {
 // go at once, and with their images their bytes (image-pick.mjs lets a picture go when none of its images is in the
 // page). A card painted again paints them again.
 export function dropCardImages(list) {
-  for (const strip of list.querySelectorAll('.card-images')) { for (const host of strip.children) forget(host); strip.remove(); }
+  for (const strip of list.querySelectorAll('.card-images')) dropStrip(strip);
+}
+
+function dropStrip(strip) {
+  layouts.get(strip)?.dispose();
+  for (const host of strip.children) forget(host);
+  strip.remove();
 }

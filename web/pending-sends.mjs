@@ -116,7 +116,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
   failureReason = () => '', review = () => {}, retargetReview = () => {}, hidden = () => false,
   visual = (editor, item) => pendingSendVisual(editor, item), nameOf = id => id,
   author = (node, item) => paintAuthor(node, nameOf(item.author_id), null, false),
-  readImage = async () => null, displayRules = [], end = null } = {}) {
+  readImage = async () => null, pictureLayout = null, displayRules = [], end = null } = {}) {
   if (!host) return;
   if (!current()) { clearPendingSends(host); return; }
   const doc = host.ownerDocument, kept = new Set(), cards = cardsOf(host), groups = new Map();
@@ -165,7 +165,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
         if (!current() || item.detached) return null;
         const blob = await readImage(editor, item, attachment);
         return current() && !item.detached ? blob : null;
-      }, false);
+      }, false, pictureLayout);
       const automatic = checking(editor, item);
       const active = automatic || underway(editor, item) && !item.blocked;
       const time = refused ? sendAttemptTime(item) : '';

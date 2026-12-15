@@ -17,11 +17,23 @@ export class ImagePage {
       if (this.url) URL.revokeObjectURL(this.url);
       this.url = URL.createObjectURL(media.blob); this.cached = media;
       const doc = this.host.ownerDocument, image = doc.createElement('img');
-      image.src = this.url; image.alt = media.attachment.name; image.style.maxWidth = '100%'; image.style.height = 'auto';
+      image.alt = media.attachment.name;
+      const view = doc.createElement('div'); view.className = 'image-page-view';
+      view.append(image);
+      const zoom = doc.createElement('button'); zoom.className = 'image-page-zoom'; zoom.type = 'button';
+      zoom.textContent = 'Actual size'; zoom.setAttribute('aria-pressed', 'false'); zoom.disabled = true;
+      zoom.onclick = () => {
+        const actual = view.toggleAttribute('data-actual-size');
+        zoom.setAttribute('aria-pressed', String(actual));
+        zoom.textContent = actual ? 'Fit' : 'Actual size';
+        if (!actual) view.scrollLeft = view.scrollTop = 0;
+      };
+      image.onload = () => { zoom.disabled = false; };
+      image.src = this.url;
       const download = doc.createElement('a'); download.href = this.url; download.download = media.attachment.name; download.textContent = 'Download ' + media.attachment.name;
       const source = doc.createElement('a'); source.href = messageLink(media.source.topic_id, this.route.message); source.textContent = 'Open its message';
-      const actions = doc.createElement('p'); actions.append(source, ' · ', download);
-      this.host.replaceChildren(actions, image); return true;
+      const actions = doc.createElement('p'); actions.append(source, ' · ', download, zoom);
+      this.host.replaceChildren(actions, view); return true;
     } catch (error) {
       if (!current()) return;
       this.dispose(); this.host.textContent = 'Image unavailable. ' + error.message; return false;

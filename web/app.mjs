@@ -1067,6 +1067,7 @@ function paintSubmittedWriting() {
       parent: pendingSendReplyTo(item) ? feedMessages().get(pendingSendReplyTo(item)) : null }),
     nameOf: displayActor, displayRules: displayRules(), end: $('new-message-sheet'),
     readImage: (editor, item, attachment) => registry.sessionFor(editor).uploads.previewSubmission(item, attachment),
+    pictureLayout: holdCardPictureLayout,
     underway: (editor, item) => registry.sessionFor(editor).underWay(item.id),
     hidden: (editor, item) => editor.isSetAside?.(item.id),
     errorOf: (editor, item) => item.status === 'refused' || item.blocked?.code === 'REVISION_CONFLICT'
@@ -3376,7 +3377,7 @@ const messageCards = {
       paintReleaseCard(card, item);
       // Its images as thumbnails after its words, each read through the message (card-images.mjs, item 474).
       if (adoption) adoptCardImages(card, item, cardImageBytes(item.id));
-      paintCardImages(card, item, cardImageBytes(item.id));
+      paintCardImages(card, item, cardImageBytes(item.id), true, holdCardPictureLayout);
       bindCardImageMenus(card, item);
       // A message between others is one quiet line that opens its card.
       const entry = betweenOthers(item, bootstrap.actor, bootstrap.actor_kind) ? foldCard(card, item, document) : card;
@@ -4185,6 +4186,7 @@ function paintCardDocuments(card, item) {
 // A card's image, read through its message, so only a reader of the message gets it (item 474).
 const cardImageBytes = id => async attachment => (await api.media(
   bootstrap.instance_id, attachment, { kind: 'message', id }, { messagePicture: true })).blob;
+const holdCardPictureLayout = paint => keepListAnchor(paint, null, { incoming: true });
 function bindCardImageMenus(card, item) {
   for (const host of card.querySelectorAll('.card-image')) {
     const attachment = host.cardAttachment;
@@ -7530,7 +7532,7 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
       else if (cue && !item.preview) cue.remove();
       else if (cue) { cue.textContent = CUE; cue.hidden = false; }
     }
-    paintCardImages(card, item, cardImageBytes(id));
+    paintCardImages(card, item, cardImageBytes(id), true, holdCardPictureLayout);
     bindCardImageMenus(card, item);
     paintCardDocuments(card, item);
     paintReleaseCard(card, item);
