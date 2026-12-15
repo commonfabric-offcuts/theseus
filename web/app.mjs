@@ -7879,6 +7879,8 @@ async function readOpenDossiers(args, current, tag) {
           !(row.placement.through === null || Number.isSafeInteger(row.placement.through) && row.placement.through >= 0) ||
           !Number.isFinite(row.placement.order_key) || typeof row.placement.aside_keep !== 'boolean' ||
           !Number.isSafeInteger(row.placement.aside_revision) || row.placement.aside_revision < 0 ||
+          row.placement.place_revision !== undefined &&
+            (!Number.isSafeInteger(row.placement.place_revision) || row.placement.place_revision < 0) ||
           !Number.isSafeInteger(row.placement.trash_revision) || row.placement.trash_revision < 0)) ||
         !(row.kind === null || typeof row.kind === 'string') || !(row.stage === null || typeof row.stage === 'string')) ||
       new Set(answer.items.map(row => row.root_id)).size !== answer.items.length)
@@ -7961,7 +7963,7 @@ function placeOpenDossier(projection, row, { unread = false, undo } = {}) {
     let refused = false, cancelFlight, returnLanding;
     roster.placements.set(root, local);
     roster.paint();
-    const done = feed.placeRailDossier(item, args);
+    const done = feed.placeRailDossier(item, args, !undo && returning ? before.place_revision : undefined);
     if (departure) shelf.fly(departure, root, row);
     if (!undo && !returning) {
       row.focus({ preventScroll: true });
@@ -8020,7 +8022,7 @@ function landKeptDossier(projection, row, unread = false) {
   return placeOpenDossier(projection, row, { unread });
 }
 
-function openKeptDossierMenu(item, projection, row, at) {
+function openKeptDossierMenu(item, projection, row, at, moveItems) {
   const { id, topic_id } = item, title = projection.title, roster = openDossiers;
   const showUndo = (words, undo) => {
     if (openDossiers === roster) showOpenDossierUndo(words, undo, title);
@@ -8029,6 +8031,7 @@ function openKeptDossierMenu(item, projection, row, at) {
     ...(!item.removal && !item.withdrawal && coverWritingAvailable(topic_id)
       ? [dossierReplyMenuItem(() => run(() => openDossierReply(item, row)))] : []),
     { label: 'Back to the feed', glyph: 'back', act: () => run(() => landKeptDossier(projection, row)) },
+    ...moveItems,
     ...(projection.starred ? [{ label: 'Unstar', glyph: 'star', act: async () => {
       const undo = await unstarOpenDossier(id, row);
       const action = item.stack_position.aside_keep || stackFeed?.dossierInFeed(id) ? 'Unstarred' : 'Unstarred and archived';
@@ -8046,17 +8049,17 @@ function openKeptDossierMenu(item, projection, row, at) {
   return openMessageMenu({ anchor: row, at, items: items.filter(Boolean), label: 'Kept dossier', sheet: true, selectRow: false });
 }
 
-async function menuOpenDossier(root, row, at, current, projection) {
+async function menuOpenDossier(root, row, at, current, projection, moveItems) {
   if (projection?.kept === true) {
     const item = await readKeptDossierRoot(root, current);
     const position = item?.stack_position;
-    if (position?.below && (position.aside_keep || position.starred?.length)) return openKeptDossierMenu(item, projection, row, at);
+    if (position?.below && (position.aside_keep || position.starred?.length)) return openKeptDossierMenu(item, projection, row, at, moveItems());
     if (item) openDossiers?.invalidate();
     return null;
   }
   if (!views.messages.has(root)) await loadDossierMembers(root, null, null, current);
   const item = current() && views.messages.get(root);
-  if (item?.stack_position?.root_id === root) return openFeedDossierMenu(item, row, [], at);
+  if (item?.stack_position?.root_id === root) return openFeedDossierMenu(item, row, moveItems(), at);
 }
 function dossierPlace() {
   const topicId = topic.id, key = JSON.stringify(['theseus.topicPlace', bootstrap.instance_id, bootstrap.actor, topicId]);
@@ -9239,6 +9242,9 @@ async function initialize() {
     views.messageTarget = result.summary.latest_message_id;
     openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierWait,
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
+      mayMove: () => canReadOpenDossiers() && !shell.peopleFenced && !holdCardReplyRestores,
+      planMove: (rows, way) => stackFeed?.planRailMove(rows, way) ?? { reason: 'The feed is still loading' },
+      writeMove: (plan, way) => stackFeed?.moveFromRail(plan, way),
       tearLayer: $('message-windows'), openWindow: openDockDossierWindow,
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
       currentChanged: root => forYouWindow?.setCurrent(root),
@@ -9248,8 +9254,8 @@ async function initialize() {
         const focus = feedOf().focusAfterDossier(root, undefined, false);
         return () => { panes.things?.leave(); focus(); };
       },
-      undo: atHeading => {
-        const undone = atHeading ? stackFeed?.undo() :
+      undo: (atHeading, atDockRow) => {
+        const undone = atHeading ? stackFeed?.undo() : (atDockRow && stackFeed?.undoBatch('dock-move')) ||
           stackFeed?.undoBatch('rail-dossier-shortcut') || stackFeed?.undoBatch('kept-dossier');
         if (!undone) return false;
         openDossiers.dismissUndo();
@@ -10299,7 +10305,6 @@ async function initialize() {
     // The rail's Starred takes a star off (stack-feed.mjs); its Notebook section starts the topic's pages and the outcome's.
     unstar: star => stackFeed?.unstar(star), undoFeed: () => stackFeed?.undo(),
     dossierInFeed: root => stackFeed?.dossierInFeed(root) ?? false,
-    moveRailDossier: (root, way, neighbors) => stackFeed?.moveFromRail(root, way, neighbors),
     undoRailDossier: report => {
       const undone = stackFeed?.undoRailDossier(report);
       if (undone) openDossiers?.dismissUndo();

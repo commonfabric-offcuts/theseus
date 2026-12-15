@@ -9,7 +9,7 @@ import { finishRailWheel, touchSwipe, wheelSwipe } from './message-fold-swipe.mj
 import { closeUp } from './fold-motion.mjs';
 import { dossierRailRow, flashKeptRow } from './dossier-selection.mjs';
 import { dossierSwipeBand, foldDossierRow } from './dossier-swipe-band.mjs';
-import { dossierUndoNotice, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
+import { dossierUndoNotice, showDossierUndo, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { noTagMatches } from './dossier-tag-panel.mjs';
 import { revealSelection } from './reveal.mjs';
 import { glyph } from './glyphs.mjs';
@@ -72,8 +72,9 @@ function dossierPage(tag = null) {
 // rail its own page. Exposed rows are metadata until an explicit jump or menu.
 export class OpenDossiers {
   constructor({ title, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, trash, undo, failed,
+    mayMove, planMove, writeMove,
     focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, doc = title.ownerDocument, win = doc.defaultView }) {
-    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, doc, win });
+    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, mayMove, planMove, writeMove, focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, doc, win });
     this.unfiltered = dossierPage();
     this.archivedFromRail = new Set();
     this.archiveFolds = new Map();
@@ -119,6 +120,10 @@ export class OpenDossiers {
     this.button.onclick = () => this.popup.open ? this.close(true) : this.open(heading);
     const cancel = event => { event.preventDefault(); this.close(true); };
     this.popup.addEventListener('cancel', cancel);
+    this.popup.addEventListener('keydown', event => {
+      const row = event.target.closest?.(ROW);
+      if (row) this.moveShortcut(event, row);
+    }, true);
     this.onPointer = event => {
       if (this.keptSwipe) this.keptSwipe.focus = false;
       this.finishWheel();
@@ -715,10 +720,82 @@ export class OpenDossiers {
     const current = () => this.menuRequest === request && this.readCurrent() && row.isConnected &&
       (this.doc.activeElement === focused || this.doc.activeElement === row || this.activeMenu?.anchor === row) &&
       this.rowProjection(row)?.kept === item.kept;
-    Promise.resolve(this.menu(id, row, at, current, item)).then(menu => {
+    const selectedText = this.doc.getSelection()?.isCollapsed === false;
+    Promise.resolve(this.menu(id, row, at, current, item, () => this.moveItems(row, selectedText))).then(menu => {
       if (this.menuRequest === request && this.readCurrent() && row.isConnected) this.activeMenu = menu;
       else menu?.close(false);
     }).catch(this.failed);
+  }
+
+  moveChoice(row, way, { selected = false, selectedText = false } = {}) {
+    if (!row.isConnected || !this.readCurrent()) return { reason: 'This dossier is unavailable' };
+    if (!this.mayMove?.()) return { reason: 'This topic is read-only' };
+    if (selectedText || this.doc.getSelection()?.isCollapsed === false) return { reason: 'Clear the text selection' };
+    if (selected) return { reason: 'Move one dossier at a time' };
+    if (this.moving) return { reason: 'A move is still saving' };
+
+    const page = this.pageFor(row), snapshot = page.items;
+    const ids = [...snapshot.keys()], at = ids.indexOf(row.dataset.openDossier), step = way === 'up' ? -1 : 1;
+    if (at < 0) return { reason: 'This dossier is unavailable' };
+    if (way === 'down' && at + 2 >= ids.length && page.cursor !== null)
+      return { reason: 'Show more dossiers to move down' };
+    const neighbor = ids[at + step];
+    if (neighbor === undefined) return { reason: way === 'up' ? 'Already at top' : 'Already at bottom' };
+
+    const roots = [ids[at], neighbor, ids[at + 2 * step]].filter(id => id !== undefined);
+    const pending = () => roots.some(id => this.placements.get(id)?.pending || this.archiveFolds.has(id));
+    if (pending()) return { reason: 'A dossier change is still saving' };
+    const rows = roots.map(id => this.projectPlacement(snapshot.get(id)));
+    if (page.tag && rows.some(row => row.kept)) return { reason: 'Clear the Dock tag to move past closed dossiers' };
+    const plan = this.planMove(rows, way);
+    return { ...plan, current: () => this.readCurrent() && this.mayMove() && row.isConnected &&
+      this.pageFor(row) === page && page.items === snapshot && !pending() };
+  }
+
+  moveItems(row, selectedText) {
+    return ['up', 'down'].map(way => {
+      const { reason } = this.moveChoice(row, way, { selectedText });
+      return { key: 'move-' + way, label: way === 'up' ? 'Move up' : 'Move down', glyph: way,
+        keys: reason ? undefined : way === 'up' ? '⌘↑' : '⌘↓', disabled: Boolean(reason), description: reason ?? '',
+        act: () => this.moveDossier(row, way) };
+    });
+  }
+
+  moveShortcut(event, row, selected = false) {
+    const way = { ArrowUp: 'up', ArrowDown: 'down' }[event.key];
+    if (!way || event.defaultPrevented || event.isComposing || event.keyCode === 229 || !event.metaKey ||
+        event.altKey || event.ctrlKey || event.shiftKey || this.editorsOwnInput(event.target)) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) void this.moveDossier(row, way, { selected });
+    return true;
+  }
+
+  moveNotice(row, reason) {
+    if (!row.isConnected || !this.readCurrent()) return;
+    this.dismissMoveNotice?.();
+    this.dismissMoveNotice = reason ?
+      showDossierUndo(this.doc, reason, null, undefined, undefined, { duration: 3200 }) : null;
+    if (!row.animate) return;
+    for (const motion of row.getAnimations()) if (motion.id === 'dock-move-refused') motion.cancel();
+    if (!reason || this.win.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    row.animate([{ translate: '0px' }, { translate: '-3px' }, { translate: '2px' }, { translate: '0px' }],
+      { duration: 170, easing: 'ease-out', id: 'dock-move-refused' });
+  }
+
+  async moveDossier(row, way, options) {
+    const plan = this.moveChoice(row, way, options);
+    if (plan.reason) { this.moveNotice(row, plan.reason); return; }
+    this.moveNotice(row, '');
+    this.moving = true;
+    try {
+      const reason = await this.writeMove(plan, way);
+      if (reason) this.moveNotice(row, reason);
+    } catch (error) {
+      this.moveNotice(row, error.message);
+    } finally {
+      this.moving = false;
+    }
   }
 
   editorsOwnInput(target) {
@@ -756,11 +833,12 @@ export class OpenDossiers {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     const active = this.doc.activeElement, undo = event.key.toLowerCase() === 'z';
     const fromHide = active === this.popupHide || active === this.rail?.hideQuiet;
+    const popupRowUndo = undo && this.popup.open && this.popup.contains(active) && active?.matches(ROW_CONTROL);
     const headingUndo = undo && event.target === active && (active === this.button || active === this.heading || fromHide);
     if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || this.editorsOwnInput(event.target) ||
         writing(event.target) && !event.target.closest(ROW_CONTROL) && !headingUndo) return;
     if (undo) {
-      if ((fromHide || !active?.closest('#things, #outline, #notebook-sheet-dialog')) && this.undo?.(headingUndo)) {
+      if ((fromHide || !active?.closest('#things, #outline, #notebook-sheet-dialog')) && this.undo?.(headingUndo, popupRowUndo)) {
         event.preventDefault();
         event.stopImmediatePropagation();
       }
@@ -1299,6 +1377,8 @@ export class OpenDossiers {
     this.finishWheel(false);
     this.rail?.list.cancelSwipe();
     this.dismissUndo();
+    this.dismissMoveNotice?.();
+    this.dismissMoveNotice = null;
     this.clearHideFeedback();
     this.menuRequest = null;
     this.epoch++;

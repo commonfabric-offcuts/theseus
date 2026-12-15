@@ -12,6 +12,7 @@ import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
 import { DossierSetMenu } from '../web/dossier-set-menu.mjs';
 import { ThingsRail } from '../web/things-rail.mjs';
+import { OpenDossiers } from '../web/open-dossiers.mjs';
 import { DossierSelection } from '../web/dossier-selection.mjs';
 import { KeyTree } from '../web/key-tree.mjs';
 import { routeKey, routeHref, parseRoute, TopicNavigation } from '../web/topic-navigation.mjs';
@@ -1032,23 +1033,40 @@ test('246 splits an oversized file source read and confirms every source before 
   }
 });
 
-test('406 the shortcut cannot place a row beyond a paged rail boundary', () => {
-  const rows = ['a', 'b', 'c'].map(openDossier => ({
-    el: { dataset: { openDossier }, hasAttribute: name => name === 'data-open-dossier' },
-  }));
-  const moves = [], notices = [];
-  const rail = {
-    tree: { list: () => rows },
-    dossierSelection: { has: () => false },
-    handles: { openDossiers: { cursor: [9, 9] }, moveRailDossier: (...args) => { moves.push(args); return true; } },
-    dossierSetMenu: { message: words => notices.push(words) },
+test('1187 Dock move choices guard the cursor, selection, and saved write', () => {
+  const page = { items: new Map(['a', 'b', 'c'].map(root_id => [root_id, { root_id }])), cursor: [9, 9] };
+  const row = { isConnected: true, dataset: { openDossier: 'b' } };
+  const calls = [];
+  const dock = {
+    readCurrent: () => true, mayMove: () => true, doc: { getSelection: () => null },
+    pageFor: () => page, placements: new Map(), archiveFolds: new Map(), projectPlacement: item => item,
+    planMove: (rows, way) => { calls.push([rows.map(row => row.root_id), way]); return { changes: [] }; },
   };
-  ThingsRail.prototype.moveDossier.call(rail, rows[1].el, 'down');
-  assert.deepEqual(moves, []);
-  assert.deepEqual(notices, ['Open it in the feed to move it.']);
-  rail.handles.openDossiers.cursor = null;
-  ThingsRail.prototype.moveDossier.call(rail, rows[1].el, 'down');
-  assert.deepEqual(moves, [['b', 'down', ['c', null]]]);
+  const choose = (way, options) => OpenDossiers.prototype.moveChoice.call(dock, row, way, options);
+  assert.equal(choose('down').reason, 'Show more dossiers to move down');
+  assert.deepEqual(calls, []);
+  page.cursor = null;
+  const plan = choose('down');
+  assert.equal(plan.reason, undefined);
+  assert.deepEqual(calls, [[['b', 'c'], 'down']]);
+  assert.equal(plan.current(), true);
+  dock.archiveFolds.set('c', {});
+  assert.equal(plan.current(), false);
+  assert.equal(choose('down').reason, 'A dossier change is still saving');
+  dock.archiveFolds.clear();
+  page.items = new Map(page.items);
+  assert.equal(plan.current(), false);
+  page.tag = { key: 'trail' };
+  page.items.set('c', { root_id: 'c', kept: true });
+  assert.equal(choose('down').reason, 'Clear the Dock tag to move past closed dossiers');
+  assert.equal(calls.length, 1);
+  assert.equal(choose('up', { selected: true }).reason, 'Move one dossier at a time');
+  assert.equal(choose('up', { selectedText: true }).reason, 'Clear the text selection');
+  dock.moving = true;
+  assert.equal(choose('up').reason, 'A move is still saving');
+  dock.moving = false;
+  dock.mayMove = () => false;
+  assert.equal(choose('up').reason, 'This topic is read-only');
 });
 
 test('406 a refused first swap write leaves the neighbor alone and discards Undo', async () => {

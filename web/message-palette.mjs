@@ -19,7 +19,7 @@ export function messagePaletteParts(items) {
     else if(key==='Copy Link')link=item;
     else if(key==='Mark read'||key==='Mark unread'){if(!marks.has('read'))marks.set('read',item);}
     else if(key==='star'||key==='aside'&&!item.showLabel)marks.set(key,item);
-    else if(keyItems.has(key))keys.push(item);
+    else if(keyItems.has(key)&&item.description===undefined)keys.push(item);
     else if(['Unsend','Retract','Delete'].includes(item.label))danger.push(item);
     else rows.push(item);
   }
