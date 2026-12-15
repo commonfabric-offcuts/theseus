@@ -24,6 +24,7 @@ import {
 
 import { WikiFactCard } from './wiki-fact-card.mjs';
 import { WikiDiscussions } from './wiki-discussions.mjs';
+import { WikiFirstTabPreviews } from './wiki-first-tab-previews.mjs';
 
 const firstKinds = ['people', 'pets', 'places', 'things', 'projects', 'organizations', 'money'];
 const kinds = {
@@ -115,6 +116,7 @@ export class WikiPageFrame {
     this.rail.append(top, this.search.fields, actions, caption, this.contentsStatus, this.contentsList,
       this.moreContents, this.search.more);
     this.pageBody = this.node('div', 'wiki-page-body');
+    this.firstTabPreviews = new WikiFirstTabPreviews(this, viewRenderers);
     this.keeper = new WikiKeeper({
       doc: this.doc, writing, wiki,
       readSetup: () => this.view('knowledge_wiki_setup', { topic_id: this.wiki.topic_id }),
@@ -496,6 +498,7 @@ export class WikiPageFrame {
   }
 
   closePage() {
+    this.firstTabPreviews.clear();
     this.headerActions.reset();
     this.closeResearchHome();
     this.keeper.closeMenu();
@@ -812,6 +815,7 @@ export class WikiPageFrame {
       this.homeAsPage = asPage && this.isResearchHomePage(answer.page) ? id : null;
       this.page = answer.page;
       this.projectStatus = answer.project_status ?? null;
+      this.sectionDetails = answer.items;
       this.sections = answer.items.map(section => section.name);
       this.sectionUnread = receiveDiscussionMarks(this.sectionUnread, answer, [...this.sections, 'Notes']);
       this.sectionCursor = answer.next_cursor;
@@ -1099,6 +1103,7 @@ export class WikiPageFrame {
         cursor: this.sectionCursor,
       }, controller.signal, current);
       if (!current()) return;
+      this.sectionDetails = [...this.sectionDetails, ...data.items];
       this.sections = [...new Set([...this.sections, ...data.items.map(section => section.name)])];
       this.sectionUnread = receiveDiscussionMarks(this.sectionUnread, data, [...data.items.map(item => item.name), 'Notes']);
       this.sectionCursor = data.next_cursor;
@@ -1114,6 +1119,7 @@ export class WikiPageFrame {
     if (name !== this.section) {
       if (this.discussions && !await this.discussions.fold(false)) return;
       if (!this.active()) return;
+      this.firstTabPreviews.clear();
       this.section = name;
       loading = this.loadSection();
       void this.documents?.read();
@@ -1147,6 +1153,7 @@ export class WikiPageFrame {
     }
     this.closeFact();
     if (this.sectionsWithViews.has(this.section)) return this.loadSection();
+    if (!fields && this.sectionAbort) void this.firstTabPreviews.load(this.section);
   }
 
   clearSectionView() {
@@ -1511,7 +1518,10 @@ export class WikiPageFrame {
         status.replaceChildren(this.button('Retry facts', () => { status.remove(); this.loadSection(cursor); }));
       }
     } finally {
-      if (current()) this.sectionPaging = false;
+      if (current()) {
+        this.sectionPaging = false;
+        if (!cursor) void this.firstTabPreviews.load(section, read);
+      }
     }
   }
 
@@ -1777,6 +1787,7 @@ export class WikiPageFrame {
         for (const item of next.items) if (!sections.includes(item.name)) sections.push(item.name);
         cursor = next.next_cursor;
       }
+      this.sectionDetails = pages.flatMap(answer => answer.items);
       const visibleSections = name => cursor && name !== 'Notes' && !sections.includes(name)
         ? [...sections, name] : sections;
       const differentTabs = names => JSON.stringify(names) !== JSON.stringify(this.sections)

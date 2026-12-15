@@ -1317,6 +1317,19 @@ def main():
                         answer = command("knowledge.page_view_set", "checklist-timeline", {
                             "section": "Tasks", "kind": "timeline", "order": "date",
                         }, {"page_id": request["page"]}, {"view_revision": request.get("revision", 1)})
+                    elif "--wiki-first-tab-fixture" in sys.argv and request["method"] == "wiki_first_tab_setup":
+                        from fixtures.wiki_first_tab_1109 import setup
+                        mode = request.get("mode", "standard")
+                        file_source = None
+                        if mode in {"standard", "extended"}:
+                            files = published("wiki-first-tab-published", [
+                                {"name": "East Harbor permit.pdf", "pdf": "%PDF-1.4\n%%EOF\n"},
+                            ], actor)
+                            command("message.post", "first-tab-permit", {
+                                "body": "The approved repair permit", "attachments": files,
+                            }, {"topic_id": "t1"})
+                            file_source = {"kind": "file", "ref": files[0]["id"]}
+                        answer = setup(command, on_team("wiki-first-tab"), mode=mode, file_source=file_source)
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_setup":
                         from fixtures.wiki_timeline_1012 import setup
                         answer = setup(command, path, request["day"], on_team("wiki-timeline"), actor,

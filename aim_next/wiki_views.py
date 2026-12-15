@@ -145,7 +145,10 @@ def wiki_view_cursor(name, cursor):
     _identifier(cursor[-1], "Wiki view cursor ID")
 
 
-def _rows(db, query, params, order, cursor, types, limit, *, descending=False):
+def _rows(db, query, params, order, cursor, types, limit, *, descending=False, preview=None):
+    if preview is not None:
+        # Count every matching row, not only the ones shown.
+        preview["total"] = db.execute("SELECT count(*) FROM (" + query + ")", params).fetchone()[0]
     operator, direction = ("<", " DESC") if descending else (">", " ASC")
     if cursor is not None:
         if not isinstance(cursor, list) or len(cursor) != len(types) or any(
@@ -350,6 +353,9 @@ class WikiViews:
         if type(settings_only) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Settings only must be true or false")
         cursor = args.get("cursor")
+        if type(args.get("preview", False)) is not bool or (args.get("preview") and (cursor is not None or settings_only)):
+            raise Refusal("INVALID_ARGUMENT", "A preview is one read, without a cursor")
+        preview = {} if args.get("preview") else None
         if settings_only and cursor is not None:
             raise Refusal("INVALID_ARGUMENT", "A settings read has no rows to page")
         if setting is None or settings_only:
@@ -374,20 +380,22 @@ class WikiViews:
             self._require_table_membership(db, wiki["id"], page["id"])
             answer["research_agent"] = self._table_research_agent(db, actor, wiki, page)
             if setting.get("rows") == "records":
-                rows, project, key = self._read_record_table(db, actor, page, wiki["id"], setting, section, after, limit)
+                rows, project, key = self._read_record_table(db, actor, page, wiki["id"], setting, section, after, limit, preview)
             else:
-                rows, project, key = self._read_page_table(db, actor, setting, wiki["id"], after, limit)
+                rows, project, key = self._read_page_table(db, actor, setting, wiki["id"], after, limit, preview)
         elif setting["kind"] == "chart":
             wiki = self._wiki(db, actor, args.get("wiki_id"))
             self._require_table_membership(db, wiki["id"], page["id"])
-            rows, project, key = self._read_page_chart(db, actor, page, setting, section, wiki["id"], after, limit)
+            rows, project, key = self._read_page_chart(db, actor, page, setting, section, wiki["id"], after, limit, preview)
         else:
             rows, project, key = self._read_page_fact_view(
-                db, actor, page, setting, section, after, limit, timeline_day=timeline_day,
+                db, actor, page, setting, section, after, limit, timeline_day=timeline_day, preview=preview,
             )
-        return _bounded_page(answer, rows, limit, project, lambda item: [*prefix, *key(item)])
+        page = _bounded_page(answer, rows, limit, project, lambda item: [*prefix, *key(item)])
+        # A preview reads a Timeline from its latest date, so its place can't continue the saved order.
+        return page if preview is None else dict(page, **preview, next_cursor=None)
 
-    def _read_page_chart(self, db, actor, page, setting, section, wiki_id, cursor, limit):
+    def _read_page_chart(self, db, actor, page, setting, section, wiki_id, cursor, limit, preview=None):
         filters = setting["filter"]
         params = {"page": page["id"], "section": section, "workspace": page["workspace_id"], "wiki": wiki_id,
                   "field": name_key(filters["field"]), "from_ms": filters.get("from_ms", 0),
@@ -405,7 +413,7 @@ class WikiViews:
         rows = _rows(db, "SELECT f.id AS fact_id,f.revision AS fact_revision,f.subject,f.words,f.value,"
                      "f.date_ms,(f.state='proposed') AS proposed " + CHART_FACTS,
                      params, ("f.date_ms", "f.id"), cursor, (int, str), limit,
-                     descending=setting["order"] == "reverse_date")
+                     descending=setting["order"] == "reverse_date", preview=preview)
         actor_kind = self._actor_kind(db, actor)
 
         def project(row):
@@ -415,7 +423,7 @@ class WikiViews:
 
         return rows, project, lambda item: [item["date_ms"], item["fact_id"]]
 
-    def _read_page_fact_view(self, db, actor, page, setting, section, cursor, limit, *, timeline_day=None):
+    def _read_page_fact_view(self, db, actor, page, setting, section, cursor, limit, *, timeline_day=None, preview=None):
         timeline = setting["kind"] == "timeline"
         due = setting["kind"] == "checklist" and setting["order"] == "due"
         params = {"page": page["id"], "section": section, "workspace": page["workspace_id"]}
@@ -472,8 +480,12 @@ class WikiViews:
                        "(SELECT k.cardinality FROM knowledge_fields k WHERE k.topic_id=:topic AND k.name_key=f.field) "
                        "AS field_cardinality")
             params["topic"] = page["topic_id"]
-        rows = _rows(db, select + base, params, order, cursor, types, limit,
-                     descending=setting["order"] == "reverse_date")
+        if timeline and preview is not None:
+            # The tab places questions at today, where a few of them would push out every date.
+            preview["questions"] = db.execute("SELECT count(*)" + base + " AND f.kind='question'", params).fetchone()[0]
+            base += " AND f.kind<>'question'"
+        rows = _rows(db, select + base, params, order, cursor, types, limit, preview=preview,
+                     descending=setting["order"] == "reverse_date" or (timeline and preview is not None))
         questions = [row for row in rows[:limit] if row["kind"] == "question"] if timeline_day is not None else []
         existing_answers = self._questions_with_existing_answers(db, page, questions) if questions else set()
         actor_kind = self._actor(db, actor)["kind"]
@@ -509,7 +521,7 @@ class WikiViews:
 
         return rows, project, key
 
-    def _read_page_table(self, db, actor, setting, wiki_id, cursor, limit):
+    def _read_page_table(self, db, actor, setting, wiki_id, cursor, limit, preview=None):
         by_name = setting["order"] == "name"
         sort = "p.name_key" if by_name else "m.position"
         query = (f"SELECT p.id,p.name,p.kind,p.topic_id,p.workspace_id,{sort} AS sort_key "
@@ -521,7 +533,7 @@ class WikiViews:
         if "page_kind" in setting["filter"]:
             params["page_kind"] = name_key(setting["filter"]["page_kind"])
             query += " AND actor_name_key(p.kind)=:page_kind"
-        rows = _rows(db, query, params, (sort, "m.page_id"), cursor, (str if by_name else int, str), limit)
+        rows = _rows(db, query, params, (sort, "m.page_id"), cursor, (str if by_name else int, str), limit, preview=preview)
 
         listed = setting.get("layout") == "list"
 
@@ -551,7 +563,7 @@ class WikiViews:
 
         return rows, project, lambda item: [item["sort_key"], item["page_id"]]
 
-    def _read_record_table(self, db, actor, page, wiki_id, setting, section, cursor, limit):
+    def _read_record_table(self, db, actor, page, wiki_id, setting, section, cursor, limit, preview=None):
         if cursor is not None:
             if len(cursor) != 3 or cursor[-1] != "records":
                 raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding Wiki view response")
@@ -565,7 +577,7 @@ class WikiViews:
             + position + " AS position" + RECORD_FACTS + " GROUP BY subject_key)"
             " SELECT * FROM records WHERE 1=1"
         )
-        rows = _rows(db, query, params, ("position", "subject_key"), cursor, (int, str), limit)
+        rows = _rows(db, query, params, ("position", "subject_key"), cursor, (int, str), limit, preview=preview)
         columns = {name_key(column): column for column in setting["columns"]}
         cells = {}
         if rows and columns:

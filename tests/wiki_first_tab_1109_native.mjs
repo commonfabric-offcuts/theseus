@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, engine = 'chromium', mode = 'standard'] = process.argv.slice(2);
+const minimal = mode === 'minimal';
+await mkdir(output, { recursive: true });
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-first-tab-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+let browser;
+const report = { engine, checks: [], pageErrors: [] };
+try {
+  const { origin } = await control({ method: 'ready' });
+  const seed = await control({ method: 'wiki_first_tab_setup', mode });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  const looks = mode === 'extended' || mode === 'configured' ? [['black', 390]] : minimal ? [['black', 1280], ['paper', 390]] :
+    [['black', 1280], ['black', 390], ['paper', 1280], ['paper', 320]];
+  for (const [look, width] of looks) {
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    try {
+      const context = await browser.newContext({
+        viewport: { width, height: width === 1280 ? 800 : 844 },
+        colorScheme: look === 'black' ? 'dark' : 'light',
+        reducedMotion: 'reduce', hasTouch: width < 500,
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(9000);
+      await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+      const calls = [];
+      const errorsBefore = report.pageErrors.length;
+      page.on('pageerror', error => report.pageErrors.push(error.message));
+      await page.route('**/api/view', async route => {
+        const { name, args } = route.request().postDataJSON();
+        if (name === 'knowledge_page_view' && args.preview) {
+          assert.equal(args.limit, 6);
+          calls.push(args.section);
+          await wait;
+        }
+        await route.continue();
+      });
+      await page.goto(origin + '/?topic=t1');
+      await page.locator('body[data-ready=true]').waitFor();
+      assert.deepEqual(calls, []);
+      await page.getByRole('tab', { name: /^Knowledge/ }).click();
+      await page.getByRole('button', { name: 'Harbor records', exact: true }).click();
+      assert.deepEqual(calls, []);
+      const frame = page.locator('.wiki-page-frame');
+      await frame.getByRole('link', { name: new RegExp('^' + seed.title) }).click();
+      if (mode === 'configured') {
+        await frame.locator('.wiki-timeline').waitFor();
+        assert.deepEqual(calls, []);
+        assert.equal(await frame.locator('.wiki-first-tab-previews').count(), 0);
+        report.checks.push({ mode, width, previewCalls: calls });
+        assert.equal(await frame.getByRole('tab', { name: 'Milestones', exact: true }).getAttribute('aria-selected'), 'true');
+        await context.close();
+        continue;
+      }
+      const firstSentence = frame.locator('.wiki-section-prose .wiki-prose-sentence').first();
+      if (!minimal) {
+        await firstSentence.waitFor();
+        const question = frame.locator('[data-wiki-open-question]').filter({ hasText: 'When do the east gates open?' });
+        if (mode !== 'extended') await question.waitFor();
+        const docs = frame.getByRole('region', { name: 'Documents' });
+        await docs.getByRole('button', { name: 'East Harbor permit.pdf', exact: true }).waitFor();
+        if (mode !== 'extended') {
+          const [sentenceBox, questionBox, docsBox] = await Promise.all([
+            firstSentence.boundingBox(), question.boundingBox(), docs.boundingBox(),
+          ]);
+          assert.ok(sentenceBox.y < questionBox.y && questionBox.y < docsBox.y);
+        }
+      }
+      await frame.getByRole('link', { name: 'Milestones', exact: true }).waitFor();
+      await frame.getByRole('link', { name: 'Records we need', exact: true }).waitFor();
+      await frame.locator('.wiki-first-tab-preview-body[aria-busy]').first().waitFor();
+      if (mode === 'extended') {
+        await frame.getByRole('button', { name: 'More facts', exact: true }).click();
+        await frame.locator('[data-wiki-open-question]').waitFor();
+      }
+      const position = () => firstSentence.evaluate(element => element.getBoundingClientRect().top);
+      if (!minimal) await firstSentence.evaluate(element => element.scrollIntoView({ block: 'center' }));
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const before = minimal ? null : await position();
+      release();
+      const dates = frame.getByRole('link', {
+        name: minimal ? 'All 25 dates ›' : 'All 25 dates · 1 open question ›', exact: true,
+      });
+      await dates.waitFor();
+      const records = frame.locator('.wiki-first-tab-preview').filter({ has: page.getByRole('link', {
+        name: 'Records we need', exact: true,
+      }) });
+      await records.getByRole('link', { name: 'All 8 ›', exact: true }).waitFor();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const after = minimal ? null : await position();
+      if (mode === 'extended') {
+        const checklist = frame.locator('.wiki-first-tab-preview').filter({ has: page.getByRole('link', {
+          name: 'Safety tasks', exact: true,
+        }) });
+        const tick = checklist.getByRole('checkbox').first();
+        await tick.waitFor();
+        assert.deepEqual(calls, ['Milestones', 'Records we need', 'Safety tasks', 'Access tasks']);
+        assert.equal(await checklist.getByRole('checkbox').count(), 3);
+        assert.equal(await frame.getByRole('link', { name: 'Later tasks', exact: true }).count(), 0);
+        const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
+          response.request().postDataJSON().kind === 'knowledge.task_done_set');
+        await tick.check();
+        assert.equal((await (await saved).json()).status, 'committed');
+        await frame.getByRole('tab', { name: 'Safety tasks', exact: true }).click();
+        await frame.locator('.wiki-checklist input:checked').waitFor();
+        report.checks.push({ mode, width, previewCalls: calls, tickPersisted: true });
+        await context.close();
+        continue;
+      }
+      assert.deepEqual(calls, ['Milestones', 'Records we need']);
+      assert.deepEqual(await frame.locator('.wiki-timeline-fact').allTextContents(), width <= 760 ? seed.milestones.slice(-3) : seed.milestones);
+      assert.equal(await frame.getByRole('tab', { name: minimal ? 'About' : /^Repairs and access/ })
+        .getAttribute('aria-selected'), 'true');
+      if (minimal) {
+        assert.equal(await frame.locator('.wiki-pinned-facts:visible').count(), 0);
+        assert.equal(await firstSentence.count(), 0);
+      }
+      const selected = page.locator('.wiki-page');
+      await page.evaluate(() => document.scrollingElement.scrollTo(0, 0));
+      await selected.screenshot({ path: join(output, look + '-' + width + '.png') });
+      report.checks.push({ look, width, previewCalls: calls, sentenceBefore: before, sentenceAfter: after,
+        retainedPosition: Math.abs(after - before) <= 2 });
+      assert.equal(report.pageErrors.length, errorsBefore);
+      assert.ok(Math.abs(after - before) <= 2, JSON.stringify(report.checks.at(-1)));
+      assert.equal(await frame.locator('.wiki-first-tab-preview .wiki-table-count:visible').count(), 0);
+      if (!minimal) {
+        const href = await dates.getAttribute('href');
+        assert.equal(new URL(href, origin).searchParams.get('section'), 'Milestones');
+        const anotherTab = await context.newPage();
+        anotherTab.setDefaultTimeout(9000);
+        await anotherTab.goto(new URL(href, origin).href);
+        await anotherTab.getByRole('tab', { name: 'Milestones', exact: true }).and(anotherTab.locator('[aria-selected=true]')).waitFor();
+        await anotherTab.locator('.wiki-view-body .wiki-timeline-fact').first().waitFor();
+        assert.equal(await anotherTab.locator('.wiki-first-tab-previews').count(), 0);
+        await anotherTab.close();
+        await dates.click();
+        await frame.getByRole('tab', { name: 'Milestones', exact: true }).and(frame.locator('[aria-selected=true]')).waitFor();
+        assert.equal(await frame.locator('.wiki-first-tab-previews').count(), 0);
+      }
+      await context.close();
+    } finally {
+      release();
+    }
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  report.fixture = await exit;
+  report.fixtureErrors = errors();
+  assert.equal(report.fixture.code, 0, report.fixtureErrors);
+  await writeFile(join(output, 'preview.json'), JSON.stringify(report, null, 2));
+}

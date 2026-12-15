@@ -303,6 +303,11 @@ class WikiFrameViews:
                     ON settings.page_id=:page AND settings.section=sections.name
                 WHERE sections.name NOT IN ('Open questions','Notes')
             """
+        else:
+            sections = f"""
+                SELECT sections.*,coalesce(settings.kind,'sentences') AS kind FROM ({sections}) sections
+                LEFT JOIN knowledge_page_views settings ON settings.page_id=:page AND settings.section=sections.name
+            """
         sql = 'SELECT * FROM (' + sections + ')'
         if 'cursor' in args:
             first, name = args['cursor']
