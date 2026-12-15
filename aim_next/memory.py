@@ -140,6 +140,8 @@ class Memory(MemoryTransfers):
         version = db.execute("SELECT version FROM memory_notebooks WHERE scope_kind=? AND scope_id=?",
                              (scope["kind"], scope["id"])).fetchone()[0]
         self._change(db, scope["kind"], scope["id"], "memory", item_id, revision)
+        if revision > 1:
+            self._signal_wiki_photo_notes(db, item_id, revision)
         return {"item_id": item_id, "owner_scope": scope, "revision": revision,
                 "source_ref": {"kind": "memory", "id": item_id, "revision": revision}, "notebook_version": version}, [
                     {"kind": "memory", "id": item_id, "version": revision},

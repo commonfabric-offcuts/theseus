@@ -1816,13 +1816,22 @@ def main():
                         answer = {"origin": reader_server.origin}
                     elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_setup":
                         from wiki_research_home_1028 import research_home_fixture
-                        answer = research_home_fixture(command, store, path, actor, sources[0]["id"])
+                        answer = research_home_fixture(command, store, path, actor, sources[0]["id"],
+                                                       concept_details=request.get("concept_details", False),
+                                                       opening_contested=request.get("opening_contested", False))
                     elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_questions":
                         batch = request["batch"]
                         answer = command("knowledge.wiki_questions", f"1142-questions-{batch}",
                                          {"questions": [f"Survey question {batch}-{index}?"
                                                         for index in range(request["count"])]},
                                          {"wiki_id": request["wiki"]})
+                    elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_concept_move_intro":
+                        section = request["section"]
+                        fact = request["intro"]
+                        assert section in ("What it is", "About")
+                        answer = command("knowledge.place", "1029-move-" + section, {
+                            "page_id": request["page"], "field": "Definition", "section": section,
+                        }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})["result"]
                     elif "--wiki-research-home-fixture" in sys.argv and request["method"] == "wiki_research_home_rename":
                         target = {"wiki_id": request["wiki"]}
                         revision = store().view(actor, "knowledge_wiki", target)["topic_revision"]
@@ -1858,6 +1867,10 @@ def main():
                         from fixtures.wiki_frame import setup
                         answer = setup(request, command=command, store=store, path=path, actor=actor,
                                        published=published, on_team=on_team, wiki_document_fact=wiki_document_fact)
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_photos":
+                        from fixtures.wiki_photos import photos_fixture
+                        answer = photos_fixture(request, command=command, actor=actor, published=published,
+                                                wiki_document_fact=wiki_document_fact)
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_refresh_name_row":
                         fact = command("knowledge.add", "wiki-create-refresh-fact", {
                             "subject": "Routine", "words": "Milo usually naps in the morning.", "sources": [],

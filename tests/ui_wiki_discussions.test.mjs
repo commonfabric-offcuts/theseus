@@ -192,6 +192,7 @@ test('a refresh keeps the selected discussion section beyond the loaded section 
     paintTabs: () => assert.fail('An incomplete page did not remove the selected section'),
     paintDiscussionMarksAfterPress: () => {},
     footer: { read: async () => {} },
+    pagePhotos: { available: false, read: async () => {} },
     refreshOffer: async () => {},
     loadSection: async () => {},
   };
@@ -200,6 +201,35 @@ test('a refresh keeps the selected discussion section beyond the loaded section 
   }));
   assert.equal(frame.section, 'Later notes');
   assert.deepEqual(frame.sections, ['About', 'Later notes']);
+});
+
+test('a refresh keeps Photos selected if it became available while the page picture was updating', async () => {
+  const page = { id: 'page-1' };
+  const pictureRead = Promise.withResolvers();
+  const pictureReady = Promise.withResolvers();
+  const frame = {
+    page, pageId: page.id, wiki: { id: 'wiki-1' },
+    pageAbort: new AbortController(), section: 'About', sectionPages: 1, sections: ['About'],
+    active: () => true,
+    pagePhotos: { available: false, read: async () => {} },
+    pagePicture: { update: () => { pictureRead.resolve(); return pictureReady.promise; } },
+    paintDiscussionMarksAfterPress: () => {},
+    footer: { read: async () => {} },
+    refreshOffer: async () => {},
+    defaultSection: () => 'About',
+    closeFact: () => {},
+    loadSection: async () => {},
+  };
+  const refresh = WikiPageFrame.prototype.refreshPage.call(frame, async () => ({
+    page, items: [{ name: 'About' }], next_cursor: null,
+  }));
+  await pictureRead.promise;
+  frame.pagePhotos.available = true;
+  frame.section = 'Photos';
+  pictureReady.resolve();
+  await refresh;
+  assert.equal(frame.section, 'Photos');
+  assert.deepEqual(frame.sections, ['About']);
 });
 
 test('a discussion reports unread messages only when their cards intersect the visible document', async () => {
