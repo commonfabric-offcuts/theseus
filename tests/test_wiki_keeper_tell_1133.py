@@ -97,6 +97,23 @@ class WikiKeeperTellCase(AgentVerbCase):
         self.assertIsNone(self.wiki_view()["wiki"]["keeper_tell"])
         self.rejected(self.tell(), "INVALID_RECIPIENT")
 
+    def test_research_home_ask_delivers_again_only_after_the_previous_tell_was_read(self):
+        first = self.committed(self.tell())["keeper_tell"]
+        still_waiting = self.committed(self.tell(ask_again=True))
+        self.assertEqual(still_waiting["keeper_tell"], first)
+        self.assertFalse(still_waiting["changed"])
+
+        self.source({"kind": "message", "id": first["message_id"]}, actor="agent-a")
+        self.assertEqual(self.committed(self.tell())["keeper_tell"], first)
+        asked = self.tell(op="research-home-ask", keeper_id="agent-a", ask_again=True)
+        second = self.committed(asked)["keeper_tell"]
+        self.assertNotEqual(second["message_id"], first["message_id"])
+        self.assert_tell(second, "agent-a")
+        self.assertEqual(self.tell(op="research-home-ask", keeper_id="agent-a", ask_again=True), asked)
+        self.assertEqual(self.committed(self.tell(ask_again=True))["keeper_tell"], second)
+        self.assertEqual(self.sql("SELECT count(*) FROM message_data_subjects WHERE kind='wiki' AND ref=?",
+                                  (self.target["wiki_id"],)), [(2,)])
+
     def test_setup_keeper_change_waits_for_questions_and_notifies_the_current_keeper(self):
         wiki = self.committed(self.command("wiki.create", {
             "name": "New survey", "purpose": "learns", "keeper_id": "agent-a", "defer_keeper_tell": True,

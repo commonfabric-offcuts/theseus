@@ -57,7 +57,7 @@ try {
   await page.getByRole('button', { name: 'Pier project', exact: true }).click();
   assert.deepEqual(report.modules, []);
   const frame = page.locator('.wiki-page-frame');
-  await frame.getByRole('button', { name: /^Supplier comparison/ }).click();
+  await frame.getByRole('link', { name: /^Supplier comparison/ }).click();
   const quotes = frame.getByRole('tab', { name: 'Quotes' });
   await quotes.click();
   const grid = frame.getByRole('table');
@@ -105,7 +105,7 @@ try {
   assert.equal(await renamedVendor.evaluate(button => button === document.activeElement), true);
   await renamedVendor.press('Enter');
   await frame.getByRole('heading', { name: 'Cedar Toolworks', exact: true }).waitFor();
-  await frame.getByRole('button', { name: /^Supplier comparison/ }).click();
+  await frame.getByRole('link', { name: /^Supplier comparison/ }).click();
   await quotes.click();
 
   const research = frame.getByRole('button', { name: '✦ Research with ' + agent.name + '…', exact: true });

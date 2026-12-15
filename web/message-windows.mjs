@@ -64,6 +64,7 @@ export class MessageWindows {
     this.coverTearouts = new Map();
     this.coverSheets = new WeakMap();
     this.unrestored = new Map();
+    this.pendingScrollLines = new Set();
     this.listeners = new AbortController();
     const options = { signal: this.listeners.signal };
     for (const surface of [list, layer]) surface.addEventListener('pointerdown', event => this.press(event), options);
@@ -345,6 +346,7 @@ export class MessageWindows {
       index.panel.remove();
     }
     this.windows.clear(); this.moved.clear();
+    this.pendingScrollLines.clear();
   }
 
   suspend() {
@@ -404,6 +406,7 @@ export class MessageWindows {
     this.readFrame = this.win.requestAnimationFrame(() => {
       this.readFrame = 0;
       if (this.current() && !this.gesture?.active) {
+        this.syncSizedScrollLines();
         this.read();
         this.cross?.readShown();
       }
@@ -668,13 +671,13 @@ export class MessageWindows {
       place = { x: point.x - clamp(grabX, 12, box.width - 12), y: point.y - grabY };
     }
     place ??= this.beside(rect ?? this.list.getBoundingClientRect(), box, index, fromPanel, readComposer());
-    this.position(index, place.x, place.y, true);
+    this.position(index, place.x, place.y, true, box);
     this.sync();
     this.layout();
     if (!saved && !point && avoidComposer) {
       const settledBox = index.panel.getBoundingClientRect();
       const settled = this.beside(rect ?? this.list.getBoundingClientRect(), settledBox, index, fromPanel, readComposer());
-      this.position(index, settled.x, settled.y, true);
+      this.position(index, settled.x, settled.y, true, settledBox);
     }
     this.front(index);
     if (!point || save) this.save();
@@ -746,7 +749,7 @@ export class MessageWindows {
     back.onclick = () => this.close(key, true);
     line.append(jump, back);
     index.line = line;
-    const anchor = rect ?? sheet.getBoundingClientRect();
+    const anchor = saved ? null : rect ?? sheet.getBoundingClientRect();
     this.add(index);
     sheet.replaceWith(line);
     body.prepend(sheet);
@@ -1105,6 +1108,7 @@ export class MessageWindows {
     const index = this.windows.get(id);
     if (!index) return;
     this.windows.delete(id);
+    this.pendingScrollLines.delete(index.body);
     index.interactionLayout?.stop();
     index.stopFlowSizes?.();
     if (index.remote) this.cross?.closed(index);
@@ -1537,7 +1541,20 @@ export class MessageWindows {
     // intrinsic height changes, without losing the person's chosen height.
     if (!index.folded && index.height !== null) index.panel.style.setProperty('--message-window-height', index.height + 'px');
     else index.panel.style.removeProperty('--message-window-height');
-    this.syncScrollLine(index.body);
+    if (index.remote) this.syncScrollLine(index.body);
+    else this.pendingScrollLines.add(index.body);
+  }
+
+  syncSizedScrollLines() {
+    // Sizing may clamp the scroll offset. Read the settled bodies together
+    // before painting their separators so restoring several windows does
+    // not force a layout after each resize.
+    const lines = [];
+    for (const body of this.pendingScrollLines) {
+      lines.push([body.parentElement, body.scrollTop > 0]);
+    }
+    this.pendingScrollLines.clear();
+    for (const [panel, scrolled] of lines) panel.toggleAttribute('data-window-scrolled', scrolled);
   }
 
   syncScrollLine(body) {

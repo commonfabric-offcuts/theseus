@@ -192,6 +192,41 @@ class TeamPreview(TeamCase):
                                            {"workspace_id": "w1"}, {"workspace_revision": version}))["agent"]["id"]
         self.sql("UPDATE hosted_seats SET end_state='ended',end_by='owner',end_ms=?,end_version=1 WHERE agent_id=?", (now, ended))
 
+    def agent_card_messages(self):
+        now = int(time.time() * 1000)
+        def ask(words, offset, topic="t1"):
+            return self.post(words, ms=now + offset, actor="agent-a", topic=topic, intent="ask", addressees=["owner"],
+                             ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                 "actor_id": "owner", "text": words, "options": ["Tonight", "Wait for morning"],
+                                 "default": "Tonight", "reason": None,
+                             }]})
+        first_words = "Could you check the first update?"
+        first = self.post(first_words, ms=now - 6000, actor="agent-a", intent="ask", addressees=["owner"],
+                          ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                              "actor_id": "owner", "text": first_words, "options": [], "default": None,
+                              "reason": "A written reply is needed.",
+                          }]})
+        preview = self.post("Draft proof for the carry", ms=now - 5500, actor="agent-a")
+        cover = self.store.view("agent-a", "dossier_cover", {"message_id": preview})
+        self.committed(self.command("stack.cover", {"payload": {
+            "kind": "preview", "message_id": preview, "text": "Review the draft proof",
+        }}, {"message_id": preview}, {"cover_revision": cover["cover_revision"]}, actor="owner"))
+        oldest = ask("Could you read the older note?", -5000, "build-topic")
+        permission = "May I take the release lock for 20 minutes?"
+        other = self.post(permission, ms=now - 4000, actor="agent-a", topic="build-topic", intent="ask",
+                          addressees=["owner"], go_ahead=True,
+                          ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                              "actor_id": "owner", "text": permission, "options": [],
+                              "default": None, "reason": "Go ahead.",
+                          }]})
+        latest_ask = ask("Ship the carry tonight, or wait for the morning run? " +
+                         "Mmmmmmmmmmm Wmmmmmmmmmm Mmmmmmmmmmm " * 6, -3000)
+        latest = self.post("The carry passed both browsers and waits for Audit.", ms=now - 2000, actor="agent-a")
+        outside = self.post("Moved the station transfer into its own topic.", ms=now - 1000,
+                            actor="agent-a", topic="build-topic")
+        return {"newest_ask": latest_ask, "other_ask": other, "oldest_ask": oldest, "first_ask": first, "preview": preview,
+                "latest": latest, "other_latest": outside}
+
     def prepare_long_card_copy(self):
         commits = ("a11edc42" + "a" * 32, "1ff10753" + "b" * 32, "3467c029" + "c" * 32)
         for index in range(len(commits)):
@@ -1042,6 +1077,12 @@ def main():
                     member = bool(case.sql("SELECT 1 FROM workspace_members WHERE workspace_id='setup-extra' AND actor_id=?", (actor,)))
                     enabled = bool(case.sql("SELECT enabled FROM actors WHERE id=?", (actor,))[0][0])
                     answer = {"seat": seat["seat"], "prompt": prompt["prompt"], "roles": roles, "member": member, "enabled": enabled}
+                elif request["method"] == "agent-card-messages-1185":
+                    answer = case.agent_card_messages()
+                elif request["method"] == "agent-card-withdraw-1185":
+                    for identity in request["asks"]:
+                        case.committed(case.command("message.withdraw", target={"message_id": identity}, actor="agent-a"))
+                    answer = None
                 elif request["method"] == "topic-author-post":
                     identity = case.post("The next build is ready to check.", ms=int(time.time() * 1000),
                                          actor="agent-a", addressees=["owner"], intent="tell")
