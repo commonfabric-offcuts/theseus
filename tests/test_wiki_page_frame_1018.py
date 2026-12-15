@@ -202,6 +202,28 @@ class WikiPageFrameCase(ReaderCase):
         self.rejected(view('agent-a', 'knowledge_page_discussion_counts', dict(args, page_id=another)),
                       'FORBIDDEN')
 
+    def test_disputed_fact_discussion_refresh_and_feed_destination(self):
+        wiki = self.make_wiki('Harbor Field Guide')
+        page = self.make_page('t1', 'Harbor')
+        self.put_pages(wiki, [page])
+        fact = self.add_fact('t1', page, 'About', 2)
+        self.committed(self.command('knowledge.mark_wrong', target={'fact_id': fact}, expected={'fact_revision': 2}))
+        view = self.store.view
+        args = {'wiki_id': wiki, 'page_id': page}
+        counts = dict(args, refs=[fact])
+        self.assertEqual(view('agent-a', 'knowledge_page_discussion_counts', counts)['counts'], {})
+        self.committed(self.command('message.post', {
+            'body': 'Checking the disputed record', 'subjects': [{'kind': 'fact', 'ref': fact}],
+        }, {'topic_id': 't1'}))
+        page_read = view('agent-a', 'knowledge_page', dict(args, disputed=True, discussions=True))
+        self.assertEqual({item['fact_id']: item['thread_count'] for item in page_read['items']}, {fact: 1})
+        refresh = view('agent-a', 'knowledge_page_discussion_counts', dict(counts, disputed=True))
+        self.assertEqual(refresh.get('counts'), {fact: 1}, refresh)
+        destination = view('agent-a', 'knowledge_subject_destination', {
+            'topic_id': 't1', 'kind': 'fact', 'ref': fact,
+        })['destination']
+        self.assertEqual((destination['page_id'], destination['fact_id']), (page, fact))
+
     def test_sections_page_in_first_use_order_and_filter_current_facts(self):
         wiki = self.make_wiki('Harbor Field Guide')
         page = self.make_page('t1', 'Harbor')

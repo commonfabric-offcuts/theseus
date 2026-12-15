@@ -1365,7 +1365,8 @@ data draft independent.
 
 `knowledge_page_discussion_counts` takes `wiki_id`, `page_id`, and up to
 50 requested fact IDs in `refs`. It returns `page_id` and a `counts` map for
-the current facts placed on the readable page. A readable fact with no
+the current facts placed on the readable page. Set `disputed: true` to
+include disputed placements as in `knowledge_page`. A readable fact with no
 threads returns zero. Unplaced, retired, and unrelated facts are omitted.
 The Wiki uses this view to refresh visible badges after a topic change,
 including rows loaded through More facts. An open discussion refreshes
@@ -1378,8 +1379,9 @@ dossier counts on the returned page of facts. A named `fact_id` can land
 an exact row beyond the first section page. Discussion messages are read
 on demand, one bounded page at a time. A Feed chip resolves its current
 Wiki destination only on activation through `knowledge_subject_destination`
-with `topic_id`, `kind` and `ref`. Core resolves the current fact placement
-or the indexed facts sourced to a file, and returns only a readable Wiki,
+with `topic_id`, `kind` and `ref`. Core resolves the current or disputed
+placement for a fact chip, or the indexed current facts sourced to a
+file, and returns only a readable Wiki,
 page, and section. An unavailable placement has no Wiki destination.
 
 ## Wiki page pictures

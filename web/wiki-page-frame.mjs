@@ -1534,6 +1534,7 @@ export class WikiPageFrame {
         const countedAt = this.discussions.nextCountRead();
         const answer = await read('knowledge_page_discussion_counts', {
           wiki_id: this.wiki.id, page_id: pageId, refs: refs.slice(start, start + batchSize),
+          ...(!home && { disputed: true }),
         });
         if (answer.page_id !== pageId || !await this.canPaintWikiList(list, current, keeper)) return;
         for (const [ref, count] of Object.entries(answer.counts)) {
