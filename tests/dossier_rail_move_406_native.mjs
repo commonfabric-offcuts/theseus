@@ -434,6 +434,10 @@ try {
     assert.equal(await section(distant).count(), 0);
     await moveUnloadedAndUndo(distant, longTopic, 'up');
     await moveUnloadedAndUndo(distant, longTopic, 'down');
+    await row(distant).evaluate(button => button.focus({ preventScroll: true, focusVisible: true }));
+    await page.keyboard.press('Shift');
+    assert.equal(await rail.locator('button[data-open-dossier]:focus-visible').count(), 1,
+      'a Dock row has keyboard focus before the live reply, including after phone taps');
     const heldOrder = await order();
     const refreshed = page.waitForResponse(async response =>
       new URL(response.url()).pathname === '/api/view' &&
