@@ -1,3 +1,4 @@
+import { discussionMark, paintDiscussionMark } from './discussion-mark.mjs';
 import { closeOnOutsidePress } from './dismiss.mjs';
 import { waitTotal, waitWords } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
@@ -135,7 +136,8 @@ export class TopicHeaderBar {
       this.knowledgeBadge = this.make('span', 'topic-knowledge-count');
       this.knowledgeBadge.hidden = true;
       this.knowledgeTab.prepend(glyph('knowledge', this.doc, 16));
-      this.knowledgeTab.append(this.knowledgeBadge);
+      this.knowledgeUnread = discussionMark(this.doc);
+      this.knowledgeTab.append(this.knowledgeBadge, this.knowledgeUnread);
       this.knowledgeTab.setAttribute('role', 'tab');
       this.knowledgeTab.setAttribute('aria-controls', 'topic-knowledge');
     }
@@ -419,6 +421,13 @@ export class TopicHeaderBar {
     if (!this.knowledgeBadge) return;
     this.knowledgeBadge.textContent = value?.toLocaleString() ?? '';
     this.knowledgeBadge.hidden = value == null;
+  }
+
+  setKnowledgeUnread(value) {
+    if (!this.knowledgeUnread) return;
+    const words = paintDiscussionMark(this.knowledgeUnread, value);
+    if (words) this.knowledgeTab.setAttribute('aria-label', 'Knowledge, ' + words);
+    else this.knowledgeTab.removeAttribute('aria-label');
   }
 
   async openWait() {

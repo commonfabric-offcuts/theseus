@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 
 from . import message_edit, whispers
-from .contract import LIMITS, Refusal, _bounded_page, _identifier, _page_size
+from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _page_size
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .removal import ACTIVE
 from .stacks import _LATEST_STACK_JOIN, dossier_members
+from .topic_reading import ADDRESSED, SUBSCRIBED
 
 
 DATA_KINDS = ("fact", "page", "file", "wiki")
@@ -98,8 +99,16 @@ def feed_fields(item):
 
 _MATCH_FROM = """
     FROM message_data_subjects s INDEXED BY message_data_subject_ref
-    CROSS JOIN messages m ON m.id=s.message_id AND m.topic_id=:topic
+    CROSS JOIN messages m ON m.id=s.message_id
 """
+# A fact's tag stays in its original outcome. A move changes the message's
+# topic, so check readability there before admitting a tagged message as a seed.
+_FACT_TOPIC_READABLE = (
+    "EXISTS (SELECT 1 FROM topics t CROSS JOIN workspaces w ON w.id=t.workspace_id"
+    " WHERE t.id={message}.topic_id AND t.workspace_id={tag}.workspace_id AND " + READABLE + ")"
+)
+_FACT_TOPIC_ACCESS = " AND " + _FACT_TOPIC_READABLE.format(message="m", tag="s")
+_SUBJECT_TOPIC = " AND m.topic_id=:topic"
 _VISIBLE_MATCH = whispers.VISIBLE + " AND " + ACTIVE + """
       AND (:held_after IS NULL OR NOT EXISTS (
           SELECT 1 FROM message_edit_sessions h WHERE h.message_id=m.id
@@ -116,7 +125,7 @@ _PARENT = (
 # Feed, following both natural replies and the current dossier joins.
 _COUNT_THREADS = (
     "WITH RECURSIVE ancestors(id,parent) AS ("
-    "SELECT m.id,p.id" + _MATCH_FROM + _PARENT + _MATCH_WHERE
+    "SELECT m.id,p.id" + _MATCH_FROM + _PARENT + _MATCH_WHERE + "{scope}"
     + " UNION SELECT m.id,p.id FROM ancestors a CROSS JOIN messages m ON m.id=a.parent"
     + _PARENT + ") SELECT count(*) FROM ancestors WHERE parent IS NULL"
 )
@@ -124,25 +133,216 @@ _COUNT_THREADS = (
 # A bounded set of verified subjects seeds indexed lookups. Carry the
 # subject through recursion so roots shared by different subjects each count.
 _BATCH_THREADS = (
-    "WITH RECURSIVE subjects(ref,topic_id) AS ({subjects}), ancestors(ref,id,parent) AS ("
+    "WITH RECURSIVE subjects(ref) AS ({subjects}), ancestors(ref,id,parent) AS ("
     "SELECT hit.ref,m.id,p.id FROM subjects hit"
     " CROSS JOIN message_data_subjects s INDEXED BY message_data_subject_ref"
-    " CROSS JOIN messages m ON m.id=s.message_id AND m.topic_id=hit.topic_id"
+    " CROSS JOIN messages m ON m.id=s.message_id"
     + _PARENT
-    + " WHERE s.workspace_id=:workspace AND s.kind=:kind AND s.ref=hit.ref AND " + _VISIBLE_MATCH
+    + " WHERE s.workspace_id=:workspace AND s.kind=:kind AND s.ref=hit.ref AND " + _VISIBLE_MATCH + "{scope}"
     + " UNION SELECT a.ref,m.id,p.id FROM ancestors a CROSS JOIN messages m ON m.id=a.parent"
     + _PARENT + ") SELECT ref,count(*) FROM ancestors WHERE parent IS NULL GROUP BY ref"
 )
-_FILE_THREAD_COUNTS = _BATCH_THREADS.format(subjects="SELECT value,:topic FROM json_each(:refs)")
-_FACT_THREAD_COUNTS = _BATCH_THREADS.format(
-    subjects="SELECT f.id,f.topic_id FROM json_each(:refs) hit"
-             " CROSS JOIN knowledge_facts f ON f.id=hit.value AND f.workspace_id=:workspace")
+_FILE_REFS = "SELECT value AS ref FROM json_each(:refs)"
+_FACT_REFS = (
+    "SELECT f.id AS ref FROM json_each(:refs) hit"
+    " CROSS JOIN knowledge_facts f ON f.id=hit.value AND f.workspace_id=:workspace"
+)
+_FILE_THREAD_COUNTS = _BATCH_THREADS.format(subjects=_FILE_REFS, scope=_SUBJECT_TOPIC)
+_FACT_THREAD_COUNTS = _BATCH_THREADS.format(subjects=_FACT_REFS, scope=_FACT_TOPIC_ACCESS)
+
+_DISCUSSION_VISIBLE = _VISIBLE_MATCH + """
+    AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)
+"""
+_SUBJECT_MEMBERS = dossier_members("SELECT m.id" + _MATCH_FROM + _MATCH_WHERE + "{scope}")
+_BATCH_MESSAGE_COUNTS = dossier_members(
+    "SELECT m.id,hit.ref FROM ({subjects}) hit"
+    " CROSS JOIN message_data_subjects s INDEXED BY message_data_subject_ref"
+    " CROSS JOIN messages m ON m.id=s.message_id"
+    " WHERE s.workspace_id=:workspace AND s.kind=:kind AND s.ref=hit.ref AND " + _VISIBLE_MATCH + "{scope}",
+    carried=("ref",),
+) + (
+    " SELECT member.ref,count(*) FROM members member CROSS JOIN messages m ON m.id=member.id"
+    " WHERE " + _DISCUSSION_VISIBLE + " GROUP BY member.ref"
+)
 
 _MESSAGE_PAGE = (
-    dossier_members("SELECT m.id" + _MATCH_FROM + _MATCH_WHERE)
-    + " SELECT m.id AS message_id,m.seq,m.author_id,m.sent_ms," + message_edit.revision("m")
+    _SUBJECT_MEMBERS
+    + " SELECT m.id AS message_id,m.topic_id,m.seq,m.author_id,m.sent_ms," + message_edit.revision("m")
     + " AS revision," + message_edit.words("m", chars=240, plain=True) + " AS excerpt"
-    + " FROM members member CROSS JOIN messages m ON m.id=member.id WHERE " + _VISIBLE_MATCH
+    + " FROM members member CROSS JOIN messages m ON m.id=member.id WHERE {visibility}"
+)
+
+# Start at the reader's pending deliveries, then walk up the same reply and
+# join links that seed the discussion's downward walk. A tagged ancestor is
+# enough to find an untagged reply. Participation follows the containing
+# dossier, including a starter whose opening predates the subject tag.
+_OWN_PARTICIPATION = (
+    "EXISTS (" + dossier_members("SELECT root.seed_id")
+    + " SELECT 1 FROM members member CROSS JOIN messages m ON m.id=member.id"
+    + " WHERE m.author_id=:actor AND " + _DISCUSSION_VISIBLE + ")"
+)
+_UNREAD_TAGS = """
+WITH RECURSIVE
+    topic_scope(id) AS ({topics}),
+    groups(topic_id,group_id) AS (
+        SELECT scope.id,g.id FROM topic_scope scope
+        CROSS JOIN delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1
+        WHERE g.topic_id=scope.id AND g.pending_count>0 AND """ + SUBSCRIBED.replace("?", ":actor") + """
+        UNION ALL
+        SELECT scope.id,g.id FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1
+        CROSS JOIN topic_scope scope
+        WHERE g.pending_count>0 AND """ + ADDRESSED.replace("?", ":actor") + """
+    ),
+    pending(id,addressed) AS (
+        SELECT DISTINCT m.id,
+            (m.private_to=:actor OR EXISTS (SELECT 1 FROM message_addressees a
+                WHERE a.topic_id=m.topic_id AND a.actor_id=:actor AND a.seq=m.seq)
+             OR EXISTS (SELECT 1 FROM messages reply_to WHERE reply_to.id=m.reply_to
+                AND reply_to.author_id=:actor))
+        FROM groups eligible
+        CROSS JOIN deliveries d INDEXED BY pending_group_topic_deliveries
+            ON d.group_id=eligible.group_id AND d.topic_id=eligible.topic_id AND d.state='pending'
+        CROSS JOIN messages m ON m.id=d.message_id AND m.topic_id=eligible.topic_id
+        WHERE d.recipient_id=:actor AND d.answer_id IS NULL AND d.request_id IS NULL AND d.retraction_id IS NULL
+          AND m.author_id<>:actor AND """ + _DISCUSSION_VISIBLE + """
+    ),
+    ancestors(message_id,seed_id,parent_id,addressed) AS (
+        SELECT m.id,m.id,p.id,arrival.addressed FROM pending arrival CROSS JOIN messages m ON m.id=arrival.id
+        """ + _PARENT + """
+        UNION
+        SELECT a.message_id,m.id,p.id,a.addressed FROM ancestors a CROSS JOIN messages m ON m.id=a.parent_id
+        """ + _PARENT + """
+    ),
+    candidates AS MATERIALIZED (
+        SELECT a.message_id,tag.kind,tag.ref,tag.workspace_id,seed.topic_id,
+               CASE WHEN a.addressed OR seed.author_id=:actor THEN 1 ELSE 0 END AS addressed
+        FROM ancestors a
+        CROSS JOIN message_data_subjects tag ON tag.message_id=a.seed_id
+        CROSS JOIN messages seed ON seed.id=a.seed_id
+        WHERE ({subjects}) AND """ + _VISIBLE_MATCH.replace("m.", "seed.") + """
+          AND (tag.kind<>'fact' OR """ + _FACT_TOPIC_READABLE.format(message="seed", tag="tag") + """)
+    ),
+    roots AS MATERIALIZED (
+        SELECT DISTINCT root.message_id,root.seed_id
+        FROM ancestors root JOIN candidates c ON c.message_id=root.message_id
+        WHERE root.parent_id IS NULL AND NOT c.addressed
+    ),
+    participating AS MATERIALIZED (
+        SELECT root.seed_id FROM (SELECT DISTINCT seed_id FROM roots) root
+        WHERE """ + _OWN_PARTICIPATION + """
+    ),
+    tags AS (
+        SELECT c.message_id,c.kind,c.ref,c.workspace_id,c.topic_id FROM candidates c
+        WHERE c.addressed OR c.message_id IN (
+            SELECT root.message_id FROM roots root WHERE root.seed_id IN (SELECT seed_id FROM participating)
+        )
+    )
+"""
+_UNREAD_SUBJECTS = "tag.workspace_id=:workspace AND tag.kind=:kind AND tag.ref IN (SELECT value FROM json_each(:refs))"
+# The subject index locates where each fact discussion lives now. Unread
+# deliveries are keyed by the current topic, even after a move.
+_FACT_DISCUSSION_TOPICS = (
+    "SELECT DISTINCT m.topic_id FROM (" + _FACT_REFS + ") hit"
+    " CROSS JOIN message_data_subjects s INDEXED BY message_data_subject_ref"
+    " CROSS JOIN messages m ON m.id=s.message_id"
+    " WHERE s.workspace_id=:workspace AND s.kind='fact' AND s.ref=hit.ref" + _FACT_TOPIC_ACCESS
+)
+_UNREAD_TOPICS = {"file": "SELECT :topic", "fact": _FACT_DISCUSSION_TOPICS}
+_UNREAD_BY_REF = {
+    kind: _UNREAD_TAGS.format(topics=topics, subjects=_UNREAD_SUBJECTS)
+    + " SELECT ref,count(DISTINCT message_id) FROM tags GROUP BY ref"
+    for kind, topics in _UNREAD_TOPICS.items()
+}
+_UNREAD_MESSAGES = {
+    kind: _UNREAD_TAGS.format(
+        topics=topics, subjects="tag.workspace_id=:workspace AND tag.kind=:kind AND tag.ref=:ref",
+    ) + " SELECT DISTINCT message_id FROM tags"
+    for kind, topics in _UNREAD_TOPICS.items()
+}
+
+_PAGE_ADMITTED = """
+    p.state='current' AND EXISTS (
+        SELECT 1 FROM workspaces w WHERE w.id=p.workspace_id AND
+            (w.owner_id=:actor OR EXISTS (SELECT 1 FROM workspace_members member
+             WHERE member.workspace_id=w.id AND member.actor_id=:actor)))
+"""
+_WIKI_ADMITTED = _WORKSPACE_ACCESS.replace("s.workspace_id", "k.workspace_id")
+# A page can include facts from another topic, and a Wiki can include pages
+# from another outcome. Check active pending groups in the page outcomes
+# without enumerating their topics or scanning each page's fact history.
+_PENDING_TOPICS = """
+    WITH workspace_scope(id) AS MATERIALIZED ({workspaces})
+    SELECT t.id FROM delivery_groups g INDEXED BY eligible_groups
+    CROSS JOIN topics t ON t.id=g.topic_id
+    WHERE EXISTS (SELECT 1 FROM workspace_scope)
+      AND g.recipient_id=:actor AND g.active=1 AND g.pending_count>0 AND g.kind='subscription'
+      AND t.workspace_id IN (SELECT id FROM workspace_scope)
+    UNION
+    SELECT t.id FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1
+    CROSS JOIN deliveries d INDEXED BY pending_group_deliveries ON d.group_id=g.id AND d.state='pending'
+    CROSS JOIN topics t ON t.id=d.topic_id
+    WHERE EXISTS (SELECT 1 FROM workspace_scope) AND g.pending_count>0 AND
+""" + ADDRESSED.replace("?", ":actor") + """
+      AND t.workspace_id IN (SELECT id FROM workspace_scope)
+"""
+_WIKI_WORKSPACES = """
+    SELECT DISTINCT p.workspace_id FROM knowledge_wikis k INDEXED BY knowledge_wiki_topic
+    CROSS JOIN knowledge_wiki_pages member ON member.wiki_id=k.id
+    CROSS JOIN knowledge_pages p ON p.id=member.page_id
+    WHERE k.topic_id=:topic AND k.state='current' AND
+""" + _WIKI_ADMITTED + " AND " + _PAGE_ADMITTED
+_WIKI_TOPICS = _PENDING_TOPICS.format(workspaces=_WIKI_WORKSPACES)
+_FACT_TAGS = """
+    FROM tags s CROSS JOIN knowledge_facts f ON f.id=s.ref
+        AND f.workspace_id=s.workspace_id AND f.state='current'
+    CROSS JOIN knowledge_pages p ON p.id=f.about AND p.workspace_id=f.workspace_id
+"""
+_WIKI_TAGS = (
+    _FACT_TAGS + """
+    CROSS JOIN knowledge_wiki_pages member INDEXED BY knowledge_wiki_pages_page ON member.page_id=p.id
+    CROSS JOIN knowledge_wikis k ON k.id=member.wiki_id AND k.state='current'
+    WHERE s.kind='fact' AND k.topic_id=:topic AND """ + _PAGE_ADMITTED + " AND " + _WIKI_ADMITTED
+)
+_MARK_REFS = " IN (SELECT value FROM json_each(:refs))"
+_WIKI_UNREAD = _UNREAD_TAGS.format(
+    topics=_PENDING_TOPICS.format(workspaces=_WIKI_WORKSPACES + " AND k.id" + _MARK_REFS),
+    subjects="tag.kind='fact'",
+) + (
+    " SELECT k.id,count(DISTINCT s.message_id)" + _WIKI_TAGS + " AND k.id" + _MARK_REFS + " GROUP BY k.id"
+)
+_CONTENTS_UNREAD = _UNREAD_TAGS.format(
+    topics=_PENDING_TOPICS.format(workspaces=(
+        "SELECT p.workspace_id FROM knowledge_wiki_pages member"
+        " CROSS JOIN knowledge_pages p ON p.id=member.page_id"
+        " WHERE member.wiki_id=:wiki AND p.id" + _MARK_REFS + " AND " + _PAGE_ADMITTED
+    )),
+    subjects="tag.kind='fact'",
+) + (
+    " SELECT p.id,count(DISTINCT s.message_id)" + _FACT_TAGS
+    + " CROSS JOIN knowledge_wiki_pages member ON member.wiki_id=:wiki AND member.page_id=p.id"
+    + " WHERE p.id" + _MARK_REFS + " AND " + _PAGE_ADMITTED + " GROUP BY p.id"
+)
+_SECTIONS_UNREAD = _UNREAD_TAGS.format(
+    topics=_PENDING_TOPICS.format(workspaces="SELECT :workspace"), subjects="tag.kind='fact'",
+) + (
+    " SELECT coalesce(f.section,'About'),count(DISTINCT s.message_id)" + _FACT_TAGS
+    + " WHERE p.id=:page AND coalesce(f.section,'About')" + _MARK_REFS + " GROUP BY coalesce(f.section,'About')"
+)
+_LINKED_WIKI_FILE = """
+    EXISTS (SELECT 1 FROM knowledge_sources source INDEXED BY knowledge_source_ref
+        CROSS JOIN knowledge_facts f ON f.id=source.fact_id AND f.state='current' AND f.topic_id=s.topic_id
+        CROSS JOIN knowledge_pages p ON p.id=f.about AND p.workspace_id=f.workspace_id
+        CROSS JOIN knowledge_wiki_pages member INDEXED BY knowledge_wiki_pages_page ON member.page_id=p.id
+        CROSS JOIN knowledge_wikis k ON k.id=member.wiki_id AND k.state='current'
+        WHERE source.kind='file' AND source.ref=s.ref AND k.topic_id=:topic
+          AND """ + _PAGE_ADMITTED + " AND " + _WIKI_ADMITTED + ")"
+_KNOWLEDGE_UNREAD = _UNREAD_TAGS.format(
+    topics="SELECT :topic UNION SELECT id FROM (" + _WIKI_TOPICS + ")", subjects="tag.kind IN ('fact','file')",
+) + (
+    " SELECT count(*) FROM (SELECT s.message_id" + _WIKI_TAGS
+    + " UNION SELECT s.message_id FROM (SELECT tags.*,0 AS public_file FROM tags) s"
+    " WHERE s.kind='file' AND (s.topic_id=:topic OR " + _LINKED_WIKI_FILE + ")"
+    " AND (" + _FILE_LABEL + ") IS NOT NULL)"
 )
 
 
@@ -174,6 +374,52 @@ def fact_thread_counts(db, actor, workspace, facts):
                                                      refs=json.dumps(facts), held_after=_held_after())))
 
 
+def discussion_counts(db, actor, topic, workspace, kind, refs):
+    """Message and unread totals for subjects already admitted by the caller."""
+    if not refs:
+        return {}, {}
+    params = dict(actor=actor, topic=topic, workspace=workspace, kind=kind,
+                  refs=json.dumps(refs), held_after=_held_after())
+    subjects = _FACT_REFS if kind == "fact" else _FILE_REFS
+    scope = _FACT_TOPIC_ACCESS if kind == "fact" else _SUBJECT_TOPIC
+    messages = dict(db.execute(_BATCH_MESSAGE_COUNTS.format(subjects=subjects, scope=scope), params))
+    unread = dict(db.execute(_UNREAD_BY_REF[kind], params)) if messages else {}
+    return messages, unread
+
+
+def knowledge_unread(db, actor, topic):
+    params = dict(actor=actor, topic=topic["id"], workspace=topic["workspace_id"], held_after=_held_after())
+    # Avoid preparing the recursive count on topic open unless an eligible
+    # group and somewhere to display a discussion both exist.
+    possible = db.execute(
+        "SELECT EXISTS (SELECT 1 FROM delivery_groups INDEXED BY eligible_groups"
+        " WHERE recipient_id=:actor AND active=1 AND pending_count>0)"
+        " AND (EXISTS (SELECT 1 FROM knowledge_wikis INDEXED BY knowledge_wiki_topic"
+        " WHERE topic_id=:topic AND state='current') OR EXISTS (SELECT 1 FROM message_data_subjects s"
+        " INDEXED BY message_data_subject_ref WHERE s.workspace_id=:workspace AND s.kind='file'))", params,
+    ).fetchone()[0]
+    return db.execute(_KNOWLEDGE_UNREAD, params).fetchone()[0] if possible else 0
+
+
+def wiki_unread(db, actor, topic, refs):
+    if not refs:
+        return {}
+    return dict(db.execute(_WIKI_UNREAD, dict(actor=actor, topic=topic, refs=json.dumps(refs), held_after=_held_after())))
+
+
+def contents_unread(db, actor, wiki, refs):
+    if not refs:
+        return {}
+    return dict(db.execute(_CONTENTS_UNREAD, dict(actor=actor, wiki=wiki, refs=json.dumps(refs), held_after=_held_after())))
+
+
+def sections_unread(db, actor, page, refs):
+    if not refs:
+        return {}
+    return dict(db.execute(_SECTIONS_UNREAD, dict(actor=actor, workspace=page["workspace_id"], page=page["id"],
+                                                refs=json.dumps(refs), held_after=_held_after())))
+
+
 class DataSubjectMessages:
     def _view_knowledge_subject_counts(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))
@@ -191,7 +437,9 @@ class DataSubjectMessages:
         if readable:
             params["refs"] = json.dumps(readable)
             counts.update(db.execute(_FILE_THREAD_COUNTS, params))
-        return {"instance_id": self.instance_id, "topic_id": topic["id"], "kind": "file", "counts": counts}
+        messages, unread = discussion_counts(db, actor, topic["id"], topic["workspace_id"], "file", readable)
+        return {"instance_id": self.instance_id, "topic_id": topic["id"], "kind": "file", "counts": counts,
+                "message_counts": {ref: messages.get(ref, 0) for ref in readable}, "unread_counts": unread}
 
     def _view_knowledge_subject_destination(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))
@@ -222,8 +470,17 @@ class DataSubjectMessages:
         params = dict(actor=actor, topic=topic["id"], workspace=topic["workspace_id"], kind=kind, ref=ref,
                       held_after=_held_after(), limit=limit + 1)
         answer = {"instance_id": self.instance_id, "topic_id": topic["id"], "kind": kind, "ref": ref}
+        scope = _FACT_TOPIC_ACCESS if kind == "fact" else _SUBJECT_TOPIC
+        discussion = kind in DATA_DRAFT_KINDS
+        params["refs"] = json.dumps([ref])
+        unread = {row[0] for row in db.execute(_UNREAD_MESSAGES[kind], params)} if discussion else set()
         if before is None:
-            answer["thread_count"] = db.execute(_COUNT_THREADS, params).fetchone()[0]
+            answer["thread_count"] = db.execute(_COUNT_THREADS.format(scope=scope), params).fetchone()[0]
+            if discussion:
+                answer["message_count"] = db.execute(
+                    _SUBJECT_MEMBERS.format(scope=scope) + " SELECT count(*) FROM members member"
+                    " CROSS JOIN messages m ON m.id=member.id WHERE " + _DISCUSSION_VISIBLE, params).fetchone()[0]
+                answer["unread_count"] = len(unread)
         if isinstance(before, str):
             # A previously opened page can still finish its ID-ordered walk.
             params["before_id"] = before
@@ -235,11 +492,15 @@ class DataSubjectMessages:
             if before is not None:
                 params["before_seq"], params["before_id"] = before
                 order = " AND (m.seq,m.id)<(:before_seq,:before_id)" + order
-        rows = db.execute(_MESSAGE_PAGE + order + " LIMIT :limit", params).fetchall()
+        visibility = _DISCUSSION_VISIBLE if discussion else _VISIBLE_MATCH
+        rows = db.execute(_MESSAGE_PAGE.format(scope=scope, visibility=visibility) + order + " LIMIT :limit",
+                          params).fetchall()
 
         def project(row):
             item = dict(row)
             item["excerpt"] = message_edit.mark(row["message_id"], row["revision"], row["excerpt"])
+            if discussion:
+                item["unread"] = row["message_id"] in unread
             return item
 
         return _bounded_page(answer, rows, limit, project, cursor_key)
