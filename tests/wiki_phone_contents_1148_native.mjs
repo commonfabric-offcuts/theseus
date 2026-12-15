@@ -15,7 +15,7 @@ let browser;
 try {
   const { origin, actor } = await control({ method: 'ready' });
   const { wiki, project_name: projectName } = await control({
-    method: 'wiki_frame_setup', second_wiki: true, discussions: true,
+    method: 'wiki_frame_setup', second_wiki: true, discussions: true, records_contents: true,
   });
   const contents = await control({ method: 'agent_view', actor, name: 'knowledge_wiki_contents', args: { wiki_id: wiki } });
   const project = contents.items.find(item => item.name === projectName);
@@ -28,7 +28,7 @@ try {
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   if (output) await mkdir(output, { recursive: true });
 
-  const open = async (width, mobile) => {
+  const open = async (width, mobile, name = 'Harbor Field Guide Learns', count = 6) => {
     const page = await browser.newPage({ viewport: { width, height: 844 }, colorScheme: scheme,
       hasTouch: mobile, isMobile: mobile });
     const reads = [];
@@ -42,10 +42,11 @@ try {
     await page.locator('body[data-ready=true]').waitFor();
     assert.deepEqual(reads.filter(name => name.startsWith('knowledge_')), []);
     await page.getByRole('tab', { name: /^Knowledge/ }).click();
-    await page.getByRole('button', { name: 'Harbor Field Guide Learns', exact: true }).click();
+    await page.getByRole('button', { name, exact: true }).click();
     const frame = page.locator('.wiki-page-frame');
     const rail = frame.getByRole('complementary', { name: 'Wiki Contents' });
-    await rail.locator('.wiki-contents-count').filter({ hasText: /^6$/ }).waitFor({ state: 'attached' });
+    await rail.locator('.wiki-contents-count').filter({ hasText: new RegExp('^' + count + '$') })
+      .waitFor({ state: 'attached' });
     return { page, rail, frame, reads };
   };
 
@@ -221,9 +222,11 @@ try {
   await page.getByRole('button', { name: 'Harbor Archive', exact: true }).tap();
   await frame.getByRole('heading', { name: 'Harbor Archive', exact: true }).waitFor();
   const archiveToggle = rail.getByRole('button', { name: 'Contents · 0', exact: true });
-  assert.equal(await archiveToggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(await list.isVisible(), false);
+  assert.equal(await archiveToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await list.isVisible(), true);
   const empty = rail.getByText('No pages in this wiki yet.', { exact: true });
+  assert.equal(await empty.isVisible(), true);
+  await archiveToggle.tap();
   assert.equal(await empty.isVisible(), false);
   await archiveToggle.tap();
   await empty.waitFor();
@@ -243,6 +246,62 @@ try {
   await desktop.page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await desktop.rail.getByRole('button', { name: /^Contents/ }).getAttribute('aria-expanded'), 'true');
   assert.equal(await result.isVisible(), true);
+  await desktop.page.close();
+
+  for (const width of [320, 390]) {
+    const name = 'Records with 8 pages';
+    const small = await open(width, true, name, 8);
+    const disclosure = small.rail.getByRole('button', { name: /^Contents · 8/ });
+    const smallList = small.rail.locator('.wiki-contents-list');
+    const record = small.rail.getByRole('link', { name: /^Record 1\b/ });
+    const front = small.frame.getByRole('heading', { name, exact: true });
+    const recordHeading = small.frame.getByRole('heading', { name: 'Record 1 in 8', exact: true });
+
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true', 'eight-page Records front page opens');
+    await record.waitFor();
+    if (output) await small.page.screenshot({ path: join(output, 'records-front-' + width + '.png') });
+    await record.tap();
+    await recordHeading.waitFor();
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+    await smallList.waitFor({ state: 'hidden' });
+    if (output) await small.page.screenshot({ path: join(output, 'records-page-' + width + '.png') });
+    await small.page.goBack();
+    await front.waitFor();
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true', 'returning to the front reopens Contents');
+
+    await disclosure.tap();
+    await smallList.waitFor({ state: 'hidden' });
+    await small.page.goForward();
+    await recordHeading.waitFor();
+    await small.page.goBack();
+    await front.waitFor();
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'false', 'front page remembers a manual close');
+    await smallList.waitFor({ state: 'hidden' });
+    await disclosure.tap();
+    await record.tap();
+    await recordHeading.waitFor();
+    await disclosure.tap();
+    await small.rail.getByRole('link', { name, exact: true }).tap();
+    await front.waitFor();
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true', 'manually reopening restores the front default');
+    await small.page.close();
+  }
+
+  const large = await open(390, true, 'Records with 9 pages', 9);
+  assert.equal(await large.rail.getByRole('button', { name: /^Contents · 9/ }).getAttribute('aria-expanded'), 'false');
+  assert.equal(await large.rail.locator('.wiki-contents-list').isVisible(), false);
+  if (output) await large.page.screenshot({ path: join(output, 'records-large-390.png') });
+  await large.page.close();
+
+  for (const [width, mobile, expanded] of [[760, false, 'true'], [761, true, 'false']]) {
+    const boundary = await open(width, mobile, 'Records with 8 pages', 8);
+    assert.equal(await boundary.rail.getByRole('button', { name: /^Contents · 8/ }).getAttribute('aria-expanded'), expanded);
+    await boundary.page.close();
+  }
+  const desktopRecords = await open(1280, false, 'Records with 8 pages', 8);
+  assert.equal(await desktopRecords.rail.getByRole('button', { name: /^Contents/ }).isVisible(), false);
+  assert.equal(await desktopRecords.rail.locator('.wiki-contents-list').isVisible(), true);
+  await desktopRecords.page.close();
   assert.deepEqual(pageErrors, []);
   console.log(engine, look, scheme, 'phone Contents and desktop rail pass');
 } finally {

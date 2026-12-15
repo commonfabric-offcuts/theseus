@@ -419,7 +419,10 @@ export class TopicKnowledge {
       const loaded = await frame.loadContents(null, null, timing);
       if (pageId && frame.active() && !frame.pageId && !frame.proposalOpening && current()) {
         await frame.openPage(pageId, true, null, null, undefined, request, timing);
-      } else if (!pageId && !home && loaded && current()) finishPaint(timing, 'wiki_content_dom');
+      } else if (!pageId && !home && loaded && current()) {
+        frame.openSmallRecordsContents();
+        finishPaint(timing, 'wiki_content_dom');
+      }
     } finally {
       if (!home) settle();
     }

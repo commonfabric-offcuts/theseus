@@ -33,7 +33,8 @@ const kinds = {
 };
 const day = 24 * 60 * 60 * 1000;
 const styles = new WeakMap();
-const compactContentsMedia = '(max-width: 760px), (pointer: coarse)';
+const narrowContentsMedia = '(max-width: 760px)';
+const compactContentsMedia = narrowContentsMedia + ', (pointer: coarse)';
 const sharedPageTellHint = 'Tell is unavailable for pages from another topic.';
 const viewRenderers = {
   checklist: () => import('./wiki-checklist-view.mjs'),
@@ -86,6 +87,7 @@ export class WikiPageFrame {
       beginWikiChoice, rememberPage, parentCurrent, onArchive, onRestore });
     this.doc = host.ownerDocument;
     this.contents = new Map();
+    this.frontContentsClosed = false;
     this.questionRows = new Map();
     this.pageId = null;
     this.abort = new AbortController();
@@ -114,8 +116,11 @@ export class WikiPageFrame {
     newPage.append(this.node('span', 'wiki-contents-clipped', ' New page'));
     newPage.title = 'New page';
     this.newPageButton = newPage;
-    this.contentsToggle = this.button('', () => this.setContentsOpen(
-      !this.rail.hasAttribute('data-contents-open')), 'wiki-control wiki-contents-toggle');
+    this.contentsToggle = this.button('', () => {
+      const open = !this.rail.hasAttribute('data-contents-open');
+      if (this.isRecordsOverview()) this.frontContentsClosed = !open;
+      this.setContentsOpen(open);
+    }, 'wiki-control wiki-contents-toggle');
     this.contentsToggle.setAttribute('aria-expanded', 'false');
     this.contentsToggle.setAttribute('aria-controls', contentsPanel.id);
     const caret = this.node('span', 'wiki-contents-caret', '⌄');
@@ -442,6 +447,15 @@ export class WikiPageFrame {
 
   compactContents() { return this.doc.defaultView.matchMedia(compactContentsMedia).matches; }
 
+  isRecordsOverview() {
+    return this.wiki.purpose === 'keeps' && Boolean(this.pageBody.querySelector('.wiki-overview-header'));
+  }
+
+  openSmallRecordsContents() {
+    if (this.isRecordsOverview() && !this.frontContentsClosed && this.pageCount != null && this.pageCount <= 8 &&
+        this.doc.defaultView.matchMedia(narrowContentsMedia).matches) this.setContentsOpen(true);
+  }
+
   paintContentsStatus(content, recovery = false) {
     this.contentsStatus.toggleAttribute('data-recovery', recovery);
     this.contentsStatus.replaceChildren(content);
@@ -715,6 +729,7 @@ export class WikiPageFrame {
     if (!request?.retry) this.closePhoneContents();
     this.closePage();
     this.showOverview(timing);
+    if (!request?.retry) this.openSmallRecordsContents();
     if (!this.search.query) this.paintContents();
     this.pageBody.querySelector('.wiki-page-title')?.focus({ preventScroll: true });
     this.rememberPage?.(undefined, explicit);
