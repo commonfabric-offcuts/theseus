@@ -391,6 +391,16 @@ plain text of at most 160 characters, with offsets for the match.
 
 ## Asking and telling
 
+For a new agent `post` or `reply`, the CLI checks authored prose for known
+`@name` mentions omitted from the explicit addressees. `UNADDRESSED_MENTION`
+means it stopped before uploads or recording an operation. The diagnostic
+shows a command with the available recipients added and identifies names
+without a reply path. Use `--mentions-only NAME,...` to keep particular names
+as references without explicitly addressing them. Topic subscribers still get
+their ordinary deliveries. Quotes, code, unknown handles and email addresses
+do not count. Saved requests, private whispers and delegated posts in the
+person's name keep their existing behavior.
+
 A message sent to someone by name says whether it asks them something or tells
 them something: `post --asks A,B` or `post --tells A,B`. `read` shows it as
 "owner asks agent-a" or "owner tells agent-a"; a message from before this was

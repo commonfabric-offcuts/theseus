@@ -26,6 +26,7 @@ from .profile import ProfileError, load_profile
 from .store import StoreOpenError
 from .health import report_lines
 from . import agent_tldr, topic_open_timing
+from .addressing import prose_mention_tokens
 
 
 class InvalidRequest(ValueError):
@@ -197,9 +198,9 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| link-add OUTCOME URL [--title TITLE] | link-rename OUTCOME URL TITLE | link-remove OUTCOME URL "
          "| folder new|move|undo-move|alias|unalias|rename|delete OUTCOME ... "
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ | --dossier ROOT [--before SEQ]] [--limit N] "
-         "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
+         "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--mentions-only NAME,...] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
          "| research-agent OUTCOME (AGENT | --clear) [--operation ID] "
-         "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
+         "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--mentions-only NAME,...] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--closes TEXT] [--open-answer REASON | --ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
          "| archive-dossier ROOT --for READER --request MESSAGE [--operation ID] | thumb MESSAGE [--off] | react MESSAGE EMOJI [--off] [--operation ID] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N [--attach FILE]... TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
@@ -385,6 +386,7 @@ def _parser(verbs_out=None):
         post.add_argument("--open-answer", metavar="REASON", help="ask a person for an answer they need to write themselves")
         post.add_argument("--ask-wait", help="literal ask_wait JSON with options or a reason for an open answer")
         post.add_argument("--tells")
+        post.add_argument("--mentions-only", metavar="NAME,...", help="keep these @names as references without adding recipients")
         post.add_argument("--no-decision", metavar="REASON", help="why a Tell that looks like a choice is informational")
         post.add_argument("--to")
         post.add_argument("--part", action="store_true")
@@ -959,6 +961,13 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         result = _attempt(code, message, retryable)
         self.out.raw(result)
         self.fail(result["error"])
+
+    def refuse_with_advice(self, code, lines):
+        self.out.raw(_attempt(code, "\n".join(lines)))
+        self.out.problem(code + ": " + lines[0])
+        for line in lines[1:]:
+            self.out.problem(line)
+        raise Failed(2)
 
     # Commands ----------------------------------------------------------------
 
@@ -2100,6 +2109,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 options.go_ahead = False
         if options.asks is not None and options.go_ahead is None:
             self.refuse("GO_AHEAD_REQUIRED", "An Ask explicitly chooses --go-ahead or --no-go-ahead; nothing was sent")
+        if not saved_request and not options.mail_delivery and not getattr(options, "for_actor", None):
+            self.check_post_mentions(args["body"], addressees)
         self.reply_choice(args)
         if options.attach and options.reply_to and self.view("capabilities", {})["actor_kind"] == "agent":
             # Refuse invalid passage requests before publishing attachment bytes.
@@ -2168,6 +2179,107 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         self.post_cover_hint(result["message_id"], args["body"], sending_at)
         self.post_edit_hint({"message_id": result["message_id"]})
 
+    def check_post_mentions(self, body, addressees):
+        if "@" not in body:
+            return
+        exceptions = _names(self.options.mentions_only or "")
+        named = set(addressees) | set(exceptions) | {self.actor}
+        tokens = list(dict.fromkeys(
+            token for token in prose_mention_tokens(body)
+            if 0 < len(token) <= 200 and token not in named
+        ))
+        if not tokens or self.mention_read("capabilities", {})["actor_kind"] != "agent":
+            return
+        lookup = self.mention_read("topic_mention_recipients",
+                                   {"topic_id": self.options.topic, "tokens": tokens, "excluded": sorted(named)})
+        missing = {actor["id"]: actor for actor in lookup["actors"]}
+        if not missing:
+            return
+        options = self.options
+        flag = "--decide" if options.decide is not None else "--asks" if options.asks is not None else "--tells"
+        reachable, references, notes = [], [], []
+        for identity, actor in missing.items():
+            if not actor["reachable"]:
+                notes.append("@%s cannot be reached in this topic." % identity)
+            elif flag == "--decide" and actor["kind"] != "human":
+                notes.append("@%s can receive a separate Tell. --decide takes people." % identity)
+            else:
+                reachable.append(identity)
+                continue
+            references.append(identity)
+        adds_human = flag == "--asks" and any(missing[identity]["kind"] == "human" for identity in reachable)
+        update_wait = adds_human and options.ask_wait is not None
+        add_choices = adds_human and options.ask_wait is None and not (
+            options.option or options.go_ahead or options.open_answer is not None)
+        if update_wait:
+            notes.append("Replace UPDATED_JSON with your wait and a question row for each added person.")
+        if add_choices:
+            notes.append("Fill in the two --option values and the --default for the people you are adding.")
+        if lookup["more"] or len(addressees) + len(reachable) > LIMITS["recipients"]:
+            notes.append("Split the writing into messages within the recipient limit before sending.")
+        command = self.mention_example(flag, addressees + reachable, exceptions + references,
+                                       update_wait=update_wait, add_choices=add_choices)
+        self.refuse_with_advice("UNADDRESSED_MENTION", [
+            "Nothing was sent. These names are missing from the recipients: "
+            + ", ".join("@" + identity for identity in missing) + ".",
+            *notes,
+            "To address the reachable names, use the same writing on stdin:",
+            command,
+            "Use --mentions-only NAME,... for names you intend as references.",
+        ])
+
+    def mention_read(self, name, args):
+        # These checks are only part of constructing the send, not extra JSON output.
+        result = self.store.view(self.actor, name, args)
+        if "error" in result:
+            error = result["error"]
+            self.refuse(error["code"], error["message"], error.get("retryable", False))
+        return result
+
+    def mention_example(self, flag, recipients, exceptions, *, update_wait, add_choices):
+        options = self.options
+        target = options.message if options.verb == "reply" else options.topic
+        command = ["aim-next"]
+
+        def include(option, value):
+            if value.startswith("-"):
+                command.append(option + "=" + value)
+            else:
+                command.extend((option, value))
+
+        if options.broker is not None:
+            include("--broker", options.broker)
+        else:
+            include("--profile", options.profile)
+        outbox = options.outbox_after or options.outbox
+        if outbox is not None:
+            include("--outbox", outbox)
+        if options.json_after or options.json:
+            command.append("--json")
+        command.extend((options.verb, target))
+        if recipients:
+            include(flag, ",".join(recipients))
+        if exceptions:
+            include("--mentions-only", ",".join(exceptions))
+        for field in ("reply_to", "divergence_reason", "quote", "quote_revision", "quote_start", "quote_end",
+                      "without_quote", "no_tldr", "exchange", "continues", "default", "open_answer",
+                      "ask_wait", "no_decision", "subject", "blocks", "operation"):
+            value = getattr(options, field)
+            if field == "ask_wait" and update_wait:
+                value = "UPDATED_JSON"
+            if value is not None and (field != "reply_to" or options.verb != "reply"):
+                include("--" + field.replace("_", "-"), str(value))
+        for field in ("option", "closes", "attach"):
+            for value in getattr(options, field):
+                include("--" + field, value)
+        if add_choices:
+            command.extend(("--option", "", "--option", "", "--default", ""))
+        if options.go_ahead is not None:
+            command.append("--go-ahead" if options.go_ahead else "--no-go-ahead")
+        if options.part:
+            command.append("--part")
+        return shlex.join(command + ["-"])
+
     def refuse_ask_choices(self, people, body):
         starts_with = "Not sent. Give %s something to press." % ", ".join(people)
         lines = [starts_with]
@@ -2191,11 +2303,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             "The person can always press Other… and write their own answer.",
             'Use --open-answer "REASON" when only the person can supply the answer, such as a name or number.',
         ])
-        self.out.raw(_attempt("CHOICES_NEEDED", "\n".join(lines)))
-        self.out.problem("CHOICES_NEEDED: " + lines[0])
-        for line in lines[1:]:
-            self.out.problem(line)
-        raise Failed(2)
+        self.refuse_with_advice("CHOICES_NEEDED", lines)
 
     def choice_advisory(self, body, ask_wait):
         # Core accepts this metadata only on public agent Asks to people.

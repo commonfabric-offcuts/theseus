@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-"""Post-publication membership advice; never a routing or membership write (1020)."""
+"""Read-only mention and membership advice for agent and page publications."""
 
 import json
 import re
 
-from .contract import Refusal, _identifier, _page_size, _prefix, organises
+from .addressing import resolve_mention_tokens, topic_members
+from .contract import LIMITS, Refusal, _identifier, _page_size, _prefix, organises
 from .delegation import submission_author
 from .invite import name_key
 from .retirement_undo import FINALIZED_AGENT
@@ -46,6 +47,42 @@ def resolve(db, token, *, source_message=None, recorded_addressees=()):
 
 
 class MentionReach:
+    def _view_topic_mention_recipients(self, db, actor, args):
+        topic = self._topic(db, actor, args.get("topic_id"))
+        tokens, excluded = args.get("tokens"), args.get("excluded")
+        for names in (tokens, excluded):
+            if not isinstance(names, list) or len(names) > LIMITS["body_utf8_bytes"] // 2 or sum(
+                    len(_identifier(name, "mention name").encode("utf-8")) + 1
+                    for name in names) > LIMITS["body_utf8_bytes"]:
+                raise Refusal("INVALID_ARGUMENT", "Mention names exceed the writing limit")
+        excluded = set(excluded) | {actor}
+        members = {identity: (name, kind) for identity, name, kind in topic_members(db, topic["id"], actor, with_kind=True)}
+        for identity in {topic["owner_id"], topic["creator_id"]} - members.keys() - {actor}:
+            entry = db.execute("SELECT name,kind FROM actors WHERE id=? AND enabled=1", (identity,)).fetchone()
+            if entry is not None:
+                members[identity] = (entry["name"], entry["kind"])
+        local = resolve_mention_tokens(tokens, ((identity, name) for identity, (name, _) in members.items()))
+        outside_tokens = list(dict.fromkeys(token for token in tokens if token not in local and token not in excluded))
+        # An exact registered ID can be diagnosed even if it has no reply path.
+        # Walk the supplied names once and seek their primary keys. Name aliases
+        # are intentionally matched inside the scoped roster.
+        limit = LIMITS["page_max"]
+        outside = dict(db.execute(
+            "SELECT a.id,a.kind FROM json_each(?) names CROSS JOIN actors a ON a.id=names.value "
+            "WHERE a.enabled=1 LIMIT ?", (json.dumps(outside_tokens), limit + 1)))
+        result = {}
+        for token in tokens:
+            identity = local.get(token, token)
+            if identity in excluded or identity in result:
+                continue
+            if identity in members:
+                result[identity] = dict(id=identity, kind=members[identity][1], reachable=True)
+            elif token in outside:
+                result[identity] = dict(id=identity, kind=outside[token], reachable=False)
+            if len(result) > limit:
+                break
+        return {"instance_id": self.instance_id, "actors": list(result.values())[:limit], "more": len(result) > limit}
+
     def _view_submission_mention_reach(self, db, actor, args):
         row, snapshot = self._submission(db, actor, args.get('submission_id'))
         receipt = db.execute('SELECT outcome FROM operations WHERE actor_id=? AND id=?',
