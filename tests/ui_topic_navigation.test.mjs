@@ -66,6 +66,7 @@ test('Wiki links and unread-answer landings keep separate addresses', () => {
 });
 
 test('A Wiki section link preserves a long section label and confirms the containing page', async () => {
+  const address = href => new URL(href, 'https://wiki.invalid/');
   const label = 'Harbor works '.repeat(24).trim() + ' · Repairs & records';
   const page = topicWikiTarget('t-harbor', 'wiki-harbor', 'kp-pier');
   const section = { ...page, wikiSection: label };
