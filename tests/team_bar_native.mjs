@@ -166,12 +166,13 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       await until(async () => !await shown(p), 'Done still closes after dragging');
       await p.close();
     });
-    await check(`${prefix} item 643 read-only Team ${tag}`, async () => {
-      const elsewhere = await control({ method: 'elsewhere_ask', operation_id: `item-643-readonly-${tag}`, body: 'Read-only Team fixture', tell: true });
+    await check(`${prefix} item 643 ordinary topic reader ${tag}`, async () => {
+      const elsewhere = await control({ method: 'elsewhere_ask', operation_id: `item-643-readonly-${tag}`, body: 'Ordinary topic reader fixture', tell: true });
       const p = await page(`item-643-${tag}-readonly`, null, true, { url: `${facts.origin}/?topic=${elsewhere.topic_id}`, beforeNavigate: setup });
-      await until(() => p.evaluate(`Boolean(document.querySelector('#participants .person-pill'))`), 'read-only Team drawn');
+      await until(() => p.evaluate(`Boolean(document.querySelector('#participants .person-pill'))`), 'ordinary topic roster drawn');
       await shot(p, `item-643-${tag}-readonly`);
-      assert.equal(await p.evaluate(`Boolean(document.querySelector('${opener}'))`), false, 'a reader cannot add people');
+      assert.equal(await p.evaluate(`Boolean(document.querySelector('${opener}'))`), true, 'a reader can add people');
+      assert.equal(await p.evaluate(`Boolean(document.querySelector('#participants .pill-remove'))`), false, 'a reader has no Remove control');
       assert.equal(await shown(p), false);
       assert.deepEqual(await fit(p), { sideways: false, out: [], small: [] }, `${tag}: fitTolerancePx=${fitTolerancePx} CSS px for page edges and 44px touch targets`);
       await p.close();
