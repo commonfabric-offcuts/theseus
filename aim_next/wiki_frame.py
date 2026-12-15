@@ -145,6 +145,16 @@ class WikiFrameViews:
 
     def _view_knowledge_wiki_sections(self, db, actor, args):
         page = self._wiki_frame_page(db, actor, args.get('wiki_id'), args.get('page_id'))
+        delete_preview = args.get('delete_preview', False)
+        if type(delete_preview) is not bool:
+            raise Refusal('INVALID_ARGUMENT', 'Delete preview must be true or false')
+        if delete_preview:
+            count = db.execute(
+                "SELECT count(*) FROM knowledge_facts INDEXED BY knowledge_page_facts "
+                "WHERE about=? AND workspace_id=? AND state='current' AND kind='fact'",
+                (page['id'], page['workspace_id']),
+            ).fetchone()[0]
+            return {'instance_id': self.instance_id, 'page': {'id': page['id']}, 'fact_count': count}
         limit = _page_size(args)
         disputed = args.get('disputed', False)
         if type(disputed) is not bool:
@@ -176,6 +186,9 @@ class WikiFrameViews:
         topic_title = db.execute("SELECT title FROM topics WHERE id=?", (page['topic_id'],)).fetchone()
         answer = {'instance_id': self.instance_id, 'page': dict(page, topic_title=topic_title['title'])}
         if not overview and 'cursor' not in args:
+            answer['page'].update(page_revision=self._wiki_page_revision(db, page),
+                                  can_edit=not self._closed(db, page['workspace_id']),
+                                  description=self._page_description(db, page))
             answer.update(self._page_picture(db, actor, page, args['wiki_id']))
 
         def project(row):

@@ -6,7 +6,7 @@
   color: var(--knowledge-ink);
 }
 
-.wiki-page-body[data-research-overview] > .wiki-page-title {
+.wiki-page-body[data-research-overview] > .wiki-overview-header > .wiki-page-title {
   margin-block: .45rem 0;
   color: var(--knowledge-muted);
   font: 600 17px / 1.4 var(--knowledge-serif);
