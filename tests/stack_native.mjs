@@ -7918,15 +7918,13 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // Theseus refuses shows its name and no picture.
   await check('reading thumbnails a message\'s images show in its card on the topic page and in a dossier, the right rail\'s size, named, each read through its message; the Reader keeps Open, and no image, a file and a folded row are unchanged', async () => {
     const topic = 'card-thumbs';
-    const seeds = [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Which view do we keep?',
-        divergence_reason: 'The thumbnail fixture has its own dossier.' }],
+    const seeds = [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Which view do we keep?' }],
       ['two', { sender: 'aim-ux', join: true, reply_to: 'root', addressees: [facts.actor], body: 'These two, in this order.', attachments: [{ name: 'palette.png', image: 'palette.png' }, { name: 'one.jpg', image: 'one.jpg' }] }],
       ['plain', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'No picture here.' }],
       ['file', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The notes.', attachments: [{ name: 'notes.txt', text: 'Plain notes.' }] }],
       ['folded', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'Folded, with a picture.', attachments: [{ name: 'one.png', image: 'one.png' }] }],
       ['last', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The latest word.', read: true }],
-      ['single', { sender: other, addressees: [facts.actor], body: 'A screenshot on its own.',
-        divergence_reason: 'A standalone card for the thumbnail fixture.', attachments: [{ name: 'screen.png', image: 'screen.png' }], read: true }]];
+      ['single', { sender: other, addressees: [facts.actor], body: 'A screenshot on its own.', attachments: [{ name: 'screen.png', image: 'screen.png' }], read: true }]];
     const ids = await seed(topic, seeds);
     await dossierFold(topic, ids.folded);
     // The fixture names each image after the message it came with (its seed's place): which message carries which.
@@ -7941,12 +7939,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       for(const [key,id] of Object.entries(ids)){const c=document.querySelector('#messages .message-card[data-id="'+id+'"]'),s=c?.querySelector(':scope > .card-images');
         out[key]=s&&s.getClientRects().length?[...s.children].map(h=>{const b=h.getBoundingClientRect(),i=h.querySelector(':scope > img'),cb=c.getBoundingClientRect();
           return {name:h.getAttribute('aria-label'),title:h.title,role:h.getAttribute('role'),square:Math.abs(b.width-b.height)<=${THUMB_SQUARE_PX},size:Math.abs(b.width-parseFloat(getComputedStyle(document.documentElement).fontSize)*4.2)<=${THUMB_SIZE_PX},
-            natural: Boolean(i && i.naturalWidth && Math.abs(b.width-i.naturalWidth)<1 && Math.abs(b.height-i.naturalHeight)<1),
             picture:Boolean(i&&!i.hidden&&i.naturalWidth>0),words:[...h.querySelectorAll(':scope > .card-image-name')].filter(n=>n.getClientRects().length).map(n=>n.textContent).join(''),inCard:b.left>=cb.left-${THUMB_EDGE_PX}&&b.right<=cb.right+${THUMB_EDGE_PX}}}):null}
       return {thumbs:out,rail:Math.round(parseFloat(getComputedStyle(document.documentElement).fontSize)*4.2*10)/10,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
-    const image = (name, rail, picture = true, natural = false) => ({ name: `Image: ${name}`, title: name, role: 'group', square: !natural, size: !natural, natural, picture, words: picture ? '' : name, inCard: true });
+    const image = (name, rail, picture = true) => ({ name: `Image: ${name}`, title: name, role: 'group', square: true, size: true, picture, words: picture ? '' : name, inCard: true });
     const want = (rail, refused = false) => ({ thumbs: { root: null, two: [image('palette.png', rail), image('one.jpg', rail)], plain: null, file: null, folded: null, last: null,
-      single: [image('screen.png', rail, !refused, !refused)] }, rail, sideways: false });
+      single: [image('screen.png', rail, !refused)] }, rail, sideways: false });
     for (const device of Object.keys(DEVICES)) {
       const p = await open(`${topic}-${device}`, device, topic, ids.root, READS);
       await dossierOpen(p, device, ids.root);
