@@ -144,6 +144,7 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
       problems.push(`Signal to ${name}: ${retry}${uncertain}.`);
     }
   }
+  problems.push(...(answer.connector_sign_in ?? []));
   // Agents that cannot be woken, grouped by when their failures began and why.
   const failing = agents.filter(agent => agent.failing).sort((a, b) => (a.failing.since_ms ?? 0) - (b.failing.since_ms ?? 0));
   const groups = [];
