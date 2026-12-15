@@ -39,7 +39,7 @@ function nearBottom(withWindow = false) {
     activeWritingPlace: () => null,
     readingFeedTop: () => 0, cardRead: () => false, revisionOf: item => item?.revision ?? 1, newAbove: new Set(), newAboveButton: null, getComputedStyle: () => ({ fontSize: '16px' }),
     readingGesture: 1, messageWindows: null, forYouWindow: { place: () => { placements++; } }, anchorHold: null, listEndHold: null, roomy: null,
-    stackState: () => ({ arrivalFolds: new Map() }), entries: () => [], captureRecordFolds: () => null,
+    stackState: () => ({ arrivalFolds: new Map() }), entries: () => [], captureRecordFolds: () => null, holdVisibleReplyPlaces() {},
     drawn: () => true, requestAnimationFrame: callback => frames.push(callback),
     $: name => ({ messages: list, main,
       'inline-composer': { getBoundingClientRect: () => ({ top: 1100 }) } })[name],

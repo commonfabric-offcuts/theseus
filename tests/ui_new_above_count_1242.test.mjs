@@ -31,7 +31,12 @@ function fixture() {
   const writing = { text: 'Exact draft', selection: [2, 5] }; doc.activeElement = writing;
   const desktopTopicBar = { get visible() { return !!flags.pinned; },
     bar: { getBoundingClientRect: () => ({ bottom: 48 }) } };
-  const ports = { desktopTopicBar, feedViewportTop: () => 48, messageWindows: null, document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
+  const window = { scrollY: 200, scrollTo({ top }) {
+    for (const entry of list.children) entry.top += window.scrollY - top;
+    window.scrollY = top;
+    scrolls++;
+  } };
+  const ports = { desktopTopicBar, feedViewportTop: () => 48, messageWindows: null, window, document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
     authorityReviewPending: () => flags.authority, topic: { id: 'topic' }, topicAgents: null, bootstrap: { actor: 'viewer' },
     cardIn: entry => entry, drawnRevision: () => 1, revisionOf: () => 1,
     views: { messages: records, runOf: () => 0, sighted() {} }, seenRanges, halfShown, atMiddle, unreadLandingBusy: false, readThrough: { seen: (...args) => { reports.push(args); return Promise.resolve(null); } }, registry: {}, laidOut: true, review: { open: false }, messageEntries: entries, anchorHold: null,
@@ -51,7 +56,7 @@ function fixture() {
     list.append(entry); entries.set(id, entry); records.set(id, { id, seq: Number(entry.dataset.seq), topic_id: 'topic', author_id: 'outside', ...extra });
     api.offers.add(id); return entry;
   };
-  return { api, doc, list, main, records, entries, flags, writing, add, halfShown, atMiddle, reports,
+  return { api, doc, list, main, window, records, entries, flags, writing, add, halfShown, atMiddle, reports,
     counts: () => ({ columnReads, geometryReads, released, remembered, scrolls, noteReads }) };
 }
 
@@ -92,7 +97,7 @@ test('1242 failed focus, stale source and out-of-view activation retain the offe
     const entry = f.add('arrival'); f.api.paintNewAbove();
     if (fault === 'focus') entry.focus = () => {};
     if (fault === 'source') entry.focus = () => { f.records.set('arrival', { ...f.records.get('arrival') }); };
-    if (fault === 'landing') entry.scrollIntoView = () => { entry.top = -10; };
+    if (fault === 'landing') f.window.scrollTo = () => { entry.top = -10; };
     f.api.pill().activate();
     assert.equal(f.api.offers.has('arrival'), true, fault);
   }
