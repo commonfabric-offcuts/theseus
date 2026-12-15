@@ -598,6 +598,7 @@
     display: block;
     grid-area: 1 / 2;
     min-inline-size: 0;
+    white-space: normal;
   }
   .wiki-contents-toggle-label { white-space: nowrap; }
   .wiki-contents-toggle-marks { display: inline-flex; gap: .3rem; align-items: center; pointer-events: none; }
