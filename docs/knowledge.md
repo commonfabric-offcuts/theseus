@@ -169,8 +169,8 @@ and the Pencil’s unscoped Research use the outcome’s research agent.
 When a proposal's `answers` includes the words of a still-open question,
 Proposed and File to wiki show those words beneath the proposed answer.
 
-On a Wiki page, each current question in `knowledge_page` has an
-`answer_options` object. `inline` is false when its one-value field already
+On a Wiki page, a current question with no linked answer in `knowledge_page` has
+an `answer_options` object. `inline` is false when its one-value field already
 has a current answer candidate, and `existing` says whether that field has
 any current facts to choose from. The picker reads
 `knowledge_question_answers` with `wiki_id`, `page_id`, `fact_id` (the
@@ -180,6 +180,14 @@ has record sections, both reads follow the value's slot. A question in a
 record uses its normalized subject and section. Questions in the ordinary
 page slot exclude record subjects, and changing the display does not merge
 existing record slots.
+
+A current fieldless question with linked answers stays in its existing place.
+The same page read returns `answer` with the newest linked fact's `fact_id`,
+`words`, `value`, `validation_status`, and the total `count`. The summary and
+the answer list include current and disputed facts in the question's outcome,
+newest first, with fact ID breaking ties. The existing `knowledge_question_answers`
+read pages those linked facts for a fieldless question. Opening an answer uses the
+ordinary fact-card read.
 
 Saving an inline answer uses `knowledge.supersede` with `kind: "fact"`.
 Its Undo retires only the fact returned by that receipt. Choosing an
