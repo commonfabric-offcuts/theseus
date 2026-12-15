@@ -1,3 +1,4 @@
+import { WikiCommentDeadline } from './wiki-comment-deadline.mjs';
 import { appendWikiSentences, resetWikiProse } from './wiki-section-facts.mjs';
 
 const firstSections = 4;
@@ -36,7 +37,10 @@ export class ResearchHomeSections {
       if (unavailable) this.frame.card.detail?.closeDiscussion?.(true);
       this.frame.card.closeCard(false);
     }
-    for (const panel of this.panels.values()) panel.sentences?.dispose();
+    for (const panel of this.panels.values()) {
+      panel.sentences?.dispose();
+      panel.deadline.clear();
+    }
     this.panels.clear();
     this.discussionCounts.clear();
     this.pendingDiscussionCounts = this.countRead = null;
@@ -103,6 +107,7 @@ export class ResearchHomeSections {
       }
       if (held && !held.items.length && !held.status.textContent &&
           !held.root.contains(this.frame.discussions?.active?.host ?? null)) {
+        held.deadline.clear();
         this.panels.delete(held.name);
         held.root.remove();
         this.paintMore();
@@ -148,6 +153,7 @@ export class ResearchHomeSections {
     for (const [name, panel] of changing) {
       if (panel.root.contains(this.frame.card.cardOpener)) this.frame.card.closeCard(false);
       panel.sentences?.dispose();
+      panel.deadline.clear();
       panel.root.remove();
       this.panels.delete(name);
     }
@@ -164,8 +170,14 @@ export class ResearchHomeSections {
         status.setAttribute('role', 'status');
         const more = this.home.button('More facts', () => this.moreFacts(panel));
         more.hidden = true;
-        root.append(heading, body, status, more);
-        panel = { name, kind, root, heading, body, status, more, items: [], pages: 1 };
+        const deadline = new WikiCommentDeadline(this.frame, {
+          home: true,
+          current: () => this.home.active() && this.panels.get(name) === panel,
+          pressHost: () => this.home.host,
+          fallback: () => heading,
+        });
+        root.append(heading, body, status, more, deadline.root);
+        panel = { name, kind, root, heading, body, status, more, deadline, items: [], pages: 1 };
       }
       if (this.list.children[panels.size] !== panel.root) {
         this.list.insertBefore(panel.root, this.list.children[panels.size] ?? null);
@@ -337,6 +349,7 @@ export class ResearchHomeSections {
       panel.more.hidden = !panel.cursor;
       panel.more.disabled = false;
       panel.more.textContent = sentences ? 'More facts' : 'More rows';
+      if (!cursor) void panel.deadline.load(args, sentences ? response : null);
       if (renderer?.createSentences) {
         const opener = panel.root.contains(this.frame.card.cardOpener) ? this.frame.card.cardOpener : null;
         await this.tableSentences(panel, renderer.createSentences, mounted).update(response, Boolean(cursor), read);
