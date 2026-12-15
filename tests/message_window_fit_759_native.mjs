@@ -157,6 +157,10 @@ try {
       const headerBox = await header.boundingBox();
       await drag({ x: headerBox.x + 5, y: headerBox.y + 12 }, 0, 30 - headerBox.y);
       await longPanel.locator(`.message-card[data-id="${reply.message_id}"]`).waitFor({ state: 'attached' });
+      // The reply folds its source for this reader. Restore the long content before resizing.
+      const longCard = longPanel.locator(`.message-card[data-id="${long.message_id}"]`);
+      await longCard.locator(':scope > .message-folded').click();
+      await longCard.getByText(longWords.split('\n\n').at(-1), { exact: true }).waitFor();
       const multiple = await geometry(longPanel);
       await resize(longPanel, 0, 465 - multiple.height);
       const preferred = await geometry(longPanel);
