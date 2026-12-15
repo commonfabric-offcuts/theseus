@@ -249,6 +249,27 @@ export class WikiDiscussions {
     if (active.current()) await this.openComposer(active);
   }
 
+  async focusMessage(id) {
+    const active = this.active;
+    if (!active) return false;
+    while (active.current() && !active.cards?.has(id) && active.next) {
+      const before = active.next;
+      await this.more(active);
+      if (JSON.stringify(active.next) === JSON.stringify(before)) break;
+    }
+    const card = active.current() && active.cards?.get(id)?.node;
+    const item = active.messages?.get(id);
+    if (!card?.isConnected || !item) return false;
+    card.tabIndex = -1;
+    card.scrollIntoView({ block: 'center' });
+    card.focus({ preventScroll: true });
+    const doc = this.frame.doc;
+    if (doc.visibilityState === 'visible' && doc.hasFocus() && doc.activeElement === card) {
+      await this.controls.seen?.(active.subject.topicId, item);
+    }
+    return true;
+  }
+
   async openComposer(active) {
     const { frame } = this;
     const { subject, current, abort, write } = active;
@@ -461,7 +482,7 @@ export class WikiDiscussions {
 
   startingRecipient(active, topic, bootstrap, callbacks) {
     const { wiki } = this.frame;
-    if (bootstrap.actor_kind !== 'human' || active.subject.kind === 'file' ||
+    if (!wiki || bootstrap.actor_kind !== 'human' || active.subject.kind === 'file' ||
         (active.subject.workspaceId != null && active.subject.workspaceId !== wiki.workspace_id) ||
         topic.workspace_id !== wiki.workspace_id) return null;
     const reachable = id => id && id !== bootstrap.actor && callbacks.reach?.(id, topic.id)?.reachable !== false &&

@@ -31,7 +31,13 @@ const REVISION = /^[1-9][0-9]{0,17}$/;
 export function routeKey(route) {
   const fields = {root:[],health:[],people:[],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
   const optional = (OPTIONAL[route?.kind] ?? []).filter(key=>key in route);
-  if (!fields || Object.keys(route).length !== fields.length + optional.length + 1 || ![...fields,...optional].every(key=>key === 'land' ? [true, 'dossier', 'waiting', 'question'].includes(route[key]) : validId(route[key]))) badRoute();
+  const validField = key => {
+    if (key === 'land') return [true, 'dossier', 'waiting', 'question'].includes(route[key]);
+    if (key === 'choice' && route.act === 'discussion-answer')
+      return validId(route.choice.slice(route.choice.indexOf(':') + 1));
+    return validId(route[key]);
+  };
+  if (!fields || Object.keys(route).length !== fields.length + optional.length + 1 || ![...fields,...optional].every(validField)) badRoute();
   // Landing links name a message. A waiting landing may need its Reader.
   if ('land' in route && !('message' in route)) badRoute();
   if (!menuRouteValid(route)) badRoute();

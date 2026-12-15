@@ -698,7 +698,7 @@ export class Shell {
     api.openingTiming = way.timing;
     const options = { signal: cancel.signal };
     const bootstrap = api.bootstrap(options).catch(() => null);
-    const snapshot = readTopicOpening(api, previous, topicId, options);
+    const snapshot = readTopicOpening(api, previous, topicId, options, this.forYouDismissals);
     this.opening = {
       route: routeKey(way.target), token, cancel, binding: bindingOf(previous), claimed: false,
       noteOpening: way.noteOpening,

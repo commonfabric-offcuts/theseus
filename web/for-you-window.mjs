@@ -11,7 +11,7 @@ import { forYouQuestionLinks, forYouRow, forYouWords, waitExcerptCharacters } fr
 import { glyph } from './glyphs.mjs';
 import { readFailure } from './freshness.mjs';
 import { holdInteraction, interactionTarget, watchReadingIntent } from './interaction-anchor.mjs';
-import { refreshesContent, reloader } from './live.mjs';
+import { refreshesContent, refreshesReading, reloader } from './live.mjs';
 import { withoutInlineEmphasis } from './message-format.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { replyWords } from './reply-basis.mjs';
@@ -34,6 +34,7 @@ const scopedMinimumHeight = 220;
 const checkFreshLimit = 4 * 60 * 60 * 1000;
 const checkDayLimit = 24 * 60 * 60 * 1000;
 const waitSource = item => item.wait.ask_id ?? item.wait.message_id;
+const answerKey = item => 'answer:' + item.message_id + ':' + item.revision;
 
 function askSinceMs(wait) {
   if (Number.isFinite(wait?.confirmed_ms)) return wait.confirmed_ms;
@@ -207,9 +208,13 @@ function forYouContext(doc, wait, heading, title) {
 export class ForYouWindow {
   constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
     reply, keepReply, popOut = null, isPoppedOut = () => false, raisePoppedOut = () => false, isAnswered = () => false, changed, dismissed, dismissalChanged, notice,
-    readSource, watchSourceChanges, paintAttachments }) {
+    readSource, watchSourceChanges, paintAttachments, dismissedAnswers = new Map(), openAnswer, thumbAnswer,
+    replyToAnswer, keepAnswerReply, answerDismissed }) {
     Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, checkAsk, uncheckAsk, now,
       reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, dismissalChanged, notice, readSource, paintAttachments });
+    Object.assign(this, { dismissedAnswers, openAnswer, thumbAnswer, replyToAnswer, keepAnswerReply, answerDismissed });
+    this.answers = new Map();
+    this.answerPages = 1;
     this.chip = phoneChip;
     this.doc = layer.ownerDocument;
     watchReadingIntent(this.doc);
@@ -284,7 +289,7 @@ export class ForYouWindow {
       id => this.sourceChanged(id), topic => this.sourceChanged(null, topic));
     this.stop = live?.listen(event => {
       if (event.kind === 'refused') this.fence();
-      else if (refreshesContent(event)) this.refresh();
+      else if (refreshesContent(event) || (this.answerCount && refreshesReading(event))) this.refresh();
     });
   }
 
@@ -329,9 +334,17 @@ export class ForYouWindow {
       this.current() && this.doc.visibilityState === 'visible';
   }
 
+  answerTopic() {
+    return this.scope && !this.scope.everywhere ? this.topic.id : null;
+  }
+
   readArgs(cursor, { workspace = this.readWorkspace(), releases = true } = {}) {
+    const answerTopic = this.answerTopic();
     return { window: true, releases, ...(workspace ? { workspace_id: workspace } : {}),
-      ...(this.dismissed.size ? { dismissed: Object.fromEntries(this.dismissed) } : {}), ...(cursor != null ? { cursor } : {}) };
+      ...(this.dismissed.size ? { dismissed: Object.fromEntries(this.dismissed) } : {}),
+      ...(answerTopic ? { answer_topic_id: answerTopic } : {}),
+      ...(this.dismissedAnswers?.size ? { dismissed_answers: Object.fromEntries(this.dismissedAnswers) } : {}),
+      ...(cursor != null ? { cursor } : {}) };
   }
 
   onDesktopOutcome() {
@@ -348,6 +361,7 @@ export class ForYouWindow {
     this.cursor = this.openedThrough = null;
     this.allPagesOpen = this.wantsMore = false;
     this.checkingPages = 1;
+    this.answerPages = 1;
     this.elsewhere = this.elsewhereReleases = 0;
     this.loaded = false;
     if (this.list?.parentElement) this.list.parentElement.scrollTop = 0;
@@ -431,14 +445,14 @@ export class ForYouWindow {
     this.syncPoppedOut();
   }
 
-  setTopic(id, title, count) {
-    if (this.topic?.id === id && this.topic.title === title && this.topic.count === count) return;
+  setTopic(id, title, count, answers = 0) {
+    if (this.topic?.id === id && this.topic.title === title && this.topic.count === count && this.topic.answers === answers) return;
     if (this.scope && this.topic?.id !== id) {
       this.finishScope();
       this.hideSheet();
       this.hideWindow();
     }
-    this.topic = { id, title, count };
+    this.topic = { id, title, count, answers };
     if (this.scope) this.paint();
   }
 
@@ -508,7 +522,10 @@ export class ForYouWindow {
       }
     }
     const opened = this.phone.matches ? Boolean(this.sheet?.open) : !this.frame.panel.hidden;
-    if (opened) this.seekTopicPage();
+    if (opened) {
+      this.seekTopicPage();
+      if (this.answerCount || this.topic.answers) this.refresh(0);
+    }
     else this.finishScope();
     return opened;
   }
@@ -517,6 +534,7 @@ export class ForYouWindow {
     if (!this.scope) return false;
     const { opener } = this.scope;
     this.scope = null;
+    if (this.answerCount || this.topic?.answers) this.refresh(0);
     opener.setAttribute('aria-expanded', 'false');
     if (!restoreFocus || !opener.isConnected || !opener.getClientRects().length) return false;
     opener.focus({ preventScroll: true });
@@ -528,6 +546,7 @@ export class ForYouWindow {
     this.scope.everywhere = everywhere;
     this.paint();
     this.list.parentElement.scrollTop = 0;
+    if (this.answerCount || this.topic?.answers) this.refresh(0);
     this.seekTopicPage();
   }
 
@@ -559,6 +578,11 @@ export class ForYouWindow {
   }
 
   replyChanged(id) {
+    const answer = this.answers?.get(id);
+    if (answer?.superseded && !answer.host.querySelector('.card-reply-composer:not([hidden])')) {
+      this.answers.delete(id);
+      this.paint();
+    }
     this.redrawAgedRows();
     if (id && [...this.rows.values()].some(row => row.superseded && waitSource(row.item) === id)) this.refresh();
   }
@@ -566,12 +590,12 @@ export class ForYouWindow {
   async load(cursor = null, foreground = false) {
     if (!this.available()) return;
     const serial = ++this.serial, startedEpoch = this.actionEpoch;
-    const workspace = this.readWorkspace();
+    const workspace = this.readWorkspace(), answerTopic = this.answerTopic();
     const items = [], refreshing = cursor === null;
     let answer, checking, after = cursor, pages = 0;
     // A committed thumb can change the total while earlier pages still contain the answered wait.
     const same = () => serial === this.serial && this.available() &&
-      workspace === this.readWorkspace() &&
+      workspace === this.readWorkspace() && answerTopic === this.answerTopic() &&
       (pages === 0 || startedEpoch === this.actionEpoch);
     do {
       if (!same()) return;
@@ -625,6 +649,23 @@ export class ForYouWindow {
       }
       this.applyChecking(checking, false);
       this.checkingPages = checkingPages;
+    }
+    if (Array.isArray(checking?.answers)) {
+      const rows = [...checking.answers];
+      let cursor = checking.next_answer_cursor;
+      let pages = 1;
+      if (this.loadedAnswerWorkspace === workspace && this.loadedAnswerTopic === answerTopic) {
+        while (cursor != null && pages < this.answerPages) {
+          const page = await this.readAnswers(cursor, false, same);
+          if (!same()) return;
+          if (!page) break;
+          rows.push(...page.answers);
+          cursor = page.next_answer_cursor;
+          pages++;
+        }
+      }
+      this.answerPages = pages;
+      this.applyAnswers({ ...checking, answers: rows, next_answer_cursor: cursor }, workspace, answerTopic);
     }
     const now = (this.now ?? Date.now)();
     const held = refreshing ? this.holdReadingRow() : null;
@@ -720,6 +761,146 @@ export class ForYouWindow {
     this.scheduleAgeRefresh();
     held?.();
     return true;
+  }
+
+  applyAnswers(result, workspace, topic, append = false) {
+    if (!Array.isArray(result.answers)) return;
+    const previous = this.answers;
+    const next = append ? new Map(previous) : new Map();
+    for (const item of result.answers) {
+      if (this.dismissedAnswers.get(item.message_id) === item.revision) continue;
+      const old = previous.get(item.message_id);
+      if (old && (JSON.stringify(old.item) === JSON.stringify(item) ||
+          old.host.querySelector('.card-reply-composer:not([hidden])'))) {
+        old.item = item;
+        old.superseded = false;
+        this.paintAnswerWords(old);
+        next.set(item.message_id, old);
+      } else next.set(item.message_id, this.drawAnswer(item));
+    }
+    for (const [id, row] of previous) {
+      if (row.host.querySelector('.card-reply-composer:not([hidden])') && !next.has(id)) {
+        row.superseded = true;
+        this.paintAnswerWords(row);
+        next.set(id, row);
+      }
+    }
+    this.answers = next;
+    this.answerCount = result.answer_count;
+    this.answerCursor = result.next_answer_cursor;
+    this.loadedAnswerTopic = topic;
+    this.loadedAnswerWorkspace = workspace;
+  }
+
+  visibleAnswers() {
+    if (this.loadedAnswerWorkspace !== this.readWorkspace() || this.loadedAnswerTopic !== this.answerTopic()) return [];
+    return [...this.answers.values()];
+  }
+
+  paintAnswerWords(entry) {
+    const { item, superseded, meta, question, words, actions, footer, sourceLabel, dismiss } = entry;
+    for (const element of [question, words, actions, footer, dismiss]) element.hidden = Boolean(superseded);
+    const fields = [
+      [meta, superseded ? 'This answer is no longer in For you.' : this.nameOf(item.author_id) + ' · ' + item.topic_title],
+      [question, superseded ? '' : 'You asked: ' + withoutInlineEmphasis(item.question)],
+      [words, superseded ? '' : withoutInlineEmphasis(item.excerpt)],
+      [sourceLabel, superseded ? '' : item.label],
+    ];
+    for (const [element, text] of fields) if (element.textContent !== text) element.textContent = text;
+  }
+
+  drawAnswer(item) {
+    const doc = this.doc;
+    const row = node(doc, 'article', 'for-you-answer');
+    row.dataset.answerMessage = item.message_id;
+    const meta = node(doc, 'p', 'for-you-answer-meta');
+    const question = node(doc, 'p', 'for-you-answer-question');
+    const words = node(doc, 'strong', 'for-you-answer-words');
+    const actions = node(doc, 'div', 'for-you-answer-actions');
+    const host = node(doc, 'div', 'for-you-reply');
+    const feedback = node(doc, 'p', 'for-you-result');
+    feedback.setAttribute('role', 'status');
+    const button = (label, action, name = label) => {
+      const control = node(doc, 'button', '', label);
+      control.type = 'button';
+      control.setAttribute('aria-label', name);
+      control.onclick = async () => {
+        control.disabled = true;
+        feedback.textContent = '';
+        try { await action(control); }
+        catch (error) { feedback.textContent = error.message; }
+        finally { control.disabled = false; }
+      };
+      return control;
+    };
+    actions.append(button('Open', opener => this.openAnswer(entry.item, opener)), button('👍', async () => {
+      if (!await this.thumbAnswer(entry.item)) throw Error('The thumbs-up could not be saved.');
+      this.refresh(0);
+    }, 'Give a thumbs-up'), button('Reply…', opener => this.replyToAnswer(entry.item, host, opener)));
+    const dismiss = button('✕', async () => {
+      const shown = entry.item;
+      if (this.keepAnswerReply && !await this.keepAnswerReply(shown)) return;
+      if (entry.item !== shown || entry.superseded || !row.isConnected) return;
+      this.dismissedAnswers.set(shown.message_id, shown.revision);
+      ++this.serial;
+      this.answers.delete(shown.message_id);
+      this.answerDismissed?.();
+      if (row.contains(doc.activeElement)) (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus();
+      row.remove();
+      this.paint();
+      this.refresh(0);
+    }, 'Dismiss answer from For you');
+    dismiss.className = 'for-you-answer-dismiss';
+    const footer = node(doc, 'footer', 'for-you-answer-source');
+    const sourceLabel = node(doc, 'span', '');
+    footer.append(glyph('knowledge', doc, 15), sourceLabel);
+    row.append(meta, question, words, actions, host, feedback, footer, dismiss);
+    const entry = { item, row, host, meta, question, words, actions, footer, sourceLabel, dismiss };
+    this.paintAnswerWords(entry);
+    return entry;
+  }
+
+  async readAnswers(cursor, foreground, owns) {
+    try {
+      const result = await this.read({ ...this.readArgs(null), answer_cursor: cursor }, this.listeners.signal, foreground, owns);
+      if (owns() && Array.isArray(result.answers) &&
+          (result.next_answer_cursor == null || result.next_answer_cursor < cursor)) return result;
+    } catch (error) {
+      if (owns() && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) this.fence();
+      else if (owns() && foreground) this.notice?.(error.message);
+    }
+  }
+
+  async moreAnswers() {
+    const cursor = this.answerCursor, topic = this.answerTopic(), workspace = this.readWorkspace(), serial = this.serial;
+    if (cursor == null || this.answerMore.disabled) return;
+    const owns = () => this.available() && this.serial === serial && this.answerTopic() === topic &&
+      this.readWorkspace() === workspace && this.answerCursor === cursor;
+    this.answerMore.disabled = true;
+    try {
+      const result = await this.readAnswers(cursor, true, owns);
+      if (owns() && result) {
+        this.answerPages++;
+        this.applyAnswers(result, workspace, topic, true);
+        this.paint();
+      }
+    } finally {
+      this.answerMore.disabled = false;
+    }
+  }
+
+  paintAnswers() {
+    if (!this.answerList) return false;
+    const rows = this.visibleAnswers().map(entry => entry.row);
+    const wanted = new Set(rows);
+    for (const child of [...this.answerList.children]) if (!wanted.has(child)) child.remove();
+    for (const [index, row] of rows.entries()) {
+      if (this.answerList.children[index] !== row && !row.contains(this.doc.activeElement))
+        this.answerList.insertBefore(row, this.answerList.children[index] ?? null);
+    }
+    this.answerSection.hidden = !rows.length;
+    this.answerMore.hidden = this.answerCursor == null;
+    return rows.length > 0;
   }
 
   get hasChecking() {
@@ -1068,6 +1249,12 @@ export class ForYouWindow {
       this.list.addEventListener('pointerdown', event => this.startTear(event), { signal: this.listeners.signal });
       this.empty = node(this.doc, 'p', 'for-you-empty', 'Nothing needs you');
       this.empty.setAttribute('role', 'status');
+      this.answerSection = node(this.doc, 'section', 'for-you-answers');
+      this.answerList = node(this.doc, 'div', 'for-you-answer-list');
+      this.answerMore = node(this.doc, 'button', 'for-you-more', 'Show more answers');
+      this.answerMore.type = 'button';
+      this.answerMore.onclick = () => this.moreAnswers();
+      this.answerSection.append(node(this.doc, 'h3', 'for-you-group', 'ANSWERS TO YOU'), this.answerList, this.answerMore);
       this.moreRows = node(this.doc, 'button', 'for-you-more', 'Show more');
       this.moreRows.onclick = async () => {
         if (this.cursor == null || this.moreRows.disabled) return;
@@ -1097,7 +1284,7 @@ export class ForYouWindow {
       this.outcomeScopeButton.onclick = () => this.changeOutcomeScope();
       this.frame.footer.append(this.outcomeScopeButton);
     }
-    if (this.list.parentNode !== body) body.append(this.scopeBar, this.list, this.empty, this.moreRows);
+    if (this.list.parentNode !== body) body.append(this.scopeBar, this.list, this.moreRows, this.answerSection, this.empty);
   }
 
   makeSheet() {
@@ -1152,6 +1339,9 @@ export class ForYouWindow {
     for (const row of this.rows.values()) {
       if (!await this.keepRowReply(row)) return;
     }
+    for (const row of this.answers.values()) {
+      if (this.keepAnswerReply && !await this.keepAnswerReply(row.item)) return;
+    }
     if (!this.sheet?.open) return false;
     this.hideSheet();
     const restored = this.finishScope(true) || this.finishOutcome(true);
@@ -1185,9 +1375,9 @@ export class ForYouWindow {
     this.phoneAvailabilityChanged?.();
     if (!this.sheet?.open) return;
     this.sheet.toggleAttribute('data-topic-scope', Boolean(this.scope));
-    this.sheetMore.hidden = !this.topic?.count;
+    this.sheetMore.hidden = !this.topic?.count && !this.topic?.answers;
     const tally = forYouTitle(this.sheetTitle, count);
-    const emptyHere = !first && this.loaded && this.cursor == null && !this.everywhere;
+    const emptyHere = !first && !this.visibleAnswers().length && this.loaded && this.cursor == null && !this.everywhere;
     const topicNarrowed = this.scope && !this.scope.everywhere;
     const otherOutcomes = this.elsewhere || this.elsewhereReleases;
     const widenTopic = topicNarrowed && (!otherOutcomes || this.scopeCounts(visible, shownCount).elsewhere !== '0');
@@ -1289,20 +1479,25 @@ export class ForYouWindow {
     }
     const elsewhere = this.onDesktopOutcome() && !this.everywhere && (this.elsewhere > 0 || this.elsewhereReleases > 0);
     const checking = this.hasChecking;
+    const answerRows = this.visibleAnswers();
+    const answers = answerRows.length > 0;
     // A topic's header opens its closed list. Elsewhere, the existing
     // automatic window still gives arrivals somewhere to be read.
     if (!this.scope && this.topic && (!this.frame || this.frame.panel.hidden) &&
         this.arrivals?.rootsFor(this.topic.id).length) return;
-    if (this.closed && ((!visible.length && !more && !elsewhere && !checking) ||
+    if (this.closed && ((!visible.length && !more && !elsewhere && !checking && !answers) ||
         visible.some(row => !this.closed.has(this.key(row.item))) ||
+        (!this.topic && answerRows.some(row => !this.closed.has(answerKey(row.item)))) ||
         (checking && [...this.checkingRows.keys()].some(id => !this.closed.has(id))))) this.closed = null;
-    if ((first || elsewhere || checking) && this.closed) return;
+    if ((first || elsewhere || checking || answers) && this.closed) return;
     if (!this.scope && !first && !settling && excludedCount > 0 && more && !this.autoPaging) {
       this.autoPaging = true;
       this.wantsMore = true;
       this.reload().catch(() => {}).finally(() => { this.autoPaging = false; });
     }
-    if ((!this.frame || this.frame.panel.hidden) && !first && !keepWriting && !this.scope && !elsewhere && !checking) return;
+    const opensForAnswers = answers && !this.topic;
+    if ((!this.frame || this.frame.panel.hidden) && !first && !keepWriting && !this.scope &&
+        !elsewhere && !checking && !opensForAnswers) return;
     const frame = this.frame ?? this.create();
     const folded = frame.state.folded;
     if (this.wasFolded !== folded) {
@@ -1319,12 +1514,12 @@ export class ForYouWindow {
       if (!this.motion.matches) frame.panel.animate([{ translate: `0 ${entranceDistance}px`, opacity: 0 }, { translate: '0 0', opacity: 1 }], 180);
     }
     const outcomeStarting = this.outcomeOpener && !this.loaded;
-    const emptyOutcome = !first && elsewhere && !count;
+    const emptyOutcome = !first && !answers && elsewhere && !count;
     const titleCount = first || this.scope || elsewhere || checking ? count : more ? shownCount : 0;
     frame.byline.classList.toggle('for-you-empty-byline', emptyOutcome);
     if (outcomeStarting) {
       frame.byline.textContent = this.readFailed ? ' — Could not read For you' : ' — Loading…';
-    } else if (first || this.scope || elsewhere || checking) {
+    } else if (first || this.scope || elsewhere || checking || answers) {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
       const peek = first?.release ? noticeHeading(first)
@@ -1422,9 +1617,10 @@ export class ForYouWindow {
     const sheetOpen = this.sheet?.open;
     const visibleReply = rows.some(row => (row.result || (sheetOpen && row.superseded &&
       row.element.querySelector('.card-reply-composer:not([hidden])'))) && this.showsRow(row));
+    const answersShown = this.paintAnswers();
     const outcomeStarting = this.outcomeOpener && !this.loaded;
     this.empty.hidden = outcomeStarting ? !sheetOpen
-      : Boolean(first || ((scope || sheetOpen) && (!this.loaded || this.cursor != null)) || visibleReply);
+      : Boolean(first || answersShown || ((scope || sheetOpen) && (!this.loaded || this.cursor != null)) || visibleReply);
     const emptyWords = outcomeStarting && sheetOpen ? (this.readFailed ? 'Could not read For you' : 'Loading…')
       : desktopOutcome && !this.everywhere ? 'Nothing here needs you' : 'Nothing needs you';
     if (this.empty.textContent !== emptyWords) this.empty.textContent = emptyWords;
@@ -2065,11 +2261,12 @@ export class ForYouWindow {
   }
 
   showPhoneOutcome() {
+    const topicScope = this.answerTopic();
     if (this.scope) this.scope.everywhere = true;
     if (this.everywhere) {
       this.everywhere = false;
       this.resetPages();
-    }
+    } else if (topicScope && (this.answerCount || this.topic?.answers)) this.refresh(0);
     this.paint();
   }
 
@@ -2084,13 +2281,18 @@ export class ForYouWindow {
 
   async close() {
     for (const row of this.rows.values()) {
-      if (!await this.keepRowReply(row)) return;
+      if (!await this.keepRowReply(row)) return false;
+    }
+    for (const row of this.answers.values()) {
+      if (this.keepAnswerReply && !await this.keepAnswerReply(row.item)) return false;
     }
     this.closed = new Set([...this.rows.values()].filter(row => !row.result).map(row => this.key(row.item)));
     for (const id of this.checkingRows.keys()) this.closed.add(id);
+    for (const row of this.answers.values()) this.closed.add(answerKey(row.item));
     this.hideWindow();
     this.finishScope(true);
     this.finishOutcome(true);
+    return true;
   }
 
   hideWindow() {
@@ -2104,6 +2306,9 @@ export class ForYouWindow {
 
   fence() {
     this.fenced = true;
+    this.answers.clear();
+    this.answerCount = 0;
+    this.answerCursor = null;
     this.arrivals?.reset();
     ++this.serial;
     this.win?.clearTimeout?.(this.ageTimer);
