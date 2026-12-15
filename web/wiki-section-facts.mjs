@@ -1,24 +1,98 @@
 const pinReads = new WeakMap();
 const factKey = ({ thread_count, ...fact }) => JSON.stringify(fact);
 const hasOpenEnd = words => !/[.!?…:;]["”’)]*$/.test(words.trim());
+const escapePattern = text => text.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&');
+
+function wikiNameControl(frame, name, text) {
+  if (name.page_id) {
+    const link = frame.button(text, () => frame.followFactName(name, link), 'wiki-fact-name-link');
+    link.setAttribute('role', 'link');
+    link.dataset.namedPage = name.page_id;
+    return link;
+  }
+  const anchor = frame.node('span', 'wiki-fact-name-anchor');
+  const trigger = frame.button(text, () => frame.openName(name.name, anchor, trigger), 'wiki-fact-name');
+  trigger.setAttribute('aria-expanded', 'false');
+  trigger.setAttribute('aria-haspopup', 'dialog');
+  anchor.append(trigger);
+  return anchor;
+}
+
+export function wikiFactNames(frame, fact, opener, { className, end, prose }) {
+  let words = opener;
+  const names = (fact.names ?? []).filter(name => name.page_id || frame.writing).sort((a, b) => b.name.length - a.name.length);
+  if (names.length) {
+    const pattern = names.map(({ name }) => '(' + name.trim().split(/\s+/u).map(escapePattern).join('\\s+') + ')').join('|');
+    const matches = [...fact.words.matchAll(new RegExp('(?<![\\p{L}\\p{M}\\p{N}])(?:' + pattern +
+      ')(?![\\p{L}\\p{M}\\p{N}])', 'giu'))];
+    if (matches.length) {
+      const line = frame.node('span', 'wiki-fact-words ' + className);
+      const parts = [];
+      const actions = new Set([opener]);
+      let start = 0;
+      let linked = false;
+      for (const match of matches) {
+        parts.push(fact.words.slice(start, match.index));
+        const name = names[match.slice(1).findIndex(part => part !== undefined)];
+        linked ||= Boolean(name.page_id);
+        const control = wikiNameControl(frame, name, match[0]);
+        actions.add(control);
+        parts.push(control);
+        start = match.index + match[0].length;
+      }
+      parts.push(fact.words.slice(start));
+      const firstWords = parts.findIndex(part => typeof part === 'string' && /[\p{L}\p{N}]/u.test(part));
+      opener.setAttribute('aria-label', prose && !linked ? fact.words : 'View fact: ' + fact.words);
+      if (firstWords < 0) {
+        opener.textContent = 'View fact';
+        parts.push(' ', opener);
+      } else {
+        opener.textContent = parts[firstWords].trim();
+        parts[firstWords] = [parts[firstWords].match(/^\s*/u)[0], opener, parts[firstWords].match(/\s*$/u)[0]];
+      }
+      line.append(...parts.flat());
+      line.onclick = event => {
+        // The offer action may remove its popup before this handler sees the click.
+        if (!event.composedPath().some(element => actions.has(element)) &&
+            frame.doc.getSelection()?.isCollapsed !== false) opener.click();
+      };
+      words = line;
+    }
+  }
+  if (end) words.append(frame.node('span', 'wiki-fact-period'));
+  const status = fact.validation_status;
+  const label = status === 'disputed' ? 'Disputed' : status === 'unchecked' ? fact.unchecked?.trim() : '';
+  if (label) {
+    words.dataset.wikiValidation = status;
+    opener.setAttribute('aria-description', label);
+    if (words === opener) opener.setAttribute('aria-label', fact.words);
+    words.append(' ', frame.node('small', 'wiki-fact-status', label));
+  }
+  return words;
+}
 
 // A button is a solid box in a line: it drops the spaces at its edges and can't wrap. Pressable text keeps both.
-function pressableWords(frame, fact, className, text) {
+export function wikiTextPress(frame, className, text, use) {
   const words = frame.node('span', className, text);
   words.tabIndex = 0;
   words.setAttribute('role', 'button');
-  words.setAttribute('aria-controls', frame.card.card.id);
-  words.dataset.factId = fact.fact_id;
-  words.dataset.wikiPictureRow = fact.subject;
   words.onclick = () => {
-    if (frame.doc.getSelection()?.isCollapsed !== false) frame.card.showCard(fact.fact_id, words);
+    if (frame.doc.getSelection()?.isCollapsed !== false) use(words);
   };
   words.onkeydown = event => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
     event.stopPropagation();
-    frame.card.showCard(fact.fact_id, words);
+    use(words);
   };
+  return words;
+}
+
+function pressableWords(frame, fact, className) {
+  const words = wikiTextPress(frame, className, fact.words, opener => frame.card.showCard(fact.fact_id, opener));
+  words.setAttribute('aria-controls', frame.card.card.id);
+  words.dataset.factId = fact.fact_id;
+  words.dataset.wikiPictureRow = fact.subject;
   return words;
 }
 
@@ -62,8 +136,8 @@ export function appendWikiSentences(frame, prose, facts, { readPage = false, inl
         paragraph.toggleAttribute('data-own-lines', ownLines);
         prose.insertBefore(paragraph, held);
       }
-      words = pressableWords(frame, fact, 'wiki-prose-sentence', fact.words);
-      words.toggleAttribute('data-open-end', hasOpenEnd(fact.words));
+      words = frame.factWords(fact, 'wiki-prose-sentence',
+        () => pressableWords(frame, fact, 'wiki-prose-sentence'), hasOpenEnd(fact.words));
       paragraph.append(words, ' ');
     }
     if (!inlineDiscussions || !frame.discussions) continue;
@@ -168,6 +242,7 @@ export function resetWikiProse(frame, prose, facts, nextCursor, includePinned = 
       if (restoreFocus) talk.offPageClose.focus({ preventScroll: true });
     }
   } else if (frame.discussions?.closeIn(prose) === false) return false;
+  frame.closeNameIn(prose);
   for (const child of [...prose.children]) if (child !== held) child.remove();
   return true;
 }
@@ -177,23 +252,33 @@ export function resetWikiSectionFacts(frame, list, section, facts, nextCursor) {
   const fields = list.querySelector(':scope > .wiki-section-fields');
   if (!reading || reading.dataset.section !== section) {
     frame.discussions?.closeIn(list);
+    frame.closeNameIn(list);
     list.replaceChildren();
     return null;
   }
   const prose = reading.querySelector('.wiki-section-prose');
+  const offers = prose.querySelector('.wiki-inline-offers');
+  const focused = frame.doc.activeElement;
+  if (offers) {
+    list.append(offers);
+    if (offers.contains(focused)) focused.focus({ preventScroll: true });
+  }
   resetWikiProse(frame, prose, facts, nextCursor);
   const row = frame.discussions?.active?.button.closest('.wiki-field-row');
   const keep = fields.contains(row) && facts.some(fact => factKey(fact) === row.dataset.factKey);
   if (!keep) {
     frame.discussions?.closeIn(fields);
+    frame.closeNameIn(fields);
     fields.replaceChildren();
   } else {
     for (const child of [...fields.children]) {
-      if (child !== row) child.remove();
+      if (child === row) continue;
+      frame.closeNameIn(child);
+      child.remove();
     }
   }
   for (const child of [...list.children]) {
-    if (child !== reading && child !== fields) child.remove();
+    if (child !== reading && child !== fields && !child.matches('.wiki-inline-offers')) child.remove();
   }
   return keep ? row : null;
 }
@@ -262,7 +347,9 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       }
       const kept = new Set(rows);
       for (const child of [...values.children]) {
-        if (!kept.has(child)) child.remove();
+        if (kept.has(child)) continue;
+        frame.closeNameIn(child);
+        child.remove();
       }
       let next = values.firstElementChild;
       for (const row of rows) {
@@ -293,6 +380,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     }
     if (!await frame.canPaintWikiList(list, current) || !current()) return;
     if (cursor === null && frame.discussions?.closeIn(values) !== false) {
+      frame.closeNameIn(values);
       values.replaceChildren();
     }
     previous?.remove();

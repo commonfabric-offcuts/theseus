@@ -396,6 +396,14 @@ the same placement and current revision changes nothing.
 Creating from Wiki Contents adds the page to that Wiki and makes its Notes in
 the same command. The Notes start with the optional instructions and their
 attachments. The photo, if present, must name an image in those attachments.
+A person's Create with text or an instruction attachment tells the Wiki's
+available keeper to propose facts from the saved Notes. This Tell records the
+Wiki and page as subjects and commits with the page. It uses the Notes pause
+identity for the saved revision, so a Live pause cannot tell the keeper twice.
+Create does not send Notebook mentions. A missing or unreachable keeper, an
+empty description, and an agent's Create leave out the Tell. The receipt
+reports whether the Tell was sent as `description_requested`. Review uses the
+existing Notes proposals for that description before the Notes change.
 An exact current name or a current name that begins with the same whole words
 requires `allow_duplicate: true`. Undo names the creator's recorded operation
 and retires both the page and its Notes together if they still match what was
@@ -436,7 +444,9 @@ in the device journal for readback.
 `knowledge_page` takes `page_id` and returns `page` plus paged `items`
 with the readable fact values and their revisions. Each item includes
 `date_ms` (milliseconds or null) and `validation_status` (`unchecked`,
-`validated`, or `disputed`). The default includes current facts. Pass
+`validated`, or `disputed`). Reads with `wiki_id` or `pinned: true`
+also return the saved `unchecked` note when it has words. The Wiki shows it
+alongside a fact whose validation status is `unchecked`. The default includes current facts. Pass
 `disputed: true` to include disputed facts, or `history: true` to include
 disputed, replaced, retired, and set-aside facts. A fact's `names` array contains
 only its explicitly marked names, in supplied order, with `{name, page_id}`
@@ -444,6 +454,11 @@ for each. An exact case-folded name resolves to the unique current page in
 the fact's readable outcome. An unresolved or ambiguous name has a null
 `page_id`. Names with more than 32 exact candidates including retired pages
 also stay unresolved. Facts without explicit names have an empty array.
+On a Wiki page, `knowledge_page_destination` takes `wiki_id`, `from_page_id`,
+and the resolved `page_id` from the fact. It checks access to the source page
+in the Wiki and the current destination in the source page's outcome. It
+returns the destination in the current Wiki when present, then in a Wiki or a
+readable Notebook page in the source outcome.
 
 With `sources: true`, each item
 also includes its first readable Knowledge `source` in kind and reference
@@ -912,6 +927,13 @@ request dossiers with that page and Wiki subject. The scope follows the
 request when it proposes a new page or moves a fact. The page offers use the
 same Record and Undo commands as Proposed.
 
+On an open page, `placement: {page_id, section}` limits the open proposals
+to ordinary facts explicitly placed in that Wiki section. It uses the same
+cursor as the full queue. An optional `fact_id` finds one row at that placement
+when opening Proposed from the page. Request placement and request dossier
+scopes are independent. `knowledge_wiki_sections` with `proposed: true`
+also lists sections with pending placements before their first fact is recorded.
+
 Wiki Contents reports `has_set_aside` when the pending count is zero and
 there are set-aside facts the reader can recover.
 The counts describe the read snapshot. The page cursor contains
@@ -1378,7 +1400,8 @@ data draft independent.
 
 `knowledge_page_discussion_counts` takes `wiki_id`, `page_id`, and up to
 50 requested fact IDs in `refs`. It returns `page_id` and a `counts` map for
-the current facts placed on the readable page. A readable fact with no
+the current facts placed on the readable page. Set `disputed: true` to
+include disputed placements as in `knowledge_page`. A readable fact with no
 threads returns zero. Unplaced, retired, and unrelated facts are omitted.
 The Wiki uses this view to refresh visible badges after a topic change,
 including rows loaded through More facts. An open discussion refreshes
@@ -1391,8 +1414,9 @@ dossier counts on the returned page of facts. A named `fact_id` can land
 an exact row beyond the first section page. Discussion messages are read
 on demand, one bounded page at a time. A Feed chip resolves its current
 Wiki destination only on activation through `knowledge_subject_destination`
-with `topic_id`, `kind` and `ref`. Core resolves the current fact placement
-or the indexed facts sourced to a file, and returns only a readable Wiki,
+with `topic_id`, `kind` and `ref`. Core resolves the current or disputed
+placement for a fact chip, or the indexed current facts sourced to a
+file, and returns only a readable Wiki,
 page, and section. An unavailable placement has no Wiki destination.
 
 ## Wiki page pictures

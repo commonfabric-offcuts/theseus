@@ -1256,11 +1256,13 @@ def main():
                         }, topic)["message_id"]
                         source = {"kind": "message", "ref": message}
 
-                        def placed(key, at, target, section, field, words, value, pin=False, sources=(), names=()):
+                        def placed(key, at, target, section, field, words, value, pin=False, sources=(),
+                                   names=(), unchecked=None):
                             with patch("aim_next.knowledge._now_ms", return_value=at):
-                                fact = committed("knowledge.add", key, {
-                                    "subject": field, "words": words, "sources": list(sources), "names": list(names),
-                                }, topic)
+                                args = {"subject": field, "words": words, "sources": list(sources), "names": list(names)}
+                                if unchecked is not None:
+                                    args["unchecked"] = unchecked
+                                fact = committed("knowledge.add", key, args, topic)
                             fact_target = {"fact_id": fact["fact_id"]}
                             with patch("aim_next.knowledge_pages._now_ms", return_value=at):
                                 row = committed("knowledge.place", "place-" + key, {
@@ -1280,6 +1282,37 @@ def main():
                             placed("desk", 15, page, "Operations", "Desk", "The desk is upstairs.", "Upstairs")
                             placed("visitor", 16, page, "Operations", "Visitor", "Lena Grove arrives tomorrow.",
                                    "Lena Grove", names=["Lena Grove"])
+                        if request.get("marks"):
+                            named = placed("named", 17, page, "About", "Route",
+                                           "Outer  Pier guides boats into harbor.", "Outer Pier", names=["Outer Pier"],
+                                           unchecked="Chart, not checked")
+                            placed("estimate", 18, page, "About", "Deck", "The deck will last about ten more years",
+                                   "Ten more years", unchecked="Estimate, not checked")
+                            disputed = placed("disputed", 18, page, "Reports", "Signal",
+                                              "The first signal already sounded.", "Already sounded")
+                            committed("knowledge.mark_wrong", "dispute", {}, {"fact_id": disputed["fact_id"]},
+                                      {"fact_revision": disputed["fact_revision"]})
+                            earlier = placed("closed", 19, page, "About", "Steps",
+                                             "The outer steps are closed all winter.", "Closed")
+                            committed("knowledge.mark_wrong", "dispute-closed", {}, {"fact_id": earlier["fact_id"]},
+                                      {"fact_revision": earlier["fact_revision"]})
+                            for index in range(28):
+                                args = {"subject": "Harbor route", "words": "Harbor proposal %d." % index,
+                                        "why": "From the harbor report", "source": source,
+                                        "placement": {"page_id": page, "section": "Offers", "field": "Route"}}
+                                if index == 0:
+                                    args["words"] = ("Harbor workers will finish repainting the warning signs "
+                                                     "between Outer Pier and the harbor entrance before the next survey.")
+                                if index == 1:
+                                    args.update(words="The café reopens in April.",
+                                                placement={"page_id": page, "section": "About", "field": "Café"})
+                                with patch("aim_next.wiki_proposals._now_ms", return_value=20 + index):
+                                    proposed = committed("knowledge.propose", "inline-%d" % index, args,
+                                                         {"wiki_id": wiki, **topic}, sender=keeper)
+                                if index == 0:
+                                    inline = {"id": proposed["fact_id"], "words": args["words"]}
+                                if index == 2:
+                                    stale_inline = proposed["fact_id"]
                         linked = [placed("lantern", 13, other, "About", "Light", "The pier lantern flashes twice.", "Two flashes",
                                          pin=True)]
                         for index in range(20):
@@ -1325,6 +1358,15 @@ def main():
                         }, {"item_id": log_note, "owner_scope": {"kind": "topic", "id": log}}, {"item_revision": 0})
                         answer = {"page": page, "other": other, "message": message, "note": item, "log": log, "log_note": log_note,
                                   "keeper_name": store().view(actor, "knowledge_wiki_contents", {"wiki_id": wiki})["wiki"]["keeper"]["name"]}
+                        if request.get("marks"):
+                            answer.update(named=named, inline=inline, stale_inline=stale_inline, wiki=wiki)
+                    elif "--wiki-panels-fixture" in sys.argv and request["method"] == "wiki_panels_confirm":
+                        target = request["fact"]
+                        answer = command("knowledge.confirm", "wiki-panels-mark-confirm", {},
+                                         {"fact_id": target["fact_id"]}, {"fact_revision": target["fact_revision"]})
+                    elif "--wiki-panels-fixture" in sys.argv and request["method"] == "wiki_panels_dismiss_inline":
+                        answer = command("knowledge.dismiss_proposed", "wiki-panels-dismiss-inline", {"reason": "dismissed"},
+                                         {"wiki_id": request["wiki"], "fact_id": request["fact"]}, {"fact_revision": 1})
                     elif request["method"] == "wiki_panels_neighbor" and (
                             "--wiki-panels-fixture" in sys.argv or "--wiki-frame-fixture" in sys.argv):
                         key, place, words = (request[field] for field in ("key", "place", "words"))
@@ -1618,6 +1660,35 @@ def main():
                                 }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                         answer = {"wiki": wiki, "page": pages["Person"], "name": name, "project_name": project_name,
                                   "owner": actor, "health": facts["Health"], "file_refs": file_refs}
+                        if request.get("create_offers"):
+                            keeper = on_team("wiki-create-offers")
+                            command("knowledge.research_agent", "wiki-create-researcher", {"agent_id": keeper},
+                                    {"workspace_id": "w1"})
+                            marked = "Dr. Mira Lane"
+                            fact = command("knowledge.add", "wiki-create-mention", {
+                                "subject": "Appointment", "words": "The appointment is with " + marked + ".",
+                                "sources": [], "names": [marked],
+                            }, topic)["result"]
+                            command("knowledge.place", "wiki-create-mention-place", {
+                                "page_id": pages["Pet"], "field": "Appointment", "section": "About",
+                            }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+                            extra = command("knowledge.add", "wiki-create-other-mention", {
+                                "subject": "Visit", "words": "Milo saw " + marked + ".", "sources": [],
+                            }, topic)["result"]
+                            for family_name in ("North", "West"):
+                                command("knowledge.wiki_page_create", "wiki-create-taylor-" + family_name, {
+                                    "name": "Taylor " + family_name, "kind": "Person", "allow_duplicate": False,
+                                    "instructions": "", "attachments": [], "photo_ref": None,
+                                }, {"wiki_id": wiki})
+                            ambiguous = command("knowledge.add", "wiki-create-ambiguous-name", {
+                                "subject": "Visits", "words": "Taylor visited on Sunday.",
+                                "sources": [], "names": ["Taylor"],
+                            }, topic)["result"]
+                            command("knowledge.place", "wiki-create-ambiguous-place", {
+                                "page_id": pages["Pet"], "field": "Visits", "section": "About",
+                            }, {"fact_id": ambiguous["fact_id"]}, {"fact_revision": ambiguous["fact_revision"]})
+                            answer.update(marked=marked, original=pages["Pet"], mention=fact["fact_id"], keeper=keeper,
+                                          unplaced_mention=extra["fact_id"])
                         if request.get("notes"):
                             agent = on_team("wiki-notes-tab")
                             page = pages["Project"]
@@ -1637,6 +1708,24 @@ def main():
                                 }, {"wiki_id": wiki, "topic_id": "t1"}, sender=agent)
                                 assert result["status"] == "committed", result
                             answer.update(note=note, notes_page=page, line=line)
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_refresh_name_row":
+                        fact = command("knowledge.add", "wiki-create-refresh-fact", {
+                            "subject": "Routine", "words": "Milo usually naps in the morning.", "sources": [],
+                        }, {"topic_id": "t1"})["result"]
+                        answer = command("knowledge.place", "wiki-create-refresh-place", {
+                            "page_id": request["page"], "field": "Routine", "section": "About",
+                        }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_description_offer":
+                        source = {"kind": "page", "ref": request["note"], "revision": request["revision"],
+                                  "line_start": 1, "line_end": 1}
+                        answer = command("knowledge.propose", "wiki-create-description-fact", {
+                            "subject": "Office hours", "words": "Tuesday mornings", "why": "The saved description",
+                            "source": source,
+                            "placement": {"page_id": request["page"], "section": "About", "field": "Office hours"},
+                        }, {"wiki_id": request["wiki"], "topic_id": "t1"}, sender=request["keeper"])
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_pin_match":
+                        answer = command("knowledge.pin", "wiki-create-pin-match", {"pinned": True},
+                                         {"fact_id": request["fact"]}, {"fact_revision": 1})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_search_setup":
                         private_actor = "fixture-notebook-agent"
                         private_topic = command("workspace.create", "wiki-search-private-workspace", {

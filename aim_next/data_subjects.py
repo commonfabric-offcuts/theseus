@@ -154,7 +154,7 @@ CROSS JOIN knowledge_pages p ON p.id=f.about AND p.state='current' AND p.workspa
 CROSS JOIN knowledge_wiki_pages member INDEXED BY knowledge_wiki_pages_page ON member.page_id=p.id
 CROSS JOIN knowledge_wikis k ON k.id=member.wiki_id AND k.state='current'
 CROSS JOIN workspaces w ON w.id=k.workspace_id
-WHERE {subject} AND f.workspace_id=:workspace AND f.topic_id=:topic AND f.state='current'
+WHERE {subject} AND f.workspace_id=:workspace AND f.topic_id=:topic AND f.state IN ('current',:placement_state)
   AND (w.owner_id=:actor OR EXISTS (SELECT 1 FROM workspace_members member
                                     WHERE member.workspace_id=w.id AND member.actor_id=:actor))
 ORDER BY (k.topic_id=:topic) DESC,k.id,f.id LIMIT 1
@@ -206,7 +206,9 @@ class DataSubjectMessages:
                 facts="knowledge_sources src INDEXED BY knowledge_source_ref"
                       " CROSS JOIN knowledge_facts f ON f.id=src.fact_id",
                 subject="src.kind='file' AND src.ref=:ref")
-        row = db.execute(query, dict(actor=actor, ref=ref, topic=topic["id"], workspace=topic["workspace_id"])).fetchone()
+        params = dict(actor=actor, ref=ref, topic=topic["id"], workspace=topic["workspace_id"],
+                      placement_state="wrong" if kind == "fact" else "current")
+        row = db.execute(query, params).fetchone()
         destination = None
         if row is not None:
             destination = {key: row[key] for key in ("topic_id", "page_id", "section", "fact_id")}
