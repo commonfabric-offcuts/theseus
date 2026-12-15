@@ -652,6 +652,8 @@ class WikiPages(WikiNotes, WikiFactLinks):
             return [row["state"], row["section"], row["created_ms"], row["fact_id"]]
 
         answer = {"instance_id": self.instance_id, "page": dict(page)}
+        if wiki_page:
+            answer["page"].update(self._wiki_page_star(db, actor, args["wiki_id"], page["id"]))
         if cursor is None and not ({"section", "pinned", "fact_id"} & args.keys()):
             answer.update(self._page_picture(db, actor, page, args.get("wiki_id")))
         result = _bounded_page(answer, rows, limit, project, key)
