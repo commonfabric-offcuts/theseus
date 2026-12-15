@@ -105,7 +105,6 @@ export class WikiSectionView {
 
   paint(answer, append, day) {
     const { view, items, next_cursor, chartProblem } = answer;
-    this.chartPages = answer.chartPages ?? 1;
     const changed = this.view?.view_revision !== view.view_revision;
     const rows = append && !chartProblem ? [...this.items, ...items] : items;
     const today = this.timelineDay = view.kind === 'timeline' ? day : null;

@@ -69,6 +69,10 @@ try {
     assert.ok(reads.some(read => read.name === 'knowledge_page_view' && read.args.section === 'Two years' && read.args.limit === 100));
     await section('Two years').screenshot({ path: join(output, 'whole-series.png'), animations: 'disabled' });
     await tab('Sensor log').click();
+    await plot.waitFor();
+    assert.equal(await dots.count(), 500);
+    assert.equal(await frame.getByRole('button', { name: 'More rows', exact: true }).isVisible(), false);
+    await control({ method: 'wiki_chart_sensor_add', page: wikiPage });
     await chart.getByRole('table').waitFor();
     assert.equal(await chart.getByRole('row').count(), 101);
     assert.equal(await plot.count(), 0);
@@ -87,7 +91,7 @@ try {
     assert.equal(await home.locator('.wiki-chart-dot').count(), 24);
     assert.equal(await home.getByRole('button', { name: 'More rows', exact: true }).isVisible(), false);
     assert.deepEqual(report.pageErrors, []);
-    report.wholeSeries = { page: 24, home: 24, large: 501 };
+    report.wholeSeries = { page: 24, home: 24, plotted: 500, table: 501 };
   } else if (expectMissing) {
     await tab('Bill change').click();
     await frame.getByText('Bill change 2026-03-12', { exact: true }).waitFor();
@@ -141,6 +145,25 @@ try {
     await section('Power bill').screenshot({ path: join(output, 'nine-' + look + '-390.png'), animations: 'disabled' });
     await page.setViewportSize({ width: 1280, height: 920 });
     if (!preview) {
+      await page.setViewportSize({ width: 390, height: 850 });
+      await tab('Two bills').click();
+      await chart.getByRole('table').waitFor();
+      assert.equal(await chart.getByRole('row').count(), 3);
+      assert.equal(await plot.count(), 0);
+      const row = chart.getByRole('row').nth(1);
+      const sourceLink = row.getByRole('link', { name: 'Bill for 2026-01-01' });
+      assert.equal(await sourceLink.evaluate(el => getComputedStyle(el).textDecorationStyle), 'dotted');
+      const aligned = await row.evaluate(el => [...el.querySelectorAll('time, .wiki-chart-action')].map(words => {
+        const range = document.createRange();
+        range.selectNodeContents(words);
+        return range.getBoundingClientRect().top;
+      }));
+      assert.ok(Math.abs(aligned[0] - aligned[1]) < 2, `date and amount alignment: ${aligned}`);
+      await section('Two bills').screenshot({ path: join(output, 'table-390.png'), animations: 'disabled' });
+      await page.setViewportSize({ width: 1280, height: 920 });
+      await tab('Power bill').click();
+      await toggle.waitFor();
+
       await chart.getByRole('button', { name: 'See as a table' }).click();
       assert.equal(await chart.getByRole('row').count(), 10);
       assert.equal(await chart.getByRole('link', { name: 'Bill for 2026-01-31' }).getAttribute('href'),
@@ -191,22 +214,6 @@ try {
       const card = frame.getByRole('dialog', { name: 'Fact card' });
       await card.getByRole('button', { name: 'Close', exact: true }).click();
 
-      await page.setViewportSize({ width: 390, height: 850 });
-      await tab('Two bills').click();
-      await chart.getByRole('table').waitFor();
-      assert.equal(await chart.getByRole('row').count(), 3);
-      assert.equal(await plot.count(), 0);
-      const row = chart.getByRole('row').nth(1);
-      const sourceLink = row.getByRole('link', { name: 'Bill for 2026-01-01' });
-      assert.equal(await sourceLink.evaluate(el => getComputedStyle(el).textDecorationStyle), 'dotted');
-      const aligned = await row.evaluate(el => [...el.querySelectorAll('time, .wiki-chart-action')].map(words => {
-        const range = document.createRange();
-        range.selectNodeContents(words);
-        return range.getBoundingClientRect().top;
-      }));
-      assert.ok(Math.abs(aligned[0] - aligned[1]) < 2, `date and amount alignment: ${aligned}`);
-      await section('Two bills').screenshot({ path: join(output, 'table-390.png'), animations: 'disabled' });
-      await page.setViewportSize({ width: 1280, height: 920 });
       await tab('Mixed bills').click();
       await chart.getByText("One value isn't in $: Bill for May.", { exact: false }).waitFor();
       assert.equal(await plot.count(), 0);
@@ -261,6 +268,7 @@ try {
       }));
       assert.deepEqual(labels.map(label => label.text), ['Nov 28, 2026', 'Jan 9, 2027']);
       assert.ok(labels[0].right < labels[1].left);
+      await section('Daily bills').screenshot({ path: join(output, 'days-320.png'), animations: 'disabled' });
       await tab('Yearly bills').click();
       await plot.waitFor();
       assert.deepEqual(await chart.locator('.wiki-chart-dates:visible > span').allTextContents(), ['2022', '2024', '2026']);

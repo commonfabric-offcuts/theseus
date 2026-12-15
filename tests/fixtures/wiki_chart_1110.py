@@ -86,14 +86,16 @@ def seed_series(command, path, page, key, section, points):
     }, {"page_id": page}, {"view_revision": 0})
 
 
-def setup_paging(command, store, path, actor, keeper, page):
+def setup_paging(command, path, keeper, page):
     points = [(f"{2025 + index // 12}-{index % 12 + 1:02d}-28", f"${200 - 2 * index}") for index in range(24)]
     seed_series(command, path, page, "two-years", "Two years", points)
-    large = [((date(2025, 1, 1) + timedelta(days=index)).isoformat(), f"${202 + index}") for index in range(501)]
+    large = [((date(2025, 1, 1) + timedelta(days=index)).isoformat(), f"${202 + index}") for index in range(500)]
     seed_series(command, path, page, "sensor", "Sensor log", large)
     research = command("wiki.create", "chart-research", {
         "name": "Solar research", "purpose": "learns", "keeper_id": keeper, "cadence": "weekly",
     }, {"topic_id": "t1"})["result"]["wiki_id"]
-    home = store().view(actor, "knowledge_research", {"wiki_id": research})["home_page_id"]
+    home = command("knowledge.wiki_questions", "chart-research-question", {
+        "questions": ["How is the solar pilot performing?"],
+    }, {"wiki_id": research})["result"]["home_page_id"]
     seed_series(command, path, home, "research-two-years", "Two years", points)
     return {"research": research, "home": home}
