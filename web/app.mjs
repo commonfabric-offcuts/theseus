@@ -3178,14 +3178,17 @@ function watchListAnchor() {
     if (retired || topicUnavailable || authorityReviewPending() || list.hidden || list.inert) return;
     if (pressHold.down || anchorDepth || anchorActing) { scheduleReplyOrder(); return; }
     if (!releaseReplyPlaces(list, { offscreen: true })) return;
-    const saved = captureListAnchor({ interaction: feedInteraction(list) });
-    saved.baseline = true;
+    // At Home the topic header owns the viewport. Restoring a dossier’s old
+    // offset from here would scroll the header out of view.
+    const saved = window.scrollY > 0 ? captureListAnchor({ interaction: feedInteraction(list) }) : null;
+    if (saved) saved.baseline = true;
     anchorHold = listEndHold = null;
     anchorDepth++;
     try { feedOf().arrange(); }
     finally {
       anchorDepth--;
-      restoreListAnchor(saved, { painted: true });
+      if (saved) restoreListAnchor(saved, { painted: true });
+      else if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'instant' });
       rememberListAnchor(true);
     }
   };
