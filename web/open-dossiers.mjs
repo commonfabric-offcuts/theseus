@@ -720,6 +720,8 @@ export class OpenDossiers {
     const current = () => this.menuRequest === request && this.readCurrent() && row.isConnected &&
       (this.doc.activeElement === focused || this.doc.activeElement === row || this.activeMenu?.anchor === row) &&
       this.rowProjection(row)?.kept === item.kept;
+    this.dismissMoveNotice?.();
+    this.dismissMoveNotice = null;
     const selectedText = this.doc.getSelection()?.isCollapsed === false;
     Promise.resolve(this.menu(id, row, at, current, item, () => this.moveItems(row, selectedText))).then(menu => {
       if (this.menuRequest === request && this.readCurrent() && row.isConnected) this.activeMenu = menu;

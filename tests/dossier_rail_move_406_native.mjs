@@ -36,8 +36,8 @@ try {
     // A closed row uses the saved Dock rank. The feed never draws it until
     // it is reopened by the one fenced Bring back command.
     const closedTopic = topic_id + '-closed';
-    await control({ method: 'navigation_topics', topics: [{ id: closedTopic, title: 'Closed neighbor' }] });
-    const bottom = (await post('Bottom dossier', false, closedTopic)).message_id;
+    const [closedOpening] = await control({ method: 'navigation_topics', topics: [{ id: closedTopic, title: 'Closed neighbor' }] });
+    const bottom = (await post('Bottom dossier', true, closedTopic)).message_id;
     const quiet = await post('Closed dossier', false, closedTopic);
     const top = (await post('Top dossier', false, closedTopic)).message_id;
     await act(quiet.message_id, 'stack.aside', { through: quiet.seq, keep: true }, closedTopic);
@@ -74,6 +74,7 @@ try {
     await dockRow(top).press('Meta+ArrowUp');
     assert.equal(await page.evaluate(() => window.dockRefusals), 1, 'Reduced Motion skips the refusal nudge');
     assert.equal(refusalWrites.length, 0);
+    await page.screenshot({ path: join(out, engine + '-' + width + '-dock-move-refused.png') });
     page.off('request', countRefusal);
     await dockRow(top).click({ button: 'right' });
     const moveUp = page.getByRole('menuitem', { name: /Move up/ });
@@ -133,7 +134,7 @@ try {
     assert.equal(restored.sent.args.key, movedClosed.result.key);
     await feedRow(quiet.message_id).waitFor();
     assert.deepEqual(await page.locator('#messages > .reply-stack').evaluateAll(rows => rows.map(row => row.dataset.stack)),
-      [quiet.message_id, top, bottom]);
+      [quiet.message_id, top, bottom, closedOpening.result.message_id]);
     console.log(engine + ' ' + width + ' ' + colorScheme + ': closed Dock moves, refused boundary, and fenced Bring back passed');
 
     const kept = await post('Survey index', true);
@@ -191,7 +192,7 @@ try {
       await page.keyboard.down('ArrowDown');
       await page.keyboard.up('ArrowDown');
       await page.keyboard.up('Meta');
-      const heading = rail.locator('.things-sec[data-key=dossiers] > summary > button');
+      const heading = rail.locator('.things-sec[data-key=dossiers] > summary > .things-disclosure');
       await heading.focus();
       unblock.resolve();
       assert.equal((await answered).status, 'committed');
