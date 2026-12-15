@@ -1243,7 +1243,7 @@ export class OpenDossiers {
 
   holdsRowOrder({ pointerOver, list }) {
     const active = this.doc.activeElement;
-    return !this.moving && (pointerOver || list.contains(active) && active.matches(ROW_CONTROL) && active.matches(':focus-visible'));
+    return pointerOver || list.contains(active) && active.matches(ROW_CONTROL) && active.matches(':focus-visible');
   }
 
   paintList(view, { releaseOrder = false } = {}) {
@@ -1287,7 +1287,7 @@ export class OpenDossiers {
       }
       held.push(...pending.values());
       heldRanks = new Map();
-      let placed = false;
+      const placed = new Set();
       for (const { root_id, placement } of held) {
         const previous = rows.get(root_id);
         // A Move or Undo can be confirmed before its rank arrives in the
@@ -1295,10 +1295,23 @@ export class OpenDossiers {
         // in the same read until the pointer or focus leaves the Dock.
         if (placement?.place_revision > previous?.placeRevision) {
           heldRanks.set(root_id, placement.order_key);
-          placed = true;
+          placed.add(root_id);
         } else heldRanks.set(root_id, previous?.orderKey ?? -Infinity);
       }
-      if (placed) held.sort((a, b) => heldRanks.get(b.root_id) - heldRanks.get(a.root_id));
+      if (placed.size) {
+        const canonical = new Map([...page.items.keys()].map((id, index) => [id, index]));
+        const lastByRank = new Map(), heldTies = new Set();
+        for (const { root_id } of held) {
+          if (placed.has(root_id)) continue;
+          const rank = heldRanks.get(root_id), index = canonical.get(root_id);
+          if (index < lastByRank.get(rank)) heldTies.add(rank);
+          lastByRank.set(rank, index);
+        }
+        // Core's order settles a shared rank on Undo. If other rows at
+        // that rank already hold their own tie order, keep that order.
+        held.sort((a, b) => heldRanks.get(b.root_id) - heldRanks.get(a.root_id) ||
+          (heldTies.has(heldRanks.get(a.root_id)) ? 0 : canonical.get(a.root_id) - canonical.get(b.root_id)));
+      }
       view.orderDeferred = [...page.items.keys()].some((id, index) => id !== held[index].root_id);
       displayed = held;
     }
