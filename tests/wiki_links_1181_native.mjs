@@ -80,9 +80,10 @@ try {
       const beaconTitle = topic.getByRole('heading', { name: 'Beacon Point', exact: true });
       const deleted = topic.getByRole('heading', { name: 'This page was deleted' });
       const linkStatus = topic.locator('.wiki-copy-notice');
+      const press = control => phone ? control.tap() : control.click();
       const select = async (link, path, heading) => {
         assert.equal(await link.getAttribute('href'), path.slice(1));
-        await link.click();
+        await press(link);
         await location(path);
         await heading.waitFor();
       };
@@ -98,7 +99,7 @@ try {
       assert.deepEqual(resources, []);
       assert.equal(await knowledge.evaluate(el => el.tagName), 'A');
       await select(knowledge, knowledgeUrl, topic.getByRole('button', { name: 'Harbor records' }));
-      await topic.getByRole('button', { name: 'Harbor records' }).click();
+      await press(topic.getByRole('button', { name: 'Harbor records' }));
       await location(homeUrl);
       await home.waitFor();
       assert.equal(await knowledge.getAttribute('href'), homeUrl.slice(1));
@@ -122,20 +123,18 @@ try {
           }
         } else {
           // Playwright's WebKit automation does not expose a native background tab for a middle press.
-          await pier.evaluate(anchor => anchor.addEventListener('click', event => {
+          const separate = await context.newPage();
+          await separate.goto(address(homeUrl));
+          const separatePier = separate.getByRole('link', { name: /^Outer Pier/ });
+          await separatePier.evaluate(anchor => anchor.addEventListener('click', event => {
             window.wikiModifiedPress = { modified: event.metaKey || event.ctrlKey, prevented: event.defaultPrevented };
           }, { once: true }));
-          await pier.click(modified);
-          assert.deepEqual(await page.evaluate(() => window.wikiModifiedPress), { modified: true, prevented: false });
-          const href = await pier.evaluate(link => link.href);
-          await pier.click({ button: 'middle' });
-          if (page.url() !== address(homeUrl)) {
-            await location(pageUrl);
-            await page.goto(address(homeUrl));
-            await home.waitFor();
-          }
-          const separate = await context.newPage();
-          await separate.goto(href);
+          await separatePier.click(modified);
+          assert.deepEqual(await separate.evaluate(() => window.wikiModifiedPress), { modified: true, prevented: false });
+          const href = await separatePier.evaluate(link => link.href);
+          await separatePier.click({ button: 'middle' });
+          if (separate.url() === address(homeUrl)) await separate.goto(href);
+          await separate.waitForURL(address(pageUrl));
           await separate.getByRole('heading', { name: 'Outer Pier', exact: true }).waitFor();
           await separate.close();
         }
@@ -151,17 +150,17 @@ try {
           const box = await button.boundingBox();
           assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
         }
-        await more.click();
+        await press(more);
         const share = page.getByRole('menuitem', { name: 'Share…' });
         await share.waitFor();
         assert.ok((await share.boundingBox()).height >= 44);
         ratios.share = await minimum(share, 'Share…');
         await screenshot('share-sheet');
-        await share.click();
+        await press(share);
         const shared = await page.evaluate(() => window.sharedWikiAddress);
         assert.equal(new URL(shared.url).search, pageUrl.slice(1));
-        await more.click();
-        await page.getByRole('menuitem', { name: 'Copy link' }).click();
+        await press(more);
+        await press(page.getByRole('menuitem', { name: 'Copy link' }));
       } else {
         ratios.copy = await minimum(copy, 'Copy link glyph');
         await copy.click();
@@ -195,7 +194,7 @@ try {
       await page.goForward();
       await location(pageUrl);
       await pierTitle.waitFor();
-      await page.getByRole('tab', { name: /^Feed/ }).click();
+      await press(page.getByRole('tab', { name: /^Feed/ }));
       await location(feedUrl);
       await topic.waitFor({ state: 'hidden' });
       await page.goBack();
@@ -219,8 +218,8 @@ try {
       await page.goto(address(savedPageUrl));
       await pierTitle.waitFor();
       if (phone) {
-        await more.click();
-        await page.getByRole('menuitem', { name: 'Copy link' }).click();
+        await press(more);
+        await press(page.getByRole('menuitem', { name: 'Copy link' }));
       } else await copy.click();
       await linkStatus.getByText('Link copied').waitFor();
       assert.equal(new URL(await page.evaluate(() => window.copiedWikiAddress)).search, pageUrl.slice(1));
@@ -259,7 +258,7 @@ try {
       ratios.openHome = await minimum(openHome, 'Open Harbor records');
       if (phone) assert.ok((await openHome.boundingBox()).height >= 44);
       await screenshot('deleted');
-      await openHome.click();
+      await press(openHome);
       await location(homeUrl);
       await home.waitFor();
       await page.goBack();
