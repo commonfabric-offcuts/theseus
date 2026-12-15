@@ -276,5 +276,9 @@ export function mountToast(doc, notice, { duration, tone = 'done', undo = false,
     removed();
   }
   move(host);
-  return { dismiss, move, pause() { held = true; updateClock(); } };
+  return {
+    dismiss, move,
+    pause() { held = true; updateClock(); },
+    resume() { held = false; updateClock(); },
+  };
 }

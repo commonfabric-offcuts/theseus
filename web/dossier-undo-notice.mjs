@@ -56,10 +56,15 @@ export function showDossierUndo(doc, words, undo, title, label = 'Undo ⌘Z', { 
   tone = undo && label !== 'Open' ? 'done' : 'note' } = {}) {
   if (!doc?.body) return;
   let toast;
-  const notice = dossierUndoNotice(doc, words, undo && (() => {
-    if (dismissOnUndo) toast.dismiss();
-    return undo();
-  }), label, title);
+  const pressUndo = () => {
+    if (dismissOnUndo) {
+      toast.dismiss();
+      return undo();
+    }
+    toast.pause();
+    return Promise.resolve().then(undo).finally(() => toast.resume());
+  };
+  const notice = dossierUndoNotice(doc, words, undo && pressUndo, label, title);
   if (preserveFocus) notice.querySelector('button')?.addEventListener('mousedown', event => event.preventDefault());
   toast = mountToast(doc, notice, { duration, expire: expired, removed, whenShown: () => whenShown?.(notice), tone, undo: Boolean(undo && label.endsWith('Undo')) ||
     Boolean(undo && label === 'Undo ⌘Z') });

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { mountToast } from '../web/toast-tray.mjs';
+import { showDossierUndo } from '../web/dossier-undo-notice.mjs';
 
 function fixture() {
   const doc = miniDocument();
@@ -145,4 +146,24 @@ test('a failure replaces the oldest Undo and survives a newer note', () => {
   assert.deepEqual(f.shown(), ['Trash', 'Reply cleared', 'Could not archive the fourth dossier']);
   f.show('Already at top', { tone: 'note' });
   assert.deepEqual(f.shown(), ['Reply cleared', 'Could not archive the fourth dossier', 'Already at top']);
+});
+
+test('a draft restore keeps its notice until the pending Undo settles', async () => {
+  const f = fixture();
+  let settle;
+  const pending = new Promise(resolve => { settle = resolve; });
+  const clear = showDossierUndo(f.doc, 'Draft discarded', () => pending, undefined, 'Undo',
+    { duration: Infinity, dismissOnUndo: false });
+  try {
+    const notice = f.doc.body.querySelector('.kept-dossier-toast');
+    const restoring = notice.querySelector('button').onclick();
+    for (const name of ['Second', 'Third', 'Fourth']) f.show(name);
+    assert.equal(notice.isConnected, true, 'the pending restore keeps its notice in the tray');
+    settle();
+    await restoring;
+    f.show('Fifth');
+    assert.deepEqual(f.shown(), ['Third', 'Fourth', 'Fifth']);
+  } finally {
+    clear();
+  }
 });
