@@ -95,6 +95,17 @@ try {
     assert.equal(await moveUp.isDisabled(), true);
     assert.match(await moveUp.textContent(), /Already at top/);
     assert.equal(await moveUp.getAttribute('aria-description'), 'Already at top');
+    if (phone) {
+      const colors = button => {
+        const { color, backgroundColor } = getComputedStyle(button);
+        return { color, backgroundColor };
+      };
+      await page.mouse.move(5, 5);
+      const quietColors = await moveUp.evaluate(colors);
+      await moveUp.hover();
+      assert.equal(await moveUp.evaluate(button => button.matches(':hover')), true);
+      assert.deepEqual(await moveUp.evaluate(colors), quietColors, 'hover leaves the disabled phone move visually quiet');
+    }
     await page.screenshot({ path: join(out, engine + '-' + width + '-dock-move-menu.png') });
     await page.keyboard.press('Escape');
 
