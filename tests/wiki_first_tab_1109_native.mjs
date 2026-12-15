@@ -53,6 +53,7 @@ try {
       await page.getByRole('button', { name: 'Harbor records', exact: true }).click();
       assert.deepEqual(calls, []);
       const frame = page.locator('.wiki-page-frame');
+      if (width < 500) await frame.getByRole('button', { name: /^Contents/ }).click();
       await frame.getByRole('link', { name: new RegExp('^' + seed.title) }).click();
       if (configuredFirst) {
         await frame.locator('.wiki-timeline').waitFor();
