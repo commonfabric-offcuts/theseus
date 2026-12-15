@@ -22,6 +22,7 @@ MAX_COLUMNS = 8
 CELL_VALUES = 3
 DISPUTED_VALUES = 2
 UNDATED = 2**63 - 1
+MAX_SAFE_JSON_INTEGER = 2**53 - 1
 DAY_MS = 86_400_000
 TIMELINE_QUESTION = (
     "(f.kind='question' AND f.state='current' "
@@ -416,6 +417,7 @@ class WikiViews:
 
     def _read_page_fact_view(self, db, actor, page, setting, section, cursor, limit, *, timeline_day=None):
         timeline = setting["kind"] == "timeline"
+        due = setting["kind"] == "checklist" and setting["order"] == "due"
         params = {"page": page["id"], "section": section, "workspace": page["workspace_id"]}
         filters = setting["filter"]
         state_filter = "f.state='current'" if timeline_day is None else "f.state IN ('current','wrong')"
@@ -441,7 +443,13 @@ class WikiViews:
                 base += " AND ((f.kind<>'question' AND " + dates + ") OR " + TIMELINE_QUESTION + ")"
                 order, types = (sort, rank, "f.id"), (int, int, str)
         else:
-            sort = f"coalesce(f.date_ms,{UNDATED})" if setting["order"] == "due" else "-f.created_ms"
+            sort = f"coalesce(f.date_ms,{UNDATED})" if due else "-f.created_ms"
+            if due and cursor and len(cursor) == 3:
+                done, date_key, fact_id = cursor
+                if isinstance(date_key, str) and re.fullmatch(r"[1-9][0-9]{0,18}", date_key):
+                    date_key = int(date_key)
+                    if MAX_SAFE_JSON_INTEGER < date_key <= UNDATED:
+                        cursor = [done, date_key, fact_id]
             base += " AND f.kind='task'"
             if "done" in filters:
                 base += " AND (f.done_ms IS NOT NULL)=:done"
@@ -493,7 +501,11 @@ class WikiViews:
             if timeline_day is not None:
                 return [item["sort_key"], int(item["kind"] != "question"), item["fact_id"]]
             tie = [] if timeline else [int(item["done_ms"] is not None)]
-            return [*tie, item["sort_key"], item["fact_id"]]
+            sort_key = item["sort_key"]
+            # Keep large due-date keys exact across JSON.parse, including the undated sentinel.
+            if due and sort_key > MAX_SAFE_JSON_INTEGER:
+                sort_key = str(sort_key)
+            return [*tie, sort_key, item["fact_id"]]
 
         return rows, project, key
 

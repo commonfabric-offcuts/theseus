@@ -1352,6 +1352,10 @@ The `items` for both the chart and its table include `fact_id`,
 fact ID and changes `proposed` to false. If any matching dated value
 cannot be parsed or has a different unit, the read returns
 `CHART_VALUE_INVALID` and names the fact before returning any points.
+The Wiki page and Research Home plot valid points by date, open a filled point's
+fact or a hollow point's offer, and show the same rows and sources in the table.
+The line draws only after the whole series has loaded. A series of one or two
+points or more than 500 points opens directly as a table.
 
 `knowledge_page_view` takes `page_id`, `section`, and optional `limit` and
 `cursor`. Use `settings_only: true` to read the setting and revision with
@@ -1430,6 +1434,14 @@ The keeper can offer an explicitly sourced Notes task with
 `knowledge.propose` and a `task` object containing optional `date_ms` and
 `owner_id`. Record and Undo move it between proposed and current using
 the same fact ID. Notes text alone creates no tasks.
+
+The Wiki frame loads the Checklist renderer only when someone opens a
+section with a saved Checklist view. It uses the Core order, shows the
+owners, dates and visible sources, and gives each task a checkbox and
+a fact card with completion History. The Checklist heading counts the
+open rows shown. A person can add a task from the inline field. Notes
+shows task offers separately from fact offers. The task action names
+the saved destination, and Undo returns only those tasks to Proposed.
 
 `page_links` ties an exact Notebook revision to a Wiki page. The forward
 key lets the Notebook writer record links in the same transaction as a

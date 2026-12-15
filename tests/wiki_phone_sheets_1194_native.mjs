@@ -85,11 +85,14 @@ try {
     await openMenu();
     await phone.touchscreen.tap(10, 100);
     await menu.waitFor({ state: 'detached' });
+    const contentsToggle = frame.getByRole('button', { name: /^Contents/ });
+    await contentsToggle.tap();
     await openMenu();
     const home = frame.getByRole('link', { name: 'Harbor Field Guide', exact: true });
     await home.press('Enter');
     await menu.waitFor({ state: 'detached' });
     await frame.getByRole('button', { name: 'Wiki actions', exact: true }).waitFor();
+    await contentsToggle.tap();
     await frame.getByRole('link', { name: new RegExp(original) }).tap();
     await actions.waitFor();
     await phone.locator('.wiki-page-frame').evaluate(frame => { frame.style.minHeight = '170vh'; });
