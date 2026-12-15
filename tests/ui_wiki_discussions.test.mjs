@@ -96,6 +96,7 @@ test('waiting for file badges follows a read superseded by a refresh', async () 
 test('opening Proposed preserves a discussion whose draft cannot be saved', async () => {
   const frame = {
     proposals: {},
+    search: { cancelOpen() {} },
     discussions: { fold: async () => false },
     closePage: () => assert.fail('Proposed must not close an unprotected discussion'),
   };

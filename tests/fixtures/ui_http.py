@@ -1438,7 +1438,7 @@ def main():
                         name = "Harbor " + "F" * 293
                         project_name = "Restore the pier and document the harbor survey"
                         command("workspace.create", "wiki-frame-source", {
-                            "id": "wiki-frame-origin", "title": "Harbor survey", "team": [],
+                            "id": "wiki-frame-origin", "title": "Harbor survey", "team": ["fixture-notebook-agent"],
                         })
                         with sqlite3.connect(str(path)) as fixture_db:
                             fixture_db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) "
@@ -1542,6 +1542,52 @@ def main():
                                 }, {"wiki_id": wiki, "topic_id": "t1"}, sender=agent)
                                 assert result["status"] == "committed", result
                             answer.update(note=note, notes_page=page, line=line)
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_search_setup":
+                        private_actor = "fixture-notebook-agent"
+                        private_topic = command("workspace.create", "wiki-search-private-workspace", {
+                            "id": "wiki-search-private", "title": "Private survey", "team": [],
+                        }, sender=private_actor)["result"]["conversation_id"]
+                        answer = {}
+                        for key, title, target, sender in (
+                            ("other", "River Guide", "wiki-origin-topic", actor),
+                            ("empty", "Empty Guide", "t1", actor),
+                            ("private", "Private Guide", private_topic, private_actor),
+                        ):
+                            target = {"topic_id": target}
+                            wiki = command("wiki.create", "wiki-search-" + key, {
+                                "name": title, "purpose": "keeps",
+                            }, target, sender=sender)["result"]["wiki_id"]
+                            if key == "empty":
+                                continue
+                            page = command("knowledge.wiki_page_create", "wiki-search-page-" + key, {
+                                "name": "West Pier Survey" if key == "other" else "West Pier Restricted",
+                                "kind": "Place", "allow_duplicate": False, "instructions": "",
+                                "attachments": [], "photo_ref": None,
+                            }, {"wiki_id": wiki}, sender=sender)["result"]["page_id"]
+                            if key == "other":
+                                answer["other_wiki"] = wiki
+                                source = command("message.post", "wiki-search-river-source", {
+                                    "body": "Reports from the estuary group.",
+                                }, target)["result"]["message_id"]
+                                suggestion = command("knowledge.propose", "wiki-search-river-suggestion", {
+                                    "subject": "Estuary", "words": "A volunteer team counts birds.",
+                                    "why": "Keep the bird records together", "source": {"kind": "message", "ref": source},
+                                    "new_wiki": {"name": "Estuary records"},
+                                }, {"wiki_id": wiki, **target}, sender=private_actor)
+                                assert suggestion["status"] == "committed", suggestion
+                                for index, words in enumerate(("West Pier tide gauge", "West Pier copper rails")):
+                                    field = "Observation " + str(index + 1)
+                                    fact = command("knowledge.add", "wiki-search-fact-" + str(index), {
+                                        "subject": field, "words": words, "sources": [],
+                                    }, target)["result"]
+                                    command("knowledge.place", "wiki-search-place-" + str(index), {
+                                        "page_id": page, "field": field, "section": "About",
+                                    }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_search_add":
+                        answer = command("knowledge.wiki_page_create", "wiki-search-new-match", {
+                            "name": "West Pier Cottage", "kind": "Place", "allow_duplicate": False, "instructions": "",
+                            "attachments": [], "photo_ref": None,
+                        }, {"wiki_id": request["wiki"]})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_discuss":
                         answer = command("message.post", "wiki-paged-reply-" + request["fact_id"], {
                             "body": "Another participant added a discussion.",
