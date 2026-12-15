@@ -307,7 +307,9 @@ class Fake:
             url = urlsplit(server['url']) if 'url' in server else None
             origin = f'{url.scheme}://{url.netloc}' if url else None
             status.append({'name': name, 'runtimeStatus': 'connected',
-                           'httpOrigin': self.script.get('mcp_status_origin', origin)})
+                           'httpOrigin': self.script.get('mcp_status_origin', origin),
+                           'authStatus': self.script.get('mcp_status_auth', 'oAuth'),
+                           'tools': {'status_probe': {}}})
         self.send({'id': request['id'], 'result': {'data': status, 'nextCursor': None}})
 
     def on_thread_inject_items(self, request, params):
@@ -551,4 +553,7 @@ class Fake:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ['--version']:
+        print('codex-cli ' + VERSION)
+        raise SystemExit(0)
     raise SystemExit(Fake().run())

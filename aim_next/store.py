@@ -444,7 +444,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                     db.rollback()
                 db.close()
 
-    def _passkey_read(self, read):
+    def _passkey_read(self, read, *, noun="passkey records"):
         with self._authority.shared() as fence:
             db, _ = _connect(self.path)
             try:
@@ -455,7 +455,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             except sqlite3.OperationalError as error:
                 if "locked" in str(error).lower() or "busy" in str(error).lower():
                     raise StoreOpenError("DATABASE_BUSY", "The selected instance is busy", retryable=True) from error
-                raise StoreError("The passkey records could not be read") from error
+                raise StoreError("The " + noun + " could not be read") from error
             finally:
                 db.close()
 

@@ -31,6 +31,7 @@ writes no record of its own. docs/tools.md describes the config.
 """
 
 import collections
+from contextlib import nullcontext
 import datetime
 import json
 import os
@@ -43,17 +44,19 @@ from tempfile import NamedTemporaryFile, mkdtemp
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aim_next.contract import Refusal
-from aim_next import backup, passkey_helper, speed_checks
+from aim_next import backup, passkey_helper, recovery_io, speed_checks
 from aim_next.profile import ProfileError, read_binding
 from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
 from aim_next.tailnet_route import verify_tailnet_route
 from tools import backup_retention, release_speed, release_speed_seed
+from tools import codex_transition
 from tools.landing import backup_space, config as landing_config
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
@@ -318,7 +321,7 @@ def wait_exit(pid):
     return "exited"
 
 
-def wait_line(path, proc):
+def wait_line(path, proc, timeout=None):
     """Wait for the first complete line in a file the child writes, by vnode events."""
     fd = os.open(str(path), os.O_RDONLY)
     kq = select.kqueue()
@@ -327,6 +330,7 @@ def wait_line(path, proc):
               select.kevent(proc.pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
                             select.KQ_NOTE_EXIT)]
     kq.control(events, 0)
+    deadline = time.monotonic() + timeout if timeout is not None else None
     try:
         while True:
             text = path.read_text()
@@ -334,13 +338,16 @@ def wait_line(path, proc):
                 return text.splitlines()[0]
             if proc.poll() is not None:
                 return None
-            kq.control(None, 1, None)
+            remaining = max(0, deadline - time.monotonic()) if deadline is not None else None
+            if remaining == 0:
+                return None
+            kq.control(None, 1, remaining)
     finally:
         kq.close()
         os.close(fd)
 
 
-def start(config, sha, argv, run_dir, previous, source=None):
+def start(config, sha, argv, run_dir, previous, source=None, *, transition=None, transition_server=None):
     if source is not None:
         try:
             startup = runner_runtime.inputs(config)
@@ -348,18 +355,56 @@ def start(config, sha, argv, run_dir, previous, source=None):
             raise Refused('hosted startup inputs cannot be verified: %s' % error) from error
     run_dir.mkdir(mode=0o700)
     launch = {"at": now(), "revision": sha, "argv": argv, "cwd": str(config.live), "previous": previous}
-    (run_dir / "launch.json").write_text(json.dumps(launch, indent=1) + "\n")
+    selection = transition or transition_server
+    if selection is not None:
+        from aim_next.codex_transition import write_receipt
+        launch['codex_transition'] = codex_transition.digest(recovery_io.encode(selection.request(sha)))
+        write_receipt(run_dir / 'launch.json', launch)
+    else:
+        (run_dir / "launch.json").write_text(json.dumps(launch, indent=1) + "\n")
     if source is not None:
         (run_dir / 'source.json').write_text(json.dumps(source, sort_keys=True) + '\n')
         (run_dir / 'host-inputs.json').write_text(json.dumps(startup, sort_keys=True) + '\n')
-    out = open(run_dir / "stdout.log", "wb")
-    err = open(run_dir / "stderr.log", "wb")
-    proc = subprocess.Popen(argv, cwd=str(config.live), stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                            start_new_session=True, close_fds=True)
-    out.close()
-    err.close()
+    process_env = None
+    if transition is not None:
+        from aim_next.codex_transition import PROOF_ENV
+        from aim_next.recovery_io import write_record
+        proof = run_dir / 'codex-transition-proof.json'
+        write_record(proof, transition.request(sha), limit=codex_transition.RECORD_LIMIT)
+        process_env = dict(os.environ, **{PROOF_ENV: str(proof)})
+    with (run_dir / 'stdout.log').open('wb') as out, (run_dir / 'stderr.log').open('wb') as err:
+        options = dict(cwd=str(config.live), stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                       start_new_session=True, close_fds=True, env=process_env)
+        if selection is not None:
+            return start_after_pid_record(config, argv, run_dir, options)
+        proc = subprocess.Popen(argv, **options)
     (run_dir / "pid.json").write_text(json.dumps({"pid": proc.pid, "at": now(), "identity": identity(proc.pid)}, indent=1) + "\n")
     return proc
+
+
+def process_birth(pid):
+    result = run(['ps', '-o', 'lstart=', '-p', str(pid)])
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def start_after_pid_record(config, argv, run_dir, options):
+    """A child which has no durable identity receipt never runs a server or supervisor."""
+    from aim_next.codex_transition import flush_directory, write_receipt
+    gate, release = os.pipe()
+    program = ("import os,sys\nfd=int(sys.argv[1])\nopen_gate=os.read(fd,1)\nos.close(fd)\n"
+               "if open_gate != b'1': sys.exit(1)\nos.execv(sys.argv[2],sys.argv[2:])")
+    try:
+        process = subprocess.Popen([config.python, '-I', '-c', program, str(gate), *argv],
+                                   pass_fds=(gate,), **options)
+        birth = process_birth(process.pid)
+        require(bool(birth), 'the transition launch could not capture its child identity')
+        write_receipt(run_dir / 'pid.json', {'pid': process.pid, 'at': now(), 'birth': birth})
+        flush_directory(config.instance)
+        os.write(release, b'1')
+        return process
+    finally:
+        os.close(gate)
+        os.close(release)
 
 
 def run_dirs(config, kind):
@@ -494,11 +539,12 @@ def kept_lacked(config, sha, known, head):
     return lacked
 
 
-def server_starts(config):
+def server_starts(config, require_ready_for=None):
     """[(commit, time)]: each commit a server run record started, at the first time one did, in the order they started.
 
     The deploy writes launch.json when it starts a server; a run record without one predates that."""
     first = collections.OrderedDict()
+    pending = set()
     for run_dir in run_dirs(config, "server"):
         launch = run_dir / "launch.json"
         if not launch.exists():
@@ -509,7 +555,22 @@ def server_starts(config):
             raise Refused("the run record %s could not be read: %s" % (launch, error))
         require(isinstance(started, dict) and isinstance(started.get("revision"), str) and isinstance(started.get("at"), str),
                 "the run record %s does not say which commit it started and when" % launch)
-        first.setdefault(started["revision"], started["at"])
+        revision = started['revision']
+        at = started['at']
+        if 'codex_transition' in started:
+            receipt = run_dir / 'codex-transition-verified.json'
+            if not os.path.lexists(receipt):
+                pending.add(revision)
+                continue
+            verified, _ = recovery_io.read_record(receipt)
+            require(verified.get('revision') == revision and
+                    verified.get('request_sha256') == started['codex_transition'] and
+                    isinstance(verified.get('deployed_at'), str),
+                    'the Codex transition verification does not match the server launch')
+            at = verified['deployed_at']
+        first.setdefault(revision, at)
+    require(require_ready_for is None or require_ready_for not in pending or require_ready_for in first,
+            'the live checkout has an unverified Codex transition')
     return list(first.items())
 
 
@@ -527,7 +588,7 @@ def went_live(config, latest, head, live_since):
     require(follows(config, latest["commit"], head), "the live commit %s does not follow %s, the commit of release %d, "
             "the latest recorded" % (head[:12], latest["commit"][:12], latest["release"]))
     found = []
-    for commit, at in server_starts(config):
+    for commit, at in server_starts(config, require_ready_for=head):
         if follows(config, commit, latest["commit"]):
             continue
         require(follows(config, latest["commit"], commit) and follows(config, commit, head),
@@ -1168,16 +1229,89 @@ def settle_mail_watcher(config, watcher):
 
 
 def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, live_since=None, known_reds=None,
-           train=None, github=None, revert=()):
+           train=None, github=None, revert=(), executable_review=None):
     seed_directory = None if dry else getattr(config, "speed_seed_dir", None)
-    with release_speed_seed.for_deploy(seed_directory) as seeds:
+    lock = codex_transition.operation(config, exclusive=executable_review is not None) if not dry else nullcontext()
+    with lock, release_speed_seed.for_deploy(seed_directory) as seeds:
         return _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds,
-                       train, github, revert, seeds)
+                       train, github, revert, seeds, executable_review=executable_review)
 
 
-def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds, train, github, revert, seeds):
+def prepare_executable_transition(config, head, candidate, review):
+    try:
+        return codex_transition.prepare(config, head, candidate, review)
+    except (codex_transition.Refused, runner_runtime.Refused, Refusal, ProfileError,
+            OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        raise Refused(str(error)) from error
+
+
+def current_transition_owner(transition):
+    from aim_next.codex_transition import current_runner
+    return current_runner(transition.store)
+
+
+def confirm_transition_activation(transition, run_dir, admitted):
+    owner = admitted['owner']
+    ready = run_dir / ('codex-transition-active-%d.json' % owner['version'])
+    deadline = time.monotonic() + 8
+    while current_transition_owner(transition) == owner and time.monotonic() < deadline:
+        if (os.path.lexists(ready) and
+                transition.store.hosted_executable_activation(admitted['request_sha256']) == owner):
+            proof, _ = recovery_io.read_record(ready)
+            require(proof == admitted and current_transition_owner(transition) == owner,
+                    'the transitioned runner changed during readiness publication')
+            return
+        time.sleep(0.1)
+    raise Refused('the transitioned runner did not confirm activation')
+
+
+def saved_transition_activation(transition, run_dir):
+    request = run_dir / 'codex-transition-admitted.json'
+    if not os.path.lexists(request):
+        return None
+    admitted, _ = recovery_io.read_record(request)
+    owner = transition.store.hosted_executable_activation(admitted['request_sha256'])
+    if owner is None:
+        return None
+    active = run_dir / ('codex-transition-active-%d.json' % owner['version'])
+    receipt, _ = recovery_io.read_record(active)
+    require(receipt == dict(admitted, owner=owner), 'the saved runner activation differs from the request')
+    return receipt
+
+
+def verify_executable_transition(config, transition, runner, run_dir, supervisor_args, runner_args, started):
+    from aim_next.codex_transition import current_runner
+    from aim_next.recovery_io import flush_path, read_record
+    request, digest = read_record(run_dir / 'codex-transition-proof.json', 256 * 1024)
+    expected = {'v': 1, 'instance_id': transition.store.instance_id, 'revision': request['revision'],
+                'request_sha256': digest}
+    deadline = time.monotonic() + 60
+    while runner.poll() is None and time.monotonic() < deadline:
+        owner = current_runner(transition.store)
+        if owner is not None:
+            path = run_dir / ('codex-transition-ready-%d.json' % owner['version'])
+            if path.exists():
+                receipt, _ = read_record(path)
+                require(receipt == dict(expected, owner=owner), 'the transitioned runner readiness receipt does not match')
+                flush_path(path)
+                flush_path(run_dir, directory=True)
+                live, bare = live_processes(config, supervisor_args, runner_args)
+                if current_runner(transition.store) == owner:
+                    require(not bare and [entry[0] for entry in live['supervisor']] == [runner.pid] and
+                            [entry[0] for entry in live['runner']] == [owner['pid']] and
+                            all(entry[1] for key in ('supervisor', 'runner') for entry in live[key]),
+                            'the executable transition must leave one supervisor and its verified runner')
+                    return dict(receipt, seconds_until_ready=time.monotonic() - started if started is not None else None)
+        time.sleep(0.1)
+    raise Refused('the transitioned runner did not verify its existing threads and connectors')
+
+
+def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds, train, github, revert, seeds,
+            *, executable_review=None):
     require(re.fullmatch(r"[0-9a-f]{40}", sha or ""), "give the full 40-character commit, not %r" % sha)
     require((summary is None) != (train is None), "the deploy takes a release check's summary or a merged train, one of them")
+    require(codex_transition.load_pending(config) is None,
+            'resume the pending Codex transition before starting another deploy')
     evidence.mkdir(parents=True, exist_ok=True)
     # 0. A merged train (items 481, 482), or a summary of exactly this commit; otherwise nothing is touched.
     trained = take_train(config, sha, evidence, train, known_reds, github) if train is not None else None
@@ -1256,6 +1390,16 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             "were read beside; nothing was stopped" % (head, known and known["live_commit"]))
     require(trained is None or head == trained["live"], "the live checkout is at %s now, not %s, which the train's changes "
             "were read from; nothing was stopped" % (head, trained and trained["live"]))
+    installed_source = (host_policy.get('source') or {}).get('revision', head)
+    transition = prepare_executable_transition(config, installed_source, sha, executable_review)
+    if transition is not None:
+        require(trained is not None and trained['kind'] == 'judged-first',
+                'an executable transition requires a judged-first train')
+        require(not keep_host and bool(stop) and len(runner_pids) == 1,
+                'an executable transition requires an exactly captured working runner to stop')
+        record(evidence, '02-codex-transition', transition.evidence())
+        if not dry:
+            transition.stage(evidence)
 
     # Re-read an eligible head before its candidate/report/stop effects; an
     # earlier empty pipeline snapshot is not an authorization to proceed now.
@@ -1381,6 +1525,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     stopped = {}
     captured = dict(entry for entries in live.values() for entry in entries)
     server_signaled = False
+    transition_journalled = False
     try:
         if online:
             record(evidence, "04-backup", online_evidence)
@@ -1394,10 +1539,22 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             recheck_scoped_live(config, trained)
         if keep_host:
             kept_runner(config, host_policy, held_owner, runner_pids)
+        if transition is not None:
+            transition.recheck(binaries=True)
         recheck_backup_volume(config, disk)
+        if transition is not None:
+            transition.journal(
+                evidence, base=head, target=sha, verified_base=head, installed_source=installed_source, host_policy=host_policy,
+                live=live, stop=stop, backup_dir=str(backup_dir), backup_admission=disk,
+                backup_digest=receipt['bundle_digest'] if online else None, train=str(Path(train).resolve()),
+                planned=planned, before=before, this=this, watcher=watcher,
+                original_argv={'runner': runner_args, 'supervisor': supervisor_args})
+            transition_journalled = True
         for name, pids in (("server", server_pids),) if keep_host else (("runner", stop), ("server", server_pids)):
             for pid in pids:
                 require(identity(pid) == captured[pid], 'the live %s changed before stop' % name)
+                if name == 'runner':
+                    runner_stop = time.monotonic()
                 if name == 'server':
                     server_stop_ms = time.time_ns() // 1_000_000
                     server_stop = time.monotonic()
@@ -1406,7 +1563,8 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                     server_signaled = True
                 stopped[name] = (pid, wait_exit(pid))
     except BaseException:
-        if online and not server_signaled:
+        journal_present = transition is not None and os.path.lexists(config.instance / codex_transition.PENDING)
+        if online and not server_signaled and not transition_journalled and not journal_present:
             try:
                 backup.discard(backup_dir, receipt['bundle_identity'])
             except (OSError, backup.RecoveryError) as error:
@@ -1431,9 +1589,23 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
         record(evidence, "04-backup", backup_evidence(backup_dir, probe, "stopped", fallback_reason,
                                                       snapshot_to_stop_seconds=None))
         require(probe.returncode == 0, "the backup failed")
+        if transition is not None:
+            transition.save_backup(backup_dir, json.loads(probe.stdout)['bundle_digest'])
     if keep_host:
         kept_runner(config, host_policy, held_owner, runner_pids)
 
+    seed = written.get("speed_seed") if record_times is not None else None
+    return finish_deploy(config, sha, evidence, host_policy=host_policy, live=live, held_owner=held_owner,
+                         stop=stop, server_stop=server_stop, runner_stop=runner_stop if transition is not None else None,
+                         planned=planned, before=before, this=this, watcher=watcher, backup_dir=backup_dir, train=train,
+                         transition=transition, seeds=seeds, seed=seed)
+
+
+def finish_deploy(config, sha, evidence, *, host_policy, live, held_owner, stop, server_stop, runner_stop,
+                  planned, before, this, watcher, backup_dir, train, transition=None, seeds=None, seed=None):
+    keep_host = host_policy['kind'] == 'keep'
+    runner_pids = [pid for pid, _ in live['runner']]
+    server_args = server_argv(config)
     # 4. Fast-forward the live checkout.
     merge = run(["git", "-C", str(config.live), "merge", "--ff-only", sha])
     record(evidence, "05-fast-forward", {"exit": merge.returncode, "stdout": merge.stdout, "stderr": merge.stderr,
@@ -1452,12 +1624,20 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
         record(evidence, "06-migrate", {"exit": mig.returncode, "stdout": mig.stdout, "stderr": mig.stderr})
         require(mig.returncode == 0, "the migration failed")
 
+    if transition is not None:
+        try:
+            record(evidence, '06-codex-transition', transition.apply())
+        except Exception as error:
+            raise Refused('the executable transition could not be confirmed; keep the runner stopped: %s' % error) from error
+
     # 6. Restart the server, wait for its ready line, then the runner.
     numbers = [int(p.name.rsplit("-", 1)[1]) for p in run_dirs(config, "server")]
     server_dir = config.instance / ("run-server-%02d" % (numbers[-1] + 1))
     runs = [int(p.name.rsplit("-", 1)[1]) for p in run_dirs(config, "runner")]
     runner_dir = config.instance / ("run-runner-%02d" % (runs[-1] + 1))
-    server = start(config, sha, server_args, server_dir, {"pid": server_pids[0], "identity": live["server"][0][1]})
+    old_server = dict(zip(('pid', 'identity'), live['server'][0]))
+    server = (start(config, sha, server_args, server_dir, old_server, transition_server=transition)
+              if transition is not None else start(config, sha, server_args, server_dir, old_server))
     ready = wait_line(server_dir / "stdout.log", server)
     server_ready = time.monotonic()
     try:
@@ -1465,7 +1645,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     except (ValueError, AttributeError):
         ready_reported = False
     record(evidence, "07-server", {"pid": server.pid, "run": str(server_dir), "ready": ready,
-                                  "unreachable_seconds": server_ready - server_stop if ready_reported else None})
+                                  "unreachable_seconds": server_ready - server_stop if ready_reported and server_stop is not None else None})
     require(ready_reported, "the server did not report ready: %s" % ready)
     # The team is already in place; its setup matches topics by title, which a rename can change, so it does not run again.
     runner = None
@@ -1481,8 +1661,12 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             raise Refused(str(error)) from error
         argv = supervisor_argv(config, source)
         previous = {"pid": stop[0] if stop else None}
-        runner = start(config, sha, argv, runner_dir, previous, source=source) if source else start(config, sha, argv, runner_dir, previous)
-        first = wait_line(runner_dir / "stdout.log", runner)
+        if transition is not None:
+            runner = start(config, sha, argv, runner_dir, previous, source=source, transition=transition)
+        else:
+            runner = start(config, sha, argv, runner_dir, previous, source=source) if source else start(config, sha, argv, runner_dir, previous)
+        first = (wait_line(runner_dir / "stdout.log", runner, timeout=60) if transition is not None
+                 else wait_line(runner_dir / "stdout.log", runner))
         record(evidence, "09-runner", {"pid": runner.pid, "run": str(runner_dir), "identity": identity(runner.pid), "first": first})
         require(first and json.loads(first).get("event") == "acquired", "the runner did not acquire its guard: %s" % first)
 
@@ -1502,7 +1686,19 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                 "cli": cli.stdout[:600], "cli_err": cli.stderr[:600],
                 "server_alive": server.poll() is None, "runner_alive": runner_alive}
     passed_verify = root == 200 and cli.returncode == 0 and verified["server_alive"] and verified["runner_alive"]
-    deployed_at = now() if passed_verify else None  # Capture the real transition, before evidence/record I/O.
+    if passed_verify and transition is not None:
+        from aim_next.codex_transition import write_receipt
+        proof = verify_executable_transition(config, transition, runner, runner_dir, argv, runner_argv(config, source), runner_stop)
+        admitted = {key: value for key, value in proof.items() if key != 'seconds_until_ready'}
+        write_receipt(runner_dir / 'codex-transition-admitted.json', admitted)
+        confirm_transition_activation(transition, runner_dir, admitted)
+        proof['seconds_until_ready'] = time.monotonic() - runner_stop if runner_stop is not None else None
+        record(evidence, '09-codex-transition-ready', proof)
+        deployed_at = now()
+        write_receipt(server_dir / 'codex-transition-verified.json',
+                      {'revision': sha, 'request_sha256': proof['request_sha256'], 'deployed_at': deployed_at})
+    else:
+        deployed_at = now() if passed_verify else None
     verified["deployed_at"] = deployed_at
     try:
         record(evidence, "10-verify", verified)
@@ -1510,6 +1706,13 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
         raise Refused("%s is live but verification evidence was not saved: %s; coordinator recovery required" % (this, error))
     require(passed_verify, "%s did not verify, so no release record was written: %s. %s is live; coordinator recovery required"
             % (this, verified, sha[:12]))
+    return publish_deployment(config, sha, evidence, deployed_at=deployed_at, this=this, planned=planned, before=before,
+                              watcher=watcher, backup_dir=backup_dir, train=train, seeds=seeds, seed=seed,
+                              transition=transition)
+
+
+def publish_deployment(config, sha, evidence, *, deployed_at, this, planned, before, watcher,
+                       backup_dir, train, seeds=None, seed=None, transition=None):
     if watcher is not None:
         watcher = settle_mail_watcher(config, watcher)
         record(evidence, "10-mail-watcher", watcher)
@@ -1540,7 +1743,6 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
 
     # Retain only the seed of a verified, recorded new release. Remote publication can
     # fail independently of what is already live, so it does not decide which seed to keep.
-    seed = written.get("speed_seed") if record_times is not None else None
     if planned is not None and seeds is not None and seed is not None and "capture_ms" in seed["boards"]["candidate"]:
         try:
             seeds.publish(planned["commit"], seed["candidate_key"], seed.get("qualification_proof"))
@@ -1553,6 +1755,225 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
         publish_release_branch(config, sha, evidence)
         if config.release_branch:
             keep_deploy_backups(config, backup_dir, train, evidence)
+    if transition is not None:
+        transition.complete()
+
+
+def resume_codex_transition(config, evidence, *, revert=None, train=None, review=None, github=None):
+    """Resume only the exact accepted train whose verified stopped backup was saved."""
+    with codex_transition.operation(config):
+        pending = codex_transition.load_pending(config, durable=True)
+        require(pending is not None and pending['evidence'] == str(evidence.resolve()),
+                'give the evidence directory of the pending Codex transition')
+        transition = codex_transition.recover(config, pending)
+        sha = pending['target']
+        head = live_head(config)
+        require(head in (pending['base'], sha) and
+                not run(['git', '-C', str(config.live), 'status', '--porcelain', '--untracked-files=no']).stdout,
+                'the interrupted transition checkout changed')
+        require(follows(config, pending['base'], sha), 'the interrupted transition is not a fast-forward')
+        if revert is not None:
+            return reverse_unverified_transition(config, evidence, pending, transition, head, revert, train, review, github)
+        host_policy = pending['host_policy']
+        source = host_policy['prepared_source']
+        runner_runtime.verify(config.live, config.instance, source)
+        require(source['revision'] == sha, 'the interrupted transition runner source changed')
+        deployed_at = resume_verified_transition(config, pending, transition, source)
+        if deployed_at is not None:
+            require(head == sha, 'the verified transition checkout changed')
+            return publish_deployment(config, sha, evidence, deployed_at=deployed_at, this=pending['this'],
+                                      planned=pending['planned'], before=pending['before'], watcher=pending['watcher'],
+                                      backup_dir=Path(pending['backup_dir']), train=pending['train'], transition=transition)
+        resume_stopped_host(config, pending, transition, source)
+        backup_dir = resume_transition_backup(config, pending, transition, evidence)
+        record(evidence, '06-codex-transition-recovery', {'base': pending['base'], 'target': sha, 'observed': head})
+        return finish_deploy(config, sha, evidence, host_policy=host_policy, live=pending['live'],
+                             held_owner=None, stop=pending['stop'], server_stop=None, runner_stop=None,
+                             planned=pending['planned'], before=pending['before'], this=pending['this'],
+                             watcher=pending['watcher'], backup_dir=backup_dir,
+                             train=pending['train'], transition=transition)
+
+
+def reverse_unverified_transition(config, evidence, pending, transition, head, revert, train, review, github):
+    require(head == pending['target'] and re.fullmatch('[0-9a-f]{40}', revert) and
+            revert != head and follows(config, head, revert),
+            'the reviewed reversal must be a fast-forward from the interrupted executable switch')
+    runner_dir = run_dirs(config, 'runner')[-1]
+    require(saved_transition_activation(transition, runner_dir) is None,
+            'finish recording the admitted executable transition before deploying its reversal')
+    reversal = evidence / 'reversal'
+    reversal.mkdir(mode=0o700, exist_ok=True)
+    trained = take_train(config, revert, reversal, train, None, github)
+    require(trained['kind'] == 'judged-first' and trained['live'] == head,
+            'the reversal requires a judged-first train of the interrupted checkout')
+    admission = admit(config, revert, started_landing=True, trained=trained, github=github)
+    require(admission.get('judged'), 'the executable reversal did not pass judged admission')
+    measured = releases.train_measurements(trained)
+    measured['train']['admission'] = admission
+    record(reversal, '02-admission', admission)
+    reverse = codex_transition.reversal(transition, head, revert, review)
+    # Plan history from the verified predecessor. The failed candidate never
+    # passed its hosted readiness gate or earned a separate release.
+    verified_base = pending['verified_base']
+    remaining, _ = shipped_between(config, verified_base, revert)
+    require(not set(remaining).intersection(pending['planned']['items']),
+            'the reversal still records an item from the unverified transition as shipped')
+    planned, before, _, _ = release_plan(config, verified_base, revert, measured, pending['planned']['release'], True,
+                                         evidence=reversal.resolve())
+    host_policy = runner_policy(config, revert)
+    require(host_policy['kind'] == 'restart' and host_policy['prepared_source'] is not None,
+            'the reversal requires a prepared replacement runner')
+    backup_dir = resume_transition_backup(config, pending, transition, evidence)
+    forward_source = pending['host_policy']['prepared_source']
+    original = {'runner': runner_argv(config, forward_source), 'supervisor': supervisor_argv(config, forward_source)}
+    live, bare = live_processes(config, original['supervisor'], original['runner'])
+    require(not bare and all(len(live[kind]) <= 1 for kind in live),
+            'the reversal did not capture a unique server and supervisor')
+    reverse.stage(reversal)
+    reverse.recheck(binaries=True)
+    resume_stopped_host(config, pending, transition, forward_source)
+    # Re-read after stopping because backup recovery may have added its digest.
+    pending = codex_transition.load_pending(config)
+    stop = [pid for pid, _ in live['supervisor']]
+    capture = live if live['server'] else dict(live, server=pending['live']['server'])
+    this = 'release %d' % planned['release']
+    reverse.journal(reversal, supersedes=pending, base=head, target=revert, verified_base=verified_base,
+                    installed_source=head, host_policy=host_policy, live=capture, stop=stop,
+                    backup_dir=str(backup_dir), backup_admission=pending['backup_admission'],
+                    backup_digest=pending['backup_digest'], train=str(Path(train).resolve()),
+                    planned=planned, before=before, this=this, watcher=None, original_argv=original)
+    record(reversal, '06-codex-transition-reversal', {'failed': head, 'verified_base': verified_base, 'target': revert})
+    return finish_deploy(config, revert, reversal, host_policy=host_policy, live=capture, held_owner=None,
+                         stop=stop, server_stop=None, runner_stop=None, planned=planned, before=before, this=this,
+                         watcher=None, backup_dir=backup_dir, train=train, transition=reverse)
+
+
+def resume_verified_transition(config, pending, transition, source):
+    from aim_next.codex_transition import write_receipt
+    runner_dir = run_dirs(config, 'runner')[-1]
+    launch_path = runner_dir / 'launch.json'
+    launch = json.loads(launch_path.read_text()) if launch_path.exists() else {}
+    if launch.get('codex_transition') != pending['request_sha256']:
+        return None
+    admitted = saved_transition_activation(transition, runner_dir)
+    if admitted is None:
+        return None
+    require(admitted.get('revision') == pending['target'] and admitted.get('instance_id') == pending['instance_id'] and
+            admitted.get('request_sha256') == pending['request_sha256'],
+            'saved transition admission names another request')
+    server_dir = run_dirs(config, 'server')[-1]
+    args = supervisor_argv(config, source)
+    live, bare = live_processes(config, args, runner_argv(config, source))
+    owner = current_transition_owner(transition)
+    require(not bare and owner is not None and
+            [pid for pid, _ in live['runner']] == [owner['pid']] and
+            [pid for pid, _ in live['server']] == [recorded(config, 'server')] and
+            [pid for pid, _ in live['supervisor']] == [recorded(config, 'runner')],
+            'the admitted transition runner or server is no longer current')
+    for directory, kind in ((server_dir, 'server'), (runner_dir, 'supervisor')):
+        launch, _ = recovery_io.read_record(directory / 'launch.json')
+        pid, _ = recovery_io.read_record(directory / 'pid.json')
+        require(launch.get('codex_transition') == pending['request_sha256'] and
+                pid['birth'] == process_birth(live[kind][0][0]),
+                'the admitted transition process changed')
+    if owner != admitted['owner']:
+        latest = runner_dir / ('codex-transition-ready-%d.json' % owner['version'])
+        require(os.path.lexists(latest), 'the replacement runner has not confirmed the saved transition')
+        receipt, _ = recovery_io.read_record(latest)
+        admitted = dict(admitted, owner=owner)
+        require(receipt == admitted and current_transition_owner(transition) == owner,
+                'the replacement runner proof does not match the saved transition request')
+        write_receipt(runner_dir / 'codex-transition-admitted.json', admitted)
+    status = urllib.request.urlopen('http://127.0.0.1:%d/' % config.port, timeout=5).status
+    cli = run([config.python, '-I', '-B', str(config.live / 'bin/aim-next'),
+               '--profile', str(config.server_profile), 'binding'])
+    require(status == 200 and cli.returncode == 0 and current_transition_owner(transition) == owner,
+            'the admitted transition did not pass verification again')
+    confirm_transition_activation(transition, runner_dir, admitted)
+    path = server_dir / 'codex-transition-verified.json'
+    verified = {'revision': pending['target'], 'request_sha256': pending['request_sha256']}
+    if os.path.lexists(path):
+        saved, _ = recovery_io.read_record(path)
+        deployed_at = saved.pop('deployed_at', None)
+        require(saved == verified and isinstance(deployed_at, str), 'the saved transition verification differs')
+        return deployed_at
+    deployed_at = now()
+    write_receipt(path, dict(verified, deployed_at=deployed_at))
+    return deployed_at
+
+
+def resume_transition_backup(config, pending, transition, evidence):
+    directory = Path(pending['backup_dir'])
+    checksum = pending['backup_digest']
+    if checksum is not None:
+        manifest = backup.inspect(str(directory), expected_digest=checksum)
+    else:
+        root = recheck_backup_volume(config, pending['backup_admission'])
+        require(root == directory.parent, 'the interrupted transition backup has moved')
+        if os.path.lexists(directory / 'manifest.json'):
+            manifest = backup.inspect(str(directory))
+        else:
+            if os.path.lexists(directory):
+                original = directory.name.split('-transition-retry-', 1)[0]
+                directory = directory.with_name(original + '-transition-retry-' + uuid.uuid4().hex)
+                transition.save_backup(directory, None)
+            if not os.path.lexists(directory):
+                probe = take_backup(config, directory, True, database=backup_database(config))
+                record(evidence, '04-backup-recovery', backup_evidence(directory, probe, 'stopped', None))
+                require(probe.returncode == 0, 'the resumed stopped backup failed')
+            manifest = backup.inspect(str(directory))
+        checksum = recovery_io.digest_record(manifest)
+    require(manifest['metadata']['instance_id'] == transition.store.instance_id and
+            all(manifest['metadata'].get(key) == value for key, value in transition.store.binding.items()),
+            'the interrupted transition backup binds another instance')
+    if pending['backup_digest'] is None:
+        transition.save_backup(directory, checksum)
+    return directory
+
+
+def resume_stopped_host(config, pending, transition, source):
+    runner_dir = run_dirs(config, 'runner')[-1]
+    launch_path = runner_dir / 'launch.json'
+    launch = json.loads(launch_path.read_text()) if launch_path.exists() else {}
+    new_runner = launch.get('codex_transition') == pending['request_sha256']
+    argv = (supervisor_argv(config, source) if new_runner else pending['original_argv']['supervisor'])
+    runner_args = runner_argv(config, source) if new_runner else pending['original_argv']['runner']
+    live, bare = live_processes(config, argv, runner_args)
+    require(all(len(live[kind]) <= 1 for kind in live) and not (bare and live['supervisor']) and
+            (not bare or (not new_runner and bare == pending['stop'])),
+            'recovery found a process outside the interrupted transition')
+    captured = {}
+    # Check every identity before stopping any of them.
+    runner_kind = 'runner' if bare else 'supervisor'
+    for kind, key in (('runner', runner_kind), ('server', 'server')):
+        if not live[key]:
+            continue
+        pid, process_identity = live[key][0]
+        if [pid, process_identity] in pending['live'][key]:
+            require(pid == recorded(config, kind) and process_identity,
+                    'the original stopped-transition process is no longer recorded')
+            captured[kind] = (pid, process_identity)
+            continue
+        directory = run_dirs(config, kind)[-1]
+        launch = json.loads((directory / 'launch.json').read_text())
+        previous = json.loads((directory / 'pid.json').read_text())
+        require(launch.get('revision') == pending['target'] and
+                launch.get('codex_transition') == pending['request_sha256'] and
+                pid == previous['pid'] and process_identity and process_birth(pid) == previous['birth'],
+                'recovery cannot stop a process it did not start')
+        require(saved_transition_activation(transition, directory) is None and
+                not os.path.lexists(directory / 'codex-transition-verified.json'),
+                'the pending transition already admitted a runner; confirm the saved readiness and release before restarting')
+        captured[kind] = (pid, process_identity)
+    for pid, process_identity in captured.values():
+        require(identity(pid) == process_identity, 'the interrupted transition process changed before stop')
+        os.kill(pid, 15)
+        wait_exit(pid)
+    if new_runner:
+        require(saved_transition_activation(transition, runner_dir) is None,
+                'the pending transition confirmed activation while stopping')
+    require(transition.store.runner_status()['state'] == 'stopped',
+            'the interrupted transition runner did not stop cleanly')
 
 
 def recheck_backup_volume(config, reading):
@@ -1642,6 +2063,27 @@ def publish_release_branch(config, sha, evidence):
 def main(argv=None):
     import argparse
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == 'resume-codex-transition':
+        parser = argparse.ArgumentParser(description='Resume the accepted Codex transition or deploy its reviewed reversal.')
+        parser.add_argument('--config', required=True)
+        parser.add_argument('evidence', type=Path)
+        parser.add_argument('--revert', help='exact merged fast-forward reversal of the unverified checkout')
+        parser.add_argument('--train', type=Path, help='judged-first train of the reversal')
+        parser.add_argument('--codex-transition', type=Path, help='reviewed reversal executable selections')
+        parser.add_argument('--codex-transition-sha256', help='reviewed SHA-256 of the reversal selections')
+        args = parser.parse_args(argv[1:])
+        try:
+            reversing = (args.revert, args.train, args.codex_transition, args.codex_transition_sha256)
+            require(all(reversing) or not any(reversing),
+                    'reversal requires its commit, judged train, reviewed executable file and digest')
+            review = {'path': str(args.codex_transition), 'sha256': args.codex_transition_sha256} if args.revert else None
+            resume_codex_transition(load_config(args.config), args.evidence.resolve(), revert=args.revert,
+                                    train=args.train, review=review, github=train_check.GhCli() if args.revert else None)
+        except (Refused, codex_transition.Refused, runner_runtime.Refused, recovery_io.RecoveryError,
+                ProfileError, Refusal, OSError, ValueError, KeyError, TypeError) as refusal:
+            print('refused: %s' % refusal, file=sys.stderr)
+            return 1
+        return 0
     if argv and argv[0] == "admit":
         parser = argparse.ArgumentParser(description="Read judged admission before a hosted run or landing; no effects.")
         parser.add_argument("candidate")
@@ -1681,12 +2123,18 @@ def main(argv=None):
                         help="an item a commit in the range reverts without a 'Train-Item: Revert N' trailer (one made "
                         "before the trailer rule); the release does not ship it, and its record says by flag")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument('--codex-transition', type=Path, help='absolute reviewed executable transition JSON')
+    parser.add_argument('--codex-transition-sha256', help='reviewed SHA-256 of the executable transition JSON')
     args = parser.parse_args(argv)
     try:
+        require(bool(args.codex_transition) == bool(args.codex_transition_sha256),
+                'the reviewed transition file and SHA-256 must be supplied together')
         deploy(load_config(args.config), args.sha, args.evidence, args.release_check, args.dry_run, args.release,
                args.no_items, args.live_since, args.known_reds, revert=args.revert, train=args.train,
-               github=train_check.GhCli() if args.train else None)
-    except Refused as refusal:
+               github=train_check.GhCli() if args.train else None, executable_review={
+                   'path': str(args.codex_transition), 'sha256': args.codex_transition_sha256
+               } if args.codex_transition else None)
+    except (Refused, codex_transition.Refused, recovery_io.RecoveryError) as refusal:
         print("refused: %s" % refusal, file=sys.stderr)
         return 1
     return 0

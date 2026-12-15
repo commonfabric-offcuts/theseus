@@ -218,6 +218,37 @@ To inspect or make a recovery copy, use the bundle path and digest saved in
 `deploy/04-backup.json` or `BACKUP-VERIFIED.json`. A code-only rollback uses
 the existing database after checking predecessor and schema compatibility.
 
+A Codex executable switch uses a judged-first train with the same Core schema
+in both directions. The landing SPEC's `codex_transition` names the absolute
+review file path and its SHA-256. The file binds the instance ID, the previous
+and candidate executable paths and SHA-256 values, and the expected connector
+authentication status and tool names by actor. The guard verifies both signed
+binaries and stages the route bytes before stopping the captured processes.
+Readiness requires the existing threads, saved runtime settings, and the
+configured connector status from the new runner's own App Server connections.
+
+The operator can continue an interrupted attempt using the same config and
+deploy evidence directory.
+
+```sh
+/usr/bin/python3 -I tools/deploy.py resume-codex-transition --config "$config" "$evidence"
+```
+
+If the changed checkout has fully switched its executable selection and
+readiness fails, supply the exact merged, judged-first fast-forward reversal
+and its reviewed inverse executable record. The command records the
+reversal as the next verified release.
+
+```sh
+/usr/bin/python3 -I tools/deploy.py resume-codex-transition --config "$config" "$evidence" \
+  --revert "$revert_commit" --train "$revert_train" \
+  --codex-transition "$inverse_review" --codex-transition-sha256 "$inverse_digest"
+```
+
+The reversal saves its evidence under `reversal/` in that attempt's evidence
+directory. Retain the stopped journal and verified backup until the release
+record is read back.
+
 After verifying publication, cleanup removes the pre-merge bundle named by the
 landing. It keeps the two newest receipt-backed pre-deploy bundles in the
 configured backup directory, verified against their manifests and ordered by

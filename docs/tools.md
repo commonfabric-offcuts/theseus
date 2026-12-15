@@ -564,6 +564,45 @@ with an unexpired lease. Missing legacy pins use the full-stop path once;
 unverifiable pins or ownership refuse. Genuine Stop still interrupts the
 hosted turn. See [Codex hosting](codex-hosting.md).
 
+An executable transition changes a hosted seat's effective executable through
+the bound Core authority while the runner holds no lease and the maintenance
+operation holds its runner guard. The original provisioning plan stays as the
+seat's creation record. Adoption and retirement use the effective executable.
+The transition compares the set of affected plans and their versions before
+writing, so a seat changing while the release prepares makes it refuse.
+
+For a judged landing that changes the reviewed Codex version, give
+`--codex-transition /absolute/review.json --codex-transition-sha256 HEX` to
+`tools/deploy.py`. The detached landing kit takes the same file and digest in
+the `codex_transition` field of its landing specification. Its verified guard
+checkout must contain the transition code. The reviewed file has these fields.
+
+| Field | Value |
+| --- | --- |
+| `v` | `1` |
+| `instance_id` | The instance bound by the runner profile |
+| `previous`, `candidate` | An absolute executable `path` and its reviewed lowercase `sha256` |
+| `connectors` | Actor IDs mapped to their configured connector names. Each entry gives the observed `auth_status` and a list of `required_tools` by name. |
+
+Before stop, the kit checks both signatures and bytes, runs both version
+probes against the code pins, and saves private staged route bytes in both
+directions. A dry run checks the review and leaves routes and plans unchanged.
+Apply runs after the captured runner reports a clean stop and before a new
+supervisor starts. The new runner reattaches the same routed threads with
+their saved settings. It reads configured connector status through
+`mcpServerStatus/list` with `toolsAndAuthOnly`, compares origin, connection
+and authentication status, and checks required tool names. It begins
+dispatch only after writing the bound readiness receipt. Until a clean stop,
+a failed readiness check keeps the owned runner from dispatching. A release
+without that receipt does not verify.
+
+Rehearse the same arguments on an isolated copy in both directions. A reviewed
+fast-forward revert swaps the two executable entries and its code pin, and
+uses the same detached stop, stage and readiness path. Record the
+`09-codex-transition-ready.json` seconds from the stop signal to readiness
+for each direction. Use a status baseline from that instance and operator
+authorization for the copy and any later live window.
+
 ### A merged train: `--train FILE`
 
 The deploy checks the full diff from the actual live predecessor, including any earlier merge that has yet to deploy.
