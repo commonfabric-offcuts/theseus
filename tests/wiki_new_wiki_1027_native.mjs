@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
 
@@ -13,6 +14,15 @@ const { control, exit, errors } = fixtureControl(fixture);
 const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), engine,
   checks: [], pageErrors: [], navigationReadCancellations: [] };
 let browser;
+async function waitForStorage(check, message) {
+  const deadline = Date.now() + 12000;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await delay(40);
+  }
+  assert.fail(message);
+}
+
 try {
   const { origin, actor } = await control({ method: 'ready' });
   const view = (name, args) => control({ method: 'agent_view', actor, name, args });
@@ -66,13 +76,32 @@ try {
   assert.equal(await dialog.getByLabel('Name').evaluate(input => input === input.ownerDocument.activeElement), true);
   assert.equal(await dialog.getByRole('status').evaluate(el => getComputedStyle(el).display), 'block');
   assert.equal(await dialog.getByLabel('Who keeps it').inputValue(), '');
+  const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
+  const discard = page.locator('.release-toast').filter({ hasText: 'Wiki draft discarded' });
+  const discardNotice = page.locator('.release-toast').filter({ hasText: /(?:Page|Wiki) draft discarded/ });
+  const restoreDraft = () => discard.getByRole('button', { name: 'Undo', exact: true }).click();
+  await cancel.click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await discardNotice.count(), 0);
+  await open.click();
+  await dialog.getByLabel('Name').fill('Nothing kept');
+  await dialog.getByLabel('Name').fill('');
+  await cancel.click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await discardNotice.count(), 0);
+  await open.click();
   await dialog.getByRole('radio', { name: /Learns a subject/ }).check();
   assert.equal(await dialog.getByLabel('Who researches').inputValue(), '');
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await dialog.getByLabel('Name').fill('An expiring draft');
+  await cancel.click();
+  await discard.waitFor();
+  await discard.waitFor({ state: 'hidden' });
   const setup = await control({ method: 'wiki_new_researcher' });
   assert.ok(setup.research_agent?.id);
   assert.deepEqual(setup.keepers, []);
   await open.click();
+  assert.equal(await dialog.getByLabel('Name').inputValue(), '');
+  assert.equal(await dialog.getByRole('radio', { name: /Keeps records/ }).isChecked(), true);
   const keeper = dialog.getByLabel('Who keeps it');
   assert.equal(await keeper.locator('option:checked').textContent(), 'No one yet');
   assert.deepEqual(await keeper.selectOption(setup.research_agent.id), [setup.research_agent.id]);
@@ -102,7 +131,34 @@ try {
   await dialog.getByLabel('Question 2', { exact: true }).fill('When does the water reach the boardwalk?');
   await dialog.getByLabel('How often').selectOption('nightly');
   await dialog.getByLabel('Recording').selectOption('ask');
+  const blockingPage = await desktop.newPage();
+  await site(blockingPage);
+  await page.bringToFront();
   await dialog.getByLabel(/^Tell .* what to look into/).fill('Start with last year’s survey.');
+  await dialog.getByLabel(/^Tell .* what to look into/).press('Escape');
+  await discard.waitFor();
+  await page.screenshot({ path: join(output, 'learns-draft-undo.png') });
+  await blockingPage.getByRole('button', { name: '＋ New wiki…' }).click();
+  await blockingPage.getByRole('dialog', { name: 'New wiki' }).waitFor();
+  await page.bringToFront();
+  await restoreDraft();
+  const blockedUndo = page.locator('.release-toast').filter({ hasText: 'Couldn’t restore the draft.' });
+  await blockedUndo.waitFor();
+  assert.equal(await dialog.isVisible(), false);
+  const retryUndo = blockedUndo.getByRole('button', { name: 'Undo', exact: true });
+  await retryUndo.waitFor({ timeout: 1500 });
+  await blockingPage.close();
+  await page.waitForFunction(async () => (await navigator.locks.query()).held.every(
+    lock => !lock.name.includes('"kind":"wiki-create"')));
+  await retryUndo.click();
+  assert.equal(await dialog.getByLabel('Name').inputValue(), 'Tidal habitats');
+  assert.equal(await dialog.getByRole('radio', { name: /Learns a subject/ }).isChecked(), true);
+  assert.equal(await dialog.getByLabel('Question 1', { exact: true }).inputValue(), 'Which grasses survive the spring tide?');
+  assert.equal(await dialog.getByLabel('Question 2', { exact: true }).inputValue(), 'When does the water reach the boardwalk?');
+  assert.equal(await dialog.getByLabel('How often').inputValue(), 'nightly');
+  assert.equal(await dialog.getByLabel('Recording').inputValue(), 'ask');
+  assert.equal(await dialog.getByLabel(/^Tell .* what to look into/).inputValue(), 'Start with last year’s survey.');
+  report.checks.push('Untouched Cancel stays quiet and an expired Wiki draft clears. Undo retries after a second tab releases the New wiki journal and restores the complete Learns form.');
   assert.equal(await dialog.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(23, 29, 32)');
   assert.equal(await dialog.getByLabel('Who researches').evaluate(el => getComputedStyle(el).appearance), 'none');
   const actionBounds = await create.boundingBox();
@@ -171,10 +227,10 @@ try {
   const staleDraft = await page.evaluate(() => window.capturedWikiDraft);
   assert.ok(staleDraft?.value);
   await openList();
-  await page.waitForFunction(async key => {
+  await waitForStorage(() => page.evaluate(async key => {
     const lock = 'theseus-notebook-writing:' + key.slice('theseus-wiki-draft:'.length);
     return !(await navigator.locks.query()).held.some(entry => entry.name === lock);
-  }, staleDraft.key);
+  }, staleDraft.key), 'Expected the previous tab to release the editor lock.');
 
   const secondTab = await desktop.newPage();
   trackErrors(secondTab);
@@ -182,7 +238,8 @@ try {
   await secondTab.getByRole('button', { name: '＋ New wiki…' }).click();
   const otherRetry = secondTab.getByRole('region', { name: 'Unsaved starting questions' });
   await otherRetry.getByLabel('Question 2', { exact: true }).fill('At which tide is the boardwalk covered?');
-  await secondTab.waitForFunction(key => sessionStorage.getItem(key) === null, staleDraft.key);
+  await waitForStorage(() => secondTab.evaluate(key => sessionStorage.getItem(key) === null, staleDraft.key),
+    'Expected the other tab to finish saving its draft.');
   await leave(() => secondTab.close());
 
   // Deliberately restore the tab backup that would survive an interrupted write.
@@ -190,7 +247,8 @@ try {
   await open.click();
   assert.equal(await correctedQuestion.inputValue(), 'At which tide is the boardwalk covered?');
   await retry.getByRole('button', { name: 'Try again' }).click();
-  await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  await retry.waitFor({ state: 'hidden' });
+  await frame.getByRole('heading', { name: 'Tidal habitats', exact: true }).waitFor();
   assert.equal(creations.length, 1);
   assert.equal(questionOps.length, 2);
   assert.notEqual(questionOps[0], questionOps[1]);
@@ -226,7 +284,8 @@ try {
   await retry.getByText('The wiki is made. Check whether the questions saved.').waitFor();
   assert.equal(await retry.getByLabel('Question 1', { exact: true }).isDisabled(), true);
   await retry.getByRole('button', { name: 'Try again' }).click();
-  await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  await retry.waitFor({ state: 'hidden' });
+  await frame.getByRole('heading', { name: 'Estuary seasons', exact: true }).waitFor();
   assert.equal(creations.length, 3);
   assert.equal(creations[1], creations[2]);
   assert.equal(questionOps.length, 4);
@@ -253,7 +312,8 @@ try {
   const editable = retry.getByLabel('Question 1', { exact: true });
   await editable.fill('Which footbridges flood during winter?');
   await retry.getByRole('button', { name: 'Try again' }).click();
-  await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  await retry.waitFor({ state: 'hidden' });
+  await frame.getByRole('heading', { name: 'Marsh crossings', exact: true }).waitFor();
   assert.equal(creations.length, 4);
   assert.equal(questionOps.length, 6);
   assert.notEqual(questionOps[4], questionOps[5]);

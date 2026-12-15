@@ -203,11 +203,16 @@ try {
   await sheet.getByText('Nothing from Fixture conversation filing-empty is waiting in Field wiki.', { exact: true }).waitFor();
   assert.equal(await sheet.getByRole('checkbox').count(), 0);
   assert.equal(commands.filter(command => command.kind === 'wiki.file_dossier').length, 0);
+  const eligible = await control({ method: 'agent_view', actor, name: 'wiki_dossier_wikis',
+    args: { message_id: topics[2].root } });
+  const keeper = eligible.items.find(item => item.id === wiki_id).keeper_name;
+  assert.ok(keeper);
   const [asked] = await Promise.all([
-    receipt('wiki.file_dossier'), press(sheet.getByRole('button', { name: 'Ask archivist to read it', exact: true })),
+    receipt('wiki.file_dossier'), press(sheet.getByRole('button', { name: 'Ask ' + keeper + ' to read it', exact: true })),
   ]);
+  assert.equal(asked.result.keeper_name, keeper);
   await sheet.waitFor({ state: 'hidden' });
-  await page.getByText(/Asked archivist to read .* its facts will wait in Proposed/).waitFor();
+  await page.getByText('Asked ' + keeper + ' to read', { exact: false }).waitFor();
   const requests = commands.filter(command => command.kind === 'wiki.file_dossier');
   assert.equal(requests.length, 1);
   assert.deepEqual(requests[0].target, { wiki_id, message_id: topics[2].root });
@@ -237,7 +242,7 @@ try {
   assert.equal(await sheet.locator('.wiki-filing-page-name').getByText('Ridge trail', { exact: true }).count(), 1);
   assert.doesNotMatch(await sheet.innerText(), /others need new pages|can’t make yet|can't make yet/);
   assert.equal(await sheet.getByRole('checkbox').count(), 3);
-  assert.equal(await sheet.getByRole('button', { name: 'Ask archivist to read it', exact: true }).count(), 0);
+  assert.equal(await sheet.getByRole('button', { name: /^Ask / }).count(), 0);
   const [cliff, sameCliff, ridge] = topics[4].facts.map(([name]) => sheet.getByRole('checkbox', { name, exact: false }));
   await press(cliff);
   await sheet.getByRole('button', { name: 'Record 1 · 1 new page', exact: true }).waitFor();
@@ -272,7 +277,7 @@ try {
   await open(noWiki);
   await menuChoice(noWiki, 'File to wiki…');
   await sheet.getByText('No wiki in this outcome yet.', { exact: true }).waitFor();
-  assert.equal(await sheet.getByRole('button', { name: 'Ask archivist to read it', exact: true }).count(), 0);
+  assert.equal(await sheet.getByRole('button', { name: /^Ask / }).count(), 0);
   console.log(`${engine}: lazy filing, Record recovery after Close and topic switches, Undo, Live and Off, keeper Ask, and long list passed`);
 } finally {
   await browser?.close();
