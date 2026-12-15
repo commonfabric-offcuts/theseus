@@ -92,9 +92,32 @@ try {
   await page.screenshot({ path: join(output, 'picker.png') });
   await row('Avery').click();
   await trigger(keeps('Avery')).waitFor();
-  await notice.getByRole('status').filter({ hasText: 'Avery keeps this wiki now' }).waitFor();
+  const keeperNotice = notice.filter({ hasText: 'Avery keeps this wiki now' });
+  await keeperNotice.waitFor();
   assert.equal(await readKeeper(fixtures.keeps), 'fixture-keeper-a');
-  await undo();
+  if (!phone) {
+    const sheet = page.getByRole('dialog', { name: 'New page' });
+    const name = sheet.getByLabel('Name', { exact: true });
+    const cancel = sheet.getByRole('button', { name: 'Cancel', exact: true });
+    const discard = notice.filter({ hasText: 'Page draft discarded' });
+    await wiki.getByRole('button', { name: '＋ New page', exact: true }).click();
+    await name.fill('Keeper handover draft');
+    await cancel.click();
+    await discard.waitFor();
+    const kept = await keeperNotice.boundingBox();
+    const draft = await discard.boundingBox();
+    assert.ok(kept.y + kept.height <= draft.y);
+    await keeperNotice.getByRole('button', { name: 'Undo', exact: true }).click();
+    await trigger(blank).waitFor();
+    await discard.getByRole('button', { name: 'Undo', exact: true }).click();
+    assert.equal(await name.inputValue(), 'Keeper handover draft');
+    await name.fill('');
+    await cancel.click();
+    await sheet.waitFor({ state: 'hidden' });
+    report.draftAndKeeperUndo = true;
+  } else {
+    await undo();
+  }
   await trigger(blank).waitFor();
   assert.equal(await readKeeper(fixtures.keeps), null);
 
@@ -128,7 +151,8 @@ try {
   await page.getByRole('button', { name: 'Coastal research Learns' }).click();
   await trigger('Researched by Robin').waitFor();
   await wiki.locator('.wiki-contents-row').getByText('Coastal research', { exact: true }).click();
-  await wiki.getByRole('heading', { name: 'Open questions', exact: true }).waitFor();
+  await wiki.getByRole('heading', { name: 'Which birds return to the coast in June?', exact: true }).waitFor();
+  assert.equal(await wiki.getByRole('heading', { name: 'Open questions', exact: true }).count(), 0);
   await trigger('Researched by Robin').waitFor();
   await page.screenshot({ path: join(output, 'learns.png') });
   assert.equal(await readKeeper(fixtures.learns), 'fixture-keeper-b');

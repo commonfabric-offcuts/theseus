@@ -67,6 +67,8 @@ export function learnAnswered(messages, viewer, kindOf) {
   }
   const ended = [];
   for (const item of messages.values()) {
+    // Core refreshes these independent waits when their own replies arrive.
+    if (item.added_edit_asks?.length) continue;
     const waitingForAsk = item.awaiting_ask_reply === true;
     if (item.awaiting_reply !== true && !waitingForAsk) continue;
     const thumbed = (reactionsOf(item).thumbs ?? []).some(thumb => thumb.actor_id !== viewer && kindOf(thumb.actor_id) === 'agent');
@@ -78,6 +80,17 @@ export function learnAnswered(messages, viewer, kindOf) {
     ended.push(item);
   }
   return ended;
+}
+
+export function paintEditAskTo(author, item, nameOf) {
+  const row = author.querySelector(':scope > .message-edit-to');
+  if (!item.added_edit_asks?.length || item.withheld || item.removal) { row?.remove(); return; }
+  const line = row ?? author.ownerDocument.createElement('span');
+  line.className = 'message-edit-to';
+  const original = (item.addressees ?? []).map(nameOf).join(', ');
+  const added = item.added_edit_asks.map(nameOf).join(', ');
+  line.textContent = original ? `To ${original} · asks ${added} (added in an edit)` : `To ${added} (asked in an edit)`;
+  if (!row) author.append(line);
 }
 
 export const AWAITING_WORDS = 'Waiting for a reply';

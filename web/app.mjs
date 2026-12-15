@@ -161,7 +161,7 @@ import { Reactions, learnReactions, paintReaderThumb, paintReaderReactions, pain
 import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
-import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
+import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintEditAskTo, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
 import { captureRecordFolds, animateRecordFolds } from './fold-motion.mjs';
 import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFloatingFolded, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
@@ -3741,7 +3741,14 @@ function paintViews(kind, reactionId = null) {
   if (kind !== 'topic' && pressHold.down) { pressHold.after(kind, () => paintViews(kind)); return; }
   if (kind === 'answered_in') {
     const item = feedMessages().get(reactionId), entry = messageEntries.get(reactionId);
-    if (item && entry) paintAnswerLinks(cardIn(entry), item);
+    if (item && entry) {
+      const card = cardIn(entry);
+      paintAnswerLinks(card, item);
+      if (item.added_edit_asks?.length) {
+        paintAwaiting(card, item);
+        keepListAnchor(() => feedOf().updateReading([reactionId]));
+      }
+    }
     if (item && reader?.source?.source_ref?.id === reactionId) {
       reader.source.answered_in = item.answered_in;
       reader.paintOrigin(reader.source);
@@ -5331,6 +5338,7 @@ function paintCardAuthor(author, item) {
   }
   paintWithdrawal(author, item, document);
   paintRemoval(author, item, document);
+  if (item.added_edit_asks?.length) paintEditAskTo(author, item, displayActor);
   author.parentElement?.classList.toggle('retracted-message', item.removal?.kind === 'retracted');
   if (item.whisper) paintWhisperAuthor(author, item, bootstrap.actor, document, displayActor);
   if (here?.conversation && !item.withdrawal && !item.removal) paintAsksYou(author, item, here.view?.waits, bootstrap.actor, document, refreshFoldCue);
@@ -6975,7 +6983,15 @@ function learnQuestionState({ message_id, question }) {
   if (!question) return;
   const known = questionStates.learn(message_id, question);
   const item = feedMessages().get(message_id);
-  if (item) item.question = known;
+  let waitingChanged = false;
+  if (item) {
+    if (item.added_edit_asks?.length && item.author_id === bootstrap.actor) {
+      waitingChanged = JSON.stringify(known.waiting_on ?? []) !== JSON.stringify(item.question?.waiting_on ?? []);
+      item.awaiting_ask_reply = Boolean(known.waiting_on?.length);
+      item.awaiting_reply = item.awaiting_ask_reply || item.awaiting_edit_ask === true;
+    }
+    item.question = known;
+  }
   const source = registry.current?.source;
   if (source?.source_ref?.kind === 'message' && source.source_ref.id === message_id) {
     const wasAnswering = source.question?.can_answer_by_reply === true;
@@ -6986,9 +7002,11 @@ function learnQuestionState({ message_id, question }) {
   const card = cardIn(messageEntries.get(message_id)), author = card?.querySelector('.message-author');
   if (author && item) {
     paintCardAuthor(author, item);
+    if (item.added_edit_asks?.length) paintAwaiting(card, item);
     paintCardChoiceRows(card, item);
     paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document, null, { nameOf: displayActor });
   }
+  if (waitingChanged) keepListAnchor(() => feedOf().updateReading([message_id]));
   paintReaderThumb$();
 }
 // The actor's withdrawal event also covers replies whose original is outside
@@ -7066,12 +7084,13 @@ function editOpener(item, anchor) {
   return entry?.querySelector('.fold-line') ?? anchor ?? $('main');
 }
 function makeMessageEditWriting(id, source, store) {
-  return new MessageEditWriting({ message: { id, revision: revisionOf(source), body: source.body ?? '', attachments: source.attachments ?? [] },
+  return new MessageEditWriting({ message: { id, revision: revisionOf(source), body: source.body ?? '', attachments: source.attachments ?? [],
+    whisper: source.whisper, private_to: source.private_to, addressees: source.addressees, added_edit_asks: source.added_edit_asks },
     bootstrap, api, store, imageRegistry: registry, authority: () => registry.runtime.current,
     ...(Number.isSafeInteger(bootstrap.limits?.edit_hold_ms) ? { holdMs: bootstrap.limits.edit_hold_ms } : {}),
     read: async () => {
       const latest = checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass: 'foreground' }), bootstrap.instance_id);
-      return { revision: revisionOf(latest), body: latest.body, attachments: latest.attachments ?? [] };
+      return { revision: revisionOf(latest), body: latest.body, attachments: latest.attachments ?? [], added_edit_asks: latest.added_edit_asks ?? [] };
     } });
 }
 async function editMessageInCard(id, point = null, surface = null) {
@@ -7120,7 +7139,7 @@ async function editMessageInCard(id, point = null, surface = null) {
       const words = card.querySelector(':scope > .message-preview');
       const scroller = card.closest('.message-window-body');
       const scrollTop = scroller?.scrollTop;
-      view = new MessageEdit({ host, writing, words, doc: document,
+      view = new MessageEdit({ host, writing, words, doc: document, nameOf: displayActor,
         beforeSave: field => { session.savePlace = captureWritingPlace(field); },
         cancel: () => leaveEdit(session), done: state => run(() => finishEdit(session, state)) });
       view.field.removeAttribute('id');
@@ -7214,7 +7233,7 @@ async function editMessage(id, opener, point = null) {
     // The explicit Edit action keeps its existing Reader-close behavior.
     if (!shown() || !registry.isSourceCurrent(p)) { messageEdit = null; await writing.abandon(); writing.close(); return; }
   }
-  const view = new MessageEdit({ host: $('message-edit'), writing, words: reader.sourceBody, doc: document,
+  const view = new MessageEdit({ host: $('message-edit'), writing, words: reader.sourceBody, doc: document, nameOf: displayActor,
     done: state => run(() => finishEdit(session, state)) });
   reader.notice('');
   reader.startEdit({ field: view.field, point, save: () => run(() => writing.save()), leave: ({ closing = false } = {}) => leaveEdit(session, { closing }) });
@@ -7270,7 +7289,7 @@ function finishEdit(session, state) {
     if (session.savePlace?.current()) takeWritingPlace(session.savePlace, { id: session.id });
     if (currentSource() && (!w.result.imagesAdded || w.result.attachments) && revisionOf(source) < w.result.revision)
       Object.assign(source, { body: w.result.body, revision: w.result.revision, edited_ms: w.result.edited_ms,
-        attachments: w.result.attachments ?? source.attachments });
+        attachments: w.result.attachments ?? source.attachments, added_edit_asks: w.result.added_edit_asks });
     shell.messageEdited(session.id);
     freshness?.invalidate('edit:' + session.id, w.result.revision); freshness?.request();
   } else if (state === 'discarded' && (!source || revisionOf(source) < w.base.revision)) {
@@ -7319,7 +7338,7 @@ async function messageEdited(key, version, read, current) {
     const addedImages = (attachments?.length ?? 0) > (p.source.attachments?.length ?? 0);
     Object.assign(p.source, { body: latest.body, revision: revisionOf(latest), edited_ms: latest.edited_ms ?? null,
       struck: latest.struck ?? null, acts: latest.acts ?? p.source.acts, release_card: latest.release_card,
-      question: latest.question, attachments });
+      question: latest.question, added_edit_asks: latest.added_edit_asks, attachments });
     reader.redrawSource();
     if (addedImages) sourceAttachments(p);
   };
@@ -11022,6 +11041,8 @@ function recoverToast() {
     updatedNotice(() => shell.leave());
   }
   releaseToasts.recovered();
+  // What failed while Theseus was away doesn't count toward a visible delay.
+  if (freshness) freshness.failures = 0;
   healthLight?.paint();
 }
 // painted hears the outcome rows after each read (the outcome page's "Also waiting on you" line).
@@ -11578,8 +11599,8 @@ function knowledgeControls(current) {
         inline?.popWikiMessage(wiki, page, options);
       }
     } },
-    read: async (name, args, signal, whileBusy) => checkedView(
-      await api.view(name, args, { readClass: 'foreground', signal, whileBusy }), bootstrap.instance_id),
+    read: async (name, args, signal, whileBusy, readClass = 'foreground') => checkedView(
+      await api.view(name, args, { readClass, signal, whileBusy }), bootstrap.instance_id),
     envelope: command => {
       const { authority_id, authority_epoch } = bootstrap.authority;
       return { v: 1, instance_id: bootstrap.instance_id, ...command,

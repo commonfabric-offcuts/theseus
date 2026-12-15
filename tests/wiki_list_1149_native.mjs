@@ -67,6 +67,9 @@ try {
   const marsh = list.getByRole('button', { name: /^Marsh trail/ });
   await marsh.getByText('Field notes · Dry at ebb', { exact: true }).waitFor();
   assert.equal(await marsh.locator('.wiki-record-list-disputed').count(), 2);
+  const announcedDisputes = await marsh.ariaSnapshot();
+  assert.match(announcedDisputes, /Disputed:\s*The depth chart still says 60 cm\./);
+  assert.match(announcedDisputes, /Disputed:\s*The old sign says the trail is closed\./);
   assert.equal(await marsh.getByText('The depth chart still says 60 cm.').isVisible(), true);
   assert.equal(await marsh.getByText('The old sign says the trail is closed.').isVisible(), true);
   assert.equal(await list.locator('.wiki-record-list-pin').count(), 0);

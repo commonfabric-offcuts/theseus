@@ -485,6 +485,12 @@ def awaiting_fields(db, actor, topic, items):
     for item in items:
         item["no_agent_notified"] = item["id"] in unattended
         item["awaiting_reply"] = False
+        if item["author_id"] == actor and item.get("added_edit_asks"):
+            original_wait = bool((item.get("question") or {}).get("waiting_on"))
+            if item.get("intent") == "ask":
+                item["awaiting_ask_reply"] = original_wait
+            item["awaiting_reply"] = original_wait or item.get("awaiting_edit_ask", False)
+            continue
         if item["author_id"] == actor and item.get("intent") == "ask" and item.get("addressees"):
             item["awaiting_ask_reply"] = item["id"] in waiting_asks
         if item["id"] not in received or item["id"] in answered or named is not None and named > item["seq"]:

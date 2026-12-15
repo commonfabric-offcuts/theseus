@@ -21,22 +21,61 @@ function pressableWords(frame, fact, className, text) {
   return words;
 }
 
-// Facts read as one paragraph, and each sentence still opens its card.
-function addSentence(frame, fact, prose) {
-  const ownLines = fact.words.includes('\n');
-  let paragraph = prose.lastElementChild;
-  if (ownLines || !paragraph?.matches('.wiki-prose-paragraph:not([data-own-lines])')) {
-    paragraph = frame.node('p', 'wiki-prose-paragraph');
-    paragraph.toggleAttribute('data-own-lines', ownLines);
-    prose.append(paragraph);
-  }
-  const sentence = pressableWords(frame, fact, 'wiki-prose-sentence', fact.words);
-  sentence.toggleAttribute('data-open-end', hasOpenEnd(fact.words));
-  paragraph.append(sentence, ' ');
+const proseThread = '.wiki-prose-thread';
+
+function attachReadDiscussion(frame, fact, words, thread) {
+  const button = frame.attachFactDiscussion(thread, fact);
+  words.after(button);
+  const { active } = frame.discussions;
+  if (!active || active.host.parentElement !== thread) return;
+  active.button = button;
+  button.setAttribute('aria-expanded', 'true');
+  if (thread.dataset.focus || frame.doc.activeElement === active.offPageClose) button.focus({ preventScroll: true });
+  active.offPageClose?.remove();
+  delete thread.dataset.focus;
 }
 
-export function appendWikiSentences(frame, prose, facts) {
-  for (const fact of facts) addSentence(frame, fact, prose);
+export function appendWikiSentences(frame, prose, facts, { readPage = false, inlineDiscussions = readPage } = {}) {
+  let held = prose.querySelector(':scope > [data-held]');
+  if (held?.matches(':empty')) {
+    held.remove();
+    held = null;
+  }
+  let paragraph = held ? held.previousElementSibling : prose.lastElementChild;
+  while (paragraph?.matches(proseThread)) paragraph = paragraph.previousElementSibling;
+  for (const fact of facts) {
+    if (readPage && fact.pinned) continue;
+    let words;
+    if (inlineDiscussions && fact.answer_options) {
+      const question = frame.node('div', 'wiki-section-fact wiki-prose-fact');
+      words = frame.factWords(fact, 'wiki-question-words');
+      question.append(words);
+      if (readPage) mountQuestion(frame, fact, question, 'read');
+      prose.insertBefore(question, held);
+      paragraph = null;
+    } else {
+      const ownLines = fact.words.includes('\n');
+      if (ownLines || !paragraph?.matches('.wiki-prose-paragraph:not([data-own-lines])')) {
+        paragraph = frame.node('p', 'wiki-prose-paragraph');
+        paragraph.toggleAttribute('data-own-lines', ownLines);
+        prose.insertBefore(paragraph, held);
+      }
+      words = pressableWords(frame, fact, 'wiki-prose-sentence', fact.words);
+      words.toggleAttribute('data-open-end', hasOpenEnd(fact.words));
+      paragraph.append(words, ' ');
+    }
+    if (!inlineDiscussions || !frame.discussions) continue;
+    let thread = held;
+    if (held?.dataset.thread === fact.fact_id) {
+      delete held.dataset.held;
+      held = null;
+    } else {
+      thread = frame.node('div', 'wiki-prose-thread');
+      thread.dataset.thread = fact.fact_id;
+      prose.insertBefore(thread, held);
+    }
+    attachReadDiscussion(frame, fact, words, thread);
+  }
 }
 
 function mountQuestion(frame, fact, parent, mode) {
@@ -97,16 +136,11 @@ function sectionReading(frame, list, section) {
 export function appendWikiSectionFacts(frame, list, section, facts, countedAt, retained) {
   const reading = sectionReading(frame, list, section);
   const prose = reading.querySelector('.wiki-section-prose');
+  appendWikiSentences(frame, prose, facts, { readPage: true });
   const fields = list.querySelector(':scope > .wiki-section-fields');
   const present = new Set([...fields.children].map(row => row.dataset.factRow));
   let before = retained ?? null;
   for (const fact of facts) {
-    if (!fact.pinned && fact.answer_options) {
-      const sentence = frame.node('div', 'wiki-section-fact wiki-prose-fact');
-      sentence.append(frame.factWords(fact, 'wiki-question-words'));
-      mountQuestion(frame, fact, sentence, 'read');
-      prose.append(sentence);
-    } else if (!fact.pinned) addSentence(frame, fact, prose);
     if (present.has(fact.fact_id)) {
       if (fact.fact_id === retained?.dataset.factRow) before = null;
       frame.updateFactDiscussion(fact, countedAt);
@@ -114,7 +148,28 @@ export function appendWikiSectionFacts(frame, list, section, facts, countedAt, r
   }
 }
 
-export function resetWikiSectionFacts(frame, list, section, facts) {
+export function resetWikiProse(frame, prose, facts, nextCursor, includePinned = false) {
+  const talk = frame.discussions?.active;
+  const open = talk?.host.closest(proseThread);
+  const present = open && facts.some(fact => (includePinned || !fact.pinned) && fact.fact_id === open.dataset.thread);
+  const held = open?.parentElement === prose && (present || nextCursor) ? open : null;
+  if (held) {
+    held.dataset.held = held.dataset.thread;
+    const restoreFocus = frame.doc.activeElement === talk.button;
+    if (present) {
+      if (restoreFocus) held.dataset.focus = 'true';
+    } else {
+      // A first-page refresh should leave the active discussion reachable while its fact is on a later page.
+      talk.offPageClose ??= frame.button('Close discussion', () => frame.discussions.fold(), 'wiki-control');
+      if (!talk.offPageClose.isConnected) talk.host.prepend(talk.offPageClose);
+      if (restoreFocus) talk.offPageClose.focus({ preventScroll: true });
+    }
+  } else if (frame.discussions?.closeIn(prose) === false) return false;
+  for (const child of [...prose.children]) if (child !== held) child.remove();
+  return true;
+}
+
+export function resetWikiSectionFacts(frame, list, section, facts, nextCursor) {
   const reading = list.querySelector(':scope > .wiki-section-reading');
   const fields = list.querySelector(':scope > .wiki-section-fields');
   if (!reading || reading.dataset.section !== section) {
@@ -122,7 +177,8 @@ export function resetWikiSectionFacts(frame, list, section, facts) {
     list.replaceChildren();
     return null;
   }
-  reading.querySelector('.wiki-section-prose').replaceChildren();
+  const prose = reading.querySelector('.wiki-section-prose');
+  resetWikiProse(frame, prose, facts, nextCursor);
   const row = frame.discussions?.active?.button.closest('.wiki-field-row');
   const keep = fields.contains(row) && facts.some(fact => factKey(fact) === row.dataset.factKey);
   if (!keep) {

@@ -144,7 +144,9 @@ test('List rows put the main pin first and open the matching page then Status', 
   assert.equal(first.querySelector('.wiki-record-list-pin').text, '2');
   assert.equal(first.querySelector('.wiki-record-list-detail').text, 'Spring 2027 · East bank');
   assert.deepEqual(first.querySelectorAll('.wiki-record-list-disputed').map(line => line.text),
-    ['The draft map still lists 2026.', 'The old sign named the west bank.']);
+    ['Disputed: The draft map still lists 2026.', 'Disputed: The old sign named the west bank.']);
+  assert.deepEqual(first.querySelectorAll('.wiki-record-list-disputed').map(line => line.querySelector('.sr-only').text),
+    ['Disputed: ', 'Disputed: ']);
   assert.deepEqual([first, second].map(row => row.querySelector('.wiki-record-list-chip').dataset.status),
     ['building', 'open']);
   first.onclick();
