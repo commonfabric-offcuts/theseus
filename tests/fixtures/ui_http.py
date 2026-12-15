@@ -1690,6 +1690,8 @@ def main():
                             }, {"fact_id": ambiguous["fact_id"]}, {"fact_revision": ambiguous["fact_revision"]})
                             answer.update(marked=marked, original=pages["Pet"], mention=fact["fact_id"], keeper=keeper,
                                           unplaced_mention=extra["fact_id"])
+                        if request.get("project_status"):
+                            answer.update(project_page=pages["Project"], plant_page=pages["Plant"])
                         if request.get("notes"):
                             agent = on_team("wiki-notes-tab")
                             page = pages["Project"]
@@ -1727,6 +1729,17 @@ def main():
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_pin_match":
                         answer = command("knowledge.pin", "wiki-create-pin-match", {"pinned": True},
                                          {"fact_id": request["fact"]}, {"fact_revision": 1})
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_project_status":
+                        key = request["key"]
+                        topic = {"topic_id": "t1"}
+                        proof = command("message.post", key + "-source", {"body": "Pier progress report"}, topic)
+                        fact = command("knowledge.add", key + "-fact", {
+                            "subject": "Status", "words": request["words"],
+                            "sources": [{"kind": "message", "ref": proof["result"]["message_id"], "label": "Pier progress report"}],
+                        }, topic)["result"]
+                        answer = command("knowledge.place", key + "-place", {
+                            "page_id": request["page"], "field": "Status", "section": "Milestones", "cardinality": "one",
+                        }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_search_setup":
                         private_actor = "fixture-notebook-agent"
                         private_topic = command("workspace.create", "wiki-search-private-workspace", {

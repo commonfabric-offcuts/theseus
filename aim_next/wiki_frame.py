@@ -71,6 +71,13 @@ SECTIONS = _SECTION_QUERY.format(visible="""
     )
 """)
 DISPUTED_SECTIONS = _SECTION_QUERY.format(visible="max(f.state IN ('current','wrong'))")
+PROJECT_STATUS = """
+SELECT f.id AS fact_id,coalesce(nullif(f.value,''),f.words) AS words
+FROM knowledge_facts f INDEXED BY knowledge_page_facts
+WHERE f.about=:page AND f.workspace_id=:workspace AND f.state='current'
+  AND f.field='status' AND f.kind<>'question'
+ORDER BY f.created_ms DESC,f.id LIMIT 1
+"""
 
 WIKI_PAGE_CHANGES = """
 WITH outcomes(id) AS (
@@ -280,6 +287,10 @@ class WikiFrameViews:
                                   can_edit=not self._closed(db, page['workspace_id']),
                                   description=self._page_description(db, page))
             answer.update(self._page_picture(db, actor, page, args['wiki_id']))
+            if page['kind'].strip().casefold() == 'project':
+                status = db.execute(PROJECT_STATUS, params).fetchone()
+                if status:
+                    answer['project_status'] = dict(status)
 
         def project(row):
             item = dict(row)

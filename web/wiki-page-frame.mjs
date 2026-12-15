@@ -55,6 +55,20 @@ const categoryOf = kind => {
   return Object.hasOwn(kinds, key) ? kinds[key] : key || 'pages';
 };
 
+function projectPercentage(words) {
+  // Keep grouped digits and ranges together so a trailing number cannot become a percentage on its own.
+  const number = String.raw`[+−-]?(?:\d[\d.,]*(?:\p{Zs}+\d{3}[\d.,]*)*|\.\d+)`;
+  const expression = new RegExp(
+    String.raw`(?<![\d.,])(?:(${number})\s*(?:[‐‑‒–—−…-]|\b(?:to|through)\b)\s*)?(${number})\s*%`, 'giu',
+  );
+  const percentages = [...words.matchAll(expression)];
+  if (percentages.length !== 1) return null;
+  const [, rangeStart, amount] = percentages[0];
+  if (rangeStart !== undefined) return null;
+  const value = Number(amount.replace(/\p{Zs}/gu, '').replace('−', '-'));
+  return value >= 0 && value <= 100 ? value : null;
+}
+
 export class WikiPageFrame {
   constructor({ host, wiki, read, current, back, factCard, writing, openWiki, proposals, discussion, research,
     parentCurrent, onArchive, onRestore }) {
@@ -470,6 +484,8 @@ export class WikiPageFrame {
     this.offerOpening = null;
     this.tellButton = null;
     this.tellHint = null;
+    this.projectStatus = null;
+    this.projectStatusRow = null;
     this.pageAbort?.abort();
     this.sectionAbort?.abort();
     this.clearSectionView();
@@ -738,6 +754,7 @@ export class WikiPageFrame {
         }
       }
       this.page = answer.page;
+      this.projectStatus = answer.project_status ?? null;
       this.sections = answer.items.map(section => section.name);
       this.sectionUnread = receiveDiscussionMarks(this.sectionUnread, answer, [...this.sections, 'Notes']);
       this.sectionCursor = answer.next_cursor;
@@ -783,6 +800,20 @@ export class WikiPageFrame {
     const kind = this.node('p', 'knowledge-small-caps', page.kind);
     const words = this.node('div', 'wiki-page-name');
     words.append(kind, title);
+    if (page.kind.trim().toLowerCase() === 'project') {
+      const status = this.node('div', 'wiki-project-status');
+      const button = this.button('', () => {
+        if (this.projectStatus) this.card.showCard(this.projectStatus.fact_id, button);
+      }, 'wiki-project-status-button');
+      button.append(this.node('strong'), this.node('span'));
+      const bar = this.node('div', 'wiki-project-progress');
+      bar.setAttribute('role', 'progressbar');
+      bar.setAttribute('aria-label', 'Project progress');
+      bar.append(this.node('span'));
+      status.append(button, bar);
+      this.projectStatusRow = status;
+      this.paintProjectStatus();
+    } else this.projectStatusRow = null;
     const headline = this.node('div', 'wiki-page-headline');
     headline.append(avatar, words);
     header.append(headline);
@@ -805,6 +836,7 @@ export class WikiPageFrame {
     const editing = this.headerActions.form?.contains(this.doc.activeElement) ? this.doc.activeElement : null;
     const selection = editing?.selectionStart == null ? null : [editing.selectionStart, editing.selectionEnd];
     this.headerActions.mount(header, words, page);
+    if (this.projectStatusRow) words.append(this.projectStatusRow);
     this.tabs = this.node('div', 'wiki-section-tabs');
     this.tabs.setAttribute('role', 'tablist');
     this.tabs.setAttribute('aria-label', 'Page sections');
@@ -845,6 +877,27 @@ export class WikiPageFrame {
     this.setFields(this.fieldMode);
     this.paintTabs();
     void this.paintPhoto(page, avatar);
+  }
+
+  paintProjectStatus() {
+    const row = this.projectStatusRow;
+    if (!row) return;
+    const status = this.projectStatus;
+    row.hidden = !status?.words;
+    if (row.hidden) return;
+    const [button, bar] = row.children;
+    button.dataset.factId = status.fact_id;
+    const separator = status.words.indexOf(' · ');
+    const [label, details] = button.children;
+    label.textContent = separator < 0 ? status.words : status.words.slice(0, separator);
+    details.textContent = separator < 0 ? '' : status.words.slice(separator);
+    const percent = projectPercentage(status.words);
+    bar.hidden = percent === null;
+    if (percent !== null) {
+      bar.setAttribute('aria-valuenow', String(percent));
+      bar.setAttribute('aria-valuetext', 'About ' + percent + '% done');
+      bar.firstElementChild.style.width = percent + '%';
+    }
   }
 
   canTellArchivist(page = this.page) {
@@ -1615,7 +1668,10 @@ export class WikiPageFrame {
       await this.pagePicture?.update(first, this.pageId, current);
       if (!current() || this.discussions?.unprotected) return;
       const changed = JSON.stringify(first.page) !== JSON.stringify(this.page);
-      if (changed || differentTabs(visibleSections(this.section))) {
+      const projectStatus = first.project_status ?? null;
+      const statusChanged = projectStatus?.fact_id !== this.projectStatus?.fact_id ||
+        projectStatus?.words !== this.projectStatus?.words;
+      if (changed || statusChanged || differentTabs(visibleSections(this.section))) {
         if (this.sectionView?.beforePaint) await this.sectionView.beforePaint(this.doc);
         if (!await this.canPaintWikiList(this.pageBody, current)) return;
       }
@@ -1624,6 +1680,7 @@ export class WikiPageFrame {
       const shown = visibleSections(selected);
       const tabsChanged = differentTabs(shown);
       this.page = first.page;
+      this.projectStatus = projectStatus;
       this.sections = shown;
       const marks = pages.reduce((previous, answer) => receiveDiscussionMarks(
         previous, answer, [...answer.items.map(item => item.name), 'Notes']), this.sectionUnread);
@@ -1637,10 +1694,13 @@ export class WikiPageFrame {
         const oldList = this.sectionList;
         this.paintPage();
         if (oldList !== this.sectionList) this.discussions?.closeIn(oldList);
-      } else if (tabsChanged) this.paintTabs(this.tabs.contains(this.doc.activeElement));
-      else this.paintDiscussionMarksAfterPress(this.tabs, current, () => {
-        this.paintSectionDiscussionMarks();
-      });
+      } else {
+        if (statusChanged) this.paintProjectStatus();
+        if (tabsChanged) this.paintTabs(this.tabs.contains(this.doc.activeElement));
+        else this.paintDiscussionMarksAfterPress(this.tabs, current, () => {
+          this.paintSectionDiscussionMarks();
+        });
+      }
       await this.refreshOffer();
       if (!current()) return;
       const footer = this.footer.read(read);
