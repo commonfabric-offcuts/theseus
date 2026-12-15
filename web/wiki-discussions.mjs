@@ -3,6 +3,7 @@ import { InlineComposer } from './inline-composer.mjs';
 import { cloneInlineReply } from './card-replies.mjs';
 import { holdsWriting } from './editor.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
+import { discussionMark, paintDiscussionMark } from './discussion-mark.mjs';
 
 const pageSize = 16;
 const fallbackCountBatchSize = 50;
@@ -11,7 +12,7 @@ export class WikiDiscussions {
   constructor(frame, controls) {
     this.frame = frame;
     this.controls = controls;
-    this.fileSubjects = new WeakMap();
+    this.subjects = new WeakMap();
     this.countVersions = new WeakMap();
     this.countReadVersion = 0;
     this.chosenRecipients = new Set();
@@ -31,25 +32,34 @@ export class WikiDiscussions {
     const button = frame.button('', () => this.toggle(row, button, subject), 'wiki-discussion-button');
     button.dataset.subject = subject.kind + ':' + subject.ref;
     button.setAttribute('aria-expanded', 'false');
-    this.paintCount(button, subject.count ?? 0, subject.label);
+    this.paintCount(button, subject.count ?? 0, subject.label, undefined, subject.unread);
+    this.subjects.set(button, subject);
     row.append(button);
     if (subject.kind === 'file') {
       button.hidden = true;
-      this.fileSubjects.set(button, subject);
       void this.refreshFileCounts();
     }
     return button;
   }
 
-  async readCount(button, fact) {
+  subjectOf(button) {
+    return this.subjects.get(button);
+  }
+
+  async readCount(button) {
+    const subject = this.subjectOf(button);
     const countedAt = this.nextCountRead();
+    const current = () => this.frame.active() && button.isConnected;
     try {
       const answer = await this.frame.view('knowledge_subject_messages', {
-        topic_id: fact.topic_id, kind: 'fact', ref: fact.fact_id, limit: 1,
+        topic_id: subject.topicId, kind: 'fact', ref: subject.ref, limit: 1,
       });
-      if (this.frame.active() && button.isConnected && answer.topic_id === fact.topic_id &&
-          answer.kind === 'fact' && answer.ref === fact.fact_id && Number.isSafeInteger(answer.thread_count)) {
-        this.paintCount(button, answer.thread_count, fact.field ?? fact.subject, countedAt);
+      const count = answer.message_count ?? answer.thread_count;
+      if (current() && answer.topic_id === subject.topicId &&
+          answer.kind === 'fact' && answer.ref === subject.ref && Number.isSafeInteger(count)) {
+        this.frame.paintDiscussionMarksAfterPress(button.parentElement, current, () => {
+          this.paintCount(button, count, subject.label, countedAt, answer.unread_count);
+        });
       }
     } catch {
       // The card still opens the thread, which reads the count again.
@@ -80,8 +90,8 @@ export class WikiDiscussions {
     const current = () => frame.active() && !controller.signal.aborted;
     const groups = new Map();
     for (const button of frame.host.querySelectorAll('.wiki-discussion-button')) {
-      const subject = this.fileSubjects.get(button);
-      if (!subject?.topicId) continue;
+      const subject = this.subjectOf(button);
+      if (subject?.kind !== 'file' || !subject.topicId) continue;
       if (!groups.has(subject.topicId)) groups.set(subject.topicId, new Map());
       const files = groups.get(subject.topicId);
       if (!files.has(subject.ref)) files.set(subject.ref, []);
@@ -94,13 +104,14 @@ export class WikiDiscussions {
         if (!current()) return;
         const batch = refs.slice(start, start + batchSize);
         const countedAt = this.nextCountRead();
-        let counts;
+        let counts, unread;
         try {
           const result = await frame.view('knowledge_subject_counts', {
             topic_id: topicId, kind: 'file', refs: batch,
           }, controller.signal, current);
           if (result.topic_id !== topicId || result.kind !== 'file') continue;
-          counts = result.counts;
+          counts = result.message_counts ?? result.counts;
+          unread = result.unread_counts;
         } catch (error) {
           if (error.details?.error?.code !== 'FORBIDDEN') continue;
         }
@@ -110,9 +121,11 @@ export class WikiDiscussions {
           const readable = Number.isSafeInteger(count) && count >= 0;
           for (const [button, label] of files.get(ref)) {
             if (!button.isConnected) continue;
-            if (readable) this.paintCount(button, count, label, countedAt);
-            button.hidden = !readable;
-            if (!readable && this.active?.button === button) this.close();
+            frame.paintDiscussionMarksAfterPress(button.parentElement, () => current() && button.isConnected, () => {
+              if (readable) this.paintCount(button, count, label, countedAt, unread?.[ref]);
+              button.hidden = !readable;
+              if (!readable && this.active?.button === button) this.close();
+            });
           }
         }
       }
@@ -121,20 +134,32 @@ export class WikiDiscussions {
 
   refreshFilesFrom(topicId) {
     const buttons = this.frame.host.querySelectorAll('.wiki-discussion-button');
-    if ([...buttons].some(button => this.fileSubjects.get(button)?.topicId === topicId)) {
+    if ([...buttons].some(button => {
+      const subject = this.subjectOf(button);
+      return subject?.kind === 'file' && subject.topicId === topicId;
+    })) {
       void this.refreshFileCounts();
     }
   }
 
-  paintCount(button, count, label, countedAt = this.nextCountRead()) {
+  paintCount(button, count, label, countedAt = this.nextCountRead(), unread = 0) {
     if (countedAt < (this.countVersions.get(button) ?? 0)) return;
     this.countVersions.set(button, countedAt);
     const words = count ? '💬 ' + count : '💬';
-    const name = 'Discuss ' + label;
-    const title = count ? `${count} ${count === 1 ? 'discussion' : 'discussions'}` : 'Start a discussion';
+    const total = `${(count ?? 0).toLocaleString()} ${count === 1 ? 'message' : 'messages'}`;
+    let name = 'Discuss ' + label;
+    const title = count ? total : 'Start a discussion';
     // Replacing unchanged text can drop a held press in WebKit.
-    if (button.textContent !== words) button.textContent = words;
-    button.toggleAttribute('data-quiet', !count);
+    if (unread > 0) {
+      let mark = button.querySelector('.discussion-unread');
+      if (!mark) {
+        mark = discussionMark(button.ownerDocument);
+        button.textContent = '💬 ';
+        button.append(mark);
+      }
+      name = `Discuss ${label}, ${total}, ${paintDiscussionMark(mark, unread)}`;
+    } else if (button.textContent !== words) button.textContent = words;
+    button.toggleAttribute('data-quiet', !count && !unread);
     if (button.getAttribute('aria-label') !== name) button.setAttribute('aria-label', name);
     if (button.title !== title) button.title = title;
   }
@@ -185,6 +210,8 @@ export class WikiDiscussions {
     if (!active) return;
     this.active = null;
     active.abort.abort();
+    active.sightObserver?.disconnect();
+    for (const watcher of active.destinations?.values() ?? []) watcher.abort();
     active.writer?.dispose();
     active.button.setAttribute('aria-expanded', 'false');
     active.host.remove();
@@ -264,7 +291,9 @@ export class WikiDiscussions {
   affects(item) {
     const active = this.active;
     if (!active) return false;
-    if (['acts', 'dossier_move', 'whisper'].includes(item.resource_kind)) return item.resource_id === active.subject.topicId;
+    if (['acts', 'dossier_move', 'whisper'].includes(item.resource_kind)) {
+      return item.resource_id === active.subject.topicId || active.destinations?.has(item.resource_id) === true;
+    }
     return ['edit', 'removal', 'withdrawal'].includes(item.resource_kind) && active.messages?.has(item.resource_id);
   }
 
@@ -273,30 +302,91 @@ export class WikiDiscussions {
     if (active.current() && active.next) await this.load(active, active.next);
   }
 
+  async readCards(active, rows, matches) {
+    const groups = new Map();
+    for (const row of rows) {
+      const topicId = row.topic_id ?? active.subject.topicId;
+      if (!groups.has(topicId)) groups.set(topicId, []);
+      groups.get(topicId).push(row.message_id);
+    }
+    const byTopic = await Promise.all([...groups].map(async ([topicId, ids]) => {
+      try {
+        return await readNamedMessagePages(ids, batch => this.frame.view('topic_messages', {
+          topic_id: topicId, message_ids: batch,
+        }, active.abort.signal, matches), matches);
+      } catch (error) {
+        // The index and the message cards are separate reads. Admission can change between them.
+        const code = error?.details?.error?.code ?? error?.code;
+        if (topicId !== active.subject.topicId && code === 'FORBIDDEN') return [];
+        throw error;
+      }
+    }));
+    return byTopic.flatMap(pages => pages ?? []);
+  }
+
+  watchDestinations(active, messages) {
+    if (!this.controls.watchTopic) return;
+    const watched = active.destinations ??= new Map();
+    const current = new Set([...messages.values()].map(item => item.topic_id));
+    current.delete(undefined);
+    current.delete(active.subject.topicId);
+    for (const [topicId, watcher] of watched) {
+      if (current.has(topicId)) continue;
+      watcher.abort();
+      watched.delete(topicId);
+    }
+    for (const topicId of current) {
+      if (watched.has(topicId)) continue;
+      const watcher = new AbortController();
+      watched.set(topicId, watcher);
+      this.controls.watchTopic(topicId, watcher.signal, () => active.current() && !watcher.signal.aborted,
+        () => this.refresh());
+    }
+  }
+
+  async readPage(active, cursor, boundary, matches) {
+    const { subject, abort } = active;
+    const read = async () => {
+      const answer = await this.frame.view('knowledge_subject_messages', {
+        topic_id: subject.topicId, kind: subject.kind, ref: subject.ref,
+        limit: pageSize, ...(cursor ? { cursor } : {}),
+      }, abort.signal, matches);
+      if (!matches()) return null;
+      if (answer.topic_id !== subject.topicId || answer.kind !== subject.kind || answer.ref !== subject.ref)
+        throw Error('This discussion belongs to a different subject.');
+      const rows = boundary ? answer.items.filter(item => item.seq >= boundary[0]) : answer.items;
+      return { answer, rows, pages: await this.readCards(active, rows, matches) };
+    };
+    try {
+      return await read();
+    } catch (error) {
+      const code = error?.details?.error?.code ?? error?.code;
+      // A named message read can refuse its old topic after another move.
+      if (!matches() || subject.kind !== 'fact' || code !== 'INVALID_ARGUMENT') throw error;
+      return read();
+    }
+  }
+
   async readMessages(active, cursor) {
     const { frame } = this;
-    const { subject, abort, current, list, status } = active;
+    const { subject, current, list, status } = active;
     const request = active.request = Symbol();
     const countedAt = this.nextCountRead();
     const matches = () => current() && active.request === request;
     try {
       const messages = cursor ? new Map(active.messages) : new Map();
+      const sightings = new Set();
       const boundary = cursor ? null : active.boundary;
-      let count, last, next = cursor;
+      let count, unread, last, next = cursor;
       do {
-        const answer = await frame.view('knowledge_subject_messages', {
-          topic_id: subject.topicId, kind: subject.kind, ref: subject.ref, limit: pageSize, ...(next ? { cursor: next } : {}),
-        }, abort.signal, matches);
-        if (!matches()) return;
-        if (answer.topic_id !== subject.topicId || answer.kind !== subject.kind || answer.ref !== subject.ref)
-          throw Error('This discussion belongs to a different subject.');
-        if (!next) count = answer.thread_count;
-        const rows = boundary ? answer.items.filter(item => item.seq >= boundary[0]) : answer.items;
-        const ids = rows.map(item => item.message_id);
-        const pages = await readNamedMessagePages(ids, batch => frame.view('topic_messages', {
-          topic_id: subject.topicId, message_ids: batch,
-        }, abort.signal, matches), matches);
-        if (!matches() || !pages) return;
+        const result = await this.readPage(active, next, boundary, matches);
+        if (!matches() || !result) return;
+        const { answer, pages, rows } = result;
+        if (!next) {
+          count = answer.message_count ?? answer.thread_count;
+          unread = answer.unread_count;
+        }
+        for (const row of rows) if (row.unread) sightings.add(row.message_id);
         for (const { batch, page } of pages) {
           const admitted = new Set(batch);
           for (const item of page.items) {
@@ -315,7 +405,20 @@ export class WikiDiscussions {
       }
       active.next = next;
       active.messages = messages;
-      if (!cursor) this.paintCount(active.button, count, subject.label, countedAt);
+      this.watchDestinations(active, messages);
+      if (!cursor) {
+        const press = frame.proposals?.pressHold;
+        const paintBadge = () => {
+          if (!matches()) return;
+          const deadline = frame.commentDeadline?.root;
+          if (press && (press.within(active.host) || press.within(active.button.parentElement ?? active.button) ||
+              (deadline && frame.pageBody.contains(active.host) && press.within(deadline)))) {
+            void press.over().then(paintBadge);
+          }
+          else this.paintCount(active.button, count, subject.label, countedAt, unread);
+        };
+        paintBadge();
+      }
       const ordered = [...messages.values()].sort((a, b) => a.seq - b.seq);
       const display = JSON.stringify([ordered, next]);
       if (active.display !== display) {
@@ -324,7 +427,7 @@ export class WikiDiscussions {
         const kept = active.cards ?? new Map(), drawn = new Map();
         for (const item of ordered) {
           // Its place in the thread changes with every reply, and isn't drawn here.
-          const { stack_position, awaiting_reply, removal_action, ...shown } = item;
+          const { stack_position, awaiting_reply, removal_action, unread, ...shown } = item;
           const words = JSON.stringify(shown), was = kept.get(item.id);
           drawn.set(item.id, was?.words === words ? was : { words, node: this.controls.message(item) });
         }
@@ -344,6 +447,7 @@ export class WikiDiscussions {
       }
       status.textContent = '';
       active.writer?.updateRecipient();
+      this.observeSightings(active, sightings, cursor);
     } catch (error) {
       if (!matches()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
@@ -369,6 +473,56 @@ export class WikiDiscussions {
     }
     const keeper = wiki.keeper?.id;
     return latest?.author_id ?? (reachable(keeper) ? keeper : null);
+  }
+
+  observeSightings(active, unread, cursor) {
+    const doc = this.frame.doc;
+    const Observer = doc?.defaultView?.IntersectionObserver;
+    if (!this.controls.seen || !Observer || (!unread.size && !active.sightObserver)) return;
+    if (!active.sightObserver) {
+      active.sightings = new Map();
+      const sending = new Set();
+      active.sightObserver = new Observer(entries => {
+        if (!active.current() || doc.visibilityState !== 'visible' || !doc.hasFocus()) return;
+        const modal = doc.activeElement?.closest('dialog:modal') ?? doc.querySelector('dialog:modal');
+        for (const entry of entries) {
+          const node = entry.target;
+          const item = active.sightings.get(node);
+          if (!item || sending.has(node) || !entry.isIntersecting || entry.intersectionRatio <= 0 ||
+              !node.isConnected || (modal && !modal.contains(node))) continue;
+          sending.add(node);
+          Promise.resolve(this.controls.seen(item.topic_id ?? active.subject.topicId, item)).then(receipt => {
+            if (receipt != null && (receipt.recorded !== true || receipt.status === 'rejected')) return;
+            if (active.sightings.get(node) !== item) return;
+            active.sightObserver.unobserve(node);
+            active.sightings.delete(node);
+          }, () => {}).finally(() => sending.delete(node));
+        }
+      }, { threshold: [0, 0.01] });
+      const refreshVisibility = () => {
+        if (doc.visibilityState !== 'visible' || !doc.hasFocus()) return;
+        for (const node of active.sightings.keys()) {
+          active.sightObserver.unobserve(node);
+          active.sightObserver.observe(node);
+        }
+      };
+      const options = { signal: active.abort.signal };
+      doc.addEventListener('visibilitychange', refreshVisibility, options);
+      doc.addEventListener('close', refreshVisibility, { ...options, capture: true });
+      doc.defaultView.addEventListener('focus', refreshVisibility, options);
+    }
+    for (const [node, item] of active.sightings) {
+      if (active.list.contains(node) && (cursor || unread.has(item.id))) continue;
+      active.sightObserver.unobserve(node);
+      active.sightings.delete(node);
+    }
+    for (const id of unread) {
+      const item = active.messages.get(id);
+      const card = active.cards.get(id)?.node;
+      if (!item || !card || active.sightings.has(card)) continue;
+      active.sightings.set(card, item);
+      active.sightObserver.observe(card);
+    }
   }
 
   composer(active, topic, { api, bootstrap, journal, template, callbacks, review }) {
