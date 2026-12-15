@@ -26,10 +26,11 @@ function pathReference(words) {
 const messageReference = words => /^m-[a-zA-Z0-9_-]+$/.test(words) ? words : messageOf(words)?.messageId;
 
 export class TopicKnowledge {
-  constructor({ host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting }) {
-    Object.assign(this, { host, topic, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, wikiWriting });
+  constructor({ host, topic, pressHold, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion }) {
+    Object.assign(this, { host, topic, pressHold, read, envelope, send, current, updateCount, openSource, actorName, pendingActions, detail, wikiWriting });
     this.doc = host.ownerDocument;
     this.destinations = destinations ?? detail?.destinations;
+    this.discussion = discussion;
     this.groups = new Map();
     this.cursors = new Set();
     this.abort = new AbortController();
@@ -210,7 +211,7 @@ export class TopicKnowledge {
       } catch (error) {
         if (!this.active()) return;
         if (error.details?.error?.code === 'FORBIDDEN') {
-          this.closeWiki(false);
+          this.closeWiki(false, true);
           this.wikiRows.replaceChildren();
           this.newWikiButton.hidden = true;
           this.wikis.hidden = true;
@@ -241,16 +242,28 @@ export class TopicKnowledge {
       await loadNewWikiStyle(this.doc);
       if (!this.active() || (from && !from.current())) return;
       const sheet = new NewWikiSheet({
-        host: this.host, opener, topic: this.topic, bootstrap: this.wikiWriting.bootstrap,
+        host: this.host, opener, topic: from ? { id: from.topicId } : this.topic, bootstrap: this.wikiWriting.bootstrap,
         suggestion: from && { wikiId: from.wikiId, id: from.suggestion.id, name: from.suggestion.name },
         read: this.view.bind(this), envelope: this.envelope, send: this.send, restoreFocus: from?.restoreFocus,
         current: () => this.active() && this.newWikiSheet === sheet && (!from || from.current()),
-        openWiki: (wiki, pageId, source) => from && source?.wiki_id === from.wikiId && source.suggestion_id === from.suggestion.id
-          ? from.created(wiki) : this.openWiki(wiki, pageId, Boolean(pageId)),
+        openWiki: (wiki, pageId, source) => {
+          const destination = from?.workspaceId ? { ...wiki, workspace_id: from.workspaceId } : wiki;
+          if (from && source?.wiki_id === from.wikiId && source.suggestion_id === from.suggestion.id) {
+            return from.created(destination);
+          }
+          return this.openWiki(destination, pageId, Boolean(pageId));
+        },
+        reopen: async () => {
+          const activeSource = from?.current();
+          if (from && !activeSource && from.topicId !== this.topic.id) return false;
+          const reopened = await this.newWiki(activeSource ? from : null);
+          return Boolean(reopened?.dialog?.open);
+        },
         closed: () => { if (this.newWikiSheet === sheet) this.newWikiSheet = null; },
       });
       this.newWikiSheet = sheet;
       await sheet.show();
+      return sheet;
     } catch (error) {
       this.newWikiSheet?.dispose();
       if (from) {
@@ -267,17 +280,18 @@ export class TopicKnowledge {
     }
   }
 
-  async openWiki(wiki, pageId = null, refreshContents = false) {
+  async openWiki(wiki, pageId = null, refreshContents = false, requested = () => true) {
+    if (!this.active() || !requested()) return;
     const existing = this.wikiFrame;
     if (existing?.wiki.id === wiki.id && existing.active()) {
       if (pageId) {
         if (refreshContents) await existing.loadContents();
-        if (existing.active()) await existing.openPage(pageId, true);
+        if (existing.active() && requested()) await existing.openPage(pageId, true);
       }
       return existing;
     }
-    if (this.wikiOpening?.id === wiki.id) return;
-    const opening = this.wikiOpening = { id: wiki.id };
+    if (this.wikiOpening?.id === wiki.id && this.wikiOpening.pageId === pageId && this.wikiOpening.requested()) return;
+    const opening = this.wikiOpening = { id: wiki.id, pageId, requested };
     const current = () => this.active() && this.wikiOpening === opening;
     const status = this.node('p', 'knowledge-status', 'Opening wiki…');
     status.setAttribute('role', 'status');
@@ -285,25 +299,37 @@ export class TopicKnowledge {
     this.wikis.append(status);
     try {
       const { WikiPageFrame, loadWikiFrameStyle } = await import('./wiki-page-frame.mjs');
-      if (!current()) return;
+      if (!current() || !requested()) { status.remove(); return; }
       await loadWikiFrameStyle(this.doc);
-      if (!current()) return;
-      this.closeWiki(false);
+      if (!current() || !requested()) { status.remove(); return; }
+      if (!this.closeWiki(false)) { status.remove(); return; }
       this.wikiOpening = opening;
       const host = this.node('div', 'wiki-page-frame');
+      const workspaceId = wiki.workspace_id ?? this.topic.workspace_id;
       const frame = new WikiPageFrame({
         host, wiki, read: this.read, current: () => this.active() && this.wikiFrame === frame,
-        writing: this.wikiWriting && { ...this.wikiWriting, workspaceId: this.topic.workspace_id,
+        writing: this.wikiWriting && { ...this.wikiWriting, workspaceId, topicId: this.topic.id,
           envelope: this.envelope, pendingActions: this.pendingActions },
-        openWiki: (destination, id) => this.openWiki(destination, id),
-        back: () => this.closeWiki(),
-        proposals: { envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions,
+        openWiki: (destination, id, requested) => this.openWiki(destination, id, false, requested),
+        back: () => this.closeWiki(), discussion: this.discussion,
+        proposals: { pressHold: this.pressHold, envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions,
           startWiki: this.wikiWriting && (source => this.newWiki(source)) },
-        factCard: (host, current) => new TopicKnowledge({
+        research: {
+          workspaceId, envelope: this.envelope, send: this.send,
+          pendingActions: this.pendingActions, openSource: this.openSource,
+        },
+        factCard: (host, current, layout) => new TopicKnowledge({
           host, current, read: this.read, envelope: this.envelope, send: this.send,
           openSource: this.openSource, actorName: this.actorName, pendingActions: this.pendingActions,
           detail: { refresh: () => frame.refresh().catch(() => {}), focus: () => frame.pageBody.querySelector('h2')?.focus(),
-            destinations: this.destinations },
+            destinations: this.destinations, layout,
+            sourceDiscussion: (row, source, topicId) => frame.discussions?.attach(row, {
+              kind: 'file', ref: source.ref, topicId: source.topic_id ?? topicId, label: source.label || source.ref,
+            }),
+            factDiscussion: (row, fact) => frame.attachCardDiscussion(row, fact),
+            refreshFileDiscussions: () => frame.discussions?.refreshFileCounts(),
+            closeDiscussion: force => frame.discussions?.closeIn(host, force),
+          },
         }),
       });
       this.wikiFrame = frame;
@@ -312,10 +338,10 @@ export class TopicKnowledge {
       frame.pageBody.querySelector('h2')?.focus({ preventScroll: true });
       status.remove();
       await frame.loadContents();
-      if (pageId && frame.active()) await frame.openPage(pageId, true);
-      return frame;
+      if (pageId && frame.active() && !frame.pageId && !frame.proposalOpening) await frame.openPage(pageId, true);
+      if (current()) return frame;
     } catch (error) {
-      if (current()) status.textContent = error.message || 'Couldn’t open this wiki.';
+      if (current() && requested()) status.textContent = error.message || 'Couldn’t open this wiki.';
       else status.remove();
     } finally {
       if (this.wikiOpening === opening) this.wikiOpening = null;
@@ -323,10 +349,11 @@ export class TopicKnowledge {
     }
   }
 
-  closeWiki(restore = true) {
-    this.wikiOpening = null;
+  closeWiki(restore = true, force = false) {
     const frame = this.wikiFrame;
-    if (!frame) return;
+    if (!force && frame?.discussions?.canLeave() === false) return false;
+    this.wikiOpening = null;
+    if (!frame) return true;
     this.wikiFrame = null;
     if (this.newWikiSheet?.frame === frame) this.newWikiSheet.dispose();
     frame.dispose();
@@ -334,6 +361,7 @@ export class TopicKnowledge {
     this.home.hidden = false;
     if (restore) [...this.wikiRows.children].find(button => button.dataset.wikiId === frame.wiki.id)
       ?.focus({ preventScroll: true });
+    return true;
   }
 
   async reread(read) {
@@ -486,7 +514,7 @@ export class TopicKnowledge {
     host.append(separator);
   }
 
-  addSources(host, sources = [], inline = false) {
+  addSources(host, sources = [], inline = false, topicId = null) {
     for (const source of sources) {
       if (inline && host.childElementCount) this.addSourceSeparator(host);
       const label = source.label || source.ref;
@@ -503,7 +531,12 @@ export class TopicKnowledge {
         chip = this.node('span', 'knowledge-source', label);
       }
       chip.title = label;
-      host.append(chip);
+      if (source.kind === 'file' && this.detail?.sourceDiscussion) {
+        const row = this.node('div', 'wiki-source-file');
+        row.append(chip);
+        this.detail.sourceDiscussion(row, source, topicId);
+        host.append(row);
+      } else host.append(chip);
     }
   }
 
@@ -514,22 +547,25 @@ export class TopicKnowledge {
     return fact;
   }
 
-  async showCard(id, opener, actions = false, read = null, { searchHit = null, requireCurrent = false } = {}) {
+  async showCard(id, opener, actions = false, read = null, { searchHit = null, requireCurrent = false, recordFields } = {}) {
     let request = this.cardRequest;
     const close = this.button('Close', () => this.closeCard(), 'knowledge-outline');
     const status = this.node('p', 'knowledge-status', 'Opening fact…');
     status.setAttribute('role', 'status');
     if (!read) {
+      if (this.detail?.closeDiscussion?.() === false) return;
       request = this.cardRequest = Symbol();
       this.cardId = id;
+      this.cardRecordFields = recordFields;
       this.cardTopicId = null;
       this.cardSnapshot = null;
       if (!this.card.contains(opener)) this.cardOpener = opener;
       this.card.hidden = false;
       this.card.replaceChildren(close, status);
       if (this.detail) this.host.hidden = false;
+      if (this.detail?.layout) this.detail.layout.show(this.cardOpener);
+      else this.card.scrollIntoView({ block: 'nearest' });
       close.focus({ preventScroll: true });
-      this.card.scrollIntoView({ block: 'nearest' });
     }
     const current = () => this.active() && this.cardRequest === request;
     try {
@@ -552,15 +588,19 @@ export class TopicKnowledge {
         return;
       }
       const snapshot = JSON.stringify(fact);
-      if (read && this.cardSnapshot === snapshot) return;
-      this.cardSnapshot = snapshot;
-      this.cardTopicId = fact.topic_id;
+      if (read && this.cardSnapshot === snapshot) {
+        await this.detail?.refreshFileDiscussions?.();
+        return;
+      }
       if (read) {
         const focused = this.card.contains(this.doc.activeElement);
+        if (this.detail?.closeDiscussion?.() === false) return;
         request = this.cardRequest = Symbol();
         this.card.replaceChildren(close, status);
         if (focused) close.focus({ preventScroll: true });
       }
+      this.cardSnapshot = snapshot;
+      this.cardTopicId = fact.topic_id;
       status.textContent = '';
       const meta = this.node('div', 'knowledge-card-meta');
       const outcome = this.node('span', 'knowledge-outcome', fact.outcome.title);
@@ -570,7 +610,7 @@ export class TopicKnowledge {
       meta.append(outcome, state);
       if (fact.in_context) meta.append(this.contextMark());
       const sourceList = this.node('div', 'knowledge-source-list');
-      this.addSources(sourceList, fact.sources);
+      this.addSources(sourceList, fact.sources, false, fact.topic_id);
       this.moreSources(sourceList, fact, current, status);
       const content = this.detail ? this.node('div', 'knowledge-card-content') : this.card;
       if (this.detail) this.card.append(content);
@@ -585,6 +625,19 @@ export class TopicKnowledge {
         for (const other of fact.related) related.append(this.factButton(other));
         this.cardField(content, 'Related', related);
       }
+      if (this.cardRecordFields) {
+        const fields = this.node('div', 'knowledge-related');
+        for (const { column, values } of this.cardRecordFields) {
+          for (const value of values) {
+            if (value.fact_id === fact.fact_id) continue;
+            const button = this.button(column + ': ' + value.value, () => {
+              this.showCard(value.fact_id, button, false, null, { recordFields: this.cardRecordFields });
+            }, 'knowledge-fact-words');
+            fields.append(button);
+          }
+        }
+        if (fields.childElementCount) this.cardField(content, 'Record fields', fields);
+      }
       this.cardField(content, 'Who reads', fact.who_reads);
       if (fact.unchecked) this.cardField(content, 'Unchecked', fact.unchecked);
       const isLinkedRow = this.cardOpener?.dataset.linkedFact === fact.fact_id;
@@ -597,10 +650,18 @@ export class TopicKnowledge {
           button.dataset.factAction = key;
           bar.append(button);
         }
+        const talk = this.node('div', 'knowledge-card-thread');
+        const discuss = this.detail?.factDiscussion?.(talk, fact);
         this.card.append(bar);
+        if (discuss) {
+          discuss.classList.add('knowledge-outline');
+          bar.prepend(discuss);
+          this.card.append(talk);
+        }
         if (actions) bar.firstElementChild.focus({ preventScroll: true });
       }
-      if (this.detail && !read) this.card.scrollIntoView({ block: 'nearest' });
+      if (this.detail?.layout) this.detail.layout.place();
+      else if (this.detail && !read) this.card.scrollIntoView({ block: 'nearest' });
       return fact;
     } catch (error) {
       if (!current()) return;
@@ -610,6 +671,7 @@ export class TopicKnowledge {
         this.cardRequest = this.searchRecheck = null;
         this.dialog?.close();
         if (this.detail && read) {
+          this.detail.closeDiscussion?.(true);
           this.closeCard();
           return;
         }
@@ -629,7 +691,7 @@ export class TopicKnowledge {
         const page = await this.readFact(fact.fact_id, fact.next_source_offset);
         if (!current()) return;
         more.remove();
-        this.addSources(host, page.sources);
+        this.addSources(host, page.sources, false, page.topic_id);
         if (page.next_source_offset > fact.next_source_offset) this.moreSources(host, page, current, status);
       } catch (error) {
         if (current()) status.textContent = error.message;
@@ -646,11 +708,13 @@ export class TopicKnowledge {
   }
 
   closeCard(restore = true) {
+    if (this.detail?.closeDiscussion?.() === false) return;
     this.cardRequest = null;
     this.cardId = this.cardTopicId = this.cardSnapshot = null;
     this.card.hidden = true;
     this.card.replaceChildren();
     if (this.detail) this.host.hidden = true;
+    this.detail?.layout?.hide();
     const opener = this.cardOpener;
     if (restore) {
       if (opener?.isConnected) opener.focus();
@@ -658,6 +722,12 @@ export class TopicKnowledge {
       else this.add.focus();
     }
     this.cardOpener = null;
+  }
+
+  reanchorWikiFact(opener, replacement) {
+    if (this.cardOpener !== opener || !this.cardId || opener.dataset.factId !== replacement.dataset.factId) return;
+    this.cardOpener = replacement;
+    this.detail?.layout?.reanchor(replacement);
   }
 
   restoreCardFocus() {
@@ -1062,7 +1132,7 @@ export class TopicKnowledge {
 
   dispose() {
     this.newWikiSheet?.dispose();
-    this.closeWiki(false);
+    this.closeWiki(false, true);
     this.abort.abort();
     this.factMenu?.close(false);
     this.dialog?.close();

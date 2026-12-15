@@ -312,8 +312,11 @@ class Delivery:
             due = None
         if pending and old["claim_token"] is not None and old["claim_until_ms"] > _now_ms():
             due = old["claim_until_ms"]
+        # A held delivery or converted subscription can become eligible out
+        # of sequence. The runner's capture must still cover all arrivals.
+        high = old["last_seq"] if last_seq is None else max(old["last_seq"], last_seq)
         db.execute("UPDATE recipient_schedule SET pending_count=?,wake_generation=wake_generation+1,last_seq=?,next_due_ms=?,retry_count=?,handed_seq=? WHERE recipient_id=?",
-                   (pending, last_seq if last_seq is not None else old["last_seq"], due, retry, handed, actor))
+                   (pending, high, due, retry, handed, actor))
 
     def _rearm_released_deliveries(self, db, recipient, oldest, now):
         # A held row retains its sequence. A running turn or in-flight claim

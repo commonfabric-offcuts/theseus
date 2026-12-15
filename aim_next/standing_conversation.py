@@ -305,7 +305,8 @@ class StandingConversation:
         item = self._item(db, parent_id) if parent_id else None
         if item is not None and self._actor(db, actor)["kind"] == "agent":
             answerers = self._answerers(db, parent_id)
-            if actor not in answerers:
+            from .message_edit import asked_in_edit
+            if actor not in answerers and not asked_in_edit(db, parent_id, actor):
                 raise Refusal(NOT_THE_ANSWERER, "%s answers this one; you answer here only when you are named" % (
                     " or ".join(answerers) if answerers else "Nobody yet"))
         if part and (item is None or actor not in self._answerers(db, parent_id)):
@@ -380,11 +381,13 @@ class StandingConversation:
         answering = parent_item is not None and actor in self._answerers(db, parent_id)
         open_ask = parent_id is not None and reaches and db.execute(
             "SELECT 1 FROM conversation_waits WHERE ask_id=? AND actor_id=?", (parent_id, actor)).fetchone() is not None
+        from .message_edit import asked_in_edit
+        edit_reply = parent_id is not None and reaches and not (answering or open_ask) and asked_in_edit(db, parent_id, actor)
         # Theseus's own notices (health.py) are nobody's request, as the coordinator's posts are not.
         # An ambiguous default reply has its own Ask wait. An acknowledgement
         # settles it without leaving a second obligation in the New list.
         reply_only = ambiguous_reply or (snapshot.get("intent") == DEFAULT_REPLY and intent == "tell")
-        if private is None and actor not in (coordinator, HEALTH_ACTOR) and not answering and not open_ask and not reply_only:
+        if private is None and actor not in (coordinator, HEALTH_ACTOR) and not (answering or open_ask or edit_reply or reply_only):
             db.execute("INSERT INTO conversation_items(message_id) VALUES (?)", (message_id,))
         if answering:
             # A reply can answer an ordinary item while opening a wait of its

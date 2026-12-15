@@ -5,7 +5,9 @@ import { imageTypes } from './upload-state.mjs';
 import { fileDigest } from './uploads.mjs';
 import { namedPastedImage, pasteImages } from './writing-helpers.mjs';
 import { routeHref } from './topic-navigation.mjs';
+import { offerWikiDraftUndo } from './wiki-draft-undo.mjs';
 import { wikiInitials, wikiPersonTitle } from './wiki-page-name.mjs';
+import { wikiReceipt } from './wiki-receipt.mjs';
 
 const basicKinds = ['Person', 'Pet', 'Place', 'Thing', 'Project', 'Organization', 'Money'];
 const clean = words => words.trim().replace(/\s+/gu, ' ');
@@ -40,22 +42,9 @@ export function loadWikiNewPageStyle(doc) {
   return ready;
 }
 
-export async function wikiReceipt(send, request) {
-  const receipt = await send(request);
-  if (receipt?.instance_id !== request.instance_id || receipt.operation_id !== request.operation_id ||
-      receipt.kind !== request.kind) {
-    throw Error(receipt?.error?.message ?? 'The change could not be confirmed. Retry to check the same change.');
-  }
-  if (receipt.status === 'committed' && receipt.recorded === true) return receipt.result;
-  if (receipt.recorded === true || receipt.error?.code === 'INVALID_ARGUMENT') {
-    throw Object.assign(Error(receipt.error?.message ?? 'The change was refused.'), { recorded: true, code: receipt.error?.code });
-  }
-  throw Error(receipt.error?.message ?? 'The change could not be confirmed. Retry to check the same change.');
-}
-
 export class WikiNewPage {
-  constructor({ host, opener, wiki, workspaceId, read, envelope, api, bootstrap, made, openExisting, closed }) {
-    Object.assign(this, { host, opener, wiki, workspaceId, read, envelope, api, bootstrap, made, openExisting, closed });
+  constructor({ host, opener, wiki, keeperName, workspaceId, read, envelope, api, bootstrap, made, openExisting, reopen, closed }) {
+    Object.assign(this, { host, opener, wiki, workspaceId, read, envelope, api, bootstrap, made, openExisting, reopen, closed });
     this.doc = host.ownerDocument;
     this.abort = new AbortController();
     this.images = [];
@@ -101,10 +90,10 @@ export class WikiNewPage {
 
     const composer = this.node('div', 'composer wiki-new-composer');
     this.instructions = this.field('textarea', 'wiki-new-instructions', 'Start with', composer);
-    this.instructions.placeholder = 'Tell archivist how to build it (optional): paste notes, drop a screenshot, or describe what you want on this page';
     this.instructions.addEventListener('input', () => this.scheduleSave());
     this.form.addEventListener('change', () => this.scheduleSave());
     this.previews = this.node('div', 'wiki-new-previews');
+    this.setKeeperName(keeperName);
     const pickImages = this.imagePicker(false);
     this.addPictures = this.button('＋', () => pickImages.click());
     this.addPictures.setAttribute('aria-label', 'Add pictures to instructions');
@@ -307,8 +296,7 @@ export class WikiNewPage {
       if (first) {
         const open = this.button('Open ›', () => {
           if (this.busy || this.pending || this.parked) return;
-          this.dismiss();
-          void this.openExisting(first);
+          void this.dismiss(() => this.openExisting(first));
         });
         const allow = this.duplicateChoice = this.button('', () => {
           if (this.busy || this.pending || this.parked) return;
@@ -403,8 +391,10 @@ export class WikiNewPage {
       const kept = await Promise.all(images.map(async ({ record, image }) => ({
         ...record, bytes: image.bytes ??= await image.file.arrayBuffer(),
       })));
-      await this.store.put({ ...value, images: [...kept, ...removed.map(id => ({ id, removed: true }))] });
+      const draft = { ...value, images: [...kept, ...removed.map(id => ({ id, removed: true }))] };
+      await this.store.put(draft);
       for (const id of removed) this.removedImages.delete(id);
+      return { ...draft, images: kept };
     });
     return this.writes;
   }
@@ -451,12 +441,24 @@ export class WikiNewPage {
     this.scheduleSave();
   }
 
+  get screenshotCaption() { return `Screenshot · ${this.keeperName} will read its text`; }
+
+  setKeeperName(name) {
+    const keeper = name || 'the agent';
+    if (this.keeperName === keeper) return;
+    this.keeperName = keeper;
+    this.instructions.placeholder = `Tell ${keeper} how to build it (optional): paste notes, drop a screenshot, or describe what you want on this page`;
+    for (const caption of this.previews.querySelectorAll('.wiki-new-screenshot-caption')) {
+      caption.textContent = this.screenshotCaption;
+    }
+  }
+
   paintImages() {
     const picture = image => Object.assign(this.node('img'), { src: image.url, alt: '' });
     this.photo.replaceChildren(this.photoEntry ? picture(this.photoEntry) : initials(this.name.value));
     this.previews.replaceChildren(...this.images.filter(image => image !== this.photoEntry).map(image => {
       const tile = this.node('div', 'wiki-new-image');
-      tile.append(picture(image), this.node('span', '', 'Screenshot · archivist will read its text'),
+      tile.append(picture(image), this.node('span', 'wiki-new-screenshot-caption', this.screenshotCaption),
         this.button('Remove ' + image.file.name, () => {
           if (!this.busy && !this.pending && !this.parked) this.removeImage(image);
         }));
@@ -578,7 +580,7 @@ export class WikiNewPage {
     }
   }
 
-  async dismiss() {
+  async dismiss(openPage) {
     if (this.busy) return;
     if (this.pending) {
       this.dispose();
@@ -589,28 +591,38 @@ export class WikiNewPage {
     this.saveTimer = null;
     this.busy = true;
     this.paintCreate();
+    let draft;
     try {
-      await this.writes.catch(() => {});
+      const hasEdits = this.name.value || this.instructions.value || this.other.value ||
+        this.images.length || this.picked || this.allowDuplicate;
+      if (hasEdits) draft = await this.save();
+      else await this.writes.catch(() => {});
       await this.store.delete();
-      this.dispose();
-      this.opener.focus();
     } catch (error) {
       this.status.textContent = error.message;
       this.busy = false;
       this.paintCreate();
+      return;
     }
+    await this.dispose();
+    this.opener.focus();
+    const navigation = openPage?.();
+    if (draft) offerWikiDraftUndo(this.doc, this.binding, draft, this.reopen, navigation);
+    await navigation;
   }
 
   dispose() {
-    if (this.saveTimer != null && !this.abort.signal.aborted) void this.save().catch(() => {});
+    if (this.abort.signal.aborted) return this.closedStore;
+    if (this.saveTimer != null) void this.save().catch(() => {});
     this.lookup?.abort();
     this.abort.abort();
     clearTimeout(this.timer);
     clearTimeout(this.saveTimer);
-    void this.writes.catch(() => {}).then(() => this.store?.close());
+    this.closedStore = this.writes.catch(() => {}).then(() => this.store?.close());
     for (const image of this.images) URL.revokeObjectURL(image.url);
     this.dialog.close();
     this.dialog.remove();
     this.closed();
+    return this.closedStore;
   }
 }

@@ -9,7 +9,7 @@ import sqlite3
 import time
 from urllib.parse import urlencode
 
-from .contract import LIMITS, READABLE, Refusal, _identifier, _json
+from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json
 from .dossier_tags import PLACE_NAMES, _normalize, _tag_name, shown_tags
 from .file_tags import FILE_AVAILABLE, visible_file_carrier
 from .knowledge import RECALL_READABLE, SOURCE_LIMIT
@@ -31,6 +31,7 @@ TAG_RESOURCE_KINDS = ('page', 'file', 'link')
 MAX_RESULTS = 30
 MAX_MATCH_ROWS = 1536
 KNOWLEDGE_SOURCE_PREVIEW = 2
+WIKI_PAGE_MATCH_PREVIEW = 4
 BUDGET_SECONDS = .075
 TAG_SUGGESTION_SECONDS = .005
 # A message's source remains fenced by the same topic and whisper rules as a
@@ -130,6 +131,37 @@ WHERE search_fts MATCH :expression AND d.source='knowledge_page'
   AND (w.owner_id=:actor OR EXISTS (
        SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=:actor))
 ORDER BY search_fts.rowid DESC
+"""
+# Workspace creation and owner transfer keep the owner on the team. Start
+# the exact count at that actor's membership index, as the Keeper list does.
+READABLE_WIKI_COUNT = """
+SELECT count(*) FROM workspace_members reader INDEXED BY actor_workspaces
+CROSS JOIN topics t INDEXED BY workspace_topics ON t.workspace_id=reader.workspace_id
+CROSS JOIN knowledge_wikis k INDEXED BY knowledge_wiki_topic
+  ON k.topic_id=t.id AND k.workspace_id=reader.workspace_id
+WHERE reader.actor_id=:actor AND k.state='current'
+"""
+ALL_WIKI_MATCH = """
+SELECT d.id AS ordinal,d.source AS kind,d.source_id,p.id AS page_id,p.name AS page_name,
+       p.topic_id,k.id AS wiki_id,k.name AS wiki_name,k.topic_id AS wiki_topic_id,
+       coalesce(f.subject,p.name) AS title,
+       snippet(search_fts,0,:open,:close,'…',24) AS marked
+FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
+CROSS JOIN knowledge_pages p ON p.id=d.ref AND p.state='current'
+CROSS JOIN workspace_members origin ON origin.workspace_id=p.workspace_id AND origin.actor_id=:actor
+LEFT JOIN knowledge_facts f ON d.source='knowledge' AND f.id=d.source_id AND f.topic_id=d.scope_id
+CROSS JOIN knowledge_wikis k ON k.id=(
+    SELECT coalesce(min(CASE WHEN candidate.topic_id=p.topic_id THEN candidate.id END),min(candidate.id))
+    FROM knowledge_wiki_pages member INDEXED BY knowledge_wiki_pages_page
+    CROSS JOIN knowledge_wikis candidate ON candidate.id=member.wiki_id AND candidate.state='current'
+    CROSS JOIN workspace_members reader ON reader.workspace_id=candidate.workspace_id AND reader.actor_id=:actor
+    WHERE member.page_id=p.id
+)
+WHERE search_fts MATCH :expression
+  AND (d.source=:page_kind OR (d.source=:fact_kind AND f.state='current' AND f.about=p.id
+       AND EXISTS (SELECT 1 FROM workspace_members reader
+                   WHERE reader.workspace_id=f.workspace_id AND reader.actor_id=:actor)))
+ORDER BY search_fts.rowid DESC LIMIT :matches
 """
 WIKI_SET_ASIDE_SCOPE = """
   AND EXISTS (SELECT 1 FROM knowledge_links link
@@ -443,11 +475,15 @@ class SearchResults:
 
 class Search:
     def _search_scope(self, db, actor, args, *, default_hint=None):
-        if len({'topic_id', 'workspace_id', 'wiki_id', 'everywhere'} & args.keys()) > 1:
+        if len({'topic_id', 'workspace_id', 'wiki_id', 'all_wikis', 'everywhere'} & args.keys()) > 1:
             raise Refusal('INVALID_ARGUMENT', 'Choose one search scope')
         if 'wiki_id' in args:
             wiki = self._wiki(db, actor, args['wiki_id'])
             return {'wiki': wiki['id']}
+        if 'all_wikis' in args:
+            if args['all_wikis'] is not True:
+                raise Refusal('INVALID_ARGUMENT', 'Choose all Wikis explicitly')
+            return {'all_wikis': True}
         if 'topic_id' in args:
             topic = self._topic(db, actor, args['topic_id'])
             return {'topic': topic['id']}
@@ -549,6 +585,63 @@ class Search:
             'sources': [],
         }
 
+    def _search_all_wikis(self, db, actor, query, expression, scope, kinds, limit, args):
+        group_kind = 'knowledge_page'
+        fingerprint = hashlib.sha256(_json([self.instance_id, actor, expression, scope, kinds]).encode()).hexdigest()
+        cursor = _read_token(args['more'], fingerprint, (group_kind,)) if 'more' in args else None
+        marker = secrets.token_hex(8)
+        params = dict(actor=actor, expression=expression, open='‹' + marker + '‹', close='›' + marker + '›',
+                      page_kind=group_kind if group_kind in kinds else None,
+                      fact_kind='knowledge' if 'knowledge' in kinds else None, matches=MAX_MATCH_ROWS + 1)
+        answer = dict(instance_id=self.instance_id, query=query, scope=scope, wiki_count=None, partial=False)
+        pages = {}
+        deadline = time.monotonic() + BUDGET_SECONDS
+
+        def expired():
+            return int(time.monotonic() >= deadline)
+
+        db.set_progress_handler(expired, 250)
+        try:
+            answer['wiki_count'] = db.execute(READABLE_WIKI_COUNT, params).fetchone()[0]
+            if answer['wiki_count'] and expression is not None:
+                for offset, row in enumerate(db.execute(ALL_WIKI_MATCH, params)):
+                    if offset == MAX_MATCH_ROWS or expired():
+                        answer['partial'] = True
+                        break
+                    excerpt = _snippet(row['marked'], params['open'], params['close'])
+                    if excerpt is None:
+                        continue
+                    page_id = row['page_id']
+                    if page_id not in pages:
+                        wiki = dict(id=row['wiki_id'], name=_label(row['wiki_name']), topic_id=row['wiki_topic_id'])
+                        pages[page_id] = dict(id=page_id, title=_label(row['page_name']), topic_id=row['topic_id'],
+                                              wiki=wiki, match_count=0, matches=[], _ordinal=row['ordinal'])
+                    page = pages[page_id]
+                    page['match_count'] += 1
+                    if len(page['matches']) < WIKI_PAGE_MATCH_PREVIEW:
+                        page['matches'].append(dict(kind=row['kind'], id=row['source_id'], title=_label(row['title']),
+                                                    excerpt=excerpt['text'],
+                                                    match=dict(start=excerpt['start'], end=excerpt['end'])))
+        except sqlite3.OperationalError as error:
+            if str(error) != 'interrupted' or not expired():
+                raise
+            answer['partial'] = True
+        finally:
+            db.set_progress_handler(None, 0)
+
+        remaining = [row for row in pages.values() if not cursor or (-row['_ordinal'], row['id']) > cursor[1]]
+
+        def pack(page):
+            return dict(answer, groups=[dict(
+                kind=group_kind,
+                results=[{key: value for key, value in row.items() if key != '_ordinal'} for row in page['items']],
+                total=None if answer['partial'] else len(pages),
+                more=None if answer['partial'] else page['next_cursor'],
+            )])
+
+        return _bounded_page({}, remaining, limit, dict,
+                             lambda row: _page_token(fingerprint, group_kind, row['_ordinal'], row['id']), pack=pack)
+
     def _view_search(self, db, actor, args):
         query = args.get('query')
         tag, words = tag_filter(query)
@@ -560,23 +653,29 @@ class Search:
             if not bare_tag:
                 place = PLACE_NAMES.get(_normalize(tag).casefold())
                 tag, tag_key = (place, place.casefold()) if place else _tag_name(tag)
-        expression = match_expression(words) if tag is None or words else None
+        count_wikis = args.get('all_wikis') is True and query == ''
+        expression = match_expression(words) if not count_wikis and (tag is None or words) else None
         scope = self._search_scope(db, actor, args)
         wiki = scope.get('wiki')
+        all_wikis = scope.get('all_wikis', False)
+        wiki_scope = wiki is not None or all_wikis
         include_set_aside = args.get('include_set_aside', False)
         if type(include_set_aside) is not bool or ('include_set_aside' in args and wiki is None):
             raise Refusal('INVALID_ARGUMENT', 'Include set-aside facts only in a Wiki search')
-        if wiki and tag is not None:
+        if wiki_scope and tag is not None:
             raise Refusal('INVALID_ARGUMENT', 'Search a Wiki by words')
         wiki_kinds = (*WIKI_KINDS, 'knowledge_set_aside') if include_set_aside else WIKI_KINDS
-        supported = wiki_kinds if wiki else (*KINDS, 'archived')
-        requested = args.get('kinds', list(wiki_kinds if wiki else DEFAULT_KINDS))
+        supported = wiki_kinds if wiki_scope else (*KINDS, 'archived')
+        requested = args.get('kinds', list(wiki_kinds if wiki_scope else DEFAULT_KINDS))
         limit = args.get('limit', 10)
         if type(limit) is not int or not 1 <= limit <= MAX_RESULTS:
             raise Refusal('INVALID_ARGUMENT', f'Search limit must be between 1 and {MAX_RESULTS}')
         if (not isinstance(requested, list) or not requested or len(requested) > len(KINDS) + 1
                 or any(not isinstance(kind, str) or kind not in supported for kind in requested)):
             raise Refusal('INVALID_ARGUMENT', 'Choose one or more search kinds')
+        if all_wikis:
+            kinds = tuple(kind for kind in WIKI_KINDS if kind in requested)
+            return self._search_all_wikis(db, actor, query, expression, scope, kinds, limit, args)
         if include_set_aside and 'knowledge_set_aside' not in requested:
             requested = [*requested, 'knowledge_set_aside']
         if bare_tag:

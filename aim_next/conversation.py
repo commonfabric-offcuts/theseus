@@ -381,6 +381,11 @@ class Conversation:
         if not opening and source["kind"] == "message" and metadata.get("reply_archive_confirmed") is False:
             if self._topic(db, actor, topic_id)["archived"]:
                 raise Refusal("REPLY_TOPIC_ARCHIVED", "The reply’s topic was archived. Review the destination before sending again.")
+        data_topic = None
+        if source["kind"] in data_subjects.DATA_DRAFT_KINDS:
+            data_topic = self._topic(db, actor, topic_id)
+            if data_topic["archived"]:
+                raise Refusal("REPLY_TOPIC_ARCHIVED", "The discussion’s topic was archived. Your writing is kept.")
         self._resolve_reply(db, snapshot, topic_id)
         wiki_subject = snapshot.get("wiki_subject")
         if wiki_subject:
@@ -398,6 +403,10 @@ class Conversation:
         if placement is not None:
             result["placement"], folder_affected = placement
             affected.extend(folder_affected)
+        if data_topic is not None:
+            self._record_subjects(db, actor, data_topic, result["message_id"], [
+                {"kind": source["kind"], "ref": source["id"]},
+            ])
         if not result.get("whisper"):
             from .ordinary_landing import review_verdict_advance
             topic = db.execute("SELECT * FROM topics WHERE id=?", (topic_id,)).fetchone()
@@ -619,15 +628,18 @@ class Conversation:
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
-                 message_id=None):
+                 message_id=None, addressed_only=False):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
         notices (health.py), written into an outcome's conversation by no member
         of it: whoever a notice is about gets it settled, so it is never work
-        that wakes them. record_only is an internal assessment-report capability:
-        it retains the message/freshness, but not work-state or subscription wakes.
-        No public message command accepts this flag."""
+        that wakes them. record_only retains the message and freshness without
+        work-state or subscription wakes. addressed_only skips even settled
+        subscription deliveries for a generated record-only Tell.
+        No public message command accepts these flags."""
+        if addressed_only and not record_only:
+            raise ValueError("Addressed-only audience requires a record-only message")
         internal_notice = topic is not None
         topic = self._topic(db, actor, topic_id) if topic is None else topic
         writer = delegation.check_writing(self, db, actor, topic, snapshot)
@@ -707,8 +719,8 @@ class Conversation:
             whispers.quote_allowed(db, actor, source, private)
         audience = {}
         unavailable = []
-        # A whisper reaches its one other person, and nobody else in the topic.
-        for row in () if private else db.execute("SELECT p.actor_id,p.epoch,a.enabled FROM topic_participants p JOIN actors a ON a.id=p.actor_id WHERE p.topic_id=? AND p.active=1", (topic_id,)):
+        # Whispers and addressed-only notices have no subscription audience.
+        for row in () if private or addressed_only else db.execute("SELECT p.actor_id,p.epoch,a.enabled FROM topic_participants p JOIN actors a ON a.id=p.actor_id WHERE p.topic_id=? AND p.active=1", (topic_id,)):
             if row["enabled"]:
                 audience[row["actor_id"]] = {"subscription": row["epoch"]}
             else:
@@ -784,6 +796,10 @@ class Conversation:
         # Positions are part of publication, not a browser observation (item 731).
         from .dossier_order import published, published_root
         answers = parent["author_id"] if parent else None
+        if parent is not None and private is None:
+            from .health_watchers import edit_answered
+            if edit_answered(db, parent["id"], actor):
+                self._change(db, "actor", parent["author_id"], "answered_in", parent["id"], 1)
         positioned = {"id": message_id, "topic_id": topic_id, "seq": sequence, "author_id": actor, "private_to": private,
                       "addressees": snapshot["addressees"], "answers": answers}
         readers = set(self._message_readers(db, positioned, actor)) | set(audience)
@@ -999,6 +1015,8 @@ class Conversation:
         if echo is not None:
             result["edit_echo"] = echo
         self._removal_fields(db, actor, [result])
+        from .message_edit import edit_ask_fields
+        edit_ask_fields(db, [result], actor)
         self._answered_in_fields(db, actor, [result])
         if row["author_id"] == mail_delivery.WATCHER:
             mail_delivery.add_to_read(db, actor, message_id, result)
@@ -1435,6 +1453,8 @@ class Conversation:
         self._answered_in_fields(db, actor, items)
         self._mark_message_files(db, actor, topic["id"], items, human=human)
         self._question_fields(db, actor, items)
+        from .message_edit import edit_ask_fields
+        edit_ask_fields(db, items, actor)
         from .ask_choice_views import reply_choice
         for item in items:
             if item["author_id"] == mail_delivery.WATCHER:

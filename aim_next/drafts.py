@@ -8,6 +8,7 @@ from .authority import AuthorityError
 
 from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _revision
 from .conversation import INTENT_REQUIRED
+from .data_subjects import DATA_DRAFT_KINDS, check_subject
 from . import addressing, message_design, reply_draft_history, reply_passages, whispers
 from .root_posts import reason
 from .topic_reading import DISCARDED_COUNT, DISCARDED_OPS, DISCARDED_SAVED, SENT_MESSAGE, writing_version
@@ -61,8 +62,8 @@ def _reply_attachment_ids(writing):
 def _source_key(ref):
     if not isinstance(ref, dict):
         raise Refusal("INVALID_ARGUMENT", "A source reference is required")
-    if ref.get("kind") == "topic" and set(ref) != {"kind", "id"}:
-        raise Refusal("INVALID_ARGUMENT", "A topic composer reference contains only kind and id")
+    if ref.get("kind") in ("topic", *DATA_DRAFT_KINDS) and set(ref) != {"kind", "id"}:
+        raise Refusal("INVALID_ARGUMENT", "A composer reference contains only kind and id")
     return _json([_identifier(ref.get("kind")), _identifier(ref.get("id"))])
 
 
@@ -96,15 +97,23 @@ class Drafts:
         """A draft's writing as its person last saw it: one saved before TELL_FIRST that names exactly one agent in a
         topic, by its addressees or its leading @names, and says neither whisper, ask nor tell, is their Whisper."""
         writing = dict(payload)
+        # An earlier page could save Whisper with its only recipient carried
+        # in a leading @name. Preserve that recipient when reopening the draft.
+        if writing.get("whisper") is True and not writing.get("addressees") and "mention_exclusions" not in writing:
+            names = addressing.leading_names(writing.get("body") or "", addressing.topic_members(db, topic_id, actor))
+            if len(names) == 1:
+                writing["addressees"] = names
         if (writing.pop(TELL_FIRST, False) or writing.get("whisper") is not None or writing.get("intent") is not None
                 or writing.get("opening") is not None or (writing.get("source_ref") or {}).get("kind") == "new_topic"):
             return writing
         place = db.execute("SELECT kind FROM topics WHERE id=?", (topic_id,)).fetchone()
         if place is None or place["kind"] != "topic" or whispers.actor_kind(db, actor) != "human":
             return writing
-        names = addressing.addressed(db, topic_id, actor, writing)
+        names = addressing.leading_names(writing.get("body") or "", addressing.topic_members(db, topic_id, actor))
+        names = names or writing.get("addressees", [])
         if len(names) == 1 and whispers.actor_kind(db, names[0]) == "agent":
             writing["whisper"] = True
+            writing["addressees"] = names
         return writing
 
     def _check_send_reservation(self, db, actor, envelope, *, delegated=None):
@@ -127,12 +136,16 @@ class Drafts:
         if row:
             delegation.check_prepared_send(db, actor, row, operation, delegated)
 
-    def _validate_source_ref(self, db, actor, ref):
+    def _validate_source_ref(self, db, actor, ref, topic_id=None):
         key = _source_key(ref)
         if ref["kind"] == "new_topic":
             self._workspace(db, actor, ref.get("workspace_id"))
         elif ref["kind"] == "topic":
             self._topic(db, actor, ref["id"])
+        elif ref["kind"] in DATA_DRAFT_KINDS:
+            if topic_id is None:
+                raise Refusal("INVALID_SOURCE", "A data draft needs its subject’s topic")
+            check_subject(db, actor, self._topic(db, actor, topic_id), ref["kind"], ref["id"])
         elif ref["kind"] == "message":
             self._message_access(db, actor, ref.get("id"))
         else:
@@ -167,6 +180,12 @@ class Drafts:
         for name in ("reply_to", "exchange_id", "caret", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr"):
             if name in args:
                 result[name] = args[name]
+        exclusions = args.get("mention_exclusions")
+        if exclusions is not None:
+            if isinstance(exclusions, list) and len(exclusions) <= LIMITS["workspace_members"] + LIMITS["topic_participants"]:
+                result["mention_exclusions"] = list(dict.fromkeys(_identifier(name, "excluded mention") for name in exclusions))
+            else:
+                raise Refusal("INVALID_ARGUMENT", "Give the excluded mention names")
         wiki_subject = args.get("wiki_subject")
         if wiki_subject is not None:
             if not isinstance(wiki_subject, dict) or set(wiki_subject) != {"wiki_id", "page_id"}:
@@ -189,9 +208,9 @@ class Drafts:
         topic_composition = _topic_composition(ref, topic_id)
         generation = _identifier(args.get("generation"), "generation")
         row = db.execute("SELECT * FROM drafts WHERE actor_id=? AND id=?", (actor, draft_id)).fetchone()
-        if row is None:
-            self._validate_source_ref(db, actor, ref)
-            if ref["kind"] not in ("new_topic", "topic"):
+        if row is None or ref["kind"] in DATA_DRAFT_KINDS:
+            self._validate_source_ref(db, actor, ref, topic_id)
+            if ref["kind"] not in ("new_topic", "topic", *DATA_DRAFT_KINDS):
                 self._topic(db, actor, topic_id)
         revision = row["revision"] if row else 0
         _revision(envelope.get("expected", {}), "draft_revision", revision)
@@ -203,10 +222,10 @@ class Drafts:
                     not self._keeps_source(db, actor, json.loads(row["payload"]), ref)):
             raise Refusal("REVISION_CONFLICT", "The draft source or generation has changed")
         payload = self._writing(args)
-        if topic_composition:
-            _check_topic_composition(payload)
-        elif "wiki_subject" in payload:
+        if "wiki_subject" in payload and not topic_composition:
             raise Refusal("INVALID_ARGUMENT", "Open the topic composer to write about a Wiki page")
+        if topic_composition or ref["kind"] in DATA_DRAFT_KINDS:
+            _check_topic_composition(payload)
         # Writing that opens a topic is never a whisper, whatever its source.
         if ref["kind"] == "new_topic" or payload.get("opening") is not None:
             whispers.refuse_opening(payload)
@@ -275,13 +294,16 @@ class Drafts:
                 latest = self._latest_dossier_submission(db, writer, row["source_key"], row["topic_id"])
                 if latest and latest["status"] is None and not latest["aside"] and latest["visible"]:
                     raise Refusal("REPLY_ALREADY_PREPARED", "Another device is already sending this open draft")
+        source = snapshot["source_ref"]
+        if source["kind"] in DATA_DRAFT_KINDS:
+            self._validate_source_ref(db, writer, source, row["topic_id"])
         if act is not None:
             self._refuse_if_closed(db, actor, act.workspace)
             self._resolve_reply(db, snapshot, row["topic_id"])
             delegation.check_writing(self, db, actor, self._topic(db, writer, row["topic_id"]), snapshot)
         # The already selected snapshot is the act. A legacy caller can echo
         # the saved version but cannot override it with top-level fields.
-        for name in ("body", "attachments", "quotes", "addressees", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr", "divergence_reason", "wiki_subject"):
+        for name in ("body", "attachments", "quotes", "addressees", "mention_exclusions", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr", "divergence_reason", "wiki_subject"):
             if name in args and args[name] != snapshot.get(name):
                 raise Refusal("REVISION_CONFLICT", "Save this exact writing before preparing it")
         kept = None
@@ -296,7 +318,7 @@ class Drafts:
             agent = self._team_card_members(db, actor, topic["workspace_id"], [kept])[0]
             if not agent["enabled"] or agent["seat_state"] not in (None, "ready"):
                 raise Refusal("FORBIDDEN", "This agent is no longer addressable from the topic")
-        # Resolve leading names when the writing freezes. A new topic's
+        # Resolve prose names when the writing freezes. A new topic's
         # opening names its people as it is made.
         if "opening" not in snapshot:
             snapshot["addressees"] = addressing.addressed(db, row["topic_id"], actor, snapshot)
@@ -792,17 +814,17 @@ class Drafts:
         row = None if note_only else db.execute("SELECT * FROM drafts WHERE actor_id=? AND source_key=? AND topic_id=?", (actor, key, args.get("topic_id"))).fetchone()
         draft = dict(self._as_shown(db, actor, row["topic_id"], json.loads(row["payload"])), id=row["id"], revision=row["revision"],
                      generation=row["generation"]) if row else None
-        row = None if topic_composition else db.execute("SELECT * FROM notes WHERE actor_id=? AND source_key=?", (actor, key)).fetchone()
+        row = None if topic_composition or args["source_ref"]["kind"] in DATA_DRAFT_KINDS else db.execute("SELECT * FROM notes WHERE actor_id=? AND source_key=?", (actor, key)).fetchone()
         note = dict(json.loads(row["payload"]), id=row["id"], revision=row["revision"]) if row else None
         source_available = True
         try:
-            self._validate_source_ref(db, actor, args["source_ref"])
+            self._validate_source_ref(db, actor, args["source_ref"], args.get("topic_id"))
         except Refusal as exc:
             if exc.code not in ("FORBIDDEN", "PAGE_DELETED") or (draft is None and note is None):
                 raise
             source_available = False
         destination_available = source_available and not note_only
-        if not note_only and args["source_ref"]["kind"] not in ("new_topic", "topic"):
+        if not note_only and args["source_ref"]["kind"] not in ("new_topic", "topic", *DATA_DRAFT_KINDS):
             try:
                 self._topic(db, actor, args.get("topic_id"))
             except Refusal as exc:

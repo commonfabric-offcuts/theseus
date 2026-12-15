@@ -652,8 +652,9 @@ that the agent is working.
 
 Press an agent’s name in the topic header to open the Agents grid at
 their card. The card scrolls into view, takes focus and lights briefly.
-A visiting agent’s name takes you to their Add pill. The count still opens
-the oldest question or wait. Right-click on a team agent’s title name to open
+An outcome agent can receive an addressed message while visiting. Use the
+topic’s + menu to have them follow every message. Their count opens the
+oldest question or wait. Right-click on a team agent’s title name to open
 Setup, or on a topic-only agent’s title name to change their color.
 The **Agent settings** row in a topic header pill menu opens that agent’s
 page with Setup open for readers who can edit its Prompt, Roles, Outcomes
@@ -671,7 +672,7 @@ column when there is less than 760px of room. The Outputs panel uses one
 column below 310px, two from 310px, and three from 480px, measured within
 that panel. Each output preview starts on its own line.
 The message box sends a new dossier in the current topic with the selected
-agent addressed. Leading @names can add recipients while keeping the
+agent addressed. Prose @names can add recipients while keeping the
 agent. To chips show the recipients the send will keep. Message… beside
 Agent view opens the same page with focus in its composer. A confirmed send
 adds the writer's new dossier at the top of With you using the send receipt,

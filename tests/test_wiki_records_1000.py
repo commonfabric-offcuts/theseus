@@ -7,15 +7,16 @@ import sqlite3
 from unittest.mock import patch
 
 from aim_next import cli
+from aim_next import search as search_core
 from aim_next.contract import LIMITS
 from aim_next.profile import write_profile
 from reader_fixture import ReaderCase
 
 
 class WikiRecordsCase(ReaderCase):
-    def make_wiki(self, *, purpose='keeps', keeper='agent-b', topic='t1'):
+    def make_wiki(self, *, name='Field journal', purpose='keeps', keeper='agent-b', topic='t1'):
         return self.committed(self.command('wiki.create', {
-            'name': 'Field journal', 'purpose': purpose, 'keeper_id': keeper,
+            'name': name, 'purpose': purpose, 'keeper_id': keeper,
             'keeps': 'Weather observations', 'cadence': 'weekly',
         }, {'topic_id': topic}))['wiki_id']
 
@@ -223,6 +224,120 @@ class WikiRecordsCase(ReaderCase):
         self.rejected(self.store.view('outsider', 'search', {'query': 'copper', 'wiki_id': first}), 'FORBIDDEN')
         self.rejected(self.store.view('owner', 'search', {'query': 'copper', 'wiki_id': first, 'topic_id': 't1'}),
                       'INVALID_ARGUMENT')
+
+    def test_all_wikis_count_and_group_matches_without_returning_unreadable_wikis(self):
+        self.committed(self.command('workspace.create', {'id': 'w2', 'title': 'River', 'team': ['agent-b']}))
+        self.committed(self.command('workspace.create', {'id': 'w3', 'title': 'Private'}))
+        for topic, workspace, title in (('t2', 'w2', 'River'), ('t3', 'w3', 'Private')):
+            opening = {'opening_id': 'open-' + topic}
+            self.committed(self.command('opening.save', {
+                'workspace_id': workspace, 'topic_id': topic, 'title': title,
+                'participants': [], 'body': '', 'attachments': [],
+            }, opening, {'opening_revision': 0}))
+            self.committed(self.command('opening.publish', target=opening, expected={'opening_revision': 1}))
+        primary = self.make_wiki(name='Harbor Wiki', keeper=None)
+        second = self.make_wiki(name='River Wiki', keeper=None, topic='t2')
+        self.make_wiki(name='Empty Wiki', keeper=None)
+        hidden = self.make_wiki(name='Private Wiki', keeper=None, topic='t3')
+        archived = self.make_wiki(name='Archived Wiki', keeper=None)
+        self.sql("UPDATE knowledge_wikis SET state='retired' WHERE id=?", (archived,))
+        self.committed(self.command('participation.set', {'actor_id': 'agent-b', 'present': True}, {'topic_id': 't3'}))
+        for page_id, workspace, topic, name in (
+            ('p-harbor', 'w1', 't1', 'Copper harbor'),
+            ('p-river', 'w2', 't2', 'River bend'),
+            ('p-hidden-origin', 'w3', 't3', 'Copper private page'),
+            ('p-hidden-wiki', 'w1', 't1', 'Copper in inaccessible Wiki'),
+            ('p-archived', 'w1', 't1', 'Copper in archived Wiki'),
+        ):
+            self.sql("INSERT INTO knowledge_pages(id,workspace_id,topic_id,name,name_key,kind,created_ms) "
+                     "VALUES (?,?,?,?,lower(?),'place',1)", (page_id, workspace, topic, name, name))
+        for wiki_id, page_id in ((primary, 'p-harbor'), (second, 'p-harbor'), (hidden, 'p-harbor'),
+                                 (second, 'p-river'), (primary, 'p-hidden-origin'),
+                                 (hidden, 'p-hidden-wiki'), (archived, 'p-archived')):
+            self.sql("INSERT INTO knowledge_wiki_pages VALUES (?,?,0)", (wiki_id, page_id))
+
+        def cite(page_id, topic, words):
+            fact = self.committed(self.command('knowledge.add', {
+                'subject': 'Observation', 'words': words, 'sources': [],
+            }, {'topic_id': topic}))['fact_id']
+            self.sql("UPDATE knowledge_facts SET about=? WHERE id=?", (page_id, fact))
+            return fact
+
+        harbor_facts = [cite('p-harbor', 't1', 'Copper in the harbor'),
+                        cite('p-harbor', 't1', 'Copper markers on the pier')]
+        river_fact = cite('p-river', 't2', 'Copper on the river bend')
+        cite('p-hidden-origin', 't3', 'Copper in a private outcome')
+        cite('p-harbor', 't3', 'Copper fact from a private outcome')
+
+        def search(**args):
+            return self.store.view('agent-b', 'search', {'query': 'copper', 'all_wikis': True, **args})
+
+        result = search()
+        self.assertNotIn('error', result, result)
+        self.assertEqual(result['wiki_count'], 3)
+        self.assertFalse(result['partial'])
+        group, = result['groups']
+        self.assertEqual(group['total'], 2)
+        pages = {page['id']: page for page in group['results']}
+        self.assertEqual(set(pages), {'p-harbor', 'p-river'})
+        self.assertEqual(pages['p-harbor']['wiki'], dict(id=primary, name='Harbor Wiki', topic_id='t1'))
+        self.assertEqual(pages['p-river']['wiki'], dict(id=second, name='River Wiki', topic_id='t2'))
+        self.assertEqual(pages['p-harbor']['match_count'], 3)
+        self.assertCountEqual([match['id'] for match in pages['p-harbor']['matches']], ['p-harbor', *harbor_facts])
+        self.assertEqual([match['id'] for match in pages['p-river']['matches']], [river_fact])
+        self.assertEqual(search(query='quartz')['wiki_count'], 3)
+        count = search(query='')
+        self.assertEqual(count['wiki_count'], 3)
+        self.assertEqual(count['groups'], [dict(kind='knowledge_page', results=[], total=0, more=None)])
+        self.assertFalse(count['partial'])
+        self.assertEqual([page['id'] for page in search(kinds=['knowledge_page'])['groups'][0]['results']],
+                         ['p-harbor'])
+        self.assertNotIn('Private Wiki', json.dumps(result))
+
+        first = search(limit=1)['groups'][0]
+        last = search(limit=1, more=first['more'])['groups'][0]
+        self.assertCountEqual([first['results'][0]['id'], last['results'][0]['id']], pages)
+        self.assertIsNone(last['more'])
+        single = self.store.view('agent-b', 'search', {'query': 'copper', 'wiki_id': primary})
+        self.assertEqual(single['scope'], {'wiki': primary})
+        self.assertEqual([group['kind'] for group in single['groups']], ['knowledge', 'knowledge_page'])
+        self.assertNotIn('wiki_count', single)
+        self.rejected(self.store.view('agent-b', 'search', {'query': '', 'wiki_id': primary}), 'INVALID_ARGUMENT')
+        self.rejected(self.store.view('agent-b', 'knowledge_wiki', {'wiki_id': hidden}), 'FORBIDDEN')
+        self.rejected(self.store.view('agent-b', 'search', {
+            'query': 'copper', 'wiki_id': primary, 'more': first['more'],
+        }), 'INVALID_ARGUMENT')
+        self.sql("DELETE FROM workspace_members WHERE workspace_id='w2' AND actor_id='agent-b'")
+        refreshed = search()
+        self.assertEqual(refreshed['wiki_count'], 2)
+        self.assertEqual([page['id'] for page in refreshed['groups'][0]['results']], ['p-harbor'])
+        with patch.object(search_core, 'MAX_MATCH_ROWS', 1):
+            limited = search()
+        self.assertTrue(limited['partial'])
+        self.assertEqual(limited['wiki_count'], 2)
+        self.assertIsNone(limited['groups'][0]['total'])
+
+    def test_all_wikis_search_checks_scope_and_returns_empty_for_a_reader_without_wikis(self):
+        wiki = self.make_wiki(keeper=None)
+        args = {'query': 'copper', 'all_wikis': True}
+        result = self.store.view('outsider', 'search', args)
+        self.assertEqual(result['wiki_count'], 0)
+        self.assertEqual(result['groups'], [dict(kind='knowledge_page', results=[], total=0, more=None)])
+        for invalid in (dict(wiki_id=wiki), dict(topic_id='t1'), dict(everywhere=True),
+                        dict(all_wikis=False), dict(kinds=['topic']), dict(include_set_aside=True)):
+            self.rejected(self.store.view('owner', 'search', {**args, **invalid}), 'INVALID_ARGUMENT')
+
+    def test_all_wikis_search_uses_fts_and_actor_membership_indexes(self):
+        params = dict(actor='owner', expression='copper', open='[', close=']',
+                      page_kind='knowledge_page', fact_kind='knowledge', matches=10)
+        count_plan = str(self.sql("EXPLAIN QUERY PLAN " + search_core.READABLE_WIKI_COUNT, params))
+        match_plan = str(self.sql("EXPLAIN QUERY PLAN " + search_core.ALL_WIKI_MATCH, params))
+        for index in ('actor_workspaces', 'workspace_topics', 'knowledge_wiki_topic'):
+            self.assertIn(index, count_plan)
+        self.assertIn('search_fts VIRTUAL TABLE INDEX', match_plan)
+        self.assertIn('knowledge_wiki_pages_page', match_plan)
+        self.assertNotRegex(count_plan, r'\bSCAN (reader|t|k)\b')
+        self.assertNotRegex(match_plan, r'\bSCAN (d|p|f|origin|member|candidate|reader)\b')
 
     def test_cli_records_one_keeper_run_and_reads_back_its_wiki(self):
         wiki = self.make_wiki()
