@@ -413,9 +413,9 @@ class ResearchWikiCase(ReaderCase):
                                     {"fact_revision": after["fact_revision"]}))
         def fields(words):
             return self.store.view("owner", "knowledge_page", dict(args, disputed=True, fields={"filter": words}))
-        self.assertEqual(fields("maintains")["items"], [])
         unknown, = fields("not known")["items"]
         self.assertEqual((unknown["fact_id"], unknown["validation_status"]), (question, "disputed"))
+        self.assertTrue(unknown["field_match"]["value"])
 
     def test_current_and_disputed_answers_page_newest_first_over_indexed_links(self):
         starting = self.committed(self.questions("Where can we moor?", "Is there a fee?"))

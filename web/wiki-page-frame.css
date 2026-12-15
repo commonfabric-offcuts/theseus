@@ -541,7 +541,9 @@
   color: var(--knowledge-accent);
   font-size: 13px;
   overflow-wrap: anywhere;
+  white-space: normal;
 }
+.topic-knowledge .wiki-fields-citation { max-inline-size: 100%; }
 .topic-knowledge .wiki-fields-source > :is(a, button) {
   text-decoration: underline dotted;
   text-underline-offset: 3px;

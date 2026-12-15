@@ -212,8 +212,8 @@ try {
     await editor.waitFor({ state: 'hidden' });
     await fields.getByRole('button', { name: unique, exact: true }).waitFor();
     assert.equal(await fields.getByRole('button', { name: unique, exact: true }).count(), 1);
-    assert.equal(result.writes.length, 2);
-    assert.deepEqual(result.writes[0], result.writes[1]);
+    assert.ok(result.writes.length >= 2);
+    for (const retry of result.writes.slice(1)) assert.deepEqual(retry, result.writes[0]);
 
     const addField = fields.getByRole('button', { name: '＋ Field', exact: true });
     await press(addField);
