@@ -32,6 +32,7 @@ from .passkey_sign_in import PasskeySignIn, SESSION_MAX_AGE, SESSION_MAX_IDLE
 from .people_http import (AUTH_FIELDS, AUTH_REQUEST_BYTES, CeremonyLimits, PersonRequest,
                           bearer, cookie_token, return_path, session_cookie)
 from .validation import PEOPLE_COMMANDS, PEOPLE_VIEWS
+from .stale_asks import serving_clock
 from . import web_build
 from .delegation import OPERATOR_WRITER
 
@@ -740,7 +741,8 @@ class Handler(BaseHTTPRequestHandler):
     def _run(self, action):
         self._action_timing = {}
         try:
-            action()
+            with serving_clock(self.server.started_ms):
+                action()
         except RequestError as error:
             if self.binary_headers_started:
                 self.close_connection = True
@@ -1348,7 +1350,8 @@ def health_due(store_factory, emit):
 
     def due(due_ms):
         try:
-            record = store_factory().settle_health_due(due_ms, ask_clock_started_ms=started_ms)
+            with serving_clock(started_ms):
+                record = store_factory().settle_health_due(due_ms)
             status = record["status"]
         except (AuthorityError, StoreError, RunnerError) as error:
             code = getattr(error, "code", None)

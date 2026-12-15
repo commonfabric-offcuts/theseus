@@ -1227,8 +1227,9 @@ def main():
                     # Keep the real clock on the HTTP threads while this fixture advances Core.
                     fixture_thread, wall_time = get_ident(), time.time
                     due_time = (due + 0.25) / 1000
-                    with patch("time.time", new=lambda: due_time if get_ident() == fixture_thread else wall_time()):
-                        result = case.store.settle_health_due(due, ask_clock_started_ms=0)
+                    with patch("time.time", new=lambda: due_time if get_ident() == fixture_thread else wall_time()), \
+                            stale_asks.serving_clock(0):
+                        result = case.store.settle_health_due(due)
                     assert result["status"] == "settled", result
                     answer = {"closed_ms": due}
                 elif request["method"] == "ask-review-1217-reply":

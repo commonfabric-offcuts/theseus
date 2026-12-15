@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -502,8 +503,8 @@ class ForYouCase(ReaderCase):
     def settle_check(self, marker, *, now=None):
         due = marker["checked_ms"] + stale_asks.HOUR_MS
         now = due if now is None else now
-        with patch("time.time", return_value=(now + 0.25) / 1000):
-            return self.store.settle_health_due(due, ask_clock_started_ms=0)
+        with patch("time.time", return_value=(now + 0.25) / 1000), stale_asks.serving_clock(0):
+            return self.store.settle_health_due(due)
 
     def ask_two_people(self, topic="t1"):
         readers = ["owner", "other-reader"]
@@ -736,6 +737,41 @@ class ForYouCase(ReaderCase):
         self.assertEqual(self.source(reference)["question"]["state"], "waiting")
         with closing(storage._connect(self.path)[0]) as db:
             self.assertEqual(stale_asks.next_due(db), deadline)
+
+    def test_http_write_settles_a_check_without_a_native_watch(self):
+        from http.client import HTTPConnection
+        from pathlib import Path
+        from threading import Thread
+
+        from aim_next.effects_watch import WatchError
+        from aim_next.server import create_server
+
+        def reopen():
+            return storage.Store(self.path, "test-instance", expected_binding=self.binding)
+
+        web_root = Path(__file__).resolve().parents[1] / "web"
+        with patch("aim_next.live.NativeWatch", side_effect=WatchError("no watch")):
+            server = create_server(reopen, "test-instance", "owner", web_root, token="ask-review",
+                                   live=(self.path, ()))
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.assertIsNone(server.live_feed)
+
+        ask = self.ask("Can we use the earlier gate?")
+        marker = self.committed(self.check_ask(ask))
+        deadline = marker["checked_ms"] + stale_asks.HOUR_MS
+        envelope = self.envelope("message.star", {"message_id": ask}, {"starred": True},
+                                 expected={"star_revision": 0})
+        with patch("time.time", return_value=(deadline + 60_000.25) / 1000):
+            with closing(HTTPConnection("127.0.0.1", server.server_port, timeout=5)) as client:
+                client.request("POST", "/api/command", body=_json(envelope),
+                               headers={"Content-Type": "application/json", "Origin": server.origin,
+                                        "Authorization": "Bearer ask-review"})
+                self.committed(json.loads(client.getresponse().read()))
+        self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["state"], "resolved")
 
     def test_late_clock_grants_a_new_hour_and_legacy_markers_keep_waiting(self):
         legacy = self.ask("An older check")

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 """Reader-initiated checks that end an Ask after an hour of silence."""
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 import sys
 from heapq import nsmallest
@@ -23,6 +25,16 @@ CLOSED = "for_you.silence_closed.v1:"
 CLOSED_ROOT = "for_you.silence_closed_root.v1:"
 KEPT = "message.ask_kept.v1:"
 GUIDANCE = "for_you.check_guidance.v1:"
+_CLOCK_STARTED = ContextVar("ask_clock_started_ms", default=None)
+
+
+@contextmanager
+def serving_clock(started_ms):
+    token = _CLOCK_STARTED.set(started_ms)
+    try:
+        yield
+    finally:
+        _CLOCK_STARTED.reset(token)
 
 
 def closure_key(ask, reader):
@@ -278,7 +290,11 @@ def _host_wake_ms():
     return wake[0] * 1000 + wake[1] // 1000
 
 
-def settle_due(store, db, now, clock_started_ms):
+def settle_due(store, db, now):
+    # Local writes can continue while the HTTP service is down.
+    clock_started_ms = _CLOCK_STARTED.get()
+    if clock_started_ms is None:
+        return False
     # The metadata index orders the deadlines without loading the pending queue.
     rows = db.execute("SELECT key,value FROM metadata WHERE key>=? AND key<? ORDER BY key LIMIT 8",
                       (DUE, DUE + f"{now + 1:019d}")).fetchall()

@@ -782,7 +782,10 @@ class Health:
         With always False (the server's settling) it commits only when what is
         red, the moment kept for it, or what is told changed, and returns
         whether it advanced the commit."""
+        from . import stale_asks
+
         clock_posted = self._clock_settle_due(db, now)
+        stale_changed = stale_asks.settle_due(self, db, now)
         if owner_wait_notices.deadline(db) is None:
             owner_wait_notices.schedule(db, now + owner_wait_notices.DAY_MS)
         routes = self._health_routes(db)
@@ -793,7 +796,7 @@ class Health:
         if watcher_posted:
             asks = health_watchers.owner_asks(db, release_workspace)
         every = self._health_reds(db, now, routes, asks)
-        posted = self._health_tell(db, now, routes, every) or clock_posted or watcher_posted or notice_posted
+        posted = self._health_tell(db, now, routes, every) or clock_posted or stale_changed or watcher_posted or notice_posted
         if posted:
             every = self._health_reds(db, now, routes, asks)
         red, due = sorted(every), self._health_due(db, now, every, asks, notice_started)
