@@ -3,9 +3,13 @@ const statusStyles = new Map([
   ['quote requested', 'quote-requested'],
   ['over budget', 'over-budget'],
 ]);
+const listStatusStyles = new Map([
+  ['open', 'open'], ['being built', 'building'], ['proposed', 'proposed'], ['closed', 'closed'],
+]);
 export { createControls } from './wiki-table-controls.mjs';
 const styled = new WeakSet();
 const recordTables = new WeakMap();
+const recordLists = new WeakMap();
 
 function loadStyle(doc) {
   if (styled.has(doc)) return;
@@ -63,6 +67,7 @@ function renderRow(doc, columns, item, records, openFact, openPage) {
   link.type = 'button';
   const cells = new Map(item.cells.map(cell => [cell.column, cell]));
   if (records) {
+    row.dataset.wikiPictureRow = item.name;
     link.append(node(doc, 'span', item.name, 'wiki-record-name'));
     const detailColumn = columns.find(column => column.toLowerCase() !== 'status');
     const detail = cells.get(detailColumn)?.values.map(({ value }) => value).join(' · ');
@@ -121,10 +126,99 @@ function createTable(doc, labels, records) {
   return { section, count, body, emptyRow, rows: new Map() };
 }
 
+function drawRows(body, rows) {
+  const retained = new Set(rows);
+  for (const row of [...body.children]) if (!retained.has(row)) row.remove();
+  rows.forEach((row, index) => {
+    if (body.children[index] !== row) body.insertBefore(row, body.children[index] ?? null);
+  });
+}
+
+function createList(doc, records) {
+  const section = node(doc, 'div', '', 'wiki-table-view wiki-record-list');
+  const body = node(doc, 'ul', '', 'wiki-record-list-rows');
+  const emptyRow = node(doc, 'li', records ? 'No records match this view.' : 'No pages match this view.', 'wiki-table-empty');
+  section.append(body);
+  return { section, body, emptyRow, rows: new Map() };
+}
+
+function listRow(doc, item, openFact, openPage) {
+  const row = node(doc, 'li');
+  const button = node(doc, 'button', '', 'wiki-record-list-row');
+  button.type = 'button';
+  const title = node(doc, 'span', '', 'wiki-record-list-title');
+  if (Number.isSafeInteger(item.pin_number) && item.pin_number > 0) {
+    const pin = node(doc, 'span', String(item.pin_number), 'wiki-record-list-pin');
+    pin.setAttribute('aria-label', `Pin ${item.pin_number}`);
+    title.append(pin);
+  }
+  title.append(node(doc, 'span', item.name));
+  button.append(title);
+  const statusCell = item.cells.find(cell => cell.column.trim().toLowerCase() === 'status');
+  const status = statusCell?.values.find(({ value }) => value.trim());
+  if (status) {
+    const chip = node(doc, 'span', status.value, 'wiki-record-list-chip');
+    chip.dataset.status = listStatusStyles.get(status.value.trim().toLowerCase()) ?? 'other';
+    button.append(chip);
+  }
+  const details = item.cells.filter(cell => cell !== statusCell)
+    .flatMap(cell => cell.values.map(({ value }) => value.trim()).filter(Boolean));
+  if (details.length) button.append(node(doc, 'span', details.join(' · '), 'wiki-record-list-detail'));
+  for (const dispute of (item.disputed ?? []).slice(0, 2)) {
+    const words = dispute.words?.trim() || dispute.value;
+    if (!words) continue;
+    const line = node(doc, 'span', '', 'wiki-record-list-disputed');
+    line.append(node(doc, 'span', 'Disputed: ', 'sr-only'), node(doc, 'span', words));
+    button.append(line);
+  }
+  if (item.subject_key !== undefined) button.dataset.recordSubject = item.subject_key;
+  if (item.page_id) {
+    button.dataset.pageId = item.page_id;
+    button.onclick = () => openPage(item.page_id);
+  } else {
+    const fact = status ?? item.cells.find(cell => cell.values.length)?.values[0];
+    button.dataset.factId = fact?.fact_id ?? item.fact_id;
+    button.onclick = () => openFact(button.dataset.factId, button, item.cells);
+  }
+  row.append(button);
+  return row;
+}
+
+function renderList(host, records, items, openFact, openPage) {
+  const previous = recordLists.get(host);
+  const reuse = previous?.records === records && previous.section.isConnected;
+  const list = reuse ? previous : createList(host.ownerDocument, records);
+  const main = items.findIndex(item => item.main_pin === true);
+  const ordered = main > 0 ? [items[main], ...items.slice(0, main), ...items.slice(main + 1)] : items;
+  const next = new Map();
+  const newRows = ordered.map(item => {
+    const key = records ? item.subject_key : item.page_id;
+    const signature = JSON.stringify(item);
+    const existing = list.rows.get(key);
+    const row = existing?.signature === signature ? existing : {
+      signature, element: listRow(host.ownerDocument, item, openFact, openPage),
+    };
+    next.set(key, row);
+    return row.element;
+  });
+  drawRows(list.body, newRows.length ? newRows : [list.emptyRow]);
+  list.rows = next;
+  list.records = records;
+  recordLists.set(host, list);
+  recordTables.delete(host);
+  if (!reuse) {
+    host.querySelector(':scope > .wiki-table-view')?.remove();
+    host.append(list.section);
+  }
+  return list.section;
+}
+
 export function renderView({ host, view, items, hasMore, openFact, openPage }) {
   const doc = host.ownerDocument;
   loadStyle(doc);
   const records = view.rows === 'records';
+  if (view.layout === 'list') return renderList(host, records, items, openFact, openPage);
+  recordLists.delete(host);
   const labels = [records ? 'Record' : view.filter?.page_kind || 'Page', ...view.columns];
   const shape = JSON.stringify(labels);
   const prior = records && recordTables.get(host);
@@ -145,11 +239,7 @@ export function renderView({ host, view, items, hasMore, openFact, openPage }) {
     return row.element;
   });
   if (!newRows.length) newRows.push(emptyRow);
-  const retained = new Set(newRows);
-  for (const row of [...body.children]) if (!retained.has(row)) row.remove();
-  newRows.forEach((row, index) => {
-    if (body.children[index] !== row) body.insertBefore(row, body.children[index] ?? null);
-  });
+  drawRows(body, newRows);
   table.rows = next;
   table.shape = shape;
   if (records) recordTables.set(host, table);
@@ -161,7 +251,7 @@ export function renderView({ host, view, items, hasMore, openFact, openPage }) {
   return section;
 }
 
-export function createSentences({ host, page, section, wiki, pressHold, renderSentences, readPage, unavailable }) {
+export function createSentences({ host, page, section, wiki, pressHold, renderSentences, closeNames, readPage, unavailable }) {
   const doc = host.ownerDocument;
   const prose = node(doc, 'div', '', 'wiki-section-prose wiki-table-sentences');
   const more = node(doc, 'button', 'More sentences', 'wiki-control');
@@ -201,9 +291,10 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
         await pressHold.over();
         if (!allowed()) return;
       }
-      const nextSignature = JSON.stringify(items.map(({ fact_id, fact_revision }) => [fact_id, fact_revision]));
+      const nextSignature = JSON.stringify(items.map(({ fact_id, fact_revision, names }) => [fact_id, fact_revision, names]));
       if (signature !== nextSignature) {
         const focus = prose.contains(doc.activeElement) ? doc.activeElement.dataset.factId : null;
+        closeNames();
         prose.replaceChildren();
         renderSentences(prose, items);
         prose.hidden = !items.length;
@@ -243,6 +334,7 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
         facts = [];
         pages = 0;
         wanted = 1;
+        closeNames();
         prose.replaceChildren();
         status.textContent = '';
         more.hidden = true;
@@ -252,6 +344,9 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
         return load(false, read ?? readPage);
       }
     },
-    dispose() { active = false; },
+    dispose() {
+      active = false;
+      closeNames();
+    },
   };
 }

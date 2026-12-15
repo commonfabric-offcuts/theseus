@@ -211,6 +211,7 @@ export class WikiDiscussions {
     this.active = null;
     active.abort.abort();
     active.sightObserver?.disconnect();
+    for (const watcher of active.destinations?.values() ?? []) watcher.abort();
     active.writer?.dispose();
     active.button.setAttribute('aria-expanded', 'false');
     active.host.remove();
@@ -290,7 +291,9 @@ export class WikiDiscussions {
   affects(item) {
     const active = this.active;
     if (!active) return false;
-    if (['acts', 'dossier_move', 'whisper'].includes(item.resource_kind)) return item.resource_id === active.subject.topicId;
+    if (['acts', 'dossier_move', 'whisper'].includes(item.resource_kind)) {
+      return item.resource_id === active.subject.topicId || active.destinations?.has(item.resource_id) === true;
+    }
     return ['edit', 'removal', 'withdrawal'].includes(item.resource_kind) && active.messages?.has(item.resource_id);
   }
 
@@ -299,9 +302,74 @@ export class WikiDiscussions {
     if (active.current() && active.next) await this.load(active, active.next);
   }
 
+  async readCards(active, rows, matches) {
+    const groups = new Map();
+    for (const row of rows) {
+      const topicId = row.topic_id ?? active.subject.topicId;
+      if (!groups.has(topicId)) groups.set(topicId, []);
+      groups.get(topicId).push(row.message_id);
+    }
+    const byTopic = await Promise.all([...groups].map(async ([topicId, ids]) => {
+      try {
+        return await readNamedMessagePages(ids, batch => this.frame.view('topic_messages', {
+          topic_id: topicId, message_ids: batch,
+        }, active.abort.signal, matches), matches);
+      } catch (error) {
+        // The index and the message cards are separate reads. Admission can change between them.
+        const code = error?.details?.error?.code ?? error?.code;
+        if (topicId !== active.subject.topicId && code === 'FORBIDDEN') return [];
+        throw error;
+      }
+    }));
+    return byTopic.flatMap(pages => pages ?? []);
+  }
+
+  watchDestinations(active, messages) {
+    if (!this.controls.watchTopic) return;
+    const watched = active.destinations ??= new Map();
+    const current = new Set([...messages.values()].map(item => item.topic_id));
+    current.delete(undefined);
+    current.delete(active.subject.topicId);
+    for (const [topicId, watcher] of watched) {
+      if (current.has(topicId)) continue;
+      watcher.abort();
+      watched.delete(topicId);
+    }
+    for (const topicId of current) {
+      if (watched.has(topicId)) continue;
+      const watcher = new AbortController();
+      watched.set(topicId, watcher);
+      this.controls.watchTopic(topicId, watcher.signal, () => active.current() && !watcher.signal.aborted,
+        () => this.refresh());
+    }
+  }
+
+  async readPage(active, cursor, boundary, matches) {
+    const { subject, abort } = active;
+    const read = async () => {
+      const answer = await this.frame.view('knowledge_subject_messages', {
+        topic_id: subject.topicId, kind: subject.kind, ref: subject.ref,
+        limit: pageSize, ...(cursor ? { cursor } : {}),
+      }, abort.signal, matches);
+      if (!matches()) return null;
+      if (answer.topic_id !== subject.topicId || answer.kind !== subject.kind || answer.ref !== subject.ref)
+        throw Error('This discussion belongs to a different subject.');
+      const rows = boundary ? answer.items.filter(item => item.seq >= boundary[0]) : answer.items;
+      return { answer, rows, pages: await this.readCards(active, rows, matches) };
+    };
+    try {
+      return await read();
+    } catch (error) {
+      const code = error?.details?.error?.code ?? error?.code;
+      // A named message read can refuse its old topic after another move.
+      if (!matches() || subject.kind !== 'fact' || code !== 'INVALID_ARGUMENT') throw error;
+      return read();
+    }
+  }
+
   async readMessages(active, cursor) {
     const { frame } = this;
-    const { subject, abort, current, list, status } = active;
+    const { subject, current, list, status } = active;
     const request = active.request = Symbol();
     const countedAt = this.nextCountRead();
     const matches = () => current() && active.request === request;
@@ -311,23 +379,14 @@ export class WikiDiscussions {
       const boundary = cursor ? null : active.boundary;
       let count, unread, last, next = cursor;
       do {
-        const answer = await frame.view('knowledge_subject_messages', {
-          topic_id: subject.topicId, kind: subject.kind, ref: subject.ref, limit: pageSize, ...(next ? { cursor: next } : {}),
-        }, abort.signal, matches);
-        if (!matches()) return;
-        if (answer.topic_id !== subject.topicId || answer.kind !== subject.kind || answer.ref !== subject.ref)
-          throw Error('This discussion belongs to a different subject.');
+        const result = await this.readPage(active, next, boundary, matches);
+        if (!matches() || !result) return;
+        const { answer, pages, rows } = result;
         if (!next) {
           count = answer.message_count ?? answer.thread_count;
           unread = answer.unread_count;
         }
-        const rows = boundary ? answer.items.filter(item => item.seq >= boundary[0]) : answer.items;
-        const ids = rows.map(item => item.message_id);
         for (const row of rows) if (row.unread) sightings.add(row.message_id);
-        const pages = await readNamedMessagePages(ids, batch => frame.view('topic_messages', {
-          topic_id: subject.topicId, message_ids: batch,
-        }, abort.signal, matches), matches);
-        if (!matches() || !pages) return;
         for (const { batch, page } of pages) {
           const admitted = new Set(batch);
           for (const item of page.items) {
@@ -346,6 +405,7 @@ export class WikiDiscussions {
       }
       active.next = next;
       active.messages = messages;
+      this.watchDestinations(active, messages);
       if (!cursor) {
         const press = frame.proposals?.pressHold;
         const paintBadge = () => {
@@ -431,7 +491,7 @@ export class WikiDiscussions {
           if (!item || sending.has(node) || !entry.isIntersecting || entry.intersectionRatio <= 0 ||
               !node.isConnected || (modal && !modal.contains(node))) continue;
           sending.add(node);
-          Promise.resolve(this.controls.seen(active.subject.topicId, item)).then(receipt => {
+          Promise.resolve(this.controls.seen(item.topic_id ?? active.subject.topicId, item)).then(receipt => {
             if (receipt != null && (receipt.recorded !== true || receipt.status === 'rejected')) return;
             if (active.sightings.get(node) !== item) return;
             active.sightObserver.unobserve(node);

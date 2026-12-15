@@ -27,6 +27,15 @@ test('Team links can name one member while retaining the plain Team route', () =
   assert.throws(() => parseRoute(new URL('https://example.test/?team=w1&member=')), /incomplete|ambiguous/);
 });
 
+test('Wiki page routes open either saved form and write the canonical address', () => {
+  const route = { kind: 'topic', id: 'topic-1', wiki: 'wiki-1', wikiPage: 'page-1' };
+  const prefix = 'https://example.test/?topic=topic-1&wiki=wiki-1';
+  for (const key of ['page', 'wiki_page'])
+    assert.deepEqual(parseRoute(new URL(prefix + '&' + key + '=page-1')), route);
+  assert.equal(routeHref(route), '?topic=topic-1&wiki=wiki-1&page=page-1');
+  assert.throws(() => parseRoute(new URL(prefix + '&page=page-1&wiki_page=page-1')), /incomplete|ambiguous/);
+});
+
 test('Conversation links can open a member’s day at a named wait', () => {
   const conversation = { kind: 'conversation', id: 'w1' };
   const day = { ...conversation, member: 'agent+a' };
