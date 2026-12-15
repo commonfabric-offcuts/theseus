@@ -158,10 +158,7 @@ export class WikiSearch {
         total = partial ? null : (group?.total ?? 0);
         count = answer.wiki_count;
       } while (++page < depth && cursor && !partial);
-      // Keep mouse and touch presses on the same row if a refresh reorders matches.
-      const press = frame.proposals?.pressHold;
-      while (current() && press?.within(frame.contentsList)) await press.over();
-      if (!current()) return;
+      if (!await frame.canPaintContents(current)) return;
       Object.assign(state, { rows, depth: page, requestedDepth: page, cursor: partial ? null : cursor, total });
       frame.paintCaption();
       if (state.across) {

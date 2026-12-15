@@ -3,6 +3,7 @@ import { notTaken, NOT_TAKEN } from './api.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { messageOf } from './links.mjs';
 import { openMessageMenu } from './message-menu.mjs';
+import { replaceChanged } from './replace-changed.mjs';
 import { searchExcerpt } from './search-excerpt.mjs';
 import { WikiDiscussions } from './wiki-discussions.mjs';
 
@@ -195,9 +196,11 @@ export class TopicKnowledge {
         const answer = await (read ? read('knowledge_wikis', args) : this.view('knowledge_wikis', args));
         if (!this.active()) return;
         if (answer.topic_id !== this.topic.id) throw Error('These wikis belong to a different topic.');
-        const focused = this.doc.activeElement?.dataset.wikiId;
-        if (!cursor) this.wikiRows.replaceChildren();
-        for (const wiki of answer.items) {
+        while (this.active() && this.pressHold?.within(this.wikiRows)) await this.pressHold.over();
+        if (!this.active()) return;
+        const focused = this.wikiRows.contains(this.doc.activeElement)
+          ? this.doc.activeElement.dataset.wikiId : undefined;
+        const rows = answer.items.map(wiki => {
           const open = this.button('', () => this.openWiki({ ...wiki, topic_id: answer.topic_id }), 'topic-wiki-choice');
           open.append(this.node('span', 'topic-wiki-label', wiki.name));
           open.dataset.wikiId = wiki.id;
@@ -205,8 +208,11 @@ export class TopicKnowledge {
             open.append(this.node('span', 'topic-wiki-purpose', 'Learns'));
           }
           open.append(discussionMark(this.doc));
-          this.wikiRows.append(open);
-          if (focused === wiki.id) open.focus({ preventScroll: true });
+          return open;
+        });
+        if (cursor) this.wikiRows.append(...rows);
+        else if (replaceChanged(this.wikiRows, rows)) {
+          rows.find(row => row.dataset.wikiId === focused)?.focus({ preventScroll: true });
         }
         this.paintWikiDiscussionMarks(answer);
         this.wikiCursor = answer.next_cursor;

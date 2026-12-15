@@ -1,3 +1,4 @@
+import { replaceChanged } from './replace-changed.mjs';
 import { WikiHeaderActions } from './wiki-header-actions.mjs';
 import { discussionMark, paintDiscussionMark, readDiscussionMarks, receiveDiscussionMarks } from './discussion-mark.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
@@ -299,12 +300,13 @@ export class WikiPageFrame {
     const current = () => this.active() && !controller.signal.aborted;
     const args = { wiki_id: this.wiki.id, ...(cursor ? { cursor } : {}) };
     this.moreContents.disabled = true;
-    if (!this.search.query) this.contentsStatus.textContent = 'Loading Contents…';
+    if (!read && !this.search.query) this.contentsStatus.textContent = 'Loading Contents…';
     try {
       const result = await (read ? read('knowledge_wiki_contents', args)
         : this.view('knowledge_wiki_contents', args, controller.signal, current));
       if (!current()) return;
       if (result.wiki.id !== this.wiki.id) throw Error('Contents belong to a different wiki.');
+      if (!await this.canPaintContents(current)) return;
       const previous = this.wiki;
       this.wiki = result.wiki;
       this.keeper.update(result.wiki, result.topic_revision, result.can_manage);
@@ -385,6 +387,17 @@ export class WikiPageFrame {
     }
   }
 
+  async canPaintContents(current) {
+    const pressHold = this.proposals?.pressHold;
+    // A changed list can replace the pressed row or shift a control below a stacked rail.
+    while (current() && (pressHold?.within(this.contentsList) ||
+           (pressHold?.within(this.pageBody) &&
+            this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)').matches))) {
+      await pressHold.over();
+    }
+    return current();
+  }
+
   // The list under this heading holds the Wiki's pages, or what a search found.
   paintCaption() {
     const searching = Boolean(this.search.query);
@@ -429,8 +442,6 @@ export class WikiPageFrame {
   }
 
   paintContents() {
-    const focused = this.doc.activeElement;
-    const key = this.contentsList.contains(focused) ? focused.dataset.pageKey : undefined;
     const groups = new Map();
     for (const page of this.contents.values()) {
       if (this.isResearchHomePage(page)) continue;
@@ -440,20 +451,25 @@ export class WikiPageFrame {
     }
     const order = [...firstKinds.filter(kind => groups.has(kind)),
       ...[...groups.keys()].filter(kind => !firstKinds.includes(kind))];
-    const home = this.contentsButton(null);
-    this.contentsList.replaceChildren(home);
+    const rows = [this.contentsButton(null)];
     for (const kind of order) {
       const group = this.node('section', 'wiki-kind-group');
       group.setAttribute('aria-label', kind);
       group.append(this.node('h3', 'knowledge-small-caps', kind));
-      for (const page of groups.get(kind)) {
-        group.append(this.contentsButton(page));
-      }
-      this.contentsList.append(group);
+      for (const page of groups.get(kind)) group.append(this.contentsButton(page));
+      rows.push(group);
     }
-    if (key !== undefined) [...this.contentsList.querySelectorAll('[data-page-key]')]
-      .find(element => element.dataset.pageKey === key)?.focus({ preventScroll: true });
+    this.paintContentsRows(rows);
     this.paintMoreContents();
+  }
+
+  paintContentsRows(rows) {
+    const focused = this.doc.activeElement;
+    const key = this.contentsList.contains(focused) ? focused.dataset.pageKey : undefined;
+    if (replaceChanged(this.contentsList, rows) && key !== undefined) {
+      [...this.contentsList.querySelectorAll('[data-page-key]')]
+        .find(element => element.dataset.pageKey === key)?.focus({ preventScroll: true });
+    }
   }
 
   closePage() {
@@ -889,11 +905,11 @@ export class WikiPageFrame {
     const current = () => this.active() && this.offerHost === host && !this.offerDismissed;
     try {
       const { WikiProposed } = await import('./wiki-proposed.mjs');
-      if (!current()) return;
+      if (!await this.canPaintWikiList(this.pageBody, current)) return;
       const keeper = this.wiki.keeper;
       const offer = new WikiProposed({
         ...this.proposals, host, wikiId: this.wiki.id, topicId: this.wiki.topic_id, current,
-        offerPage: pageId, keeperName: keeper?.name,
+        pressRegion: this.pageBody, offerPage: pageId, keeperName: keeper?.name,
         pendingKey,
         read: this.read, wikiCurrent: () => this.active(),
         countChanged: () => {},
@@ -1587,7 +1603,18 @@ export class WikiPageFrame {
   }
 
   async refresh(read = this.view.bind(this)) {
-    await this.loadContents(null, read);
+    const contents = this.loadContents(null, read);
+    if (this.sectionView?.view?.kind === 'table') {
+      // A press on a stacked Contents layout can defer its paint. The mounted
+      // Table still reads offers while held and protects its own paint.
+      await Promise.all([contents, this.refreshPage(read)]);
+      return;
+    }
+    await contents;
+    return this.refreshPage(read);
+  }
+
+  async refreshPage(read) {
     if (this.proposalQueue) return this.proposalQueue.refresh();
     if (!this.pageId) return this.researchHome?.load(read);
     if (!this.page || this.page.id !== this.pageId) return this.openPage(this.pageId, false, read);
@@ -1642,16 +1669,16 @@ export class WikiPageFrame {
       else this.paintDiscussionMarksAfterPress(this.tabs, current, () => {
         this.paintSectionDiscussionMarks();
       });
-      await this.refreshOffer();
       if (!current()) return;
-      const footer = this.footer.read(read);
+      const adjacent = [this.refreshOffer(), this.footer.read(read)];
       if (changed || this.section !== selected || this.section === section) {
         if (this.section !== selected) {
           this.sectionSnapshot = null;
           this.closeFact();
         }
-        await Promise.all([this.loadSection(null, read), footer]);
-      } else await footer;
+        adjacent.push(this.loadSection(null, read));
+      }
+      await Promise.all(adjacent);
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code !== 'FORBIDDEN') throw error;
