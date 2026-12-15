@@ -4,6 +4,7 @@ from .contract import LIMITS, Refusal, _bounded_page, _identifier, _page_size
 from .data_subjects import contents_unread, sections_unread, wiki_unread
 from .knowledge_pages import PAGE_COLUMNS
 from .knowledge import RECALL_READABLE, _knowledge_text
+from .wiki_proposals import PLACED_PROPOSALS
 
 
 MEMBERSHIP = """
@@ -109,7 +110,7 @@ def _discussion_marks(db, counts):
 
 
 def _unread_refs(args, *, sections=False):
-    if {'cursor', 'limit', 'disputed', 'overview'} & args.keys():
+    if {'cursor', 'limit', 'disputed', 'proposed', 'overview'} & args.keys():
         raise Refusal('INVALID_ARGUMENT', 'Choose either Wiki discussion references or page options')
     value = args['unread_refs']
     limit = LIMITS['knowledge_subject_refs']
@@ -182,6 +183,25 @@ class WikiFrameViews:
             raise Refusal("PAGE_RETIRED", "This Wiki page was deleted")
         raise Refusal("FORBIDDEN", "No access to this page in a current Wiki")
 
+    def _view_knowledge_page_destination(self, db, actor, args):
+        wiki_id = args.get('wiki_id')
+        origin = self._wiki_frame_page(db, actor, wiki_id, args.get('from_page_id'))
+        workspace = origin['workspace_id']
+        page = self._wiki_page(db, actor, args.get('page_id'), checked_workspace=workspace)
+        if page['workspace_id'] != workspace or page['state'] != 'current':
+            raise Refusal('FORBIDDEN', 'This linked page is unavailable')
+        membership = db.execute("""
+            SELECT coalesce(max(CASE WHEN m.wiki_id=:wiki THEN m.wiki_id END), min(m.wiki_id))
+            FROM knowledge_wiki_pages m
+            JOIN knowledge_wikis w ON w.id=m.wiki_id
+            WHERE m.page_id=:page AND (w.id=:wiki OR w.workspace_id=:workspace) AND w.state='current'
+        """, {'wiki': wiki_id, 'page': page['id'], 'workspace': workspace}).fetchone()[0]
+        note = None if membership else self._readable_wiki_note(db, page, self._actor_kind(db, actor))
+        if not membership and note is None:
+            raise Refusal('FORBIDDEN', 'This linked page is unavailable')
+        return {'instance_id': self.instance_id,
+                'page': {'id': page['id'], 'wiki_id': membership, 'notes_page_id': note and note['id']}}
+
     def _view_knowledge_wiki_contents(self, db, actor, args):
         wiki = self._wiki(db, actor, args.get('wiki_id'))
         home_id = self._research_home(db, wiki) if wiki['mode'] == 'learns' else None
@@ -248,8 +268,22 @@ class WikiFrameViews:
         overview = args.get('overview', False)
         if type(overview) is not bool:
             raise Refusal('INVALID_ARGUMENT', 'Overview must be true or false')
+        proposed = args.get('proposed', False)
+        if type(proposed) is not bool:
+            raise Refusal('INVALID_ARGUMENT', 'Proposed must be true or false')
         first_overview = overview and 'cursor' not in args
         sections = DISPUTED_SECTIONS if disputed else SECTIONS
+        if proposed:
+            params.update(wiki=args['wiki_id'], actor=actor, state='proposed')
+            sections = f"""
+                WITH recorded AS ({sections}), offers AS (
+                    SELECT f.section AS name, min(f.created_ms) AS first_ms {PLACED_PROPOSALS}
+                    GROUP BY f.section
+                )
+                SELECT * FROM recorded
+                UNION ALL
+                SELECT * FROM offers WHERE name NOT IN (SELECT name FROM recorded)
+            """
         if overview:
             wiki = self._research_wiki(db, actor, args['wiki_id'])
             if page['id'] != self._research_home(db, wiki):
