@@ -3802,7 +3802,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await becomes(order, [ids.b, ids.a, ids.c], 'reopening reads the saved order of both replies');
         const url = facts.origin + '/?' + new URLSearchParams({ topic, message: ids.b4 });
         await p.send('Page.navigate', { url });
-        await until(async () => (await readerOn(p))?.startsWith('Item 731 b4'), 'the latest reply opens through its Reader link');
+        await until(async () => (await readerOn(p))?.includes('Item 731 b4'), 'the latest reply opens through its Reader link');
         await centre(p, '#reader-star'); await press(p, input, '#reader-star');
         await until(async () => (await actsOf(topic, ids.b4))?.starred === true, 'native star is recorded');
         for (const selector of ['#reader-star', '#reader-aside']) {

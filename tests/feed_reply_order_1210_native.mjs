@@ -149,7 +149,9 @@ try {
           assert.equal(held.after, high, 'the New line remains above the held dossier');
           near(observations.afterReading.low, beforeReading.low, 'the text beneath the visible New line holds');
           if (scenario === 'new-line-scroll') {
-            await line.evaluate(node => window.scrollBy({ top: node.getBoundingClientRect().bottom + 18, behavior: 'instant' }));
+            const amount = await line.evaluate(node => node.getBoundingClientRect().bottom + 32);
+            await page.mouse.move(width / 2, height / 2);
+            await page.mouse.wheel(0, amount);
             await page.waitForFunction(id => document.querySelector('#messages > [data-line="new"]')?.previousElementSibling?.dataset.stack === id, low);
           } else {
             const arrival = await post('more-news', 'A reply to another dossier.', tail);
