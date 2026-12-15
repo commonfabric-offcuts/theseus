@@ -3,7 +3,6 @@ import { holdInteraction } from './interaction-anchor.mjs';
 import { followPlainLink, routeHref, topicWikiTarget } from './topic-navigation.mjs';
 
 const previewLimit = 4;
-const defaultRows = 3;
 const phoneWidth = '(max-width: 760px)';
 function moreLabel(kind, rows, total, questions) {
   if (kind === 'chart') return total > rows ? 'Open the chart ›' : '';
@@ -69,11 +68,14 @@ export class WikiFirstTabPreviews {
   makeBlock({ name, kind, row_count }) {
     const frame = this.frame;
     const root = frame.node('section', 'wiki-first-tab-preview');
+    root.dataset.previewKind = kind;
     const heading = frame.node('h3', 'knowledge-small-caps');
     heading.append(this.sectionLink(name));
     const body = frame.node('div', 'wiki-first-tab-preview-body wiki-view-body');
     body.setAttribute('aria-busy', 'true');
-    body.style.setProperty('--wiki-preview-rows', String(Math.min(6, row_count || defaultRows)));
+    if (Number.isSafeInteger(row_count) && row_count >= 0) {
+      body.style.setProperty('--wiki-preview-row-count', String(row_count));
+    }
     const more = this.sectionLink(name, '');
     more.classList.add('wiki-first-tab-more');
     more.hidden = true;
@@ -100,7 +102,11 @@ export class WikiFirstTabPreviews {
       frame.section === section && this.root?.isConnected && !frame.fieldMode;
     const phone = frame.doc.defaultView.matchMedia(phoneWidth);
     phone.addEventListener('change', () => {
-      for (const block of this.blocks.values()) void block.paint?.();
+      for (const block of this.blocks.values()) {
+        block.height = 0;
+        block.root.style.removeProperty('min-block-size');
+        void block.paint?.();
+      }
     }, { signal: reads.signal });
     await new Promise(resolve => afterPaint(frame.doc.defaultView, resolve));
     if (!current()) return;
@@ -210,11 +216,15 @@ export class WikiFirstTabPreviews {
         openSource: (source, opener) => frame.card.openSource(source, opener),
         addSources: (host, sources) => frame.card.addSources(host, sources),
       });
-      this.keepRoom(block);
     }
     const label = moreLabel(kind, items.length, total, questions);
     block.more.hidden = !label;
     block.more.textContent = label;
+    if (showRows) this.keepRoom(block);
+    else {
+      block.height = 0;
+      block.root.style.removeProperty('min-block-size');
+    }
     if (opener) frame.restoreFactOpener(block.body, opener);
     if (focused?.isConnected) focused.focus({ preventScroll: true });
     else if (focused?.dataset.factId) {
@@ -243,10 +253,10 @@ export class WikiFirstTabPreviews {
   }
 
   keepRoom(block) {
-    const height = Math.ceil(block.body.getBoundingClientRect().height);
+    const height = block.root.getBoundingClientRect().height;
     if (height > (block.height ?? 0)) {
       block.height = height;
-      block.body.style.minBlockSize = height + 'px';
+      block.root.style.minBlockSize = height + 'px';
     }
   }
 }
