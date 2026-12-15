@@ -93,7 +93,7 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
       assert.deepEqual(reply, { body: 'Wait a week', intent: 'tell', addressees: ['agent-a'] });
       assert.equal(record.commands.filter(command => command.kind === 'message.choose').length, 0);
       await page.clock.setFixedTime(new Date(closedMs + 24 * 60 * 60 * 1000 + 1));
-      await page.reload();
+      await page.evaluate(() => document.dispatchEvent(new Event('ask-review-age')));
       await cover.getByText('Settled', { exact: true }).waitFor();
       await press(cover.getByText('Settled', { exact: true }));
       await cover.getByText("You didn't answer, and nothing was decided.", { exact: false }).waitFor();
