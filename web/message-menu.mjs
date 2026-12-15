@@ -842,10 +842,9 @@ export class MessageMenu {
       this.light(null);
       return;
     }
-    if (name === 'more') {
-      const byline = this.bylineTools(entry)?.querySelector('[data-tool=menu]');
-      return byline ? byline.click() : this.more(item, this.buttons.more);
-    }
+    const bylineMenu = name === 'more' ? this.bylineTools(entry)?.querySelector('[data-tool=menu]') : null;
+    if (bylineMenu) return bylineMenu.click();
+    if (name === 'more') return this.more(item, this.buttons.more);
     if (name === 'full') return Promise.resolve(this.showFull(card, item)).then(() => {
       this.paintCardTools(card, this.cardToolState(card, item));
       if (this.lit === entry) this.paintBar();
@@ -1028,8 +1027,9 @@ export class MessageMenu {
     const card = cardIn(this.lit), at = this.doc.activeElement;
     const star = card.querySelector(':scope > .message-author > .card-star, :scope > .message-author > .message-header-tail > .card-star');
     const folded = card.querySelector(':scope > .message-folded > .folded-thumb');
-    const tools = byline ? [...byline.querySelectorAll('button')] : this.bar.hidden ? [] : Object.values(this.buttons);
-    const order = [folded, star, ...tools].filter(each => each && !each.hidden && each.getClientRects().length);
+    const order = [folded, star, ...(this.bar.hidden ? [] : Object.values(this.buttons))];
+    if (byline) order.splice(2, order.length - 2, ...byline.querySelectorAll('button'));
+    order.splice(0, order.length, ...order.filter(each => each && !each.hidden && each.getClientRects().length));
     if (!order.length) return;
     const inline = inlineStops(card);
     const index = order.indexOf(at), position = inline.indexOf(at);

@@ -148,12 +148,20 @@ try {
           console.log(label, 'single byline and menu passed');
           continue;
         }
-        await name(named, 'The East Dock');
-        await stack(named).locator(frame).getByText('The East Dock').waitFor();
-        assert.equal(await stack(named).getAttribute('data-unframed'), 'false');
-        await cover(covered);
-        await stack(covered).locator(':scope > .dossier-cover').waitFor();
-        assert.equal(await stack(covered).getAttribute('data-unframed'), 'false');
+        const checkFrame = async (id, arrive, shown) => {
+          const words = card(id).locator('.message-preview .md-block').first();
+          await words.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+          const before = await words.boundingBox();
+          await arrive();
+          await shown.waitFor();
+          assert.equal(await stack(id).getAttribute('data-unframed'), 'false');
+          const after = await words.boundingBox();
+          assert.ok(before && after && Math.abs(before.y - after.y) <= 1 && Math.abs(before.x - after.x) <= 1,
+            `Frame moved opening words. ${JSON.stringify({ before, after })}`);
+        };
+        await checkFrame(named, () => name(named, 'The East Dock'), stack(named).locator(frame).getByText('The East Dock'));
+        await checkFrame(covered, () => cover(covered), stack(covered).locator(':scope > .dossier-cover'));
 
         await text.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
         await picture.waitFor();

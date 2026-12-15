@@ -167,7 +167,7 @@ import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, fo
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './image-pick.mjs';
 import { PencilResearch } from './pencil-research.mjs';
-import { newestNew, rowFolded } from './stack-order.mjs';
+import { newestNew, rowFolded, stackCover, stackName } from './stack-order.mjs';
 import { StackFeed } from './stack-feed.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { linkURL } from './workspace-links.mjs';
@@ -3028,6 +3028,53 @@ function followRecordArrival(entry, { current, interrupted, offerBelow }) {
   requestAnimationFrame(follow);
 }
 
+function adjacentDossier(section, side) {
+  let neighbor = section[side];
+  while (neighbor && !neighbor.matches('.reply-stack')) neighbor = neighbor[side];
+  return neighbor;
+}
+
+function captureOpeningFrame(roots, interaction) {
+  const landing = savedDossierHold;
+  if (actedListCard(listActAnchor) || landing && landing.serial === landingSerial &&
+      Math.abs(landing.y - window.scrollY) <= 1 && dossierSection(landing.root)) return null;
+  const top = feedViewportTop();
+  let nearest = null;
+  for (const id of roots) {
+    const card = cardIn(messageEntries.get(id)), section = card?.closest('.reply-stack[data-unframed=true]');
+    if (!section || card.hidden || interaction && (interaction.node !== card || interaction.selection)) continue;
+    const parts = card.querySelectorAll(':scope > .message-preview .md-block, :scope > .card-images .card-image');
+    for (const part of parts) {
+      const box = part.getBoundingClientRect();
+      if (!box.height || box.bottom <= top || box.top >= innerHeight) continue;
+      const distance = Math.abs((Math.max(top, box.top) + Math.min(innerHeight, box.bottom) - top - innerHeight) / 2);
+      if (!nearest || distance < nearest.distance) nearest = { section, part, distance, top: box.top };
+    }
+  }
+  return nearest && { ...nearest, before: adjacentDossier(nearest.section, 'previousElementSibling'),
+    after: adjacentDossier(nearest.section, 'nextElementSibling') };
+}
+
+function restoreOpeningFrame(frame) {
+  // A dossier whose order changed is still owned by the feed. Keep only the
+  // reading point displaced by drawing a new frame in its existing place.
+  const box = frame?.part.getClientRects()[0];
+  if (!box?.height || frame.scroll !== undefined && frame.scroll !== window.scrollY ||
+      frame.section.dataset.unframed !== 'false' ||
+      adjacentDossier(frame.section, 'previousElementSibling') !== frame.before ||
+      adjacentDossier(frame.section, 'nextElementSibling') !== frame.after) return false;
+  const delta = box.top - frame.top;
+  if (Math.abs(delta) >= .5) {
+    const port = document.scrollingElement;
+    if (delta > 0 && window.scrollY + Math.round(delta) > port.scrollHeight - port.clientHeight) {
+      holdRoom(frame.section.parentElement, frame.part, frame.top, undefined, true, true);
+    }
+    window.scrollBy({ top: Math.round(delta), behavior: 'instant' });
+  }
+  frame.scroll = window.scrollY;
+  return Math.abs(frame.part.getBoundingClientRect().top - frame.top) <= 1;
+}
+
 function beforeRecordArrival(ids, interaction = null) {
   recordFoldEnd?.();
   recordFoldEnd = null;
@@ -3043,7 +3090,8 @@ function beforeRecordArrival(ids, interaction = null) {
         (node.dataset.id === undefined || messageEntries.get(node.dataset.id) === node));
     before = captureRecordFolds(list, entries(list), candidates, roots);
   }
-  return { ids, before, roots, source, gesture, nearBottom: !interaction && feedDistance() <= 120,
+  return { ids, before, roots, source, gesture, opening: captureOpeningFrame(roots, interaction),
+    nearBottom: !interaction && feedDistance() <= 120,
     prior: new Set([...roots].flatMap(id => [...state.arrivalFolds.get(id)?.ids ?? []])) };
 }
 
@@ -3053,6 +3101,7 @@ function afterRecordArrival(saved) {
     !authorityReviewPending() && views === saved.source;
   const interrupted = () => readingGesture !== saved.gesture;
   const untouched = () => current() && !interrupted();
+  const openingHeld = untouched() && restoreOpeningFrame(saved.opening);
   for (const root of saved.roots) for (const id of state.arrivalFolds.get(root)?.ids ?? []) {
     if (!saved.prior.has(id)) folded.add(id);
   }
@@ -3068,7 +3117,7 @@ function afterRecordArrival(saved) {
     } else if (drawn(list, id)) feedArrivals.push(entry);
   }
   const newest = feedArrivals.sort((a, b) => Number(b.dataset.seq) - Number(a.dataset.seq))[0];
-  const follow = Boolean(saved.nearBottom && untouched() && newest && canFollowRecord());
+  const follow = Boolean(!openingHeld && saved.nearBottom && untouched() && newest && canFollowRecord());
   const offerBelow = (covered = null) => {
     if (!current()) return;
     for (const entry of feedArrivals) {
@@ -3097,6 +3146,7 @@ function afterRecordArrival(saved) {
         settleWritingPlace();
         return;
       }
+      if (openingHeld && !interrupted()) { restoreOpeningFrame(saved.opening); return; }
       const delta = holdRoom(list, node, top);
       if (Math.abs(delta) >= .5) window.scrollBy({ top: Math.round(delta), behavior: 'instant' });
     }, current, interrupted, completed => {
@@ -3805,7 +3855,16 @@ function paintViews(kind, reactionId = null) {
   // An act changes marks/positions, not the admitted original's body. Keep
   // its entry for the acted-card anchor; sync retires only changed membership.
   if (kind === 'acts') {
+    const list = $('messages'), messages = feedMessages(), roots = [];
+    for (const section of list.querySelectorAll(':scope > .reply-stack[data-unframed=true]')) {
+      const head = messages.get(section.dataset.stack);
+      if (!head) continue;
+      const stack = { head, replies: [] };
+      if (stackName(stack)?.text || stackCover(stack, { alone: true })) roots.push(head.id);
+    }
+    const opening = roots.length ? captureOpeningFrame(roots, feedInteraction(list)) : null;
     keepListAnchor(() => { stackMessages(); paintMessageUpdates(); menu?.paint(); }, null, { coverChange: true });
+    restoreOpeningFrame(opening);
     forYouWindow?.syncPoppedOut();
     return;
   }
