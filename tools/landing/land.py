@@ -46,7 +46,7 @@ def github_git(repo, *args):
 def read_pr():
     return json.loads(github_commands.read_command([
         'gh', 'pr', 'view', str(PR), '--repo', REPO, '--json',
-        'number,state,headRefOid,baseRefName,baseRefOid,mergeable,mergeCommit',
+        'number,state,headRefOid,baseRefName,baseRefOid,mergeable,mergeCommit,isDraft',
     ]))
 
 def read_merge(merge):
@@ -200,6 +200,10 @@ try:
         pr=read_pr()
     save('PR-BEFORE.json',pr)
     assert (group_resume_merge or pr['state']=='OPEN') and pr['headRefOid']==SOURCE and pr['baseRefName']==BRANCH, pr
+    if KIND == 'ordinary' and not group_resume_merge:
+        refusal = github_commands.pr_readiness_refusal(pr, number=PR, repo=REPO)
+        if refusal:
+            raise RuntimeError(refusal)
     guard=json.loads((CO/SPEC['guard']).read_text())
     assert hashlib.sha256(Path(guard['tool']).read_bytes()).hexdigest()==guard['tool_sha256']
     for relative,digest in guard['verified_file_sha256'].items():
