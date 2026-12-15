@@ -76,7 +76,8 @@ try {
   const panel = page.locator('#topic-knowledge');
   assert.deepEqual(reads.filter(call => call.args?.page_id === seeded.home), []);
   await panel.getByRole('button', { name: 'Marsh Sound Learns', exact: true }).click();
-  await panel.getByRole('heading', { name: 'Open questions', exact: true }).waitFor();
+  await panel.getByRole('heading', { name: 'Which shore should we survey?', exact: true }).waitFor();
+  assert.equal(await panel.getByRole('heading', { name: 'Open questions', exact: true }).count(), 0);
   assert.equal(await panel.locator('.research-home-sections').isVisible(), false);
   assert.equal(await panel.getByRole('button', { name: 'Notes ›', exact: true }).isVisible(), false);
   await panel.getByRole('button', { name: '‹ Wikis' }).click();
@@ -103,9 +104,13 @@ try {
   const openQuestions = overview.getByRole('heading', { name: 'Open questions', exact: true });
   const notes = overview.getByRole('button', { name: 'Notes ›', exact: true });
   const more = overview.getByRole('button', { name: 'Show 2 more sections', exact: true });
+  const access = overview.getByRole('button', { name: 'All facts and notes on this page ›', exact: true });
   const datedFact = overview.locator('.wiki-timeline').getByRole('button', { name: 'Survey the tidal channel.' });
   await datedFact.waitFor();
   await more.waitFor();
+  await access.waitFor();
+  const [moreBox, accessBox] = await Promise.all([more.boundingBox(), access.boundingBox()]);
+  assert.ok(Math.abs(accessBox.y - moreBox.y - moreBox.height - 8) < 1, 'the two controls are 8 px apart');
   for (const name of first) await list.getByRole('heading', { name, exact: true }).waitFor();
   assert.deepEqual(await headings.allTextContents(), first);
   assert.equal(await openQuestions.count(), 1);
@@ -245,7 +250,6 @@ try {
     assert.equal(await changed.isChecked(), true);
   }
   if (accessEnabled) {
-    const access = overview.getByRole('button', { name: 'All facts and notes on this page ›', exact: true });
     assert.ok(await access.evaluate(button => Boolean(button.previousElementSibling.matches('.research-home-sections'))));
     await access.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(output, 'full-page-button.png') });
