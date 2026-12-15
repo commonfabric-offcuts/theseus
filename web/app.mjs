@@ -228,6 +228,7 @@ const failed = error => { status(error); return null; };
 const run = action => { try { return Promise.resolve(action()).catch(failed); } catch (error) { return Promise.resolve(failed(error)); } };
 let healthLight = null, releaseToasts = null, offeredBuild = null;
 let api, bootstrap, journal, registry, reader, inline, cardReplies, topic, opening = 0, freshness, views, updateState, live = null, attention = null, topicState = null, waitingHost = null;
+let updatesLagging = false;
 let cardReplyRequest = 0;
 let localEffectVersion = 0;
 // The open page's outcome and its server-owned reply destination/coordinator.
@@ -8259,6 +8260,26 @@ function placeUpdateStatus(dialog) {
   repaintChoiceNotices(document);
   releaseToasts?.place();
 }
+function paintUpdateNotice() {
+  const state = updateState ?? { kind: 'current', message: '' };
+  const notice = $('updates-status');
+  const lagging = updatesLagging && ['current', 'defer', 'retry'].includes(state.kind);
+  const quiet = state.kind === 'current' || state.kind === 'defer' || state.kind === 'retry' && state.message === '' || state.unreached && Boolean(releaseToasts?.gap);
+  notice.hidden = quiet && !lagging;
+  notice.toggleAttribute('data-lagging', lagging);
+  notice.toggleAttribute('data-unreached', lagging);
+  const words = lagging ? 'Still catching up. Updates will appear automatically.'
+    : state.kind === 'retry' ? 'Updates delayed. Your writing is kept. '
+    : state.kind === 'authority' ? 'The runtime changed. Review your saved writing before reconnecting. '
+    : state.kind === 'forbidden' ? 'This topic is unavailable. Your private writing is kept. '
+    : state.kind === 'reconnect' ? 'Reconnecting to Theseus. Your writing is kept. '
+    : state.message + ' ';
+  const message = $('updates-message');
+  if (message.textContent !== words) message.textContent = words;
+  $('updates-retry').textContent = state.kind === 'reconnect' ? 'Reconnect' : state.kind === 'authority' ? 'Review saved writing' : 'Retry updates';
+  $('updates-retry').hidden = lagging || state.kind === 'manual';
+  if (!lagging) finishPageNotice(notice);
+}
 function updateStatus(state) {
   if (state.kind === 'authority') {
     imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
@@ -8268,16 +8289,7 @@ function updateStatus(state) {
     ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); openDossiers?.clear();
   }
   updateState = state;
-  const quiet = state.kind === 'current' || state.kind === 'defer' || state.kind === 'retry' && state.message === '' || state.unreached && Boolean(releaseToasts?.gap);
-  $('updates-status').hidden = quiet;
-  $('updates-message').textContent = state.kind === 'retry' ? 'Updates delayed. Your writing is kept. '
-    : state.kind === 'authority' ? 'The runtime changed. Review your saved writing before reconnecting. '
-    : state.kind === 'forbidden' ? 'This topic is unavailable. Your private writing is kept. '
-    : state.kind === 'reconnect' ? 'Reconnecting to Theseus. Your writing is kept. '
-    : state.message + ' ';
-  $('updates-retry').textContent = state.kind === 'reconnect' ? 'Reconnect' : state.kind === 'authority' ? 'Review saved writing' : 'Retry updates';
-  $('updates-retry').hidden = state.kind === 'manual';
-  finishPageNotice($('updates-status'));
+  paintUpdateNotice();
   // Updates that ran again may be retried after a later refusal.
   if (state.kind === 'current') {
     reconnectRetried = null;
@@ -8536,7 +8548,10 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
           ? [{ key: 'wiki_discussions', version: item.seq }] : []),
         ...views.keys(item),
       ];
-    }, refreshKeys, status: updateStatus, live,
+    }, refreshKeys, status: updateStatus, lagStatus: lagging => {
+      updatesLagging = lagging;
+      paintUpdateNotice();
+    }, live,
     authorityLost: (binding, failure) => {
       shell.fileChangesGap();
       return registry.parkAuthority(binding, failure.code);
@@ -11599,8 +11614,8 @@ function knowledgeControls(current) {
         inline?.popWikiMessage(wiki, page, options);
       }
     } },
-    read: async (name, args, signal, whileBusy) => checkedView(
-      await api.view(name, args, { readClass: 'foreground', signal, whileBusy }), bootstrap.instance_id),
+    read: async (name, args, signal, whileBusy, readClass = 'foreground') => checkedView(
+      await api.view(name, args, { readClass, signal, whileBusy }), bootstrap.instance_id),
     envelope: command => {
       const { authority_id, authority_epoch } = bootstrap.authority;
       return { v: 1, instance_id: bootstrap.instance_id, ...command,

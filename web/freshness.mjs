@@ -1,5 +1,5 @@
 // Scoped read state only. This module owns no editor, operation or delivery.
-import { busyCode, unreached } from './api.mjs';
+import { attemptOf, busyCode, unreached } from './api.mjs';
 const copy = structuredClone;
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const integer = x => Number.isSafeInteger(x) && x >= 0;
@@ -19,8 +19,11 @@ export function readFailure(value) {
   const error = value?.details?.error ?? value?.error ?? value;
   const code = error?.code, status = value?.status ?? 0;
   // A browser's own AbortError carries code 20, and Chrome's says "signal is aborted without reason".
+  // The transport wraps a cancelled response body in an AttemptError.
   // A cancelled read is asked again, and says nothing.
-  const cancelled = value?.name === 'AbortError';
+  const attempt = attemptOf(value);
+  const cancelled = value?.name === 'AbortError' ||
+    (!code && attempt?.details === null && attempt.cause?.name === 'AbortError');
   const result = kind => ({ kind, code: code ?? 'READ_FAILED', ...(unreached(value) ? { unreached: true } : {}), message: cancelled || busyCode(code) ? '' : error?.message ?? value?.message ?? 'The view could not be read.' });
   if (['AUTHORITY_CHANGED', 'INVALID_BINDING'].includes(code)) return result('authority');
   if (code === 'READ_SUPERSEDED') return result('superseded');
@@ -130,13 +133,14 @@ export class RevisionTargets {
 }
 
 const timers = { setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: t => clearTimeout(t) };
+const LAG_NOTICE_MS = 20_000;
 export class Freshness {
   constructor({ api, bootstrap, topicId, checkpoint, actorCheckpoint = null, read, keys, refresh, binding = () => bootstrap,
-    status = () => {}, authorityLost = async () => {}, denied = async () => {}, rebuild = async () => {},
+    status = () => {}, lagStatus = null, authorityLost = async () => {}, denied = async () => {}, rebuild = async () => {},
     refreshKeys = () => [], timers: clock = timers, random = Math.random, yieldRead = () => new Promise(resolve => setTimeout(resolve, 0)),
     live = null, actorTarget = 0, fileChange = () => {}, fileWorkspaceChange = () => {}, messageChange = () => {}, tagChange = () => {},
     actorRead = () => {}, actorChanges = () => {}, changeGap = () => {}, topicKnowledge = false }) {
-    Object.assign(this, { api, bootstrap: copy(bootstrap), topicId, read, keys, refresh, binding, status, authorityLost, denied, rebuild,
+    Object.assign(this, { api, bootstrap: copy(bootstrap), topicId, read, keys, refresh, binding, status, lagStatus, authorityLost, denied, rebuild,
       refreshKeys, timers: clock, random, yieldRead, live, actorTarget, fileChange, fileWorkspaceChange, messageChange, tagChange, actorRead, actorChanges, changeGap,
       topicKnowledge });
     // settled: the last pass ran to its end and found nothing left to read.
@@ -146,6 +150,7 @@ export class Freshness {
     this.dirty = new Map(); this.serial = 0; this.epoch = 0; this.visible = true;
     this.enabled = supportsAdmission(bootstrap) && Boolean(checkpoint);
     this.disposed = false; this.stopped = false; this.requested = false; this.running = null; this.timer = null; this.failures = 0;
+    this.lagTimer = null; this.lagging = false;
   }
   invalidate(key, version = 0, force = false) {
     const old = this.dirty.get(key);
@@ -159,6 +164,23 @@ export class Freshness {
       this.actorCheckpoint.after_seq < through;
   }
   clearTimer() { if (this.timer !== null) this.timers.clearTimeout(this.timer); this.timer = null; }
+  trackLag() {
+    if (!this.lagStatus || this.lagging || this.lagTimer !== null) return;
+    this.lagTimer = this.timers.setTimeout(() => {
+      this.lagTimer = null;
+      if (this.disposed || this.stopped || !this.visible || this.settled || !this.bindingMatches()) return;
+      this.lagging = true;
+      this.lagStatus(true);
+    }, LAG_NOTICE_MS);
+  }
+  clearLag() {
+    if (this.lagTimer !== null) this.timers.clearTimeout(this.lagTimer);
+    this.lagTimer = null;
+    if (this.lagging) {
+      this.lagging = false;
+      this.lagStatus(false);
+    }
+  }
   schedule(delay = 500) {
     this.clearTimer();
     // While the live stream is up, each new commit asks for a pass, so no timer
@@ -173,14 +195,15 @@ export class Freshness {
     this.visible = visible; this.clearTimer();
     if (visible) return this.request(options);
     if (options?.contentChanged) ++this.announcedContent;
-    this.interrupt();
+    this.interrupt(); this.clearLag();
   }
+  // A foreground read can supersede a pass without making the page current.
   interrupt() { ++this.epoch; }
-  dispose() { this.disposed = true; this.interrupt(); this.clearTimer(); }
+  dispose() { this.disposed = true; this.interrupt(); this.clearTimer(); this.clearLag(); }
   bindingMatches() { return sameBinding(bindingOf(this.bootstrap), bindingOf(this.binding())); }
   current(epoch) { return !this.disposed && !this.stopped && epoch === this.epoch && this.bindingMatches(); }
   async stopAuthority(failure) {
-    this.stopped = true; this.interrupt(); this.clearTimer();
+    this.stopped = true; this.interrupt(); this.clearTimer(); this.clearLag();
     const parked = this.authorityLost(bindingOf(this.bootstrap), failure);
     this.status(failure); await parked;
   }
@@ -280,6 +303,7 @@ export class Freshness {
     if (retry) { this.stopped = false; this.failures = 0; }
     if (refresh) for (const { key, version } of this.refreshKeys()) this.invalidate(key, version, true);
     this.requested ||= changes; this.clearTimer();
+    if (this.requested || this.continuation || this.dirty.size) this.trackLag();
     if (!this.running) {
       this.running = this.drain().finally(() => { this.running = null; this.schedule(this.delay ?? 500); });
     }
@@ -346,7 +370,11 @@ export class Freshness {
           await this.yieldRead();
         }
       }
-      if (current()) { this.failures = 0; this.settled = true; this.status({ kind: 'current', message: '' }); }
+      if (current()) {
+        this.failures = 0; this.settled = true;
+        this.clearLag();
+        this.status({ kind: 'current', message: '' });
+      }
     } catch (error) {
       if (!current()) return;
       const failure = readFailure(error);
@@ -387,6 +415,7 @@ export class Freshness {
         this.retryLater(failure);
       } else { this.stopped = true; this.clearTimer(); this.status(failure); }
     } finally {
+      if (this.stopped) this.clearLag();
       // A command/recovery probe may have learned the new authority first.
       // Epoch cancellation stays quiet; an actual changed binding does not.
       if (!this.disposed && !this.stopped && !this.bindingMatches()) {

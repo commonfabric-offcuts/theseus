@@ -940,3 +940,42 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 .wiki-discussion-messages { display: grid; gap: .4rem; margin-block: .35rem; }
 .wiki-discussion .wiki-data-reply { margin-block: .35rem; max-inline-size: 100%; }
 .wiki-discussion .wiki-data-reply:not([hidden]) { display: grid; }
+
+.wiki-comment-deadline {
+  box-sizing: border-box;
+  max-inline-size: 610px;
+  margin-block: .75rem 1rem;
+  padding: .65rem .85rem;
+  border: 1px solid color-mix(in srgb, var(--knowledge-amber) 65%, var(--knowledge-ink));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--knowledge-amber) 12%, var(--knowledge-paper));
+  color: var(--knowledge-ink);
+  overflow-wrap: anywhere;
+}
+.wiki-comment-deadline > h4 {
+  margin-block: 0 .25rem;
+  color: color-mix(in srgb, var(--knowledge-amber) 55%, var(--knowledge-ink));
+}
+.topic-knowledge .wiki-comment-deadline-title {
+  display: block;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: 600 17px/1.4 var(--knowledge-serif);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wiki-comment-deadline-title:hover { text-decoration: underline; }
+.wiki-comment-deadline-details { margin: 0; white-space: pre-wrap; }
+.wiki-comment-deadline-details a { color: var(--knowledge-accent); }
+@media (max-width: 600px) {
+  .wiki-comment-deadline-details a {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 44px;
+  }
+}
