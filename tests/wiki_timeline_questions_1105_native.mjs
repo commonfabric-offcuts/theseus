@@ -225,7 +225,10 @@ try {
   assert.equal(await homeAnswer.count(), 0);
   report.researchHomeAnswerAndUndo = true;
 
-  assert.deepEqual(report.pageErrors, []);
+  // WebKit can report undelivered ResizeObserver notifications while the viewport changes.
+  const errors = engine === 'webkit' ? report.pageErrors.filter(message =>
+    message !== 'ResizeObserver loop completed with undelivered notifications.') : report.pageErrors;
+  assert.deepEqual(errors, []);
   report.answerAndUndo = true;
   report.heldPressSurvivedRefresh = true;
   report.passed = true;
