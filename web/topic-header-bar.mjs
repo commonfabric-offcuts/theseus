@@ -203,6 +203,12 @@ export class TopicHeaderBar {
       event.preventDefault(); event.stopPropagation(); this.closeMore(true);
     });
     this.tabs.addEventListener('keydown', event => {
+      if (event.target === this.knowledgeTab && event.key === ' ' && !event.defaultPrevented &&
+          !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        event.preventDefault();
+        if (!event.repeat) this.knowledgeTab.click();
+        return;
+      }
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const tabs = [...this.tabs.children];

@@ -149,8 +149,15 @@ try {
       assert.deepEqual(reads.filter(name => name.startsWith('knowledge') || name === 'internal_link'), []);
       assert.deepEqual(resources, []);
       assert.equal(await knowledge.evaluate(el => el.tagName), 'A');
-      await select(knowledge, knowledgeUrl, topic.getByRole('button', { name: 'Harbor records' }));
-      await press(topic.getByRole('button', { name: 'Harbor records' }));
+      const chooseWiki = topic.getByRole('button', { name: 'Harbor records' });
+      if (phone) await select(knowledge, knowledgeUrl, chooseWiki);
+      else {
+        assert.equal(await knowledge.getAttribute('href'), knowledgeUrl.slice(1));
+        await knowledge.press('Space');
+        await location(knowledgeUrl);
+        await chooseWiki.waitFor();
+      }
+      await press(chooseWiki);
       await location(homeUrl);
       await home.waitFor();
       assert.equal(await knowledge.getAttribute('href'), homeUrl.slice(1));
