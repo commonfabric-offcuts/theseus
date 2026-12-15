@@ -192,7 +192,7 @@ import { endPeopleSession, personAccount } from './person-account.mjs';
 import { endOperatorGrant, operatorWriting } from './operator-delegation.mjs';
 import { guardPeopleHistory, guardPeopleIdentity, showPeopleSignedOut } from './people-signed-out.mjs';
 import { changePeopleSession, readPeopleSessionMarker } from './people-session-change.mjs';
-import { showLine, lineText } from './lines.mjs';
+import { showLine, showLineVisibility, lineText } from './lines.mjs';
 
 // Each page is one run of this module (in-place-navigation.mjs). A run that a
 // move in place has ended finds its own elements still, so work it had under
@@ -8265,7 +8265,6 @@ function paintUpdateNotice() {
   const notice = $('updates-status');
   const lagging = updatesLagging && ['current', 'defer', 'retry'].includes(state.kind);
   const quiet = state.kind === 'current' || state.kind === 'defer' || state.kind === 'retry' && state.message === '' || state.unreached && Boolean(releaseToasts?.gap);
-  notice.hidden = quiet && !lagging;
   notice.toggleAttribute('data-lagging', lagging);
   notice.toggleAttribute('data-unreached', lagging);
   const words = lagging ? 'Still catching up. Updates will appear automatically.'
@@ -8278,7 +8277,7 @@ function paintUpdateNotice() {
   if (message.textContent !== words) message.textContent = words;
   $('updates-retry').textContent = state.kind === 'reconnect' ? 'Reconnect' : state.kind === 'authority' ? 'Review saved writing' : 'Retry updates';
   $('updates-retry').hidden = lagging || state.kind === 'manual';
-  if (!lagging) finishPageNotice(notice);
+  showLineVisibility(notice, !quiet || lagging, { dismissible: !lagging });
 }
 function updateStatus(state) {
   if (state.kind === 'authority') {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
-import { showLine } from '../web/lines.mjs';
+import { showLine, showLineVisibility } from '../web/lines.mjs';
 import { MentionNotices } from '../web/mention-notices.mjs';
 import { finishPageNotice } from '../web/page-notices.mjs';
 import { readFileSync } from 'node:fs';
@@ -101,7 +101,7 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
  let reconnects=0, clearedDossiers=0, closedAgentCard=0, clearedImageWindows=0, clearedNotebookWindows=0, clearedArchiveFlights=0, fencedForYou=0;
  const chip=get('phone-for-you');chip.hidden=false;
  const releaseToasts = { gap: null };
- const scope={$:get,finishPageNotice,updateState:null,updatesLagging:false,reconnectRetried:null,listAccessEpoch:0,releaseToasts,
+ const scope={$:get,showLineVisibility,updateState:null,updatesLagging:false,reconnectRetried:null,listAccessEpoch:0,releaseToasts,
   paintPhoneForYou() {},
   dossierHeads:null,views:null,reader:null,openDossiers:{clear:()=>clearedDossiers++},run:fn=>fn(),reconnect:()=>reconnects++,
   closeWindowAgentCard:()=>closedAgentCard++,imageWindows:{clear:()=>clearedImageWindows++},
