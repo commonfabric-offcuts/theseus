@@ -6,6 +6,7 @@ import { WikiKeeper } from './wiki-keeper.mjs';
 import { WikiPicture, findWikiPictureRow, markWikiPictureDestination } from './wiki-picture.mjs';
 import { WikiCommentDeadline } from './wiki-comment-deadline.mjs';
 import { WikiPageFooter } from './wiki-page-footer.mjs';
+import { WikiPageDocuments } from './wiki-page-documents.mjs';
 import { wikiInitials } from './wiki-page-name.mjs';
 import { showWikiKeeps } from './wiki-keeps.mjs';
 import { WikiQuestionRow } from './wiki-question-row.mjs';
@@ -476,6 +477,7 @@ export class WikiPageFrame {
     this.commentDeadline?.clear();
     this.commentDeadline = null;
     this.footer = null;
+    this.documents = null;
     this.notesTab?.dispose();
     this.notesTab = null;
     this.discussions?.close();
@@ -752,6 +754,7 @@ export class WikiPageFrame {
       if (focus) this.pageBody.querySelector('h2').focus({ preventScroll: true });
       await Promise.all([
         this.pagePicture.update(answer, id, current), this.loadSection(null, read), this.refreshOffer(), this.footer.read(read),
+        this.documents.read(read),
       ]);
     } catch (error) {
       if (!current()) return;
@@ -816,6 +819,7 @@ export class WikiPageFrame {
     if (!this.footer) {
       const signal = this.pageAbort.signal;
       this.footer = new WikiPageFooter(this, page, () => this.active() && !signal.aborted, signal);
+      this.documents = new WikiPageDocuments(this, page, () => this.active() && !signal.aborted, signal);
     }
     if (!this.commentDeadline && this.wiki.purpose === 'learns') {
       const signal = this.pageAbort.signal;
@@ -835,7 +839,7 @@ export class WikiPageFrame {
       if (picture.parentElement !== this.pageBody) this.pageBody.append(picture);
       this.pageBody.append(header, this.offerHost, this.tabs, this.sectionList);
       if (this.commentDeadline) this.pageBody.append(this.commentDeadline.root);
-      this.pageBody.append(this.footer.root);
+      this.pageBody.append(this.documents.root, this.footer.root);
     }
     if (editing?.isConnected) {
       editing.focus({ preventScroll: true });
@@ -1001,6 +1005,7 @@ export class WikiPageFrame {
       if (!this.active()) return;
       this.section = name;
       loading = this.loadSection();
+      void this.documents?.read();
     }
     for (const tab of this.tabs.querySelectorAll('[role=tab]')) {
       const selected = tab.dataset.sectionName === name;
@@ -1118,9 +1123,11 @@ export class WikiPageFrame {
   async canPaintWikiList(list, current, unaffected = null) {
     const press = this.proposals?.pressHold;
     const deadline = this.sectionList?.contains(list) ? this.commentDeadline?.root : null;
-    // Pinned facts and configured views can also move the deadline below their list.
+    const aboveDocuments = list === this.pagePicture?.root || this.sectionList?.contains(list);
+    const documents = aboveDocuments ? this.documents?.root : null;
+    // A repaint above the deadline or Documents can move a held control.
     const held = () => (press?.within(list) && !(unaffected && press.within(unaffected))) ||
-      (deadline && press?.within(deadline));
+      (deadline && press?.within(deadline)) || (documents && press?.within(documents));
     while (current() && held()) await press.over();
     return current();
   }
@@ -1644,14 +1651,14 @@ export class WikiPageFrame {
       });
       await this.refreshOffer();
       if (!current()) return;
-      const footer = this.footer.read(read);
+      const references = Promise.all([this.footer.read(read), this.documents?.read(read)]);
       if (changed || this.section !== selected || this.section === section) {
         if (this.section !== selected) {
           this.sectionSnapshot = null;
           this.closeFact();
         }
-        await Promise.all([this.loadSection(null, read), footer]);
-      } else await footer;
+        await Promise.all([this.loadSection(null, read), references]);
+      } else await references;
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code !== 'FORBIDDEN') throw error;
@@ -1663,8 +1670,13 @@ export class WikiPageFrame {
     const press = this.proposals?.pressHold;
     const apply = () => {
       if (!current()) return;
-      const deadline = this.pageBody.contains(host) ? this.commentDeadline?.root : null;
-      if (press && (press.within(host) || (deadline && press.within(deadline)))) void press.over().then(apply);
+      const inPage = this.pageBody.contains(host);
+      const deadline = inPage ? this.commentDeadline?.root : null;
+      const documents = inPage ? this.documents?.root : null;
+      // A live mark can resize a Documents card or move rows below it.
+      const held = press && (press.within(host) ||
+        (deadline && press.within(deadline)) || (documents && press.within(documents)));
+      if (held) void press.over().then(apply);
       else paint();
     };
     apply();
