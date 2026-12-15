@@ -339,12 +339,21 @@
   text-underline-offset: .22em;
 }
 .wiki-no-facts:has(~ .wiki-inline-offers) { display: none; }
+/* Enlarge the vertical hit areas for name links and inline offers without
+   adding height to the prose lines. */
 @media (pointer: coarse) {
-  .wiki-page :is(.wiki-fact-name-link, .wiki-inline-offer, .wiki-fact-with-names [data-fact-id]) {
-    display: inline-block;
-    min-width: 44px;
-    min-height: 44px;
-    align-content: center;
+  .wiki-page .wiki-inline-offer {
+    padding-block: .75rem;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  .wiki-page .wiki-fact-name-link { position: relative; }
+  .wiki-page .wiki-fact-name-link::after {
+    content: '';
+    position: absolute;
+    inset: 50% -.2rem auto;
+    height: max(44px, 100%);
+    transform: translateY(-50%);
   }
 }
 .wiki-prose-fact { margin-block: .35rem .8rem; }

@@ -72,11 +72,36 @@ try {
     await press(note);
     await card.getByText('The deck will last about ten more years', { exact: true }).waitFor();
     await press(card.getByRole('button', { name: 'Close', exact: true }));
+    let nameTap, lineSpacing;
     if (phone) {
-      for (const target of [nameLink, ownFact]) {
-        const { width, height } = await target.boundingBox();
-        assert.ok(width >= 44 && height >= 44);
-      }
+      // A press 20 px above or below the name's middle still reaches it.
+      await nameLink.scrollIntoViewIfNeeded();
+      const target = await nameLink.evaluate(link => {
+        const box = link.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
+        const pitch = parseFloat(getComputedStyle(link.closest('.wiki-prose-paragraph')).lineHeight);
+        const reaches = dy => link.contains(document.elementFromPoint(x, y + dy));
+        return { x, y, reach: [-20, 0, 20].map(reaches), adjacentLines: [-pitch, pitch].map(reaches) };
+      });
+      assert.deepEqual(target.reach, [true, true, true]);
+      assert.deepEqual(target.adjacentLines, [false, false]);
+      nameTap = { x: target.x, y: target.y + (look === 'black' ? -20 : 20) };
+      // The paragraph keeps even lines: the press grows, the text doesn't move.
+      lineSpacing = await together.evaluate(paragraph => {
+        const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+        const { fontSize, lineHeight } = getComputedStyle(paragraph);
+        const bottoms = new Set();
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (getComputedStyle(node.parentElement).fontSize !== fontSize) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          for (const rect of range.getClientRects()) if (rect.height) bottoms.add(Math.round(rect.bottom));
+        }
+        const sorted = [...bottoms].sort((a, b) => a - b);
+        const gaps = sorted.slice(1).map((bottom, index) => bottom - sorted[index]).filter(gap => gap > 4);
+        return { expected: parseFloat(lineHeight), gaps };
+      });
+      const { expected, gaps } = lineSpacing;
+      assert.ok(gaps.length >= 3 && gaps.every(gap => Math.abs(gap - expected) <= 2), JSON.stringify(lineSpacing));
     }
     if (engine === 'chromium' && !phone && look === 'black') {
       let answer;
@@ -119,7 +144,8 @@ try {
         await offer.dispose();
         await page.mouse.up();
       }
-    } else await press(nameLink);
+    } else if (nameTap) await page.touchscreen.tap(nameTap.x, nameTap.y);
+    else await press(nameLink);
     await frame.getByRole('heading', { name: 'Outer Pier', exact: true }).waitFor();
     assert.equal(await card.isVisible(), false);
 
@@ -169,7 +195,7 @@ try {
     assert.ok(reads.filter(({ name }) => name === 'knowledge_page' || name === 'knowledge_wiki_sections')
       .every(({ args }) => args.disputed));
     assert.deepEqual(pageErrors, []);
-    report.push({ engine, look, width, reads, geometry });
+    report.push({ engine, look, width, reads, geometry, lineSpacing });
     await page.close();
   }
   console.log(engine + ': Wiki fact marks, name links, and exact inline offers passed.');
