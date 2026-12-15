@@ -85,7 +85,7 @@ try {
   };
   await knowledge.click();
   await wiki.click();
-  await rail.getByRole('button', { name: projectName + ' New ✓ done' }).waitFor();
+  await rail.getByRole('link', { name: projectName + ' New ✓ done' }).waitFor();
   const frameRequests = resources.filter(path => path.endsWith('/wiki-page-frame.mjs'));
   const modulePath = frameRequests[0];
   assert.ok(modulePath);
@@ -114,20 +114,20 @@ try {
     return { header: box('.topic-header-bar'), page: box('.wiki-page'), rail: box('.wiki-contents') };
   });
   assert.ok(overview.header.left <= overview.page.left + 5 && overview.header.right >= overview.rail.right - 5, JSON.stringify(overview));
-  await rail.getByRole('button', { name: 'West Pier New' }).click();
+  await rail.getByRole('link', { name: 'West Pier New' }).click();
   await frame.getByRole('heading', { name: 'West Pier' }).waitFor();
   const shortHeader = await frame.locator('.wiki-page-header').evaluate(header => {
     const title = header.querySelector('h2').getBoundingClientRect();
     const controls = header.querySelector('.wiki-page-actions').getBoundingClientRect();
     const subtitle = header.querySelector('.wiki-page-subtitle');
     return { title: title.toJSON(), controls: controls.toJSON(),
-      subtitleClipped: subtitle.scrollWidth > subtitle.clientWidth };
+      subtitleHidden: subtitle.hidden };
   });
   assert.ok(shortHeader.controls.top < shortHeader.title.bottom &&
-    shortHeader.controls.left >= shortHeader.title.right - 1 && shortHeader.subtitleClipped, JSON.stringify(shortHeader));
+    shortHeader.controls.left >= shortHeader.title.right - 1 && shortHeader.subtitleHidden, JSON.stringify(shortHeader));
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await page.screenshot({ path: join(output, 'wiki-desktop-black.png') });
-  await rail.getByRole('button', { name: name + ' New', exact: true }).click();
+  await rail.getByRole('link', { name: name + ' New', exact: true }).click();
   const title = frame.getByRole('heading', { name, exact: true });
   await title.waitFor();
   const layout = await frame.locator('.wiki-page-header').evaluate(header => {
@@ -284,14 +284,14 @@ try {
   assert.ok((await phoneSearch.boundingBox()).height >= 44);
   await phoneScope.selectOption('all');
   await phoneRail.getByRole('searchbox', { name: 'Search all wikis' }).fill('West Pier');
-  await phoneRail.getByRole('button', { name: /West Pier Survey.*River Guide/ }).waitFor();
+  await phoneRail.getByRole('link', { name: /West Pier Survey.*River Guide/ }).waitFor();
   assert.equal(await phoneRail.getByRole('heading', { name: 'Results', exact: true }).isVisible(), true);
   assert.equal(await phoneRail.locator('.wiki-contents-count').textContent(), '2');
   await phone.screenshot({ path: join(output, 'wiki-search-phone.png') });
   await phoneSearch.tap();
   assert.equal(await phoneRail.getByRole('heading', { name: 'Contents', exact: true }).isVisible(), true);
   assert.equal(await phoneRail.locator('.wiki-contents-count').textContent(), '6');
-  await phone.getByRole('button', { name: name + ' New', exact: true }).tap();
+  await phone.getByRole('link', { name: name + ' New', exact: true }).tap();
   await phone.getByRole('button', { name: 'Harbor health facts' }).tap();
   const sheet = phone.locator('.wiki-fact-card-host[open]');
   await sheet.getByText('Who reads', { exact: true }).waitFor();
@@ -317,8 +317,8 @@ try {
     ['Milo New', 'Pet'], ['West Pier New', 'Place'], [projectName + ' New ✓ done', 'Project'],
   ];
   for (const [label, kind] of pageNames) {
-    await page.getByRole('button', { name: label, exact: true }).click();
-    await phone.getByRole('button', { name: label, exact: true }).tap();
+    await page.getByRole('link', { name: label, exact: true }).click();
+    await phone.getByRole('link', { name: label, exact: true }).tap();
     for (const index of [1, 2]) {
       const value = `${kind} observation ${index}`;
       const sentence = new RegExp('^' + value + '\\.?' + '$');
@@ -343,7 +343,7 @@ try {
   await touchChip.waitFor();
   assert.ok((await touchChip.boundingBox()).height >= 44);
   await phone.close();
-  await rail.getByRole('button', { name: name + ' New', exact: true }).click();
+  await rail.getByRole('link', { name: name + ' New', exact: true }).click();
   await factValue.waitFor();
   await frame.getByRole('button', { name: 'Fields', exact: true }).click();
   await frame.getByRole('button', { name: 'Dr. Marlowe' }).waitFor();
@@ -390,17 +390,21 @@ try {
     await rail.getByRole('searchbox', { name: 'Search this wiki', exact: true }).fill('West Pier');
     await scope.selectOption('all');
     await scope.selectOption('wiki');
-    await rail.getByRole('button', { name: 'West Pier', exact: true }).waitFor();
+    await rail.getByRole('link', { name: 'West Pier', exact: true }).waitFor();
   } finally {
     releaseCount();
     await page.unroute('**/api/view', holdCount);
   }
-  assert.equal(await rail.getByRole('button', { name: /Harbor grass/ }).count(), 0);
+  assert.equal(await rail.getByRole('link', { name: /Harbor grass/ }).count(), 0);
   assert.equal(await rail.getByRole('button', { name: /River Guide/ }).count(), 0);
   await scope.getByRole('option', { name: 'All Knowledge (3 wikis)' }).waitFor({ state: 'attached' });
   await scope.selectOption('all');
-  const remote = rail.getByRole('button', { name: /West Pier Survey.*River Guide/ });
+  const remote = rail.getByRole('link', { name: /West Pier Survey.*River Guide/ });
   await remote.waitFor();
+  const remoteAddress = new URL(await remote.getAttribute('href'), page.url());
+  assert.equal(remoteAddress.searchParams.get('topic'), 'wiki-origin-topic');
+  assert.equal(remoteAddress.searchParams.get('wiki'), otherWiki);
+  assert.match(remoteAddress.searchParams.get('page'), /^kp-/);
   assert.equal(await remote.count(), 1, 'a page with two matching facts has one result');
   const caption = async () => (await rail.locator('.wiki-contents-caption').innerText()).replace(/\s+/g, ' ').trim().toLowerCase();
   assert.equal(await caption(), 'results 2', 'the heading counts what the search found');
@@ -426,7 +430,7 @@ try {
     const pending = page.waitForRequest(foreignRead);
     await remote.click();
     await pending;
-    await rail.getByRole('button', { name: 'West Pier', exact: true }).click();
+    await rail.getByRole('link', { name: 'West Pier', exact: true }).click();
     await frame.getByRole('heading', { name: 'West Pier', exact: true }).waitFor();
   } finally {
     admitWiki();
@@ -468,6 +472,9 @@ try {
     await page.unroute('**/api/view', holdContents);
   }
   await frame.getByRole('heading', { name: 'West Pier Survey', exact: true }).waitFor();
+  await page.waitForURL(url => url.searchParams.get('topic') === 't1' &&
+    url.searchParams.get('view') === 'knowledge' && !url.searchParams.has('wiki') &&
+    !url.searchParams.has('page'));
   const duplicates = page.waitForResponse(response => {
     const request = response.request();
     if (new URL(request.url()).pathname !== '/api/view') return false;
@@ -502,7 +509,7 @@ try {
   await suggestedWiki.getByRole('button', { name: 'Cancel', exact: true }).click();
   const draftNotice = page.locator('.release-toast').filter({ hasText: 'Wiki draft discarded' });
   await draftNotice.waitFor();
-  await rail.getByRole('button', { name: /^West Pier Survey/ }).click();
+  await rail.getByRole('link', { name: /^West Pier Survey/ }).click();
   await frame.getByRole('heading', { name: 'West Pier Survey', exact: true }).waitFor();
   await draftNotice.getByRole('button', { name: 'Undo', exact: true }).click();
   await page.getByText('Draft restored. Reopen the sheet to continue.', { exact: true }).waitFor();
@@ -550,7 +557,7 @@ try {
   await beside.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
   const dockedContents = beside.getByRole('complementary', { name: 'Wiki Contents' });
   await dockedContents.waitFor();
-  await dockedContents.getByRole('button', { name: projectName + ' New ✓ done', exact: true }).click();
+  await dockedContents.getByRole('link', { name: projectName + ' New ✓ done', exact: true }).click();
   await beside.getByRole('heading', { name: projectName, exact: true }).waitFor();
   const measureContents = () => dockedContents.evaluate(contents => {
     const frame = contents.closest('.wiki-page-frame');
@@ -610,7 +617,7 @@ try {
   await reader.getByRole('tab', { name: /^Knowledge/ }).click();
   await reader.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
   const paper = reader.locator('.wiki-page-frame');
-  await paper.getByRole('button', { name: 'Harbor grass New', exact: true }).click();
+  await paper.getByRole('link', { name: 'Harbor grass New', exact: true }).click();
   await paper.getByRole('button', { name: 'Fields', exact: true }).click();
   const factRows = paper.locator('.wiki-field-row[data-fact-row]');
   const moreFacts = paper.getByRole('button', { name: 'More facts', exact: true });
@@ -639,7 +646,7 @@ try {
     assert.equal(posted.status, 'committed', JSON.stringify(posted));
   }
   for (const { row, before } of keptRows) {
-    await row.locator('.wiki-discussion-button[title="1 discussion"]').waitFor();
+    await row.locator('.wiki-discussion-button[title="1 message"]').waitFor();
     assert.equal(await row.evaluate((element, original) => element === original, before), true);
   }
   const finalRef = keptRows.at(-1).ref;
@@ -650,7 +657,7 @@ try {
   assert.equal(await keptComposer.inputValue(), writing);
   await keptComposer.fill('');
   await keptComposer.press('Escape');
-  await paper.getByRole('button', { name: name + ' New', exact: true }).click();
+  await paper.getByRole('link', { name: name + ' New', exact: true }).click();
   assert.equal(await paper.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(247, 244, 238)');
   await paper.getByRole('button', { name: 'Fields', exact: true }).click();
   await paper.getByRole('button', { name: 'Dr. Marlowe' }).waitFor();
@@ -670,11 +677,11 @@ try {
   assert.equal(await dialog.isVisible(), false);
   assert.equal(await paper.getByText('Tidal survey lead', { exact: true }).count(), 0);
   assert.equal(await paper.getByText('Harbor health facts', { exact: true }).count(), 0);
-  await paper.getByRole('button', { name: 'West Pier New' }).click();
+  await paper.getByRole('link', { name: 'West Pier New' }).click();
   await paper.getByRole('heading', { name: 'West Pier', exact: true }).waitFor();
   await reader.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   assert.equal((await sourceAccess(true)).status, 'committed');
-  const sourceRow = paper.getByRole('button', { name: 'Tidal survey lead New', exact: true });
+  const sourceRow = paper.getByRole('link', { name: 'Tidal survey lead New', exact: true });
   await sourceRow.waitFor();
   let holdingSections, releaseSections;
   const holdSections = new Promise(resolve => { releaseSections = resolve; });
