@@ -110,6 +110,7 @@ def seed_concept(command, topic, wiki, pages, keeper, person, question):
                                 ("plain", "Evidence", "The flats drain within two hours.")):
         fact = command("knowledge.add", "1029-" + key, {
             "subject": "Tidal flow", "words": words,
+            **({"unchecked": "This estimate needs another survey."} if key == "plain" else {}),
             "sources": [{"kind": "url", "ref": "https://example.org/tides", "label": "Tide survey"}],
         }, topic)["result"]
         placed = command("knowledge.place", "1029-place-" + key, {

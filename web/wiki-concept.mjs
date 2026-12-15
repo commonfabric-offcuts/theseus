@@ -87,7 +87,8 @@ function appendEvidence(frame, view, items) {
     const row = frame.node('tr');
     const claim = frame.node('td', 'wiki-table-page');
     // Evidence puts validation in the Strength column.
-    claim.append(frame.factWords({ ...fact, validation_status: null }, 'wiki-table-fact'));
+    const claimFact = fact.validation_status === 'disputed' ? { ...fact, validation_status: null } : fact;
+    claim.append(frame.factWords(claimFact, 'wiki-table-fact'));
     const [words, tone] = strengthOf(fact);
     const status = frame.node('td');
     status.append(frame.node('span', 'wiki-concept-strength', words));

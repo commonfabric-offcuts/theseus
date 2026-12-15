@@ -69,6 +69,8 @@ try {
   const strengthOf = words => evidence.getByRole('row').filter({ hasText: words }).getByRole('cell').nth(1).textContent();
   assert.equal(await strengthOf('Tides bring the seeds'), 'Strong', 'the agent’s own strength shows');
   assert.equal(await strengthOf('The flats drain'), '—', 'a claim nobody has judged says nothing');
+  await evidence.getByRole('row').filter({ hasText: 'The flats drain' })
+    .getByText('This estimate needs another survey.', { exact: true }).waitFor();
   assert.deepEqual(await evidence.getByRole('link', { name: 'Tide survey' }).evaluateAll(links => [...new Set(links.map(link => link.href))]),
     ['https://example.org/tides']);
   await evidence.scrollIntoViewIfNeeded();
@@ -86,7 +88,8 @@ try {
   await press(frame.getByRole('button', { name: 'Read', exact: true }));
   await claim.waitFor();
 
-  await page.goto(origin + '/?topic=t1');
+  await press(page.getByRole('tab', { name: 'Feed', exact: true }));
+  await page.getByRole('tab', { name: 'Feed', exact: true, selected: true }).waitFor();
   const digest = page.locator('.message-card').filter({ hasText: '2 facts recorded' });
   const review = digest.getByRole('button', { name: 'Review contested', exact: true });
   await review.waitFor();
