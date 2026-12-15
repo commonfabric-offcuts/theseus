@@ -318,9 +318,32 @@ export class WikiDiscussions {
     }
   }
 
+  async readPage(active, cursor, boundary, matches) {
+    const { subject, abort } = active;
+    const read = async () => {
+      const answer = await this.frame.view('knowledge_subject_messages', {
+        topic_id: subject.topicId, kind: subject.kind, ref: subject.ref,
+        limit: pageSize, ...(cursor ? { cursor } : {}),
+      }, abort.signal, matches);
+      if (!matches()) return null;
+      if (answer.topic_id !== subject.topicId || answer.kind !== subject.kind || answer.ref !== subject.ref)
+        throw Error('This discussion belongs to a different subject.');
+      const rows = boundary ? answer.items.filter(item => item.seq >= boundary[0]) : answer.items;
+      return { answer, pages: await this.readCards(active, rows, matches) };
+    };
+    try {
+      return await read();
+    } catch (error) {
+      const code = error?.details?.error?.code ?? error?.code;
+      // A named message read can refuse its old topic after another move.
+      if (!matches() || subject.kind !== 'fact' || code !== 'INVALID_ARGUMENT') throw error;
+      return read();
+    }
+  }
+
   async readMessages(active, cursor) {
     const { frame } = this;
-    const { subject, abort, current, list, status } = active;
+    const { subject, current, list, status } = active;
     const request = active.request = Symbol();
     const countedAt = this.nextCountRead();
     const matches = () => current() && active.request === request;
@@ -329,16 +352,10 @@ export class WikiDiscussions {
       const boundary = cursor ? null : active.boundary;
       let count, last, next = cursor;
       do {
-        const answer = await frame.view('knowledge_subject_messages', {
-          topic_id: subject.topicId, kind: subject.kind, ref: subject.ref, limit: pageSize, ...(next ? { cursor: next } : {}),
-        }, abort.signal, matches);
-        if (!matches()) return;
-        if (answer.topic_id !== subject.topicId || answer.kind !== subject.kind || answer.ref !== subject.ref)
-          throw Error('This discussion belongs to a different subject.');
+        const result = await this.readPage(active, next, boundary, matches);
+        if (!matches() || !result) return;
+        const { answer, pages } = result;
         if (!next) count = answer.thread_count;
-        const rows = boundary ? answer.items.filter(item => item.seq >= boundary[0]) : answer.items;
-        const pages = await this.readCards(active, rows, matches);
-        if (!matches()) return;
         for (const { batch, page } of pages) {
           const admitted = new Set(batch);
           for (const item of page.items) {
