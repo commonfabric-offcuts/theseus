@@ -55,6 +55,15 @@ try {
   await answer.locator('footer').getByText(project, { exact: true }).waitFor();
   assert.equal(await answer.locator('footer svg').count(), 1);
   await answer.getByRole('button', { name: 'Reply…' }).waitFor();
+  const clash = await answer.evaluate(card => {
+    const close = card.querySelector('.for-you-answer-dismiss').getBoundingClientRect();
+    const range = document.createRange();
+    return [...card.querySelectorAll('.for-you-answer-meta, .for-you-answer-question, .for-you-answer-words')].some(line => {
+      range.selectNodeContents(line);
+      return [...range.getClientRects()].some(r => r.right > close.left && r.left < close.right && r.bottom > close.top && r.top < close.bottom);
+    });
+  });
+  assert.equal(clash, false, 'no words run under the card\'s ✕');
   if (evidence) await page.screenshot({ path: join(evidence, engine + '-' + look + '-' + width + '-answer.png') });
 
   await answer.getByRole('button', { name: 'Open', exact: true }).click();

@@ -2752,7 +2752,8 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
   overflow-wrap: anywhere;
 }
 .for-you-answer :is(p, footer) { margin: 0; }
-.for-you-answer-meta { padding-inline-end: 2rem; }
+/* The ✕ sits in the top corner (44 px under a finger): the lines beside it leave it room. */
+.for-you-answer :is(.for-you-answer-meta, .for-you-answer-question) { padding-inline-end: 3rem; }
 .for-you-answer-question,
 .for-you-answer-source { color: var(--muted); font-size: .85em; }
 .for-you-answer-words {
