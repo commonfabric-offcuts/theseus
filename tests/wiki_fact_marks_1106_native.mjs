@@ -46,6 +46,7 @@ try {
     const nameLink = prose.getByRole('link', { name: 'Outer Pier' });
     const ownFact = prose.getByRole('button', { name: 'View fact: Outer Pier guides boats into harbor.' });
     await nameLink.waitFor();
+    assert.equal(await ownFact.getAttribute('data-wiki-picture-row'), 'Route');
     const underline = await nameLink.evaluate(node => {
       const css = getComputedStyle(node);
       return { line: css.textDecorationLine, style: css.textDecorationStyle, colored: css.textDecorationColor !== css.color };
@@ -65,7 +66,8 @@ try {
     assert.equal(await frame.locator('.wiki-validation-key').count(), 0);
     if (phone) await together.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(output, `${look}-${width}-inline-marks.png`), animations: 'disabled' });
-    await press(ownFact);
+    if (!phone && look === 'black') await ownFact.press('Enter');
+    else await press(ownFact);
     const card = frame.getByRole('dialog', { name: 'Fact card' });
     await card.getByText(/guides boats into harbor/).waitFor();
     await press(card.getByRole('button', { name: 'Close', exact: true }));

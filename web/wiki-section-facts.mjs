@@ -92,6 +92,7 @@ function pressableWords(frame, fact, className) {
   const words = wikiTextPress(frame, className, fact.words, opener => frame.card.showCard(fact.fact_id, opener));
   words.setAttribute('aria-controls', frame.card.card.id);
   words.dataset.factId = fact.fact_id;
+  words.dataset.wikiPictureRow = fact.subject;
   return words;
 }
 
@@ -137,7 +138,6 @@ export function appendWikiSentences(frame, prose, facts, { readPage = false, inl
       }
       words = frame.factWords(fact, 'wiki-prose-sentence',
         () => pressableWords(frame, fact, 'wiki-prose-sentence'), hasOpenEnd(fact.words));
-      words.dataset.wikiPictureRow = fact.subject;
       paragraph.append(words, ' ');
     }
     if (!inlineDiscussions || !frame.discussions) continue;
