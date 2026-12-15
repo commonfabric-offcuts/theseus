@@ -85,13 +85,16 @@ try {
       const sample = look + '-' + width;
       const reads = [], resources = [], pageErrors = [], cancelledReads = [], cancelledTimingCommands = [];
       const departingCommand = 'wiki-links-departing-command';
+      const commandFetchFailure = 'wiki-links-command-fetch-failure';
       const commandAddress = origin + '/api/command';
       const trackErrors = target => {
         let leaving = false;
         const departureCommands = [], pendingOtherCommands = new Map();
         target.on('console', message => {
           const words = message.text();
-          if (leaving && words.startsWith(departingCommand + ' ')) {
+          if (words.startsWith(commandFetchFailure + ' ')) {
+            pageErrors.push(words.slice(commandFetchFailure.length + 1));
+          } else if (leaving && words.startsWith(departingCommand + ' ')) {
             departureCommands.push(words.slice(departingCommand.length + 1));
           }
         });
@@ -102,7 +105,8 @@ try {
           }
           if (engine === 'webkit' && request.method() === 'POST' &&
               request.url().split('?')[0] === commandAddress) {
-            const kind = request.postDataJSON()?.kind;
+            let kind;
+            try { kind = request.postDataJSON()?.kind; } catch { /* Keep unfamiliar failures visible. */ }
             if (kind !== 'performance.record') pendingOtherCommands.set(request, kind ?? 'unknown command');
           }
         });
@@ -135,28 +139,43 @@ try {
         if (path === '/api/view') reads.push(request.postDataJSON().name);
         if (/wiki-links|wiki-page-frame|topic-knowledge/.test(path)) resources.push(path);
       });
-      await context.addInitScript(({ look, phone, departingCommand }) => {
+      await context.addInitScript(({ look, phone, departingCommand, commandFetchFailure }) => {
         localStorage.setItem('theseus-look', look);
         // WebKit can refuse a pagehide fetch before Playwright sees a request.
         if (departingCommand) {
           let leaving = false;
-          window.addEventListener('pagehide', event => { if (event.isTrusted) leaving = true; }, { capture: true });
+          let pendingOtherCommands = 0;
+          window.addEventListener('pagehide', event => {
+            if (!event.isTrusted) return;
+            leaving = true;
+            // A command already on its way can fail after the timing upload starts.
+            if (pendingOtherCommands) console.debug(departingCommand, 'unfinished command');
+          }, { capture: true });
           const fetchFromPage = window.fetch;
           window.fetch = (input, options) => {
-            if (leaving && typeof input === 'string' &&
-                new URL(input, location.href).href === location.origin + '/api/command' && options?.method === 'POST') {
-              let kind;
-              try { kind = JSON.parse(options.body)?.kind; } catch { /* Keep unfamiliar failures visible. */ }
-              console.debug(departingCommand, kind ?? 'unknown command');
+            if (typeof input !== 'string' || options?.method !== 'POST' ||
+                new URL(input, location.href).href !== location.origin + '/api/command') {
+              return fetchFromPage(input, options);
             }
-            return fetchFromPage(input, options);
+            let kind;
+            try { kind = JSON.parse(options.body)?.kind; } catch { /* Keep unfamiliar failures visible. */ }
+            if (leaving) console.debug(departingCommand, kind ?? 'unknown command');
+            const result = fetchFromPage(input, options);
+            if (kind !== 'performance.record') {
+              pendingOtherCommands++;
+              void result.then(() => { pendingOtherCommands--; }, error => {
+                pendingOtherCommands--;
+                console.debug(commandFetchFailure, kind ?? 'unknown command', String(error));
+              });
+            }
+            return result;
           };
         }
         Object.defineProperty(navigator, 'clipboard', { value: {
           writeText: async words => { window.copiedWikiAddress = words; },
         } });
         if (phone) Object.defineProperty(navigator, 'share', { value: async data => { window.sharedWikiAddress = data; } });
-      }, { look, phone, departingCommand: engine === 'webkit' ? departingCommand : null });
+      }, { look, phone, departingCommand: engine === 'webkit' ? departingCommand : null, commandFetchFailure });
       const address = path => origin + path;
       const location = path => page.waitForURL(address(path));
       const visit = async (target, path) => {
