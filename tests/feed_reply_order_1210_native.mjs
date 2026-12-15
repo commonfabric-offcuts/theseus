@@ -28,32 +28,33 @@ try {
   for (const width of [1280, 390, 320]) {
     const height = width === 1280 ? 960 : 844;
     const scenarios = ['pointer', 'typing', 'first', 'passive', 'offscreen', 'new-above'];
-    if (width === 1280) scenarios.push('dock', 'header-cold-reply');
+    if (width === 1280) scenarios.push('dock', 'header-cold-reply', 'header-cold-scroll', 'header-picture');
     if (width !== 320) scenarios.push('home-above', 'home-scroll', 'top-dossier');
     if (width !== 320) scenarios.push('header-away', 'header-hover', 'header-held-focus');
     if (width === 390) scenarios.push('new-line-scroll', 'new-line-above');
     for (const scenario of scenarios) {
       if (headerOnly && !scenario.startsWith('header-')) continue;
       const lineCase = scenario.startsWith('new-line');
+      const coldCase = scenario.startsWith('header-cold-');
       const topic = `feed-order-${width}-${scenario}`;
       const observations = { width, scenario, errors: [] };
       report.cases.push(observations);
       await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Station transfer' }] });
-      const post = async (tag, body, reply, sender = agent, read = false) => {
+      const post = async (tag, body, reply, sender = agent, read = false, attachments) => {
         const result = await control({ method: 'agent_message', operation_id: `${topic}-${tag}`,
-          topic_id: topic, source: 'topic', join: true, addressees: [actor], body, sender, read,
+          topic_id: topic, source: 'topic', join: true, addressees: [actor], body, sender, read, attachments,
           ...(reply ? { reply_to: reply, reply_without_quote: 'Fixture reply.' } : { divergence_reason: 'Separate dossier.' }) });
         assert.equal(result.status, 'committed', JSON.stringify(result));
         return result.result.message_id;
       };
       const tail = await post('tail', paragraphs(16));
-      if (scenario === 'header-cold-reply') {
+      if (coldCase) {
         for (let index = 0; index < 43; index++) await post('history-' + index, 'Earlier shift ' + index);
       }
       const low = await post('low', 'Night crew routine', null, scenario === 'first' ? 'fixture-other-person' : agent);
       if (scenario !== 'first') await post('low-reply', 'The crew reads the board first.', low, agent, lineCase);
       const high = await post('high', 'Overnight debrief');
-      await post('high-reply', paragraphs(15), high, agent, scenario === 'header-cold-reply');
+      await post('high-reply', paragraphs(scenario === 'header-picture' ? 1 : 15), high, agent, coldCase);
       const page = await browser.newPage({ viewport: { width, height }, hasTouch: width < 761 && scenario !== 'header-hover',
         colorScheme: width === 390 ? 'dark' : 'light' });
       page.setDefaultTimeout(12000);
@@ -92,6 +93,39 @@ try {
         await page.locator('body[data-ready=true]').waitFor();
         await dossier(high).waitFor();
         await dossier(low).waitFor();
+        if (scenario === 'header-picture') {
+          let releaseImage;
+          const imageGate = new Promise(resolve => { releaseImage = resolve; });
+          await page.route('**/api/media/read', async route => {
+            if (route.request().postDataJSON().media_id === `${topic}-photo-media-0`) await imageGate;
+            await route.continue();
+          });
+          try {
+            await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+            const lastCard = dossier(low).locator('.message-card:visible').first();
+            await lastCard.evaluate(node => node.focus({ preventScroll: true }));
+            assert.equal(await lastCard.evaluate(node => node === document.activeElement), true);
+            const before = observations.before = await measure();
+            const photo = await post('photo', 'The gate today.', high, 'fixture-other-person', false,
+              [{ name: 'gate.png', png: [600, 630] }]);
+            const tile = dossier(high).locator(`[data-id="${photo}"] .card-image`).first();
+            await tile.waitFor({ state: 'visible' });
+            const pending = await tile.boundingBox();
+            releaseImage();
+            await tile.and(page.locator('[data-picture-loaded]')).waitFor();
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            assert.ok((await tile.boundingBox()).height > pending.height + 150, 'the delayed bytes expanded their real feed card');
+            const after = observations.after = await measure();
+            assert.equal(after.y, before.y, 'decoding an arriving reply picture leaves the header in place');
+            assert.deepEqual(after.order, before.order);
+            assert.equal(await lastCard.evaluate(node => node === document.activeElement), true);
+            assert.deepEqual(observations.errors, []);
+          } finally {
+            releaseImage();
+            await page.unrouteAll({ behavior: 'wait' });
+          }
+          continue;
+        }
         if (scenario.startsWith('header-')) {
           const header = page.locator('#main > .topic-header');
           const offer = count => page.getByRole('button', { name: new RegExp(`^Read ${count} new messages? above`) });
@@ -130,9 +164,8 @@ try {
           const before = observations.before = await measure();
           const prefix = await header.boundingBox();
           assert.ok(prefix.y + prefix.height > 0, 'the fixture leaves part of the header visible');
-          const below = await dossier(tail).boundingBox();
-          if (scenario === 'header-cold-reply') assert.equal(below, null, 'the old dossier was outside the initial feed');
-          else assert.ok(below.y >= height, 'the receiving dossier begins below the viewport');
+          if (coldCase) assert.equal(await dossier(tail).count(), 0, 'the old dossier was outside the initial feed');
+          else assert.ok((await dossier(tail).boundingBox()).y >= height, 'the receiving dossier begins below the viewport');
           let count = heldReply ? 1 : 0;
           const expectHeld = async id => {
             await page.locator(`#messages [data-id="${id}"]`).first().waitFor({ state: 'attached' });
@@ -144,12 +177,20 @@ try {
             near(held.high, before.high, 'the first dossier stays at the same screen position');
             await offer(count).waitFor();
           };
-          if (scenario === 'header-cold-reply') {
+          if (coldCase) {
             const cold = await post('cold-reply', 'A reply to a dossier outside the loaded Record.', tail);
             count++;
             await expectHeld(cold);
-            await offer(count).click();
-            await newAboveLanding(cold);
+            if (scenario === 'header-cold-scroll') {
+              const delta = await page.locator('#messages').evaluate(node => Math.ceil(node.getBoundingClientRect().top) + 90);
+              await page.mouse.wheel(0, delta);
+              await page.waitForFunction(id => document.querySelector('#messages > .reply-stack')?.dataset.stack === id, tail);
+              const released = observations.released = await measure();
+              near(released.high, before.high - delta, 'the cold dossier release keeps the reading position');
+            } else {
+              await offer(count).click();
+              await newAboveLanding(cold);
+            }
             assert.equal((await measure()).order[0], tail);
             assert.deepEqual(observations.errors, []);
             continue;

@@ -256,6 +256,7 @@ let messageEdit = null;
 let stackFeed = null, dossierHeads = null, visitNew = null, messageWindows = null;
 let arrivalsForFeed = null;
 const coldReplyIds = new Set();
+const headerArrivalEntries = new WeakSet();
 const feedMessages = () => dossierHeads?.messages(views.messages) ?? views.messages;
 // A press held down on the page: the repaints that would move the list under it wait for it to end (press-hold.mjs).
 const pressHold = new PressHold(document);
@@ -2497,12 +2498,12 @@ function rememberListAnchor(landing = false) {
   anchorWatch?.mutations.takeRecords();
 }
 function releaseTopArrivals(absorb = false, releaseReplyOrder = false) {
-  const list = $('messages'), waiting = stackState(list).waiting;
+  const list = $('messages'), state = stackState(list), { waiting } = state;
   if (retired || topicUnavailable || authorityReviewPending() || !list.isConnected || list.hidden) return;
   if (releaseReplyOrder) releaseReplyPlaces(list);
   else if (!waiting?.size) return;
   const saved = absorb ? captureListAnchor() : null;
-  const released = [...waiting];
+  const released = [...state.waitingMembers ?? waiting];
   anchorHold = null;
   for (const id of waiting) {
     const entry = messageEntries.get(id);
@@ -2513,7 +2514,11 @@ function releaseTopArrivals(absorb = false, releaseReplyOrder = false) {
   try { feedOf().arrange(); }
   finally {
     anchorDepth--;
-    if (saved) { recordListArrivals(saved, released); restoreListAnchor(saved); }
+    if (saved) {
+      saved.baseline = true;
+      recordListArrivals(saved, released);
+      restoreListAnchor(saved);
+    }
   }
 }
 function noteReaderScroll(event) {
@@ -2549,6 +2554,10 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
   }
   const preserveReading = incoming || recordReading !== null;
   const list = $('messages'), sourceViews = views, access = listAccessEpoch;
+  if (pictureStrip && list.contains(pictureStrip)) {
+    const entry = messageEntries.get(pictureStrip.closest('.message-card')?.dataset.id);
+    holdHeader ||= headerArrivalEntries.has(entry) && topicHeaderInView();
+  }
   const mayHold = !holdHeader && !act && !closingWriting && !anchorDepth && (!anchorActing || preserveReading);
   if (mayHold) anchorWatch?.interaction.settle();
   const interaction = mayHold ? feedInteraction(list) : null;
@@ -4060,6 +4069,7 @@ function paintViews(kind, reactionId = null) {
       messageEntries.set(item.id, entry);
       observeReadEntry(entry);
       card = entry;
+      if (holdHeader && arriving?.has(item.id) && item.author_id !== bootstrap.actor) headerArrivalEntries.add(entry);
     }
     if (!Object.hasOwn(card.dataset, 'exchangePlaceholder')) paintMessageEntry(card, item, messages);
     // A whispered answer arrived: the whisper it answers no longer waits for one.
