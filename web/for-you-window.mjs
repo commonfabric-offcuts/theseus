@@ -2232,16 +2232,17 @@ export class ForYouWindow {
 
   async close() {
     for (const row of this.rows.values()) {
-      if (!await this.keepRowReply(row)) return;
+      if (!await this.keepRowReply(row)) return false;
     }
     for (const row of this.answers.values()) {
-      if (this.keepAnswerReply && !await this.keepAnswerReply(row.item)) return;
+      if (this.keepAnswerReply && !await this.keepAnswerReply(row.item)) return false;
     }
     this.closed = new Set([...this.rows.values()].filter(row => !row.result).map(row => this.key(row.item)));
     for (const id of this.checkingRows.keys()) this.closed.add(id);
     for (const row of this.answers.values()) this.closed.add(answerKey(row.item));
     this.hideWindow();
     this.finishScope(true);
+    return true;
   }
 
   hideWindow() {

@@ -3540,11 +3540,11 @@ function paintDataSubjectLinks(card, item) {
 }
 
 let wikiDiscussionOpening;
-async function openWikiDiscussion(subject, opener, resolved = null) {
+async function openWikiDiscussion(subject, opener) {
   const request = wikiDiscussionOpening = Symbol();
   const current = () => wikiDiscussionOpening === request && !retired && topic?.id === subject.topicId;
   const here = () => current() && opener.isConnected;
-  const { destination, label } = resolved ?? checkedView(await api.view('knowledge_subject_destination', {
+  const { destination, label } = checkedView(await api.view('knowledge_subject_destination', {
     topic_id: subject.topicId, kind: subject.kind, ref: subject.ref,
   }, { readClass: 'foreground', whileBusy: here }), bootstrap.instance_id);
   if (!here()) return;
@@ -12508,6 +12508,7 @@ async function openForYouWindow() {
     answerDismissed: () => { if (topic) refreshDossierCounts(); },
     openAnswer: async (item, opener) => {
       if (forYouWindow?.sheet?.open && !await forYouWindow.closeSheet()) return;
+      if (forYouWindow?.frame && !forYouWindow.frame.panel.hidden && !await forYouWindow.close()) return;
       if (topic?.id !== item.topic_id) {
         return openDestination({ kind: 'topic', id: item.topic_id, message: item.message_id,
           act: 'discussion-answer', choice: item.kind + ':' + item.ref }, item.topic_title, opener);

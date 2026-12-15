@@ -307,6 +307,7 @@ class DataSubjectCase(ReaderCase):
         self.assertEqual(listed["answer_count"], 2)
         self.assertEqual([(item["message_id"], item["question_id"], item["label"]) for item in listed["answers"]],
                          [(file_answer, file_question, "sample.txt"), (new, wiki_question, "Survey")])
+        self.assertEqual(listed["answers"][0]["excerpt"], "A note about the sample.")
         self.assertNotIn(hidden, [item["message_id"] for item in listed["answers"]])
 
         with original(self.path)[0] as db:
@@ -314,7 +315,7 @@ class DataSubjectCase(ReaderCase):
             self.assertGreaterEqual(len(checked), 2)
             for query in checked:
                 plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + query)]
-                aliases = {"g", "d", "m", "q", "tag", "seed", "f", "p", "w", "k", "t", "i", "carrier", "member"}
+                aliases = {"g", "d", "m", "q", "tag", "seed", "f", "p", "w", "k", "t", "i", "carrier", "member", "o"}
                 self.assertEqual([line for line in plan if line.startswith("SCAN ") and line.split()[1] in aliases],
                                  [], plan)
 

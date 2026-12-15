@@ -1684,6 +1684,20 @@ def main():
                             }, topic)
                             assert loose_question["status"] == "committed", loose_question
                             answer["loose_root"] = loose_question["result"]["message_id"]
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_for_you_waits":
+                        worker = on_team("wiki-for-you-waits")
+                        for index in range(2):
+                            text = "When can you review the survey " + str(index + 1) + "?"
+                            asked = command("message.post", "wiki-for-you-wait-" + str(index), {
+                                "body": text, "intent": "ask", "addressees": [actor],
+                                "divergence_reason": "This question has its own survey.",
+                                "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [
+                                    {"actor_id": actor, "text": text, "options": ["Now", "Tomorrow"],
+                                     "default": "Tomorrow", "reason": None},
+                                ]},
+                            }, {"topic_id": "t1"}, sender=worker)
+                            assert asked["status"] == "committed", asked
+                        answer = {"ok": True}
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_discuss":
                         answer = command("message.post", "wiki-paged-reply-" + request["fact_id"], {
                             "body": "Another participant added a discussion.",

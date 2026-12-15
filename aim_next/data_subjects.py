@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from . import message_edit, whispers
+from . import message_edit, reply_passages, whispers
 from .contract import LIMITS, Refusal, _bounded_page, _identifier, _page_size
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .removal import ACTIVE
@@ -424,10 +424,13 @@ _ANSWER_ROWS = """,
 """
 _ANSWER_COUNT = " SELECT count(*) FROM answers"
 _ANSWER_PAGE = (
-    ", page AS (SELECT a.*, " + message_edit.words("q", chars=320, plain=True) + " AS question,"
-    + message_edit.words("m", chars=480, plain=True) + " AS excerpt,m.attachments<>'[]' AS has_attachments"
-    " FROM answers a CROSS JOIN messages q ON q.id=a.question_id CROSS JOIN messages m ON m.id=a.message_id"
-    " WHERE (:before IS NULL OR a.seq<:before) ORDER BY a.seq DESC LIMIT :limit)"
+    ", selected AS MATERIALIZED (SELECT * FROM answers WHERE (:before IS NULL OR seq<:before)"
+    " ORDER BY seq DESC LIMIT :limit), page AS (SELECT a.*, "
+    + message_edit.words("q", chars=320, plain=True) + " AS question,"
+    " discussion_answer_words(" + message_edit.words("m", plain=True)
+    + ",o.outcome,m.id,m.attachments<>'[]') AS excerpt"
+    " FROM selected a CROSS JOIN messages q ON q.id=a.question_id CROSS JOIN messages m ON m.id=a.message_id"
+    " LEFT JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id)"
     " SELECT total.answer_count,page.* FROM (SELECT count(*) AS answer_count FROM answers) total"
     " LEFT JOIN page ON 1 ORDER BY page.seq DESC"
 )
@@ -435,8 +438,16 @@ _SCOPED_ANSWER_TOPICS = "SELECT :topic UNION SELECT id FROM (" + _WIKI_TOPICS + 
 _ANSWER_QUERIES = {scoped: _answer_tags(topics) + _ANSWER_ROWS
                    for scoped, topics in ((False, _ANSWER_TOPICS), (True, _SCOPED_ANSWER_TOPICS))}
 
-def register_answer_question(db):
+def _answer_words(body, receipt, message_id, has_attachments):
+    basis = reply_passages.receipt_basis(receipt, message_id)
+    if basis is not None:
+        body = body.removeprefix(reply_passages.prefix(basis))
+    return body.strip()[:480] or ("Attachment" if has_attachments else "")
+
+
+def register_answer_words(db):
     db.create_function("discussion_question", 1, lambda body: reply_intent(body) == "ask", deterministic=True)
+    db.create_function("discussion_answer_words", 4, _answer_words, deterministic=True)
 
 
 def answer_dismissals(args):
@@ -465,8 +476,7 @@ def discussion_answers(db, actor, *, workspace=None, excluded_workspace=None, to
         item = {key: row[key] for key in ("message_id", "revision", "seq", "author_id", "topic_id",
                                           "workspace_id", "question_id", "kind", "ref", "label", "topic_title")}
         item["question"] = row["question"]
-        excerpt = row["excerpt"] or ("Attachment" if row["has_attachments"] else "")
-        item["excerpt"] = message_edit.mark(row["message_id"], row["revision"], excerpt)
+        item["excerpt"] = message_edit.mark(row["message_id"], row["revision"], row["excerpt"])
         return item
 
     rows_with_answers = rows if rows[0]["message_id"] is not None else []
