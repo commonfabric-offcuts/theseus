@@ -914,6 +914,11 @@ export class TopicViews {
       if (answer.items.length !== 1 || item.id !== id || item.seq !== known.seq || item.topic_id !== this.topicId)
         throw invalid('The answer link is for another message.');
       known.answered_in = item.answered_in;
+      if (known.added_edit_asks?.length && revisionOf(item) >= revisionOf(known)) {
+        known.awaiting_edit_ask = item.awaiting_edit_ask;
+        known.awaiting_reply = item.awaiting_reply;
+        known.awaiting_ask_reply = item.awaiting_ask_reply;
+      }
       this.paint('answered_in', id);
       return true;
     }

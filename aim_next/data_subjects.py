@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 
 from . import message_edit, whispers
-from .contract import LIMITS, Refusal, _bounded_page, _identifier, _page_size
+from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _page_size
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .removal import ACTIVE
-from .stacks import _LATEST_STACK_JOIN
+from .stacks import _LATEST_STACK_JOIN, dossier_members
 
 
 DATA_KINDS = ("fact", "page", "file", "wiki")
@@ -98,8 +98,15 @@ def feed_fields(item):
 
 _MATCH_FROM = """
     FROM message_data_subjects s INDEXED BY message_data_subject_ref
-    CROSS JOIN messages m ON m.id=s.message_id AND m.topic_id=:topic
+    CROSS JOIN messages m ON m.id=s.message_id
 """
+# A fact's tag stays in its original outcome. A move changes the message's
+# topic, so check readability there before admitting a tagged message as a seed.
+_FACT_TOPIC_ACCESS = (
+    " AND EXISTS (SELECT 1 FROM topics t CROSS JOIN workspaces w ON w.id=t.workspace_id"
+    " WHERE t.id=m.topic_id AND t.workspace_id=s.workspace_id AND " + READABLE + ")"
+)
+_SUBJECT_TOPIC = " AND m.topic_id=:topic"
 _VISIBLE_MATCH = whispers.VISIBLE + " AND " + ACTIVE + """
       AND (:held_after IS NULL OR NOT EXISTS (
           SELECT 1 FROM message_edit_sessions h WHERE h.message_id=m.id
@@ -116,7 +123,7 @@ _PARENT = (
 # Feed, following both natural replies and the current dossier joins.
 _COUNT_THREADS = (
     "WITH RECURSIVE ancestors(id,parent) AS ("
-    "SELECT m.id,p.id" + _MATCH_FROM + _PARENT + _MATCH_WHERE
+    "SELECT m.id,p.id" + _MATCH_FROM + _PARENT + _MATCH_WHERE + "{scope}"
     + " UNION SELECT m.id,p.id FROM ancestors a CROSS JOIN messages m ON m.id=a.parent"
     + _PARENT + ") SELECT count(*) FROM ancestors WHERE parent IS NULL"
 )
@@ -124,24 +131,27 @@ _COUNT_THREADS = (
 # A bounded set of verified subjects seeds indexed lookups. Carry the
 # subject through recursion so roots shared by different subjects each count.
 _BATCH_THREADS = (
-    "WITH RECURSIVE subjects(ref,topic_id) AS ({subjects}), ancestors(ref,id,parent) AS ("
+    "WITH RECURSIVE subjects(ref) AS ({subjects}), ancestors(ref,id,parent) AS ("
     "SELECT hit.ref,m.id,p.id FROM subjects hit"
     " CROSS JOIN message_data_subjects s INDEXED BY message_data_subject_ref"
-    " CROSS JOIN messages m ON m.id=s.message_id AND m.topic_id=hit.topic_id"
+    " CROSS JOIN messages m ON m.id=s.message_id"
     + _PARENT
-    + " WHERE s.workspace_id=:workspace AND s.kind=:kind AND s.ref=hit.ref AND " + _VISIBLE_MATCH
+    + " WHERE s.workspace_id=:workspace AND s.kind=:kind AND s.ref=hit.ref AND " + _VISIBLE_MATCH + "{scope}"
     + " UNION SELECT a.ref,m.id,p.id FROM ancestors a CROSS JOIN messages m ON m.id=a.parent"
     + _PARENT + ") SELECT ref,count(*) FROM ancestors WHERE parent IS NULL GROUP BY ref"
 )
-_FILE_THREAD_COUNTS = _BATCH_THREADS.format(subjects="SELECT value,:topic FROM json_each(:refs)")
+_FILE_THREAD_COUNTS = _BATCH_THREADS.format(subjects="SELECT value FROM json_each(:refs)", scope=_SUBJECT_TOPIC)
 _FACT_THREAD_COUNTS = _BATCH_THREADS.format(
-    subjects="SELECT f.id,f.topic_id FROM json_each(:refs) hit"
-             " CROSS JOIN knowledge_facts f ON f.id=hit.value AND f.workspace_id=:workspace")
+    subjects="SELECT f.id FROM json_each(:refs) hit"
+             " CROSS JOIN knowledge_facts f ON f.id=hit.value AND f.workspace_id=:workspace",
+    scope=_FACT_TOPIC_ACCESS,
+)
 
 _MESSAGE_PAGE = (
-    "SELECT m.id AS message_id,m.seq,m.author_id,m.sent_ms," + message_edit.revision("m")
+    dossier_members("SELECT m.id" + _MATCH_FROM + _MATCH_WHERE + "{scope}")
+    + " SELECT m.id AS message_id,m.topic_id,m.seq,m.author_id,m.sent_ms," + message_edit.revision("m")
     + " AS revision," + message_edit.words("m", chars=240, plain=True) + " AS excerpt"
-    + _MATCH_FROM + _MATCH_WHERE
+    + " FROM members member CROSS JOIN messages m ON m.id=member.id WHERE " + _VISIBLE_MATCH
 )
 
 
@@ -219,16 +229,27 @@ class DataSubjectMessages:
         limit = _page_size(args)
         before = args.get("cursor")
         params = dict(actor=actor, topic=topic["id"], workspace=topic["workspace_id"], kind=kind, ref=ref,
-                      before=before, held_after=_held_after(), limit=limit + 1)
+                      held_after=_held_after(), limit=limit + 1)
         answer = {"instance_id": self.instance_id, "topic_id": topic["id"], "kind": kind, "ref": ref}
+        scope = _FACT_TOPIC_ACCESS if kind == "fact" else _SUBJECT_TOPIC
         if before is None:
-            answer["thread_count"] = db.execute(_COUNT_THREADS, params).fetchone()[0]
-        continuation = " AND s.message_id<:before" if before is not None else ""
-        rows = db.execute(_MESSAGE_PAGE + continuation + " ORDER BY s.message_id DESC LIMIT :limit", params).fetchall()
+            answer["thread_count"] = db.execute(_COUNT_THREADS.format(scope=scope), params).fetchone()[0]
+        if isinstance(before, str):
+            # A previously opened page can still finish its ID-ordered walk.
+            params["before_id"] = before
+            order = " AND m.id<:before_id ORDER BY m.id DESC"
+            cursor_key = "message_id"
+        else:
+            order = " ORDER BY m.seq DESC,m.id DESC"
+            cursor_key = lambda item: [item["seq"], item["message_id"]]
+            if before is not None:
+                params["before_seq"], params["before_id"] = before
+                order = " AND (m.seq,m.id)<(:before_seq,:before_id)" + order
+        rows = db.execute(_MESSAGE_PAGE.format(scope=scope) + order + " LIMIT :limit", params).fetchall()
 
         def project(row):
             item = dict(row)
             item["excerpt"] = message_edit.mark(row["message_id"], row["revision"], row["excerpt"])
             return item
 
-        return _bounded_page(answer, rows, limit, project, "message_id")
+        return _bounded_page(answer, rows, limit, project, cursor_key)

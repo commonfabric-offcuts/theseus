@@ -1,6 +1,8 @@
 import { EditorRegistry } from './app-session.mjs';
 import { InlineComposer } from './inline-composer.mjs';
 import { cloneInlineReply } from './card-replies.mjs';
+import { holdsWriting } from './editor.mjs';
+import { readNamedMessagePages } from './named-message-reads.mjs';
 
 const pageSize = 16;
 const fallbackCountBatchSize = 50;
@@ -12,6 +14,7 @@ export class WikiDiscussions {
     this.fileSubjects = new WeakMap();
     this.countVersions = new WeakMap();
     this.countReadVersion = 0;
+    this.chosenRecipients = new Set();
   }
 
   get countBatchSize() {
@@ -36,6 +39,21 @@ export class WikiDiscussions {
       void this.refreshFileCounts();
     }
     return button;
+  }
+
+  async readCount(button, fact) {
+    const countedAt = this.nextCountRead();
+    try {
+      const answer = await this.frame.view('knowledge_subject_messages', {
+        topic_id: fact.topic_id, kind: 'fact', ref: fact.fact_id, limit: 1,
+      });
+      if (this.frame.active() && button.isConnected && answer.topic_id === fact.topic_id &&
+          answer.kind === 'fact' && answer.ref === fact.fact_id && Number.isSafeInteger(answer.thread_count)) {
+        this.paintCount(button, answer.thread_count, fact.field ?? fact.subject, countedAt);
+      }
+    } catch {
+      // The card still opens the thread, which reads the count again.
+    }
   }
 
   refreshFileCounts() {
@@ -124,6 +142,8 @@ export class WikiDiscussions {
   get unprotected() { return Boolean(this.active?.writer?.registry.hasUnprotectedWriting); }
   resume() { return this.active?.writer?.registry.resumeHeld(); }
 
+  updateRecipient() { this.active?.writer?.updateRecipient(); }
+
   toggle(row, button, subject) {
     if (this.active?.button === button) return this.fold();
     return this.open(row, button, subject);
@@ -165,6 +185,7 @@ export class WikiDiscussions {
     if (!active) return;
     this.active = null;
     active.abort.abort();
+    for (const watcher of active.destinations?.values() ?? []) watcher.abort();
     active.writer?.dispose();
     active.button.setAttribute('aria-expanded', 'false');
     active.host.remove();
@@ -197,64 +218,217 @@ export class WikiDiscussions {
       event.stopPropagation();
       void this.fold();
     });
+    this.controls.watchTopic?.(subject.topicId, active.abort.signal, active.current, () => this.refresh());
     await this.load(active);
-    if (!active.current()) return;
+    if (active.current()) await this.openComposer(active);
+  }
+
+  async openComposer(active) {
+    const { frame } = this;
+    const { subject, current, abort, write } = active;
     try {
-      const topic = await frame.view('topic', { topic_id: subject.topicId }, active.abort.signal, active.current);
-      if (!active.current() || topic.topic.id !== subject.topicId || topic.topic.archived || topic.topic.replaced_by) return;
-      const controls = await this.controls.writing(topic, active.current);
-      if (!active.current() || !controls) return;
+      const topic = await frame.view('topic', { topic_id: subject.topicId }, abort.signal, current);
+      if (!current() || topic.topic.id !== subject.topicId || topic.topic.archived || topic.topic.replaced_by) return;
+      const controls = await this.controls.writing(topic, current);
+      if (!current() || !controls) return;
       active.writer = this.composer(active, topic.topic, controls);
       await active.writer.ready;
     } catch (error) {
-      if (active.current()) status.textContent = error.message || 'Couldn’t open the reply box.';
+      if (!current()) return;
+      active.writer?.dispose();
+      active.writer = null;
+      const status = frame.node('p', 'knowledge-status', error.message || 'Couldn’t open the reply box.');
+      status.setAttribute('role', 'status');
+      const retry = frame.button('Retry', () => {
+        write.replaceChildren();
+        void this.openComposer(active);
+      }, 'wiki-control');
+      write.replaceChildren(status, retry);
     }
   }
 
-  async load(active, cursor = null) {
+  load(active, cursor = null) {
+    const reading = this.readMessages(active, cursor).finally(() => {
+      if (active.reading === reading) active.reading = null;
+    });
+    active.reading = reading;
+    return reading;
+  }
+
+  async refresh() {
+    const active = this.active;
+    if (!active) return;
+    while (active.reading) await active.reading;
+    if (active.current()) await this.load(active);
+  }
+
+  affects(item) {
+    const active = this.active;
+    if (!active) return false;
+    if (['acts', 'dossier_move', 'whisper'].includes(item.resource_kind)) {
+      return item.resource_id === active.subject.topicId || active.destinations?.has(item.resource_id) === true;
+    }
+    return ['edit', 'removal', 'withdrawal'].includes(item.resource_kind) && active.messages?.has(item.resource_id);
+  }
+
+  async more(active) {
+    while (active.reading) await active.reading;
+    if (active.current() && active.next) await this.load(active, active.next);
+  }
+
+  async readCards(active, rows, matches) {
+    const groups = new Map();
+    for (const row of rows) {
+      const topicId = row.topic_id ?? active.subject.topicId;
+      if (!groups.has(topicId)) groups.set(topicId, []);
+      groups.get(topicId).push(row.message_id);
+    }
+    const byTopic = await Promise.all([...groups].map(async ([topicId, ids]) => {
+      try {
+        return await readNamedMessagePages(ids, batch => this.frame.view('topic_messages', {
+          topic_id: topicId, message_ids: batch,
+        }, active.abort.signal, matches), matches);
+      } catch (error) {
+        // The index and the message cards are separate reads. Admission can change between them.
+        const code = error?.details?.error?.code ?? error?.code;
+        if (topicId !== active.subject.topicId && code === 'FORBIDDEN') return [];
+        throw error;
+      }
+    }));
+    return byTopic.flatMap(pages => pages ?? []);
+  }
+
+  watchDestinations(active, messages) {
+    if (!this.controls.watchTopic) return;
+    const watched = active.destinations ??= new Map();
+    const current = new Set([...messages.values()].map(item => item.topic_id));
+    current.delete(undefined);
+    current.delete(active.subject.topicId);
+    for (const [topicId, watcher] of watched) {
+      if (current.has(topicId)) continue;
+      watcher.abort();
+      watched.delete(topicId);
+    }
+    for (const topicId of current) {
+      if (watched.has(topicId)) continue;
+      const watcher = new AbortController();
+      watched.set(topicId, watcher);
+      this.controls.watchTopic(topicId, watcher.signal, () => active.current() && !watcher.signal.aborted,
+        () => this.refresh());
+    }
+  }
+
+  async readPage(active, cursor, boundary, matches) {
+    const { subject, abort } = active;
+    const read = async () => {
+      const answer = await this.frame.view('knowledge_subject_messages', {
+        topic_id: subject.topicId, kind: subject.kind, ref: subject.ref,
+        limit: pageSize, ...(cursor ? { cursor } : {}),
+      }, abort.signal, matches);
+      if (!matches()) return null;
+      if (answer.topic_id !== subject.topicId || answer.kind !== subject.kind || answer.ref !== subject.ref)
+        throw Error('This discussion belongs to a different subject.');
+      const rows = boundary ? answer.items.filter(item => item.seq >= boundary[0]) : answer.items;
+      return { answer, pages: await this.readCards(active, rows, matches) };
+    };
+    try {
+      return await read();
+    } catch (error) {
+      const code = error?.details?.error?.code ?? error?.code;
+      // A named message read can refuse its old topic after another move.
+      if (!matches() || subject.kind !== 'fact' || code !== 'INVALID_ARGUMENT') throw error;
+      return read();
+    }
+  }
+
+  async readMessages(active, cursor) {
     const { frame } = this;
-    const { subject, abort, current, list, status, button } = active;
+    const { subject, current, list, status } = active;
     const request = active.request = Symbol();
     const countedAt = this.nextCountRead();
     const matches = () => current() && active.request === request;
     try {
-      const answer = await frame.view('knowledge_subject_messages', {
-        topic_id: subject.topicId, kind: subject.kind, ref: subject.ref, limit: pageSize, ...(cursor ? { cursor } : {}),
-      }, abort.signal, matches);
-      if (!matches()) return;
-      if (answer.topic_id !== subject.topicId || answer.kind !== subject.kind || answer.ref !== subject.ref)
-        throw Error('This discussion belongs to a different subject.');
-      const ids = answer.items.map(item => item.message_id);
-      const items = ids.length ? (await frame.view('topic_messages', {
-        topic_id: subject.topicId, message_ids: ids,
-      }, abort.signal, matches)).items : [];
-      if (!matches()) return;
-      const readable = items.filter(item => !item.withheld && !item.removal && !item.withdrawal &&
-        item.subjects?.some(item => item.kind === subject.kind && item.ref === subject.ref));
-      if (!cursor) {
-        list.replaceChildren();
-        this.paintCount(button, answer.thread_count, subject.label, countedAt);
+      const messages = cursor ? new Map(active.messages) : new Map();
+      const boundary = cursor ? null : active.boundary;
+      let count, last, next = cursor;
+      do {
+        const result = await this.readPage(active, next, boundary, matches);
+        if (!matches() || !result) return;
+        const { answer, pages } = result;
+        if (!next) count = answer.thread_count;
+        for (const { batch, page } of pages) {
+          const admitted = new Set(batch);
+          for (const item of page.items) {
+            if (admitted.has(item.id) && !item.withheld && !item.removal && !item.withdrawal) messages.set(item.id, item);
+          }
+        }
+        last = answer.items.at(-1) ?? last;
+        next = answer.next_cursor;
+      } while (next && boundary && last.seq > boundary[0]);
+      if (boundary) {
+        // The crossing page may include older rows the reader has not opened.
+        // Continue from the original boundary, even if its message was removed.
+        next = next || last?.seq < boundary[0] ? boundary : null;
+      } else if (last) {
+        active.boundary = [last.seq, last.message_id];
       }
-      const cards = readable.sort((a, b) => a.seq - b.seq).map(item => this.controls.message(item));
-      list.prepend(...cards);
-      list.querySelector('.wiki-discussion-more')?.remove();
-      if (answer.next_cursor) {
-        const more = frame.button('More messages', () => {
-          more.disabled = true;
-          void this.load(active, answer.next_cursor).finally(() => { more.disabled = false; });
-        }, 'wiki-control wiki-discussion-more');
-        list.prepend(more);
+      active.next = next;
+      active.messages = messages;
+      this.watchDestinations(active, messages);
+      if (!cursor) this.paintCount(active.button, count, subject.label, countedAt);
+      const ordered = [...messages.values()].sort((a, b) => a.seq - b.seq);
+      const display = JSON.stringify([ordered, next]);
+      if (active.display !== display) {
+        // A message that hasn't changed keeps its own element, so a link held under the pointer
+        // and words being selected survive a reply arriving.
+        const kept = active.cards ?? new Map(), drawn = new Map();
+        for (const item of ordered) {
+          // Its place in the thread changes with every reply, and isn't drawn here.
+          const { stack_position, awaiting_reply, removal_action, ...shown } = item;
+          const words = JSON.stringify(shown), was = kept.get(item.id);
+          drawn.set(item.id, was?.words === words ? was : { words, node: this.controls.message(item) });
+        }
+        active.cards = drawn;
+        const cards = [...drawn.values()].map(card => card.node);
+        if (next) {
+          active.more ??= frame.button('More messages', () => {
+            active.more.disabled = true;
+            void this.more(active).finally(() => { active.more.disabled = false; });
+          }, 'wiki-control wiki-discussion-more');
+          cards.unshift(active.more);
+        }
+        const wanted = new Set(cards);
+        for (const node of [...list.children]) if (!wanted.has(node)) node.remove();
+        cards.forEach((node, index) => { if (list.children[index] !== node) list.insertBefore(node, list.children[index] ?? null); });
+        active.display = display;
       }
       status.textContent = '';
+      active.writer?.updateRecipient();
     } catch (error) {
       if (!matches()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
-        if (subject.kind === 'file') button.hidden = true;
+        if (subject.kind === 'file') active.button.hidden = true;
         this.close();
         return;
       }
       status.textContent = error.message || 'Couldn’t read the discussion.';
     }
+  }
+
+  startingRecipient(active, topic, bootstrap, callbacks) {
+    const { wiki } = this.frame;
+    if (bootstrap.actor_kind !== 'human' || active.subject.kind === 'file' ||
+        (active.subject.workspaceId != null && active.subject.workspaceId !== wiki.workspace_id) ||
+        topic.workspace_id !== wiki.workspace_id) return null;
+    const reachable = id => id && id !== bootstrap.actor && callbacks.reach?.(id, topic.id)?.reachable !== false &&
+      !callbacks.seatEnded?.(id);
+    let latest = null;
+    for (const item of active.messages?.values() ?? []) {
+      if (item.author_kind === 'agent' && item.reply_to && !item.whisper &&
+          (!latest || item.seq > latest.seq) && reachable(item.author_id)) latest = item;
+    }
+    const keeper = wiki.keeper?.id;
+    return latest?.author_id ?? (reachable(keeper) ? keeper : null);
   }
 
   composer(active, topic, { api, bootstrap, journal, template, callbacks, review }) {
@@ -263,10 +437,26 @@ export class WikiDiscussions {
     root.classList.add('wiki-data-reply');
     active.write.append(root);
     const replyLabel = 'Reply about ' + active.subject.label + '…';
+    let offered = null;
+    const updateRecipient = editor => {
+      if (!editor || editor.unavailable || holdsWriting(editor.draft) ||
+          editor.draft.intent != null || editor.draft.whisper != null ||
+          this.chosenRecipients.has(editor.key)) return false;
+      const recipient = this.startingRecipient(active, topic, bootstrap, callbacks);
+      if (recipient === offered) return false;
+      if (ui.firstOfferEditor === editor) ui.clearFirstOffer();
+      offered = recipient;
+      if (recipient) {
+        editor.offerAddressing([recipient], 'ask');
+        ui.firstOfferEditor = editor;
+      }
+      return true;
+    };
     const writer = new EditorRegistry({
       api, bootstrap, journal,
       present: presentation => {
         if (!active.current()) return;
+        updateRecipient(presentation.editors.reply);
         ui.show(presentation);
         ui.field.placeholder = replyLabel;
         ui.bar.expand();
@@ -281,7 +471,7 @@ export class WikiDiscussions {
         ui.published(item);
         if (item.status === 'confirmed' && !item.detached) {
           this.controls.changed();
-          void this.load(active);
+          void this.refresh();
         }
       },
     });
@@ -289,7 +479,13 @@ export class WikiDiscussions {
       ...callbacks,
       instanceId: bootstrap.instance_id, replyLabel,
       admits: (presentation, editor) => active.current() && writer.isCurrent(presentation, editor),
-      edit: editor => writer.edited(editor),
+      edit: (editor, _presentation, { addressEveryone } = {}) => {
+        if (addressEveryone || (offered && !editor.addressingOffer && !holdsWriting(editor.draft) &&
+            editor.draft.intent == null && editor.draft.whisper == null)) {
+          this.chosenRecipients.add(editor.key);
+        }
+        return writer.edited(editor);
+      },
       uploads: editor => writer.sessionFor(editor).uploads,
       status: editor => writer.status(editor),
       sign: editor => writer.saveSign(editor).state,
@@ -309,14 +505,31 @@ export class WikiDiscussions {
         ui.paintStatus();
       },
       renderPending: (host, editor) => this.controls.pending(host, editor, owner),
-      send: (editor, presentation, _archive, _design, _agent, whisperAddressee) =>
-        writer.send(editor, { presentation, stay: true, whisperAddressee }),
+      send: (editor, presentation, _archive, _design, _agent, whisperAddressee) => {
+        const cycle = editor.clientCycleId;
+        const sending = writer.send(editor, { presentation, stay: true, whisperAddressee });
+        if (editor.clientCycleId !== cycle) {
+          // The submitted message owns the old choice. Offer the default to the
+          // successor before it accepts writing, even if the send is still pending.
+          this.chosenRecipients.delete(editor.key);
+          ui.clearFirstOffer();
+          offered = null;
+          updateRecipient(editor);
+        }
+        return sending;
+      },
     }, { root, prefix, cardReply: true });
     const owner = { registry: writer, journal, surface: ui };
     const sourceRef = { kind: active.subject.kind, id: active.subject.ref };
     return {
       registry: writer,
       ready: writer.initializeInline(topic, null, null, { sourceRef }),
+      updateRecipient: () => {
+        if (active.current() && updateRecipient(writer.inline?.editors.reply)) {
+          ui.paintRecipients();
+          ui.paintChoice();
+        }
+      },
       keep: () => writer.keepLocal(writer.inline),
       dispose: () => {
         if (ui.imagePicker) ui.cancelPicker();

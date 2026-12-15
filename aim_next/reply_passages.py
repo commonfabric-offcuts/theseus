@@ -86,8 +86,10 @@ def insert(snapshot, basis):
 
 def read(db, message_id):
     """The receipt is immutable; lookup uses the message and operation primary keys."""
-    row = db.execute("SELECT o.outcome FROM messages m JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id "
-                     "WHERE m.id=?", (message_id,)).fetchone()
+    row = db.execute(
+        "SELECT o.outcome FROM messages m INDEXED BY sqlite_autoindex_messages_1 "
+        "CROSS JOIN operations o INDEXED BY sqlite_autoindex_operations_1 ON o.actor_id=m.author_id AND o.id=m.operation_id "
+        "WHERE m.id=?", (message_id,)).fetchone()
     if row is None:
         return None
     result = json.loads(row[0]).get("result", {})

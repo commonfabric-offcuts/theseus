@@ -1,4 +1,4 @@
-import { wikiReceipt } from './wiki-new-page.mjs';
+import { wikiReceipt } from './wiki-receipt.mjs';
 
 const dates = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const localDates = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });

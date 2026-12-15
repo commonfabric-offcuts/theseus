@@ -121,7 +121,9 @@ try {
   await application.waitFor();
   assert.equal(await application.count(), 1);
   assert.equal(await field.inputValue(), '');
-  assert.equal(report.writes.filter(write => write.kind === 'knowledge.task_add').length, 2);
+  const addIds = report.writes.filter(write => write.kind === 'knowledge.task_add').map(write => write.operation_id);
+  assert.ok(addIds.length >= 2);
+  assert.deepEqual([...new Set(addIds)], [originalAdd]);
 
   await notes.press('Enter');
   const offer = frame.getByRole('button', { name: '1 task found · Add to Tasks', exact: true });

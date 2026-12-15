@@ -96,7 +96,7 @@ class DataSubjectCase(ReaderCase):
         root = self.committed(self.post([subject]))["message_id"]
         one = self.committed(self.post([subject], parent=root))["message_id"]
         private = self.committed(self.post([subject], whisper=True, addressees=["agent-b"]))["message_id"]
-        visible = sorted([root, one], reverse=True)
+        visible = [one, root]
         page = self.about(subject, actor="agent-a", limit=1)
         self.assertEqual(page["thread_count"], 1)
         self.assertEqual([item["message_id"] for item in page["items"]], visible[:1])
@@ -113,6 +113,53 @@ class DataSubjectCase(ReaderCase):
         self.committed(self.command("message.retract", target={"message_id": one}))
         self.assertEqual([item["message_id"] for item in self.about(subject, actor="agent-a")["items"]], [root])
         self.assertNotIn("subjects", self.feed()[one])
+
+    def test_cli_reply_without_a_subject_and_its_descendants_appear_once(self):
+        subject = {"kind": "fact", "ref": self.add_fact()}
+        root = self.committed(self.post([subject]))["message_id"]
+        profile = Path(self.temp.name) / "agent-a.json"
+        write_profile(profile, self.path, "test-instance", "agent-a", binding=self.binding)
+        out, err = io.StringIO(), io.StringIO()
+        self.assertEqual(cli.main([
+            "--profile", str(profile), "reply", root, "--without-quote", "Answering the sample question.",
+            "The sample went to the lab.",
+        ], stdout=out, stderr=err), 0, err.getvalue())
+        reply = self.sql("SELECT id FROM messages WHERE reply_to=?", (root,))[0][0]
+        self.assertNotIn("subjects", self.feed()[reply])
+        nested = self.committed(self.post([subject], parent=reply))["message_id"]
+        self.committed(self.post(parent=root, whisper=True, addressees=["agent-b"]))
+        self.committed(self.post())
+
+        first = self.about(subject, actor="agent-a", limit=2)
+        self.assertEqual(first["thread_count"], 1)
+        self.assertEqual([item["message_id"] for item in first["items"]], [nested, reply])
+        older = self.about(subject, actor="agent-a", limit=2, cursor=first["next_cursor"])
+        self.assertEqual([item["message_id"] for item in older["items"]], [root])
+        self.assertIsNone(older["next_cursor"])
+
+    def test_untagged_descendants_follow_the_current_join_and_visibility(self):
+        subject = {"kind": "fact", "ref": self.add_fact()}
+        root = self.committed(self.post([subject]))["message_id"]
+        joined = self.committed(self.post())["message_id"]
+        reply = self.committed(self.post(parent=joined))["message_id"]
+
+        self.committed(self.command("stack.join", {"into": root},
+                                    {"message_id": joined}, {"join_revision": 0}))
+        result = self.about(subject)
+        self.assertEqual(result["thread_count"], 1)
+        self.assertEqual([item["message_id"] for item in result["items"]], [reply, joined, root])
+
+        self.committed(self.command("message.edit_open", {"holder": "h-laptop"}, {"message_id": reply}))
+        self.assertEqual([item["message_id"] for item in self.about(subject, actor="agent-a")["items"]],
+                         [joined, root])
+        self.assertEqual([item["message_id"] for item in self.about(subject)["items"]], [reply, joined, root])
+        self.committed(self.command("message.edit_close", {"holder": "h-laptop"}, {"message_id": reply}))
+        self.committed(self.command("message.retract", target={"message_id": reply}))
+        self.assertEqual([item["message_id"] for item in self.about(subject)["items"]], [joined, root])
+
+        self.committed(self.command("stack.join", {"into": None},
+                                    {"message_id": joined}, {"join_revision": 1}))
+        self.assertEqual([item["message_id"] for item in self.about(subject)["items"]], [root])
 
     def test_keeper_reads_the_page_and_wiki_names_and_ids_in_the_cli(self):
         wiki = self.committed(self.command("wiki.create", {
@@ -199,7 +246,7 @@ class DataSubjectCase(ReaderCase):
             {**subjects[3], "title": "Allergies", "page": "Sam Rivera", "field": "Allergy Notes"},
         ])
 
-    def test_move_keeps_subject_history_and_projects_it_only_in_its_topic(self):
+    def test_move_keeps_fact_discussion_and_projects_its_chip_only_in_the_origin(self):
         other = "t-other"
         opening = {"opening_id": "opening-other"}
         self.committed(self.command("opening.save", {"workspace_id": "w1", "topic_id": other, "title": "Other",
@@ -217,7 +264,10 @@ class DataSubjectCase(ReaderCase):
         move("t1", other, 0)
         row = self.store.view("owner", "topic_messages", {"topic_id": other, "message_ids": [message]})["items"][0]
         self.assertNotIn("subjects", row)
-        self.assertEqual(self.about(subject)["thread_count"], 0)
+        discussion = self.about(subject)
+        self.assertEqual(discussion["thread_count"], 1)
+        self.assertEqual([(item["message_id"], item["topic_id"]) for item in discussion["items"]],
+                         [(message, other)])
         self.assertEqual(self.sql("SELECT ref FROM message_data_subjects WHERE message_id=?", (message,)),
                          [(subject["ref"],)])
         move(other, "t1", 1)
@@ -364,7 +414,11 @@ class DataSubjectCase(ReaderCase):
                 steps = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + sql)]
                 self.assertTrue(any("SEARCH s USING COVERING INDEX message_data_subject_ref" in step for step in steps),
                                 steps)
-                if "AND s.message_id<" in sql:
-                    self.assertTrue(any("AND message_id<?)" in step for step in steps), steps)
+                if "WITH RECURSIVE members" in sql:
+                    self.assertTrue(any("SEARCH m USING INDEX stack_replies" in step
+                                        or "SEARCH m USING INDEX message_reply_links" in step for step in steps), steps)
+                    self.assertTrue(any("SEARCH a USING INDEX stack_joins" in step for step in steps), steps)
+                    self.assertFalse(any(step.startswith("SCAN ") and step.split()[1] not in {"p", "member"}
+                                         for step in steps), steps)
         finally:
             db.close()
