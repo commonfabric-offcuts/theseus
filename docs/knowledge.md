@@ -637,6 +637,10 @@ saves only `keeps` at the topic revision it read. The keeper picker uses
 It matches the indexed Wiki membership for each page across topics and
 outcomes. Every result checks the source outcome's current access.
 `knowledge_page` is a Wiki page search kind, separate from Notebook pages.
+In either Wiki scope, pages with an exact name match appear first. The
+comparison folds case and normalizes whitespace. For a quoted phrase, it
+compares the text inside the quotes. Within each rank, result order stays
+newest-first. Continue with the cursor from the same Wiki search.
 Search requests without a Wiki scope keep their existing default kinds
 and results. Keeps text does not determine membership.
 
@@ -1277,6 +1281,16 @@ Setting and reading a view authorise the page's outcome. A Table also
 authorises its Wiki and checks each member's origin outcome before paging.
 Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
+On a Timeline, `timeline_day_ms` opts into open questions and dated disputed
+facts in the section.
+Pass the reader's calendar day as UTC midnight in milliseconds and reuse it
+when continuing a page. Open questions sort at the present boundary before
+facts dated that day in earliest-first order. Date bounds still filter dated
+facts and the field filter applies to questions as well. A Timeline cursor
+with questions records both the view revision and the day. Dated Timeline
+rows include their `validation_status`. A Wiki question can be answered with
+`knowledge.supersede` and an optional `date_ms` for the new fact. Saving
+the answer writes its date, placement, and answers link together.
 
 A List shows each subject with its Status chip, other visible values, and
 up to two recent disputed facts. Press the row to open its Wiki page or
@@ -1376,10 +1390,12 @@ subjects commit together. The CLI accepts the same kinds in
 
 `knowledge_subject_messages` takes `topic_id`, `kind`, `ref`, and optional
 `limit` and `cursor`. It lists visible messages tagged with the subject
-and their visible descendants in the same topic, including replies without
-a tag. Current dossier joins determine what belongs below a tagged message.
+and their visible descendants, including replies without a tag. Fact
+discussions follow a moved dossier to its current readable topic in the
+fact’s outcome. Other subject kinds stay scoped to the requested topic.
+Current dossier joins determine what belongs below a tagged message.
 Messages appear once, newest first by sequence and message ID, with their
-author, revision, sent time and excerpt. The first page gives
+current `topic_id`, author, revision, sent time and excerpt. The first page gives
 `thread_count`, the number of distinct visible dossiers containing a
 tagged message. Pass `next_cursor` to continue. Unsent, retracted and
 held content is excluded as appropriate to the reader.
@@ -1399,8 +1415,9 @@ Feed messages with visible subjects carry a `subjects` array. Each entry
 has `kind` and `ref`. Data subjects also have the current `title` for the
 chip. Facts placed on a Wiki page can also give its `page` name and the
 fact's `field`. A reader who cannot open the subject sees no chip for it.
-Moving a dossier preserves the stored reference. The chip and discussion
-lookup include the message only while it is in the subject's topic.
+Moving a dossier preserves the stored reference. The Feed chip resolves
+subject labels in the message's topic. The fact's discussion can still list
+the moved dossier when the reader can open its current topic.
 
 The Wiki discussion composer keeps a private draft with source reference
 `{kind: "fact" | "file", id}` and the subject's topic as its destination.
