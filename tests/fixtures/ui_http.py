@@ -1256,10 +1256,10 @@ def main():
                         }, topic)["message_id"]
                         source = {"kind": "message", "ref": message}
 
-                        def placed(key, at, target, section, field, words, value, pin=False, sources=(), names=()):
+                        def placed(key, at, target, section, field, words, value, pin=False, sources=(), names=(), unchecked=""):
                             with patch("aim_next.knowledge._now_ms", return_value=at):
                                 fact = committed("knowledge.add", key, {
-                                    "subject": field, "words": words, "sources": list(sources), "names": list(names),
+                                    "subject": field, "words": words, "sources": list(sources), "names": list(names), "unchecked": unchecked,
                                 }, topic)
                             fact_target = {"fact_id": fact["fact_id"]}
                             with patch("aim_next.knowledge_pages._now_ms", return_value=at):
@@ -1275,6 +1275,30 @@ def main():
                                pin=True, sources=[source])
                         placed("fuel", 11, page, "About", "Fuel", "Spare fuel is stored inland.", "Inland", sources=[source])
                         placed("clinic", 12, page, "Safety", "Clinic", "The clinic is open on weekdays.", "Weekdays", pin=True)
+                        figure_data = {}
+                        if request.get("figures"):
+                            figures = [
+                                ("multiline", 41, "About", "Multiline", "Line\nTwo", "Survey report", True),
+                                ("long", 40, "About", "Long reading", "123456789012345", "Survey report", True),
+                                ("cost", 39, "About", "Cost", "$18,400", "Installer’s invoice", False),
+                                ("saved", 38, "About", "Saved so far", "≈ $530", "Against last year’s bills", True),
+                                ("switched", 37, "About", "Switched on", " April 24, 2026 ", "Installer’s report", True),
+                                ("estimate", 36, "About", "Paid back", "2036", "Forecast workbook", False),
+                                ("disputed", 35, "Safety", "Old reading", "18 dB", "Previous survey", False),
+                            ]
+                            for key, at, section, label, value, citation, checked in figures:
+                                fact = placed(key, at, page, section, label, f"{label} is {value}.", value,
+                                              pin=True, sources=[dict(source, label=citation)],
+                                              unchecked="Estimate, not checked" if key == "estimate" else "")
+                                target = {"fact_id": fact["fact_id"]}
+                                revision = {"fact_revision": fact["fact_revision"]}
+                                if checked:
+                                    committed("knowledge.confirm", key + "-check", {}, target, revision)
+                                elif key == "disputed":
+                                    committed("knowledge.mark_wrong", key + "-wrong", {}, target, revision)
+                            placed("empty", 34, page, "About", "Blank value", "These words fill the blank value.", "", pin=True)
+                            figure_data["note_pin"] = placed("note-pin", 33, page, "Notes", "Noise limit",
+                                                            "The noise limit is 27 dB.", "27 dB", pin=True)
                         if request.get("integrations"):
                             placed("radio", 14, page, "Operations", "Radio", "The radio uses channel four.", "Channel four", pin=True)
                             placed("desk", 15, page, "Operations", "Desk", "The desk is upstairs.", "Upstairs")
@@ -1324,7 +1348,12 @@ def main():
                             "attachments": [], "references": [],
                         }, {"item_id": log_note, "owner_scope": {"kind": "topic", "id": log}}, {"item_revision": 0})
                         answer = {"page": page, "other": other, "message": message, "note": item, "log": log, "log_note": log_note,
-                                  "keeper_name": store().view(actor, "knowledge_wiki_contents", {"wiki_id": wiki})["wiki"]["keeper"]["name"]}
+                                  "keeper_name": store().view(actor, "knowledge_wiki_contents", {"wiki_id": wiki})["wiki"]["keeper"]["name"],
+                                  **figure_data}
+                    elif "--wiki-panels-fixture" in sys.argv and request["method"] == "wiki_panels_dispute":
+                        fact = request["fact"]
+                        answer = command("knowledge.mark_wrong", "wiki-panels-dispute", {},
+                                         {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                     elif request["method"] == "wiki_panels_neighbor" and (
                             "--wiki-panels-fixture" in sys.argv or "--wiki-frame-fixture" in sys.argv):
                         key, place, words = (request[field] for field in ("key", "place", "words"))

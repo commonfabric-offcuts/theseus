@@ -681,13 +681,17 @@ sections. Facts for the front page go on Home.
 The Read mode of each Wiki tab starts with its pinned values, followed by
 the section's fact sentences. Fields is the complete field/value list for
 that section, including unpinned facts. Pinned values appear in the panel
-and Fields. Other values read as continuous paragraphs with each fact
-available as a separate action. A question opens its discussion under its
-row. A fact with a discussion shows its count after the sentence and opens
-the thread under the paragraph. Opening a fact card loads the count with one
-scoped subject read. Its Discuss action still opens the thread if the count
-read fails or there are no messages. The panel reads `knowledge_page`
-with `pinned: true`, using an independent cursor so a pin remains visible
+and Fields. The first four pinned values of up to 14 characters appear as
+figures above the other pinned rows. Each figure opens the fact card. A
+figure names its readable source when available. A recorded unchecked note
+or disputed status appears in amber. Other section values read
+as continuous paragraphs with each fact available as a separate action.
+A question opens its discussion under its row. A fact with a discussion
+shows its count after the sentence and opens the thread under the paragraph.
+Opening a fact card loads the count with one scoped subject read. Its Discuss
+action still opens the thread if the count read fails or there are no messages.
+The panel reads `knowledge_page` with `pinned: true`, `sources: true`,
+and `disputed: true`, using an independent cursor so a pin remains visible
 even when its fact sentence is on a later page. This read searches one
 bounded window of the section's indexed facts per request, and a sparse
 window can continue even without a pin. Whether a question gets answer
