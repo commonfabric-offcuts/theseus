@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import subprocess
 from tempfile import NamedTemporaryFile
+from typing import Optional
 
 from aim_next import broker_routes, recovery_io
 from aim_next.codex_transition import PENDING, RECORD_LIMIT, flush_directory, write_receipt
@@ -20,6 +21,7 @@ from aim_next.profile import load_profile, read_binding
 from tools import runner_runtime
 
 PIN = 'aim_next/codex_broker.py'
+PACKAGED_0167_WRAPPER = '50ab38ba21d0d9f8346f32f41848382f15b556190f3c7a07e885a4fb73e379c8'
 
 
 class Refused(Exception):
@@ -54,6 +56,13 @@ def digest(value):
     return hashlib.sha256(value).hexdigest()
 
 
+def reviewed_path(entry):
+    require(isinstance(entry, dict) and set(entry) == {'path', 'sha256'}
+            and isinstance(entry['sha256'], str) and re.fullmatch('[0-9a-f]{64}', entry['sha256']),
+            'executable paths and their reviewed SHA-256 values are required')
+    return broker_routes._codex_executable(entry['path']), entry['sha256']
+
+
 @dataclass(frozen=True)
 class Executable:
     path: str
@@ -62,10 +71,7 @@ class Executable:
 
     @classmethod
     def from_review(cls, entry, version):
-        require(isinstance(entry, dict) and set(entry) == {'path', 'sha256'}
-                and isinstance(entry['sha256'], str) and re.fullmatch('[0-9a-f]{64}', entry['sha256']),
-                'both executable paths and their reviewed SHA-256 values are required')
-        return cls(broker_routes._codex_executable(entry['path']), entry['sha256'], version)
+        return cls(*reviewed_path(entry), version)
 
     def check(self):
         path = Path(broker_routes._codex_executable(self.path))
@@ -83,13 +89,42 @@ class Executable:
 
 
 @dataclass(frozen=True)
+class InstalledWrapper:
+    path: str
+    sha256: str
+
+    def check(self, previous):
+        wrapper = Path(broker_routes._codex_executable(self.path))
+        with wrapper.open('rb') as script:
+            checksum = digest(script.read(4096))
+        require(self.sha256 == PACKAGED_0167_WRAPPER == checksum,
+                'the installed wrapper differs from the reviewed 0.167 package launcher')
+        # The pinned script execs this sibling with its arguments and environment.
+        native = wrapper.parent.parent / 'CodexCLI.app' / 'Contents' / 'MacOS' / 'codex'
+        require(wrapper.name == 'codex' and wrapper.parent.name == 'bin' and
+                str(native) == previous.path and previous.version == '0.167.0-alpha.3.2',
+                'the installed wrapper does not select the reviewed signed previous executable')
+
+
+@dataclass(frozen=True)
 class Route:
     path: Path
     before: bytes
     after: bytes
+    rollback: Optional[bytes] = None
+
+    def selections(self):
+        values = {'before': self.before, 'after': self.after}
+        if self.rollback is not None:
+            values['rollback'] = self.rollback
+        return values
 
 
-def _routes(config, profile, current, replacement, seats, connectors):
+def _route_bytes(fields, executable):
+    return (json.dumps(dict(fields, codex_executable=executable), indent=1) + '\n').encode('utf-8')
+
+
+def _routes(config, profile, current, replacement, seats, connectors, *, rollback=None):
     from_map, hosted = broker_routes.load_route_table(config.routes, profile,
         selected_executable=str(config.live / 'bin' / 'aim-next-codex-broker'))
     require(set(from_map) == set(hosted), 'the selected runner has a broker route outside this hosted executable transition')
@@ -122,8 +157,8 @@ def _routes(config, profile, current, replacement, seats, connectors):
                         'model': settings['model'] if settings is not None else installed.model,
                         'reasoning_effort': (settings['reasoning_effort'] if settings is not None
                                              else installed.reasoning_effort), 'connectors': baseline}
-        fields['codex_executable'] = replacement
-        checked.append(Route(path, before, (json.dumps(fields, indent=1) + '\n').encode('utf-8')))
+        fallback = _route_bytes(fields, rollback) if rollback is not None else None
+        checked.append(Route(path, before, _route_bytes(fields, replacement), fallback))
     require(checked, 'the executable transition has no hosted routes')
     return checked, proof
 
@@ -152,25 +187,48 @@ class Transition:
     routes: list
     proof: dict
     verify_previous: bool = True
+    installed_wrapper: Optional[InstalledWrapper] = None
+    entire_inventory: bool = False
+
+    @property
+    def installed_path(self):
+        return self.installed_wrapper.path if self.installed_wrapper else self.previous.path
 
     def evidence(self):
-        return {'previous': vars(self.previous), 'candidate': vars(self.candidate),
-                'map_sha256': digest(self.map_bytes),
-                'routes': [{'path': str(route.path), 'before': digest(route.before), 'after': digest(route.after)}
-                           for route in self.routes],
-                'managed_seats': [{'id': seat['id'], 'version': seat['version']} for seat in self.seats]}
+        selection = {'previous': vars(self.previous), 'candidate': vars(self.candidate),
+                     'map_sha256': digest(self.map_bytes),
+                     'routes': [dict(path=str(route.path), **{name: digest(raw)
+                                                             for name, raw in route.selections().items()})
+                                for route in self.routes],
+                     'managed_seats': [{'id': seat['id'], 'version': seat['version']} for seat in self.seats]}
+        if self.installed_wrapper:
+            selection['installed_wrapper'] = vars(self.installed_wrapper)
+        if self.entire_inventory:
+            selection['entire_inventory'] = True
+        return selection
+
+    def check_executables(self):
+        if self.installed_wrapper:
+            self.installed_wrapper.check(self.previous)
+        if self.verify_previous:
+            self.previous.check()
+        self.candidate.check()
+
+    def check_inventory(self, expected):
+        if self.entire_inventory:
+            require(self.store.hosted_seat_executable_plans(None) == expected,
+                    'a managed seat does not use the exact staged executable selection')
 
     def recheck(self, *, binaries=False):
         if binaries:
-            if self.verify_previous:
-                self.previous.check()
-            self.candidate.check()
+            self.check_executables()
         require(runner_runtime._regular(self.config.routes) == self.map_bytes and
                 all(runner_runtime._regular(route.path) == route.before for route in self.routes),
                 'a hosted route changed since the executable transition was staged')
-        require(self.store.hosted_seat_executable_plans(self.previous.path) == self.seats and
+        require(self.store.hosted_seat_executable_plans(self.installed_path) == self.seats and
                 not self.store.hosted_seat_executable_plans(self.candidate.path),
                 'the managed executable plans changed since preflight')
+        self.check_inventory(self.seats)
 
     def stage(self, evidence):
         """Keep the tested replacement and the rollback bytes private."""
@@ -178,9 +236,8 @@ class Transition:
         directory.mkdir(mode=0o700, exist_ok=True)
         recovery_io.checked(directory, directory=True)
         for number, route in enumerate(self.routes):
-            for direction in ('before', 'after'):
+            for direction, payload in route.selections().items():
                 path = directory / ('%03d-%s.json' % (number, direction))
-                payload = getattr(route, direction)
                 if not os.path.lexists(path):
                     _private_bytes(path, payload)
                 recovery_io.checked(path)
@@ -194,20 +251,19 @@ class Transition:
         """Converge the exact journalled routes and plans while the runner is stopped."""
         with self.store.runner_guard(self.config.runner_id) as guard:
             require(self.store.runner_status()['state'] == 'stopped', 'the captured runner did not stop cleanly')
-            if self.verify_previous:
-                self.previous.check()
-            self.candidate.check()
+            self.check_executables()
             require(runner_runtime._regular(self.config.routes) == self.map_bytes,
                     'the hosted route map changed since the executable transition was staged')
             current = [runner_runtime._regular(route.path) for route in self.routes]
             require(all(raw in (route.before, route.after) for raw, route in zip(current, self.routes)),
                     'a staged route has bytes outside this transition')
-            previous = self.store.hosted_seat_executable_plans(self.previous.path)
+            previous = self.store.hosted_seat_executable_plans(self.installed_path)
             candidate = self.store.hosted_seat_executable_plans(self.candidate.path)
             advanced = [dict(seat, version=seat['version'] + 1) for seat in self.seats]
             requires_adoption = previous == self.seats and not candidate
             require(requires_adoption or (not previous and candidate == advanced),
                     'the managed plans do not match either staged selection')
+            self.check_inventory(self.seats if requires_adoption else advanced)
             for raw, route in zip(current, self.routes):
                 if raw == route.before:
                     _replace(route.path, route.before, route.after)
@@ -218,7 +274,8 @@ class Transition:
                     flush_directory(route.path.parent)
             if not requires_adoption:
                 return {'status': 'already_changed', 'plans': candidate}
-            return self.store.change_hosted_seat_executable(guard, self.previous.path, self.candidate.path, self.seats)
+            return self.store.change_hosted_seat_executable(
+                guard, self.installed_path, self.candidate.path, self.seats, entire_inventory=self.entire_inventory)
 
     def journal(self, evidence, *, supersedes=None, **state):
         path = self.config.instance / PENDING
@@ -283,6 +340,10 @@ def recover(config, receipt):
             'the pending transition binds another instance')
     selection = receipt['selection']
     current, replacement = [Executable(**selection[name]) for name in ('previous', 'candidate')]
+    wrapper = InstalledWrapper(**selection['installed_wrapper']) if 'installed_wrapper' in selection else None
+    entire_inventory = selection.get('entire_inventory', False)
+    require(type(entire_inventory) is bool and (not wrapper or (entire_inventory and receipt['verify_previous'] is True)),
+            'the journal differs from its staged wrapper guard')
     require(current.version == pin(config.live, receipt['installed_source']) and
             replacement.version == pin(config.live, receipt['target']),
             'the staged executable selection differs from the source pins')
@@ -291,16 +352,25 @@ def recover(config, receipt):
     routes = []
     for number, route in enumerate(selection['routes']):
         content = {}
-        for direction in ('before', 'after'):
+        directions = ('before', 'after', 'rollback') if wrapper else ('before', 'after')
+        require(set(route) == {'path', *directions}, 'the journal differs from its staged route selections')
+        for direction in directions:
             path = directory / ('%03d-%s.json' % (number, direction))
             recovery_io.checked(path)
             content[direction] = runner_runtime._regular(path)
             require(digest(content[direction]) == route[direction], 'a staged route differs from its recorded hash')
+        if wrapper:
+            fields = json.loads(content['before'])
+            require(fields.get('codex_executable') == wrapper.path and
+                    content['after'] == _route_bytes(fields, replacement.path) and
+                    content['rollback'] == _route_bytes(fields, current.path),
+                    'the journaled wrapper routes do not match the reviewed selections')
         routes.append(Route(Path(route['path']), **content))
     map_bytes = runner_runtime._regular(config.routes)
     require(digest(map_bytes) == selection['map_sha256'], 'the hosted route map differs from the stopped transition')
     transition = Transition(config, profile.store(), current, replacement, map_bytes, receipt['seats'], routes,
-                            receipt['proof'], verify_previous=receipt['verify_previous'])
+                            receipt['proof'], verify_previous=receipt['verify_previous'], installed_wrapper=wrapper,
+                            entire_inventory=entire_inventory)
     require(digest(recovery_io.encode(transition.request(receipt['target']))) == receipt['request_sha256'],
             'the pending transition proof differs from its recorded hash')
     return transition
@@ -344,8 +414,11 @@ def _review(review):
     raw = runner_runtime._regular(path)
     require(len(raw) <= 256 * 1024 and digest(raw) == review['sha256'], 'the staged transition differs from the reviewed file')
     value = json.loads(raw)
-    require(isinstance(value, dict) and set(value) == {'v', 'instance_id', 'previous', 'candidate', 'connectors'} and
-            type(value['v']) is int and value['v'] == 1, 'invalid reviewed Codex transition record')
+    fields = {'v', 'instance_id', 'previous', 'candidate', 'connectors'}
+    require(type(value) is dict and type(value.get('v')) is int and
+            ((value['v'] == 1 and set(value) == fields) or
+             (value['v'] == 2 and set(value) == fields | {'installed_wrapper'})),
+            'invalid reviewed Codex transition record')
     return value
 
 
@@ -356,7 +429,7 @@ def reversal(forward, source, target, review):
             'the reversal must restore the previous Codex pin on the same schema')
     value = _review(review)
     original, failed = forward.previous, forward.candidate
-    require(value['instance_id'] == forward.store.instance_id and
+    require(value['v'] == 1 and value['instance_id'] == forward.store.instance_id and
             value['previous'] == {'path': failed.path, 'sha256': failed.sha256} and
             value['candidate'] == {'path': original.path, 'sha256': original.sha256},
             'the reversal differs from the approved executable selections')
@@ -365,13 +438,14 @@ def reversal(forward, source, target, review):
             {actor: entries for actor, entries in baselines.items() if entries},
             'the reversal changes the captured connector status baselines')
     seats = [dict(seat, version=seat['version'] + 1) for seat in forward.seats]
-    routes = [Route(route.path, route.after, route.before) for route in forward.routes]
+    routes = [Route(route.path, route.after, route.rollback if forward.installed_wrapper else route.before)
+              for route in forward.routes]
     proof = {actor: dict(entry, executable=original.path, executable_sha256=original.sha256)
              for actor, entry in forward.proof.items()}
     # The previous executable here is the failed one being removed. Its
     # reviewed identity comes from the journal and it need not be runnable.
     reverse = Transition(config, forward.store, failed, original, forward.map_bytes, seats, routes, proof,
-                         verify_previous=False)
+                         verify_previous=False, entire_inventory=forward.entire_inventory)
     reverse.recheck(binaries=True)
     return reverse
 
@@ -400,14 +474,21 @@ def prepare(config, source, target, review=None):
                            for name, pin_value in [('previous', before), ('candidate', after)])
     require(previous.path != candidate.path and previous.sha256 != candidate.sha256,
             'stage the previous and candidate at distinct executable paths')
+    wrapper = InstalledWrapper(*reviewed_path(value['installed_wrapper'])) if value['v'] == 2 else None
+    if wrapper:
+        require(wrapper.path != candidate.path, 'the installed wrapper is not a signed candidate')
+        wrapper.check(previous)
     previous.check()
     candidate.check()
     store = profile.store()
-    seats = store.hosted_seat_executable_plans(previous.path)
+    installed = wrapper.path if wrapper else previous.path
+    seats = store.hosted_seat_executable_plans(installed)
     map_bytes = runner_runtime._regular(config.routes)
-    routes, proof = _routes(config, profile, previous.path, candidate.path, seats, connectors)
+    routes, proof = _routes(config, profile, installed, candidate.path, seats, connectors,
+                            rollback=previous.path if wrapper else None)
     for thread in proof.values():
         thread['executable_sha256'] = candidate.sha256
-    transition = Transition(config, store, previous, candidate, map_bytes, seats, routes, proof)
+    transition = Transition(config, store, previous, candidate, map_bytes, seats, routes, proof,
+                            installed_wrapper=wrapper, entire_inventory=wrapper is not None)
     transition.recheck()
     return transition

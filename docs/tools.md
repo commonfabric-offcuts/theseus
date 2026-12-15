@@ -584,6 +584,15 @@ checkout must contain the transition code. The reviewed file has these fields.
 | `previous`, `candidate` | An absolute executable `path` and its reviewed lowercase `sha256` |
 | `connectors` | Actor IDs mapped to their configured connector names. Each entry gives the observed `auth_status` and a list of `required_tools` by name. |
 
+When the installed routes use the packaged 0.167 wrapper, use `v: 2` and
+add `installed_wrapper` with the canonical wrapper `path` and reviewed
+`sha256`. The preflight recognizes the shipped 0.167 launcher bytes and
+checks that the wrapper’s package resolves to the reviewed `previous`
+binary. The wrapper is only the recorded starting route and plan identity.
+Both `previous` and `candidate` still name signed binaries. The guard
+captures the wrapper routes and stages both signed selections. A reviewed
+inverse uses `v: 1` and restores the signed `previous` binary directly.
+
 Before stop, the kit checks both signatures and bytes, runs both version
 probes against the code pins, and saves private staged route bytes in both
 directions. A dry run checks the review and leaves routes and plans unchanged.

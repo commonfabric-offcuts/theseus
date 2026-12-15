@@ -445,7 +445,7 @@ class DeployHost938Case(DeployHostFixture):
         self.assertFalse((self.evidence / '03-stopped.json').exists())
 
 
-class DeployCodexTransitionCase(DeployHostFixture):
+class CodexTransitionFixture(DeployHostFixture):
     def provision(self, config=None, profile=None, *, extra=()):
         source = self.root / 'connector-status.json'
         source.write_text(json.dumps({'fixture_status': {'url': 'https://example.invalid/mcp'}}))
@@ -453,13 +453,16 @@ class DeployCodexTransitionCase(DeployHostFixture):
         return super().provision(config, profile, extra=('--permission-mode', 'full',
             '--model', 'gpt-6.1-terra', '--reasoning-effort', 'high', '--mcp-servers', str(source), *extra))
 
-    def review(self, previous, candidate):
+    def review(self, previous, candidate, *, wrapper=None):
         def executable(path):
             return {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
         path = self.root / ('transition-to-' + candidate.name + '.json')
-        path.write_text(json.dumps({'v': 1, 'instance_id': INSTANCE,
-            'previous': executable(previous), 'candidate': executable(candidate),
-            'connectors': {AGENT: {'fixture_status': {'auth_status': 'oAuth', 'required_tools': ['status_probe']}}}}))
+        record = {'v': 1, 'instance_id': INSTANCE,
+                  'previous': executable(previous), 'candidate': executable(candidate),
+                  'connectors': {AGENT: {'fixture_status': {'auth_status': 'oAuth', 'required_tools': ['status_probe']}}}}
+        if wrapper is not None:
+            record.update(v=2, installed_wrapper=executable(wrapper))
+        path.write_text(json.dumps(record))
         path.chmod(0o600)
         return {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
 
@@ -473,24 +476,26 @@ class DeployCodexTransitionCase(DeployHostFixture):
                 'live': live, 'items': [{'item': item, 'approved_head': target, 'review': 'fixture'} for item in items],
                 'hosted_run': None, 'judgment': 'passed'}
 
-    def staged_binary(self):
+    def staged_binary(self, previous=None):
         candidate = self.root / 'codex-candidate'
-        candidate.write_text(self.codex.read_text().replace('0.167.0-alpha.3.2', '0.177.4'))
+        candidate.write_text((previous or self.codex).read_text().replace('0.167.0-alpha.3.2', '0.177.4'))
         candidate.chmod(0o700)
         return candidate
 
-    def attested_signatures(self):
+    def attested_signatures(self, *expected):
         run = subprocess.run
 
         def attest(argv, **options):
             # The fixture executables are Python scripts. The version probes
             # and every other subprocess use the real executable.
             if argv[:3] == ['/usr/bin/codesign', '--verify', '--strict']:
-                return subprocess.CompletedProcess(argv, 0)
+                return subprocess.CompletedProcess(argv, 0 if not expected or Path(argv[3]) in expected else 1)
             return run(argv, **options)
 
         return mock.patch.object(codex_transition.subprocess, 'run', side_effect=attest)
 
+
+class DeployCodexTransitionCase(CodexTransitionFixture):
     def test_forward_and_reverse_use_the_same_full_deploy_and_keep_existing_threads(self):
         self.act('workspace.create', {'id': 'w1', 'title': 'Host transition', 'team': [AGENT], 'coordinator': None}, {})
         workspace = self.store.view('lead', 'workspace', {'workspace_id': 'w1'})['workspace']
@@ -719,6 +724,154 @@ class DeployCodexTransitionCase(DeployHostFixture):
         self.assertEqual(json.loads(self.config.read_text())['codex_executable'], str(self.codex))
         self.assertEqual(self.read_record('09-codex-transition-ready')['revision'], revert)
         self.assertIsNone(codex_transition.load_pending(self.deploy_config))
+
+
+
+PACKAGED_WRAPPER_FIXTURE = """#!/bin/sh
+set -eu
+entry="$0"
+while [ -L "$entry" ]; do
+  parent=$(CDPATH= cd -P -- "$(dirname -- "$entry")" && pwd)
+  entry=$(readlink "$entry")
+  case "$entry" in /*) ;; *) entry="$parent/$entry" ;; esac
+done
+bin_dir=$(CDPATH= cd -P -- "$(dirname -- "$entry")" && pwd)
+exec "$bin_dir/../CodexCLI.app/Contents/MacOS/codex" "$@"
+"""
+
+
+class DeployWrapperTransitionCase(CodexTransitionFixture):
+    def provision(self, config=None, profile=None, *, extra=()):
+        if not hasattr(self, 'signed_previous'):
+            package = self.root / 'packaged'
+            self.signed_previous = package / 'CodexCLI.app' / 'Contents' / 'MacOS' / 'codex'
+            self.signed_previous.parent.mkdir(parents=True)
+            self.codex.replace(self.signed_previous)
+            self.codex = package / 'bin' / 'codex'
+            self.codex.parent.mkdir()
+            self.codex.write_text(PACKAGED_WRAPPER_FIXTURE)
+            self.codex.chmod(0o700)
+        return super().provision(config, profile, extra=extra)
+
+    def wrapper_setup(self):
+        self.act('workspace.create', {'id': 'w1', 'title': 'Wrapper transition', 'team': [AGENT], 'coordinator': None}, {})
+        workspace = self.store.view('lead', 'workspace', {'workspace_id': 'w1'})['workspace']
+        added = self.act('workspace.hosted_seat_add', {'name': 'Fixture scribe', 'role': 'Read fixture evidence.',
+                         'model': 'gpt-6.1-terra', 'reasoning_effort': 'high'},
+                         {'workspace_id': 'w1'}, {'workspace_revision': workspace['version']})
+        self.events.event('seat_step', seat_id=added['seat_request_id'], state='ready')
+        plans = self.store.hosted_seat_executable_plans(str(self.codex))
+        self.assertEqual(len(plans), 1)
+        self.events.event('host_resume', thread=plans[0]['thread_id'])
+        candidate = self.staged_binary(self.signed_previous)
+        broker = self.repo / 'aim_next' / 'codex_broker.py'
+        original = broker.read_text()
+        broker.write_text(original.replace('0.167.0-alpha.3.2', '0.177.4'))
+        target = self.commit('scratch wrapper switch\n\nPipeline: 1135')
+        broker.write_text(original)
+        revert = self.commit('scratch signed fallback\n\nTrain-Item: Revert 1135')
+        self.git('reset', '--hard', self.base)
+        return plans, candidate, target, revert
+
+    def check_selection(self, executable, before, *, advances):
+        route = json.loads(self.config.read_text())
+        self.assertEqual(route['codex_executable'], str(executable))
+        self.assertEqual(route['thread_id'], self.thread)
+        plans = self.store.hosted_seat_executable_plans(str(executable))
+        self.assertEqual(plans, [dict(before[0], version=before[0]['version'] + advances)])
+        self.assertEqual(self.store.hosted_seat_executable_plans(str(self.codex)), [])
+        self.assertEqual(json.loads(Path(plans[0]['config']).read_text())['codex_executable'], str(executable))
+
+    def test_wrapper_routes_and_managed_plans_switch_to_the_signed_candidate(self):
+        plans, candidate, target, _ = self.wrapper_setup()
+        raw = self.config.read_bytes()
+        with self.attested_signatures(self.signed_previous, candidate):
+            signed_only = self.review(self.signed_previous, candidate)
+            with self.assertRaisesRegex(codex_transition.Refused, 'does not use the reviewed current executable'):
+                codex_transition.prepare(self.deploy_config, self.base, target, signed_only)
+
+            another = self.root / 'another-signed-previous'
+            shutil.copy2(str(self.signed_previous), str(another))
+            wrong_package = self.review(another, candidate, wrapper=self.codex)
+            with self.assertRaisesRegex(codex_transition.Refused, 'does not select the reviewed signed previous'):
+                codex_transition.prepare(self.deploy_config, self.base, target, wrong_package)
+
+            self.codex.write_text(PACKAGED_WRAPPER_FIXTURE + '# Different launcher bytes\n')
+            changed = self.review(self.signed_previous, candidate, wrapper=self.codex)
+            with self.assertRaisesRegex(codex_transition.Refused, 'differs from the reviewed 0.167 package launcher'):
+                codex_transition.prepare(self.deploy_config, self.base, target, changed)
+            self.codex.write_text(PACKAGED_WRAPPER_FIXTURE)
+            forward = self.review(self.signed_previous, candidate, wrapper=self.codex)
+            from aim_next.hosted_seats import EXECUTABLE_KEY
+            key = EXECUTABLE_KEY + plans[0]['id']
+            with sqlite3.connect(str(self.db)) as db:
+                db.execute('INSERT INTO metadata(key,value) VALUES (?,?)', (key, str(another)))
+            try:
+                with self.assertRaisesRegex(codex_transition.Refused, 'managed seat does not use the exact staged'):
+                    codex_transition.prepare(self.deploy_config, self.base, target, forward)
+            finally:
+                with sqlite3.connect(str(self.db)) as db:
+                    db.execute('DELETE FROM metadata WHERE key=?', (key,))
+            self.assertEqual(self.config.read_bytes(), raw)
+            self.assertIsNone(self.host.poll())
+            self.assertIsNone(self.server.poll())
+            self.assertEqual(self.store.hosted_seat_executable_plans(str(self.codex)), plans)
+            with mock.patch.object(deploy, 'take_train', side_effect=self.read_judged_fixture), \
+                    mock.patch.object(deploy, 'admit', return_value={'judged': True}):
+                self.perform(target, executable_review=forward, train=self.root / 'train.json')
+        self.check_selection(candidate, plans, advances=1)
+        proof = self.read_record('09-codex-transition-ready')
+        self.assertEqual(proof['revision'], target)
+        self.assertIsNotNone(self.store.hosted_executable_activation(proof['request_sha256']))
+        self.assertIsNone(codex_transition.load_pending(self.deploy_config))
+
+    def test_wrapper_failure_recovers_the_staged_signed_fallback_and_old_threads(self):
+        plans, candidate, target, revert = self.wrapper_setup()
+        forward = self.review(self.signed_previous, candidate, wrapper=self.codex)
+        reverse = self.review(candidate, self.signed_previous)
+        train = self.root / 'train.json'
+        start = deploy.start
+        verify = deploy.verify_executable_transition
+
+        def capture_start(*args, **kwargs):
+            process = start(*args, **kwargs)
+            self.started.append(process)
+            return process
+
+        def refuse_activation(*args):
+            verify(*args)
+            raise deploy.Refused('unready wrapper fixture')
+
+        with self.attested_signatures(self.signed_previous, candidate), \
+                mock.patch.object(deploy, 'take_train', side_effect=self.read_judged_fixture), \
+                mock.patch.object(deploy, 'admit', return_value={'judged': True}), redirect_stdout(io.StringIO()):
+            with mock.patch.object(deploy, 'verify_executable_transition', side_effect=refuse_activation):
+                with self.assertRaisesRegex(deploy.Refused, 'unready wrapper fixture'):
+                    self.perform(target, executable_review=forward, train=train)
+            self.check_selection(candidate, plans, advances=1)
+            self.assertFalse((self.evidence / '11-release.json').exists())
+            pending = codex_transition.load_pending(self.deploy_config)
+            self.assertEqual(pending['selection']['installed_wrapper']['path'], str(self.codex))
+            self.assertTrue(all('rollback' in entry for entry in pending['selection']['routes']))
+            rollback_path = next((self.evidence / 'codex-transition').glob('*-rollback.json'))
+            rollback_bytes = rollback_path.read_bytes()
+            rollback_path.write_bytes(rollback_bytes + b' ')
+            with self.assertRaisesRegex(codex_transition.Refused, 'differs from its recorded hash'):
+                deploy.resume_codex_transition(self.deploy_config, self.evidence, revert=revert, train=train, review=reverse)
+            rollback_path.write_bytes(rollback_bytes)
+            candidate.unlink()
+            with mock.patch.object(deploy, 'start', side_effect=capture_start):
+                deploy.resume_codex_transition(self.deploy_config, self.evidence, revert=revert, train=train, review=reverse)
+        self.check_selection(self.signed_previous, plans, advances=2)
+        self.evidence /= 'reversal'
+        proof = self.read_record('09-codex-transition-ready')
+        self.assertEqual(proof['revision'], revert)
+        self.assertIsNotNone(self.store.hosted_executable_activation(proof['request_sha256']))
+        records = self.read_record('11-release')['records']
+        self.assertEqual([(row['previous'], row['commit'], row['items']) for row in records],
+                         [(self.base, revert, [])])
+        self.assertIsNone(codex_transition.load_pending(self.deploy_config))
+
 
 
 class CodexActivationEvidenceCase(unittest.TestCase):

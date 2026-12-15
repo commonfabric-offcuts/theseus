@@ -142,7 +142,8 @@ def verify(loop, proof):
         seat = loop.seats._core('hosted_seat_route', cursor)['seat']
         if seat is None:
             break
-        if seat['agent_id'] not in expected:
+        if (seat['agent_id'] not in expected or
+                seat['plan']['codex_executable'] != expected[seat['agent_id']]['executable']):
             raise HostFault('codex_transition_route_changed')
         if loop.routes.get(seat['agent_id']) != seat['plan']['config']:
             try:

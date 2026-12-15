@@ -152,7 +152,7 @@ def _executable_plans(db, executable):
     for row in rows:
         plan = json.loads(row['plan'])
         original = _executable_path(plan['codex_executable'])
-        if (row['selected_executable'] or original) != executable:
+        if executable is not None and (row['selected_executable'] or original) != executable:
             continue
         if row['state'] != 'ready' or row['end_state'] is not None:
             raise Refusal('HOSTED_SEAT_BUSY', 'An affected hosted seat is still being prepared or ended')
@@ -194,13 +194,14 @@ class HostedSeats:
         return self._effect(guard, action, content_unchanged=True)
 
     def hosted_seat_executable_plans(self, executable):
-        """Read the exact managed route set for local landing preflight."""
-        executable = _executable_path(executable)
+        """Read the selected plans, or the full inventory for an explicit None."""
+        if executable is not None:
+            executable = _executable_path(executable)
         if self._person_access is not None:
             raise Refusal('FORBIDDEN', 'A hosted executable transition requires the local operator')
         return self._passkey_read(lambda db: _executable_plans(db, executable), noun='hosted executable plans')
 
-    def change_hosted_seat_executable(self, guard, executable, replacement, expected):
+    def change_hosted_seat_executable(self, guard, executable, replacement, expected, *, entire_inventory=False):
         """Change effective plans as a batch under the stopped runner's guard."""
         executable, replacement = _executable_path(executable), _executable_path(replacement)
         if self._person_access is not None:
@@ -212,7 +213,8 @@ class HostedSeats:
             if self._runner_state(db)['state'] != 'stopped':
                 raise Refusal('RUNNER_NOT_STOPPED', 'The previous runner must stop cleanly before changing plans')
             plans = _executable_plans(db, executable)
-            if plans != expected or _executable_plans(db, replacement):
+            if (plans != expected or _executable_plans(db, replacement) or
+                    (entire_inventory and plans != _executable_plans(db, None))):
                 raise Refusal('REVISION_CONFLICT', 'The managed executable plans changed since preflight')
             for entry in plans:
                 key = EXECUTABLE_KEY + entry['id']

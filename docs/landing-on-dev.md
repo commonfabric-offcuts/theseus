@@ -222,8 +222,11 @@ A Codex executable switch uses a judged-first train with the same Core schema
 in both directions. The landing SPEC's `codex_transition` names the absolute
 review file path and its SHA-256. The file binds the instance ID, the previous
 and candidate executable paths and SHA-256 values, and the expected connector
-authentication status and tool names by actor. The guard verifies both signed
-binaries and stages the route bytes before stopping the captured processes.
+authentication status and tool names by actor. A transition from the packaged
+0.167 wrapper uses the version 2 review described in [Tools](tools.md). The
+guard checks the wrapper’s exact bytes and route identity. Rollback selects
+the reviewed signed 0.167 binary. The guard verifies both signed binaries
+and stages the route bytes before stopping the captured processes.
 Readiness requires the existing threads, saved runtime settings, and the
 configured connector status from the new runner's own App Server connections.
 
