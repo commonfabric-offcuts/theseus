@@ -162,3 +162,23 @@ test('Design crop choices start with Whole image and require photo proportions',
   assert.deepEqual(crops('poster', 'image/jpeg', 199, 400), ['whole']);
   assert.deepEqual(crops('poster', 'image/jpeg', undefined, undefined), ['whole']);
 });
+
+test('a draft keeps its chosen crop before the same attached photo decodes again', () => {
+  const design = { family: 'broadsheet', face: 'playfair-display', crop: 'photo', loudness: 1, seed: 45,
+    palette: { ground: '#ffffff', ink: '#333333', accent: '#444444' } };
+  const editor = { key: 'editor', clientCycleId: 'same', draft: { id: 'draft', generation: 'first' } };
+  const saved = { id: 'draft', generation: 'first',
+    state: { choices: [design], index: 0, loudness: 1, enabled: true, customized: true, cropPicture: 'original' } };
+  const picker = Object.assign(Object.create(CardDesignPicker.prototype), {
+    imageReads: new Map(), wholeChoices: new WeakMap(), panel: { hidden: false },
+    local: { getItem: () => JSON.stringify(saved) }, show() {},
+  });
+  const update = (id, content_type) => picker.update({
+    editor, recipients: [], hasWriting: true, item: { attachments: [{ id, content_type }] }, context: {},
+  });
+
+  update('original', 'image/jpeg');
+  assert.equal(picker.value(editor, []).crop, 'photo');
+  update('replacement', 'image/png');
+  assert.equal(picker.value(editor, []).crop, 'whole');
+});

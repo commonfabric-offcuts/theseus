@@ -15,10 +15,11 @@ function titleTail(title, count) {
 function drawPoster(doc, _item, { title, picture, whole, copy }) {
   const poster = element(doc, 'div', 'design-poster');
   const emphasis = titleTail(title, 1);
-  if (emphasis) poster.append(element(doc, 'p', 'design-poster-word', `${emphasis}.`));
+  const wholeTitle = whole && title.trim().replace(/\p{P}+$/u, '') === emphasis;
+  const headline = wholeTitle ? title.trim() : emphasis && `${emphasis}.`;
+  if (headline) poster.append(element(doc, 'p', 'design-poster-word', headline));
   const photo = picture('design-family-photo');
   if (photo) poster.append(photo);
-  const headline = emphasis === title ? title : emphasis && `${emphasis}.`;
   poster.append(...copy.words('design-family-copy', whole && headline), ...copy.links('design-poster-link'));
   return poster;
 }

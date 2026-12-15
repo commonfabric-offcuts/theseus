@@ -54,13 +54,14 @@ try {
     tall: [{ name: 'Tall screenshot.png', png: [480, 2240] }],
     two: photos.slice(0, 2),
     eight: photos,
+    'one-word': [{ name: 'Ferry schedule.png', image: schedule }],
     photo: photos.slice(0, 2),
     headline: photos.slice(0, 2),
   };
 
   for (const [family, [face, ground, ink, accent]] of Object.entries(looks)) {
     const types = preview ? ({ riso: ['wide'], night: ['wide'], clipping: ['wide'], swiss: ['two'] }[family] ?? [])
-      : ['wide', 'tall', 'two', 'eight', 'photo', 'headline'];
+      : ['wide', 'tall', 'two', 'eight', 'photo', 'headline', ...(family === 'poster' ? ['one-word'] : [])];
     for (const type of types) {
       const id = `designed-1209-${family}-${type}`;
       const crop = ['photo', 'headline'].includes(type) ? type : 'whole';
@@ -71,7 +72,7 @@ try {
   await control({ method: 'navigation_topics', topics: frames.map(({ id }) => ({ id, title: id })) });
   for (const frame of frames) {
     const posted = await control({ method: 'agent_message', sender: 'person', source: 'topic', topic_id: frame.id,
-      operation_id: frame.id, body: title, design: frame.design, attachments: frame.attachments });
+      operation_id: frame.id, body: frame.type === 'one-word' ? 'Harbor!' : title, design: frame.design, attachments: frame.attachments });
     assert.equal(posted.status, 'committed', JSON.stringify(posted));
     frame.message = posted.result.message_id;
   }
@@ -184,6 +185,10 @@ async function verify(design, frame, surface, width) {
   const expected = frame.attachments.map(picture => picture.name);
   await design.waitFor();
   assert.equal(await design.getAttribute('data-crop'), frame.crop);
+  if (frame.type === 'one-word') {
+    assert.equal(await design.locator('.design-poster-word').textContent(), 'Harbor!');
+    assert.equal(await design.locator('[data-designed-words]').count(), 0);
+  }
   for (let index = 0; index < expected.length; index++) {
     const picture = design.locator('.card-image').nth(index);
     await picture.scrollIntoViewIfNeeded();
