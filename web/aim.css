@@ -2038,6 +2038,32 @@ dialog:not([open])>.composer-edge,dialog.notebook-mode>.composer-edge,dialog[dat
 .dossier-move-choices button { white-space: normal; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 .dossier-move button:focus-visible { outline: 2px solid var(--focus); }
 .dossier-move-status { color: var(--muted); max-width: 40rem; }
+.dossier-lift { width: min(28rem, calc(100vw - 24px)); height: fit-content; max-height: calc(var(--vv-height, 100dvh) - 24px); margin: auto; padding: 1.25rem; border-radius: .9rem; background: var(--panel); }
+.dossier-lift h2 { margin-block-end: .35rem; font-size: 1.2rem; }
+.dossier-lift-title { display: grid; gap: .35rem; margin-block-start: 1rem; color: var(--muted); font-size: .85rem; }
+.dossier-lift-title input { min-height: 44px; width: 100%; padding: .55rem .7rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--paper); color: var(--ink); font: inherit; font-size: 1rem; }
+.dossier-lift-summary, .dossier-lift-reason { font-size: .85rem; color: var(--muted); }
+.dossier-lift-followers { min-width: 0; margin: 1rem 0 0; padding: 0; border: 0; }
+.dossier-lift-followers legend { width: 100%; padding: 0; font-size: .85rem; color: var(--muted); }
+.dossier-lift-count { float: inline-end; }
+.dossier-lift-followers > p { margin-block-start: .65rem; }
+.dossier-lift-followers-list { margin-top: .35rem; }
+.dossier-lift-follower { min-height: 44px; display: grid; grid-template-columns: 1.25rem minmax(0, 1fr) auto; align-items: center; gap: .45rem; padding: .25rem .4rem; border-block-start: 1px solid var(--line); overflow-wrap: anywhere; }
+.dossier-lift-follower input { width: 1rem; height: 1rem; margin: 0; accent-color: #3d7a62; }
+.dossier-lift-follower span:first-of-type { grid-column: 2; }
+.dossier-lift-follower input + span, .dossier-lift-follower > span:first-child { font-weight: 600; }
+.dossier-lift-reason { text-align: end; max-width: min(12rem, 37vw); }
+.dossier-lift-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; margin-block-start: 1rem; }
+.dossier-lift-actions button { min-width: 44px; padding-inline: .9rem; border: 1px solid var(--line); border-radius: .4rem; text-align: center; }
+.dossier-lift-actions button[type=submit]:enabled { border-color: var(--focus); font-weight: 650; }
+.dossier-lift .dossier-move-status button { padding-inline: .7rem; border: 1px solid var(--line); border-radius: .4rem; }
+.dossier-lift-actions button:disabled { color: var(--muted); }
+.dossier-lift-actions kbd { margin-inline-start: .4rem; color: var(--muted); font-size: .8em; }
+@media(max-width: 760px) {
+  .dossier-lift { padding: 1rem; }
+  .dossier-lift-actions kbd { display: none; }
+}
+
 /* Item 790: readable handoff, bounded by the device in both themes. */
 .onboarding-sheet { height: auto; overflow: auto; width: min(44rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); box-sizing: border-box; padding: 1rem; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: .7rem; }
 .onboarding-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }

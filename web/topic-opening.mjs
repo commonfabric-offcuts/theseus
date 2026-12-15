@@ -10,11 +10,17 @@ export function openingTopic(route, confirmedTopicId = null) {
     Object.keys(route).every(key => ['kind', 'id', 'at', 'page'].includes(key)) ? route.id : null;
 }
 
-export async function readTopicOpening(api, bootstrap, topicId, options) {
+export function answerDismissalArgs(bootstrap, dismissals) {
+  const key = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority]);
+  return dismissals?.key === key && dismissals.answers?.size
+    ? { dismissed_answers: Object.fromEntries(dismissals.answers) } : {};
+}
+
+export async function readTopicOpening(api, bootstrap, topicId, options, dismissals) {
   if (!topicId || !supportsAdmission(bootstrap)) return null;
   let answer;
   try {
-    answer = checkedView(await api.view('topic_opening', { topic_id: topicId }, options), bootstrap.instance_id);
+    answer = checkedView(await api.view('topic_opening', { topic_id: topicId, ...answerDismissalArgs(bootstrap, dismissals) }, options), bootstrap.instance_id);
   } catch (error) {
     // An earlier server, unsupported topic kind or full page can still open
     // through the ordinary reads. An access refusal follows the page's guard.

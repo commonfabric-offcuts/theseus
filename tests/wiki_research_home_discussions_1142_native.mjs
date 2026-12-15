@@ -45,7 +45,7 @@ try {
       await page.getByRole('tab', { name: /^Knowledge/ }).click();
       await page.getByRole('button', { name: 'Tidal ecology Learns' }).click();
       const home = page.locator('.research-home');
-      const discussion = page.getByRole('button', { name: 'Discuss ' + question, exact: true });
+      const discussion = page.getByRole('button', { name: 'Discuss ' + question });
       const card = home.locator('[data-fact-row]').filter({ has: discussion });
       if (paged) {
         const more = home.getByRole('button', { name: 'More open questions', exact: true });
@@ -57,7 +57,7 @@ try {
           await rows.nth(loaded).waitFor();
         }
       }
-      const button = card.getByRole('button', { name: 'Discuss ' + question, exact: true });
+      const button = card.getByRole('button', { name: 'Discuss ' + question });
       await button.waitFor({ timeout: 5000 });
       assert.equal(await button.textContent(), expectedCount ? '💬 ' + expectedCount : '💬');
       assert.equal(await home.locator('.research-home-frontier .wiki-discussion-button').count(), 0);
@@ -111,7 +111,7 @@ try {
       }
       const currentQuestion = homeRead.opening_question?.id === ref
         ? homeRead.opening_question : homeRead.open_questions.find(item => item.id === ref);
-      assert.equal(currentQuestion.thread_count, expectedCount);
+      assert.equal(currentQuestion.message_count, expectedCount);
       const subject = { topic_id: 't1', kind: 'fact', ref };
       const messages = await view('knowledge_subject_messages', subject);
       const parent = messages.items.find(item => item.excerpt === questionWords);
@@ -131,7 +131,8 @@ try {
         const result = await control({ method: 'wiki_frame_cli_reply', parent: parent.message_id, body: reply });
         const received = await view('topic_messages', { topic_id: 't1', message_ids: [result.message_id] });
         assert.equal(received.items[0].subjects?.some(tag => tag.kind === 'fact' && tag.ref === ref) ?? false, false);
-        await thread.getByText(reply, { exact: true }).waitFor();
+        await thread.getByText(reply, { exact: true }).scrollIntoViewIfNeeded();
+        expectedCount++;
       }
       if (paged) {
         const inserted = await control({ method: 'wiki_research_home_questions', wiki: seeded.wiki, batch: 2, count: 2 });
@@ -142,15 +143,28 @@ try {
         await page.locator('.wiki-page-title').filter({ hasText: name }).waitFor();
         await thread.getByText(tagged, { exact: true }).waitFor();
       }
-      assert.equal(await button.textContent(), '💬 ' + expectedCount);
+      await page.waitForFunction(({ element, count }) => element.textContent === '💬 ' + count,
+        { element: await button.elementHandle(), count: expectedCount });
       assert.equal(await composer.evaluate((field, prior) => field === prior, original), true);
       assert.equal(await composer.inputValue(), draft);
       await composer.fill('');
       await composer.press('Escape');
       await thread.waitFor({ state: 'detached' });
       assert.equal(await button.getAttribute('aria-expanded'), 'false');
+      if (withCli && heldPress) {
+        const homeMark = page.locator('button.wiki-contents-row[data-page-key=""] .discussion-unread');
+        const followUp = 'The home question now has a second CLI answer.';
+        await control({ method: 'wiki_frame_cli_reply', parent: parent.message_id, body: followUp });
+        await homeMark.filter({ hasText: '1 new' }).waitFor();
+        await button.click();
+        await thread.getByText(followUp, { exact: true }).scrollIntoViewIfNeeded();
+        await homeMark.waitFor({ state: 'hidden' });
+        await composer.press('Escape');
+        await thread.waitFor({ state: 'detached' });
+        expectedCount++;
+      }
       if (width === 1280 && look === 'black') {
-        const cross = home.getByRole('button', { name: 'Discuss ' + remote.words, exact: true });
+        const cross = home.getByRole('button', { name: 'Discuss ' + remote.words });
         await cross.click();
         const remoteThread = home.getByRole('region', { name: 'Discussion about ' + remote.words });
         const remoteComposer = remoteThread.getByRole('textbox', { name: 'Reply about ' + remote.words + '…' });
@@ -165,7 +179,8 @@ try {
         if (withCli) {
           const reply = 'The other field team confirms the winter flood.';
           await control({ method: 'wiki_frame_cli_reply', parent: tagged.result.message_id, body: reply });
-          await remoteThread.getByText(reply, { exact: true }).waitFor();
+          await remoteThread.getByText(reply, { exact: true }).scrollIntoViewIfNeeded();
+          await cross.filter({ hasText: '💬 2' }).waitFor();
         }
         await remoteComposer.press('Escape');
         await remoteThread.waitFor({ state: 'detached' });

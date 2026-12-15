@@ -51,6 +51,20 @@ test('Wiki Home and page routes round-trip separately from Notebook and message 
   assert.throws(() => routeHref({ ...topic, wikiPage: 'kp-supplies' }), /incomplete|ambiguous/);
 });
 
+test('Wiki links and unread-answer landings keep separate addresses', () => {
+  const topic = { kind: 'topic', id: 't-kitchen' };
+  const wiki = topicWikiTarget(topic.id, 'wiki-kitchen', 'kp-supplies');
+  const address = href => new URL(href, 'https://example.test/');
+  for (const choice of ['fact:fact-inventory', 'file:file-notes']) {
+    const answer = { ...topic, message: 'm-answer', act: 'discussion-answer', choice };
+    const href = routeHref(answer);
+    assert.equal(href, '?topic=t-kitchen&message=m-answer#act=discussion-answer&choice=' + encodeURIComponent(choice));
+    assert.deepEqual(parseRoute(address(href)), answer);
+    assert.throws(() => parseRoute(address(routeHref(wiki) + address(href).hash)), /incomplete|ambiguous/);
+  }
+  assert.deepEqual(parseRoute(address(routeHref(wiki))), wiki);
+});
+
 test('Wiki link reads confirm the exact scope before using a title or retirement result', async () => {
   const home = topicWikiTarget('t-harbor', 'wiki-harbor');
   const page = topicWikiTarget('t-harbor', 'wiki-harbor', 'kp-pier');
@@ -80,6 +94,15 @@ test('Team links can name one member while retaining the plain Team route', () =
     assert.deepEqual(parseRoute(new URL(routeHref(route), 'https://example.test/')), route);
   assert.throws(() => parseRoute(new URL('https://example.test/?team=w1&member=a&member=b')), /incomplete|ambiguous/);
   assert.throws(() => parseRoute(new URL('https://example.test/?team=w1&member=')), /incomplete|ambiguous/);
+});
+
+test('Wiki page routes open either saved form and write the canonical address', () => {
+  const route = { kind: 'topic', id: 'topic-1', wiki: 'wiki-1', wikiPage: 'kp-1' };
+  const prefix = 'https://example.test/?topic=topic-1&wiki=wiki-1';
+  for (const key of ['page', 'wiki_page'])
+    assert.deepEqual(parseRoute(new URL(prefix + '&' + key + '=kp-1')), route);
+  assert.equal(routeHref(route), '?topic=topic-1&wiki=wiki-1&page=kp-1');
+  assert.throws(() => parseRoute(new URL(prefix + '&page=kp-1&wiki_page=kp-1')), /incomplete|ambiguous/);
 });
 
 test('Conversation links can open a member’s day at a named wait', () => {

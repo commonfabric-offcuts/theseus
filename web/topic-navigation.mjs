@@ -40,7 +40,13 @@ export const topicWikiTarget = (id, wiki = null, page = null) => ({
 export function routeKey(route) {
   const fields = {root:[],health:[],people:[],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
   const optional = (OPTIONAL[route?.kind] ?? []).filter(key=>key in route);
-  if (!fields || Object.keys(route).length !== fields.length + optional.length + 1 || ![...fields,...optional].every(key=>key === 'land' ? [true, 'dossier', 'waiting', 'question'].includes(route[key]) : validId(route[key]))) badRoute();
+  const validField = key => {
+    if (key === 'land') return [true, 'dossier', 'waiting', 'question'].includes(route[key]);
+    if (key === 'choice' && route.act === 'discussion-answer')
+      return validId(route.choice.slice(route.choice.indexOf(':') + 1));
+    return validId(route[key]);
+  };
+  if (!fields || Object.keys(route).length !== fields.length + optional.length + 1 || ![...fields,...optional].every(validField)) badRoute();
   if ('wikiPage' in route && (!route.wiki || !/^kp-.+$/u.test(route.wikiPage))) badRoute();
   if ('wiki' in route && !/^wiki-.+$/u.test(route.wiki)) badRoute();
   if ('knowledge' in route && (route.knowledge !== '1' || route.wiki)) badRoute();
@@ -393,6 +399,16 @@ function recoveredCard({ editor, attempts }) {
     !uploadWork(editor) && !currentImages(editor).length && !imageBarrier(editor);
 }
 
+// An image Theseus already holds (one the draft names, retained from it) loses nothing when the page leaves,
+// even while this page is still checking it; only an image still on its way to Theseus holds the press.
+export function writingImagesAttached(editors) {
+  return editors.every(editor =>
+    currentImages(editor).every(image =>
+      image.origin === 'retained-ref' ? editor.draft.attachments.some(ref => ref.id === image.retained_ref?.id) :
+      image.ready_descriptor && image.association?.cycle_id === editor.clientCycleId &&
+      editor.draft.attachments.some(ref => ref.id === image.association.media_id)));
+}
+
 export class TopicNavigation {
   constructor({ registry, topicId, current = topicId ? {kind:'topic',id:topicId} : {kind:'root'}, navigate, navigateTarget, beforeLeave, sending }) {
     Object.assign(this, { registry, topicId, current, navigate, navigateTarget, beforeLeave, sending }); this.serial = 0;
@@ -429,12 +445,7 @@ export class TopicNavigation {
     const sendGuard = () => {
       if (registry.hasInFlightSend || this.sending?.()) throw Error('Wait for the send to finish before changing topics.');
     };
-    // An image Theseus already holds (one the draft names, retained from it) loses nothing when the page leaves,
-    // even while this page is still checking it; only an image still on its way to Theseus holds the press.
-    const imagesAttached = () => editors.every(editor => currentImages(editor).every(image =>
-      image.origin === 'retained-ref' ? editor.draft.attachments.some(ref => ref.id === image.retained_ref?.id) :
-      image.ready_descriptor && image.association?.cycle_id === editor.clientCycleId &&
-      editor.draft.attachments.some(ref => ref.id === image.association.media_id)));
+    const imagesAttached = () => writingImagesAttached(editors);
     try {
       sendGuard();
       if (!imagesAttached()) throw Error('Stayed here: finish, retry, or remove the selected image before changing topics.');

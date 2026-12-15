@@ -64,9 +64,9 @@ import { TopicViews, followEdits } from './topic-views.mjs';
 import { visitNewFor, paintVisitNew } from './visit-new.mjs';
 import { captureArchivedNew } from './archive-new.mjs';
 import { resolveTopicLink, topicLinkNeedsLookup } from './topic-link-route.mjs';
-import { openingTopic, readTopicOpening } from './topic-opening.mjs';
+import { answerDismissalArgs, openingTopic, readTopicOpening } from './topic-opening.mjs';
 import { readBuildUnread } from './things-rail.mjs';
-import { readTopicList, readOutcomeUnread, TopicPages, WorkspacePages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, topicWikiTarget, isKnowledgeRoute, paintChanged, changedSince, firstActiveQuestionOf, questionOf as topicQuestionOf } from './topic-navigation.mjs';
+import { readTopicList, readOutcomeUnread, TopicPages, WorkspacePages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, topicWikiTarget, isKnowledgeRoute, paintChanged, changedSince, writingImagesAttached, firstActiveQuestionOf, questionOf as topicQuestionOf } from './topic-navigation.mjs';
 import { ImagePage } from './image-page.mjs';
 import { OnboardingPrompt } from './onboarding.mjs';
 import { OutcomeRail } from './outcomes.mjs';
@@ -90,7 +90,7 @@ import { railReadOrder } from './rail-read-order.mjs';
 import { Attention } from './attention.mjs';
 import { TopicStatePanel, activeAskFor, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
 import { paintTopicHeader } from './topic-header.mjs';
-import { TopicHeaderBar } from './topic-header-bar.mjs';
+import { answerCountWords, TopicHeaderBar } from './topic-header-bar.mjs';
 import { outcomeColors } from './outcome-colors.mjs';
 import { TopicSettings } from './topic-settings.mjs';
 import { repaintTimes, timeNode, watchDays } from './times.mjs';
@@ -197,7 +197,7 @@ import { showLine, showLineVisibility, lineText } from './lines.mjs';
 // Each page is one run of this module (in-place-navigation.mjs). A run that a
 // move in place has ended finds its own elements still, so work it had under
 // way lands there and never on the page that followed it.
-let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitle = null, mentionNotices = null, dossierTags = null, wikiFiling = null;
+let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitle = null, mentionNotices = null, dossierTags = null, wikiFiling = null, dossierLift = null;
 let notebookWindows = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
@@ -207,10 +207,10 @@ let topicKnowledge = null;
 let topicKnowledgeHost = null;
 let topicKnowledgeOpening = null;
 let pendingKnowledgeActions = null;
-let phoneTopicWaits = 0;
+let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.things?.links?.hasUnprotectedWriting);
@@ -3540,21 +3540,27 @@ function paintDataSubjectLinks(card, item) {
   }));
 }
 
-let wikiDiscussionOpening;
 async function openWikiDiscussion(subject, opener) {
-  const request = wikiDiscussionOpening = Symbol();
-  const here = () => wikiDiscussionOpening === request && !retired && topic?.id === subject.topicId && opener.isConnected;
-  const { destination } = checkedView(await api.view('knowledge_subject_destination', {
+  const arriving = beginWikiChoice();
+  const current = () => arriving() && topic?.id === subject.topicId;
+  const here = () => current() && opener.isConnected;
+  const { destination, label } = checkedView(await api.view('knowledge_subject_destination', {
     topic_id: subject.topicId, kind: subject.kind, ref: subject.ref,
   }, { readClass: 'foreground', whileBusy: here }), bootstrap.instance_id);
   if (!here()) return;
-  if (!destination) { stayedWhy('This discussion has no accessible Wiki page.'); return; }
-  const current = () => wikiDiscussionOpening === request && !retired && topic?.id === subject.topicId;
-  if (!current()) return;
+  if (!destination && subject.kind !== 'file') return stayedWhy('This discussion has no accessible Wiki page.');
   await showTopicKnowledge();
   if (!current()) return;
-  const frame = await topicKnowledge?.openWiki(destination.wiki);
-  if (current() && !await frame?.visitDiscussion(destination, subject)) stayedWhy('This Wiki discussion is no longer available.');
+  if (!topicKnowledge && !topicKnowledgeOpening) await showTopicKnowledge();
+  if (!current() || !topicKnowledge) return;
+  subject = { ...subject, label: subject.messageId ? label || subject.label : subject.label };
+  if (!destination) {
+    if (await topicKnowledge.openFileDiscussion(subject, current)) return true;
+  } else {
+    const frame = await topicKnowledge.openWiki(destination.wiki, null, false, current, false);
+    if (current() && await frame?.visitDiscussion(destination, subject, current)) return true;
+  }
+  if (current()) stayedWhy('This discussion is no longer available.');
 }
 
 const retiringWikiWriters = new Map();
@@ -3665,6 +3671,7 @@ function wikiDiscussionControls(current) {
       start();
     },
     changed: () => freshness?.request(),
+    seen: (topicId, item) => readThrough?.seenMessage(topicId, { id: item.id, seq: item.seq, revision: revisionOf(item) }),
     refreshCounts: () => {
       if (!current() || !freshness) return;
       freshness.invalidate('wiki_discussions', 0, true);
@@ -5212,8 +5219,13 @@ function topicWithWaitCounts(current) {
 function forYouDismissals() {
   // The document carries these across topic moves within the same reader binding.
   const key = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority]);
-  if (shell.forYouDismissals?.key !== key) shell.forYouDismissals = { key, items: new Map() };
+  if (shell.forYouDismissals?.key !== key) shell.forYouDismissals = { key, items: new Map(), answers: new Map() };
   return shell.forYouDismissals.items;
+}
+
+function dismissedForYouAnswers() {
+  forYouDismissals();
+  return shell.forYouDismissals.answers;
 }
 
 function topicForYouCount(record) {
@@ -5228,8 +5240,12 @@ function paintHeader(current) {
       revisionOfAsk: askRevision, dossierForAsk: askDossier, question: id => run(() => openDestination(topicTarget(current.id, id), current.title)),
       paintBar: (record, canDone) => {
         const waiting = topicForYouCount(record);
-        forYouWindow?.setTopic(record.id, record.title, waiting);
-        desktopTopicBar?.paintTopic(record, canDone, views?.dossierPaging?.agentAttention, waiting);
+        const paging = views?.dossierPaging;
+        topicAnswerCount = paging?.topicId === record.id ? paging.answerCount ?? 0 : 0;
+        forYouWindow?.setTopic(record.id, record.title, waiting, topicAnswerCount);
+        desktopTopicBar?.setAnswerCount(topicAnswerCount);
+        desktopTopicBar?.paintTopic(record, canDone, paging?.agentAttention, waiting);
+        desktopTopicBar?.setKnowledgeUnread(paging?.topicId === record.id ? paging.counts?.knowledge_unread ?? 0 : 0);
         phoneTopicWaits = waiting;
         paintPhoneForYou();
       } });
@@ -6360,8 +6376,12 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   const stack = remote ? stackMenuItems(remote.stack, () => {}) : stackFeed && !topicUnavailable && item.topic_id === topic?.id ? stackFeed.menuItems(item, { phone, reader: inReader, readerView: inReader ? reader : null, at: inReader ? anchor : null, sourceAnchor: anchor,
     rename: act => inReader ? run(() => leaveReaderForRename(presentation, act)) : act(),
     more: moves => anchor && openMessageMenu({ anchor, items: cardMenuActs(item, moves, anchor), label: 'Move or join', sheet: true }) }) : { first: [], last: [] };
-  const move = item.stack_position?.can_move || item.dossier?.can_move
-    ? [{ label: 'Move to topic…', glyph: 'movetopic', act: () => moveDossier(item.id, anchor) }] : [];
+  const move = [];
+  if (available && !ended && (remote || !topic?.archived) && (item.stack_position?.can_move || item.dossier?.can_move)) {
+    if (!item.whisper && !item.withheld) move.push({ label: 'Move dossier to a new topic', glyph: 'movetopic',
+      act: () => run(() => liftDossier(item, anchor)) });
+    move.push({ label: 'Move to topic…', glyph: 'movetopic', act: () => moveDossier(item.id, anchor) });
+  }
   const items = [];
   if (available && !ended && !item.removal && !item.withdrawal && !item.withheld && (remote || !topic?.archived)) {
     items.push(dossierReplyMenuItem(() => run(() => openDossierReply(item, anchor, presentation))));
@@ -6729,7 +6749,89 @@ function moveDossier(id, anchor) {
   });
 }
 
-function wikiFilingScope() {
+async function keepWritingBeforeDossierMove(owner) {
+  if (owner.hasInFlightSend) throw Error('Wait for the send to finish before moving the dossier.');
+  const drafts = [...owner.sessions.values()].map(({ editor }) => ({ editor, version: editor.localVersion, dirty: editor.dirty }));
+  const editors = drafts.map(({ editor }) => editor);
+  const keep = Error('Finish saving your writing and images before moving the dossier.');
+  await owner.keepEditorsLocal(editors);
+  if (!writingImagesAttached(editors)) throw keep;
+  const saved = await Promise.all(drafts.map(({ editor, dirty }) => dirty ? owner.flush(editor) : null));
+  if (owner.hasUnprotectedWriting || !writingImagesAttached(editors) || drafts.some(({ editor, version, dirty }, i) =>
+    editor.localVersion !== version || dirty && (editor.dirty || editor.ackVersion < version ||
+      saved[i] && (saved[i].status !== 'committed' || saved[i].recorded !== true)))) throw keep;
+}
+
+async function liftDossier(item, anchor) {
+  if (dossierLift?.open || item.topic_id !== topic?.id) return;
+  const source = topic, owner = registry, scope = topicWriteScope(), client = api;
+  if (!scope.current()) return;
+  const { openDossierLift, offerLiftUndo } = await import('./dossier-lift.mjs');
+  if (!scope.current() || dossierLift?.open) return;
+
+  const refresh = () => {
+    openDossiers?.invalidate();
+    freshness?.invalidate('dossier_move', 0, true);
+    freshness?.request();
+  };
+  const topicAt = result => ({ ...topicTarget(result.topic_id, result.root_id), land: 'dossier' });
+  dossierLift = openDossierLift({
+    anchor, messageId: item.id, rootId: item.stack_position?.root_id ?? item.dossier?.root_id ?? item.id,
+    topicId: source.id, oldTitle: source.title, ...scope, current: () => scope.current() && !shell.between,
+    actorName: displayActor, keepWriting: () => keepWritingBeforeDossierMove(owner),
+    moved: (request, result) => {
+      refresh();
+      const offerUndo = () => offerLiftUndo({
+        doc: document, oldTitle: source.title, binding: scope.binding, request, result,
+        send: async (envelope, signal) => {
+          const handles = shell.handles, activeApi = handles?.api ?? client;
+          if (shell.peopleFenced || activeApi.signedOut ||
+              (handles && (handles.bootstrap?.actor !== scope.binding.actorId ||
+                handles.bootstrap?.instance_id !== scope.binding.instanceId))) {
+            throw Object.assign(Error('Sign back in to undo this move.'), { code: 'LIFT_UNDO_UNAVAILABLE' });
+          }
+          try { await handles?.keepBeforeDossierMove?.(); }
+          catch (error) { throw Object.assign(Error('Finish saving your writing before retrying Undo.', { cause: error }), { code: 'LIFT_UNDO_WRITING' }); }
+          if (shell.peopleFenced || handles !== shell.handles || signal.aborted) throw Error('The page changed before Undo could be sent.');
+          return activeApi.command(envelope, { signal });
+        },
+        returned: undone => {
+          shell.topicChanged();
+          if (!retired) refresh();
+          if ([result.topic_id, source.id].includes(shell.route()?.id)) void shell.open(topicAt(undone), source.title);
+        },
+      });
+      const stop = shell.follow({
+        ready: handles => {
+          if (handles.topic?.id !== result.topic_id) return;
+          clearTimeout(wait);
+          stop();
+          offerUndo();
+        },
+        begin: (_rails, route) => {
+          if (route?.id === result.topic_id) return;
+          clearTimeout(wait);
+          stop();
+        },
+      });
+      // Starting the topic replaces the run's DOM. Give its new page the
+      // full Undo interval, or show Undo here if navigation was withheld.
+      const wait = setTimeout(() => {
+        if (!scope.current() || shell.between) return;
+        stop();
+        offerUndo();
+      }, 6000);
+      void shell.open(topicAt(result), request.args.new_topic.title).then(opened => {
+        if (opened || !scope.current() || shell.between) return;
+        clearTimeout(wait);
+        stop();
+        offerUndo();
+      });
+    },
+  });
+}
+
+function topicWriteScope() {
   const page = shell.page, owner = registry, authority = owner.runtime.current, client = api;
   const instanceId = bootstrap.instance_id;
   const current = () => !retired && !topicUnavailable && !outcomeReached && !shell.peopleFenced &&
@@ -6737,14 +6839,15 @@ function wikiFilingScope() {
     samePin(authority, owner.runtime.current);
   return {
     current, binding: { instanceId, authority, actorId: bootstrap.actor },
-    read: async (name, args) => checkedView(await client.view(name, args, { readClass: 'foreground', whileBusy: current }), instanceId),
-    send: request => client.command(request, { whileBusy: current }),
+    read: async (name, args, options) => checkedView(await client.view(name, args,
+      { readClass: 'foreground', whileBusy: current, ...options }), instanceId),
+    send: (request, signal) => client.command(request, { whileBusy: current, signal }),
   };
 }
 
 async function openWikiFilingFrom({ root, title, anchor, doneOnly = false }) {
   if (wikiFiling?.open) return;
-  const scope = wikiFilingScope();
+  const scope = topicWriteScope();
   if (!scope.current()) return;
   const { openWikiFiling } = await import('./wiki-filing.mjs');
   if (!scope.current() || wikiFiling?.open) return;
@@ -6753,7 +6856,7 @@ async function openWikiFilingFrom({ root, title, anchor, doneOnly = false }) {
 
 async function addDoneFiling({ notice, root, title, wikiOffer, current }) {
   if (bootstrap.actor_kind !== 'human') return;
-  const scope = wikiFilingScope();
+  const scope = topicWriteScope();
   const active = () => notice.isConnected && current() && scope.current();
   const read = () => scope.read('wiki_dossier_wikis', { message_id: root, done_only: true });
   try {
@@ -7444,14 +7547,24 @@ function validDossierCounts(answer, topicId) {
   if (answer.topic_id !== topicId || !Number.isSafeInteger(counts?.open) || counts.open < 0 ||
       (counts.open_dossiers !== undefined &&
         (!Number.isSafeInteger(counts.open_dossiers) || counts.open_dossiers < counts.open)) ||
-      !Number.isSafeInteger(counts.archived) || counts.archived < 0) throw Error('The dossier counts could not be confirmed.');
+      !Number.isSafeInteger(counts.archived) || counts.archived < 0 ||
+      (counts.knowledge_unread !== undefined &&
+        (!Number.isSafeInteger(counts.knowledge_unread) || counts.knowledge_unread < 0)) ||
+      (counts.answer_count !== undefined &&
+        (!Number.isSafeInteger(counts.answer_count) || counts.answer_count < 0)))
+    throw Error('The dossier counts could not be confirmed.');
   return counts;
 }
-function paintDossierCounts(answer, paging) {
+function paintDossierCounts(answer, paging, updateAnswers = true) {
   const counts = validDossierCounts(answer, paging.topicId);
   if (answer.commit_seq < paging.countAt) return;
   paging.countAt = answer.commit_seq;
   paging.counts = counts;
+  desktopTopicBar?.setKnowledgeUnread(counts.knowledge_unread ?? 0);
+  if (updateAnswers) {
+    paging.answerCount = counts.answer_count ?? 0;
+    if (topic && topicAnswerCount !== paging.answerCount) paintHeader(topic);
+  }
   paintAgentAttention(counts, paging, answer.commit_seq);
   openDossiers?.setCount(counts.open_dossiers ?? counts.open, answer.commit_seq);
   stackFeed?.shelf?.setDossierCount(counts.archived);
@@ -7550,7 +7663,8 @@ function refreshDossierCounts(scopeOnly = false) {
       paging.countReadingWindow = JSON.stringify(scope);
       try {
         const answer = checkedView(await registry.cleanup.list(options =>
-          api.view('topic_dossier_counts', { topic_id: paging.topicId, ...(scope && { window: scope }) }, options)), bootstrap.instance_id);
+          api.view('topic_dossier_counts', { topic_id: paging.topicId, ...(scope && { window: scope }),
+            ...answerDismissalArgs(bootstrap, shell.forYouDismissals) }, options)), bootstrap.instance_id);
         if (!openDossierPage(paging, access)) return;
         keepListAnchor(() => {
           paintDossierCounts(answer, paging);
@@ -7613,7 +7727,7 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
     paging.topicVersion = page.relevant_versions.topic;
   }
   if (!recovering) paging.cursor = cursor;
-  paintDossierCounts(page, paging);
+  paintDossierCounts(page, paging, initial);
   paintViews('messages');
   if (paging.hasEvicted) refreshDossierCounts(true);
   return true;
@@ -7879,6 +7993,8 @@ async function readOpenDossiers(args, current, tag) {
           !(row.placement.through === null || Number.isSafeInteger(row.placement.through) && row.placement.through >= 0) ||
           !Number.isFinite(row.placement.order_key) || typeof row.placement.aside_keep !== 'boolean' ||
           !Number.isSafeInteger(row.placement.aside_revision) || row.placement.aside_revision < 0 ||
+          row.placement.place_revision !== undefined &&
+            (!Number.isSafeInteger(row.placement.place_revision) || row.placement.place_revision < 0) ||
           !Number.isSafeInteger(row.placement.trash_revision) || row.placement.trash_revision < 0)) ||
         !(row.kind === null || typeof row.kind === 'string') || !(row.stage === null || typeof row.stage === 'string')) ||
       new Set(answer.items.map(row => row.root_id)).size !== answer.items.length)
@@ -7961,7 +8077,7 @@ function placeOpenDossier(projection, row, { unread = false, undo } = {}) {
     let refused = false, cancelFlight, returnLanding;
     roster.placements.set(root, local);
     roster.paint();
-    const done = feed.placeRailDossier(item, args);
+    const done = feed.placeRailDossier(item, args, !undo && returning ? before.place_revision : undefined);
     if (departure) shelf.fly(departure, root, row);
     if (!undo && !returning) {
       row.focus({ preventScroll: true });
@@ -8020,7 +8136,7 @@ function landKeptDossier(projection, row, unread = false) {
   return placeOpenDossier(projection, row, { unread });
 }
 
-function openKeptDossierMenu(item, projection, row, at) {
+function openKeptDossierMenu(item, projection, row, at, moveItems) {
   const { id, topic_id } = item, title = projection.title, roster = openDossiers;
   const showUndo = (words, undo) => {
     if (openDossiers === roster) showOpenDossierUndo(words, undo, title);
@@ -8029,6 +8145,7 @@ function openKeptDossierMenu(item, projection, row, at) {
     ...(!item.removal && !item.withdrawal && coverWritingAvailable(topic_id)
       ? [dossierReplyMenuItem(() => run(() => openDossierReply(item, row)))] : []),
     { label: 'Back to the feed', glyph: 'back', act: () => run(() => landKeptDossier(projection, row)) },
+    ...moveItems,
     ...(projection.starred ? [{ label: 'Unstar', glyph: 'star', act: async () => {
       const undo = await unstarOpenDossier(id, row);
       const action = item.stack_position.aside_keep || stackFeed?.dossierInFeed(id) ? 'Unstarred' : 'Unstarred and archived';
@@ -8046,17 +8163,17 @@ function openKeptDossierMenu(item, projection, row, at) {
   return openMessageMenu({ anchor: row, at, items: items.filter(Boolean), label: 'Kept dossier', sheet: true, selectRow: false });
 }
 
-async function menuOpenDossier(root, row, at, current, projection) {
+async function menuOpenDossier(root, row, at, current, projection, moveItems) {
   if (projection?.kept === true) {
     const item = await readKeptDossierRoot(root, current);
     const position = item?.stack_position;
-    if (position?.below && (position.aside_keep || position.starred?.length)) return openKeptDossierMenu(item, projection, row, at);
+    if (position?.below && (position.aside_keep || position.starred?.length)) return openKeptDossierMenu(item, projection, row, at, moveItems());
     if (item) openDossiers?.invalidate();
     return null;
   }
   if (!views.messages.has(root)) await loadDossierMembers(root, null, null, current);
   const item = current() && views.messages.get(root);
-  if (item?.stack_position?.root_id === root) return openFeedDossierMenu(item, row, [], at);
+  if (item?.stack_position?.root_id === root) return openFeedDossierMenu(item, row, moveItems(), at);
 }
 function dossierPlace() {
   const topicId = topic.id, key = JSON.stringify(['theseus.topicPlace', bootstrap.instance_id, bootstrap.actor, topicId]);
@@ -8306,6 +8423,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     closeTopicAgents(false, true);
     closeTopicKnowledge(true);
     wikiFiling?.close();
+    dossierLift?.close();
     desktopTopicBar?.setAvailable(false);
     topicUnavailable = true; ++listAccessEpoch;
     imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
@@ -8504,7 +8622,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     fileChange: (id, seq) => {
       shell.filesChanged(id, seq);
       if (id === topic.id) topicSharedLinks?.refresh();
-      topicKnowledge?.wikiFrame?.discussions?.refreshFilesFrom(id);
+      topicKnowledge?.activeDiscussions?.refreshFilesFrom(id);
     },
     messageChange: (id, seq) => shell.messageEdited(id, seq),
     fileWorkspaceChange: (id, seq) => shell.fileWorkspaceChanged(id, seq),
@@ -8514,8 +8632,16 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     actorRead: cursor => shell.fileChangesRead(cursor),
     actorChanges: items => {
       messageWindows?.cross?.changed(items);
-      const discussions = topicKnowledge?.wikiFrame?.discussions;
-      if (items.some(item => discussions?.affects(item))) freshness.invalidate('wiki_discussions', 0, true);
+      const discussions = topicKnowledge?.activeDiscussions;
+      const discussionChange = items.some(item =>
+        ['delivery', 'whisper', 'withdrawal', 'removal'].includes(item.resource_kind));
+      if (discussionChange || items.some(item => discussions?.affects(item))) {
+        if (topicKnowledge) freshness.invalidate('wiki_discussions', 0, true);
+      }
+      // A linked Wiki page's reply can be delivered in another topic. Its
+      // personal arrival also refreshes the Knowledge tab when it is closed.
+      if (discussionChange && (topicKnowledge || views?.dossierPaging?.counts?.knowledge_unread ||
+          items.some(item => item.resource_kind === 'delivery' && item.version === 1))) refreshDossierCounts();
       const linked = items.filter(item => item.resource_kind === 'workspace' ||
         item.resource_kind === 'linked_knowledge' && item.resource_id === topic?.workspace_id);
       if (!linked.length) return;
@@ -8543,7 +8669,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       }
       return [
         ...(item.resource_kind === 'workspace' ? [{ key: 'workspace_members', version: item.version }] : []),
-        ...(item.resource_kind === 'topic' && (topicKnowledge?.wikiFrame?.pageId || topicKnowledge?.wikiFrame?.researchHome)
+        ...(item.resource_kind === 'topic' && topicKnowledge
           ? [{ key: 'wiki_discussions', version: item.seq }] : []),
         ...views.keys(item),
       ];
@@ -8559,7 +8685,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     refresh: async (key, version, read, current) => {
       if (key === 'knowledge') { await topicKnowledge?.reread(read); return true; }
       if (key === 'knowledge_card') { await topicKnowledge?.rereadCard(read); return true; }
-      if (key === 'wiki_discussions') { await topicKnowledge?.wikiFrame?.refreshDiscussions(read); return true; }
+      if (key === 'wiki_discussions') { await topicKnowledge?.refreshDiscussions(read); return true; }
       if (key === 'actors') {
         if (version > 0) {
           // An actor change can affect the enabled roster without a team or topic edit.
@@ -8733,7 +8859,7 @@ const unheard = heard(settleOwed);
 function reached() {
   if (api?.peopleChecking) return;
   registry?.resumeHeld();
-  topicKnowledge?.wikiFrame?.discussions?.resume();
+  topicKnowledge?.activeDiscussions?.resume();
   for (const writer of retiringWikiWriters.keys()) void keepRetiringWikiWriter(writer);
 }
 // A restarted server (every deploy) refuses this page's session. The page
@@ -9131,7 +9257,7 @@ async function initialize() {
     return;
   }
   // A message's link names the message to open once the page is up (docs/links.md).
-  const anchored = route.kind === 'topic' ? route.message ?? null : null;
+  const anchored = route.kind === 'topic' && route.act !== 'discussion-answer' ? route.message ?? null : null;
   const anchoredLand = route.land, anchoredDossier = anchoredLand === 'dossier';
   const menuArrival = route.act ? { ...route } : null;
   const openingMessageLink = Boolean(anchored && !anchoredLand && !menuArrival);
@@ -9168,7 +9294,7 @@ async function initialize() {
   }
   // The saved feed position precedes topic, messages and Notebook startup reads.
   const preparedSnapshot = openingId === topicId && !notebookReturning() ? await preparedOpening?.snapshot(bootstrap) : null;
-  const opening = preparedSnapshot === undefined ? await readTopicOpening(api, bootstrap, topicId) : preparedSnapshot;
+  const opening = preparedSnapshot === undefined ? await readTopicOpening(api, bootstrap, topicId, undefined, shell.forYouDismissals) : preparedSnapshot;
   if (!opening && openingBackground) { openingBackground.release(); openingBackground = null; }
   if (retired) return;
   const latestContentCommit = () => live?.browserVersions?.content ?? live?.seq ?? 0;
@@ -9251,6 +9377,9 @@ async function initialize() {
     views.messageTarget = result.summary.latest_message_id;
     openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierWait,
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
+      mayMove: () => canReadOpenDossiers() && !shell.peopleFenced && !holdCardReplyRestores,
+      planMove: (rows, way) => stackFeed?.planRailMove(rows, way) ?? { reason: 'The feed is still loading' },
+      writeMove: (plan, way) => stackFeed?.moveFromRail(plan, way),
       tearLayer: $('message-windows'), openWindow: openDockDossierWindow,
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
       currentChanged: root => forYouWindow?.setCurrent(root),
@@ -9260,8 +9389,8 @@ async function initialize() {
         const focus = feedOf().focusAfterDossier(root, undefined, false);
         return () => { panes.things?.leave(); focus(); };
       },
-      undo: atHeading => {
-        const undone = atHeading ? stackFeed?.undo() :
+      undo: (atHeading, atDockRow) => {
+        const undone = atHeading ? stackFeed?.undo() : (atDockRow && stackFeed?.undoBatch('dock-move')) ||
           stackFeed?.undoBatch('rail-dossier-shortcut') || stackFeed?.undoBatch('kept-dossier');
         if (!undone) return false;
         openDossiers.dismissUndo();
@@ -9340,7 +9469,7 @@ async function initialize() {
       messageAnswer = opening.feed;
       openTiming?.burstAnswered();
     } else [messageAnswer, memoryAnswer, , workspace, , outcomeMembers] = await Promise.all([
-      (dossierPaging ? api.view('topic_dossiers', { topic_id: topicId }) :
+      (dossierPaging ? api.view('topic_dossiers', { topic_id: topicId, ...answerDismissalArgs(bootstrap, shell.forYouDismissals) }) :
         api.view('topic_messages', { topic_id: topicId, audience: 'all', direction: 'before', limit: 30 }))
         .then(answer => checkedView(answer, bootstrap.instance_id)),
       api.view('memory_items', { owner_scope: views.scope, limit: 20 }).then(answer => checkedView(answer, bootstrap.instance_id)),
@@ -9427,7 +9556,7 @@ async function initialize() {
       if (!panel) return false;
       return await run(() => {
         const shown = topicWaitFeedback(document, topicWithWaitCounts(topic), bootstrap.actor, askRevision, askDossier);
-        panel.setTopic(shown.id, shown.title, topicForYouCount(shown));
+        panel.setTopic(shown.id, shown.title, topicForYouCount(shown), topicAnswerCount);
         return panel.openTopic(opener);
       }) === true;
     } : null,
@@ -10097,7 +10226,16 @@ async function initialize() {
     return api.command({ v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'topic.read_through',
       target: { topic_id: topicId }, expected: { authority: { authority_id, authority_epoch } },
       args: sightingArgs(from, seq, versions) }).then(receipt => {
-      if (receipt?.result?.acknowledged > 0) refreshOpeningUnread(receipt);
+      if (receipt?.result?.acknowledged > 0) {
+        refreshOpeningUnread(receipt);
+        if (receipt.result.topic_id === topic?.id || topicKnowledge) {
+          if (views?.dossierPaging?.counts?.knowledge_unread || topicKnowledge) refreshDossierCounts();
+          if (topicKnowledge && freshness) {
+            freshness.invalidate('wiki_discussions', 0, true);
+            void freshness.request({ changes: false });
+          }
+        }
+      }
       return receipt;
     });
   } });
@@ -10111,14 +10249,14 @@ async function initialize() {
   window.addEventListener('focus', notePageRead);
   topicNavigation = new TopicNavigation({ registry, current: route,
     beforeLeave: async (...args) => {
-      if (topicKnowledge?.wikiFrame?.discussions?.canLeave() === false)
+      if (topicKnowledge?.canLeave() === false)
         throw Error('Keep your Wiki reply open until your writing and images are saved.');
       if (retiringWikiWriters.size &&
           (await Promise.all([...retiringWikiWriters.keys()].map(keepRetiringWikiWriter))).some(saved => !saved))
         throw Error('Keep this page open until your Wiki reply can be saved.');
       return keepNotebookRenames(...args);
     },
-    sending: () => retiringWikiWriters.size > 0 || topicKnowledge?.wikiFrame?.discussions?.unprotected,
+    sending: () => retiringWikiWriters.size > 0 || topicKnowledge?.activeDiscussions?.unprotected,
     navigateTarget: (target, still, title, started, opening) =>
       navigateDestination(target, still, title, started, opening, () => marks.leave()) });
   const place = dossierPaging ? dossierPlace() : null;
@@ -10207,7 +10345,7 @@ async function initialize() {
     load: dossierPaging ? loadEarlierDossiers : loadOlderMessages, failed });
   window.addEventListener('beforeunload', () => marks.leave());
   shell.guard(() => registry.hasUnprotectedWriting || coverAsks.unprotected ||
-    topicKnowledge?.wikiFrame?.discussions?.unprotected || retiringWikiWriters.size > 0);
+    topicKnowledge?.activeDiscussions?.unprotected || retiringWikiWriters.size > 0);
   shell.guard(() => topicAgents?.day?.inlineSetup?.holdsRetirement() || topicAgents?.cards?.holdsRetirement());
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
   window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal?.close(); revokeMedia(); messageEdit?.writing?.close(); });
@@ -10320,8 +10458,8 @@ async function initialize() {
     readingNavigation: () => releaseTopArrivals(),
     // The rail's Starred takes a star off (stack-feed.mjs); its Notebook section starts the topic's pages and the outcome's.
     unstar: star => stackFeed?.unstar(star), undoFeed: () => stackFeed?.undo(),
+    keepBeforeDossierMove: () => keepWritingBeforeDossierMove(registry),
     dossierInFeed: root => stackFeed?.dossierInFeed(root) ?? false,
-    moveRailDossier: (root, way, neighbors) => stackFeed?.moveFromRail(root, way, neighbors),
     undoRailDossier: report => {
       const undone = stackFeed?.undoRailDossier(report);
       if (undone) openDossiers?.dismissUndo();
@@ -10483,6 +10621,11 @@ async function initialize() {
   if (pageAnchor && !pageAnchor.revision && !showNoteFirst) showArrivingNote();
   if (openingMessageLink || !holdCardReplyRestores) finishWritingArrival();
   if (['topic-rename', 'topic-settings'].includes(route.act) && consumeMenuRoute(route)) run(() => runTopicMenuAction(topic, route.act.slice(6)));
+  if (route.act === 'discussion-answer' && consumeMenuRoute(route)) run(async () => {
+    const split = route.choice.indexOf(':');
+    await openWikiDiscussion({ kind: route.choice.slice(0, split), ref: route.choice.slice(split + 1),
+      topicId: route.id, messageId: route.message }, $('main'));
+  });
   if (route.act === 'wiki-tonight' && consumeMenuRoute(route)) run(async () => {
     const { wiki } = await knowledgeControls(() => topic?.id === route.id && !retired)
       .read('knowledge_wiki', { wiki_id: route.choice });
@@ -11569,6 +11712,19 @@ async function initializePeopleAdminPage({ person }) {
   document.body.dataset.ready = 'true';
 }
 
+function agentCardMessageActions(workspace, current, topicId = null) {
+  const reply = (item, opener, answered) => run(() => item.topic_id === topic?.id
+    ? replyToChoice(item.wait, opener, answered)
+    : openDestination({ ...topicTarget(item.topic_id, item.message_id), land: 'question' }, item.topic_title, opener));
+  return {
+    topicId, current, reply,
+    openForYou: opener => run(async () => {
+      const panel = await openForYouWindow({ teamWorkspace: workspace });
+      if (current() && opener.isConnected) return panel?.openOutcome(opener);
+    }),
+  };
+}
+
 async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(route))) {
   status('');
   drawFeed(false, 'topic-pending', 'inline-composer', 'topic-navigation');
@@ -11595,7 +11751,16 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
     return;
   }
   if (!current()) return;
-  const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor,
+  const messageActions = agentCardMessageActions(route.id, current);
+  const refreshAnswers = () => forYouWindow?.refresh(0);
+  const authority = () => bootstrap.authority;
+  reactions = new Reactions({
+    api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, doc: document, authority, current,
+    recorded: refreshAnswers, resolved: refreshAnswers,
+  });
+  const choices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority, current, refresh: refreshAnswers });
+  configureAskChoices(() => choices);
+  const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor, messageActions,
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
     readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source)).blob,
     read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });
@@ -11663,7 +11828,7 @@ async function paintClosedWikiAddress(host, current = () => !retired) {
 
 async function openWikiAddress(route, current, access = null, explicit = false) {
   if (!current() || api.signedOut || shell.peopleFenced || authorityReviewPending() ||
-      topicKnowledge?.wikiFrame?.discussions?.canLeave() === false) return false;
+      topicKnowledge?.canLeave() === false) return false;
   const state = route.wiki ? access ?? await readWikiAddress(route) : null;
   if (!current()) return false;
   if (reader?.dialog.open) {
@@ -11677,6 +11842,7 @@ async function openWikiAddress(route, current, access = null, explicit = false) 
   const knowledge = topicKnowledge;
   const attached = () => current() && topicKnowledge === knowledge && knowledge?.active();
   if (!attached()) return false;
+  if (knowledge.fileDiscussions && (!await knowledge.closeFileDiscussion() || !attached())) return false;
   if (state === 'closed') {
     if (!await knowledge.showClosedWikiAddress(paintClosedWikiAddress, attached)) return false;
   } else if (!route.wiki) {
@@ -11708,7 +11874,7 @@ async function openWikiAddress(route, current, access = null, explicit = false) 
 }
 
 function closeTopicKnowledge(force = false) {
-  if (!force && topicKnowledge?.wikiFrame?.discussions?.canLeave() === false) return false;
+  if (!force && topicKnowledge?.canLeave() === false) return false;
   topicKnowledgeOpening = null;
   const host = topicKnowledgeHost;
   if (!host) return true;
@@ -12142,7 +12308,9 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source)).blob,
     read: readTopicAgentCard,
   };
-  const cards = showing.cards = new CardViews({ host: list, ...cardOptions });
+  const cards = showing.cards = new CardViews({
+    host: list, ...cardOptions, messageActions: agentCardMessageActions(workspace, current, topicId),
+  });
   const startAction = () => {
     showing.memberRequest = null;
     showing.dayFailure?.remove();
@@ -12513,9 +12681,9 @@ function fenceForYou() {
   if (chip) chip.hidden = true;
 }
 
-function phoneSheetAvailable() {
+function phoneSheetAvailable(allowLoading = false) {
   const panel = forYouWindow;
-  return panel?.available() && panel.loadedWorkspace !== undefined && !panel.fenced && !panel.readFailed &&
+  return panel?.available() && (allowLoading || panel.loadedWorkspace !== undefined) && !panel.fenced && !panel.readFailed &&
     typeof window.HTMLDialogElement?.prototype.showModal === 'function';
 }
 
@@ -12523,9 +12691,9 @@ function paintPhoneForYou() {
   const chip = $('phone-for-you');
   if (!imageWindowsCurrent() || bootstrap.actor_kind !== 'human' || !chip?.onclick) return;
   const count = phoneTopicWaits;
-  const sheetAvailable = phoneSheetAvailable();
+  const sheetAvailable = phoneSheetAvailable(Boolean(topicAnswerCount));
   const checking = sheetAvailable && forYouWindow.hasChecking;
-  chip.hidden = count === 0 && !checking;
+  chip.hidden = count === 0 && !checking && !topicAnswerCount;
   if (sheetAvailable) {
     if (!chip.hasAttribute('aria-haspopup')) {
       chip.setAttribute('aria-haspopup', 'dialog');
@@ -12538,7 +12706,12 @@ function paintPhoneForYou() {
   }
   const tally = chip.querySelector('.for-you-chip-count');
   const number = count ? String(count) : '';
-  const name = count ? `For you · ${count}` : 'For you';
+  const answerWords = answerCountWords(topicAnswerCount, count);
+  const name = topicAnswerCount ? (count ? `${count} for you${answerWords}` : answerWords)
+    : count ? `For you · ${count}` : 'For you';
+  chip.toggleAttribute('data-answer-only', !count && topicAnswerCount > 0);
+  const answerTally = chip.querySelector('.for-you-answer-count');
+  if (answerTally.textContent !== answerWords) answerTally.textContent = answerWords;
   if (tally.textContent !== number) tally.textContent = number;
   if (chip.getAttribute('aria-label') !== name) chip.setAttribute('aria-label', name);
   forYouWindow?.paintChipArrival(tally, count);
@@ -12546,13 +12719,14 @@ function paintPhoneForYou() {
 
 async function openPhoneForYou(opener) {
   const record = topic, landing = landingSerial;
-  if (!record || (!phoneTopicWaits && !forYouWindow?.hasChecking)) return;
+  if (!record || (!phoneTopicWaits && !topicAnswerCount && !forYouWindow?.hasChecking)) return;
   const current = () => imageWindowsCurrent() && landingSerial === landing && topic?.id === record.id && opener.isConnected;
   if (!current()) return;
-  const panel = forYouWindow;
-  if (phoneSheetAvailable()) {
+  const panel = forYouWindow ?? (topicAnswerCount ? await openForYouWindow() : null);
+  if (!current()) return;
+  if (phoneSheetAvailable(Boolean(topicAnswerCount))) {
     const opened = await run(() => {
-      panel.setTopic(record.id, record.title, phoneTopicWaits);
+      panel.setTopic(record.id, record.title, phoneTopicWaits, topicAnswerCount);
       return panel.openTopic(opener);
     });
     if (opened || !current()) return;
@@ -12560,9 +12734,10 @@ async function openPhoneForYou(opener) {
   if (phoneTopicWaits) return desktopTopicBar.jumpToWait();
 }
 
-async function openForYouWindow() {
+async function openForYouWindow({ teamWorkspace = null } = {}) {
   const current = () => imageWindowsCurrent() && !outcomeReached && !freshness?.stopped && shell.page === thisRun;
-  if (!forYouViewport()?.matches || !current()) return;
+  const team = teamWorkspace && shell.route()?.kind === 'team' && shell.route().id === teamWorkspace;
+  if (bootstrap.actor_kind !== 'human' || !(team || forYouViewport()?.matches) || !current()) return;
   if (forYouWindow) return forYouWindow;
   const { ForYouWindow } = await import('./for-you-window.mjs');
   if (!current()) return;
@@ -12573,7 +12748,7 @@ async function openForYouWindow() {
   }), bootstrap.instance_id);
   const sourceOf = item => item.wait.ask_id ?? item.wait.message_id;
   const route = shell.route();
-  const workspace = topic?.workspace_id ?? (route?.kind === 'workspace' ? route.id : null);
+  const workspace = topic?.workspace_id ?? (team ? teamWorkspace : route?.kind === 'workspace' ? route.id : null);
   const openWait = (item, opener) => openDestination({
     ...topicTarget(item.topic_id, sourceOf(item)), land: item.wait.ask_id ? 'question' : true,
   }, item.title, opener);
@@ -12589,10 +12764,41 @@ async function openForYouWindow() {
   };
   let readingFrame;
   forYouWindow = new ForYouWindow({
-    layer, workspace, phoneChip: topic ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou, live, current, reader: bootstrap.actor,
+    layer, workspace, phoneChip: topic || team ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou,
+    live, current, reader: bootstrap.actor,
     heightKey: 'theseus-for-you-height:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]),
     nameOf: displayActor, colorOf: colorShown, notice: status,
-    dismissed: forYouDismissals(),
+    dismissed: forYouDismissals(), dismissedAnswers: dismissedForYouAnswers(),
+    answerDismissed: () => { if (topic) refreshDossierCounts(); },
+    openAnswer: async (item, opener) => {
+      if (forYouWindow?.sheet?.open && !await forYouWindow.closeSheet()) return;
+      if (forYouWindow?.frame && !forYouWindow.frame.panel.hidden && !await forYouWindow.close()) return;
+      if (topic?.id !== item.topic_id) {
+        return openDestination({ kind: 'topic', id: item.topic_id, message: item.message_id,
+          act: 'discussion-answer', choice: item.kind + ':' + item.ref }, item.topic_title, opener);
+      }
+      // Saving a draft can remove the answer row that supplied the button.
+      return openWikiDiscussion({ kind: item.kind, ref: item.ref, topicId: item.topic_id,
+        label: item.label, messageId: item.message_id }, opener.isConnected ? opener : $('main'));
+    },
+    thumbAnswer: async item => {
+      const source = await read('source', { source_ref: { kind: 'message', id: item.message_id } }, null, true, current);
+      if (!current() || source.topic_id !== item.topic_id || source.withheld || source.removal || source.withdrawal ||
+          revisionOf(source) !== item.revision) return false;
+      const args = { thumbed: true };
+      const expected = { thumb_revision: source.reactions?.thumb_revision ?? 0, message_revision: item.revision };
+      const receipt = reactions
+        ? await reactions.send('message.thumb', { id: item.message_id, revision: item.revision }, args, expected)
+        : await pipelineSend('message.thumb', { message_id: item.message_id }, args, expected);
+      if (receipt?.status === 'committed' && topic) refreshDossierCounts();
+      return receipt?.status === 'committed';
+    },
+    replyToAnswer: async (item, host, opener) => {
+      if (!topic) return openDestination({ kind: 'topic', id: item.topic_id, message: item.message_id,
+        land: true, act: 'ui', choice: 'reply' }, item.topic_title, opener);
+      return openScopedCardReply(item.message_id, item.topic_id, item.workspace_id, host, opener, current);
+    },
+    keepAnswerReply: item => !cardReplies?.shown(item.message_id) || cardReplies.close(item.message_id, { focus: false }),
     dismissalChanged: item => {
       if (current() && item.topic_id === topic?.id) paintHeader(topic);
     },
@@ -12733,9 +12939,9 @@ async function openForYouWindow() {
   });
   stopForYouActivation?.();
   stopForYouActivation = null;
-  if (topic) forYouWindow.setTopic(topic.id, topic.title, phoneTopicWaits);
+  if (topic) forYouWindow.setTopic(topic.id, topic.title, phoneTopicWaits, topicAnswerCount);
   forYouWindow.setCurrent(openDossiers?.current);
-  forYouWindow.refresh(0);
+  if (!team) forYouWindow.refresh(0);
   window.addEventListener('pagehide', () => forYouWindow?.dispose(), { once: true });
   return forYouWindow;
 }

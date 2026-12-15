@@ -1,6 +1,6 @@
 import { glyph } from './glyphs.mjs';
 import { placeLink } from './links.mjs';
-import { copyText, openMessageMenu } from './message-menu.mjs';
+import { copyText } from './message-menu.mjs';
 import { parseRoute, routeKey, topicWikiTarget } from './topic-navigation.mjs';
 
 export async function readWikiLink(route, read) {
@@ -44,10 +44,9 @@ export function paintWikiLinkNotice(host, wikiName = null, openHome = null) {
   host.replaceChildren(panel);
 }
 
-export function wikiLinkTools(frame, page = null) {
+export function wikiLinkTools(frame, trigger, page) {
   const doc = frame.doc, win = doc.defaultView;
   const label = page ? 'Copy link to this page' : 'Copy link to this wiki';
-  const actions = page ? 'Page actions' : 'Wiki actions';
   const url = () => placeLink(topicWikiTarget(frame.wiki.topic_id, frame.wiki.id, page?.id));
   const tools = frame.node('div', 'wiki-links-tools');
   const notice = frame.node('span', 'wiki-copy-notice');
@@ -77,16 +76,10 @@ export function wikiLinkTools(frame, page = null) {
   link.setAttribute('aria-label', label);
   link.title = label;
   link.append(glyph('link', doc, 18));
-  const more = frame.button('⋯', () => {
-    const phone = win.matchMedia('(max-width: 760px), (pointer: coarse)').matches;
-    const items = [];
-    if (phone && typeof win.navigator.share === 'function') items.push({ label: 'Share…', glyph: 'link', act: share });
-    items.push({ label: 'Copy link', glyph: 'copy', act: copy });
-    openMessageMenu({ anchor: more, label: actions, fit: true, selectRow: false, sheet: phone,
-      items, doc, win });
-  }, 'wiki-link-tool wiki-link-more');
-  more.setAttribute('aria-label', actions);
-  more.setAttribute('aria-haspopup', 'menu');
-  tools.append(link, more, notice);
-  return tools;
+  tools.append(link, trigger, notice);
+  const items = phone => [
+    ...(phone && typeof win.navigator.share === 'function' ? [{ label: 'Share…', glyph: 'link', act: share }] : []),
+    { label: 'Copy link', glyph: 'copy', act: copy },
+  ];
+  return { tools, items };
 }

@@ -47,7 +47,7 @@ try {
     await frame.getByRole('link', { name: pageName, exact: true }).click();
     await frame.getByRole('tab', { name: 'About', exact: true }).click();
     const prose = frame.locator('.wiki-section-prose');
-    const button = prose.getByRole('button', { name: 'Discuss ' + field, exact: true });
+    const button = prose.locator('[data-subject="fact:' + factId + '"]');
     const rejectReply = async route => {
       const { name, args } = route.request().postDataJSON();
       if (name === 'editor_state' && args.source_ref?.kind === 'fact' && args.source_ref.id === factId) {
@@ -105,7 +105,10 @@ try {
     await page.evaluate(() => document.removeEventListener('click', window.keepPress, true));
     const words = await list.innerText();
     assert.ok(words.indexOf(reply) < words.indexOf(nested));
-    assert.equal(await button.textContent(), '💬 1');
+    const total = topic === 't1' ? 6 : 5;
+    await page.waitForFunction(({ control, total }) =>
+      control.textContent === '💬 ' + total || control.getAttribute('aria-label')?.includes(', ' + total + ' messages,'),
+      { control: await button.elementHandle(), total });
     assert.equal(await composer.evaluate((element, before) => element === before, original), true);
     assert.equal(await composer.inputValue(), writing);
     await composer.fill('');

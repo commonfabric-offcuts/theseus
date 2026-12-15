@@ -3,9 +3,9 @@ import { tabStops } from './topic-settings.mjs';
 import { TopicPages, listArgs } from './topic-navigation.mjs';
 import { book, scopeOf, arrangeItems } from './outline-order.mjs';
 
-export function moveEnvelope({ instanceId, authority, root, source, revision, destination, operationId }) {
+export function moveEnvelope({ instanceId, authority, root, source, revision, destination, operationId, args = { topic_id: destination } }) {
   return { v: 1, instance_id: instanceId, operation_id: operationId, kind: 'stack.move', target: { message_id: root },
-    expected: { authority: { authority_id: authority.authority_id, authority_epoch: authority.authority_epoch }, source_topic_id: source, move_revision: revision }, args: { topic_id: destination } };
+    expected: { authority: { authority_id: authority.authority_id, authority_epoch: authority.authority_epoch }, source_topic_id: source, move_revision: revision }, args };
 }
 
 export function openDossierMove({ anchor, messageId, read, send, binding, moved, apart = true, doc = document, win = window }) {
