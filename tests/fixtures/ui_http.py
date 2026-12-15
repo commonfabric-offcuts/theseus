@@ -1332,8 +1332,16 @@ def main():
                         answer = setup(command, on_team("wiki-first-tab"), mode=mode, file_source=file_source)
                     elif "--wiki-first-tab-fixture" in sys.argv and request["method"] == "wiki_first_tab_add":
                         from fixtures.wiki_timeline_1012 import add_fact
-                        answer = add_fact(command, request["page"], "first-tab-refresh",
-                                          "Tide gauge calibrated", request["day"])
+                        answer = add_fact(command, request["page"], request.get("key", "first-tab-refresh"),
+                                          request.get("words", "Tide gauge calibrated"), request["day"])
+                    elif "--wiki-first-tab-fixture" in sys.argv and request["method"] == "wiki_first_tab_add_view":
+                        from fixtures.wiki_timeline_1012 import DAY, add_fact
+                        for index in range(6):
+                            add_fact(command, request["page"], f"first-tab-crew-{index}", f"Crew entry {index}",
+                                     request["day"] + index * DAY, section="Crew log")
+                        answer = command("knowledge.page_view_set", "first-tab-crew-view", {
+                            "section": "Crew log", "kind": "timeline", "order": "date",
+                        }, {"page_id": request["page"]}, {"view_revision": 0})
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_setup":
                         from fixtures.wiki_timeline_1012 import setup
                         answer = setup(command, path, request["day"], on_team("wiki-timeline"), actor,

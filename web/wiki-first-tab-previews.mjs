@@ -75,7 +75,12 @@ export class WikiFirstTabPreviews {
         this.blocks.set(detail.name, block);
       }
       const sibling = [...this.root.children].filter(child => !child.hasAttribute('data-retiring'))[index];
-      if (sibling !== block.root) this.root.insertBefore(block.root, sibling ?? null);
+      if (sibling === block.root) continue;
+      // A refresh can add a block above the words someone is reading.
+      const next = sibling ?? this.root.nextElementSibling;
+      const restore = next && this.holdPosition(block, next);
+      this.root.insertBefore(block.root, sibling ?? null);
+      restore?.();
     }
   }
 
@@ -158,7 +163,6 @@ export class WikiFirstTabPreviews {
   async loadBlock(block, page, current, signal, read) {
     const frame = this.frame;
     const attached = () => current() && this.blocks.get(block.name) === block;
-    block.paint = null;
     const now = new Date();
     const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
     const { kind } = block;
@@ -181,6 +185,10 @@ export class WikiFirstTabPreviews {
       };
       await paint();
     } catch (error) {
+      const code = error.details?.error?.code;
+      // A failed refresh leaves the rows that are already on screen, as a section's own tab does.
+      if (!attached() || (block.snapshot && code !== 'CHART_VALUE_INVALID' && code !== 'FORBIDDEN')) return;
+      block.paint = null;
       if (!await this.canPaint(block, attached, signal)) return;
       const restorePosition = this.holdPosition(block);
       this.keepRoom(block);
@@ -188,7 +196,7 @@ export class WikiFirstTabPreviews {
       block.snapshot = null;
       block.body.hidden = false;
       block.body.removeAttribute('aria-busy');
-      const invalid = error.details?.error?.code === 'CHART_VALUE_INVALID';
+      const invalid = code === 'CHART_VALUE_INVALID';
       if (invalid) block.body.replaceChildren(frame.node('p', 'knowledge-status', error.message));
       else {
         const retry = frame.button('Couldn’t load. Try again', () => {
@@ -273,13 +281,13 @@ export class WikiFirstTabPreviews {
     restorePosition?.();
   }
 
-  holdPosition(block) {
+  holdPosition(block, next = null) {
     const { doc, pageBody } = this.frame;
     const port = doc.scrollingElement;
     if (!port?.scrollTop) return null;
-    const blocks = block.root.getBoundingClientRect();
+    const edge = next ? next.getBoundingClientRect().top : block.root.getBoundingClientRect().bottom;
     const below = node => node && pageBody.contains(node) && !block.root.contains(node)
-      && node.getBoundingClientRect().top >= blocks.bottom - 1
+      && node.getBoundingClientRect().top >= edge - 1
       && node.getBoundingClientRect().bottom > 0 && node.getBoundingClientRect().top < doc.defaultView.innerHeight;
     const selection = doc.getSelection();
     const end = selection?.focusNode;

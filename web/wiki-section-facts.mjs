@@ -345,6 +345,8 @@ export function resetWikiSectionFacts(frame, list, section, facts, nextCursor) {
     list.replaceChildren();
     return null;
   }
+  // Add a new preview while the sentences being read are still here to hold their place.
+  frame.firstTabPreviews?.mount(reading, section);
   const prose = reading.querySelector('.wiki-section-prose');
   const offers = prose.querySelector('.wiki-inline-offers');
   const focused = frame.doc.activeElement;

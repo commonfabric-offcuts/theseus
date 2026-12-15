@@ -10,6 +10,7 @@ const sparse = mode === 'sparse';
 const interaction = mode === 'interaction';
 const configuredFirst = mode === 'configured' || mode === 'line-only';
 const measureAtTop = mode === 'top';
+const liveChange = mode === 'live-layout' || mode === 'refresh-refusal';
 await mkdir(output, { recursive: true });
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-first-tab-fixture']);
@@ -18,9 +19,9 @@ let browser;
 const report = { engine, checks: [], pageErrors: [] };
 try {
   const { origin } = await control({ method: 'ready' });
-  const seed = await control({ method: 'wiki_first_tab_setup', mode: measureAtTop ? 'standard' : mode });
+  const seed = await control({ method: 'wiki_first_tab_setup', mode: measureAtTop || liveChange ? 'standard' : mode });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  const looks = sparse ? [['black', 1280], ['paper', 390]] : mode === 'extended' || configuredFirst ? [['black', 390]] : interaction ? [['black', 1280]] : minimal ? [['black', 1280], ['paper', 390]] :
+  const looks = liveChange ? [['black', Number(process.env.AIM_WIDTH ?? 1280)]] : sparse ? [['black', 1280], ['paper', 390]] : mode === 'extended' || configuredFirst ? [['black', 390]] : interaction ? [['black', 1280]] : minimal ? [['black', 1280], ['paper', 390]] :
     [['black', 1280], ['black', 390], ['paper', 1280], ['paper', 320]];
   for (const [look, width] of looks) {
     let release;
@@ -153,6 +154,61 @@ try {
         await frame.getByRole('tab', { name: 'Safety tasks', exact: true }).click();
         await frame.locator('.wiki-checklist input:checked').waitFor();
         report.checks.push({ mode, width, previewCalls: calls, tickPersisted: true });
+        await context.close();
+        continue;
+      }
+      if (mode === 'live-layout') {
+        const sentence = frame.locator('.wiki-section-prose .wiki-prose-sentence').nth(2);
+        await sentence.evaluate(node => node.scrollIntoView({ block: 'center' }));
+        const watch = await sentence.evaluateHandle(node => {
+          const samples = [];
+          let frame;
+          const sample = () => {
+            samples.push(node.getBoundingClientRect().top);
+            frame = requestAnimationFrame(sample);
+          };
+          sample();
+          return { stop() { cancelAnimationFrame(frame); return samples; } };
+        });
+        await control({ method: 'wiki_first_tab_add_view', page: seed.page, day: seed.refresh_day });
+        const crew = frame.locator('.wiki-first-tab-preview').filter({
+          has: page.getByRole('link', { name: 'Crew log', exact: true }),
+        });
+        await crew.getByRole('button', { name: 'Crew entry 5' }).waitFor();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const tops = await watch.evaluate(state => state.stop());
+        await watch.dispose();
+        const movement = Math.max(...tops.map(top => Math.abs(top - tops[0])));
+        assert.ok(movement <= 2, JSON.stringify({ width, movement, tops }));
+        assert.equal(report.pageErrors.length, errorsBefore);
+        report.checks.push({ mode, width, movement, samples: tops.length });
+        await context.close();
+        continue;
+      }
+      if (mode === 'refresh-refusal') {
+        const timeline = frame.locator('.wiki-first-tab-preview .wiki-timeline');
+        const oldRows = await timeline.locator('.wiki-timeline-fact').allTextContents();
+        let refused = false;
+        await page.route('**/api/view', async route => {
+          const { name, args } = route.request().postDataJSON();
+          if (refused || name !== 'knowledge_page_view' || !args.preview || args.section !== 'Milestones') {
+            return route.fallback();
+          }
+          refused = true;
+          return route.fulfill({ status: 503, json: { error: { code: 'DATABASE_BUSY', message: 'Busy' } } });
+        });
+        const busy = page.waitForResponse(response => new URL(response.url()).pathname === '/api/view' &&
+          response.status() === 503 && response.request().postDataJSON().args.section === 'Milestones');
+        await control({ method: 'wiki_first_tab_add', page: seed.page, day: seed.refresh_day });
+        await (await busy).finished();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.deepEqual(await timeline.locator('.wiki-timeline-fact').allTextContents(), oldRows);
+        assert.equal(await frame.getByRole('button', { name: 'Couldn’t load. Try again', exact: true }).count(), 0);
+        await control({ method: 'wiki_first_tab_add', page: seed.page, day: seed.refresh_day + 86_400_000,
+          key: 'first-tab-refresh-next', words: 'Calibration verified' });
+        await timeline.getByRole('button', { name: 'Calibration verified', exact: true }).waitFor();
+        assert.equal(report.pageErrors.length, errorsBefore);
+        report.checks.push({ mode, width, retainedRows: oldRows.length, recovered: true });
         await context.close();
         continue;
       }
