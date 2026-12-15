@@ -13,6 +13,7 @@ from typing import Any
 
 
 from .contract import HOSTED_JSON_FRAME_BYTES, ACTOR_SEAT_ENDED, LIMITS, Refusal, StoreError, organises, _json, _identifier, _body, _bounded_page, _page_size, _prefix, _revision
+from .data_subjects import register_answer_question
 from .database_contention import WriteHold
 from .schedule_definitions import ScheduleDefinitions, SCHEDULE_UP
 from .drafts import Drafts, DRAFT_SCHEMA
@@ -179,6 +180,7 @@ def _connect(path, busy_ms=READ_BUSY_MS, *, write=False):
         db.row_factory = sqlite3.Row
         # The words helper's SQL function, on every connection (message_edit.py).
         message_edit.register(db)
+        register_answer_question(db)
         register_dossier_author(db)
         # Reused names and fresh textual mentions use the same Unicode comparison.
         db.create_function('actor_name_key', 1, name_key, deterministic=True)

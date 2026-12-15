@@ -1208,6 +1208,9 @@ class Conversation:
         _, counts, gaps = page_roots(db, actor, topic, window=window, binding=self.binding)
         counts.update(self._topic_agent_attention(db, actor, topic["id"]))
         counts["knowledge_unread"] = data_subjects.knowledge_unread(db, actor, topic)
+        dismissed = data_subjects.answer_dismissals(args)
+        if counts["knowledge_unread"] and self._actor_kind(db, actor) == "human":
+            counts.update(data_subjects.discussion_answers(db, actor, topic=topic["id"], dismissed=dismissed))
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         result = {"instance_id": self.instance_id, "topic_id": topic["id"], "counts": counts, "commit_seq": int(commit)}
         if window is not None:
@@ -1224,6 +1227,9 @@ class Conversation:
                                      cursor_key(args.get("through")), context=context, binding=self.binding)
         counts.update(self._topic_agent_attention(db, actor, topic["id"]))
         counts["knowledge_unread"] = data_subjects.knowledge_unread(db, actor, topic)
+        dismissed = data_subjects.answer_dismissals(args)
+        if "cursor" not in args and counts["knowledge_unread"] and self._actor_kind(db, actor) == "human":
+            counts.update(data_subjects.discussion_answers(db, actor, topic=topic["id"], dismissed=dismissed))
         members = recent_members(db, actor, topic["id"], roots[:limit])
         preview_ids = []
         for root, replies in members.items():

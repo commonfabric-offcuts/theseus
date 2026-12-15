@@ -1262,6 +1262,7 @@ export class WikiPageFrame {
     if (!current() || !button || button.hidden) return false;
     await this.discussions.open(button.parentElement, button, subject);
     if (!current() || !button.isConnected || this.discussions.active?.button !== button) return false;
+    if (subject.messageId) return this.discussions.focusMessage(subject.messageId);
     button.scrollIntoView({ block: 'nearest' });
     button.focus({ preventScroll: true });
     return true;

@@ -4,6 +4,7 @@ import { AGENT_PALETTE } from './author-colors.mjs';
 import { messageOf } from './links.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { searchExcerpt } from './search-excerpt.mjs';
+import { WikiDiscussions } from './wiki-discussions.mjs';
 
 const count = value => value.toLocaleString();
 const pluralFacts = value => count(value) + (value === 1 ? ' fact' : ' facts');
@@ -286,6 +287,7 @@ export class TopicKnowledge {
 
   async openWiki(wiki, pageId = null, refreshContents = false, requested = () => true) {
     if (!this.active() || !requested()) return;
+    if (this.fileDiscussions && !await this.closeFileDiscussion()) return;
     const existing = this.wikiFrame;
     if (existing?.wiki.id === wiki.id && existing.active()) {
       if (pageId) {
@@ -353,6 +355,48 @@ export class TopicKnowledge {
     }
   }
 
+  get activeDiscussions() { return this.fileDiscussions ?? this.wikiFrame?.discussions; }
+
+  canLeave() { return this.activeDiscussions?.canLeave() !== false; }
+
+  async closeFileDiscussion() {
+    if (this.fileDiscussions && !await this.fileDiscussions.fold(false)) return false;
+    this.fileDiscussions?.dispose();
+    this.fileDiscussions = null;
+    this.fileDiscussionHost?.remove();
+    this.fileDiscussionHost = null;
+    if (this.home) this.home.hidden = Boolean(this.wikiFrame);
+    return true;
+  }
+
+  async openFileDiscussion(subject) {
+    if (!this.active() || !this.discussion || !this.closeWiki() || !await this.closeFileDiscussion()) return false;
+    const { loadWikiFrameStyle } = await import('./wiki-page-frame.mjs');
+    await loadWikiFrameStyle(this.doc);
+    if (!this.active()) return false;
+    const host = this.fileDiscussionHost = this.node('section', 'knowledge-file-discussion');
+    const title = this.node('h2', '', subject.label);
+    const close = this.button('Back to Knowledge', async () => {
+      if (await this.closeFileDiscussion()) this.wikis.querySelector('button')?.focus();
+    }, 'knowledge-link');
+    const row = this.node('div', 'wiki-source-file');
+    host.append(close, title, row);
+    this.home.before(host);
+    this.home.hidden = true;
+    const frame = {
+      doc: this.doc, host, active: () => this.active() && this.fileDiscussionHost === host,
+      node: (...args) => this.node(...args), button: (...args) => this.button(...args),
+      view: (name, args, signal, current) => this.read(name, args, signal, current),
+      paintDiscussionMarksAfterPress: (_row, current, paint) => { if (current()) paint(); },
+    };
+    const discussions = this.fileDiscussions = new WikiDiscussions(frame, this.discussion);
+    const button = discussions.attach(row, subject);
+    await discussions.fileCountsReady();
+    if (!frame.active() || button.hidden) return false;
+    await discussions.open(row, button, subject);
+    return subject.messageId ? discussions.focusMessage(subject.messageId) : Boolean(discussions.active);
+  }
+
   closeWiki(restore = true, force = false) {
     const frame = this.wikiFrame;
     if (!force && frame?.discussions?.canLeave() === false) return false;
@@ -391,7 +435,7 @@ export class TopicKnowledge {
           paint();
         }
       };
-      await Promise.all([wikiRows(), this.wikiFrame?.refreshDiscussions(read)]);
+      await Promise.all([wikiRows(), this.wikiFrame?.refreshDiscussions(read), this.fileDiscussions?.refresh()]);
     } catch (error) {
       if (!this.active()) return;
       if (error.details?.error?.code !== 'FORBIDDEN') throw error;
@@ -1161,6 +1205,7 @@ export class TopicKnowledge {
   }
 
   dispose() {
+    this.fileDiscussions?.dispose();
     this.newWikiSheet?.dispose();
     this.closeWiki(false, true);
     this.abort.abort();

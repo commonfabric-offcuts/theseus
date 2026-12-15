@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [engine = 'chromium', look = 'black', width = '1280', evidence] = process.argv.slice(2);
+const phone = Number(width) <= 760;
+if (evidence) await mkdir(evidence, { recursive: true });
+const { [engine]: browserType } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-frame-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+let browser;
+try {
+  const { origin } = await control({ method: 'ready' });
+  const { wiki, project_name: project } = await control({ method: 'wiki_frame_setup', discussions: true, records: true });
+  const setup = await control({ method: 'wiki_frame_unread_start', wiki, questions: true });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  const page = await browser.newPage({ viewport: { width: Number(width), height: 900 } });
+  page.setDefaultTimeout(15000);
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.goto(origin + '/?topic=t1');
+  await page.locator('body[data-ready=true]').waitFor();
+  await page.evaluate(theme => { document.documentElement.dataset.look = theme; }, look);
+  const chip = page.locator(phone ? '#phone-for-you' : '.topic-header-wait');
+  const panel = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
+  const card = words => panel.locator('.for-you-answer').filter({ hasText: words });
+  const knowledge = page.getByRole('tab', { name: /^Knowledge/ });
+  const wikiRow = page.locator('[data-wiki-id="' + wiki + '"]');
+  const openProject = async () => {
+    await wikiRow.click();
+    await page.locator('[data-page-key="' + setup.page_id + '"]').click();
+    await page.getByRole('heading', { name: project, exact: true }).waitFor();
+  };
+  const send = (parent, body) => control({ method: 'wiki_frame_cli_reply', parent, body });
+
+  await knowledge.click();
+  await send(setup.unrelated, 'The other person is the intended reader.');
+  await chip.waitFor({ state: 'hidden' });
+  const first = 'The inventory sits in the archive.';
+  await send(setup.fact_root, first);
+  await chip.and(page.locator('[aria-label="1 answer for you"]')).waitFor();
+  await chip.click();
+  const answer = card(first);
+  await answer.waitFor();
+  await panel.getByRole('heading', { name: 'ANSWERS TO YOU' }).waitFor();
+  await answer.getByText('You asked: What does the project say about the fact?').waitFor();
+  await answer.locator('strong').filter({ hasText: first }).waitFor();
+  await answer.locator('footer').getByText(project, { exact: true }).waitFor();
+  assert.equal(await answer.locator('footer svg').count(), 1);
+  await answer.getByRole('button', { name: 'Reply…' }).waitFor();
+  if (evidence) await page.screenshot({ path: join(evidence, engine + '-' + look + '-' + width + '-answer.png') });
+
+  await answer.getByRole('button', { name: 'Open', exact: true }).click();
+  await page.locator('.wiki-discussion').getByText(first, { exact: true }).waitFor();
+  await chip.waitFor({ state: 'hidden' });
+  await knowledge.locator('.discussion-unread').waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: '‹ Wikis', exact: true }).click();
+
+  const file = 'The checklist is on the shared drive.';
+  await send(setup.file_root, file);
+  await chip.and(page.locator('[aria-label="1 answer for you"]')).waitFor();
+  if (!await panel.isVisible() || phone) await chip.click();
+  await card(file).locator('footer').getByText('Checklist.txt', { exact: true }).waitFor();
+  await card(file).getByRole('button', { name: 'Give a thumbs-up' }).click();
+  await card(file).waitFor({ state: 'detached' });
+  await chip.waitFor({ state: 'hidden' });
+
+  const dismissed = 'The survey is due on Tuesday.';
+  await send(setup.fact_root, dismissed);
+  await chip.and(page.locator('[aria-label="1 answer for you"]')).waitFor();
+  if (!await panel.isVisible() || phone && !await card(dismissed).isVisible()) await chip.click();
+  await card(dismissed).getByRole('button', { name: 'Dismiss answer from For you' }).click();
+  await card(dismissed).waitFor({ state: 'detached' });
+  await chip.waitFor({ state: 'hidden' });
+  if (phone && await panel.isVisible()) await panel.getByRole('button', { name: 'Close For you' }).click();
+  await knowledge.locator('.discussion-unread').getByText('1 new').waitFor();
+  await openProject();
+  const discuss = page.locator('.wiki-section-prose [data-subject="fact:' + setup.fact_id + '"]');
+  await discuss.click();
+  await page.locator('.wiki-discussion').getByText(dismissed, { exact: true }).scrollIntoViewIfNeeded();
+  await knowledge.locator('.discussion-unread').waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: '‹ Wikis', exact: true }).click();
+  const standalone = 'The field notes are in the upper drawer.';
+  await send(setup.loose_root, standalone);
+  await chip.and(page.locator('[aria-label="1 answer for you"]')).waitFor();
+  if (!await panel.isVisible() || phone) await chip.click();
+  await card(standalone).locator('footer').getByText('Field notes.txt', { exact: true }).waitFor();
+  await card(standalone).getByRole('button', { name: 'Open', exact: true }).click();
+  const fileThread = page.locator('.knowledge-file-discussion');
+  await fileThread.getByRole('heading', { name: 'Field notes.txt' }).waitFor();
+  await fileThread.locator('.wiki-discussion').getByText(standalone, { exact: true }).waitFor();
+  await chip.waitFor({ state: 'hidden' });
+  assert.deepEqual(pageErrors, []);
+  console.log(JSON.stringify({ engine, look, width, opening: true, thumb: true, dismissalLeavesWikiUnread: true }));
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  const result = await exit;
+  if (result.code !== 0) throw Error('Fixture stopped: ' + errors.join(''));
+}

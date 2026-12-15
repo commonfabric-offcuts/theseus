@@ -5,6 +5,8 @@ export function menuRouteValid(route) {
   if (!route.act) return !route.choice;
   if (['topic-rename', 'topic-settings', 'topic-write'].includes(route.act)) return route.kind === 'topic' && !route.message && !route.page && !route.at && !route.land && !route.choice;
   if (route.act === 'wiki-tonight') return route.kind === 'topic' && !route.message && !route.page && !route.at && !route.land && Boolean(route.choice);
+  if (route.act === 'discussion-answer') return route.kind === 'topic' && Boolean(route.message) &&
+    /^(fact|file):.+$/u.test(route.choice ?? '') && !route.land && !route.at && !route.page;
   if (['onboarding', 'outcome-rename'].includes(route.act)) return route.kind === 'workspace' && !route.page && !route.choice;
   if (route.kind !== 'topic' || !route.message || route.land !== true) return false;
   return route.act === 'rename' && !route.choice || route.act === 'ui' && UI_MENU_KEYS.has(route.choice) || route.act === 'menu' && typeof route.choice === 'string' && route.choice.length > 0 && route.choice.length <= 200;
