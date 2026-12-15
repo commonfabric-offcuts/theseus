@@ -188,7 +188,11 @@ try {
                 await page.waitForFunction(id => document.querySelector('#messages > .reply-stack')?.dataset.stack === id, tail);
               } catch (error) {
                 observations.afterScroll = await measure();
-                observations.headerAfterScroll = await header.boundingBox();
+                observations.headerAfterScroll = await page.evaluate(() =>
+                  [...document.querySelectorAll('#main > .topic-header, #topic-target, .topic-header-bar')].map(node => ({
+                    label: node.id || node.className, hidden: node.hidden, pinned: node.hasAttribute('data-pinned'),
+                    top: node.getBoundingClientRect().top, bottom: node.getBoundingClientRect().bottom,
+                  })));
                 throw error;
               }
               const released = observations.released = await measure();

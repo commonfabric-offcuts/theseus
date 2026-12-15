@@ -2500,11 +2500,11 @@ function rememberListAnchor(landing = false) {
 function releaseTopArrivals(absorb = false, releaseReplyOrder = false) {
   const list = $('messages'), state = stackState(list), { waiting } = state;
   if (retired || topicUnavailable || authorityReviewPending() || !list.isConnected || list.hidden) return;
-  if (releaseReplyOrder) releaseReplyPlaces(list);
-  else if (!waiting?.size) return;
-  const saved = absorb ? captureListAnchor() : null;
+  const replyReleased = releaseReplyOrder && releaseReplyPlaces(list, { offscreen: absorb });
+  if (!replyReleased && !waiting?.size) return;
+  const saved = absorb ? captureListAnchor({ interaction: feedInteraction(list) }) : null;
   const released = [...state.waitingMembers ?? waiting];
-  anchorHold = null;
+  anchorHold = listEndHold = null;
   for (const id of waiting) {
     const entry = messageEntries.get(id);
     if (entry?.isConnected) entry.hidden = false;
@@ -2516,8 +2516,9 @@ function releaseTopArrivals(absorb = false, releaseReplyOrder = false) {
     anchorDepth--;
     if (saved) {
       saved.baseline = true;
-      recordListArrivals(saved, released);
-      restoreListAnchor(saved);
+      if (released.length) recordListArrivals(saved, released);
+      restoreListAnchor(saved, { painted: true });
+      rememberListAnchor(true);
     }
   }
 }
@@ -3233,21 +3234,11 @@ function watchListAnchor() {
     // The header or cover owns the reading position while it is visible.
     // Offer the arrivals in their held dossiers without compensating the page.
     if (topicHeaderInView()) { offerHeldRepliesAbove(list); return; }
-    if (!releaseReplyPlaces(list, { offscreen: true })) return;
-    const saved = captureListAnchor({ interaction: feedInteraction(list) });
-    saved.baseline = true;
-    anchorHold = listEndHold = null;
-    anchorDepth++;
-    try { feedOf().arrange(); }
-    finally {
-      anchorDepth--;
-      restoreListAnchor(saved, { painted: true });
-      rememberListAnchor(true);
-    }
+    releaseTopArrivals(true, true);
   };
   const scheduleReplyOrder = () => {
     const state = stackState(list);
-    if (!state.replyPlaces?.size && !state.replyLineHeld) return;
+    if (!state.waiting?.size && !state.replyPlaces?.size && !state.replyLineHeld) return;
     window.clearTimeout(replyOrderRest);
     replyOrderRest = window.setTimeout(settleReplyOrder, 150);
   };
@@ -3312,7 +3303,6 @@ function watchListAnchor() {
     }
     if (anchorHold?.y !== window.scrollY || nested) anchorHold = null;
     if (listEndHold?.y !== window.scrollY || nested) listEndHold = null;
-    if (!nested && stackState(list).waiting?.size && !topicHeaderInView()) releaseTopArrivals(true);
     rememberListAnchor();
     trimWritingRooms();
     paintNewBelow();
