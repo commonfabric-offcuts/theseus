@@ -125,7 +125,7 @@ def card_message_query(by_topic):
     return """
         WITH readable_topics AS MATERIALIZED (
             SELECT t.id FROM """ + topics + """
-            CROSS JOIN workspaces w ON w.id=t.workspace_id
+            CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1 ON w.id=t.workspace_id
             WHERE """ + location + " AND " + READABLE + """
         ), newest AS MATERIALIZED (
             SELECT row_number() OVER (PARTITION BY requested.value ORDER BY found.value DESC) AS rank,
@@ -1012,8 +1012,9 @@ class Team(TeamOutputs):
         workspace = _identifier(args.get("workspace_id"), "workspace_id")
         actor_ids, allow_missing = self._team_batch_ids(args, LIMITS["team_card_message_agents"])
         members = self._team_card_members(db, actor, workspace, actor_ids, allow_missing=allow_missing)
-        topic = self._topic(db, actor, args["topic_id"]) if "topic_id" in args else None
-        if topic is not None and topic["workspace_id"] != workspace:
+        topic = _identifier(args["topic_id"], "topic_id") if "topic_id" in args else None
+        if topic is not None and db.execute("SELECT 1 FROM topics WHERE id=? AND workspace_id=?",
+                                            (topic, workspace)).fetchone() is None:
             raise Refusal("FORBIDDEN", "Open the Agents grid from a topic on its Team")
         cards = {row["id"]: {"actor_id": row["id"], "asks_you": {"count": 0, "items": []}, "latest": []}
                  for row in members}
@@ -1022,7 +1023,7 @@ class Team(TeamOutputs):
                 self._team_card_asks(db, actor, workspace, cards)
             query = CARD_MESSAGES_BY_OUTCOME if topic is None else CARD_MESSAGES_BY_TOPIC
             latest = {identity: [] for identity in cards}
-            for row in db.execute(query, {"workspace": workspace, "topic": topic["id"] if topic else None,
+            for row in db.execute(query, {"workspace": workspace, "topic": topic,
                                           "agents": _json(list(cards)), "actor": actor, "count": CARD_MESSAGE_LIMIT}):
                 text, _ = card_first_line(row["body"], source_limit=1024)
                 entry = {"message_id": row["id"], "topic_id": row["topic_id"], "topic_title": _prefix(row["title"])[0],

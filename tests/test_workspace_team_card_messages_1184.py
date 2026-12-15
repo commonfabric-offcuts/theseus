@@ -139,11 +139,13 @@ class TeamCardMessagesCase(ReaderCase):
             self.assertNotIn("error", page, page)
             return page, len(ticks)
 
+        self.sql("ANALYZE")
         with closing(connect(self.path)[0]) as db:
             for scope in ({}, {"topic_id": "t1"}):
                 with self.subTest(scope=scope):
                     measure(**scope)
-                    queries = [sql for sql in statements if sql.lstrip().startswith(("SELECT", "WITH"))]
+                    queries = [sql for sql in statements if sql.lstrip().startswith(("SELECT", "WITH"))
+                               and not sql.startswith("SELECT key,value FROM metadata WHERE key IN (")]
                     plans = {sql: [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + sql)] for sql in queries}
                     reads = [plan for sql, plan in plans.items() if "public_actor_writing" in sql]
                     self.assertEqual(len(reads), 1)

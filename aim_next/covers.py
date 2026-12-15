@@ -252,15 +252,23 @@ class Covers:
                 "UNION SELECT c.message_id FROM reader_topics r "
                 "CROSS JOIN cover_waiting c INDEXED BY topic_cover_waiting ON c.topic_id=r.id) ")
             candidates = "wait_keys k CROSS JOIN cover_waiting c ON c.message_id=k.id "
+        outcome = ("CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1"
+                   if asks_only else "JOIN workspaces w")
+        if asks_only:
+            cover = ("CROSS JOIN message_acts a INDEXED BY sqlite_autoindex_message_acts_1 "
+                     "ON a.message_id=m.id AND a.kind='cover' AND a.owner='' "
+                     "AND a.revision=(SELECT max(b.revision) FROM message_acts b "
+                     "WHERE b.message_id=m.id AND b.kind='cover' AND b.owner='') ")
+        else:
+            cover = "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " "
         ask_filter = "AND json_extract(wait.value,'$.ask_id') IS NOT NULL " if asks_only else ""
         params = {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics), "met_key": _MET_OWNER_KEY}
         rows = db.execute(prefix +
                           "SELECT c.message_id,c.topic_id,c.workspace_id,m.seq,m.private_to,a.value,a.actor_id AS cover_by,w.owner_id,"
                           "met.key IS NOT NULL AS met FROM " + candidates
-                          + "CROSS JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=c.workspace_id "
+                          + "CROSS JOIN topics t ON t.id=c.topic_id " + outcome + " ON w.id=c.workspace_id "
                           "JOIN messages m ON m.id=c.message_id "
-                          "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " "
-                          "LEFT JOIN metadata met ON met.key=:met_key||c.message_id AND met.value=:actor "
+                          + cover + "LEFT JOIN metadata met ON met.key=:met_key||c.message_id AND met.value=:actor "
                           "WHERE t.archived=0 AND t.replaced_by IS NULL " + scope + "AND EXISTS ("
                           "SELECT 1 FROM json_each(a.value, '$.waiting') wait "
                           "WHERE coalesce(json_extract(wait.value,'$.actor_id'),w.owner_id)=:actor "
@@ -396,8 +404,8 @@ class Covers:
             scope = " AND t.id IN (SELECT value FROM json_each(:topics))"
         if asks_only and workspace_id is not None:
             waiting_topics = (
-                "topics t INDEXED BY workspace_topic_order "
-                "CROSS JOIN topic_waiting ON topic_waiting.topic_id=t.id")
+                "topics t INDEXED BY workspace_topic_order CROSS JOIN topic_waiting "
+                "INDEXED BY sqlite_autoindex_topic_waiting_1 ON topic_waiting.topic_id=t.id")
         elif topics is None:
             waiting_topics = "topic_waiting INDEXED BY reader_waiting CROSS JOIN topics t ON t.id=topic_waiting.topic_id"
         else:
@@ -405,9 +413,11 @@ class Covers:
         current_asks = asks_only or (workspace_id is None and topics is None)
         conversation_start = (", (SELECT m.seq FROM messages m WHERE m.id=topic_waiting.ask_message_id) AS oldest_seq"
                               if current_asks else "")
+        outcome = ("CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1"
+                   if asks_only else "JOIN workspaces w")
         places = db.execute(
             "SELECT t.id,t.kind,t.workspace_id" + conversation_start + " FROM " + waiting_topics
-            + " JOIN workspaces w ON w.id=t.workspace_id WHERE topic_waiting.actor_id=:actor AND " + WAITS_FROM_AN_ASK
+            + " " + outcome + " ON w.id=t.workspace_id WHERE topic_waiting.actor_id=:actor AND " + WAITS_FROM_AN_ASK
             + " AND t.archived=0 AND t.replaced_by IS NULL" + scope + " AND " + READABLE,
             {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics)}).fetchall()
         for topic in places:

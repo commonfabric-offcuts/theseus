@@ -416,12 +416,14 @@ class TopicState:
             if is_conversation(topic):
                 settled += (" AND EXISTS (SELECT 1 FROM conversation_waits q "
                             "WHERE q.ask_id=m.id AND q.actor_id=:actor)")
+        outcome = ("CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1"
+                   if authors is not None else "JOIN workspaces w")
         rows = db.execute(
             "SELECT m.id,m.seq,m.topic_id,m.author_id,m.sent_ms,m.intent,m.addressees,m.private_to,m.go_ahead"
             + ("," + revision("m") + " AS revision" if with_revision else "") +
             " "
             "FROM message_addressees a CROSS JOIN messages m ON m.seq=a.seq "
-            "CROSS JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
+            "CROSS JOIN topics t ON t.id=m.topic_id " + outcome + " ON w.id=t.workspace_id "
             "WHERE a.topic_id=:topic AND a.actor_id=:actor AND a.seq>:after AND m.intent='ask' AND " + READABLE + " AND " + VISIBLE
             + (" AND m.author_id=:author" if author is not None else "")
             + (" AND m.author_id IN (SELECT value FROM json_each(:authors))" if authors is not None else "") + settled
