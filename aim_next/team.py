@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
+import uuid
 from collections import OrderedDict
 from hashlib import sha256
 from heapq import nlargest, nsmallest
 from secrets import token_urlsafe
 from threading import Lock
 
-from . import reply_passages
+from . import reply_passages, stale_asks
 from .agent_roles import AGENT_ROLES, RESOLVED_ROLES
 from .ask_choice_views import ask_rows
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
@@ -898,35 +900,41 @@ class Team(TeamOutputs):
     def _command_for_you_check(self, db, actor, envelope):
         ask_id = self._for_you_check_target(db, actor, envelope)
         ask = self._message_access(db, actor, ask_id)
-        if ask["private_to"] is not None:
+        if ask["private_to"] is not None or withheld(ask_id):
             raise Refusal("ASK_NOT_WAITING", "Checking is for public Asks in For you", recorded=False)
         for _, authors, _ in self._waiting_dossiers(db, actor, topic_id=ask["topic_id"]):
-            entries = [entry for waits in authors.values() for entry in waits.values()]
-            asks = {entry[1]["ask_id"] for entry in entries if entry[1].get("ask_id")}
-            if ask_id not in asks:
+            if not any(wait.get("ask_id") == ask_id for waits in authors.values() for _, wait, _ in waits.values()):
                 continue
-            checked = checking_records(db, actor, asks)
+            checked = checking_records(db, actor, {ask_id})
             prior = checked.get(ask_id)
-            confirmed = check_confirmations(db, checked)
-            if prior is not None and ask_id not in confirmed:
+            if prior is not None and not check_confirmations(db, checked):
                 return dict(prior, ask_id=ask_id, changed=False), []
-            active = max((entry for entry in entries
-                          if entry[1].get("ask_id") not in checked or entry[1]["ask_id"] in confirmed),
-                         key=lambda entry: wait_order(entry, confirmed))
-            if active[1].get("ask_id") == ask_id:
-                break
+            break
         else:
-            raise Refusal("ASK_NOT_WAITING", "This Ask is not the current wait in For you", recorded=False)
+            raise Refusal("ASK_NOT_WAITING", "This Ask is no longer waiting on you", recorded=False)
         name = self._actor(db, actor)["name"]
-        body = f"Is this still needed? Reply to keep it in {name}'s For you, or withdraw the Ask if it isn't."
+        question_id = "m-" + uuid.uuid4().hex
+        checked_ms = _now_ms()
+        sent_ms = db.execute("SELECT sent_ms FROM messages WHERE id=?", (ask_id,)).fetchone()["sent_ms"]
+        hours = max(0, checked_ms - sent_ms) // stale_asks.HOUR_MS
+        count, unit = (hours // 24, "day") if hours >= 24 else (hours, "hour")
+        age = f"{count} {unit}{'s' if count != 1 else ''} ago" if count else "less than an hour ago"
+        words = current_words(db, ask_id, plain=True)[0]
+        passage = "\n".join("> " + line for line in _prefix(words.encode(), 2048)[0].splitlines())
+        keep = f"aim-next reply {question_id} --tells {shlex.quote(actor)} --quote 'Is this still needed?' -"
+        body = (f"Is this still needed? {name} asked you to check your Ask from {age}.\n\n{passage}\n\n"
+                "To keep it, send a one-line reason on stdin:\n"
+                f"`{keep}`\n\n"
+                f"To withdraw the Ask: `aim-next withdraw {ask_id}`")
         snapshot = self._writing({"body": body, "reply_to": ask_id, "intent": "ask",
                                   "addressees": [ask["author_id"]],
                                   "reply_without_quote": "The reader requested a check on the whole Ask."})
         posted, affected = self._publish(db, actor, envelope["operation_id"], ask["topic_id"], snapshot,
-                                         supersede_questions=False)
-        marker = {"question_id": posted["message_id"], "checked_ms": _now_ms()}
+                                         supersede_questions=False, message_id=question_id)
+        marker = {"question_id": posted["message_id"], "checked_ms": checked_ms}
         db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                    (checking_key(actor, ask_id), _json(marker)))
+        stale_asks.schedule(db, ask_id, actor, marker)
         return dict(marker, ask_id=ask_id, changed=True), affected
 
     def _command_for_you_uncheck(self, db, actor, envelope):
@@ -941,12 +949,15 @@ class Team(TeamOutputs):
         changed = db.execute("DELETE FROM metadata WHERE key=?", (checking_key(actor, ask_id),)).rowcount != 0
         if changed:
             # Pull back can restore a count without publishing a message.
-            topic = db.execute("SELECT t.id,t.version FROM messages m JOIN topics t ON t.id=m.topic_id "
+            topic = db.execute("SELECT t.* FROM messages m JOIN topics t ON t.id=m.topic_id "
                                "JOIN workspaces w ON w.id=t.workspace_id "
                                "WHERE m.id=:ask AND m.private_to IS NULL AND " + READABLE,
                                {"ask": ask_id, "actor": actor}).fetchone()
             if topic is not None:
-                self._change(db, "actor", actor, "waiting", topic["id"], topic["version"])
+                version = self._touch_topic(db, topic)
+                message = db.execute("SELECT * FROM messages WHERE id=?", (ask_id,)).fetchone()
+                self._question_changed(db, actor, message, version)
+                self._change(db, "actor", actor, "waiting", topic["id"], version)
         return {"ask_id": ask_id, "changed": changed}, []
 
     def _view_workspace_team_agent_dossiers(self, db, actor, args):

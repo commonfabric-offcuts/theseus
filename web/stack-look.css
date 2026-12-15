@@ -1402,6 +1402,8 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
 .ask-choice-lines > :is(.ask-choice-other, .cover-answers) {
   margin-inline-end:var(--ask-close-space);
 }
+.ask-choice-lines:has(> .ask-review-trigger) > .ask-choice-other{margin-inline-end:0}
+.ask-choice-lines > .ask-review-trigger{margin-inline-end:var(--ask-close-space)}
 .ask-choice-lines:has(> .ask-choice-chip[data-wrapped]:nth-last-child(1 of .ask-choice-chip)) {
   padding-block-end:var(--ask-close-space);
 }
@@ -2582,6 +2584,31 @@ button.ask-choice-chip.for-you-still-needed-aged:not(:disabled):hover{
 }
 button.ask-choice-chip.for-you-still-needed-aged[data-result=other]{
   background:transparent;border-color:transparent;color:var(--muted);font-weight:400
+}
+.ask-review-line,.ask-review-closed,.ask-review-settled,.ask-review-notice{
+  color:var(--muted);font-size:.82rem;line-height:1.45
+}
+.ask-review-line,.ask-review-heading{display:block}
+.ask-review-heading{font-weight:600}
+.ask-review-heading::before{content:"";display:inline-block;width:.42rem;height:.42rem;margin-inline-end:.42rem;
+  border-radius:50%;background:currentColor;vertical-align:.1em}
+.ask-review-closed,.ask-review-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem}
+.ask-review-closed > :is(.ask-review-line,.ask-review-heading),.ask-review-actions{flex-basis:100%}
+.cover-closed-asks{display:grid;gap:.45rem}
+.cover-closed-asks .ask-review-closed,.cover-closed-settled .ask-review-closed{
+  padding:.55rem .7rem;border-inline-start:2px solid var(--line);background:var(--panel)
+}
+.ask-review-closed :is(.cover-wait-byline,.cover-wait-question){flex-basis:100%;margin:0}
+.ask-review-actions[hidden]{display:none}
+.ask-review-notice:empty{display:none}
+.ask-review-pull{display:inline-flex;vertical-align:middle}
+button.ask-review-trigger{border-style:dashed}
+button.ask-review-trigger:is(.ask-review-fresh,.for-you-still-needed-aged){border-style:solid}
+button.ask-review-trigger.ask-review-fresh{padding-inline:.38rem;color:var(--muted)}
+@media(max-width:760px),(pointer:coarse){
+  :is(.ask-review-actions,.ask-review-closed,.ask-review-line,.ask-choice-lines) button.ask-choice-chip{
+    min-inline-size:44px;min-block-size:44px
+  }
 }
 .for-you-list-row{display:grid;grid-template-rows:1fr;transition:grid-template-rows 220ms ease,opacity 220ms ease}
 .for-you-list-row.for-you-tearing{opacity:.4}

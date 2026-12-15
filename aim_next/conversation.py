@@ -805,7 +805,11 @@ class Conversation:
                                                 "birth": {"nature": "Question" if intent == "ask" else "Tracking"}}, 1)
             cover_affected = [{"kind": "acts", "id": topic_id, "version": cover_version}]
         covered, superseded, replaced = [], [], []
-        if not record_only and supersede_questions:
+        replying_to_check = (intent == "ask" and parent is not None and parent["reply_to"] is not None
+                            and db.execute(
+                                "SELECT 1 FROM messages m JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id "
+                                "WHERE m.id=? AND o.kind='for_you.check'", (parent["id"],)).fetchone() is not None)
+        if not record_only and supersede_questions and not replying_to_check:
             covered, superseded, replaced = self._supersede_questions(db, actor, topic, message_id, label_key)
         covered += self._link_ask_cover(db, actor, topic, message_id, linked)
         # Positions are part of publication, not a browser observation (item 731).
@@ -930,6 +934,15 @@ class Conversation:
         if (not record_only and parent is not None and parent['intent'] == 'ask' and parent['private_to'] is None
                 and parent['id'] not in {question['id'] for question in superseded}):
             self._question_changed(db, actor, parent, version)
+            if private is None and parent["reply_to"]:
+                from .for_you_checks import checking_records
+                original = parent["reply_to"]
+                marker = checking_records(db, parent["author_id"], {original}).get(original)
+                if marker and marker["question_id"] == parent["id"]:
+                    source = db.execute("SELECT * FROM messages WHERE id=? AND author_id=? AND private_to IS NULL",
+                                        (original, actor)).fetchone()
+                    if source is not None:
+                        self._question_changed(db, actor, source, version)
         for member in dict.fromkeys(waited + ([actor] if covered else [])):
             self._change(db, "actor", member, "waiting", topic_id, version)
         result = {"message_id": message_id, "seq": sequence, "topic": {"id": topic_id, "version": version},

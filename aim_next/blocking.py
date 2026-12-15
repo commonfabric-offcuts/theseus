@@ -20,6 +20,7 @@ from .contract import Refusal, _identifier, _prefix
 from .outcome_asks import held_ask, record_ask
 from .reactions import answered_since, answered_yes, reaction_row
 from .standing_conversation import is_conversation
+from .stale_asks import closure_key
 from .message_edit import current_words, withheld
 
 # What an ask that holds something is read with (messages m): what _ask_waits and the order read. Its line is read
@@ -103,8 +104,10 @@ class AskWaits:
                 + ("ask_message_id IS NOT NULL" if include_archived else WAITS_FROM_AN_ASK)
                 + " AND NOT EXISTS (SELECT 1 FROM question_closures WHERE message_id=?)"
                   " AND NOT EXISTS (SELECT 1 FROM message_withdrawals WHERE message_id=?)"
-                  " AND NOT EXISTS (SELECT 1 FROM message_removals WHERE message_id=?)",
-                (topic["id"], member, message["id"], message["id"], message["id"])).fetchone() is None:
+                  " AND NOT EXISTS (SELECT 1 FROM message_removals WHERE message_id=?)"
+                  " AND NOT EXISTS (SELECT 1 FROM metadata WHERE key=?)",
+                (topic["id"], member, message["id"], message["id"], message["id"],
+                 closure_key(message["id"], member))).fetchone() is None:
             return False
         linked = db.execute("SELECT active FROM ask_cover_links WHERE ask_id=? AND actor_id=?", (message["id"], member)).fetchone()
         if linked is not None and not linked["active"]:

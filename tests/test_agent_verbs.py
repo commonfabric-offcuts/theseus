@@ -48,6 +48,47 @@ class AgentVerbCase(test_agent_cli.AgentCLIBase):
 
 
 class PostAndOutboxCase(AgentVerbCase):
+    def test_day_old_ask_review_preserves_sent_time_and_replays_saved_posts(self):
+        choices = ("--option", "Yes", "--option", "Later", "--default", "I'll wait.")
+        post = ("--json", "post", "t1", "--asks", "owner", "--divergence-reason", "Separate decisions.", *choices)
+        code, out, err = self.run_cli(*post, "--operation", "saved-ask", "A previously saved Ask?")
+        self.assertEqual((code, err), (0, ""), out)
+        saved = json.loads(out.splitlines()[-1])
+        first = saved["result"]["message_id"]
+        second_topic = self.run_cli("start", "w1", "--title", "A different topic", "--with", "agent-a", "Another subject")
+        self.assertEqual(second_topic[0], 0, second_topic)
+        topic, = self.sql("SELECT id FROM topics WHERE title='A different topic'")[0]
+        other_post = ("--json", "post", topic, "--asks", "owner", "--divergence-reason", "Separate decisions.", *choices)
+        asks = []
+        for index in range(5):
+            code, out, err = self.run_cli(*other_post, f"Older Ask number {index}?")
+            self.assertEqual((code, err), (0, ""), out)
+            asks.append(json.loads(out.splitlines()[-1])["result"]["message_id"])
+        sent = self.sql("SELECT sent_ms FROM messages WHERE id=?", (first,))[0][0]
+        later = (time.time() + 86401)
+        with mock.patch("time.time", return_value=later):
+            before = self.saved()
+            code, out, err = self.run_cli(*post, "--operation", "needs-review", "One more Ask?")
+            self.assertEqual(code, 2, (out, err))
+            error = json.loads(out.splitlines()[-1])["error"]
+            self.assertEqual(error["code"], "OLD_ASKS_NEED_REVIEW")
+            guidance = error["message"]
+            self.assertIn(first, guidance)
+            self.assertNotIn(asks[-1], guidance)
+            self.assertEqual(guidance.count("  Withdraw: "), 5)
+            self.assertEqual(self.saved(), before)
+            replay = self.run_cli(*post, "--operation", "saved-ask", "A previously saved Ask?")
+            self.assertEqual(replay[0], 0, replay)
+            self.assertEqual(json.loads(replay[1].splitlines()[-1]), saved)
+            kept = self.run_cli("keep-ask", first, "--reason", "The decision still holds up work.")
+            self.assertEqual(kept[0], 0, kept)
+            self.assertEqual(self.sql("SELECT sent_ms FROM messages WHERE id=?", (first,)), [(sent,)])
+            for ask in asks:
+                withdrew = self.run_cli("withdraw", ask)
+                self.assertEqual(withdrew[0], 0, withdrew)
+            sent = self.run_cli(*post, "--operation", "needs-review", "One more Ask?")
+            self.assertEqual(sent[0], 0, sent)
+
     def test_edit_attach_appends_a_verified_image_without_replacing_existing_ones(self):
         image = ROOT / "tests" / "fixtures" / "media" / "one.png"
         body = "Words to keep"

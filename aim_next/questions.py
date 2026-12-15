@@ -10,6 +10,7 @@ from .delivery import _now_ms
 from .outcome_asks import record_ask
 from .stacks import MEMBERS, StackRoots
 from .standing_conversation import is_conversation
+from .stale_asks import AskReview
 
 QUESTION_SCHEMA = [
     "CREATE TABLE question_closures (message_id TEXT PRIMARY KEY REFERENCES messages(id), "
@@ -50,8 +51,10 @@ def record_question_back(db, message_id, parent, actor, private, intent, address
     return True
 
 
-class Questions:
+class Questions(AskReview):
     def _reply_settles_ask(self, db, topic, parent, actor, private, part, decision):
+        from .stale_asks import silence_closed
+
         if (parent is None or parent["intent"] != "ask" or parent["private_to"] is not None or part
                 or actor == parent["author_id"] or actor not in json.loads(parent["addressees"])
                 or private is not None and private != parent["author_id"]):
@@ -59,7 +62,8 @@ class Questions:
         if parent["go_ahead"] and not decision and self._actor(db, actor)["kind"] == "human":
             return False
         return not (self._question_closed(db, parent["id"]) or self._withdrawal_value(db, parent["id"])
-                    or removal_value(db, parent["id"]) or record_ask(db, parent["id"], topic["workspace_id"], topic["id"]))
+                    or removal_value(db, parent["id"]) or silence_closed(db, parent["id"], actor)
+                    or record_ask(db, parent["id"], topic["workspace_id"], topic["id"]))
 
     def _question_closed(self, db, message_id):
         return db.execute("SELECT kind,by,at_ms,superseded_by FROM question_closures WHERE message_id=?", (message_id,)).fetchone()
@@ -97,11 +101,21 @@ class Questions:
 
     def _read_question(self, db, actor, message_id):
         from .ask_choice_views import ask_rows
+        from .stale_asks import card_checks
         question = self._question_value(db, actor, message_id)
         if question is not None:
             rows = ask_rows(db, actor, message_id, question["waiting_on"])
             if rows:
                 question["choice_rows"] = rows
+            message = db.execute("SELECT id,topic_id,author_id,go_ahead FROM messages WHERE id=?", (message_id,)).fetchone()
+            if self._actor_kind(db, message["author_id"]) == "agent":
+                topic = db.execute("SELECT archived,replaced_by,workspace_id FROM topics WHERE id=?",
+                                   (message["topic_id"],)).fetchone()
+                can_act = (not topic["archived"] and topic["replaced_by"] is None
+                           and self._closed(db, topic["workspace_id"]) is None and self._actor_kind(db, actor) == "human")
+                checks = card_checks(db, actor, message, question, can_act)
+                if checks:
+                    question["checks"] = checks
         return question
 
     def _close_question(self, db, actor, topic, message, kind, successor=None):
