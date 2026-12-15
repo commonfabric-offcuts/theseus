@@ -82,6 +82,152 @@ test('local cap, phase omission and batch cap are explicit and retain endpoints'
   await f.owner.flush(); assert.equal(f.sent[0].records.length, 16);
 });
 
+test('a crowded send keeps each request and its canonical paint in the reported timing', async () => {
+  const f = fixture(), trace = f.owner.begin('send');
+  const requests = [];
+  const api = new Api('fixture-token', async (url, options) => {
+    requests.push({
+      request: new URL(url, 'https://fixture.test').searchParams.get('__aim_timing'),
+      operation: JSON.parse(options.body).operation_id,
+    });
+    f.advance(5);
+    return new Response(JSON.stringify({ recorded: true, status: 'committed' }),
+      { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } });
+  });
+
+  for (const operation of ['save', 'prepare', 'send']) {
+    for (let write = 0; write < 2; write++) {
+      trace.count('journal_writes');
+      for (const name of ['journal_queue', 'journal_put', 'journal_transaction']) trace.mark(name);
+    }
+    await api.command({ operation_id: operation, kind: 'message.send', args: {} }, { timing: trace });
+  }
+  trace.endpoint('send_canonical_dom');
+  trace.mark('composer_settled');
+  trace.finish();
+  f.frame();
+  f.frame();
+  await f.owner.flush();
+
+  const [record] = f.sent[0].records;
+  assert.equal(requests.length, 3);
+  assert.equal(record.counts.journal_writes, 6);
+  for (const name of ['fetch_dispatch', 'response_headers', 'server_admission', 'server_store']) {
+    assert.deepEqual(record.phases.filter(phase => phase.name === name).map(({ request, operation }) => ({
+      request, operation,
+    })), requests, name);
+  }
+  for (const name of ['send_canonical_dom', 'composer_settled', 'action_end', 'frame1', 'frame2']) {
+    assert.ok(record.phases.some(phase => phase.name === name), name);
+  }
+  assert.ok(record.dropped_phases > 0);
+  assert.ok(record.phases.length <= 32);
+  assert.ok(Buffer.byteLength(JSON.stringify(record)) <= 4096);
+});
+
+test('byte trimming drops diagnostic phases before request and paint milestones', () => {
+  const f = fixture(), trace = f.owner.begin('send');
+  const required = ['fetch_dispatch', 'response_headers', 'server_admission', 'server_store'];
+  for (let request = 1; request <= 3; request++) {
+    const fields = { request: 'r'.repeat(60) + request, operation: 'o'.repeat(60) + request };
+    for (const name of required) trace.mark(name, fields);
+    trace.mark('response_decoded', fields);
+    trace.mark('api_queue');
+    trace.mark('journal_transaction');
+    trace.mark('session_queue');
+  }
+  trace.endpoint('send_canonical_dom');
+  trace.finish();
+  f.frame();
+  f.frame();
+
+  assert.ok(trace.row.phases.length < 32, 'the count cap did not trim this record');
+  assert.equal(trace.row.dropped_phases, 0);
+  assert.ok(Buffer.byteLength(JSON.stringify(trace.row)) > 4096);
+  const record = trace.snapshot();
+  for (const name of required) assert.equal(record.phases.filter(phase => phase.name === name).length, 3, name);
+  assert.ok(record.phases.some(phase => phase.name === 'send_canonical_dom'));
+  assert.ok(record.dropped_phases > 0);
+  assert.ok(Buffer.byteLength(JSON.stringify(record)) <= 4096);
+});
+
+for (const steps of [
+  ['draft.save', 'message.prepare', 'message.send'],
+  ['message.prepare', 'message.send', 'read'],
+  ['draft.save', 'message.prepare', 'message.send', 'read'],
+]) {
+  test(`the byte cap keeps every request in a full-length ${steps.join(', ')} trace`, async () => {
+    const f = fixture({ uuid: () => crypto.randomUUID(), build: 'a'.repeat(20), wall: () => 1797344238123 });
+    const trace = f.owner.begin('send'), requests = [], operations = new Map();
+    const advance = ms => f.advance(ms + 0.0999999642372);
+    const journal = () => {
+      for (const name of ['journal_queue', 'journal_queue', 'journal_put', 'journal_transaction', 'journal_backend']) {
+        trace.mark(name, { duration_ms: 2.0999999642372 });
+      }
+    };
+    const api = new Api('fixture-token', async (url, options) => {
+      const request = new URL(url, 'https://fixture.test').searchParams.get('__aim_timing');
+      requests.push(request);
+      operations.set(request, JSON.parse(options.body).operation_id ?? null);
+      advance(340);
+      return new Response(JSON.stringify({ recorded: true, status: 'committed' }),
+        { headers: { 'Server-Timing': 'aim_admission;dur=0.123, aim_store;dur=691.234' } });
+    });
+
+    trace.link(null, crypto.randomUUID());
+    trace.endpoint('send_pending_dom');
+    trace.mark('session_queue', { duration_ms: 1.0999999642372 });
+    journal();
+    journal();
+    advance(20);
+    trace.endpoint('composer_settled');
+    for (let frame = 0; frame < 2; frame++) {
+      advance(16);
+      f.frame();
+    }
+    for (const step of steps) {
+      advance(0.1);
+      if (step === 'read') await api.attempt('/api/view', { name: 'topic' }, { timing: trace });
+      else {
+        await api.command({ kind: step, operation_id: crypto.randomUUID(), args: {} }, { timing: trace });
+        journal();
+      }
+    }
+    advance(40);
+    trace.endpoint('send_canonical_dom');
+    trace.finish();
+    for (let frame = 0; frame < 2; frame++) {
+      advance(16);
+      f.frame();
+    }
+    const before = JSON.stringify(trace.row);
+    assert.ok(Buffer.byteLength(before) > 4096, 'this shape must exercise byte trimming');
+    await f.owner.flush();
+
+    const [record] = f.sent[0].records;
+    assert.equal(requests.length, steps.length);
+    const required = ['fetch_dispatch', 'response_headers', 'server_store'];
+    if (steps.length === 3) required.push('server_admission');
+    for (const name of required) {
+      assert.deepEqual(record.phases.filter(phase => phase.name === name).map(phase => phase.request), requests, name);
+    }
+    for (const phase of record.phases.filter(phase => phase.name === 'fetch_dispatch')) {
+      assert.equal(phase.operation, operations.get(phase.request), 'the dispatch keeps the request-to-operation link');
+    }
+    for (const phase of record.phases.filter(phase => operations.has(phase.request) && phase.operation !== null)) {
+      assert.equal(phase.operation, operations.get(phase.request));
+    }
+    for (const name of ['send_pending_dom', 'composer_settled', 'send_canonical_dom', 'action_end']) {
+      assert.ok(record.phases.some(phase => phase.name === name), name);
+    }
+    assert.equal(record.phases.filter(phase => phase.name === 'frame1').length, 3);
+    assert.equal(record.phases.filter(phase => phase.name === 'frame2').length, 3);
+    assert.ok(record.dropped_phases > 0);
+    assert.ok(Buffer.byteLength(JSON.stringify(record)) <= 4096);
+    assert.equal(JSON.stringify(trace.row), before, 'only the reported snapshot may lose precision');
+  });
+}
+
 test('idle windows and long tasks report support, gaps and overlap without CPU claims', () => {
   let observer;
   class Observer { constructor(callback) { this.callback = callback; observer = this; } observe() {} disconnect() {} }
