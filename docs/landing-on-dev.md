@@ -228,7 +228,9 @@ Readiness requires the existing threads, saved runtime settings, and the
 configured connector status from the new runner's own App Server connections.
 
 The operator can continue an interrupted attempt using the same config and
-deploy evidence directory.
+deploy evidence directory. If the server exited after the runner activated,
+this command restarts the server, checks the same runner and bound instance,
+and writes the verified release record once.
 
 ```sh
 /usr/bin/python3 -I tools/deploy.py resume-codex-transition --config "$config" "$evidence"

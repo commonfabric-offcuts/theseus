@@ -1692,6 +1692,8 @@ def finish_deploy(config, sha, evidence, *, host_policy, live, held_owner, stop,
         admitted = {key: value for key, value in proof.items() if key != 'seconds_until_ready'}
         write_receipt(runner_dir / 'codex-transition-admitted.json', admitted)
         confirm_transition_activation(transition, runner_dir, admitted)
+        require(server.poll() is None and current_transition_owner(transition) == admitted['owner'],
+                'the transitioned server or runner exited before verification was recorded')
         proof['seconds_until_ready'] = time.monotonic() - runner_stop if runner_stop is not None else None
         record(evidence, '09-codex-transition-ready', proof)
         deployed_at = now()
@@ -1861,21 +1863,15 @@ def resume_verified_transition(config, pending, transition, source):
     require(admitted.get('revision') == pending['target'] and admitted.get('instance_id') == pending['instance_id'] and
             admitted.get('request_sha256') == pending['request_sha256'],
             'saved transition admission names another request')
-    server_dir = run_dirs(config, 'server')[-1]
     args = supervisor_argv(config, source)
     live, bare = live_processes(config, args, runner_argv(config, source))
     owner = current_transition_owner(transition)
     require(not bare and owner is not None and
             [pid for pid, _ in live['runner']] == [owner['pid']] and
-            [pid for pid, _ in live['server']] == [recorded(config, 'server')] and
             [pid for pid, _ in live['supervisor']] == [recorded(config, 'runner')],
-            'the admitted transition runner or server is no longer current')
-    for directory, kind in ((server_dir, 'server'), (runner_dir, 'supervisor')):
-        launch, _ = recovery_io.read_record(directory / 'launch.json')
-        pid, _ = recovery_io.read_record(directory / 'pid.json')
-        require(launch.get('codex_transition') == pending['request_sha256'] and
-                pid['birth'] == process_birth(live[kind][0][0]),
-                'the admitted transition process changed')
+            'the admitted transition runner is no longer current')
+    pid, _ = recovery_io.read_record(runner_dir / 'pid.json')
+    require(pid['birth'] == process_birth(live['supervisor'][0][0]), 'the admitted transition supervisor changed')
     if owner != admitted['owner']:
         latest = runner_dir / ('codex-transition-ready-%d.json' % owner['version'])
         require(os.path.lexists(latest), 'the replacement runner has not confirmed the saved transition')
@@ -1884,22 +1880,65 @@ def resume_verified_transition(config, pending, transition, source):
         require(receipt == admitted and current_transition_owner(transition) == owner,
                 'the replacement runner proof does not match the saved transition request')
         write_receipt(runner_dir / 'codex-transition-admitted.json', admitted)
+    confirm_transition_activation(transition, runner_dir, admitted)
+    server_dir, deployed_at = resume_transition_server(config, pending, transition, live['server'])
     status = urllib.request.urlopen('http://127.0.0.1:%d/' % config.port, timeout=5).status
     cli = run([config.python, '-I', '-B', str(config.live / 'bin/aim-next'),
                '--profile', str(config.server_profile), 'binding'])
-    require(status == 200 and cli.returncode == 0 and current_transition_owner(transition) == owner,
+    server, _ = recovery_io.read_record(server_dir / 'pid.json')
+    require(status == 200 and cli.returncode == 0 and current_transition_owner(transition) == owner and
+            running_servers(config, processes()) == [server['pid']] and
+            process_birth(server['pid']) == server['birth'],
             'the admitted transition did not pass verification again')
-    confirm_transition_activation(transition, runner_dir, admitted)
-    path = server_dir / 'codex-transition-verified.json'
+    deployed_at = deployed_at or now()
     verified = {'revision': pending['target'], 'request_sha256': pending['request_sha256']}
-    if os.path.lexists(path):
-        saved, _ = recovery_io.read_record(path)
-        deployed_at = saved.pop('deployed_at', None)
-        require(saved == verified and isinstance(deployed_at, str), 'the saved transition verification differs')
-        return deployed_at
-    deployed_at = now()
-    write_receipt(path, dict(verified, deployed_at=deployed_at))
+    write_receipt(server_dir / 'codex-transition-verified.json', dict(verified, deployed_at=deployed_at))
     return deployed_at
+
+
+def resume_transition_server(config, pending, transition, observed):
+    directories = run_dirs(config, 'server')
+    last = directories[-1]
+    target, request = pending['target'], pending['request_sha256']
+    captured = None
+    for directory in reversed(directories):
+        launch_path = directory / 'launch.json'
+        pid_path = directory / 'pid.json'
+        if not os.path.lexists(launch_path) and not os.path.lexists(pid_path):
+            continue
+        launch, _ = recovery_io.read_record(launch_path)
+        require(launch.get('revision') == target and launch.get('codex_transition') == request,
+                'the last recorded server belongs to another deploy')
+        # The startup gate cannot exec without a PID receipt. An interrupted
+        # launch before that receipt cannot replace the previous server.
+        if os.path.lexists(pid_path):
+            captured, _ = recovery_io.read_record(pid_path)
+            captured_dir = directory
+            break
+    require(captured is not None, 'the admitted transition has no recorded server launch')
+    deployed_at = None
+    for directory in directories:
+        path = directory / 'codex-transition-verified.json'
+        if os.path.lexists(path):
+            receipt, _ = recovery_io.read_record(path)
+            if receipt.get('request_sha256') == request:
+                require(receipt.get('revision') == target and isinstance(receipt.get('deployed_at'), str),
+                        'the saved server verification differs from this transition')
+                deployed_at = receipt['deployed_at']
+                break
+    if observed:
+        require([pid for pid, _ in observed] == [captured['pid']] and
+                captured['birth'] == process_birth(captured['pid']), 'the admitted transition server changed')
+        return captured_dir, deployed_at
+    number = int(last.name.rsplit('-', 1)[1]) + 1
+    server_dir = config.instance / ('run-server-%02d' % number)
+    server = start(config, target, server_argv(config), server_dir, captured, transition_server=transition)
+    ready = wait_line(server_dir / 'stdout.log', server, timeout=45)
+    status = json.loads(ready or '{}')
+    require(status.get('status') == 'ready' and status.get('instance_id') == pending['instance_id'] and
+            server.poll() is None, 'the recovered server did not report ready')
+    record(Path(pending['evidence']), '07-server-recovery', {'pid': server.pid, 'run': str(server_dir), 'ready': status})
+    return server_dir, deployed_at
 
 
 def resume_transition_backup(config, pending, transition, evidence):

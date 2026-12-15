@@ -632,6 +632,50 @@ class DeployCodexTransitionCase(DeployHostFixture):
         self.assertEqual(self.read_record('11-release')['records'][-1]['commit'], target)
         self.assertIsNone(codex_transition.load_pending(self.deploy_config))
 
+    def test_recovers_the_server_after_activation_without_replacing_the_runner(self):
+        binary = self.staged_binary()
+        broker = self.repo / 'aim_next' / 'codex_broker.py'
+        broker.write_text(broker.read_text().replace('0.167.0-alpha.3.2', '0.177.4'))
+        target = self.commit('scratch transition with interrupted release publication')
+        self.git('reset', '--hard', self.base)
+        review = self.review(self.codex, binary)
+        train = self.root / 'train.json'
+        start = deploy.start
+
+        def capture_start(*args, **kwargs):
+            process = start(*args, **kwargs)
+            self.started.append(process)
+            return process
+
+        with self.attested_signatures(), mock.patch.object(deploy, 'take_train', side_effect=self.read_judged_fixture), \
+                mock.patch.object(deploy, 'admit', return_value={'judged': True}), redirect_stdout(io.StringIO()):
+            with mock.patch.object(deploy, 'publish_deployment', side_effect=InterruptedError('before release write')):
+                with self.assertRaisesRegex(InterruptedError, 'before release write'):
+                    self.perform(target, executable_review=review, train=train)
+            stopped_server, supervisor = self.started[-2:]
+            request = self.read_record('09-codex-transition-ready')['request_sha256']
+            owner = self.store.hosted_executable_activation(request)
+            self.assertIsNotNone(owner)
+            verified_at = self.read_record('10-verify')['deployed_at']
+            stopped_server.terminate()
+            stopped_server.wait(timeout=10)
+            self.assertIsNone(supervisor.poll())
+            self.assertFalse((self.evidence / '11-release.json').exists())
+            with mock.patch.object(deploy, 'start', side_effect=capture_start):
+                # The first observation finds no server. Simulate a foreign
+                # listener at the final process read after the healthy probes.
+                with mock.patch.object(deploy, 'running_servers', side_effect=[[], [1]]):
+                    with self.assertRaisesRegex(deploy.Refused, 'did not pass verification again'):
+                        deploy.resume_codex_transition(self.deploy_config, self.evidence)
+                self.assertFalse((self.evidence / '11-release.json').exists())
+                deploy.resume_codex_transition(self.deploy_config, self.evidence)
+        self.assertEqual(len(self.started), 5, 'the recovery launches only one replacement server')
+        self.assertEqual(self.read_record('07-server-recovery')['pid'], self.started[-1].pid)
+        self.assertIsNone(supervisor.poll())
+        self.assertEqual(self.store.hosted_executable_activation(request), owner)
+        self.assertEqual(self.read_record('11-release')['records'][-1]['deployed_at'], verified_at)
+        self.assertIsNone(codex_transition.load_pending(self.deploy_config))
+
     def test_failed_readiness_can_land_a_reviewed_reversal_without_recording_the_failed_commit(self):
         candidate_binary = self.staged_binary()
         broker = self.repo / 'aim_next' / 'codex_broker.py'
