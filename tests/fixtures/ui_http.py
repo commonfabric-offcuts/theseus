@@ -1296,6 +1296,27 @@ def main():
                             if result["status"] != "committed":
                                 raise ValueError(result)
                         answer = {"count": count}
+                    elif "--wiki-checklist-fixture" in sys.argv and request["method"] == "wiki_checklist_setup":
+                        from fixtures.wiki_checklist_1014 import setup
+                        answer = setup(command, path, on_team("wiki-checklist"))
+                    elif "--wiki-checklist-fixture" in sys.argv and request["method"] == "wiki_checklist_agent_done":
+                        operation = f"checklist-agent-done-{request['fact']}-{request['revision']}"
+                        answer = command("knowledge.task_done_set", operation, {"done": request.get("done", True)},
+                                         {"fact_id": request["fact"]}, {"fact_revision": request["revision"]},
+                                         sender="fixture-notebook-agent")
+                    elif "--wiki-checklist-fixture" in sys.argv and request["method"] == "wiki_checklist_correct":
+                        words = "Confirm the final permit"
+                        answer = command("knowledge.supersede", "checklist-correct-task", {
+                            "subject": words, "words": words, "sources": [{"kind": "message", "ref": request["source"]}],
+                        }, {"fact_id": request["fact"]}, {"fact_revision": request["revision"]})
+                    elif "--wiki-checklist-fixture" in sys.argv and request["method"] == "wiki_checklist_open_only":
+                        answer = command("knowledge.page_view_set", "checklist-open-only", {
+                            "section": "Tasks", "kind": "checklist", "order": "due", "filter": {"done": False},
+                        }, {"page_id": request["page"]}, {"view_revision": 1})
+                    elif "--wiki-checklist-fixture" in sys.argv and request["method"] == "wiki_checklist_timeline":
+                        answer = command("knowledge.page_view_set", "checklist-timeline", {
+                            "section": "Tasks", "kind": "timeline", "order": "date",
+                        }, {"page_id": request["page"]}, {"view_revision": request.get("revision", 1)})
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_setup":
                         from fixtures.wiki_timeline_1012 import setup
                         answer = setup(command, path, request["day"], on_team("wiki-timeline"), actor,
@@ -1995,9 +2016,10 @@ def main():
                             "subject": "Vet", "words": "Harbor health checked again", "sources": [],
                         }, {"fact_id": request["fact"]}, {"fact_revision": 2})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_rename":
+                        page_id = request["page"]
                         name = request["name"]
-                        answer = command("knowledge.page_rename", f"wiki-frame-rename-{name}", {"name": name},
-                                         {"page_id": request["page"]})
+                        answer = command("knowledge.page_rename", f"wiki-frame-rename-{page_id}-{name}",
+                                         {"name": name}, {"page_id": page_id})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_rename_wiki":
                         topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
                         answer = command("wiki.update", "wiki-frame-rename-wiki", {"name": request["name"]},

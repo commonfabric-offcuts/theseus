@@ -2581,7 +2581,7 @@ test('a conflict that persists is said plainly, and a disabled person is not off
   assert.equal(sentOf(f, 'participation.set', 'topic_revision').length, 2, 'one more send, never a loop');
 });
 
-test('a topic\'s creator who does not own the outcome manages its participants; a participant who is neither does not', async () => {
+test('a creator can add and remove topic participants, and another reader can add', async () => {
   const creator = fixture();
   pickerApi(creator, { topic: { owner_id: 'tony', creator_id: 'fixture-person' } });
   await creator.initialize();
@@ -2600,7 +2600,7 @@ test('a topic\'s creator who does not own the outcome manages its participants; 
   pickerApi(f, { topic: { owner_id: 'tony', creator_id: 'tony' } });
   await f.initialize();
   const nodes = walk(f.get('participants'));
-  assert.deepEqual([nodes.find(node => node.className === 'people-add topic-add-row').hidden, nodes.some(node => node.textContent === '×'), nodes.some(node => node.classList?.contains('topic-empty-seat'))], [true, false, false]);
+  assert.deepEqual([nodes.find(node => node.className === 'people-add topic-add-row').hidden, nodes.some(node => node.textContent === '×'), nodes.some(node => node.classList?.contains('topic-empty-seat'))], [true, false, true]);
   // A pill's words, as the DOM's textContent gives them: the name is a span inside it, an agent's a button.
   assert.deepEqual(nodes.filter(isPill).map(node => node.children.map(child => child.textContent ?? child).join('')), ['fixture-person', 'fable']);
 });
@@ -2875,7 +2875,7 @@ test('a change to who is in the topic or the team repaints the open reader\'s re
   assert.equal(painted(), 2, 'a team read on focus reaches it too');
 });
 
-test('a reader who cannot change the participants is told who could, and a team that cannot be read marks nobody', async () => {
+test('a reader can add an unreachable recipient, and a team that cannot be read leaves reach unknown', async () => {
   const f = fixture();
   pickerApi(f, { topic: { owner_id: 'tony', creator_id: 'tony' } });
   await f.initialize();
@@ -2883,7 +2883,7 @@ test('a reader who cannot change the participants is told who could, and a team 
   nameIn(f, 'inline-recipient-input', 'stranger');
   const chip = f.get('inline-recipient-chips').children.find(node => node.dataset.name === 'stranger');
   assert.equal(chip.className, 'chip unreachable');
-  assert.equal(walk(chip).some(node => node.textContent?.startsWith('Add to topic')), false);
+  assert.equal(walk(chip).some(node => node.textContent?.startsWith('Add to topic')), true);
   nameIn(f, 'inline-recipient-input', 'tony');
   assert.equal(f.get('inline-recipient-chips').children.find(node => node.dataset.name === 'tony').className, 'chip',
     'the topic\'s owner can always be sent to, participant or not');
@@ -3617,7 +3617,7 @@ test('the topic participants’ names target their Team cards and retain their p
   f.paintViews('topic');
   const row = f.get('participants').children[0].children;
   assert.equal(row.at(-1).id, 'topic-team-link');
-  const chips = row.slice(0, -1);
+  const chips = row.filter(isPill);
   const names = chips.map(chip => chip.children[0]);
   assert.deepEqual(names.map(n => n.textContent), ['dan', 'fable', 'fixture-person']);
   assert.deepEqual(names.map(name => name.type), ['button', 'button', 'button']);
@@ -3632,7 +3632,7 @@ test('the topic participants’ names target their Team cards and retain their p
   assert.ok(names.slice(1).every(name => name['aria-haspopup'] == null && typeof name.onclick === 'function'));
   assert.deepEqual(opened, []);
   f.paintViews('topic');
-  const repainted = f.get('participants').children[0].children.slice(0, -1).map(chip => chip.children[0]);
+  const repainted = f.get('participants').children[0].children.filter(isPill).map(chip => chip.children[0]);
   for (const [index, name] of names.entries()) assert.equal(repainted[index], name);
 });
 
@@ -6862,13 +6862,17 @@ test('899 existing workspace change key refreshes topic management through actua
   const f = fixture(); pickerApi(f, { topic: { owner_id: 'someone-else', creator_id: 'someone-else', coordinator_id: null } });
   await f.initialize(); await drain();
   const canAdd = () => Boolean(f.runObservation('participantsPanel.opener.parentNode'));
-  assert.equal(canAdd(), false);
+  const canRemove = () => f.runObservation('participantsPanel.removers.has("fable")');
+  f.runObservation('participantsPanel.toggle(true)');
+  assert.equal(canAdd(), true);
+  assert.equal(canRemove(), false);
   const views = new TopicViews({ instanceId: 'fixture', topicId: 't1', paint: kind => { if (kind === 'topic') { Object.assign(f.views, { topic: views.topic, participants: views.participants }); f.paintViews('topic'); } }, invalidate() {} });
   const keys = views.keys({ resource_kind: 'workspace', resource_id: 'w1', version: 8 });
   assert.deepEqual(keys, [{ key: 'topic', version: 0 }]);
   const read = async (name, args) => { assert.equal(name, 'topic'); assert.deepEqual(args, { topic_id: 't1' }); return { instance_id: 'fixture', topic: { ...f.pickers.topic, coordinator_id: 'fixture-person' }, participants: f.pickers.participants, summary: { topic_id: 't1', latest_message_id: null } }; };
   await views.refresh(keys[0].key, keys[0].version, read, () => true);
-  assert.equal(canAdd(), true, 'existing topic refresh grants current coordinator management');
+  assert.equal(canAdd(), true);
+  assert.equal(canRemove(), true, 'existing topic refresh grants the coordinator Remove');
 });
 
 test('899 loss of outcome access keeps the refused pick reason on the surviving page notice', async () => {

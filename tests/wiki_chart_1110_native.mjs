@@ -285,6 +285,7 @@ try {
         await touch.locator('body[data-ready=true]').waitFor();
         await touch.getByRole('tab', { name: /^Knowledge/ }).click();
         await touch.getByRole('button', { name: 'Solar pilot', exact: true }).click();
+        await touch.getByRole('button', { name: /^Contents ·/ }).tap();
         await touch.locator('.wiki-contents-name').getByText('Rooftop solar', { exact: true }).tap();
         await touch.getByRole('tab', { name: 'Bill change', exact: true }).tap();
         const touchPlot = touch.locator('.wiki-chart-plane');
