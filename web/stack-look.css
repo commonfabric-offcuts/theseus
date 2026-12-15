@@ -307,6 +307,17 @@
 .stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta){margin-left:calc(.3em - .5rem)}
 .stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta)::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400;font-style:normal}
 .stack-new{flex:none;color:var(--highlight-text);font-size:.72rem;font-weight:700}
+.discussion-unread {
+  flex: none;
+  padding: 0 .3em;
+  border-radius: .2em;
+  background: var(--highlight-soft);
+  color: var(--highlight-text);
+  font-size: .72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.discussion-unread[hidden] { display: none; }
 /*646: familiar star, transparent natural glyph box; keep the live title padding. */
 .stack-star{flex:none;color:var(--stack-meta-ink);cursor:pointer;background:transparent;white-space:nowrap;-webkit-tap-highlight-color:transparent}
 .stack-star[data-starred=true]{color:var(--stack-star)}
@@ -1452,20 +1463,23 @@ button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent
   --cover-ask-height:28px;
 }
 .cover-ask-box { display:grid; }
+/* Give the writing field an accent wash and fill Ask only when it can send. */
 .cover-ask-field, .cover-ask-size {
   box-sizing:border-box; grid-area:1 / 1; min-inline-size:0;
-  padding:var(--cover-ask-padding) .6rem; border:1px solid var(--line); border-radius:.45rem;
+  padding:var(--cover-ask-padding) .6rem; border:1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius:.45rem;
   font:inherit; font-size:13px; line-height:18px; white-space:pre-wrap; overflow-wrap:break-word;
 }
 .cover-ask-field {
-  block-size:100%; min-block-size:0; resize:none; color:var(--ink); background:transparent;
+  block-size:100%; min-block-size:0; resize:none; color:var(--ink); background:color-mix(in srgb, var(--accent) 9%, transparent);
 }
+.cover-ask-field:hover:not(:disabled, :focus) { border-color:color-mix(in srgb, var(--accent) 70%, var(--line)); }
+.cover-ask-field:focus { border-color:var(--accent); }
 .cover-ask-field::placeholder { color:transparent; }
 .cover-ask-placeholder {
   display:none; grid-area:1 / 1; box-sizing:border-box; min-inline-size:0;
   padding:var(--cover-ask-padding) .6rem; border:1px solid transparent;
   align-items:start; align-self:start; gap:.22em; pointer-events:none;
-  color:var(--muted); font:inherit; font-size:13px; line-height:18px; white-space:nowrap;
+  color:color-mix(in srgb, var(--ink) 72%, transparent); font:inherit; font-size:13px; line-height:18px; white-space:nowrap;
 }
 .cover-ask-field:placeholder-shown + .cover-ask-placeholder { display:flex; }
 .cover-ask-placeholder-name { min-inline-size:0; overflow:hidden; text-overflow:ellipsis; }
@@ -1503,7 +1517,10 @@ button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent
 .cover-ask-chips > .image-choice[data-file] > .image-open { min-block-size:28px; }
 .cover-ask-chips .file-chip-stem[data-truncated]+.file-chip-suffix:not(:empty) { margin-inline-start:.25ch; }
 .cover-ask-shortcut { white-space:nowrap; }
-.cover-ask .cover-answer { min-block-size:var(--cover-ask-height); }
+.cover-ask .cover-answer {
+  min-block-size:var(--cover-ask-height); border-color:color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.cover-ask .cover-answer:not(:disabled) { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
 .cover-ask-composer, .cover-ask-reply {
   grid-column:1; justify-self:start; border:0; padding:0; background:none; font:inherit;
   font-size:13px; color:var(--muted); text-decoration:underline; cursor:pointer; -webkit-tap-highlight-color:transparent;

@@ -506,6 +506,28 @@ If Core returns `RESYNC_REQUIRED`, reopen All Topics from the first page.
 The card preview shows up to three such topics with a public post in the
 last 14 days. All Topics can continue past that window.
 
+`workspace_team_card_messages` takes `{workspace_id, actor_ids, topic_id?, allow_missing?}`.
+Request it when the agent cards are visible. It checks the same outcome and
+agent roster as `workspace_team_cards`, accepts up to 32 agents
+(`limits.team_card_message_agents`), and returns `{instance_id, items}` in request order. Each item has
+`{actor_id, asks_you: {count, items}, latest}`. With `allow_missing: true`,
+agents no longer in the roster are omitted.
+
+`asks_you.count` counts the agent's open public Asks to the reader in the
+outcome, including when a topic is selected. It uses For you's admission and
+Checking rules. Each of the two newest Asks has `root_id`, `message_id`,
+`topic_id`, `topic_title`, `sent_ms`, and `wait`, with a question excerpt of up
+to 280 characters and the same answer controls (including `ask_id` and
+revisions) as For you. For an edited Ask, the excerpt uses the current wording
+after any protected reply prefix. Use the existing answer commands on those
+controls. One dossier can contain multiple Asks.
+
+`latest` contains the two newest readable public messages in the outcome, or
+in the selected topic when `topic_id` is given. Each has `message_id`,
+`topic_id`, `topic_title`, `sent_ms`, and a plain `excerpt` of up to 180
+characters. Entries use message order, newest first. Both sections exclude
+whispers and withdrawn or removed messages.
+
 `last_recorded_act` is `{recorded_ms, source}` for the newest successful
 write with a readable shared source. Sources identify messages, Notebook
 pages, topics, pipeline pieces or outcomes. Recorded refusals, private

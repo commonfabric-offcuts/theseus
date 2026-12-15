@@ -2240,6 +2240,9 @@ html[data-things-open] body>.message-menu-list{z-index:26}
   .connection-toast-fade { transition:none; }
 }
 html[data-reconnecting] :is([data-unreached], #topic-reconnecting) { display:none; }
+#updates-status[data-lagging] { background: var(--panel); color: var(--muted); border-color: var(--line); }
+#updates-status[data-lagging] .page-notice-close { display: none; }
+html:has(.connection-toast:popover-open) #updates-status[data-lagging] { display: none; }
 html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) { cursor:progress; }
 
 :is(.card-reply-undo-tray,.wiki-undo-tray) { position:fixed; right:1rem; bottom:calc(1rem + env(safe-area-inset-bottom)); z-index:95; display:grid; justify-items:end; gap:.4rem; }
