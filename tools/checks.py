@@ -80,12 +80,37 @@ def run_from_summary(summary, checks, outcome, note="", *, record_times=None):
                        "tools": base.get("tools") or run["tools"], "steps": rerun, "note": "rerun of the live release",
                        "readings": check_reading.readings(checks, rerun)}
         live_readings = {row["check_id"]: row["detail"] for row in run["base"]["readings"]}
+        loads = (summary.get("speed_gate") or {}).get("host_load")
+        load_words = speed_load_words(loads)
         for reading in run["readings"]:
-            include_live_speed_samples(reading, live_readings.get(reading["check_id"], {}))
+            include_live_speed_samples(reading, live_readings.get(reading["check_id"], {}), load_words)
+            if load_words and reading["detail"].get("speed_gate"):
+                reading["detail"]["host_load"] = loads
     return run
 
 
-def include_live_speed_samples(reading, live):
+def speed_load_words(loads):
+    if not loads:
+        return ""
+
+    def triple(values):
+        return "/".join("%.2f" % value for value in values) if values is not None else "unavailable"
+
+    parts = []
+    phases = (("initial", "initial_wait"), ("confirmation", "wait"), ("seed_qualification", None))
+    for phase, wait_key in phases:
+        wait = loads.get(wait_key)
+        if wait is not None:
+            parts.append("%s wait %gs (%s, last %s, ceiling %g)" %
+                         (phase, wait["waited_ms"] / 1000, wait["status"],
+                          triple(wait["last_load"]), wait["ceiling"]))
+        pair = loads.get(phase)
+        if pair is not None:
+            parts.append("%s %s → %s" % (phase.replace("_", " "), triple(pair["before"]), triple(pair["after"])))
+    return "host load (1/5/15 min) " + " · ".join(parts)
+
+
+def include_live_speed_samples(reading, live, load_words=""):
     """Keep both sides visible in the candidate row after it ships."""
     detail = reading["detail"]
     if not detail.get("speed_gate") or not live.get("runs"):
@@ -97,6 +122,8 @@ def include_live_speed_samples(reading, live):
         reading["words"] += " · Live replay " + ", ".join(map(str, live["replay_runs"]))
     if detail["speed_gate"] == speed_checks.MATCHING_TREES:
         reading["words"] += " · measured runtime matches Live"
+    if load_words:
+        reading["words"] += " · " + load_words
 
 
 RENAME = "Rename this topic to say what is wrong in your own words, if that is clearer."

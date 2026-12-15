@@ -60,8 +60,10 @@ from tools import checks as outcome_checks, known_reds as known_reds_check, rele
 PYTHON = "/usr/bin/python3"
 Config = collections.namedtuple(
     "Config", "live instance python server_profile port tailnet_origin runner_profile runner_id routes outcome reporter_profile "
-    "release_branch repository pipeline_outcome pipeline_instance pipeline_broker pipeline_profile seat_template people_port speed_seed_dir backup_root",
-    defaults=(None, None, None, None, None, None, None, None))
+    "release_branch repository pipeline_outcome pipeline_instance pipeline_broker pipeline_profile seat_template people_port "
+    "speed_seed_dir backup_root speed_load_ceiling speed_load_wait_seconds",
+    defaults=(None, None, None, None, None, None, None, None,
+              release_speed.DEFAULT_LOAD_CEILING, release_speed.DEFAULT_LOAD_WAIT_SECONDS))
 REQUIRED_KEYS = ("live", "instance", "server_profile", "port", "runner_profile", "runner_id", "routes")
 # outcome: the outcome whose checks this deploy measures (docs/targets.md); reporter_profile: the profile of a member, not
 # its coordinator, that reads them, opens fix topics, writes the candidate's run and moves the release piece (D27).
@@ -70,7 +72,7 @@ REQUIRED_KEYS = ("live", "instance", "server_profile", "port", "runner_profile",
 # release_branch is also fast-forwarded on the live checkout's origin and read back from that remote.
 OPTIONAL_KEYS = ("python", "tailnet_origin", "outcome", "reporter_profile", "release_branch", "repository",
                  "pipeline_outcome", "pipeline_instance", "pipeline_broker", "pipeline_profile", "seat_template", "people_port",
-                 "speed_seed_dir", "backup_root")
+                 "speed_seed_dir", "backup_root", "speed_load_ceiling", "speed_load_wait_seconds")
 
 
 class Refused(Exception):
@@ -116,8 +118,13 @@ def load_config(path):
     unknown = sorted(set(raw) - set(REQUIRED_KEYS) - set(OPTIONAL_KEYS))
     missing = [key for key in REQUIRED_KEYS if key not in raw]
     require(not unknown and not missing, "deploy config: unknown keys %s, missing keys %s" % (unknown, missing))
-    strings = [key for key in REQUIRED_KEYS + OPTIONAL_KEYS if key in raw and key not in ("port", "people_port")]
+    numeric_keys = ("port", "people_port", "speed_load_ceiling", "speed_load_wait_seconds")
+    strings = [key for key in REQUIRED_KEYS + OPTIONAL_KEYS if key in raw and key not in numeric_keys]
     require(all(isinstance(raw[key], str) and raw[key] for key in strings), "deploy config values must be non-empty strings")
+    for key in ("speed_load_ceiling", "speed_load_wait_seconds"):
+        if key in raw:
+            require(type(raw[key]) in (int, float) and 0 <= raw[key] <= sys.float_info.max,
+                    "deploy config: %s must be a finite nonnegative number" % key)
     require(type(raw["port"]) is int and 0 < raw["port"] < 65536, "deploy config: port must be a TCP port number")
     require("people_port" not in raw or "tailnet_origin" in raw, "deploy config: people_port requires tailnet_origin")
     require("tailnet_origin" not in raw or "people_port" in raw, "deploy config: tailnet_origin requires people_port")
@@ -160,7 +167,9 @@ def load_config(path):
                   pipeline_broker=Path(raw['pipeline_broker']) if raw.get('pipeline_broker') else None,
                   pipeline_profile=Path(raw['pipeline_profile']) if raw.get('pipeline_profile') else None,
                   seat_template=raw.get('seat_template'), people_port=raw.get('people_port'),
-                  speed_seed_dir=raw.get("speed_seed_dir"), backup_root=raw.get("backup_root"))
+                  speed_seed_dir=raw.get("speed_seed_dir"), backup_root=raw.get("backup_root"),
+                  speed_load_ceiling=raw.get("speed_load_ceiling", release_speed.DEFAULT_LOAD_CEILING),
+                  speed_load_wait_seconds=raw.get("speed_load_wait_seconds", release_speed.DEFAULT_LOAD_WAIT_SECONDS))
 
 
 def server_argv(config):
@@ -1052,18 +1061,28 @@ def outcome_summary(config, sha, head, evidence, summary, view, *, seeds=None):
     directory = evidence / "release-speed"
     directory.mkdir(exist_ok=True)
     place = Path(mkdtemp(prefix="run-", dir=directory))
+    loads = {}
     try:
-        speed = release_speed.confirm(config.live, head, sha, place, paired, instance=config.instance, seeds=seeds)
+        speed = release_speed.confirm(config.live, head, sha, place, paired, instance=config.instance, seeds=seeds,
+                                      load_ceiling=config.speed_load_ceiling, load_wait_seconds=config.speed_load_wait_seconds,
+                                      host_load_evidence=loads)
         written = speed if written is None else release_speed.append(written, speed)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, release_check.Refused) as error:
-        record(evidence, "02-speed", {"live": head, "candidate": sha, "evidence": str(place), "refused": str(error)})
+        record(evidence, "02-speed", {"live": head, "candidate": sha, "evidence": str(place), "refused": str(error),
+                                      **({"host_load": loads, "diagnostic": outcome_checks.speed_load_words(loads)} if loads else {})})
         raise Refused("the release speed check could not compare the candidate: %s; nothing was stopped" % error) from None
+    gate = speed["speed_gate"]
+    load_words = outcome_checks.speed_load_words(loads)
+    record(evidence, "02-speed", {"live": head, "candidate": sha, "evidence": str(place),
+                                  "tools": speed["tools"], "gate": gate, "diagnostic": load_words,
+                                  **({"seed": speed["speed_seed"]} if "speed_seed" in speed else {})})
+    if load_words:
+        print("release speed", load_words)
     current = run(["git", "-C", str(config.live), "rev-parse", "HEAD"])
     require(current.returncode == 0 and current.stdout.strip() == head,
             "the live checkout changed during the release speed check; nothing was stopped")
-    record(evidence, "02-speed", {"live": head, "candidate": sha, "evidence": str(place),
-                                  "tools": speed["tools"], "gate": speed["speed_gate"],
-                                  **({"seed": speed["speed_seed"]} if "speed_seed" in speed else {})})
+    if gate.get("host_load", {}).get("wait") and not gate["replayed"]:
+        raise Refused("the host did not settle for timing confirmation (%s); nothing was stopped" % load_words)
     return written, (place / "speed.json").resolve(), (speed["started_at"], speed["finished_at"])
 
 
