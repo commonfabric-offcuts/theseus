@@ -1274,14 +1274,9 @@ export class OpenDossiers {
     let restoreFocus = focused;
     const ring = focused?.matches(':focus-visible');
     let next = list.firstElementChild;
-    let displayed = page.items.values();
+    let displayed = page.items.values(), heldRanks;
     view.orderDeferred = false;
-    const holdOrder = !releaseOrder && this.holdsRowOrder(view);
-    // A personal placement advances its own revision. Its page can arrive
-    // after the move or Undo has already received the command receipt.
-    const placed = holdOrder && [...page.items.values()].some(row =>
-      row.placement?.place_revision > rows.get(row.root_id)?.placeRevision);
-    if (holdOrder && !placed) {
+    if (!releaseOrder && this.holdsRowOrder(view)) {
       const pending = new Map(page.items), held = [];
       for (const item of list.children) {
         const id = item.querySelector(ROW)?.dataset.openDossier;
@@ -1291,6 +1286,19 @@ export class OpenDossiers {
         pending.delete(id);
       }
       held.push(...pending.values());
+      heldRanks = new Map();
+      let placed = false;
+      for (const { root_id, placement } of held) {
+        const previous = rows.get(root_id);
+        // A Move or Undo can be confirmed before its rank arrives in the
+        // Dock read. Accept that rank while retaining ranks from live replies
+        // in the same read until the pointer or focus leaves the Dock.
+        if (placement?.place_revision > previous?.placeRevision) {
+          heldRanks.set(root_id, placement.order_key);
+          placed = true;
+        } else heldRanks.set(root_id, previous?.orderKey ?? -Infinity);
+      }
+      if (placed) held.sort((a, b) => heldRanks.get(b.root_id) - heldRanks.get(a.root_id));
       view.orderDeferred = [...page.items.keys()].some((id, index) => id !== held[index].root_id);
       displayed = held;
     }
@@ -1300,6 +1308,7 @@ export class OpenDossiers {
       if (!rows.has(id)) rows.set(id, this.makeRow(id, view === this.rail?.list));
       const controls = rows.get(id);
       controls.placeRevision = saved.placement?.place_revision;
+      controls.orderKey = heldRanks?.get(id) ?? saved.placement?.order_key;
       const folded = this.archiveFolds.has(id);
       if (controls.item.hidden !== folded) controls.item.hidden = folded;
       controls.button.toggleAttribute('data-kept', row.kept === true);
