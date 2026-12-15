@@ -66,8 +66,8 @@
   .wiki-page-header:not([data-long-title]) > .wiki-page-actions { max-inline-size: 44%; }
 }
 
-.wiki-home-heading { display: flex; align-items: start; gap: .6rem; }
-.wiki-home-heading .wiki-page-title { flex: 1; min-inline-size: 0; }
+.wiki-overview-header { display: flex; flex-wrap: wrap; align-items: start; gap: .6rem; }
+.wiki-overview-header .wiki-page-title { flex: 1; min-inline-size: 0; }
 .wiki-links-tools {
   position: relative;
   display: flex;
@@ -127,9 +127,7 @@
 .wiki-link-notice h2 { margin: 0; font: 600 1.1rem/1.35 var(--knowledge-serif); }
 .wiki-link-notice p { margin: 0; color: var(--knowledge-muted); font: .92rem/1.5 system-ui, sans-serif; }
 @media (max-width: 760px), (pointer: coarse) {
-  .wiki-page-header { padding-inline-end: 0; }
-  .wiki-page-header > .wiki-links-tools { position: relative; inset: auto; }
-  .wiki-page-header[data-long-title] > .wiki-page-headline { flex-basis: calc(100% - 3.4rem); }
+  .wiki-page-header { padding-inline-end: 3.15rem; }
   .topic-knowledge .wiki-link-tool { inline-size: 44px; block-size: 44px; }
   .topic-knowledge .wiki-copy-link { display: none; }
   .wiki-copy-notice { inset-inline-end: 0; }
@@ -1246,4 +1244,69 @@ dialog.wiki-fact-card-host[open] { animation: none; }
     align-items: center;
     min-block-size: 44px;
   }
+}
+
+body:has(.wiki-header-menu) > .wiki-undo-tray { visibility: hidden; }
+.wiki-page-frame .wiki-header-more:focus-visible {
+  outline: 2px solid var(--knowledge-accent);
+  outline-offset: 2px;
+}
+.wiki-page-frame .wiki-description {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wiki-page-frame :is(.wiki-description, .wiki-header-prompt, .wiki-header-status)[hidden] { display: none; }
+.wiki-header-status, .wiki-header-prompt { flex-basis: 100%; min-width: 0; }
+.wiki-header-form {
+  display: grid;
+  gap: .45rem;
+  box-sizing: border-box;
+  max-inline-size: 34rem;
+  margin-block: .4rem;
+  padding: .6rem .75rem;
+  border: 1px solid var(--knowledge-line);
+  border-radius: 10px;
+  color: var(--knowledge-ink);
+  background: color-mix(in srgb, var(--knowledge-ink) 4%, var(--knowledge-paper));
+}
+.wiki-page-name .wiki-header-form { padding: 0; border: 0; background: transparent; }
+.wiki-header-form p { margin: 0; }
+.wiki-header-form-title { font: 600 1rem/1.4 var(--knowledge-serif); }
+.wiki-header-field { display: grid; gap: .2rem; color: var(--knowledge-muted); font: .83rem/1.4 system-ui, sans-serif; }
+.wiki-header-field:has(input[type=checkbox]) { display: flex; flex-direction: row-reverse; justify-content: start; align-items: center; }
+.wiki-header-field :is(input:not([type=checkbox]), select, textarea, .wiki-description-measure) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: .45rem .6rem;
+  border: 1px solid var(--knowledge-line);
+  border-radius: 8px;
+  background: var(--knowledge-paper);
+  color: var(--knowledge-ink);
+  font: 1rem/1.4 var(--knowledge-serif);
+}
+.wiki-header-field :is(input, select, textarea):focus-visible {
+  outline: 1px solid var(--knowledge-accent);
+  outline-offset: 1px;
+}
+/* The hidden copy wraps at the editor width without measuring the page on input. */
+.wiki-description-editor { display: grid; grid-template-columns: minmax(0, 1fr); }
+.wiki-description-editor > * { grid-area: 1 / 1; overflow-wrap: anywhere; }
+.wiki-description-editor > textarea { overflow: hidden; scrollbar-gutter: auto; }
+.wiki-description-measure { visibility: hidden; white-space: pre-wrap; }
+.wiki-header-form-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.wiki-header-form-actions button { min-height: 36px; }
+.wiki-header-save {
+  border: 1px solid var(--knowledge-line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--knowledge-accent) 16%, var(--knowledge-paper));
+  color: var(--knowledge-ink);
+  padding-inline: .8rem;
+  font: 500 .9rem system-ui, sans-serif;
+}
+.wiki-header-destructive { background: color-mix(in srgb, var(--knowledge-amber) 20%, var(--knowledge-paper)); }
+@media (max-width: 760px), (pointer: coarse) {
+  .wiki-header-form-actions button, .wiki-header-field :is(input:not([type=checkbox]), select, textarea) { min-height: 44px; }
+  .wiki-header-field:has(input[type=checkbox]) { min-height: 44px; }
 }

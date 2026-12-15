@@ -365,6 +365,7 @@ sources, author and original topic when placed or moved.
 | `knowledge.page_retire` | `{page_id}` | None |
 | `knowledge.page_restore` | `{page_id, operation_id}` | None. Requires `expected.page_revision` from the Delete receipt. |
 | `knowledge.page_done` | `{page_id}` | `done` (boolean) |
+| `knowledge.page_description_set` | `{wiki_id, page_id}` | `words` and `fact_id` (null before the first line). Requires `expected.fact_revision`, or 0 when there is no current line. |
 | `knowledge.page_link` | `{page_id}` | `linked` (boolean) and `facts`, 1–25 distinct `{fact_id, fact_revision}` selections |
 | `knowledge.page_link_undo` | `{page_id, operation_id}` | None. The operation must be the reader's committed link batch. |
 | `knowledge.place` | `{fact_id}` | `page_id`, `field`, `section`, optional `cardinality` and `value` |
@@ -378,6 +379,26 @@ that this is still the retirement being undone. Restore makes the page current
 again with its existing facts, Notes and position in each Wiki's Contents.
 Undo of a Learns Wiki's Home refuses if that Wiki has a replacement Home.
 A second Delete of an already retired page returns `changed: false`.
+Rename, Delete, and Mark done accept the optional page revision from the
+Wiki page header. When a caller supplies it, the receipt returns the resulting
+page revision so Undo can check that the page has not changed again.
+
+The line under a Wiki page's name comes from the current one-value
+`Description` fact in `About`. Its subject is the page's name at the time
+the line is saved. With no current description, the header has no subtitle.
+Saving a fresh line adds and places the fact in the same transaction. Editing
+supersedes the current fact. An empty line retires it. The expected ID and
+revision prevent an edit or Undo from overwriting a different line. Keeper
+offers use the same field and retain the existing Record and Undo history.
+
+The first ordinary `knowledge_wiki_sections` response includes
+`page.page_revision` and `page.description`. The description is null or
+contains `fact_id`, `fact_revision`, and `words`. With
+`delete_preview: true`, the view returns the current page and
+`fact_count` for the Delete confirmation. Copy link uses
+`?topic=TOPIC&wiki=WIKI&page=PAGE`. Saved links with `wiki_page` open the same
+page. Both forms check topic access and the page's current membership in that Wiki.
+
 Placing a fact requires a current page and `expected.fact_revision`.
 The field belongs to the page's topic, and field names use case-folded
 keys. The first placement in a field defines it as `one` or `many`

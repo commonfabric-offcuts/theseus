@@ -329,6 +329,19 @@ export class TopicKnowledge {
         beginWikiChoice: this.beginWikiChoice,
         rememberPage: (id, explicit) => this.rememberWiki?.(wiki, id, explicit),
         discussion: this.discussion,
+        parentCurrent: () => this.active(),
+        onArchive: async () => {
+          if (this.wikiFrame === frame && this.closeWiki(false, true)) {
+            this.beginWikiChoice?.();
+            this.rememberWiki?.(undefined, undefined, true);
+          }
+          if (this.active()) await this.loadWikis();
+        },
+        onRestore: async wiki => {
+          if (!this.active()) return;
+          await this.loadWikis();
+          if (this.active()) await this.openWiki(wiki);
+        },
         proposals: { pressHold: this.pressHold, envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions,
           startWiki: this.wikiWriting && (source => this.newWiki(source)) },
         research: {

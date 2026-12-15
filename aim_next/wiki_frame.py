@@ -13,6 +13,17 @@ WHERE c.wiki_id=:wiki AND (w.owner_id=:actor OR EXISTS (
     SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=:actor))
 """
 PAGE_COLUMNS_WITH_POSITION = ','.join('p.' + name for name in PAGE_COLUMNS.split(',')) + ',c.position'
+# The reader needs access to both the containing Wiki and the page's origin.
+PAGE_LINK_WIKIS = """
+SELECT wiki.id, wiki.topic_id, page.name AS page_name, page.state AS page_state
+FROM knowledge_wiki_pages member
+CROSS JOIN knowledge_wikis wiki ON wiki.id=member.wiki_id
+CROSS JOIN topics t ON t.id=wiki.topic_id AND t.workspace_id=wiki.workspace_id
+CROSS JOIN workspaces w ON w.id=t.workspace_id
+CROSS JOIN knowledge_pages page ON page.id=member.page_id
+CROSS JOIN workspaces origin ON origin.id=page.workspace_id
+WHERE member.page_id=:page AND wiki.state='current' AND
+""" + RECALL_READABLE + " AND " + RECALL_READABLE.replace("w.", "origin.")
 PROPOSAL_ROWS = """
 FROM knowledge_facts f INDEXED BY knowledge_workspace_recent
 CROSS JOIN knowledge_links link ON link.fact_id=f.id
@@ -114,6 +125,21 @@ class WikiFrameViews:
             raise Refusal('FORBIDDEN', 'No access to this page in the Wiki')
         return page
 
+    def _wiki_page_link_destination(self, db, actor, page_id, location, *, report_retired):
+        params = {"page": page_id, "actor": actor}
+        if location:
+            wiki_id, topic_id = location
+            params.update(wiki=wiki_id, topic=topic_id)
+            query = PAGE_LINK_WIKIS + " AND member.wiki_id=:wiki AND t.id=:topic"
+        else:
+            query = PAGE_LINK_WIKIS + " ORDER BY t.id<>page.topic_id, w.id<>page.workspace_id, wiki.id LIMIT 1"
+        wiki = db.execute(query, params).fetchone()
+        if wiki and wiki["page_state"] == "current":
+            return wiki
+        if wiki and report_retired and wiki["page_state"] == "retired":
+            raise Refusal("PAGE_RETIRED", "This Wiki page was deleted")
+        raise Refusal("FORBIDDEN", "No access to this page in a current Wiki")
+
     def _view_knowledge_wiki_contents(self, db, actor, args):
         wiki = self._wiki(db, actor, args.get('wiki_id'))
         limit = _page_size(args)
@@ -145,6 +171,16 @@ class WikiFrameViews:
 
     def _view_knowledge_wiki_sections(self, db, actor, args):
         page = self._wiki_frame_page(db, actor, args.get('wiki_id'), args.get('page_id'))
+        delete_preview = args.get('delete_preview', False)
+        if type(delete_preview) is not bool:
+            raise Refusal('INVALID_ARGUMENT', 'Delete preview must be true or false')
+        if delete_preview:
+            count = db.execute(
+                "SELECT count(*) FROM knowledge_facts INDEXED BY knowledge_page_facts "
+                "WHERE about=? AND workspace_id=? AND state='current' AND kind='fact'",
+                (page['id'], page['workspace_id']),
+            ).fetchone()[0]
+            return {'instance_id': self.instance_id, 'page': {'id': page['id']}, 'fact_count': count}
         limit = _page_size(args)
         disputed = args.get('disputed', False)
         if type(disputed) is not bool:
@@ -176,6 +212,9 @@ class WikiFrameViews:
         topic_title = db.execute("SELECT title FROM topics WHERE id=?", (page['topic_id'],)).fetchone()
         answer = {'instance_id': self.instance_id, 'page': dict(page, topic_title=topic_title['title'])}
         if not overview and 'cursor' not in args:
+            answer['page'].update(page_revision=self._wiki_page_revision(db, page),
+                                  can_edit=not self._closed(db, page['workspace_id']),
+                                  description=self._page_description(db, page))
             answer.update(self._page_picture(db, actor, page, args['wiki_id']))
 
         def project(row):
