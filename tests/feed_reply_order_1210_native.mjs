@@ -28,7 +28,7 @@ try {
   for (const width of [1280, 390, 320]) {
     const height = width === 1280 ? 960 : 844;
     const scenarios = ['pointer', 'typing', 'first', 'passive', 'offscreen', 'new-above'];
-    if (width === 1280) scenarios.push('dock');
+    if (width === 1280) scenarios.push('dock', 'header-cold-reply');
     if (width !== 320) scenarios.push('home-above', 'home-scroll', 'top-dossier');
     if (width !== 320) scenarios.push('header-away', 'header-hover', 'header-held-focus');
     if (width === 390) scenarios.push('new-line-scroll', 'new-line-above');
@@ -47,11 +47,14 @@ try {
         return result.result.message_id;
       };
       const tail = await post('tail', paragraphs(16));
+      if (scenario === 'header-cold-reply') {
+        for (let index = 0; index < 43; index++) await post('history-' + index, 'Earlier shift ' + index);
+      }
       const low = await post('low', 'Night crew routine', null, scenario === 'first' ? 'fixture-other-person' : agent);
       if (scenario !== 'first') await post('low-reply', 'The crew reads the board first.', low, agent, lineCase);
       const high = await post('high', 'Overnight debrief');
       await post('high-reply', paragraphs(15), high);
-      const page = await browser.newPage({ viewport: { width, height }, hasTouch: width < 761,
+      const page = await browser.newPage({ viewport: { width, height }, hasTouch: width < 761 && scenario !== 'header-hover',
         colorScheme: width === 390 ? 'dark' : 'light' });
       page.setDefaultTimeout(12000);
       page.on('pageerror', error => observations.errors.push(error.message));
@@ -107,8 +110,8 @@ try {
           }
           const topCard = dossier(high).locator('.message-card').first();
           if (scenario === 'header-hover') {
-            const box = await topCard.boundingBox();
-            await page.mouse.move(box.x + box.width / 2, Math.max(2, box.y + 12));
+            const author = topCard.locator('.message-author').first();
+            await author.hover();
             assert.equal(await topCard.evaluate(node => node.matches(':hover')), true);
           } else {
             await page.mouse.move(2, 2);
@@ -128,7 +131,8 @@ try {
           const prefix = await header.boundingBox();
           assert.ok(prefix.y + prefix.height > 0, 'the fixture leaves part of the header visible');
           const below = await dossier(tail).boundingBox();
-          assert.ok(below.y >= height, 'the receiving dossier begins below the viewport');
+          if (scenario === 'header-cold-reply') assert.equal(below, null, 'the old dossier was outside the initial feed');
+          else assert.ok(below.y >= height, 'the receiving dossier begins below the viewport');
           let count = heldReply ? 1 : 0;
           let last;
           const expectHeld = async id => {
@@ -141,9 +145,22 @@ try {
             near(held.high, before.high, 'the first dossier stays at the same screen position');
             await offer(count).waitFor();
           };
-          const kinds = scenario === 'header-hover' ? ['new', 'below', 'new', 'below'] : ['below', 'new', 'below', 'new'];
+          if (scenario === 'header-cold-reply') {
+            const cold = await post('cold-reply', 'A reply to a dossier outside the loaded Record.', tail);
+            count++;
+            await expectHeld(cold);
+            await offer(count).click();
+            await newAboveLanding(cold);
+            assert.equal((await measure()).order[0], tail);
+            assert.deepEqual(observations.errors, []);
+            continue;
+          }
+          const kinds = scenario === 'header-hover' ? ['new', 'below', 'new', 'below'] : ['below', 'new', 'its reply', 'its reply', 'below'];
+          let heldRoot;
           for (const [index, kind] of kinds.entries()) {
-            last = await post(`${kind}-${index}`, 'Board update ' + index, kind === 'below' ? tail : null);
+            last = await post(`arrival-${index}`, 'Board update ' + index,
+              kind === 'below' ? tail : kind === 'its reply' ? heldRoot : null);
+            if (kind === 'new') heldRoot = last;
             count++;
             await expectHeld(last);
           }
@@ -157,9 +174,8 @@ try {
           } else {
             await offer(count).click();
             const released = observations.released = await measure();
-            assert.equal(released.order[0], last, 'New above applies the saved order');
-            const focused = await page.evaluate(() => document.activeElement?.closest('#messages [data-id]')?.dataset.id);
-            assert.ok(focused, 'New above focuses a message in the feed');
+            assert.equal(released.order[0], tail, 'New above applies the saved order');
+            await newAboveLanding(last);
             assert.equal(released.padding, 0);
           }
           assert.deepEqual(observations.errors, []);

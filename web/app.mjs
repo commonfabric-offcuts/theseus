@@ -2649,10 +2649,7 @@ function paintNewAbove() {
         item.topic_id !== topic?.id || item.author_id === bootstrap.actor) newAbove.delete(id);
   }
   if (!newAboveButton && newAbove.size) {
-    newAboveButton = button('New above ↑', () => {
-      const first = entries(list).find(card => newAbove.has(card.dataset.id));
-      if (first) jumpToNewAbove(list, messageEntries.get(first.dataset.id));
-    });
+    newAboveButton = button('New above ↑', () => jumpToNewAbove(list));
     newAboveButton.className = 'new-above';
     newAboveButton.setAttribute('aria-label', 'Read new messages above');
     $('main').append(newAboveButton);
@@ -2676,10 +2673,15 @@ function paintNewAboveLabel() {
     newAboveButton.setAttribute('aria-label', `Read ${count} new ${count === 1 ? 'message' : 'messages'} above${destination}`);
   }
 }
-function jumpToNewAbove(list, entry) {
-  if (!entry || retired || topicUnavailable || authorityReviewPending() || !list.isConnected || list.hidden) return;
-  const id = entry.dataset.id, currentTopic = topic, message = views.messages.get(id);
-  if (!message || message.removal || message.topic_id !== currentTopic?.id || messageEntries.get(id) !== entry) return;
+function firstNewAbove(list) {
+  return entries(list).find(entry => {
+    const { id } = entry.dataset, message = views.messages.get(id);
+    return newAbove.has(id) && message && !message.removal && message.topic_id === topic?.id && messageEntries.get(id) === entry;
+  });
+}
+
+function jumpToNewAbove(list) {
+  if (retired || topicUnavailable || authorityReviewPending() || !list.isConnected || list.hidden || !firstNewAbove(list)) return;
   if (topicAgents && !closeTopicAgents(false)) return;
   const state = stackState(list);
   const holdsReleased = Boolean(state.replyPlaces?.size || state.replyLineHeld);
@@ -2689,7 +2691,12 @@ function jumpToNewAbove(list, entry) {
     releaseTopArrivals(false, true);
     roomy?.(); roomy = null;
     anchorHold = listEndHold = null;
-  }
+  } else releaseTopArrivals();
+  // Choose from the restored order. Hidden first messages were directly
+  // ahead of the feed before their dossiers and released ranks were drawn.
+  let entry = firstNewAbove(list);
+  if (!entry) return;
+  const id = entry.dataset.id, currentTopic = topic, message = views.messages.get(id);
   if (messageWindows?.isMoved(id)) {
     if (focusWindowArrival(id, card => !retired && topic === currentTopic &&
         views.messages.get(id) === message && list.isConnected && !list.hidden &&
@@ -2700,9 +2707,7 @@ function jumpToNewAbove(list, entry) {
     }
     return;
   }
-  if (!holdsReleased) releaseTopArrivals();
   anchorHold = null;
-  entry = messageEntries.get(id) ?? entry;
   const revealed = reveal(entry, { landing: true });
   if (revealed) entry = revealed;
   const beforeLanding = entry.getBoundingClientRect(), header = feedViewportTop();
@@ -2750,11 +2755,13 @@ function holdFeedArrivals(list, ids) {
   if (!incoming.size) return false;
   holdVisibleReplyPlaces(list, incoming, messages, id => messageEntries.get(id), bootstrap.actor, { includeOffscreen: holdHeader });
   if (holdHeader) {
-    const { waiting } = stackState(list);
+    const { stacks, waiting } = stackState(list);
+    const represented = new Set(stacks.map(stack => stack.dossier));
     for (const id of incoming) {
-      if (messages.get(id).reply_to || messageEntries.has(id) || !eligibleAboveArrival(id)) continue;
-      waiting.add(id);
-      newAbove.add(id);
+      const item = messages.get(id), root = item.stack_position?.root_id ?? item.reply_to ?? id;
+      if (represented.has(root)) continue;
+      waiting.add(root);
+      if (eligibleAboveArrival(id)) newAbove.add(id);
     }
   }
   return holdHeader;
@@ -3202,6 +3209,7 @@ function watchListAnchor() {
     enabled: () => !retired && !list.hidden && !topicUnavailable && !authorityReviewPending() && !anchorDepth &&
       !$('new-message-sheet').open,
     restore: place => {
+      if (!place.writing && topicHeaderInView()) return;
       const delta = holdRoom(list, place.node, place.top, place.position, true, true);
       const y = window.scrollY, wanted = y + delta;
       window.scrollBy({ top: (Number.isInteger(y) ? Math.round(wanted) : wanted) - y, behavior: 'instant' });

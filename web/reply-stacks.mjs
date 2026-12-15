@@ -2956,21 +2956,21 @@ export function arrangeStacks(list, messages, options = {}) {
   const admitted = [...byId.keys()].map(id => messages.get(id)).filter(Boolean);
   state.trashedRoots = trashedDossiers(admitted);
   state.trashed = new Set(admitted.filter(item => state.trashedRoots.has(item.stack_position?.root_id)).map(item => item.id));
-  // At document top New above stands for arrivals not drawn yet. Keep their
-  // actual cards connected, without admitting them to dossier layout. Their
-  // records remain in messages; this changes neither unread nor order keys.
+  // New above stands for dossiers kept outside the header-visible feed.
+  // Keep their cards connected, including replies whose root is still loading.
+  // Their records remain in messages, with the same unread and order keys.
   const waiting = new Map();
-  for (const id of state.waiting) {
-    if (!byId.has(id) || !messages.has(id) || state.trashed.has(id)) state.waiting.delete(id);
-  }
-  if (state.waiting.size) for (const item of admitted) {
-    const { id } = item, root = item.stack_position?.root_id;
-    if (state.trashed.has(id) || (!state.waiting.has(id) && !state.waiting.has(root))) continue;
-    // Keep a held first message and its replies together until New above
-    // reveals the dossier. A reply must not stand in for that first message.
-    const entry = byId.get(id);
-    entry.hidden = true;
-    waiting.set(id, entry); byId.delete(id);
+  if (state.waiting.size) {
+    const kept = new Set();
+    for (const item of admitted) {
+      const { id } = item, root = item.stack_position?.root_id ?? item.reply_to ?? id;
+      if (state.trashed.has(id) || !state.waiting.has(root)) continue;
+      const entry = byId.get(id);
+      entry.hidden = true;
+      waiting.set(id, entry); byId.delete(id);
+      kept.add(root);
+    }
+    for (const root of state.waiting) if (!kept.has(root)) state.waiting.delete(root);
   }
   state.waitingMembers = new Set(waiting.keys());
   // Retain hidden entries so a restore can use the same cards and drafts.
