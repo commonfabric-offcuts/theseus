@@ -1652,6 +1652,21 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 .wiki-discussion .wiki-data-reply { margin-block: .35rem; max-inline-size: 100%; }
 .wiki-discussion .wiki-data-reply:not([hidden]) { display: grid; }
 
+@media (max-width: 760px) {
+  .wiki-field-row { container-type: inline-size; }
+  .wiki-field-row > dd > .wiki-discussion {
+    /* Keep the opener in its value cell and extend the thread to the row's start. */
+    margin-inline-start: calc(100% - 100cqi);
+  }
+  .wiki-field-row > dd > .wiki-discussion .compose-head {
+    flex-wrap: wrap !important;
+  }
+  .wiki-field-row > dd > .wiki-discussion .compose-head > .who-chip {
+    flex-shrink: 0;
+    max-inline-size: 55% !important;
+  }
+}
+
 .wiki-picture {
   max-inline-size: 610px;
   margin-block: .65rem 1rem;
