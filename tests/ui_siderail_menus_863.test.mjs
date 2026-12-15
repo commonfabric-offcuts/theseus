@@ -1033,7 +1033,7 @@ test('246 splits an oversized file source read and confirms every source before 
   }
 });
 
-test('1187 Dock move choices guard the cursor, selection, and saved write', () => {
+test('406 the shortcut cannot place a row beyond a paged rail boundary', () => {
   const page = { items: new Map(['a', 'b', 'c'].map(root_id => [root_id, { root_id }])), cursor: [9, 9] };
   const row = { isConnected: true, dataset: { openDossier: 'b' } };
   const calls = [];
