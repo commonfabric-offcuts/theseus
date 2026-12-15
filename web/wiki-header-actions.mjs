@@ -166,7 +166,7 @@ export class WikiHeaderActions {
 
   editDescription(page) {
     const previous = page.description?.words ?? '';
-    const form = this.openForm('description', 'The line about this page', () => {
+    const form = this.openForm('description', 'Edit page description', () => {
       const words = input.value.trim();
       if (words === previous) return this.closeForm(true);
       this.change(this.description(page, page.description, words), words ? 'Page line saved.' : 'Page line cleared.',

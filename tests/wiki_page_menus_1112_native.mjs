@@ -77,7 +77,7 @@ try {
     assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
   }
   await choose(pageActions, 'Add a line…');
-  await frame.getByLabel('The line about this page').fill(line);
+  await frame.getByRole('textbox', { name: 'The line about this page' }).fill(line);
   await save();
   await subtitle.and(page.getByText(line, { exact: true })).waitFor();
   const description = async () => (await view('knowledge_wiki_sections', linkArgs)).page.description;
@@ -86,7 +86,7 @@ try {
   await page.screenshot({ path: join(output, 'page-line.png') });
 
   await choose(pageActions, 'Edit the line…');
-  await frame.getByLabel('The line about this page').fill(edited);
+  await frame.getByRole('textbox', { name: 'The line about this page' }).fill(edited);
   await save();
   await subtitle.and(page.getByText(edited, { exact: true })).waitFor();
   const attemptedUndos = [];
