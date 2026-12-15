@@ -135,24 +135,14 @@ export class Uploads {
     // Selecting a file starts the writing even while it is still uploading.
     editor.startReplyWriting();
     state.entries.push(entry); state.revision++; this.memory.set(selection_id, file);
-    const pngSize = file.type === 'image/png' ? pngPicture(file).then(async picture => {
-      if (!picture) return;
-      // A decoder supplies the displayed axes when PNG EXIF can orient them.
-      const basis = picture.exif ? await globalThis.createImageBitmap?.(file) : picture;
-      if (!basis) return;
-      const { width, height } = shownSize(basis.width, basis.height, picture.scale);
-      this.rememberPictureSize(entry, width, height);
-      if (picture.exif) basis.close();
-    }).catch(() => { /* the loaded thumbnail can still supply the size */ }) : null;
-    if (!pngSize && isImage && typeof createImageBitmap === 'function') void createImageBitmap(file).then(bitmap => {
+    if (file.type !== 'image/png' && isImage && typeof createImageBitmap === 'function') void createImageBitmap(file).then(bitmap => {
       this.rememberPictureSize(entry, bitmap.width, bitmap.height);
       bitmap.close();
     }).catch(() => { /* the thumbnail can still supply the size */ });
     // The first paint already owns the capture and its upload. A send may
     // arrive before the upload itself has entered the transport queue.
     const task = Promise.resolve().then(async () => {
-      const [captured] = await Promise.all([this.capture(entry), pngSize]);
-      if (captured && start && entry.choice !== null && this.selected(entry)) await this.run(entry);
+      if (await this.capture(entry) && start && entry.choice !== null && this.selected(entry)) await this.run(entry);
     }).finally(() => {
       this.adding.delete(selection_id);
       this.notify();
@@ -175,7 +165,12 @@ export class Uploads {
       selection_id: e.selection_id, created_by_writer: this.journal.writerId, metadata, blob };
     try {
       await this.journal.capture(this.editor.key, () => this.session.snapshot(), bytes, e, () => this.selected(e));
-      this.memory.delete(e.selection_id); e.local_error = null; this.notify(); return true;
+      this.memory.delete(e.selection_id);
+      e.local_error = null;
+      if (blob.type === 'image/png' && this.selected(e))
+        await this.rememberPngSize(e, blob).catch(() => { /* the loaded thumbnail can still supply the size */ });
+      this.notify();
+      return true;
     } catch (error) {
       if (!this.valid()) throw error;
       e.bytes_state = 'memory-only'; e.bytes_ref = null;
@@ -218,6 +213,16 @@ export class Uploads {
   }
   rememberPictureSize(entry, width, height) {
     if (width > 0 && height > 0) this.pictureSizes.set(entry, { width, height });
+  }
+  async rememberPngSize(entry, file) {
+    const picture = await pngPicture(file);
+    if (!picture) return;
+    // A decoder supplies the displayed axes when PNG EXIF can orient them.
+    const basis = picture.exif ? await globalThis.createImageBitmap?.(file) : picture;
+    if (!basis) return;
+    const { width, height } = shownSize(basis.width, basis.height, picture.scale);
+    this.rememberPictureSize(entry, width, height);
+    if (picture.exif) basis.close();
   }
   previewSelectionSize(id) {
     return this.pictureSizes.get(this.find(id));

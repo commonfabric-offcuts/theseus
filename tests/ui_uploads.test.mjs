@@ -192,8 +192,11 @@ test('every-put instrument rejects bytes hidden in metadata, independent of sibl
 });
 test('capture failure keeps text savable, dispatches nothing and Remove does not retry bytes', async t => {
   const f = await fixture(t); f.editor.edit({ body: 'Protected before image' }); await f.registry.edited(f.editor);
+  let readImageHeader = false;
+  f.image.slice = (...args) => { readImageHeader = true; return Blob.prototype.slice.apply(f.image, args); };
   f.backend.failCapture = true; const before = f.calls.length;
   const id = await f.u.add(f.image, { start: false });
+  assert.equal(readImageHeader, false, 'failed capture does not need preview metadata');
   assert.match(f.u.status(id), /not saved/i); assert.equal(f.calls.length, before);
   f.editor.edit({ body: 'New text after byte failure' }); await f.registry.edited(f.editor);
   assert.equal((await f.journal.own(f.editor.key)).snapshot.draft.body, f.editor.draft.body);
