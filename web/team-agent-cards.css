@@ -822,3 +822,108 @@ dialog.agent-calendar-dialog {
     border-radius: 50%;
   }
 }
+
+.agent-card-messages[hidden] { display: none; }
+.agent-card-messages:has([data-agent-card-asks]) ~ .agent-card-waits:not(:has(.card-reply-composer:not([hidden]))) {
+  display: none;
+}
+.agent-card-message-section {
+  display: grid;
+  min-inline-size: 0;
+  gap: .45rem;
+  margin: 0;
+  padding-block: .7rem .2rem;
+  border-block-start: 1px solid color-mix(in srgb, var(--agent-tag, var(--line)) 70%, transparent);
+}
+.agent-card-ask {
+  display: grid;
+  min-inline-size: 0;
+  gap: .3rem;
+  padding: .55rem .65rem;
+  border: 1px solid var(--agent-tag, var(--line));
+  border-radius: .55rem;
+  background: color-mix(in srgb, var(--agent-tag, var(--soft)) 30%, var(--agent-card, var(--panel)));
+}
+.agent-card-message-meta {
+  color: var(--muted);
+  font-size: 12px;
+}
+.agent-card-message-meta a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+.agent-card-ask-words, .agent-card-latest-words {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  line-height: 1.35;
+}
+.agent-card-ask-words {
+  -webkit-line-clamp: 3;
+  font-size: 14px;
+  font-weight: 650;
+}
+.agent-card-ask-actions, .agent-card-ask-actions :is(.ask-choice-group, .cover-answers) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  gap: .35rem;
+}
+.agent-card-ask-actions :is(button, .ask-choice-chip) {
+  min-height: 28px;
+  max-inline-size: 100%;
+  padding: .15rem .7rem;
+  border: 1px solid var(--agent-tag, var(--line));
+  border-radius: .45rem;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--agent-tag, var(--soft)) 45%, var(--agent-card, var(--panel)));
+  font: 600 .82rem / 1.2 system-ui, sans-serif;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.agent-card-ask-actions .ask-choice-other {
+  background: transparent;
+  border-style: dashed;
+  font-weight: 500;
+}
+.agent-card-ask-actions .cover-answer-status:empty { display: none; }
+.agent-card-latest-message {
+  display: grid;
+  gap: .1rem;
+  min-inline-size: 0;
+  padding: .3rem .1rem;
+  border-radius: .35rem;
+  color: var(--ink);
+  text-decoration: none;
+}
+.agent-card-latest-message:hover { background: var(--agent-hover, var(--soft)); }
+.agent-card-latest-words {
+  -webkit-line-clamp: 2;
+  font-size: 13.5px;
+}
+.agent-card-message-more {
+  justify-self: start;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+@media (any-pointer: coarse) {
+  .agent-card-messages :is(button, .agent-card-latest-message) { min-height: 44px; min-width: 44px; }
+  .agent-card-message-meta a {
+    display: inline-grid;
+    align-items: center;
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

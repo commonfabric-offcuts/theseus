@@ -1029,6 +1029,9 @@ class Team(TeamOutputs):
     def _view_workspace_team_card_messages(self, db, actor, args):
         workspace = _identifier(args.get("workspace_id"), "workspace_id")
         actor_ids, allow_missing = self._team_batch_ids(args, LIMITS["team_card_message_agents"])
+        include_overflow = args.get("include_overflow", False)
+        if type(include_overflow) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Use a boolean for include_overflow")
         members = self._team_card_members(db, actor, workspace, actor_ids, allow_missing=allow_missing)
         topic = _identifier(args["topic_id"], "topic_id") if "topic_id" in args else None
         if topic is not None and db.execute("SELECT 1 FROM topics WHERE id=? AND workspace_id=?",
@@ -1039,6 +1042,8 @@ class Team(TeamOutputs):
         if cards:
             with record_asks_read(db):
                 self._team_card_asks(db, actor, workspace, cards)
+                if include_overflow:
+                    self._team_card_wait_overflow(db, actor, workspace, cards)
             query = CARD_MESSAGES_BY_OUTCOME if topic is None else CARD_MESSAGES_BY_TOPIC
             latest = {identity: [] for identity in cards}
             for row in db.execute(query, {"workspace": workspace, "topic": topic,
@@ -1050,6 +1055,23 @@ class Team(TeamOutputs):
             for identity, rows in latest.items():
                 cards[identity]["latest"] = [entry for _, entry in sorted(rows)]
         return {"instance_id": self.instance_id, "items": list(cards.values())}
+
+    def _team_card_wait_overflow(self, db, actor, workspace, cards):
+        shown = {author: {item["message_id"] for item in card["asks_you"]["items"]}
+                 for author, card in cards.items() if card["asks_you"]["items"]}
+        if not shown:
+            return
+        for author in shown:
+            cards[author]["more_for_you"] = 0
+        # Give the shared For you read the topic IDs so its wait traversal
+        # starts in this outcome, even when the reader has waits elsewhere.
+        topics = [row["id"] for row in db.execute(
+            "SELECT id FROM topics INDEXED BY workspace_topic_order "
+            "WHERE workspace_id=? AND archived=0 AND replaced_by IS NULL", (workspace,))]
+        for _, authors, _ in self._counted_waiting_dossiers(
+                db, actor, workspace_id=workspace, topics=topics, public_only=True):
+            for author in authors.keys() & shown.keys():
+                cards[author]["more_for_you"] += len(authors[author].keys() - shown[author])
 
     def _team_card_asks(self, db, reader, workspace, cards):
         candidates = [

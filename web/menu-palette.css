@@ -8,7 +8,7 @@
 .message-menu-list.menu-palette button.palette-link{margin-left:auto}
 .menu-palette .palette-sep{height:1px;margin:.25rem .4rem;background:color-mix(in srgb,var(--line) 75%,transparent)}
 .menu-palette .palette-rows{display:flex;flex-direction:column}
-.menu-palette .palette-pair{display:flex;align-items:center;gap:.6rem;min-height:2.5rem;padding:.2rem .85rem;font-size:.9rem}
+.menu-palette .palette-pair{display:flex;flex-wrap:wrap;align-items:center;gap:.3rem .6rem;min-height:2.5rem;padding:.2rem .85rem;font-size:.9rem}
 .menu-palette .palette-pair-words{display:flex;align-items:center;white-space:nowrap}
 .menu-palette .palette-pair-words .glyph{order:-1;width:18px;height:18px;margin-right:10px;opacity:.85}
 .menu-palette .palette-seg{display:inline-flex;gap:.3rem}
