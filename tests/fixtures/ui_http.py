@@ -1709,6 +1709,18 @@ def main():
                                 }, {"wiki_id": wiki, "topic_id": "t1"}, sender=agent)
                                 assert result["status"] == "committed", result
                             answer.update(note=note, notes_page=page, line=line)
+                            if request.get("mentions"):
+                                person = "p-00000000000000000000000000001023"
+                                namesake = "p-00000000000000000000000000010231"
+                                store().register_actor(person, "human", "Notes reader")
+                                store().register_actor(namesake, "human", agent)
+                                for member in (person, namesake):
+                                    workspace = store().view(actor, "workspace", {"workspace_id": "w1"})["workspace"]
+                                    joined = command("workspace.member_set", "wiki-notes-mentions-" + member,
+                                                     {"actor_id": member, "present": True}, {"workspace_id": "w1"},
+                                                     {"workspace_revision": workspace["version"]})
+                                    assert joined["status"] == "committed", joined
+                                answer.update(mention_agent=agent, mention_person=person, mention_namesake=namesake)
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_refresh_name_row":
                         fact = command("knowledge.add", "wiki-create-refresh-fact", {
                             "subject": "Routine", "words": "Milo usually naps in the morning.", "sources": [],
