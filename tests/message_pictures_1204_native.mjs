@@ -313,6 +313,7 @@ try {
       console.log(engine + ': known dimensions reserved space, and a refused read returned to a file-name tile.');
     } finally {
       release();
+      await page.unrouteAll({ behavior: 'wait' });
       await page.close();
     }
   }
@@ -408,6 +409,7 @@ try {
         throw error;
       } finally {
         allowImage();
+        await reading.unrouteAll({ behavior: 'wait' });
         await reading.close();
       }
     }
