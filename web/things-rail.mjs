@@ -26,6 +26,7 @@ import { afterId, paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnU
 import { bindImageTile } from './image-window-links.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { clock, shownTime, datedTime } from './times.mjs';
+import { unreached } from './api.mjs';
 import { readFailure } from './freshness.mjs';
 import { pipelineHref } from './pipeline.mjs';
 import { refreshesContent, reloader } from './live.mjs';
@@ -459,16 +460,17 @@ export class ThingsRail {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !event.metaKey ||
         event.altKey || event.ctrlKey || event.shiftKey || writing(event.target) || writing(this.doc.activeElement))
       return false;
-    const action = { ArrowRight: 'aside', Backspace: 'trash', ArrowUp: 'up', ArrowDown: 'down' }[event.key];
-    if (!action) return false;
     const targets = this.dossierSelection.dossierTargets(event);
-    const move = action === 'up' || action === 'down';
-    if (!targets || move && targets.section !== 'open') return false;
+    if (!targets) return false;
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown')
+      return targets.section === 'open' && this.handles?.openDossiers?.moveShortcut(event, targets.row,
+        this.dossierSelection.has(targets.row));
+    const action = { ArrowRight: 'aside', Backspace: 'trash' }[event.key];
+    if (!action) return false;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return true;
-    if (move) this.moveDossier(targets.row, action);
-    else if (action === 'aside') {
+    if (action === 'aside') {
       if (targets.section === 'open') {
         const roster = this.handles?.openDossiers;
         if (roster) Promise.resolve(roster.dockShortcut(targets.row, targets.ids)).catch(roster.failed);
@@ -510,18 +512,6 @@ export class ThingsRail {
           selection.version === version && selection.pressed === anchor) extend(ready);
     });
     return true;
-  }
-
-  moveDossier(row, way) {
-    if (this.dossierSelection.has(row)) return;
-    const rows = this.tree.list().map(({ el }) => el).filter(el => el.hasAttribute('data-open-dossier'));
-    const index = rows.indexOf(row), step = way === 'up' ? -1 : 1;
-    if (index < 0) return;
-    const neighbors = [step, 2 * step].map(offset => rows[index + offset]?.dataset.openDossier ?? null);
-    const beyondPage = way === 'down' && neighbors.includes(null) && this.handles?.openDossiers?.cursor != null;
-    if (beyondPage || row.hasAttribute('data-kept') ||
-        !this.handles?.moveRailDossier?.(row.dataset.openDossier, way, neighbors))
-      this.dossierSetMenu.message('Open it in the feed to move it.');
   }
 
   // Real positions define the row and column, including after a resize. Only
@@ -869,7 +859,7 @@ export class ThingsRail {
     for (const creator of this.creators.values()) creator.setAvailable(false);
     this.nothing.hidden = true; this.message.hidden = true; this.retry.hidden = true;
     this.lastFound = null;
-    this.otherReadFailed = false;
+    this.otherReadFailed = this.onlyUnreached = false;
     this.drawnOnce = false; this.holder.setAttribute('aria-busy', 'true');
   }
   get topicId() { return this.handles?.topic?.id ?? null; }
@@ -926,12 +916,16 @@ export class ThingsRail {
     this.drawnOnce = true;
     this.holder.removeAttribute('aria-busy');
     this.otherReadFailed = failed.length > 0;
+    this.onlyUnreached = failed.every(read => unreached(read.error));
     this.paintReadStatus();
     return !this.otherReadFailed;
   }
   paintReadStatus() {
-    const failed = this.otherReadFailed || Boolean(this.handles?.sharedLinks?.error);
-    this.message.hidden = this.retry.hidden = !failed;
+    const linksError = this.handles?.sharedLinks?.error;
+    const failed = this.otherReadFailed || Boolean(linksError);
+    const covered = this.message.ownerDocument.documentElement.hasAttribute('data-reconnecting') &&
+      (this.onlyUnreached || !this.otherReadFailed) && (!linksError || linksError.unreached);
+    this.message.hidden = this.retry.hidden = !failed || covered;
     if (failed) setWords(this.message, 'Some of this could not be read just now; what shows is what was read last.');
   }
 

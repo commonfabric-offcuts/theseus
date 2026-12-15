@@ -44,7 +44,7 @@ try {
   assert.deepEqual(report.reads, []);
   await page.getByRole('tab', { name: /^Knowledge/ }).click();
   await page.getByRole('button', { name: 'Project log', exact: true }).click();
-  await page.getByRole('button', { name: /^Harbor project/ }).click();
+  await page.getByRole('link', { name: /^Harbor project/ }).click();
   const frame = page.locator('.wiki-page-frame');
   assert.deepEqual(report.modules, []);
   const tasks = frame.getByRole('tab', { name: 'Tasks', exact: true });
@@ -121,7 +121,9 @@ try {
   await application.waitFor();
   assert.equal(await application.count(), 1);
   assert.equal(await field.inputValue(), '');
-  assert.equal(report.writes.filter(write => write.kind === 'knowledge.task_add').length, 2);
+  const addIds = report.writes.filter(write => write.kind === 'knowledge.task_add').map(write => write.operation_id);
+  assert.ok(addIds.length >= 2);
+  assert.deepEqual([...new Set(addIds)], [originalAdd]);
 
   await notes.press('Enter');
   const offer = frame.getByRole('button', { name: '1 task found · Add to Tasks', exact: true });
@@ -288,7 +290,7 @@ try {
     await phone.locator('body[data-ready=true]').waitFor();
     await phone.getByRole('tab', { name: /^Knowledge/ }).click();
     await phone.getByRole('button', { name: 'Project log', exact: true }).click();
-    await phone.getByRole('button', { name: /^Harbor project/ }).click();
+    await phone.getByRole('link', { name: /^Harbor project/ }).click();
     await phone.getByRole('tab', { name: 'Tasks', exact: true }).press('Enter');
     const box = phone.getByRole('checkbox', { name: 'Find backup keys', exact: true });
     const hit = box.locator('..');
