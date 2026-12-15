@@ -1,5 +1,71 @@
 .wiki-table-view { color: var(--knowledge-ink); min-width: 0; }
 .wiki-table-count { margin: 0 0 .55rem; color: var(--knowledge-muted); font-size: .875rem; }
+.wiki-record-list { max-inline-size: 610px; }
+.wiki-record-list-rows { margin: 0; padding: 0; list-style: none; border-block-start: 1px solid var(--knowledge-line); }
+.wiki-record-list-rows > li { border-block-end: 1px solid var(--knowledge-line); min-inline-size: 0; }
+.topic-knowledge .wiki-record-list-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(42%);
+  align-items: start;
+  gap: 2px 10px;
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding: 11px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--knowledge-ink);
+  text-align: start;
+  white-space: normal;
+}
+.topic-knowledge .wiki-record-list-row:hover {
+  background: color-mix(in srgb, var(--knowledge-accent) 5%, var(--knowledge-paper));
+}
+.wiki-record-list-title {
+  display: flex;
+  align-items: baseline;
+  gap: .35rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font: 600 1.03125rem / 1.35 var(--knowledge-serif);
+}
+.wiki-record-list-title > span:last-child { min-inline-size: 0; }
+.wiki-record-list-pin { flex: none; font: 600 .8rem / 1.4 system-ui, sans-serif; color: var(--knowledge-muted); }
+.wiki-record-list-chip {
+  justify-self: end;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--knowledge-line);
+  border-radius: 1rem;
+  color: var(--knowledge-muted);
+  overflow-wrap: anywhere;
+  font: 600 12px / 1.2 system-ui, sans-serif;
+}
+.wiki-record-list-chip[data-status=open] {
+  background: color-mix(in srgb, var(--knowledge-accent) 18%, transparent);
+  border-color: transparent;
+  color: var(--knowledge-ink);
+}
+.wiki-record-list-chip[data-status=building] { color: var(--knowledge-accent); border-color: currentColor; }
+.wiki-record-list-chip[data-status=proposed] { color: var(--knowledge-amber); border-color: currentColor; }
+.wiki-record-list-chip[data-status=closed] {
+  background: color-mix(in srgb, var(--knowledge-muted) 22%, transparent);
+  border-color: transparent;
+  color: var(--knowledge-ink);
+}
+.wiki-record-list-detail, .wiki-record-list-disputed {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+  font: normal 13.5px / 1.45 system-ui, sans-serif;
+}
+.wiki-record-list-detail {
+  color: var(--knowledge-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wiki-record-list-disputed { color: var(--knowledge-amber); overflow-wrap: anywhere; }
 .wiki-table-scroll {
   max-width: 100%;
   overflow: auto;

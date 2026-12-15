@@ -24,6 +24,13 @@ DRAFT_SCHEMA = [
     "CREATE TRIGGER immutable_submissions_delete BEFORE DELETE ON submissions BEGIN SELECT RAISE(ABORT, 'immutable submission'); END",
 ]
 
+MOVED_REPLY_DRAFTS = (
+    "SELECT d.actor_id,d.id,d.revision FROM json_each(:people) p CROSS JOIN json_each(:keys) k "
+    "CROSS JOIN drafts d ON d.actor_id=p.value AND d.source_key=k.value AND d.topic_id=:source "
+    "WHERE NOT EXISTS (SELECT 1 FROM drafts taken WHERE taken.actor_id=d.actor_id "
+    "AND taken.source_key=d.source_key AND taken.topic_id=:destination)"
+)
+
 
 # Until item 281 the page showed writing that names one agent in a topic, with no choice of the person's, as a
 # Whisper, and sent it so; since, a new message starts as a Tell (docs/whispers.md). Every draft saved since carries
@@ -87,6 +94,17 @@ def _check_topic_composition(writing):
 
 
 class Drafts:
+    def _move_reply_drafts(self, db, source, destination, message_ids, readers):
+        keys = [_source_key({"kind": "message", "id": message_id}) for message_id in message_ids]
+        rows = db.execute(MOVED_REPLY_DRAFTS, {
+            "people": _json(sorted(readers)), "keys": _json(keys),
+            "source": source, "destination": destination,
+        }).fetchall()
+        for row in rows:
+            db.execute("UPDATE drafts SET topic_id=?,revision=revision+1 WHERE actor_id=? AND id=?",
+                       (destination, row["actor_id"], row["id"]))
+            self._change(db, "actor", row["actor_id"], "draft", row["id"], row["revision"] + 1)
+
     def _tell_writing(self, db, actor, ref, *, pending_version=0):
         """The person's private writing on a message changed: their own changes say so, keyed by the message, so a
         page showing its card reads whether it now has their note or saved reply (docs/topic-reading.md, item 127)."""
