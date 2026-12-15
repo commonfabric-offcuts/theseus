@@ -254,6 +254,7 @@ test('Team opening times a shared read even when diagnostics arrive after it sta
   const timing = f.owner.begin('agents_open');
   const doc = miniDocument(), host = Object.assign(doc.byId('team'), { ownerDocument: doc });
   const page = new TeamPage({ host, workspace: 'room', read: (name, args, timing) => api.view(name, args, { timing }) });
+  page.grid.contains = page.additions.grid.contains = () => false;
   const open = page.load(timing);
   await api.command({ kind: 'performance.record', operation_id: 'earlier-batch' });
   const likewise = api.view('workspace_team', { workspace_id: 'room', directory_count: true });
@@ -262,7 +263,7 @@ test('Team opening times a shared read even when diagnostics arrive after it sta
     hosted_seats: { in_use: 0, limit: 8 },
   }), { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } }));
   await Promise.all([started, likewise]);
-  assert.equal(await open, true);
+  assert.equal(await open, true, page.note.textContent);
   assert.deepEqual(calls.map(call => call.name ?? call.kind), ['workspace_team', 'performance.record']);
   f.advance(18); f.frame(); f.frame();
   await f.owner.flush();
@@ -282,7 +283,7 @@ test('a Wiki page switch times its existing section and fact reads through conte
     }), { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } });
   });
   const frame = Object.assign(Object.create(WikiPageFrame.prototype), {
-    abort: new AbortController(), current: () => true, doc, pageBody, wiki: { id: 'wiki' }, questionRows: new Map(),
+    abort: new AbortController(), current: () => true, doc, pageBody, wiki: { id: 'wiki' }, contents: new Map(), questionRows: new Map(),
     search: { query: '' }, closePage() {}, paintContents() {}, closeFact() {}, clearSectionView() {},
     beginTiming: kind => f.owner.begin(kind),
     read: (name, args, signal, whileBusy, readClass, timing) => api.view(name, args, { signal, whileBusy, readClass, timing }),
