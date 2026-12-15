@@ -4,6 +4,7 @@ import json
 import re
 import uuid
 
+from . import wiki_cadence
 from .changes import latest_workspace_resource_change
 from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size, _revision, organises
 from .invite import name_key
@@ -103,11 +104,16 @@ class WikiRecords:
     def _wiki_may_create(self, db, topic, actor):
         return (topic['creator_id'] == actor or organises(topic, actor)) and not self._closed(db, topic['workspace_id'])
 
-    def _wiki(self, db, actor, wiki_id, *, include_archived=False):
-        wiki = db.execute(
-            "SELECT * FROM knowledge_wikis WHERE id=?",
-            (_identifier(wiki_id, 'wiki_id'),),
-        ).fetchone()
+    def _wiki(self, db, actor, wiki_id, *, include_archived=False, include_schedule=False):
+        wiki_id = _identifier(wiki_id, 'wiki_id')
+        if include_schedule:
+            wiki = db.execute(
+                "SELECT w.*,s.value AS cadence_schedule FROM knowledge_wikis w "
+                "LEFT JOIN metadata s ON s.key=? || w.id WHERE w.id=?",
+                (wiki_cadence.STATE, wiki_id),
+            ).fetchone()
+        else:
+            wiki = db.execute("SELECT * FROM knowledge_wikis WHERE id=?", (wiki_id,)).fetchone()
         if wiki is None or (wiki['state'] != 'current' and not (include_archived and wiki['state'] == 'archived')):
             raise Refusal('FORBIDDEN', 'No permission for this wiki')
         self._workspace(db, actor, wiki['workspace_id'])
@@ -233,6 +239,8 @@ class WikiRecords:
             if args.get('keeper_id') is None:
                 args = dict(args, keeper_id=actor)
         values = self._wiki_settings(db, topic, args)
+        if args['purpose'] == 'keeps' and values['cadence'] is None:
+            values['cadence'] = 'nightly'
         if request_id:
             request_key = WIKI_REQUEST_KEY + _json([request_id, name_key(values['name'])])
             made = db.execute("SELECT value FROM metadata WHERE key=?", (request_key,)).fetchone()
@@ -247,6 +255,7 @@ class WikiRecords:
             "VALUES (:id,:workspace,:topic,:name,:mode,:purpose,:keeper_id,:cadence,:approve_first)",
             dict(values, id=wiki_id, workspace=topic['workspace_id'], topic=topic['id'], mode=args['purpose']),
         )
+        wiki_cadence.configure(self, db, dict(values, id=wiki_id, mode=args['purpose'], state='current'), _now_ms())
         request_setup = request_id is not None and args['purpose'] == 'learns'
         if defer or request_setup:
             setup = {'waiting_for_questions': True}
@@ -277,11 +286,19 @@ class WikiRecords:
 
     def _command_wiki_update(self, db, actor, envelope):
         args, target = envelope['args'], envelope['target']
-        if set(target) != {'wiki_id'} or not args or set(args) - SETTINGS:
+        if set(target) != {'wiki_id'} or not args or set(args) - SETTINGS - {'resume_cadence'}:
             raise Refusal('INVALID_ARGUMENT', 'Name a Wiki and the settings to edit')
         wiki = self._wiki(db, actor, target['wiki_id'])
         topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
         _revision(envelope['expected'], 'topic_revision', topic['version'])
+        resume = 'resume_cadence' in args
+        if resume:
+            if args['resume_cadence'] is not True or 'cadence' in args:
+                raise Refusal('INVALID_ARGUMENT', 'Resume the saved cadence without setting a new one')
+            if wiki['cadence'] != 'paused':
+                raise Refusal('REVISION_CONFLICT', 'This Wiki is no longer paused')
+            schedule = wiki_cadence.read_state(db, wiki['id'])
+            args = dict(args, cadence=wiki_cadence.resume_cadence(wiki, schedule))
         values = self._wiki_settings(db, topic, args, wiki)
         if all(wiki[key] == value for key, value in values.items()):
             return {'wiki_id': wiki['id'], 'topic_revision': topic['version']}, []
@@ -294,11 +311,13 @@ class WikiRecords:
             "cadence=:cadence,approve_first=:approve_first WHERE id=:id",
             dict(values, id=wiki['id']),
         )
+        current = dict(wiki, **values)
+        keeper_id = self._wiki_keeper_id(db, current) if keeper_changed else None
+        if previous != keeper_id or wiki_cadence.effective_cadence(wiki) != wiki_cadence.effective_cadence(current):
+            wiki_cadence.configure(self, db, current, _now_ms(), previous=wiki, resume=resume)
         if keeper_changed:
-            current = dict(wiki, **values)
             pending = self._wiki_tell_record(db, wiki['id']).get('waiting_for_questions', False)
             if not pending:
-                keeper_id = self._wiki_keeper_id(db, current)
                 if previous != keeper_id:
                     db.execute("DELETE FROM metadata WHERE key=?", (KEEPER_TELL_KEY + wiki['id'],))
                 if keeper_id != actor and self._available_wiki_keeper(db, keeper_id, wiki['workspace_id']):
@@ -309,8 +328,10 @@ class WikiRecords:
         version, affected = self._wiki_changed(db, topic, wiki['id'])
         return {'wiki_id': wiki['id'], 'topic_revision': version}, affected
 
-    def _set_wiki_state(self, db, topic, wiki_id, state):
+    def _set_wiki_state(self, db, topic, wiki, state):
+        wiki_id = wiki['id']
         db.execute("UPDATE knowledge_wikis SET state=? WHERE id=?", (state, wiki_id))
+        wiki_cadence.configure(self, db, dict(wiki, state=state), _now_ms(), previous=wiki, preserve_slot=True)
         revision, affected = self._wiki_changed(db, topic, wiki_id)
         return {'wiki_id': wiki_id, 'state': state, 'topic_revision': revision}, affected
 
@@ -322,7 +343,7 @@ class WikiRecords:
         topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
         _revision(envelope['expected'], 'topic_revision', topic['version'])
         require_wiki_recording(db, actor, wiki, removing=True)
-        return self._set_wiki_state(db, topic, wiki['id'], 'archived')
+        return self._set_wiki_state(db, topic, wiki, 'archived')
 
     def _command_wiki_restore(self, db, actor, envelope):
         target = envelope['target']
@@ -339,12 +360,20 @@ class WikiRecords:
         _revision(envelope['expected'], 'topic_revision', revision)
         if wiki['state'] != 'archived' or archived['topic_revision'] != revision:
             raise Refusal('REVISION_CONFLICT', 'The Wiki changed after this Archive')
-        return self._set_wiki_state(db, topic, wiki['id'], 'current')
+        return self._set_wiki_state(db, topic, wiki, 'current')
 
     @staticmethod
     def _wiki_tell_record(db, wiki_id):
-        row = db.execute("SELECT value FROM metadata WHERE key=?", (KEEPER_TELL_KEY + wiki_id,)).fetchone()
-        return json.loads(row['value']) if row else {}
+        row = db.execute(
+            "SELECT m.value,r.message_id AS removed FROM metadata m "
+            "LEFT JOIN message_removals r ON r.message_id=json_extract(m.value,'$.message_id') "
+            "WHERE m.key=?", (KEEPER_TELL_KEY + wiki_id,),
+        ).fetchone()
+        if row is None:
+            return {}
+        receipt = json.loads(row['value'])
+        # A removed Tell can anchor a legacy weekly cadence but cannot wake anyone.
+        return {'told_ms': receipt['told_ms']} if row['removed'] else receipt
 
     def _wiki_keeper_tell(self, db, wiki_id, keeper_id):
         receipt = self._wiki_tell_record(db, wiki_id) if keeper_id else {}
@@ -363,10 +392,11 @@ class WikiRecords:
         return db.execute("SELECT 1 FROM message_exposures WHERE actor_id=? AND message_id=?",
                           (receipt['keeper_id'], receipt['message_id'])).fetchone() is not None
 
-    def _tell_wiki_keeper(self, db, actor, operation, topic, wiki, keeper_id, *, setup=False, ask_again=False):
+    def _tell_wiki_keeper(self, db, actor, operation, topic, wiki, keeper_id, *,
+                          setup=False, ask_again=False, scheduled=False):
         wiki_id = wiki['id']
         receipt = self._wiki_keeper_tell(db, wiki_id, keeper_id)
-        if receipt is not None and not (ask_again and self._wiki_keeper_read_tell(db, receipt)):
+        if receipt is not None and not ((ask_again or scheduled) and self._wiki_keeper_read_tell(db, receipt)):
             return dict(wiki_id=wiki_id, topic_revision=topic['version'], keeper_tell=receipt, changed=False), []
         name = re.sub(r'([\\`*_[\]<>~:/?#-])', r'\\\1', ' '.join(wiki['name'].split()))
         if setup:
@@ -379,12 +409,15 @@ class WikiRecords:
         message, affected = self._publish(db, actor, operation, topic['id'], snapshot, topic=topic,
                                           record_only=True, addressed_only=True)
         message_id = message['message_id']
-        self._record_subjects(db, actor, topic, message_id, [{'kind': 'wiki', 'ref': wiki_id}])
+        self._record_subjects(db, keeper_id if scheduled else actor, topic, message_id,
+                              [{'kind': 'wiki', 'ref': wiki_id}])
         told = db.execute("SELECT sent_ms FROM messages WHERE id=?", (message_id,)).fetchone()[0]
         receipt = {'keeper_id': keeper_id, 'told_ms': told, 'message_id': message_id}
         if not setup:
             db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                        (KEEPER_TELL_KEY + wiki_id, _json(receipt)))
+            if not scheduled and wiki['cadence'] == 'weekly':
+                wiki_cadence.configure(self, db, wiki, told)
         version = message['topic']['version']
         self._signal_wiki_record(db, topic, wiki_id, version)
         return dict(wiki_id=wiki_id, topic_revision=version, keeper_tell=receipt, changed=True), affected
