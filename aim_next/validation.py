@@ -360,7 +360,7 @@ VIEWS = {
     "knowledge_page_sources": {"page_id", "cursor", "limit", "documents"},
     "knowledge_page_source_facts": {"page_id", "kind", "ref", "cursor", "limit"},
     "knowledge_question_answers": {"wiki_id", "page_id", "fact_id", "cursor", "limit"},
-    "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit", "settings_only", "prefer_list",
+    "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit", "settings_only", "prefer_list", "preview",
                             "timeline_day_ms"},
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
     "knowledge_page_mentions_in": {"page_id", "cursor", "limit"},

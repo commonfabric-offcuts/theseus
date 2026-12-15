@@ -121,7 +121,8 @@ function attachReadDiscussion(frame, fact, words, thread) {
   delete thread.dataset.focus;
 }
 
-export function appendWikiSentences(frame, prose, facts, { readPage = false, inlineDiscussions = readPage } = {}) {
+export function appendWikiSentences(frame, prose, facts,
+  { readPage = false, inlineDiscussions = readPage, openQuestionsLast = false } = {}) {
   let held = prose.querySelector(':scope > [data-held]');
   if (held?.matches(':empty')) {
     held.remove();
@@ -134,6 +135,7 @@ export function appendWikiSentences(frame, prose, facts, { readPage = false, inl
     let words;
     if (inlineDiscussions && (fact.answer || fact.answer_options)) {
       const question = frame.node('div', 'wiki-section-fact wiki-prose-fact');
+      question.toggleAttribute('data-wiki-open-question', openQuestionsLast && !fact.answer);
       question.dataset.wikiPictureRow = fact.subject;
       words = frame.factWords(fact, 'wiki-question-words');
       question.append(words);
@@ -162,6 +164,17 @@ export function appendWikiSentences(frame, prose, facts, { readPage = false, inl
       prose.insertBefore(thread, held);
     }
     attachReadDiscussion(frame, fact, words, thread);
+  }
+  if (openQuestionsLast) {
+    const firstQuestion = prose.querySelector(':scope > [data-wiki-open-question]');
+    let keepThread = Boolean(firstQuestion);
+    for (let row = firstQuestion?.nextElementSibling; row;) {
+      const next = row.nextElementSibling;
+      const question = row.hasAttribute('data-wiki-open-question');
+      if (!question && !(keepThread && row.matches(proseThread))) prose.insertBefore(row, firstQuestion);
+      keepThread = question;
+      row = next;
+    }
   }
 }
 
@@ -277,6 +290,7 @@ function sectionReading(frame, list, section) {
     reading.append(panel, prose);
     list.append(reading, frame.node('dl', 'wiki-section-fields'));
   }
+  frame.firstTabPreviews?.mount(reading, section);
   return reading;
 }
 
@@ -285,7 +299,7 @@ export function appendWikiSectionFacts(frame, list, section, facts, countedAt, r
   const prose = reading.querySelector('.wiki-section-prose');
   const descriptionId = section === 'About' && frame.aboutLineOnly ? null : frame.page?.description?.fact_id;
   appendWikiSentences(frame, prose, descriptionId ? facts.filter(fact => fact.fact_id !== descriptionId) : facts,
-    { readPage: true });
+    { readPage: true, openQuestionsLast: Boolean(frame.firstTabPreviews?.isFirstTab(section)) });
   const fields = list.querySelector(':scope > .wiki-section-fields');
   const present = new Set([...fields.children].map(row => row.dataset.factRow));
   let before = retained ?? null;

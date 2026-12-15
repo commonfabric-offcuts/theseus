@@ -310,6 +310,11 @@ class WikiFrameViews:
                     ON settings.page_id=:page AND settings.section=sections.name
                 WHERE sections.name NOT IN ('Open questions','Notes')
             """
+        else:
+            sections = f"""
+                SELECT sections.*,coalesce(settings.kind,'sentences') AS kind FROM ({sections}) sections
+                LEFT JOIN knowledge_page_views settings ON settings.page_id=:page AND settings.section=sections.name
+            """
         first_page = 'cursor' not in args
         # A link can open About before More sections has reached it.
         summary = ',max(line_only) OVER () AS about_line_only' if first_page and not overview and description else ''
