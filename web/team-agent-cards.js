@@ -9,6 +9,7 @@ import { timeNode } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintWork } from './topic-state.mjs';
 import { TeamCardOutputs } from './team-agent-outputs.js';
+import { TeamCardMessages } from './team-agent-messages.js';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { forYouRow } from './for-you-row.mjs';
@@ -146,7 +147,7 @@ export function mountAgentCardStyle(doc) {
 }
 
 export class TeamCardViews {
-  constructor({ host, workspace, reader, read, openPdf, readImage }) {
+  constructor({ host, workspace, reader, read, openPdf, readImage, messageActions }) {
     this.host = host;
     this.workspace = workspace;
     this.reader = reader;
@@ -158,6 +159,9 @@ export class TeamCardViews {
     this.mounts = new Map();
     this.observed = new Set();
     this.visible = new Set();
+    this.messages = messageActions && new TeamCardMessages({
+      doc: this.doc, host, workspace, reader, read, visible: this.visible, options: messageActions,
+    });
     this.cache = new Map();
     this.topicCounts = new Map();
     this.openSetups = new Set();
@@ -369,8 +373,10 @@ export class TeamCardViews {
     }
     if (!actions.childElementCount) actions.append(element(doc, gallery ? 'li' : 'span', 'agent-card-empty', 'Nothing waiting'));
     waiting.append(actions);
-    if (gallery) (entry.waitHost ?? view.where).after(waiting);
-    else card.append(waiting);
+    if (gallery) {
+      (entry.waitHost ?? view.where).after(waiting);
+      if (this.messages && !row.retired) view.where.after(this.messages.mount(page, row));
+    } else card.append(waiting);
     if (view) this.calendar.mount(card, row, { bars: gallery });
     const teams = row.holds?.teams;
     if (gallery && teams?.preview?.length) {
@@ -467,6 +473,10 @@ export class TeamCardViews {
   focusTarget(actor, previous) {
     const view = this.nodes.get(actor);
     if (!view?.card.isConnected) return null;
+    if (previous.closest('.agent-card-messages')) {
+      return this.messages?.focusTarget(view.card.querySelector('.agent-card-messages'), previous) ||
+        this.mounts.get(actor)?.buttons.get('agent');
+    }
     const exact = matchingCardControl(previous,
       [...view.card.querySelectorAll('[data-agent-card-focus]')].filter(node => !node.disabled));
     if (exact) return exact;
@@ -498,6 +508,7 @@ export class TeamCardViews {
       if (!grid.contains(mount.card)) this.mounts.delete(actor);
     }
     this.outputs.observe(grid);
+    this.messages?.retain(grid);
   }
 
   refresh() {
@@ -511,6 +522,7 @@ export class TeamCardViews {
   }
 
   schedule() {
+    this.messages?.schedule();
     void this.calendar.refresh();
     if (this.disposed || this.scheduled || this.reading || this.doc.visibilityState !== 'visible') return;
     this.scheduled = this.win.requestAnimationFrame(() => {
@@ -779,6 +791,7 @@ export class TeamCardViews {
 
   dispose() {
     this.disposed = true;
+    this.messages?.dispose();
     this.waits.dispose();
     this.calendar.dispose();
     this.observer.disconnect();

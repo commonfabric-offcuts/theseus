@@ -60,6 +60,7 @@ class WikiNotesCase(ReaderCase):
                          [('source-note', 1, self.page), ('source-note', 2, self.page)])
         first = self.mentioned_in(limit=1)
         self.assertEqual(first['items'][0]['source'], self.memory_ref('source-note', 2))
+        self.assertEqual(first['items'][0]['owner_scope'], {'kind': 'topic', 'id': 't1'})
         self.assertIsNone(first['next_cursor'])
         self.committed(self.memory('source-note', body=link, revision=2, actor='owner', draft=True))
         self.assertEqual(self.mentioned_in('agent-a')['items'], [])
@@ -124,14 +125,17 @@ class WikiNotesCase(ReaderCase):
 
     def test_mentions_quote_the_paragraph_and_follow_its_words(self):
         item = self.committed(self.open_notes())['item_id']
+        prefix = '🗺 First paragraph.\n\n'
         paragraph = '🌿 @agent-a, check the field guide.'
-        self.committed(self.memory(item, body='First paragraph.\n\n' + paragraph, revision=1, actor='owner'))
+        self.committed(self.memory(item, body=prefix + paragraph, revision=1, actor='owner'))
         self.assertEqual(self.mentions()['items'], [])
         message, = self.committed(self.pause(2))['message_ids']
         note = self.mentions()['items'][0]
         self.assertEqual(note['source'], self.memory_ref(item, 2))
         self.assertEqual(note['recipient'], 'agent-a')
+        self.assertEqual(note['recipient_kind'], 'agent')
         self.assertEqual(note['excerpt'], paragraph)
+        self.assertEqual(note['paragraph'], {'start': len(prefix), 'end': len(prefix + paragraph)})
         self.assertFalse(note['earlier'])
         self.assertEqual(note['message_id'], message)
         stored = self.sql('SELECT quotes FROM messages WHERE id=?', (message,))[0][0]
@@ -142,11 +146,15 @@ class WikiNotesCase(ReaderCase):
         self.assertEqual(hidden['excerpt'], '')
         self.rejected(self.store.view('other-reader', 'knowledge_page_note_mentions', {'page_id': self.page}), 'FORBIDDEN')
         self.committed(self.memory(item, body=paragraph + '\n\nMoved above.', revision=2, actor='owner'))
-        self.assertFalse(self.mentions()['items'][0]['earlier'])
+        moved = self.mentions()
+        self.assertEqual(moved['note_revision'], 3)
+        self.assertFalse(moved['items'][0]['earlier'])
+        self.assertEqual(moved['items'][0]['paragraph'], {'start': 0, 'end': len(paragraph)})
         self.assertEqual(self.committed(self.pause(3))['message_ids'], [])
         self.committed(self.memory(item, body='The guide was checked.', revision=3, actor='owner'))
         note = self.mentions()['items'][0]
         self.assertTrue(note['earlier'])
+        self.assertIsNone(note['paragraph'])
         self.assertEqual(note['message_id'], message)
 
     def test_team_person_gets_one_tell_per_paragraph_across_later_saves(self):
@@ -161,6 +169,7 @@ class WikiNotesCase(ReaderCase):
         messages = self.committed(self.pause(2))['message_ids']
         self.assertEqual(len(messages), 2)
         self.assertCountEqual([row['excerpt'] for row in self.mentions('other-reader')['items']], [first, second])
+        self.assertEqual({row['recipient_kind'] for row in self.mentions()['items']}, {'human'})
         delivered = self.sql(
             "SELECT d.message_id FROM deliveries d JOIN delivery_reasons r ON r.delivery_id=d.id "
             "WHERE d.recipient_id='other-reader' AND d.state='pending' AND r.reason='addressed'",

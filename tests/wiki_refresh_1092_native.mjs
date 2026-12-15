@@ -58,7 +58,7 @@ try {
   const rail = frame.getByRole('complementary', { name: 'Wiki Contents' });
   await wikiRow.waitFor();
   await pressThroughRefresh(wikiRow, 'knowledge_wikis');
-  const milo = rail.getByRole('button', { name: /^Milo/ });
+  const milo = rail.getByRole('link', { name: /^Milo/ });
   await milo.waitFor();
   report.wikisPressOpened = true;
   await pressThroughRefresh(milo, 'knowledge_wiki_contents');
@@ -69,7 +69,7 @@ try {
   await pressThroughRefresh(wikiRow, 'knowledge_wikis', {
     method: 'wiki_frame_rename_wiki', wiki: secondWiki, name: 'Harbor Records',
   });
-  await rail.getByRole('button', { name: /^Milo/ }).waitFor();
+  await rail.getByRole('link', { name: /^Milo/ }).waitFor();
   await rail.getByRole('button', { name: '‹ Wikis', exact: true }).click();
   await page.getByRole('button', { name: 'Harbor Records', exact: true }).waitFor();
   report.wikisPressSurvivedRename = true;
@@ -82,11 +82,11 @@ try {
     method: 'wiki_frame_rename', page: westPage.id, name: 'West Dock',
   });
   await frame.getByRole('heading', { name: 'Milo', exact: true }).waitFor();
-  const west = rail.getByRole('button', { name: /^West Dock/ });
+  const west = rail.getByRole('link', { name: /^West Dock/ });
   await west.focus();
   report.contentsPressSurvivedRename = true;
   assert.equal((await control({ method: 'wiki_frame_rename', page: westPage.id, name: 'West Wharf' })).status, 'committed');
-  const renamed = rail.getByRole('button', { name: /^West Wharf/ });
+  const renamed = rail.getByRole('link', { name: /^West Wharf/ });
   await renamed.waitFor();
   assert.equal(await renamed.evaluate(node => node === node.ownerDocument.activeElement), true);
   await renamed.press('Enter');
@@ -95,7 +95,7 @@ try {
 
   await rail.getByRole('button', { name: 'Search this wiki', exact: true }).click();
   await rail.getByRole('searchbox', { name: 'Search this wiki' }).fill('Milo');
-  const result = rail.getByRole('button', { name: 'Milo', exact: true });
+  const result = rail.getByRole('link', { name: 'Milo', exact: true });
   await result.waitFor();
   const searchRefresh = page.waitForResponse(response => response.url().endsWith('/api/view') &&
     response.request().postDataJSON().name === 'search');
