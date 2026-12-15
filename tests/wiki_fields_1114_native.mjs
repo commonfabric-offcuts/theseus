@@ -67,11 +67,18 @@ try {
     const long = find('Report').locator('.wiki-value-words');
     await long.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(output, `${engine}-${width}-long.png`) });
-    const clamping = await long.evaluate(node => {
+    const clamping = await find('Report').locator('.wiki-fields-lines').evaluate(node => {
       const style = getComputedStyle(node);
       const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-      return { height: node.clientHeight - padding, full: node.scrollHeight - padding, line: parseFloat(style.lineHeight),
-        width: node.clientWidth, page: innerWidth, valueLength: node.textContent.length };
+      const width = node.clientWidth;
+      const unclamped = node.cloneNode(true);
+      Object.assign(unclamped.style, { position: 'absolute', visibility: 'hidden',
+        width: width + 'px', webkitLineClamp: 'unset' });
+      node.after(unclamped);
+      const full = unclamped.scrollHeight - padding;
+      unclamped.remove();
+      return { height: node.clientHeight - padding, full, line: parseFloat(style.lineHeight),
+        width, page: innerWidth, valueLength: node.textContent.length };
     });
     assert.ok(clamping.full > clamping.height && clamping.height <= Math.ceil(clamping.line * 3) + 2, JSON.stringify(clamping));
     const card = frame.getByRole('dialog', { name: 'Fact card' });

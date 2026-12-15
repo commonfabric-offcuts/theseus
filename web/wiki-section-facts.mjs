@@ -251,6 +251,12 @@ function fieldTableRow(frame, fact, filter, key) {
   // The dedicated status cell gives the validation words once.
   const value = frame.factWords({ ...fact, words: notKnown ? 'Not known yet' : fact.value ?? fact.words,
     names: notKnown ? [] : fact.names, validation_status: null }, 'wiki-value-words');
+  // The text box needs to be separate from the native button for WebKit to clamp it.
+  if (value.tagName === 'BUTTON') {
+    const lines = frame.node('span', 'wiki-fields-lines');
+    lines.append(...value.childNodes);
+    value.append(lines);
+  } else value.classList.add('wiki-fields-lines');
   const main = frame.node('div', 'wiki-fields-value');
   main.toggleAttribute('data-unknown', notKnown);
   main.append(heading, value);
