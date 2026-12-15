@@ -1,0 +1,67 @@
+from datetime import date
+import sqlite3
+
+
+def timestamp(iso):
+    return (date.fromisoformat(iso) - date(1970, 1, 1)).days * 86_400_000
+
+
+def add_point(command, page, key, section, field, subject, iso, value):
+    fact = command("knowledge.add", f"chart-add-{key}", {
+        "subject": subject, "words": subject,
+        "sources": [{"kind": "url", "ref": f"https://example.com/bills/{key}", "label": f"Bill for {iso}"}],
+    }, {"topic_id": "t1"})["result"]
+    return command("knowledge.place", f"chart-place-{key}", {
+        "page_id": page, "section": section, "field": field, "date_ms": timestamp(iso), "value": value,
+    }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})["result"]
+
+
+def setup(command, path, keeper):
+    wiki = command("wiki.create", "chart-wiki", {
+        "name": "Solar pilot", "purpose": "keeps", "keeper_id": keeper,
+    }, {"topic_id": "t1"})["result"]["wiki_id"]
+    page = command("knowledge.page_create", "chart-page", {
+        "name": "Rooftop solar", "kind": "Project",
+    }, {"topic_id": "t1"})["result"]["page_id"]
+    with sqlite3.connect(str(path)) as db:
+        db.execute("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,0)", (wiki, page))
+    source = command("message.post", "chart-source", {
+        "body": "An estimate interpolated from two power bills.", "divergence_reason": "Chart fixture",
+    }, {"topic_id": "t1"})["result"]["message_id"]
+    bills = ["$212", "$204", "$188", "$176", "$121", "$78", "$64", "$69", "$83"]
+    ends = ["31", "28", "31", "30", "31", "30", "31", "31", "30"]
+    offer = None
+    for month, (value, day) in enumerate(zip(bills, ends), 1):
+        iso = f"2026-{month:02d}-{day}"
+        if month != 5:
+            add_point(command, page, f"monthly-{month}", "Power bill", "Monthly bill", f"Power bill {iso}", iso, value)
+        else:
+            offer = command("knowledge.propose", "chart-worked-out", {
+                "subject": "May bill estimate", "words": "An estimate using the adjacent bills.",
+                "why": "May's bill is missing", "source": {"kind": "message", "ref": source},
+                "placement": {"page_id": page, "field": "Monthly bill", "section": "Power bill", "value": value},
+                "date_ms": timestamp(iso),
+            }, {"wiki_id": wiki, "topic_id": "t1"}, sender=keeper)["result"]
+    examples = [
+        ("Bill change", "Change from baseline", "%",
+         [("2026-02-03", "+4%"), ("2026-03-12", "-12%"), ("2026-09-28", "-31%")]),
+        ("Large bills", "Monthly bill", "$",
+         [("2026-01-01", "$1,284,500"), ("2026-03-18", "$826,100"), ("2026-06-30", "$1,103,657")]),
+        ("Two bills", "Monthly bill", "$", [("2026-01-01", "$10"), ("2026-02-01", "$8")]),
+        ("Mixed bills", "Monthly bill", "$", [("2026-04-30", "$20"), ("2026-05-31", "€30")]),
+        ("Daily bills", "Daily bill", "$",
+         [("2026-01-11", "$10"), ("2026-01-12", "$12"), ("2026-01-13", "$13"), ("2026-01-14", "$11")]),
+        ("Yearly bills", "Annual bill", "$",
+         [("2022-12-31", "$10"), ("2024-12-31", "$12"), ("2026-12-31", "$14")]),
+    ]
+    for number, (section, field, unit, points) in enumerate(examples):
+        for i, (iso, amount) in enumerate(points):
+            subject = "Bill for May" if section == "Mixed bills" and i == 1 else f"{section} {iso}"
+            add_point(command, page, f"{number}-{i}", section, field, subject, iso, amount)
+        command("knowledge.page_view_set", f"chart-setting-{number}", {
+            "section": section, "kind": "chart", "expected_unit": unit, "filter": {"field": field},
+        }, {"page_id": page}, {"view_revision": 0})
+    command("knowledge.page_view_set", "chart-setting-bill", {
+        "section": "Power bill", "kind": "chart", "expected_unit": "$", "filter": {"field": "Monthly bill"},
+    }, {"page_id": page}, {"view_revision": 0})
+    return {"wiki": wiki, "page": page, "offer": offer}

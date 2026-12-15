@@ -1,6 +1,6 @@
 import { notTaken, NOT_TAKEN } from './api.mjs';
 
-const viewKinds = { timeline: 'Timeline', table: 'Table', checklist: 'Checklist' };
+const viewKinds = { timeline: 'Timeline', table: 'Table', checklist: 'Checklist', chart: 'Chart' };
 const orders = { date: 'Earliest first', reverse_date: 'Latest first', position: 'Page order',
   name: 'Page name', due: 'Due date', recent: 'Most recent' };
 const day = 86_400_000;
@@ -11,9 +11,9 @@ const dateInput = value => {
 
 export class WikiSectionView {
   constructor({ host, render, beforePaint, questionControls, recoverQuestions, more, page, section, card,
-    tellArchivist, canTellArchivist, keeperName, tellUnavailable, refresh, controls, sentences, openPage, pressHold }) {
+    tellArchivist, canTellArchivist, keeperName, tellUnavailable, refresh, controls, sentences, openPage, openOffer, pressHold }) {
     Object.assign(this, { host, render, beforePaint, questionControls, recoverQuestions, more, page, section,
-      card, tellArchivist, refresh, openPage, pressHold });
+      card, tellArchivist, refresh, openPage, openOffer, pressHold });
     const bar = this.node('div', 'wiki-view-bar');
     this.heading = this.node('h3', 'knowledge-small-caps', section);
     this.gear = this.node('div', 'wiki-view-gear');
@@ -104,11 +104,12 @@ export class WikiSectionView {
   }
 
   paint(answer, append, day) {
-    const { view, items, next_cursor } = answer;
+    const { view, items, next_cursor, chartProblem } = answer;
+    this.chartPages = answer.chartPages ?? 1;
     const changed = this.view?.view_revision !== view.view_revision;
-    const rows = append ? [...this.items, ...items] : items;
+    const rows = append && !chartProblem ? [...this.items, ...items] : items;
     const today = this.timelineDay = view.kind === 'timeline' ? day : null;
-    const snapshot = JSON.stringify([view, rows, next_cursor, today]);
+    const snapshot = JSON.stringify([view, rows, next_cursor, today, chartProblem]);
     if (snapshot !== this.snapshot) {
       this.snapshot = snapshot;
       this.view = view;
@@ -120,9 +121,10 @@ export class WikiSectionView {
       const focused = this.body.contains(active) ? active : null;
       const { factId, pageId, recordSubject } = focused?.dataset ?? {};
       this.render({
-        host: this.body, view, items: rows, hasMore: Boolean(next_cursor), today,
+        host: this.body, view, items: rows, hasMore: Boolean(next_cursor), today, chartProblem,
         openFact: (id, opener, recordFields) => this.card.showCard(id, opener, false, null, { recordFields }),
         openPage: this.openPage,
+        openOffer: this.openOffer,
         openSource: (source, opener) => this.card.openSource(source, opener),
         addSources: (host, sources) => this.card.addSources(host, sources),
         questionControls: this.questionControls,
@@ -149,13 +151,15 @@ export class WikiSectionView {
     const filter = view.filter;
     const dates = [filter.from_ms == null ? '' : 'from ' + dateInput(filter.from_ms),
       filter.through_ms == null ? '' : 'through ' + dateInput(filter.through_ms)].filter(Boolean).join(' ');
-    const summary = [view.kind === 'timeline' ? 'Dated facts, tasks, and open questions' : 'All rows',
-      filter.field, filter.page_kind, dates].filter(Boolean).join(' · ');
-    const details = [['Shows', summary], ['Order', orders[view.order]], ['Columns', view.columns.join(', ') || '—']];
+    const shows = { timeline: 'Dated facts, tasks, and open questions', chart: 'Dated values' };
+    const summary = [shows[view.kind] ?? 'All rows', filter.field, filter.page_kind, dates].filter(Boolean).join(' · ');
+    const details = [['Shows', summary], ['Order', orders[view.order]]];
+    if (view.kind === 'chart') details.push(['Unit', view.expected_unit || 'No unit']);
+    else details.push(['Columns', view.columns.join(', ') || '—']);
     if (view.kind === 'table') details.push(['Layout', view.layout === 'list' ? 'List' : 'Table']);
     this.details.replaceChildren(...details.flatMap(([label, value]) =>
       [this.node('dt', '', label + ':'), this.node('dd', '', value)]));
-    this.edit.disabled = view.kind !== 'timeline' && view.kind !== 'table';
+    this.edit.disabled = !['timeline', 'table', 'chart'].includes(view.kind);
   }
 
   async loadMore() {
@@ -197,6 +201,7 @@ export class WikiSectionView {
       ['from', 'From', dateInput(filter.from_ms), 'date'],
       ['through', 'Through', dateInput(filter.through_ms), 'date'],
     ];
+    if (view.kind === 'chart') dateFields.push(['unit', 'Expected unit', draft.expected_unit, 'text']);
     for (const [name, label, value, type] of table ? [] : dateFields) {
       const input = this.node('input');
       Object.assign(input, { name, type, value });
@@ -269,6 +274,7 @@ export class WikiSectionView {
             return;
           }
           Object.assign(args, { order: fields.order.value, filter });
+          if (view.kind === 'chart') args.expected_unit = fields.unit.value.trim();
         }
         attempt = { command: this.card.envelope({
           kind: 'knowledge.page_view_set',

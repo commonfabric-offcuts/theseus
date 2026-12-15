@@ -36,6 +36,7 @@ const sharedPageTellHint = 'Tell is unavailable for pages from another topic.';
 const viewRenderers = {
   timeline: () => import('./wiki-timeline-view.mjs'),
   table: () => import('./wiki-table-view.mjs'),
+  chart: () => import('./wiki-chart-view.mjs'),
 };
 
 export function loadWikiFrameStyle(doc) {
@@ -1153,16 +1154,67 @@ export class WikiPageFrame {
     this.sectionView = null;
   }
 
+  async readSectionView(read, args, current) {
+    try {
+      return await read('knowledge_page_view', args);
+    } catch (error) {
+      const refusal = error.details?.error;
+      if (refusal?.code !== 'CHART_VALUE_INVALID' || !current()) throw error;
+      const { readChartRefusal } = await viewRenderers.chart();
+      if (!current()) throw error;
+      return readChartRefusal(read, args, refusal, current);
+    }
+  }
+
+  openPlacedOffer(pageId, section, factId) {
+    return this.openProposed({ focus: { placement: { page_id: pageId, section }, factId } });
+  }
+
   async loadConfiguredSection({ page, section, list, cursor, read, backgroundRead, current, status, timing }) {
     const now = new Date();
     const today = (cursor ? this.sectionView?.timelineDay : null) ??
       Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
     const args = { wiki_id: this.wiki.id, page_id: page.id, section, timeline_day_ms: today,
       ...(cursor ? { cursor } : {}) };
-    const answer = await read('knowledge_page_view', args);
+    const readPage = async query => {
+      const response = await this.readSectionView(read, query, current);
+      if (current() && (response.page_id !== page.id || response.section !== section)) {
+        throw Error('The view belongs to a different section.');
+      }
+      return response;
+    };
+    let answer = await readPage(args);
     if (!current()) return true;
-    if (answer.page_id !== page.id || answer.section !== section) {
-      throw Error('The view belongs to a different section.');
+    const existing = this.sectionView;
+    if (answer.view?.kind === 'chart' && !answer.chartProblem) {
+      if (cursor) answer.chartPages = (existing?.chartPages ?? 1) + 1;
+      else if (backgroundRead && !this.fieldMode && existing?.view?.view_revision === answer.view.view_revision) {
+        const first = answer;
+        const items = [...first.items];
+        let pages = 1, next = first.next_cursor;
+        while (next && pages < existing.chartPages) {
+          let later;
+          try {
+            later = await readPage({ ...args, cursor: next });
+          } catch (error) {
+            if (!current() || error.details?.error?.code !== 'REVISION_CONFLICT') throw error;
+            answer = await readPage(args);
+            if (!current()) return true;
+            break;
+          }
+          if (!current()) return true;
+          if (later.chartProblem || later.view?.view_revision !== first.view.view_revision) {
+            answer = later;
+            break;
+          }
+          pages++;
+          items.push(...later.items);
+          next = later.next_cursor;
+        }
+        if (answer === first) {
+          answer = { ...answer, items, next_cursor: next, chartPages: pages };
+        }
+      }
     }
     const renderer = viewRenderers[answer.view?.kind];
     if (renderer) this.sectionsWithViews.add(section);
@@ -1175,7 +1227,6 @@ export class WikiPageFrame {
       }
       return false;
     }
-    const existing = this.sectionView;
     const needsRenderer = !existing || existing.page.id !== page.id || existing.section !== section ||
       existing.host !== list || existing.view?.kind !== answer.view.kind;
     const modules = needsRenderer ? await loadTimedModule(timing,
@@ -1201,6 +1252,7 @@ export class WikiPageFrame {
         keeperName: this.wiki.keeper?.name,
         tellUnavailable: page.topic_id !== this.wiki.topic_id ? sharedPageTellHint : null,
         more: next => this.loadSection(next), openPage: id => this.openPage(id, true),
+        openOffer: id => this.openPlacedOffer(page.id, section, id),
         refresh: () => this.loadSection(null, this.view.bind(this)),
         pressHold: answer.view.kind === 'table' ? this.proposals?.pressHold : null,
         sentences: createSentences && (host => createSentences({
