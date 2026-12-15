@@ -200,8 +200,11 @@ class AgentPostingCarryCase(ReaderCase):
         self.assertEqual(result["message_id"], second)
         self.assertEqual(result["replaced_questions"], [{"message_id": first, "seq": seq, "label": "Crew  week"}])
         self.assertEqual(self.public(), before)
-        self.committed(self.command("message.answer", {"answer": "yes"}, target={"message_id": second},
-                                    expected={"answer_revision": 0}))
+        answer = self.committed(self.command("message.answer", {"answer": "yes"}, target={"message_id": second},
+                                             expected={"answer_revision": 0}))
+        reply = self.source({"kind": "message", "id": answer["reply_id"]}, actor="agent-a")
+        self.committed(self.command("topic.read_through", {"seq": reply["seq"]}, target={"topic_id": "t1"},
+                                    actor="agent-a"))
         code, stdout, stderr = self.run_cli(*command, "--exchange", "crew week", "May I book the third week?")
         self.assertEqual(code, 0, stderr)
         self.assertNotIn("Replaced unanswered Ask", stdout)
