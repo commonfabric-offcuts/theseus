@@ -426,18 +426,27 @@ class Conversation:
         """Resolve the frozen source in the same way at prepare and send."""
         source = snapshot["source_ref"]
         snapshot.pop("about_id", None)
-        if source.get("kind") == "message" and snapshot.get("reply_to") is None:
-            parent = db.execute("SELECT id,topic_id,author_id,private_to FROM messages WHERE id=?", (source.get("id"),)).fetchone()
-            if (parent is not None and parent["topic_id"] == topic_id
-                    and (parent["private_to"] is None or whispers.whispering(snapshot)
-                         or whispers.keeps_private_reply(db, snapshot, parent))):
+        if source.get("kind") != "message" or snapshot.get("reply_to") is not None:
+            return
+        parent = db.execute("SELECT id,topic_id,author_id,private_to FROM messages WHERE id=?", (source.get("id"),)).fetchone()
+        if parent is None:
+            return
+        if parent["topic_id"] == topic_id:
+            if parent["private_to"] is None or whispers.whispering(snapshot) or whispers.keeps_private_reply(db, snapshot, parent):
                 snapshot["reply_to"] = source["id"]
-            elif parent is not None and parent["private_to"] is None and not whispers.whispering(snapshot):
-                # Writing about a message in another topic, sent to the outcome's conversation,
-                # links back to that message (standing_conversation.py).
-                destination = db.execute("SELECT kind FROM topics WHERE id=?", (topic_id,)).fetchone()
-                if destination is not None and destination["kind"] == "conversation":
-                    snapshot["about_id"] = source["id"]
+            return
+        if parent["private_to"] is None and not whispers.whispering(snapshot):
+            # Writing sent to an outcome's conversation links back to its source.
+            destination = db.execute("SELECT kind FROM topics WHERE id=?", (topic_id,)).fetchone()
+            if destination is not None and destination["kind"] == "conversation":
+                snapshot["about_id"] = source["id"]
+                return
+        # A reply to a dossier moved out of this topic must never become a new root here.
+        if db.execute(
+            "SELECT 1 FROM dossier_move_members p CROSS JOIN dossier_moves m ON m.id=p.move_id "
+            "WHERE p.message_id=? AND m.from_topic_id=? LIMIT 1", (source["id"], topic_id),
+        ).fetchone():
+            raise Refusal("INVALID_REPLY", "The dossier moved to another topic. Your unsent reply is kept.")
 
     def _command_message_post(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
