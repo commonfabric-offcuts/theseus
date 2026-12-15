@@ -21,6 +21,7 @@ from .operation_records import committed_result
 from .search_query import _words
 from .wiki_fact_links import PAGE_HAS_FACT_LINK, WikiFactLinks, resolve_fact_names
 from .wiki_notes import NOTES_PREFIX, WikiNotes
+from .wiki_photos import WikiPhotos
 from .wiki_recording import require_page_recording, require_wiki_recording
 
 
@@ -186,7 +187,7 @@ def page_cursor(view, cursor, *, documents=False):
         _identifier(cursor[3], "fact_id")
 
 
-class WikiPages(WikiNotes, WikiFactLinks):
+class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
     def _wiki_page(self, db, actor, page_id, *, checked_workspace=None):
         page = db.execute("SELECT " + PAGE_COLUMNS + " FROM knowledge_pages WHERE id=?",
                           (_identifier(page_id, "page_id"),)).fetchone()
