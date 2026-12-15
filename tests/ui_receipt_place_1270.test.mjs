@@ -87,9 +87,9 @@ function appFixture(t) {
     typingField:n=>/^(INPUT|TEXTAREA|SELECT)$/.test(n?.tagName),cardIn:n=>n,stackState:()=>({stacks:[]}),
     actedListCard:()=>null,loadedAfter:()=>null,retainArrivalAnchor:()=>{},releaseTopArrivals:()=>{},
     newAbove:new Set(),recordListArrivals:s=>{s.arrivals=new Map();},rememberListAnchor:()=>{},anchorDepth:0,listAccessEpoch:0,
-    settleWritingPlace(){},writingPlaceScrolled(){},sendWindows:new WeakMap()});
+    settleWritingPlace(){},writingPlaceScrolled(){},sendWindows:new WeakMap(),scrollIntent:null});
   const names=['pendingSendCard','restorePendingSendPlace','drawnSubmitted','refusalWords','paintSubmittedWriting','inView','firstInView',
-    'feedOwnsField','feedInteraction','captureListAnchor','restoreListAnchor','holdRoom','keepListAnchor'];
+    'feedOwnsField','feedInteraction','captureListAnchor','restoreListAnchor','holdRoom','clearScrolledRoom','keepListAnchor'];
   for(const n of names)vm.runInContext(appFunction(n),c,{filename:'app.mjs:'+n});
   const call=(name,...args)=>c[name](...args);
   call('paintSubmittedWriting');

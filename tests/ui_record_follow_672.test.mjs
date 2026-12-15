@@ -39,7 +39,7 @@ function nearBottom(withWindow = false) {
     activeWritingPlace: () => null,
     readingFeedTop: () => 0, cardRead: () => false, revisionOf: item => item?.revision ?? 1, newAbove: new Set(), newAboveButton: null, getComputedStyle: () => ({ fontSize: '16px' }),
     readingGesture: 1, messageWindows: null, forYouWindow: { place: () => { placements++; } }, anchorHold: null, listEndHold: null, roomy: null,
-    stackState: () => ({ arrivalFolds: new Map() }), entries: () => [], captureRecordFolds: () => null,
+    stackState: () => ({ arrivalFolds: new Map() }), entries: () => [], captureRecordFolds: () => null, holdVisibleReplyPlaces() {},
     drawn: () => true, requestAnimationFrame: callback => frames.push(callback),
     $: name => ({ messages: list, main,
       'inline-composer': { getBoundingClientRect: () => ({ top: 1100 }) } })[name],
@@ -168,4 +168,15 @@ test('716 a counted revision clears only after one sustained second of qualified
   context.sightNewArrivals(visible);
   assert.equal(retained('arrival'), false);
   assert.ok(retained('another'), 'the unobserved identity stays counted');
+});
+
+test('1210 a held dossier keeps a near-bottom arrival from following past the topic header', () => {
+  const page = nearBottom();
+  const { context } = page;
+  context.stackState = () => ({ replyPlaces: new Map([['dossier', {}]]) });
+  const element = context.$;
+  context.$ = id => id === 'main'
+    ? { querySelector: () => ({ getBoundingClientRect: () => ({ top: -20, bottom: 40, height: 60 }) }) }
+    : element(id);
+  assert.equal(vm.runInContext('canFollowRecord()', context), false);
 });

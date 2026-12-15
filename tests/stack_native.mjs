@@ -3694,19 +3694,17 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     }
   });
 
-  const openOrderReader = async (p, input, id) => {
-    const target = card(id) + ' > .message-preview';
-    for (let attempt = 0; attempt < 2 && await readerOn(p) === null; attempt++) {
-      await centre(p, target);
-      await press(p, input, target);
-      await twoFrames(p);
-    }
-    await until(async () => (await readerOn(p))?.includes('Item 731 b4'), 'the latest reply opens in the Reader');
+  const showBeforeReply = async (p, id) => {
+    const selector = `#messages > .reply-stack[data-stack="${id}"]`;
+    await centre(p, selector);
+    await until(() => p.evaluate(`(()=>{const box=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return box.height>0 && box.bottom>0 && box.top<innerHeight})()`), 'dossier is visible before the reply arrives');
   };
 
-  // Visible replies raise dossiers on arrival, through reload and after Archive.
+  // A reply changes the saved order. The current feed holds a visible dossier
+  // in place, and reopening reads the saved order.
   for (const device of ['laptop', 'phone', 'phone-375', 'phone-320']) for (const theme of ['light', 'dark']) {
-    for (const route of ['topic', 'conversation']) await check(`reading item 415 visible replies raise dossiers ${route} ${device} ${theme}`, async () => {
+    for (const route of ['topic', 'conversation']) await check(`reading item 415 visible dossiers hold on a reply ${route} ${device} ${theme}`, async () => {
       const key = `stay-731-${route}-${device}-${theme}`, input = device === 'laptop' ? 'laptop' : 'phone';
       let topic = key;
       if (route === 'conversation') topic = (await control({ method: 'coordinator', operation_id: key + '-coordinator', coordinator: other, team: [facts.agent] })).topic_id;
@@ -3748,9 +3746,10 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await dossierTheme(p, theme);
         await becomes(order, [ids.b, ids.a], 'the candidate reads the saved position on the same records');
         await away(p); await shot(p, key + '-after');
+        await showBeforeReply(p, ids.a);
         await post('a-live', 'a');
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids['a-live']))}))`), 'candidate live reply is drawn');
-        await becomes(order, [ids.a, ids.b], 'a visible live reply raises A');
+        assert.deepEqual(await order(), [ids.b, ids.a], 'a visible dossier stays in place on a live reply');
         await p.close(); p = await open(key + '-reload', device, topic, ids.a, '', query);
         await dossierTheme(p, theme);
         await becomes(order, [ids.a, ids.b], 'reload keeps A above B');
@@ -3787,15 +3786,25 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         // An archive on a second device and an incoming reply return B to the top.
         await archive('archive', ids.b, await boundary());
         await until(async () => (await positionIn(topic, ids.b)).below, 'archive is recorded');
+        await until(() => p.evaluate(`!document.querySelector('#messages > .reply-stack[data-stack="${ids.b}"]')?.getClientRects().length`),
+          'the page places B below its closed archive before the returning reply');
         await post('b3', 'b');
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.b3))}))`), 'the returning reply is drawn');
         await becomes(order, [ids.b, ids.c, ids.a], 'reawakened B returns to the top');
+        await showBeforeReply(p, ids.a);
         await post('a2', 'a');
-        await becomes(order, [ids.a, ids.b, ids.c], 'another dossier can rise above B');
+        await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.a2))}))`), 'the reply to A is drawn');
+        assert.deepEqual(await order(), [ids.b, ids.c, ids.a], 'A stays where it was visible');
         await post('b4', 'b');
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.b4))}))`), 'a second reply is drawn');
-        await becomes(order, [ids.b, ids.a, ids.c], 'a later reply raises the returned dossier again');
-        await openOrderReader(p, input, ids.b4);
+        await p.close(); p = await open(key + '-returned-order', device, topic, ids.b, '', query);
+        await dossierTheme(p, theme);
+        await becomes(order, [ids.b, ids.a, ids.c], 'reopening reads the saved order of both replies');
+        const url = facts.origin + '/?' + new URLSearchParams({ topic, message: ids.b4 });
+        await p.send('Page.navigate', { url });
+        await until(async () => (await readerOn(p))?.includes('Item 731 b4'), 'the latest reply opens through its Reader link');
+        await until(() => p.evaluate("document.querySelector('#reader-star').getClientRects().length > 0"),
+          'the Reader finishes loading the star control');
         await centre(p, '#reader-star'); await press(p, input, '#reader-star');
         await until(async () => (await actsOf(topic, ids.b4))?.starred === true, 'native star is recorded');
         for (const selector of ['#reader-star', '#reader-aside']) {
@@ -3816,7 +3825,10 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
             'the join sheet names the destination');
           await p.point(confirm);
           await until(async () => (await positionIn(topic,ids.a)).root_id===ids.c, 'native join records the actual destination dossier');
-          assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.a1))}).closest('.reply-stack').dataset.stack`),ids.c,'joined messages are actually under C');
+          await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card(ids.a2))})?.closest('.reply-stack')?.dataset.stack === ${JSON.stringify(ids.c)}`),
+            'the latest joined message is drawn under C');
+          assert.equal((await positionIn(topic, ids.a1)).root_id, ids.c, 'the earlier joined reply belongs under C as well');
+          await keyTo(p, ids.a2);
           await p.key('z',4);
           await until(async () => (await positionIn(topic,ids.a)).root_id===ids.a,'native Undo splits back to A');
           await becomes(order,[ids.b,ids.a,ids.c],'split back restores the source position');
@@ -3826,7 +3838,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     });
   }
 
-  await check('reading stacks reorder by key, keep personal placement after reload, and rise on a visible reply', async () => {
+  await check('reading stacks reorder by key, keep personal placement after reload, and hold on a visible reply', async () => {
     const topic = 'stack-move';
     const separate = { sender: other, addressees: [facts.actor], divergence_reason: 'A separate dossier for the order check.' };
     const ids = await seed(topic, [['a', { ...separate, join: true, body: 'Stack A.' }],
@@ -3848,13 +3860,20 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await p.close();
     p = await open('stack-move-again', 'laptop', topic, ids.a);
     await becomes(order, ['c', 'a', 'b'], 'after a reload the place holds');
-    // A new reply raises A. The new dossier D then goes to the top.
+    // A reply updates Core's order while A stays visible. A later visit
+    // shows the new dossier D first, followed by A.
+    await showBeforeReply(p, ids.a);
     const late = (await control({ method: 'agent_message', operation_id: 'stack-move-late', topic_id: topic,
       source: 'topic', sender: other, reply_to: ids.a, reply_without_quote: 'This fixture answers the whole dossier.',
       addressees: [facts.actor], body: 'A late reply to A.' })).result.message_id;
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(late))}))`), 'the reply to A is drawn');
+    assert.deepEqual(await order(), ['c', 'a', 'b'], 'the visible A holds its place');
     const fresh = (await control({ method: 'agent_message', operation_id: 'stack-move-fresh', topic_id: topic, source: 'topic', ...separate, body: 'A new stack D.' })).result.message_id;
     const all = { ...ids, late, d: fresh };
-    await becomes(() => order(all), ['d', 'a', 'c', 'b'], 'the late reply raises A and the new stack D lands on top');
+    await p.close();
+    p = await open('stack-move-activity-order', 'laptop', topic, ids.a);
+    await becomes(() => order(all), ['d', 'a', 'c', 'b'], 'reopening reads the latest saved order');
+    const beforeMoves = (await positionIn(topic, ids.a)).place_revision;
     await keyTo(p, ids.a);
     await p.key('ArrowDown', 4);
     await becomes(() => order(all), ['d', 'c', 'a', 'b'], '⌘↓ moves A down');
@@ -3862,6 +3881,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await becomes(() => order(all), ['d', 'a', 'c', 'b'], '⌘Z puts it back');
     await p.key('ArrowDown', 4);
     await becomes(() => order(all), ['d', 'c', 'a', 'b'], 'A moves down once more before its position is reset');
+    await until(async () => (await positionIn(topic, ids.a)).place_revision >= beforeMoves + 3,
+      'Core has recorded both moves and the undo before the reset');
     const cleared = await control({ method: 'stack_act', sender: facts.actor, kind: 'stack.place',
       message_id: ids.a, operation_id: 'stack-move-reset', args: { key: null } });
     assert.equal(cleared.status, 'committed', JSON.stringify(cleared));
@@ -3873,7 +3894,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await p.close();
   });
 
-  await check('reading stacks the reader\'s own reply leaves its stack where it was, under their eyes and after a reload; anyone else\'s reply lifts it', async () => {
+  await check('reading stacks the reader\'s own reply leaves its stack where it was, under their eyes and after a reload; another reply changes its saved order', async () => {
     const topic = 'stack-own-reply';
     const separate = { sender: other, addressees: [facts.actor], read: true, divergence_reason: 'A separate dossier for the own-reply check.' };
     const ids = await seed(topic, [['a', { ...separate, join: true, body: 'Stack A.' }],
@@ -3886,7 +3907,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await becomes(order, ['c', 'b', 'a'], 'newest activity on top');
     // The reader answers B's reply as a person does: Reply on its bar, the words, Send.
     const text = 'My own reply to B.';
-    await p.point(card(ids.b1) + ' > .message-preview');
+    await centre(p, words(ids.b1));
+    await twoFrames(p);
+    await p.point(words(ids.b1));
     const composer = '[id="reply-' + ids.b1 + '-composer"]';
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(composer)}))`), 'the inline reply opens');
     await p.point(composer + ' [id$="-writing-body"]');
@@ -3901,15 +3924,21 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await p.close();
     p = await open('stack-own-reply-again', 'laptop', topic, ids.c);
     await becomes(order, ['c', 'b', 'a'], 'after a reload B is still where it was');
-    // A reply by anyone else lifts its stack, B's own included, the reader's reply in it notwithstanding.
-    await control({ method: 'agent_message', operation_id: topic + '-to-a', topic_id: topic, source: 'topic',
+    // Another person's reply updates the saved order of a visible stack.
+    await showBeforeReply(p, ids.a);
+    const incomingA = await control({ method: 'agent_message', operation_id: topic + '-to-a', topic_id: topic, source: 'topic',
       sender: other, reply_to: ids.a, reply_without_quote: 'This fixture answers the whole dossier.',
       addressees: [facts.actor], body: 'A reply to A.', read: true });
-    await becomes(order, ['a', 'c', 'b'], 'another\'s reply lifts A to the top');
-    await control({ method: 'agent_message', operation_id: topic + '-to-b', topic_id: topic, source: 'topic',
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(incomingA.result.message_id))}))`), 'the reply to A is drawn');
+    assert.deepEqual(await order(), ['c', 'b', 'a'], 'the visible A holds its place');
+    await showBeforeReply(p, ids.b);
+    const incomingB = await control({ method: 'agent_message', operation_id: topic + '-to-b', topic_id: topic, source: 'topic',
       sender: other, reply_to: ids.b1, reply_without_quote: 'This fixture answers the whole dossier.',
       addressees: [facts.actor], body: 'Another reply in B.', read: true });
-    await becomes(order, ['b', 'a', 'c'], 'another\'s reply in B lifts B to the top');
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(incomingB.result.message_id))}))`), 'the reply to B is drawn');
+    await p.close();
+    p = await open('stack-own-reply-activity-order', 'laptop', topic, ids.c);
+    await becomes(order, ['b', 'a', 'c'], 'a fresh visit shows the saved activity order');
     assert.deepEqual(p.errors, []);
     await p.close();
   });

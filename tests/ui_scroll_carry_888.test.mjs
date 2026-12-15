@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderer799 } from './fixtures/renderer799.mjs';
-import { arrangeStacks, entries, stackState } from '../web/reply-stacks.mjs';
+import { arrangeStacks, entries, stackState, holdVisibleReplyPlaces, forgetSeenReplyOffers, releaseReplyPlaces } from '../web/reply-stacks.mjs';
 import { foldCard, show as showFold } from '../web/fold.mjs';
 
 // Actual renderer and reconcile; only DOM scroll/event behavior is modelled.
@@ -215,4 +215,73 @@ test('896 a singleton gaining its first reply restores a box carried only by the
   assert.ok(trace.some(event => event.kind === 'move' && event.node === head && event.connected));
   assert.ok(!trace.some(event => event.kind === 'move' && event.node === section));
   assert.equal(writesOf(trace, table).length, 2); assert.deepEqual(f.offsets.get(table), { left: 64, top: 9 }); noReads896(trace);
+});
+
+
+test('1210 samples only the receiving dossier in a long feed and uses its pre-paint place until release', () => {
+  const f = fixture();
+  f.doc.defaultView = { innerHeight: 800 };
+  f.add(Array.from({ length: 160 }, (_, index) => message('d' + index, index + 1)));
+  const state = stackState(f.list), measured = [];
+  let top = 790;
+  for (const [id, section] of state.sections) {
+    section.getBoundingClientRect = () => {
+      measured.push(id);
+      return { top, bottom: top + 100, height: 100 };
+    };
+  }
+  const incoming = message('arrival', 161, 'd0');
+  holdVisibleReplyPlaces(f.list, new Set([incoming.id]), new Map([...f.messages, [incoming.id, incoming]]), f.card, 'reader');
+  assert.deepEqual(measured, ['d0'], 'only the arriving reply\'s dossier reads layout');
+  top = 850;
+  f.add([incoming]);
+  assert.equal(order(f).at(-1), 'd0', 'a box moved by the paint still uses its old place');
+  assert.equal(releaseReplyPlaces(f.list, { offscreen: true }), true);
+  f.draw();
+  assert.equal(order(f)[0], 'd0', 'leaving the viewport restores the saved order');
+});
+
+test('1210 an explicit jump releases even a visible New line held on its own', () => {
+  const f = reading(), state = stackState(f.list);
+  const line = f.doc.createElement('div');
+  line.dataset.line = 'new';
+  line.getBoundingClientRect = () => ({ top: 100, bottom: 124, height: 24 });
+  f.list.append(line);
+  state.newLine = line;
+  f.doc.defaultView = { innerHeight: 800 };
+  for (const section of state.sections.values())
+    section.getBoundingClientRect = () => ({ top: 810, bottom: 890, height: 80 });
+  const incoming = message('arrival', 5, 'a');
+  holdVisibleReplyPlaces(f.list, new Set([incoming.id]), new Map([...f.messages, [incoming.id, incoming]]), f.card, 'reader');
+  assert.equal(state.replyPlaces.size, 0);
+  assert.equal(state.replyLineHeld, line);
+  assert.equal(releaseReplyPlaces(f.list, { offscreen: true }), false);
+  assert.equal(releaseReplyPlaces(f.list), true);
+  assert.equal(state.replyLineHeld, null);
+});
+
+test('1210 a partially scrolled header keeps only unseen replies eligible for New above', () => {
+  const f = fixture();
+  f.doc.defaultView = { innerHeight: 800 };
+  f.add([message('low', 1), message('high', 2)]);
+  const state = stackState(f.list);
+  let lowTop = 790;
+  state.sections.get('low').getBoundingClientRect = () => ({ top: lowTop, bottom: lowTop + 100, height: 100 });
+  const first = message('first', 3, 'low'), second = message('second', 4, 'low');
+  for (const reply of [first, second]) {
+    holdVisibleReplyPlaces(f.list, new Set([reply.id]), new Map([...f.messages, [reply.id, reply]]), f.card, 'reader');
+    f.add([reply]);
+  }
+  lowTop = 900;
+  const offered = [];
+  const release = () => releaseReplyPlaces(f.list, { offscreen: true, offerAbove: id => offered.push(id) });
+  assert.equal(release(), false);
+  assert.deepEqual(offered.splice(0), ['first', 'second']);
+  forgetSeenReplyOffers(f.list, new Set(['first']));
+  assert.equal(release(), false);
+  assert.deepEqual(offered, ['second']);
+  assert.equal(order(f).at(-1), 'low');
+  assert.equal(releaseReplyPlaces(f.list, { offscreen: true }), true);
+  f.draw();
+  assert.equal(order(f)[0], 'low');
 });
