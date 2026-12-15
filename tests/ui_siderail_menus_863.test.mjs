@@ -1039,6 +1039,7 @@ test('406 the shortcut cannot place a row beyond a paged rail boundary', () => {
   const calls = [];
   const dock = {
     readCurrent: () => true, mayMove: () => true, doc: { getSelection: () => null },
+    popup: { contains: () => false },
     pageFor: () => page, placements: new Map(), archiveFolds: new Map(), projectPlacement: item => item,
     planMove: (rows, way) => { calls.push([rows.map(row => row.root_id), way]); return { changes: [] }; },
   };
@@ -1046,6 +1047,13 @@ test('406 the shortcut cannot place a row beyond a paged rail boundary', () => {
   assert.equal(choose('down').reason, 'Show more dossiers to move down');
   assert.deepEqual(calls, []);
   page.cursor = null;
+  dock.rail = { list: {
+    orderDeferred: true,
+    list: { querySelectorAll: () => ['a', 'c', 'b'].map(openDossier => ({ dataset: { openDossier } })) },
+  } };
+  assert.equal(choose('down').reason, 'The Dock order changed. Choose the move again.');
+  assert.deepEqual(calls, []);
+  dock.rail.list.orderDeferred = false;
   const plan = choose('down');
   assert.equal(plan.reason, undefined);
   assert.deepEqual(calls, [[['b', 'c'], 'down']]);
