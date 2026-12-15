@@ -8,6 +8,7 @@ import { Reactions } from '../web/reactions.mjs';
 import { healthLines } from '../web/health.mjs';
 import { TeamPage } from '../web/team-page.mjs';
 import { WikiPageFrame } from '../web/wiki-page-frame.mjs';
+import { TopicKnowledge } from '../web/topic-knowledge.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
@@ -358,4 +359,36 @@ test('an unfinished opening stays out of another flush and its later paint recor
   const rows = f.sent.flatMap(batch => batch.records).filter(row => row.kind === 'wiki_open');
   assert.equal(rows.length, 1);
   assert.equal(rows[0].phases.filter(phase => phase.name === 'action_end').length, 1);
+});
+
+test('Research Home owns the Wiki opening sample when Contents finishes first', async () => {
+  const f = fixture(), slow = deferred(), reads = [];
+  const timing = f.owner.begin('wiki_open');
+  const api = new Api('secret', async (url, options) => {
+    const { name } = JSON.parse(options.body);
+    reads.push(name);
+    if (name === 'knowledge_research') await slow.promise;
+    return new Response('{}', { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } });
+  });
+  const research = api.view('knowledge_research', { wiki_id: 'wiki' }, { timing }).then(() =>
+    finishPaint(timing, 'wiki_content_dom'));
+  const frame = {
+    researchOpening: { ready: research },
+    loadContents: async (_cursor, _read, timing) => {
+      await api.view('knowledge_wiki_contents', { wiki_id: 'wiki' }, { timing });
+      return true;
+    },
+  };
+  await TopicKnowledge.prototype.loadWikiFrame(frame, null, timing, () => true);
+  assert.equal(timing.hasEndpoint('wiki_content_dom'), false);
+  f.advance(30); f.frame(); f.frame();
+  assert.equal(await f.owner.flush(), false, 'no sample before the Research Home paint');
+  slow.resolve();
+  await research;
+  f.advance(10); f.frame(); f.frame();
+  assert.equal(await f.owner.flush(), true);
+  assert.deepEqual(reads, ['knowledge_research', 'knowledge_wiki_contents']);
+  assertObservation(f, 'wiki_open', 'wiki_content_dom', reads.length);
+  const [row] = f.sent[0].records;
+  assert.equal(row.phases.find(phase => phase.name === 'wiki_content_dom').at_ms, 30);
 });

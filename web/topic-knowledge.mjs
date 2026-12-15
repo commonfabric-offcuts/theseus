@@ -294,6 +294,7 @@ export class TopicKnowledge {
     if (this.wikiOpening?.id === wiki.id && this.wikiOpening.pageId === pageId && this.wikiOpening.requested()) return;
     const opening = this.wikiOpening = { id: wiki.id, pageId, requested };
     const timing = timingCall(this, 'beginTiming', 'wiki_open');
+    let loadingFrame = false;
     const current = () => this.active() && this.wikiOpening === opening;
     const status = this.node('p', 'knowledge-status', 'Opening wiki…');
     status.setAttribute('role', 'status');
@@ -343,18 +344,32 @@ export class TopicKnowledge {
       this.host.append(host);
       frame.pageBody.querySelector('h2')?.focus({ preventScroll: true });
       status.remove();
-      const loaded = await frame.loadContents(null, null, timing);
-      if (pageId && frame.active() && !frame.pageId && !frame.proposalOpening) {
-        await frame.openPage(pageId, true, null, null, undefined, timing);
-      } else if (!pageId && loaded && current()) finishPaint(timing, 'wiki_content_dom');
+      loadingFrame = true;
+      await this.loadWikiFrame(frame, pageId, timing, current);
       if (current()) return frame;
     } catch (error) {
       if (current() && requested()) status.textContent = error.message || 'Couldn’t open this wiki.';
       else status.remove();
     } finally {
-      finishUnpainted(timing, 'wiki_content_dom');
+      if (!loadingFrame) finishUnpainted(timing, 'wiki_content_dom');
       if (this.wikiOpening === opening) this.wikiOpening = null;
       if (!this.active()) status.remove();
+    }
+  }
+
+  async loadWikiFrame(frame, pageId, timing, current) {
+    const home = !pageId && frame.researchOpening;
+    const settle = () => finishUnpainted(timing, 'wiki_content_dom');
+    // Research Home has its own asynchronous first paint. Keep the sample
+    // with that paint while callers can continue using the opened frame.
+    if (home && timing) void home.ready.then(settle, settle);
+    try {
+      const loaded = await frame.loadContents(null, null, timing);
+      if (pageId && frame.active() && !frame.pageId && !frame.proposalOpening) {
+        await frame.openPage(pageId, true, null, null, undefined, timing);
+      } else if (!pageId && !home && loaded && current()) finishPaint(timing, 'wiki_content_dom');
+    } finally {
+      if (!home) settle();
     }
   }
 
