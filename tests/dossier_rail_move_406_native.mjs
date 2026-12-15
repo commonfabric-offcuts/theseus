@@ -80,6 +80,7 @@ try {
     await moveUp.waitFor();
     assert.equal(await moveUp.isDisabled(), true);
     assert.match(await moveUp.textContent(), /Already at top/);
+    assert.equal(await moveUp.getAttribute('aria-description'), 'Already at top');
     await page.screenshot({ path: join(out, engine + '-' + width + '-dock-move-menu.png') });
     await page.keyboard.press('Escape');
 
