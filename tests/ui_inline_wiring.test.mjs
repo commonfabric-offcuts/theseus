@@ -86,7 +86,7 @@ function loadPageScope(context, root) {
       return entries.map(([name,alias]) => `const ${alias} = ${overrides.has(alias) ? `globalThis[${JSON.stringify(alias)}]` : `globalThis.__pageModules[${JSON.stringify(from)}]${name==='*'?'':`[${JSON.stringify(name)}]`}`};`);
     });
     const body = imports.join('\n') + '\n'
-      + source.replace(/^import [^;]*;\n/gm, '').replace(/^export (?=(const|let|class|function|async function) )/gm, '');
+      + source.replace(/^import [^;]*;\n/gm, '').replace(/^export (?=(?:const|let|class|(?:async )?function\*?) )/gm, '');
     const exports = [...webSource(file).matchAll(/^export (?:const|let|class|function|async function) ([\w$]+)/gm)].map(match => match[1]);
     const namespace = vm.runInContext('(() => {\n' + body + '\nreturn { ' + exports.join(', ') + ' }; })()', context, { filename: file });
     context.__pageModules[file] = namespace;

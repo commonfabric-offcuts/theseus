@@ -1620,6 +1620,57 @@ def main():
                             "name": "West Pier Cottage", "kind": "Place", "allow_duplicate": False, "instructions": "",
                             "attachments": [], "photo_ref": None,
                         }, {"wiki_id": request["wiki"]})
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_unread_start":
+                        topic = {"topic_id": "t1"}
+                        guide = store().view(actor, "knowledge_wiki_contents", {"wiki_id": request["wiki"]})
+                        page_id = next(page["id"] for page in guide["items"] if page["kind"].lower() == "project")
+                        fact = store().view(actor, "knowledge_page", {
+                            "wiki_id": request["wiki"], "page_id": page_id, "section": "About",
+                        })["items"][0]
+                        file = published("wiki-unread-list", [{"name": "Checklist.txt", "text": "One entry."}], actor)
+                        carrier = command("message.post", "wiki-unread-carrier", {
+                            "body": "The project checklist.", "attachments": file,
+                        }, topic)
+                        assert carrier["status"] == "committed", carrier
+                        recorded = command("knowledge.add", "wiki-unread-sourced", {
+                            "subject": "Checklist", "words": "The checklist has one entry.",
+                            "sources": [{"kind": "file", "ref": file[0]["id"], "label": "Checklist.txt"}],
+                        }, topic)
+                        assert recorded["status"] == "committed", recorded
+                        placed = command("knowledge.place", "wiki-unread-place", {
+                            "page_id": page_id, "field": "Checklist", "section": "About",
+                        }, {"fact_id": recorded["result"]["fact_id"]}, {"fact_revision": 1})
+                        assert placed["status"] == "committed", placed
+                        question = command("knowledge.propose", "wiki-unread-question", {
+                            "kind": "question", "subject": "Pier gate", "words": "When does the pier gate open?",
+                            "why": "The checklist does not cover opening hours.",
+                            "source": {"kind": "message", "ref": carrier["result"]["message_id"]},
+                            "placement": {"page_id": page_id, "field": "Pier gate", "section": "About"},
+                        }, {"wiki_id": request["wiki"], **topic}, sender=on_team("question-discussion"))
+                        assert question["status"] == "committed", question
+                        question_id = question["result"]["fact_id"]
+                        accepted = command("knowledge.record_proposed", "wiki-unread-record-question", {
+                            "facts": [{"fact_id": question_id, "fact_revision": 1}],
+                        }, {"wiki_id": request["wiki"]})
+                        assert accepted["status"] == "committed", accepted
+                        subjects = [{"kind": "fact", "ref": fact["fact_id"]},
+                                    {"kind": "file", "ref": file[0]["id"]}]
+                        roots = [command("message.post", "wiki-unread-root-" + str(index), {
+                            "body": "A topic discussion about " + subject["kind"] + ".",
+                            "subjects": [subject],
+                        }, topic) for index, subject in enumerate(subjects)]
+                        assert all(root["status"] == "committed" for root in roots), roots
+                        unrelated = command("message.post", "wiki-unread-unrelated", {
+                            "body": "A separate discussion on the same fact.",
+                            "divergence_reason": "Use a different discussion so the reader has not participated.",
+                            "subjects": subjects[:1],
+                        }, topic, sender=on_team("other-discussion"))
+                        assert unrelated["status"] == "committed", unrelated
+                        answer = {"page_id": page_id, "fact_id": fact["fact_id"], "file_id": file[0]["id"],
+                                  "question_id": question_id,
+                                  "fact_root": roots[0]["result"]["message_id"],
+                                  "file_root": roots[1]["result"]["message_id"],
+                                  "unrelated": unrelated["result"]["message_id"]}
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_discuss":
                         answer = command("message.post", "wiki-paged-reply-" + request["fact_id"], {
                             "body": "Another participant added a discussion.",

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { WikiDiscussions } from '../web/wiki-discussions.mjs';
+import { receiveDiscussionMarks } from '../web/discussion-mark.mjs';
 import { WikiPageFrame } from '../web/wiki-page-frame.mjs';
 import { WikiQuestionRow } from '../web/wiki-question-row.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
@@ -31,6 +32,15 @@ test('discussion defaults use readable answering agents and stay public for file
   assert.equal(discussions.startingRecipient({ subject: opening.subject }, topic, person, {}), null);
 });
 
+test('discussion marks clear and page independently at each row revision', () => {
+  const before = receiveDiscussionMarks(null, { unread_commit_seq: 14, unread_counts: { first: 1 } }, ['first']);
+  const cleared = receiveDiscussionMarks(before, { unread_commit_seq: 16, unread_counts: {} }, ['first']);
+  assert.deepEqual({ ...cleared.counts }, {});
+  const earlier = receiveDiscussionMarks(cleared,
+    { unread_commit_seq: 15, unread_counts: { first: 1, second: 2 } }, ['first', 'second']);
+  assert.deepEqual({ ...earlier.counts }, { second: 2 });
+});
+
 test('fold keeps the discussion if sending starts while the draft is being saved', async () => {
   const discussion = new WikiDiscussions({}, {});
   let allowKeep;
@@ -56,6 +66,7 @@ test('file badges deduplicate bounded batches within each topic and distinguish 
   const frame = {
     host: { querySelectorAll: () => buttons },
     active: () => true,
+    paintDiscussionMarksAfterPress: (_host, current, paint) => { if (current()) paint(); },
     button: () => {
       const attributes = new Map();
       return {
@@ -138,6 +149,7 @@ test('a refresh keeps the selected discussion section beyond the loaded section 
     active: () => true, loadContents: async () => {},
     canPaintWikiList: () => assert.fail('An unchanged section list does not need to repaint'),
     paintTabs: () => assert.fail('An incomplete page did not remove the selected section'),
+    paintDiscussionMarksAfterPress: () => {},
     footer: { read: async () => {} },
     refreshOffer: async () => {},
     loadSection: async () => {},
@@ -147,6 +159,56 @@ test('a refresh keeps the selected discussion section beyond the loaded section 
   }));
   assert.equal(frame.section, 'Later notes');
   assert.deepEqual(frame.sections, ['About', 'Later notes']);
+});
+
+test('a discussion reports unread messages only when their cards intersect the visible document', async () => {
+  let intersect, visibilityChanged, windowFocused;
+  let focused = false, modal;
+  const controls = [];
+  const observed = new Set();
+  class Observer {
+    constructor(notify) { intersect = notify; }
+    observe(node) { observed.add(node); }
+    unobserve(node) { observed.delete(node); }
+  }
+  const doc = {
+    defaultView: { IntersectionObserver: Observer, addEventListener: (_event, listener) => { windowFocused = listener; } },
+    hasFocus: () => focused,
+    visibilityState: 'hidden',
+    addEventListener: (event, listener) => { if (event === 'visibilitychange') visibilityChanged = listener; },
+    querySelector: () => modal,
+  };
+  const discussion = new WikiDiscussions({ doc }, {
+    seen: (topic, item) => { controls.push([topic, item.id]); },
+  });
+  const messages = new Map(['first', 'later'].map(id => [id, { id }]));
+  const cards = new Map([...messages.keys()].map(id => [id, { node: { isConnected: true } }]));
+  const active = { subject: { topicId: 't1' }, messages, cards, current: () => true, abort: new AbortController() };
+  const first = cards.get('first').node, later = cards.get('later').node;
+  const entry = (target, visible) => ({ target, isIntersecting: visible, intersectionRatio: Number(visible) });
+
+  discussion.observeSightings(active, new Set(messages.keys()), null);
+  intersect([entry(first, true), entry(later, false)]);
+  assert.deepEqual(controls, []);
+
+  doc.visibilityState = 'visible';
+  visibilityChanged();
+  intersect([entry(first, true), entry(later, false)]);
+  assert.deepEqual(controls, []);
+
+  focused = true;
+  windowFocused();
+  modal = { contains: node => node === first };
+  intersect([entry(first, true), entry(later, true)]);
+  await Promise.resolve();
+  assert.deepEqual(controls, [['t1', 'first']]);
+  assert.deepEqual([...observed], [later]);
+
+  modal = null;
+  intersect([entry(later, true)]);
+  await Promise.resolve();
+  assert.deepEqual(controls, [['t1', 'first'], ['t1', 'later']]);
+  assert.equal(observed.size, 0);
 });
 
 test('an older discussion read cannot reset a newer fact badge', async () => {

@@ -3664,6 +3664,7 @@ function wikiDiscussionControls(current) {
       start();
     },
     changed: () => freshness?.request(),
+    seen: (topicId, item) => readThrough?.seenMessage(topicId, { id: item.id, seq: item.seq, revision: revisionOf(item) }),
     refreshCounts: () => {
       if (!current() || !freshness) return;
       freshness.invalidate('wiki_discussions', 0, true);
@@ -5228,7 +5229,9 @@ function paintHeader(current) {
       paintBar: (record, canDone) => {
         const waiting = topicForYouCount(record);
         forYouWindow?.setTopic(record.id, record.title, waiting);
-        desktopTopicBar?.paintTopic(record, canDone, views?.dossierPaging?.agentAttention, waiting);
+        const paging = views?.dossierPaging;
+        desktopTopicBar?.paintTopic(record, canDone, paging?.agentAttention, waiting);
+        desktopTopicBar?.setKnowledgeUnread(paging?.topicId === record.id ? paging.counts?.knowledge_unread ?? 0 : 0);
         phoneTopicWaits = waiting;
         paintPhoneForYou();
       } });
@@ -7443,7 +7446,10 @@ function validDossierCounts(answer, topicId) {
   if (answer.topic_id !== topicId || !Number.isSafeInteger(counts?.open) || counts.open < 0 ||
       (counts.open_dossiers !== undefined &&
         (!Number.isSafeInteger(counts.open_dossiers) || counts.open_dossiers < counts.open)) ||
-      !Number.isSafeInteger(counts.archived) || counts.archived < 0) throw Error('The dossier counts could not be confirmed.');
+      !Number.isSafeInteger(counts.archived) || counts.archived < 0 ||
+      (counts.knowledge_unread !== undefined &&
+        (!Number.isSafeInteger(counts.knowledge_unread) || counts.knowledge_unread < 0)))
+    throw Error('The dossier counts could not be confirmed.');
   return counts;
 }
 function paintDossierCounts(answer, paging) {
@@ -7451,6 +7457,7 @@ function paintDossierCounts(answer, paging) {
   if (answer.commit_seq < paging.countAt) return;
   paging.countAt = answer.commit_seq;
   paging.counts = counts;
+  desktopTopicBar?.setKnowledgeUnread(counts.knowledge_unread ?? 0);
   paintAgentAttention(counts, paging, answer.commit_seq);
   openDossiers?.setCount(counts.open_dossiers ?? counts.open, answer.commit_seq);
   stackFeed?.shelf?.setDossierCount(counts.archived);
@@ -8504,7 +8511,15 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     actorChanges: items => {
       messageWindows?.cross?.changed(items);
       const discussions = topicKnowledge?.wikiFrame?.discussions;
-      if (items.some(item => discussions?.affects(item))) freshness.invalidate('wiki_discussions', 0, true);
+      const discussionChange = items.some(item =>
+        ['delivery', 'whisper', 'withdrawal', 'removal'].includes(item.resource_kind));
+      if (discussionChange || items.some(item => discussions?.affects(item))) {
+        if (topicKnowledge) freshness.invalidate('wiki_discussions', 0, true);
+      }
+      // A linked Wiki page's reply can be delivered in another topic. Its
+      // personal arrival also refreshes the Knowledge tab when it is closed.
+      if (discussionChange && (topicKnowledge || views?.dossierPaging?.counts?.knowledge_unread ||
+          items.some(item => item.resource_kind === 'delivery' && item.version === 1))) refreshDossierCounts();
       const linked = items.filter(item => item.resource_kind === 'workspace' ||
         item.resource_kind === 'linked_knowledge' && item.resource_id === topic?.workspace_id);
       if (!linked.length) return;
@@ -8532,7 +8547,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       }
       return [
         ...(item.resource_kind === 'workspace' ? [{ key: 'workspace_members', version: item.version }] : []),
-        ...(item.resource_kind === 'topic' && (topicKnowledge?.wikiFrame?.pageId || topicKnowledge?.wikiFrame?.researchHome)
+        ...(item.resource_kind === 'topic' && topicKnowledge
           ? [{ key: 'wiki_discussions', version: item.seq }] : []),
         ...views.keys(item),
       ];
@@ -8545,7 +8560,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     refresh: async (key, version, read, current) => {
       if (key === 'knowledge') { await topicKnowledge?.reread(read); return true; }
       if (key === 'knowledge_card') { await topicKnowledge?.rereadCard(read); return true; }
-      if (key === 'wiki_discussions') { await topicKnowledge?.wikiFrame?.refreshDiscussions(read); return true; }
+      if (key === 'wiki_discussions') { await topicKnowledge?.refreshDiscussions(read); return true; }
       if (key === 'actors') {
         if (version > 0) {
           // An actor change can affect the enabled roster without a team or topic edit.
@@ -10061,7 +10076,16 @@ async function initialize() {
     return api.command({ v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'topic.read_through',
       target: { topic_id: topicId }, expected: { authority: { authority_id, authority_epoch } },
       args: sightingArgs(from, seq, versions) }).then(receipt => {
-      if (receipt?.result?.acknowledged > 0) refreshOpeningUnread(receipt);
+      if (receipt?.result?.acknowledged > 0) {
+        refreshOpeningUnread(receipt);
+        if (receipt.result.topic_id === topic?.id || topicKnowledge) {
+          if (views?.dossierPaging?.counts?.knowledge_unread || topicKnowledge) refreshDossierCounts();
+          if (topicKnowledge && freshness) {
+            freshness.invalidate('wiki_discussions', 0, true);
+            void freshness.request({ changes: false });
+          }
+        }
+      }
       return receipt;
     });
   } });

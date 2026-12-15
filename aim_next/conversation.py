@@ -1207,6 +1207,7 @@ class Conversation:
         window = window_scope(args["window"]) if "window" in args else None
         _, counts, gaps = page_roots(db, actor, topic, window=window, binding=self.binding)
         counts.update(self._topic_agent_attention(db, actor, topic["id"]))
+        counts["knowledge_unread"] = data_subjects.knowledge_unread(db, actor, topic)
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         result = {"instance_id": self.instance_id, "topic_id": topic["id"], "counts": counts, "commit_seq": int(commit)}
         if window is not None:
@@ -1222,6 +1223,7 @@ class Conversation:
         roots, counts, _ = page_roots(db, actor, topic, limit, cursor_key(args.get("cursor")),
                                      cursor_key(args.get("through")), context=context, binding=self.binding)
         counts.update(self._topic_agent_attention(db, actor, topic["id"]))
+        counts["knowledge_unread"] = data_subjects.knowledge_unread(db, actor, topic)
         members = recent_members(db, actor, topic["id"], roots[:limit])
         preview_ids = []
         for root, replies in members.items():

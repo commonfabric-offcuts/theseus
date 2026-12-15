@@ -219,11 +219,17 @@
   border-block-end: 1px solid var(--knowledge-line);
 }
 .topic-knowledge .wiki-section-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   border: 0;
   border-block-end: 2px solid transparent;
   border-radius: 0;
   box-shadow: none;
 }
+.wiki-section-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topic-knowledge .wiki-section-tab:focus:not(:focus-visible) { outline: none; }
 .topic-knowledge .wiki-section-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .topic-knowledge .wiki-section-tab[aria-selected=true] { border-block-end-color: var(--knowledge-accent); }
@@ -919,7 +925,7 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 @media (max-width: 760px), (any-pointer: coarse) {
   /* 44 px to press, without moving the lines apart. */
   .wiki-prose-paragraph > .wiki-discussion-button { min-inline-size: 44px; padding-block: 13px; margin-block: -13px; }
-  .wiki-prose-fact > .wiki-discussion-button[data-quiet] { opacity: 1; }
+  .wiki-prose-fact > .wiki-discussion-button[data-quiet]:not([aria-expanded=true]) { opacity: .75; }
 }
 .knowledge-card-actions > .wiki-discussion-button { order: -1; margin: 0; opacity: 1; color: var(--knowledge-ink); }
 .knowledge-card-actions > .wiki-discussion-button[data-quiet]::after { content: ' Discuss'; }

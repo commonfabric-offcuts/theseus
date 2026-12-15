@@ -239,7 +239,7 @@ export class ResearchHome {
     if (this.openingSubject?.ref !== id) {
       this.openingDiscussion?.remove();
       this.openingSubject = item && { kind: 'fact', ref: id, topicId: item.topic_id, label: question,
-        count: item.thread_count };
+        count: item.message_count ?? item.thread_count, unread: item.unread_count };
       this.openingDiscussion = item && this.discussions?.attach(this.opening, this.openingSubject);
       if (this.openingDiscussion) {
         this.openingDiscussion.dataset.researchFocus = 'question-discussion:' + id;
@@ -249,15 +249,14 @@ export class ResearchHome {
     this.openingId = id;
     if (item) {
       this.opening.dataset.questionId = this.opening.dataset.factRow = id;
-      this.opening.dataset.questionLabel = question;
       if (this.openingDiscussion) {
         this.openingSubject.label = question;
-        this.discussions.paintCount(this.openingDiscussion, item.thread_count, question, countedAt);
+        this.discussions.paintCount(this.openingDiscussion, item.message_count ?? item.thread_count,
+          question, countedAt, item.unread_count);
       }
     } else {
       delete this.opening.dataset.questionId;
       delete this.opening.dataset.factRow;
-      delete this.opening.dataset.questionLabel;
     }
     const answer = item?.answer;
     const now = Date.now();
@@ -332,11 +331,6 @@ export class ResearchHome {
     return node;
   }
 
-  get discussionRows() {
-    const questions = this.groups.get('open_questions').rows.querySelectorAll('[data-fact-row]');
-    return this.openingId ? [this.opening, ...questions] : questions;
-  }
-
   paintGroup(key, group, countedAt) {
     // An unchanged row stays in the page: rebuilding it under a press would lose the press.
     const drawn = group.drawn;
@@ -404,7 +398,7 @@ export class ResearchHome {
     }
     if (entry.item !== item) {
       entry.subject.label = label;
-      if (entry.button) this.discussions.paintCount(entry.button, count, label, countedAt);
+      if (entry.button) this.discussions.paintCount(entry.button, count, label, countedAt, unread_count);
       entry.item = item;
     }
     if (entry.words !== words) {

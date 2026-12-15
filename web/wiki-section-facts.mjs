@@ -1,5 +1,5 @@
 const pinReads = new WeakMap();
-const factKey = ({ thread_count, ...fact }) => JSON.stringify(fact);
+const factKey = ({ thread_count, message_count, unread_count, ...fact }) => JSON.stringify(fact);
 const hasOpenEnd = words => !/[.!?…:;]["”’)]*$/.test(words.trim());
 
 // A button is a solid box in a line: it drops the spaces at its edges and can't wrap. Pressable text keeps both.

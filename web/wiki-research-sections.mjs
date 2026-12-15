@@ -200,9 +200,9 @@ export class ResearchHomeSections {
     return labels;
   }
 
-  rememberDiscussionCount(ref, count, countedAt) {
+  rememberDiscussionCount(ref, count, countedAt, unread) {
     const previous = this.discussionCounts.get(ref);
-    if (!previous || countedAt >= previous.countedAt) this.discussionCounts.set(ref, { count, countedAt });
+    if (!previous || countedAt >= previous.countedAt) this.discussionCounts.set(ref, { count, countedAt, unread });
   }
 
   async loadDiscussionCounts(read = null) {
@@ -328,7 +328,10 @@ export class ResearchHomeSections {
             return false;
           }
           panel.body.classList.add('wiki-section-prose');
-          const facts = items.map(fact => ({ ...fact, thread_count: this.discussionCounts.get(fact.fact_id)?.count }));
+          const facts = items.map(fact => {
+            const discussion = this.discussionCounts.get(fact.fact_id);
+            return { ...fact, message_count: discussion?.count, unread_count: discussion?.unread };
+          });
           appendWikiSentences(this.frame, panel.body, facts, { inlineDiscussions: Boolean(this.frame.discussions) });
           if (this.frame.discussions) this.pendingDiscussionCounts = Symbol();
         }
