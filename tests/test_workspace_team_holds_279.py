@@ -94,7 +94,7 @@ class TeamHoldsCase(unittest.TestCase):
             receipts = [sql for sql in statements
                         if sql.startswith("SELECT 1 FROM outcome_target_revisions WHERE workspace_id=")]
             batches = [sql for sql in statements
-                       if sql.startswith(("SELECT e.ask_message_id FROM pipeline_pieces",
+                       if sql.startswith(("SELECT ask_message_id FROM pipeline_stage_entries",
                                           "SELECT ask_message_id FROM outcome_target_revisions"))]
             return result, len(batches), len(receipts)
 
@@ -115,11 +115,10 @@ class TeamHoldsCase(unittest.TestCase):
                 {"numbers": [number], "topic_id": "builder-topic", "stage_id": "build", "size": "small"},
                 {"workspace_id": "w1"}, actor="agent-a"))
             expected = read()[0]
-            for bound, expected_batches in (("_RECORD_STAGE_LIMIT", 2), ("_RECORD_PIECE_LIMIT", 0)):
-                with self.subTest(bound=bound), patch("aim_next.outcome_asks." + bound, 0):
-                    fallback, batches, lookups = read()
-                    self.assertEqual((batches, lookups), (expected_batches, 3))
-                    self.assertEqual(fallback, expected)
+            with patch("aim_next.outcome_asks._RECORD_STAGE_LIMIT", 0):
+                fallback, batches, lookups = read()
+                self.assertEqual((batches, lookups), (2, 3))
+                self.assertEqual(fallback, expected)
 
     def clear_inbox(self):
         self.create_topic()

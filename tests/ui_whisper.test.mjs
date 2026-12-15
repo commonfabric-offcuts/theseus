@@ -109,7 +109,7 @@ test('named writing starts as Ask and a reply to a whisper starts private for on
   assert.deepEqual(sending(chosen('whisper'), ['fable'], kindOf), { whisper: true, intent: null }, 'a whisper only when the person presses it');
   assert.deepEqual(sending({}, ['fable', 'warp'], kindOf), { whisper: false, intent: 'ask' });
   assert.deepEqual(sending({}, [], kindOf), { whisper: false, intent: null }, 'a message to nobody neither asks, tells nor whispers');
-  assert.deepEqual(sending({ whisper: true }, [], kindOf), { whisper: false, intent: null });
+  assert.deepEqual(sending({ whisper: true }, [], kindOf), { whisper: true, intent: null });
 });
 
 test('a saved Whisper stays private while its recipient is being confirmed', t => {
@@ -255,18 +255,16 @@ test('a person\'s own choice is kept as names come and go; naming nobody clears 
   assert.deepEqual(chosen('ask'), { whisper: false, intent: 'ask' });
 });
 
-test('a second name moves a chosen whisper to a Tell and says so; taking it away makes it a whisper again unless the person chose in between', t => {
+test('a second chosen recipient pauses a Whisper until one is removed or the writer changes the choice', t => {
   const f = painted(t);
   let draft = chosen('whisper');
   const state = f.paint(draft, ['fable', 'warp']);
-  assert.deepEqual(state, { choice: 'tell', switched: true });
-  assert.deepEqual([f.radios().whisper.disabled, f.radios().tell.checked], [true, true]);
+  assert.deepEqual(state, { choice: 'whisper', switched: false, waitingForRecipient: true });
+  assert.deepEqual([f.radios().whisper.disabled, f.radios().tell.checked], [true, false]);
   f.row.querySelectorAll('button[data-intent]').find(chip => chip.dataset.intent === 'tell').onclick();
   assert.deepEqual(f.chosenBy, ['tell'], 'the selected Tell chip confirms the public choice');
-  assert.equal(f.line().text, 'Everyone in this topic will see this. A whisper goes to one person. Nothing you wrote is lost.' +
-    ' Adding warp made this a Tell. To reach fable and warp privately, send each a whisper.');
-  assert.ok(f.line().classList.contains('switched'));
-  assert.deepEqual(sending(draft, ['fable', 'warp'], kindOf), { whisper: false, intent: 'tell' }, 'two names are never sent as a whisper');
+  assert.match(f.line().text, /A whisper goes to one person/u);
+  assert.deepEqual(sending(draft, ['fable', 'warp'], kindOf), { whisper: true, intent: null }, 'the author must explicitly change the private choice');
   assert.deepEqual(f.paint(draft, ['fable']), { choice: 'whisper', switched: false }, 'taking warp away makes it a whisper again');
   assert.equal(f.line().classList.contains('switched'), false);
   // A person's click in between is kept.
@@ -280,7 +278,7 @@ test('a second name moves a chosen whisper to a Tell and says so; taking it away
   // A reply to a whisper, a whisper by default, holds it when a second name comes, as a chosen one does.
   draft = { ...naming({}, ['fable'], kindOf, { answeringWhisper: true }) };
   assert.equal(draft.whisper, true);
-  assert.deepEqual(f.paint(draft, ['fable', 'warp'], { answeringWhisper: true }), { choice: 'tell', switched: true });
+  assert.deepEqual(f.paint(draft, ['fable', 'warp'], { answeringWhisper: true }), { choice: 'whisper', switched: false, waitingForRecipient: true });
   assert.deepEqual(f.paint(draft, ['fable'], { answeringWhisper: true }), { choice: 'whisper', switched: false });
 });
 
@@ -365,7 +363,7 @@ test('848 in the Reader a named reply starts as Ask, unless it answers that agen
     assert.equal(f.r.field.placeholder, expected === 'whisper' ? 'Whisper to fable…' : 'Ask fable…');
     // Adding a second name holds the private choice, or leaves the default Ask unchanged.
     f.r.addName('warp');
-    assert.equal(f.checked(), expected === 'whisper' ? 'tell' : 'ask');
+    assert.equal(f.checked(), expected);
     assert.equal(f.line().includes('A whisper goes to one person'), expected === 'whisper', `${kind}: only a whisper is said to be switched`);
   }
   const person = reader(t, { source: { source_ref: { kind: 'message', id: 'm-person' }, body: 'Words', author: 'cynthia' }, offered: ['cynthia'] });
@@ -394,8 +392,10 @@ test('a Tell answering a whisper says the whisper stays private, and each reply 
   // Adding a second agent to a whisper, then taking them away, in the Reader's own controls.
   f.r.choose('whisper');
   f.r.addName('warp');
-  assert.equal(f.checked(), 'tell');
-  assert.match(f.line(), /^Everyone in this topic will see this\. A whisper goes to one person\. Nothing you wrote is lost\./);
+  assert.equal(f.checked(), 'whisper');
+  assert.match(f.line(), /A whisper goes to one person/u);
+  await f.r.send(false);
+  assert.equal(f.sent.length, 3, 'the private words stay in the draft');
   const chip = f.document.byId('recipient-chips').children.find(node => node.dataset.name === 'warp');
   chip.querySelector('button').onclick();
   assert.equal(f.checked(), 'whisper', 'with warp gone it is a whisper again');

@@ -76,7 +76,22 @@ class SeatEnd(base.HostedSeatCore):
             self.assertEqual(self.sql("SELECT count(*) FROM metadata WHERE key LIKE 'route_pin.v1:%' OR key LIKE 'hosted_control.v1:%'"), [(0,)])
             with self.assertRaises(RoutePinError):
                 self.store.provision_route_pin(guard, 'release-scribe', pin['destination'], owner_id='owner')
-        self.assertEqual(self.add()['error']['code'], 'NAME_TAKEN')
+        collision = self.add()['error']
+        self.assertEqual(collision['code'], 'SEAT_NAME_RESERVED')
+        self.assertIn('Choose a different name.', collision['message'])
+        workspace = {'workspace_id': 'w1'}
+        version = self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]
+        card_collision = self.command('workspace.hosted_seat_add',
+            {'name': 'release SCRIBE', 'role': 'Check', 'create_only': True}, workspace, {'workspace_revision': version})
+        self.assertEqual(card_collision['error']['code'], 'SEAT_NAME_RESERVED')
+        # A pre-existing formatted name still holds its original canonical ID.
+        self.sql("UPDATE actors SET name=? WHERE id='release-scribe'", ('`Release scribe`',))
+        created = self.command('workspace.create', {'id': 'w2', 'title': 'Another outcome'})
+        self.assertEqual(created['status'], 'committed', created)
+        other_collision = self.command('workspace.hosted_seat_add', {'name': 'Release-scribe', 'role': 'Check'},
+            {'workspace_id': 'w2'}, {'workspace_revision': 1})
+        self.assertEqual(other_collision['error']['code'], 'SEAT_NAME_RESERVED')
+        self.assertEqual(self.sql('SELECT count(*) FROM hosted_seats'), [(1,)])
         retry = self.command('workspace.hosted_seat_retry', {}, {'workspace_id':'w1', 'seat_request_id':ready['id']}, {'seat_revision':retired['seat']['version']})
         self.assertEqual(retry['error']['code'], 'SEAT_ENDED')
         self.assertEqual(self.sql('SELECT count(*) FROM messages'), [(1,)])

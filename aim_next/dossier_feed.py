@@ -491,6 +491,7 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
         if include_placement and not hidden:
             item["placement"] = {"observed_through": observed, "through": through, "order_key": row["rank"],
                                  "aside_revision": current.get("aside_revision", 0),
+                                 "place_revision": current.get("place_revision", 0),
                                  "aside_keep": current.get("aside_keep", False),
                                  "trash_revision": current.get("trash_revision", 0)}
         items.append(item)

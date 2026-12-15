@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from unittest.mock import patch
 
 from aim_next.contract import LIMITS
@@ -59,6 +60,7 @@ class WikiNotesCase(ReaderCase):
                          [('source-note', 1, self.page), ('source-note', 2, self.page)])
         first = self.mentioned_in(limit=1)
         self.assertEqual(first['items'][0]['source'], self.memory_ref('source-note', 2))
+        self.assertEqual(first['items'][0]['owner_scope'], {'kind': 'topic', 'id': 't1'})
         self.assertIsNone(first['next_cursor'])
         self.committed(self.memory('source-note', body=link, revision=2, actor='owner', draft=True))
         self.assertEqual(self.mentioned_in('agent-a')['items'], [])
@@ -123,14 +125,17 @@ class WikiNotesCase(ReaderCase):
 
     def test_mentions_quote_the_paragraph_and_follow_its_words(self):
         item = self.committed(self.open_notes())['item_id']
+        prefix = '🗺 First paragraph.\n\n'
         paragraph = '🌿 @agent-a, check the field guide.'
-        self.committed(self.memory(item, body='First paragraph.\n\n' + paragraph, revision=1, actor='owner'))
+        self.committed(self.memory(item, body=prefix + paragraph, revision=1, actor='owner'))
         self.assertEqual(self.mentions()['items'], [])
         message, = self.committed(self.pause(2))['message_ids']
         note = self.mentions()['items'][0]
         self.assertEqual(note['source'], self.memory_ref(item, 2))
         self.assertEqual(note['recipient'], 'agent-a')
+        self.assertEqual(note['recipient_kind'], 'agent')
         self.assertEqual(note['excerpt'], paragraph)
+        self.assertEqual(note['paragraph'], {'start': len(prefix), 'end': len(prefix + paragraph)})
         self.assertFalse(note['earlier'])
         self.assertEqual(note['message_id'], message)
         stored = self.sql('SELECT quotes FROM messages WHERE id=?', (message,))[0][0]
@@ -141,12 +146,68 @@ class WikiNotesCase(ReaderCase):
         self.assertEqual(hidden['excerpt'], '')
         self.rejected(self.store.view('other-reader', 'knowledge_page_note_mentions', {'page_id': self.page}), 'FORBIDDEN')
         self.committed(self.memory(item, body=paragraph + '\n\nMoved above.', revision=2, actor='owner'))
-        self.assertFalse(self.mentions()['items'][0]['earlier'])
+        moved = self.mentions()
+        self.assertEqual(moved['note_revision'], 3)
+        self.assertFalse(moved['items'][0]['earlier'])
+        self.assertEqual(moved['items'][0]['paragraph'], {'start': 0, 'end': len(paragraph)})
         self.assertEqual(self.committed(self.pause(3))['message_ids'], [])
         self.committed(self.memory(item, body='The guide was checked.', revision=3, actor='owner'))
         note = self.mentions()['items'][0]
         self.assertTrue(note['earlier'])
+        self.assertIsNone(note['paragraph'])
         self.assertEqual(note['message_id'], message)
+
+    def test_team_person_gets_one_tell_per_paragraph_across_later_saves(self):
+        workspace = self.store.view('owner', 'workspace', {'workspace_id': 'w1'})['workspace']
+        self.committed(self.command('workspace.member_set', {'actor_id': 'other-reader', 'present': True},
+                                    {'workspace_id': 'w1'}, {'workspace_revision': workspace['version']}))
+        item = self.committed(self.open_notes())['item_id']
+        first = '@other-reader and @Other-Reader, please check this.'
+        second = '@other-reader, check the original too.'
+        body = first + '\n\n' + second + '\n\n@outsider, check something else.'
+        self.committed(self.memory(item, body=body, revision=1, actor='owner'))
+        messages = self.committed(self.pause(2))['message_ids']
+        self.assertEqual(len(messages), 2)
+        self.assertCountEqual([row['excerpt'] for row in self.mentions('other-reader')['items']], [first, second])
+        self.assertEqual({row['recipient_kind'] for row in self.mentions()['items']}, {'human'})
+        delivered = self.sql(
+            "SELECT d.message_id FROM deliveries d JOIN delivery_reasons r ON r.delivery_id=d.id "
+            "WHERE d.recipient_id='other-reader' AND d.state='pending' AND r.reason='addressed'",
+        )
+        self.assertCountEqual([row[0] for row in delivered], messages)
+        self.committed(self.memory(item, body=body + '\n\nNew independent words.', revision=2, actor='owner'))
+        self.assertEqual(self.committed(self.pause(3))['message_ids'], [])
+        for message in messages:
+            notice = self.source({'kind': 'message', 'id': message}, actor='other-reader')
+            self.assertEqual((notice['intent'], notice['addressees']), ('tell', ['other-reader']))
+        self.assertEqual({row['message_id'] for row in self.mentions()['items']}, set(messages))
+
+    def test_latest_agent_answer_skips_other_authors_and_retracted_replies(self):
+        item = self.committed(self.open_notes())['item_id']
+        self.committed(self.memory(item, body='@agent-a, check the field guide.', revision=1, actor='owner'))
+        message, = self.committed(self.pause(2))['message_ids']
+        self.assertIsNone(self.mentions()['items'][0]['answer'])
+
+        def reply(actor, body):
+            args = {'body': body, 'reply_to': message, 'reply_without_quote': 'Answer about the note.'}
+            return self.committed(self.command('message.post', args, {'topic_id': 't1'}, actor=actor))['message_id']
+
+        older = reply('agent-a', 'The guide calls it Salix.')
+        newer = reply('agent-a', 'The updated entry calls it Salix.')
+        reply('agent-b', 'Another reader wrote this.')
+        answer = self.mentions('agent-b')['items'][0]['answer']
+        prefix = '> Answer about the note.\n\n'
+        self.assertEqual((answer['message_id'], answer['author_id'], answer['revision'], answer['body']),
+                         (newer, 'agent-a', 1, prefix + 'The updated entry calls it Salix.'))
+        self.committed(self.command('message.edit', {'body': prefix + 'The species is Salix alba.'},
+                                    {'message_id': newer}, {'message_revision': 1}, actor='agent-a'))
+        answer = self.mentions('agent-b')['items'][0]['answer']
+        self.assertEqual((answer['message_id'], answer['revision'], answer['body']),
+                         (newer, 2, prefix + 'The species is Salix alba.'))
+        # Model a stored removal directly, since only people can issue a retraction.
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO message_removals VALUES (?,'retracted','agent-a',1,'test-removal')", (newer,))
+        self.assertEqual(self.mentions('agent-b')['items'][0]['answer']['message_id'], older)
 
     def test_draft_or_unavailable_agent_never_gets_a_note_notice(self):
         item = self.committed(self.open_notes())['item_id']
