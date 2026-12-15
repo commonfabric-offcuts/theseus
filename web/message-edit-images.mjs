@@ -2,7 +2,7 @@ import { Editor, editorKey, restoreEditor } from './editor.mjs';
 import { RecoveryJournal } from './journal.mjs';
 import { EditorSession } from './session.mjs';
 import { Uploads } from './uploads.mjs';
-import { imageBarrier, imageTypes } from './upload-state.mjs';
+import { imageBarrier, imageTypes, readyAttachment } from './upload-state.mjs';
 import { namedPastedImage } from './writing-helpers.mjs';
 
 // The edit's Web Lock also owns these local bytes. Use the same serialized
@@ -89,8 +89,8 @@ export class MessageEditImages {
     const byId = new Map(this.writing.existingAttachments.map(item => [item.id, item]));
     for (const entry of this.uploads?.current() ?? []) {
       if (!entry.ready_descriptor) continue;
-      const { media_id: id, name, content_type, size_bytes, sha256, inline } = entry.ready_descriptor;
-      byId.set(id, { id, name, content_type, size_bytes, sha256, inline });
+      const ref = readyAttachment(entry.ready_descriptor);
+      byId.set(ref.id, ref);
     }
     return refs.every(ref => byId.has(ref.id)) ? refs.map(ref => byId.get(ref.id)) : null;
   }

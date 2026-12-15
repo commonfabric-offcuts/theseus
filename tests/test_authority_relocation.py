@@ -51,7 +51,8 @@ class RelocationCase(unittest.TestCase):
         blob = media/'b-private'
         blob.write_bytes(data); blob.chmod(0o600)
         with sqlite3.connect(str(self.db)) as db:
-            db.execute('INSERT INTO media_intents VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            db.execute('INSERT INTO media_intents(id,actor_id,revision,state,publish_operation_id,authority_id,authority_epoch,'
+                     'name,content_type,size_bytes,sha256,blob_key,inline) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 ('private', 'fixture-owner', 1, 'ready', 'media-op', self.binding['authority_id'],
                  self.binding['authority_epoch'], 'private.bin', 'application/octet-stream', len(data),
                  hashlib.sha256(data).hexdigest(), blob.name, 0))

@@ -41,7 +41,7 @@ class TopicImagesCase(ReaderCase):
         self.assertEqual(answer["items"][0]["source_ref"], {"kind": "message", "id": second})
         self.assertEqual(answer["items"][0]["author_id"], "agent-a")
         self.assertEqual(answer["items"][1]["source_ref"], {"kind": "message", "id": first})
-        self.assertEqual(set(answer["items"][1]["attachment"]), {"id", "name", "content_type", "size_bytes", "sha256", "inline"})
+        self.assertEqual(set(answer["items"][1]["attachment"]), {"id", "name", "content_type", "size_bytes", "sha256", "inline", "width", "height"})
         # The descriptor reads the bytes through the message that carries it.
         with self.store.open_media("agent-b", {"media_id": "png-one", "source_ref": answer["items"][1]["source_ref"]}) as resource:
             self.assertEqual(resource.descriptor["name"], "one.png")

@@ -3,6 +3,17 @@ import { keptCopy } from './writing-comparison.mjs';
 export const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 export const fileAttachmentType = file => imageTypes.has(file.type) ? file.type
   : file.type === 'application/pdf' || /\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/octet-stream';
+export function readyAttachment(media) {
+  const ref = { id: media.media_id };
+  for (const key of ['name', 'content_type', 'size_bytes', 'sha256', 'inline']) {
+    if (media[key] !== undefined) ref[key] = media[key];
+  }
+  const { width, height } = media;
+  if (Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0) {
+    Object.assign(ref, { width, height });
+  }
+  return ref;
+}
 export const pair = a => ({ authority_id: a?.authority_id, authority_epoch: a?.authority_epoch });
 export const samePin = (a, b) => Boolean(a?.authority_id && a?.authority_epoch && a.authority_id === b?.authority_id && a.authority_epoch === b?.authority_epoch);
 export const ownsBytes = snapshot => snapshot?.uploadState?.entries?.some(e => e.bytes_ref) === true;

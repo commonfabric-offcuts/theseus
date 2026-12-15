@@ -174,7 +174,9 @@ class BackupMediaCloneCase(unittest.TestCase):
         second.write_bytes(self.source.read_bytes())
         second.chmod(0o600)
         self.fixture.sql(self.fixture.path,
-                         'INSERT INTO media_intents SELECT ?,actor_id,revision,state,?,authority_id,'
+                         'INSERT INTO media_intents(id,actor_id,revision,state,publish_operation_id,authority_id,'
+                         'authority_epoch,name,content_type,size_bytes,sha256,blob_key,inline) '
+                         'SELECT ?,actor_id,revision,state,?,authority_id,'
                          'authority_epoch,name,content_type,size_bytes,sha256,?,inline '
                          'FROM media_intents WHERE id=?',
                          ('second', 'second-op', second.name, 'private'))

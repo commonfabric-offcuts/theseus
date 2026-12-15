@@ -1670,7 +1670,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 os.fsync(target.fileno())
         except OSError as error:
             self.refuse("OUT_UNAVAILABLE", "%s could not be written (%s); %s" % (options.out, error.strerror, _remove_partial(options.out, created)))
-        attachment = {key: descriptor[key] for key in ("name", "content_type", "size_bytes", "sha256", "inline")}
+        attachment = {key: descriptor[key] for key in ("name", "content_type", "size_bytes", "sha256", "inline",
+                                                       "width", "height") if key in descriptor}
         self.out.raw({"attachment": dict(attachment, id=descriptor["media_id"]),
                       **({"page_id": options.page} if page else {"message_id": options.message}), "path": options.out})
         self.out.plain("saved %s (%s, %s bytes, sha256 %s) to %s" % (descriptor["name"], descriptor["content_type"],
