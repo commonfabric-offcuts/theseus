@@ -43,7 +43,7 @@ try {
     const frame = page.locator('.wiki-page-frame');
     assert.deepEqual(modules, []);
     assert.ok(!reads.includes('knowledge_page_note_facts'));
-    await frame.getByRole('button', { name: seed.project_name + ' New ✓ done' }).click();
+    await frame.getByRole('link', { name: seed.project_name + ' New ✓ done' }).click();
     await frame.getByRole('tab', { name: 'Notes', exact: true }).waitFor();
     const offer = frame.getByRole('button', { name: '✦ Offer records (1)', exact: true });
     await offer.waitFor();
@@ -56,7 +56,7 @@ try {
     const selected = sheet.getByRole('checkbox');
     await selected.waitFor();
     assert.equal(await selected.count(), 1);
-    assert.ok(await sheet.getByText('Archivist found 1 new fact in these notes.').isVisible());
+    assert.ok(await sheet.getByText('The agent found 1 new fact in these notes.').isVisible());
     await page.screenshot({ path: join(output, `checklist-${width}-${look}.png`) });
     await sheet.getByRole('button', { name: 'from this line' }).click();
     const lit = editor.locator('[data-wiki-source-line]');
@@ -150,11 +150,11 @@ try {
       assert.equal(await marked.count(), 0);
       await page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true }).click();
       await archived.waitFor({ state: 'detached' });
-      await frame.getByRole('button', { name: seed.name + ' New', exact: true }).click();
+      await frame.getByRole('link', { name: seed.name + ' New', exact: true }).click();
       await frame.getByRole('tab', { name: 'Notes', exact: true }).click();
       await frame.getByText('The harbor notes were filed', { exact: true }).waitFor();
       await frame.getByRole('button', { name: 'Start Notes', exact: true }).click();
-      await frame.getByText('Archivist will offer records as you write', { exact: true }).waitFor();
+      await frame.getByText('The agent will offer records as you write', { exact: true }).waitFor();
       await frame.getByText('The harbor notes were filed', { exact: true }).waitFor();
       await frame.getByLabel('Notebook writing', { exact: true }).waitFor();
     }

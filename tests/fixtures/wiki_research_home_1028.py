@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 
 
-def research_home_fixture(command, store, path, person, source):
+def research_home_fixture(command, store, path, person, source, *, include_home_access=True):
     keeper = "fixture-estuary-keeper"
     store().register_actor(keeper, "agent", "Kiran")
     workspace = {"workspace_id": "w1"}
@@ -57,6 +57,23 @@ def research_home_fixture(command, store, path, person, source):
             "kind": "question", "subject": words, "words": words, "why": "Compare the next survey",
             "source": {"kind": "message", "ref": source},
         }, {"wiki_id": wiki, "topic_id": "t1"}, sender=keeper)["result"]["fact_id"]
+    home = store().view(person, "knowledge_research", {"wiki_id": wiki})["home_page_id"]
+    if include_home_access:
+        for number in range(1, 8):
+            label = f"Finding {number}"
+            fact = command("knowledge.add", f"home-{number}", {
+                "subject": label, "words": f"Home finding number {number}.", "sources": [],
+            }, topic)["result"]
+            placed = command("knowledge.place", f"home-place-{number}", {
+                "page_id": home, "field": label, "section": "Research findings",
+            }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+            assert placed["status"] == "committed", placed
+        note = command("knowledge.page_notes_open", "home-notebook", {}, {"page_id": home})["result"]["item_id"]
+        saved = command("memory.revise", "home-notebook-revise", {
+            "title": "Tidal ecology", "body": "Survey the estuary again in autumn.",
+            "attachments": [], "references": [],
+        }, {"item_id": note}, {"item_revision": 1})
+        assert saved["status"] == "committed", saved
     command("wiki.ran", "1028-ran", {}, target, sender=keeper)
     digest = command("message.post", "1028-digest", {
         "body": "The estuary surveys are ready. Anything to correct?", "intent": "ask",
@@ -67,4 +84,4 @@ def research_home_fixture(command, store, path, person, source):
             "default": "Looks good", "reason": None,
         }]},
     }, topic, sender=keeper)["result"]["message_id"]
-    return {"wiki": wiki, "keeper": keeper, "frontier": frontier, "digest": digest}
+    return {"wiki": wiki, "home": home, "keeper": keeper, "frontier": frontier, "digest": digest}

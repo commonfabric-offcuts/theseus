@@ -24,6 +24,13 @@ DRAFT_SCHEMA = [
     "CREATE TRIGGER immutable_submissions_delete BEFORE DELETE ON submissions BEGIN SELECT RAISE(ABORT, 'immutable submission'); END",
 ]
 
+MOVED_REPLY_DRAFTS = (
+    "SELECT d.actor_id,d.id,d.revision FROM json_each(:people) p CROSS JOIN json_each(:keys) k "
+    "CROSS JOIN drafts d ON d.actor_id=p.value AND d.source_key=k.value AND d.topic_id=:source "
+    "WHERE NOT EXISTS (SELECT 1 FROM drafts taken WHERE taken.actor_id=d.actor_id "
+    "AND taken.source_key=d.source_key AND taken.topic_id=:destination)"
+)
+
 
 # Until item 281 the page showed writing that names one agent in a topic, with no choice of the person's, as a
 # Whisper, and sent it so; since, a new message starts as a Tell (docs/whispers.md). Every draft saved since carries
@@ -87,6 +94,17 @@ def _check_topic_composition(writing):
 
 
 class Drafts:
+    def _move_reply_drafts(self, db, source, destination, message_ids, readers):
+        keys = [_source_key({"kind": "message", "id": message_id}) for message_id in message_ids]
+        rows = db.execute(MOVED_REPLY_DRAFTS, {
+            "people": _json(sorted(readers)), "keys": _json(keys),
+            "source": source, "destination": destination,
+        }).fetchall()
+        for row in rows:
+            db.execute("UPDATE drafts SET topic_id=?,revision=revision+1 WHERE actor_id=? AND id=?",
+                       (destination, row["actor_id"], row["id"]))
+            self._change(db, "actor", row["actor_id"], "draft", row["id"], row["revision"] + 1)
+
     def _tell_writing(self, db, actor, ref, *, pending_version=0):
         """The person's private writing on a message changed: their own changes say so, keyed by the message, so a
         page showing its card reads whether it now has their note or saved reply (docs/topic-reading.md, item 127)."""
@@ -97,15 +115,23 @@ class Drafts:
         """A draft's writing as its person last saw it: one saved before TELL_FIRST that names exactly one agent in a
         topic, by its addressees or its leading @names, and says neither whisper, ask nor tell, is their Whisper."""
         writing = dict(payload)
+        # An earlier page could save Whisper with its only recipient carried
+        # in a leading @name. Preserve that recipient when reopening the draft.
+        if writing.get("whisper") is True and not writing.get("addressees") and "mention_exclusions" not in writing:
+            names = addressing.leading_names(writing.get("body") or "", addressing.topic_members(db, topic_id, actor))
+            if len(names) == 1:
+                writing["addressees"] = names
         if (writing.pop(TELL_FIRST, False) or writing.get("whisper") is not None or writing.get("intent") is not None
                 or writing.get("opening") is not None or (writing.get("source_ref") or {}).get("kind") == "new_topic"):
             return writing
         place = db.execute("SELECT kind FROM topics WHERE id=?", (topic_id,)).fetchone()
         if place is None or place["kind"] != "topic" or whispers.actor_kind(db, actor) != "human":
             return writing
-        names = addressing.addressed(db, topic_id, actor, writing)
+        names = addressing.leading_names(writing.get("body") or "", addressing.topic_members(db, topic_id, actor))
+        names = names or writing.get("addressees", [])
         if len(names) == 1 and whispers.actor_kind(db, names[0]) == "agent":
             writing["whisper"] = True
+            writing["addressees"] = names
         return writing
 
     def _check_send_reservation(self, db, actor, envelope, *, delegated=None):
@@ -172,6 +198,12 @@ class Drafts:
         for name in ("reply_to", "exchange_id", "caret", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr"):
             if name in args:
                 result[name] = args[name]
+        exclusions = args.get("mention_exclusions")
+        if exclusions is not None:
+            if isinstance(exclusions, list) and len(exclusions) <= LIMITS["workspace_members"] + LIMITS["topic_participants"]:
+                result["mention_exclusions"] = list(dict.fromkeys(_identifier(name, "excluded mention") for name in exclusions))
+            else:
+                raise Refusal("INVALID_ARGUMENT", "Give the excluded mention names")
         wiki_subject = args.get("wiki_subject")
         if wiki_subject is not None:
             if not isinstance(wiki_subject, dict) or set(wiki_subject) != {"wiki_id", "page_id"}:
@@ -289,7 +321,7 @@ class Drafts:
             delegation.check_writing(self, db, actor, self._topic(db, writer, row["topic_id"]), snapshot)
         # The already selected snapshot is the act. A legacy caller can echo
         # the saved version but cannot override it with top-level fields.
-        for name in ("body", "attachments", "quotes", "addressees", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr", "divergence_reason", "wiki_subject"):
+        for name in ("body", "attachments", "quotes", "addressees", "mention_exclusions", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr", "divergence_reason", "wiki_subject"):
             if name in args and args[name] != snapshot.get(name):
                 raise Refusal("REVISION_CONFLICT", "Save this exact writing before preparing it")
         kept = None
@@ -304,7 +336,7 @@ class Drafts:
             agent = self._team_card_members(db, actor, topic["workspace_id"], [kept])[0]
             if not agent["enabled"] or agent["seat_state"] not in (None, "ready"):
                 raise Refusal("FORBIDDEN", "This agent is no longer addressable from the topic")
-        # Resolve leading names when the writing freezes. A new topic's
+        # Resolve prose names when the writing freezes. A new topic's
         # opening names its people as it is made.
         if "opening" not in snapshot:
             snapshot["addressees"] = addressing.addressed(db, row["topic_id"], actor, snapshot)
