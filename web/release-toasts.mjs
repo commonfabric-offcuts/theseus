@@ -144,7 +144,9 @@ export class ReleaseToasts {
     if (this.announcement && this.announcement.parentElement !== parent) parent.append(this.announcement);
     if (this.host) {
       if (this.toast) this.toast.move(parent);
-      else this.toast = mountToast(this.doc, this.host, { host: parent, topLayer: true, persistent: true });
+      else this.toast = mountToast(this.doc, this.host, {
+        host: parent, topLayer: true, persistent: true, removed: () => { this.toast = null; },
+      });
     }
   }
 

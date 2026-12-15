@@ -85,3 +85,29 @@ test('the time left follows a toast out of a dialog and pauses under pointer and
   f.advance(620);
   assert.deepEqual(f.shown(), []);
 });
+
+test('a new page can make a tray after in-place navigation removed the old one', () => {
+  const f = fixture();
+  let removed = 0;
+  f.show('Returned to Proposed', { removed: () => removed++ });
+  f.show('Archive', { undo: true, removed: () => removed++ });
+  f.doc.body.querySelector('.toast-tray').remove();
+  f.show('Filed 1 fact', { undo: true });
+  assert.deepEqual(f.shown(), ['Filed 1 fact']);
+  assert.equal(removed, 2);
+  f.advance(100);
+  assert.deepEqual(f.shown(), []);
+});
+
+test('a connection notice can move to the page after its tray was removed', () => {
+  const f = fixture();
+  f.show('Old notice');
+  const connection = f.show('Connecting', { duration: Infinity, persistent: true });
+  f.doc.body.querySelector('.toast-tray').remove();
+  connection.move(f.doc.body);
+  assert.deepEqual(f.shown(), ['Connecting']);
+  f.advance(100);
+  assert.deepEqual(f.shown(), ['Connecting']);
+  connection.dismiss();
+  assert.deepEqual(f.shown(), []);
+});

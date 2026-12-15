@@ -128,7 +128,9 @@ function bucketFor(doc, host) {
   let page = trays.get(doc);
   if (!page) trays.set(doc, page = new Map());
   let bucket = page.get(host);
-  if (bucket) return bucket;
+  if (bucket && host.contains(bucket.tray)) return bucket;
+  // In-place navigation can clear the body's children while keeping the body.
+  bucket?.retire();
   const tray = doc.createElement('div');
   tray.className = 'toast-tray';
   if (host !== doc.body) tray.dataset.local = '';
@@ -149,13 +151,22 @@ function bucketFor(doc, host) {
         tray.removeAttribute('popover');
       }
     },
+    retire() {
+      const entries = [...this.shown.splice(0), ...this.waiting.splice(0)];
+      this.close();
+      for (const entry of entries) entry.dismiss();
+    },
     close() {
+      if (page.get(host) !== this) return;
+      win?.removeEventListener?.('pagehide', retire);
       stop?.();
       tray.remove();
       page.delete(host);
     },
   };
+  const retire = () => bucket.retire();
   page.set(host, bucket);
+  win?.addEventListener?.('pagehide', retire, { once: true });
   return bucket;
 }
 
@@ -220,7 +231,7 @@ export function mountToast(doc, notice, { duration, tone = 'done', undo = false,
       if (index >= 0) rows.splice(index, 1);
     }
     notice.remove();
-    if (shown.length < limit && waiting.length) {
+    if (shown.length < limit && waiting.length && host.contains(tray)) {
       const next = waiting.shift();
       shown.push(next);
       next.show(tray);
@@ -230,7 +241,7 @@ export function mountToast(doc, notice, { duration, tone = 'done', undo = false,
     bucket = null;
   }
   function move(nextHost) {
-    if (!active || (bucket && nextHost === host)) return;
+    if (!active || (bucket && nextHost === host && host.contains(bucket.tray))) return;
     leave();
     host = nextHost;
     bucket = bucketFor(doc, host);
