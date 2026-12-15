@@ -422,3 +422,16 @@ test('item 785 composed acted identity resolves its replacement instead of holdi
  m.api.keepListAnchor(()=>{old.isConnected=false;m.nodes[1]=m.node(old.dataset.id,old.y+100);},{id:old.dataset.id,anchor:old});
  assert.equal(m.nodes[1].getBoundingClientRect().top,top,'replacement keeps actual acted identity top');m.api.stop();
 });
+
+
+test('1210 keeps room after compensation and clears it before a paint that overtakes a reader scroll', () => {
+  const m = model();
+  let releases = 0;
+  m.context.testRoom = Object.assign(() => { releases++; }, { scrollY: m.win.scrollY });
+  vm.runInContext('roomy = testRoom; clearScrolledRoom();', m.context);
+  assert.equal(releases, 0, 'the compensating scroll still owns the room');
+  m.win.scrollY += 100;
+  m.api.keepListAnchor(() => assert.equal(releases, 1, 'the following paint starts with the stale room gone'));
+  vm.runInContext('clearScrolledRoom();', m.context);
+  assert.equal(releases, 1, 'the queued scroll cannot release the old room again');
+});

@@ -282,7 +282,16 @@ export class OpenDossiers {
     const cancelSwipe = this.listenForSwipe(box);
     const cancelMenu = menuDoor(box, target => target.closest?.(ROW),
       (row, at) => this.openMenu(row, at), { clearSecondarySelection: true });
-    return { box, list, note, more, rows: new Map(), cancelMenu, cancelSwipe };
+    const view = { box, list, note, more, rows: new Map(), cancelMenu, cancelSwipe, pointerOver: false, orderDeferred: false };
+    const applyOrder = () => queueMicrotask(() => {
+      if (view.orderDeferred && box.isConnected && this.readCurrent() && !this.holdsRowOrder(view)) this.paint();
+    });
+    box.addEventListener('pointerenter', event => {
+      view.pointerOver = event.pointerType !== 'touch';
+    });
+    box.addEventListener('pointerleave', () => { view.pointerOver = false; applyOrder(); });
+    list.addEventListener('focusout', applyOrder);
+    return view;
   }
 
   mountRail(part, open, visible) {
@@ -485,6 +494,7 @@ export class OpenDossiers {
     this.popList.cancelMenu();
     if (this.toast && this.popup.contains(this.toast)) this.doc.body.append(this.toast);
     this.popup.close();
+    this.popList.pointerOver = false;
     this.popList.below?.dispose();
     this.popList.below = null;
     this.button.setAttribute('aria-expanded', 'false');
@@ -742,6 +752,13 @@ export class OpenDossiers {
       return at < 0 ? [] : [root, ids[at + step], ids[at + 2 * step]];
     };
     const neighborhood = neighbors();
+    const view = this.popup.contains(row) ? this.popList : this.rail?.list;
+    if (view?.orderDeferred) {
+      const visible = [...view.list.querySelectorAll(ROW)].map(node => node.dataset.openDossier);
+      const at = visible.indexOf(root);
+      if (at < 0 || neighborhood[1] !== visible[at + step] || neighborhood[2] !== visible[at + 2 * step])
+        return { reason: 'The Dock order changed. Choose the move again.' };
+    }
     const [, neighbor, beyond] = neighborhood;
     const needsMore = () => way === 'down' && beyond === undefined && page.cursor !== null;
     if (!neighborhood.length) return { reason: 'This dossier is unavailable' };
@@ -805,6 +822,12 @@ export class OpenDossiers {
 
   async moveDossier(row, way, options) {
     const plan = this.moveChoice(row, way, options);
+    const view = this.popup.contains(row) ? this.popList : this.rail?.list;
+    if (view?.orderDeferred) {
+      const hold = this.holdScroll();
+      this.paintList(view, { releaseOrder: true });
+      hold.restore();
+    }
     if (plan.reason) { this.moveNotice(row, plan.reason); return; }
     this.moveNotice(row, '');
     this.moving = true;
@@ -1208,7 +1231,12 @@ export class OpenDossiers {
     }
   }
 
-  paintList(view) {
+  holdsRowOrder({ pointerOver, list }) {
+    const active = this.doc.activeElement;
+    return !this.moving && (pointerOver || list.contains(active) && active.matches(ROW_CONTROL) && active.matches(':focus-visible'));
+  }
+
+  paintList(view, { releaseOrder = false } = {}) {
     const { list, rows, note, more } = view;
     const page = this.pageFor(list);
     const count = page.tag ? page.listCount : this.count;
@@ -1236,7 +1264,22 @@ export class OpenDossiers {
     let restoreFocus = focused;
     const ring = focused?.matches(':focus-visible');
     let next = list.firstElementChild;
-    for (const saved of page.items.values()) {
+    let displayed = page.items.values();
+    view.orderDeferred = false;
+    if (!releaseOrder && this.holdsRowOrder(view)) {
+      const pending = new Map(page.items), held = [];
+      for (const item of list.children) {
+        const id = item.querySelector(ROW)?.dataset.openDossier;
+        const saved = pending.get(id);
+        if (!saved) continue;
+        held.push(saved);
+        pending.delete(id);
+      }
+      held.push(...pending.values());
+      view.orderDeferred = [...page.items.keys()].some((id, index) => id !== held[index].root_id);
+      displayed = held;
+    }
+    for (const saved of displayed) {
       const row = this.projectPlacement(saved);
       const id = row.root_id;
       if (!rows.has(id)) rows.set(id, this.makeRow(id, view === this.rail?.list));

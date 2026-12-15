@@ -28,7 +28,7 @@ import { compareReplies, compareReplyPositions, editPlacement, replyPosition } f
 // of showing it, kept by the page alone, never recorded.
 import { cardIn, opened } from './fold.mjs';
 import { afterPaint } from './after-paint.mjs';
-import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival } from './stack-order.mjs';
+import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival } from './stack-order.mjs';
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { placeInlineReplyMarker } from './message-format.mjs';
@@ -273,7 +273,7 @@ export function stackState(list) {
       if (left || top) scrolled.set(box, { left, top });
       else scrolled.delete(box);
     }, { capture: true, passive: true });
-    const state = { scrolled, levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), contextRows: new Set(), recordOpen: new Set(), recordRows: new Set(), peeked: new Set(), landingPeeks: new Set(), pendingPeeks: new Set(), replySources: new Set(), here: new Map(), renaming: null,
+    const state = { scrolled, replyPlaces: new Map(), levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), contextRows: new Set(), recordOpen: new Set(), recordRows: new Set(), peeked: new Set(), landingPeeks: new Set(), pendingPeeks: new Set(), replySources: new Set(), here: new Map(), renaming: null,
     stacks: [], sections: new Map(), folded: new Set(), coordination: new Set(), showCoordination: false, coordinationHere: new Set(), below: new Set(), viewer: null, again: () => {}, waiting: new Set(), waitingMembers: new Set(), trashed: new Set(), trashedRoots: new Set(), coverChangesOpen: new Set(),
       checking: new Map(), earlier: new Set(), whole: new Set(), earlierRows: new Set(), held: new Map(), openRuns: new Map(), exchangeViews: new Map(), arrivalFolds: new Map(),
       sentRows: new Map(), starred: new Set(), filling: null, filled: new Set(), revealedFilled: new Set(), apart: new Set() };
@@ -2822,6 +2822,66 @@ export function repaintStackReading(list, ids, messages) {
   } finally { restoreFocus(); }
 }
 
+// A live reply can change the order key before it is painted. Capture only
+// the dossiers receiving those replies, while their old sections are in place.
+export function holdVisibleReplyPlaces(list, arrivals, messages, entryFor, viewer) {
+  if (!arrivals?.size || list.hidden || list.inert) return;
+  const state = stackState(list), roots = new Set();
+  for (const id of arrivals) {
+    const item = messages.get(id);
+    if (item?.reply_to && item.author_id !== viewer) {
+      const root = item.stack_position?.root_id ?? drawnIndexes.get(state)?.get(item.reply_to)?.stack.dossier;
+      if (root) roots.add(root);
+    }
+  }
+  if (!roots.size) return;
+  for (const stack of state.stacks) {
+    const root = stack.dossier;
+    if (!roots.has(root) || state.apart.has(stack.id) || state.replyPlaces.has(root) ||
+        !replyPlaceVisible(list, state.sections.get(stack.id) ?? entryFor(stack.id))) continue;
+    const position = positionOf(stack);
+    state.replyPlaces.set(root, { orderKey: keyOf(stack), orderTie: stack.orderTie ?? stack.lifted,
+      placeRevision: position?.place_revision ?? 0, asideRevision: position?.aside_revision ?? 0 });
+  }
+}
+
+function replyPlaceVisible(list, node) {
+  if (!node || node.hidden || node.parentElement !== list) return false;
+  const box = node.getBoundingClientRect(), { visualViewport, innerHeight } = list.ownerDocument.defaultView;
+  const top = visualViewport?.offsetTop ?? 0;
+  return box.height > 0 && box.bottom > top && box.top < top + (visualViewport?.height ?? innerHeight);
+}
+
+// Removing a hold only selects a new feed order. Core and the Dock keep
+// reading the saved keys.
+export function releaseReplyPlaces(list, { offscreen = false } = {}) {
+  const state = stackState(list);
+  if (!state.replyPlaces.size) return false;
+  if (!offscreen) { state.replyPlaces.clear(); return true; }
+  const visible = new Set(state.stacks.filter(stack => state.replyPlaces.has(stack.dossier) &&
+    !state.apart.has(stack.id) && replyPlaceVisible(list, state.sections.get(stack.id))).map(stack => stack.dossier));
+  let released = false;
+  for (const root of state.replyPlaces.keys()) {
+    if (!visible.has(root)) { state.replyPlaces.delete(root); released = true; }
+  }
+  return released;
+}
+
+function heldReplyOrder(state, stacks) {
+  if (!state.replyPlaces.size) return stacks;
+  const holds = state.replyPlaces, retained = new Set();
+  const result = stacks.map(stack => {
+    const place = holds.get(stack.dossier);
+    if (!place || state.apart.has(stack.id)) return stack;
+    const position = positionOf(stack);
+    if ((position?.place_revision ?? 0) !== place.placeRevision || (position?.aside_revision ?? 0) !== place.asideRevision) return stack;
+    retained.add(stack.dossier);
+    return { ...stack, orderKey: place.orderKey, orderTie: place.orderTie };
+  });
+  for (const root of holds.keys()) if (!retained.has(root)) holds.delete(root);
+  return result;
+}
+
 export function arrangeStacks(list, messages, options = {}) {
   const { keep = () => false, unread = () => false, quiet = () => false, viewer = null, nameOf = id => id, colorOf = () => null, on = null, home = null, coordinationHost = null, doc = list.ownerDocument } = options;
   const state = stackState(list);
@@ -2892,7 +2952,7 @@ export function arrangeStacks(list, messages, options = {}) {
   }
   const placed = heldEdits.size ? paged.map(item =>
     heldEdits.has(item.id) ? { ...item, edit_placement: heldEdits.get(item.id) } : item) : paged;
-  const gathered = withDossierHeads(ordered(gather(placed, { viewer, filled: state.filled, apart: state.apart })), messages, { apart: state.apart, sourceRoots });
+  const gathered = withDossierHeads(ordered(heldReplyOrder(state, gather(placed, { viewer, filled: state.filled, apart: state.apart }))), messages, { apart: state.apart, sourceRoots });
   const stacks = visibleStacks(gathered, viewer);
   if (options.reading?.size) {
     const previous = drawnIndexes.get(state);
