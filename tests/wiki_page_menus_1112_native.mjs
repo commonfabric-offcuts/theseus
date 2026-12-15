@@ -102,7 +102,12 @@ try {
     assert.ok(await contrast(pageActions) >= 4.5);
   }
   await choose(pageActions, 'Add a line…');
-  await frame.getByRole('textbox', { name: 'The line about this page' }).fill(line);
+  const lineInput = frame.getByRole('textbox', { name: 'The line about this page' });
+  assert.equal(await lineInput.getAttribute('rows'), '2');
+  const emptyHeight = (await lineInput.boundingBox()).height;
+  await lineInput.fill(Array(6).fill(line).join(' '));
+  assert.ok((await lineInput.boundingBox()).height > emptyHeight, 'the line editor grows as text wraps');
+  await lineInput.fill(line);
   await save();
   await subtitle.and(page.getByText(line, { exact: true })).waitFor();
   const description = async () => (await view('knowledge_wiki_sections', linkArgs)).page.description;
@@ -147,7 +152,10 @@ try {
   await undo();
   await title(name).waitFor();
 
-  await choose(pageActions, 'Mark open');
+  await choose(pageActions);
+  const markOpen = menu.getByRole('menuitem', { name: 'Mark open', exact: true });
+  assert.equal(await markOpen.locator('[data-glyph="undo"]').count(), 1);
+  await press(markOpen);
   await page.getByText('Marked open.', { exact: true }).waitFor();
   assert.equal((await view('knowledge_wiki_sections', linkArgs)).page.done_ms, null);
   const [doneUndo] = await Promise.all([

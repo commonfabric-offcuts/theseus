@@ -9,6 +9,7 @@ function pressableWords(frame, fact, className, text) {
   words.setAttribute('role', 'button');
   words.setAttribute('aria-controls', frame.card.card.id);
   words.dataset.factId = fact.fact_id;
+  words.dataset.wikiPictureRow = fact.subject;
   words.onclick = () => {
     if (frame.doc.getSelection()?.isCollapsed !== false) frame.card.showCard(fact.fact_id, words);
   };
@@ -48,6 +49,7 @@ export function appendWikiSentences(frame, prose, facts, { readPage = false, inl
     let words;
     if (inlineDiscussions && fact.answer_options) {
       const question = frame.node('div', 'wiki-section-fact wiki-prose-fact');
+      question.dataset.wikiPictureRow = fact.subject;
       words = frame.factWords(fact, 'wiki-question-words');
       question.append(words);
       if (readPage) mountQuestion(frame, fact, question, 'read');
@@ -94,6 +96,7 @@ function mountQuestion(frame, fact, parent, mode) {
 function fieldRow(frame, fact) {
   const row = frame.node('div', 'wiki-section-fact wiki-field-row');
   row.dataset.factRow = fact.fact_id;
+  row.dataset.wikiPictureRow = fact.subject;
   row.dataset.factKey = factKey(fact);
   const field = frame.node('dt', 'wiki-field-label knowledge-small-caps', fact.field ?? fact.subject);
   const entry = frame.node('dd');
@@ -240,6 +243,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       const row = frame.node('div', 'wiki-pinned-row');
       row.dataset.factKey = signature;
       row.dataset.factRow = fact.fact_id;
+      row.dataset.wikiPictureRow = fact.subject;
       const mark = frame.node('span', 'wiki-pin-mark');
       mark.setAttribute('aria-hidden', 'true');
       const key = frame.node('dt', 'wiki-field-label knowledge-small-caps', fact.field ?? fact.subject);

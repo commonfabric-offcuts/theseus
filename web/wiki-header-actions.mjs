@@ -87,7 +87,9 @@ export class WikiHeaderActions {
       item(page.description ? 'Edit the line…' : 'Add a line…', 'pencil', () => this.editDescription(page)),
       item('Rename…', 'pencil', () => this.rename(page)),
       ...(page.kind.trim().toLowerCase() === 'project' ? [
-        item(page.done_ms == null ? 'Mark done' : 'Mark open', 'seat-done', () => this.markDone(page)),
+        page.done_ms == null
+          ? item('Mark done', 'seat-done', () => this.markDone(page))
+          : item('Mark open', 'undo', () => this.markDone(page)),
       ] : []),
       item('Copy link', 'link', () => this.copy(page)),
       item('Delete page…', 'trash', () => this.confirmDelete(page)),
@@ -174,8 +176,17 @@ export class WikiHeaderActions {
       this.change(this.description(page, page.description, words), words ? 'Page line saved.' : 'Page line cleared.',
         receipt => this.description(page, receipt.description, previous));
     });
-    const input = this.text(form, 'The line about this page', previous);
+    const input = this.text(form, 'The line about this page', previous, true);
+    input.rows = 2;
     input.placeholder = 'One short line, shown under the name';
+    const editor = this.frame.node('div', 'wiki-description-editor');
+    const measure = this.frame.node('div', 'wiki-description-measure');
+    measure.setAttribute('aria-hidden', 'true');
+    input.replaceWith(editor);
+    editor.append(input, measure);
+    const syncHeight = () => { measure.textContent = input.value + ' '; };
+    input.addEventListener('input', syncHeight);
+    syncHeight();
     input.focus();
     input.select();
   }

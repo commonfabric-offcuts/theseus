@@ -73,8 +73,12 @@
 }
 .research-home-status-words > :empty { display: none; }
 .research-home-status-words > .wiki-keeper { margin: 0; }
-.research-home-recent {
+.research-home-recent,
+.research-home-keeper-overdue {
   color: color-mix(in srgb, var(--knowledge-amber) 70%, var(--knowledge-ink));
+}
+.research-home-status-words > [data-research-focus^="keeper-"] {
+  font: inherit;
 }
 .research-home-opening-details > .research-home-recent { margin-block: .45rem 0; }
 .research-home-sections > [data-research-focus="more:home-sections"]:not([hidden]) { display: block; }
@@ -86,7 +90,7 @@
 @media (max-width: 600px) {
   .research-home-headline { font-size: 28px; }
   .research-home-headline .research-home-headline-button { padding-block: 8px; }
-  .research-home-meta :is(.wiki-keeper-control, .wiki-discussion-button) {
+  .research-home-meta :is(.wiki-keeper-control, .wiki-discussion-button, [data-research-focus^="keeper-"]) {
     min-block-size: 44px;
     min-inline-size: 44px;
   }

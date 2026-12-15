@@ -14,8 +14,8 @@ function fixture() {
   host.append(gear);
   const opened = [];
   const pages = [];
-  const render = (columns, items, filter, rows) => renderView({
-    host, view: { columns, filter, rows }, items,
+  const render = (columns, items, filter, rows, layout) => renderView({
+    host, view: { columns, filter, rows, layout }, items,
     openFact: (id, opener) => opened.push({ id, opener }),
     openPage: id => pages.push(id),
   });
@@ -117,4 +117,58 @@ test('More rows cancels the held refresh without losing the displayed page prefi
   await released.promise;
   view.update(['page three'], true, () => true);
   assert.deepEqual(pages, ['page one', 'page two', 'page three']);
+});
+
+test('List rows put the main pin first and open the matching page then Status', () => {
+  const { render, opened, pages } = fixture();
+  const pier = {
+    name: 'Old Pier', subject_key: 'old pier', page_id: 'page-pier', fact_id: 'pier-field',
+    main_pin: true, pin_number: 2,
+    cells: [
+      { column: 'Opens', values: [{ fact_id: 'date', value: 'Spring 2027' }] },
+      { column: 'Status', values: [{ fact_id: 'status', value: 'Being built' }] },
+      { column: 'Region', values: [{ fact_id: 'place', value: 'East bank' }] },
+    ],
+    disputed: [
+      { words: 'The draft map still lists 2026.', value: '2026' },
+      { words: 'The old sign named the west bank.', value: 'West bank' },
+    ],
+  };
+  const ferry = {
+    name: 'Ferry', subject_key: 'ferry', fact_id: 'ferry-date', pin_number: 1,
+    cells: [{ column: 'Status', values: [{ fact_id: 'ferry-status', value: 'Open' }] }],
+  };
+  const section = render(['Opens', 'Status', 'Region'], [ferry, pier], {}, 'records', 'list');
+  const [first, second] = section.querySelectorAll('.wiki-record-list-row');
+  assert.deepEqual([first, second].map(row => row.dataset.recordSubject), ['old pier', 'ferry']);
+  assert.equal(first.querySelector('.wiki-record-list-pin').text, '2');
+  assert.equal(first.querySelector('.wiki-record-list-detail').text, 'Spring 2027 · East bank');
+  assert.deepEqual(first.querySelectorAll('.wiki-record-list-disputed').map(line => line.text),
+    ['Disputed: The draft map still lists 2026.', 'Disputed: The old sign named the west bank.']);
+  assert.deepEqual(first.querySelectorAll('.wiki-record-list-disputed').map(line => line.querySelector('.sr-only').text),
+    ['Disputed: ', 'Disputed: ']);
+  assert.deepEqual([first, second].map(row => row.querySelector('.wiki-record-list-chip').dataset.status),
+    ['building', 'open']);
+  first.onclick();
+  second.onclick();
+  assert.deepEqual(pages, ['page-pier']);
+  assert.deepEqual(opened.map(({ id }) => id), ['ferry-status']);
+
+  assert.equal(render(['Opens', 'Status', 'Region'], [ferry, pier], {}, 'records', 'list')
+    .querySelector('.wiki-record-list-row'), first);
+  const table = render(['Opens', 'Status', 'Region'], [ferry, pier], {}, 'records', 'table');
+  assert.equal(table.querySelector('.wiki-record-list-row'), null);
+});
+
+test('A Table in List layout can have fields without a Status column', () => {
+  const { render, opened } = fixture();
+  const section = render(['Opens'], [{
+    name: 'Long steps from the riverside path', subject_key: 'steps', fact_id: 'older-field',
+    cells: [{ column: 'Opens', values: [{ fact_id: 'date', value: '2027' }] }],
+  }], {}, 'records', 'list');
+  const row = section.querySelector('.wiki-record-list-row');
+  assert.equal(row.querySelector('.wiki-record-list-chip'), null);
+  assert.equal(row.querySelector('.wiki-record-list-detail').text, '2027');
+  row.onclick();
+  assert.deepEqual(opened.map(({ id }) => id), ['date']);
 });
