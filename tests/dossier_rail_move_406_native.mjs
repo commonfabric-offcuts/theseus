@@ -434,8 +434,18 @@ try {
     assert.equal(await section(distant).count(), 0);
     await moveUnloadedAndUndo(distant, longTopic, 'up');
     await moveUnloadedAndUndo(distant, longTopic, 'down');
+    const heldOrder = await order();
+    const refreshed = page.waitForResponse(async response =>
+      new URL(response.url()).pathname === '/api/view' &&
+      response.request().postDataJSON()?.name === 'topic_open_dossiers' &&
+      (await response.json()).items?.[0]?.root_id === distant);
     await appendReply(longDossiers.at(-1), 26);
     await appendReply(distant, 27);
+    await refreshed;
+    await row(distant).evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await order(), heldOrder, 'a live reply leaves the keyboard-focused Dock order in place');
+    await page.mouse.move(3, 3);
+    await page.evaluate(() => document.activeElement?.blur());
     await railAt(distant, 0);
     const stillUnloaded = longDossiers[1];
     assert.equal(await section(stillUnloaded).count(), 0);
