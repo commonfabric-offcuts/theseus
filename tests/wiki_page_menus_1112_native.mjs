@@ -176,9 +176,9 @@ try {
   const legacyLink = new URL(link);
   legacyLink.searchParams.delete('page');
   legacyLink.searchParams.set('wiki_page', id);
-  const linkedPage = await context.newPage();
-  linkedPage.on('pageerror', error => pageErrors.push(error.message));
   for (const address of [link, legacyLink.href]) {
+    const linkedPage = await context.newPage();
+    linkedPage.on('pageerror', error => pageErrors.push(error.message));
     await linkedPage.goto(address);
     await linkedPage.getByRole('heading', { name, exact: true }).waitFor();
     const linkedFrame = linkedPage.locator('.wiki-page-frame');
@@ -186,7 +186,8 @@ try {
     await linkedFrame.locator('.wiki-section-reading').waitFor();
     assert.equal(await linkedFrame.locator('.wiki-section-prose').getByText(line, { exact: true }).count(), 0);
   }
-  await linkedPage.close();
+
+  await page.bringToFront();
 
   await choose(pageActions, 'Delete page…');
   const form = frame.getByRole('form', { name: 'Delete ' + name });
