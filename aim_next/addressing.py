@@ -122,18 +122,24 @@ def _prose(body):
         yield from _outside_code("\n".join(lines))
 
 
+def prose_mention_tokens(body):
+    """Extract bare names from authored prose, without resolving them."""
+    for text in _prose(body):
+        for match in _PROSE_NAME.finditer(text):
+            yield match[1].rstrip(".")
+
+
 def prose_names(body, members):
     """Resolve names in prose in order, omitting duplicates."""
     if "@" not in body:
         return []
+    return list(dict.fromkeys(resolve_mention_tokens(prose_mention_tokens(body), members).values()))
+
+
+def resolve_mention_tokens(tokens, members):
+    """Match names against a bounded roster, in the order they were written."""
     by_id, by_name = _name_index(members)
-    named = {}
-    for text in _prose(body):
-        for word in _PROSE_NAME.finditer(text):
-            member = _resolve(word[1].rstrip(".").lower(), by_id, by_name)
-            if member is not None:
-                named[member] = None
-    return list(named)
+    return {token: member for token in tokens if (member := _resolve(token.lower(), by_id, by_name)) is not None}
 
 
 def addressed(db, topic_id, writer, writing):

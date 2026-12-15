@@ -617,3 +617,9 @@
   max-inline-size: min(30rem, 88%);
   margin: 0;
 }
+
+/* A picture smaller than its place keeps its own size, centred on the look's
+   ground with room above and below. */
+:is(.design-whole-picture, .design-other-pictures) > .card-images[data-picture-small] { padding-block: 1rem; }
+:is(.design-whole-picture, .design-other-pictures) > .card-images[data-picture-small] > .card-image { margin-inline: auto !important; }
+:is(.broadsheet, .designed-swiss, .designed-poster) > .design-whole-picture > .card-images[data-picture-small] { padding-block: 0; }

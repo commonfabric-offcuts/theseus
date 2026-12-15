@@ -1,4 +1,5 @@
 import { waitForRead } from './api.mjs';
+import { pngPicture, shownSize } from './card-picture-layout.mjs';
 import { currentImages, fileAttachmentType, imageBarrier, imageTypes, pair, samePin, readableUploads } from './upload-state.mjs';
 const copy = structuredClone;
 export const fileDigest = async blob => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -134,7 +135,7 @@ export class Uploads {
     // Selecting a file starts the writing even while it is still uploading.
     editor.startReplyWriting();
     state.entries.push(entry); state.revision++; this.memory.set(selection_id, file);
-    if (isImage && typeof createImageBitmap === 'function') void createImageBitmap(file).then(bitmap => {
+    if (file.type !== 'image/png' && isImage && typeof createImageBitmap === 'function') void createImageBitmap(file).then(bitmap => {
       this.rememberPictureSize(entry, bitmap.width, bitmap.height);
       bitmap.close();
     }).catch(() => { /* the thumbnail can still supply the size */ });
@@ -208,6 +209,16 @@ export class Uploads {
   rememberPictureSize(entry, width, height) {
     if (width > 0 && height > 0) this.pictureSizes.set(entry, { width, height });
   }
+  async rememberPngSize(entry, file, signal) {
+    const picture = await pngPicture(file);
+    if (!picture || signal.aborted) return;
+    // A decoder supplies the displayed axes when PNG EXIF can orient them.
+    const basis = picture.exif ? await globalThis.createImageBitmap?.(file) : picture;
+    if (!basis) return;
+    const { width, height } = shownSize(basis.width, basis.height, picture.scale);
+    if (!signal.aborted) this.rememberPictureSize(entry, width, height);
+    if (picture.exif) basis.close();
+  }
   previewSelectionSize(id) {
     return this.pictureSizes.get(this.find(id));
   }
@@ -276,8 +287,13 @@ export class Uploads {
     if (['begin-unknown', 'publish-unknown'].includes(a.phase) && (!retry || !a.retry_allowed)) throw Error('Check the original image confirmation before retrying.');
     const allowed = () => !this.retired && !signal.aborted && this.selected(e) && this.pinned(e);
     try {
-      await this.prepare(e, a);
+      const blob = await this.prepare(e, a);
       if (!allowed()) return;
+      if (a.role === 'image' && e.file.type === 'image/png' && !this.pictureSizes.has(e)) {
+        await waitForRead(this.rememberPngSize(e, blob, signal), signal)
+          .catch(() => { /* the loaded thumbnail can still supply the size */ });
+        if (!allowed()) return;
+      }
       if (a.begin_response?.status !== 'committed' || a.begin_response.recorded !== true) {
         await this.transition(() => { a.phase = 'begin-unknown'; a.retry_allowed = false; });
         if (!allowed()) return;

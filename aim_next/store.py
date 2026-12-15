@@ -65,6 +65,7 @@ from .rail_dimming import RailDimming, DIM_SCHEMA
 from .stacks import Stacks, ACT_TRASH, register_dossier_author
 from .dossier_exchanges import EXCHANGE_UP
 from .covers import Covers, COVER_WAIT_SCHEMA
+from .cover_trial import CoverTrial, CheckStopped, stopped as cover_check_stopped
 from .dossier_order import ORDER_SCHEMA as DOSSIER_ORDER_SCHEMA
 from .cover_refresh import CoverRefresh, WRITER_SCHEMA
 from .dossier_move import DossierMove, IMAGE_EDIT_UP, MOVE_SCHEMA
@@ -279,7 +280,7 @@ from .team import Team
 
 
 class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiSuggestions, WikiViews, WikiPictures, DataSubjectMessages, ResearchWikis, WikiFrameViews):
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverTrial, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiSuggestions, WikiViews, WikiPictures, DataSubjectMessages, ResearchWikis, WikiFrameViews):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):
@@ -655,6 +656,15 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 # A reached, archived or completed outcome is kept to read: nothing a command writes may land in it (D42, 4.5, item 404).
                 self._refuse_closed(db, actor, kind, since)
                 receipt = self._receipt(envelope, "committed", True, result, affected)
+            except CheckStopped as exc:
+                db.execute("ROLLBACK TO effect")
+                db.execute("RELEASE effect")
+                # Only trial bookkeeping survives. The reply remains unrecorded
+                # and keeps the writer's saved operation available to reconcile.
+                cover_check_stopped(db, exc, stored_op)
+                db.commit()
+                hold.released()
+                return self._refusal(envelope, exc)
             except Refusal as exc:
                 db.execute("ROLLBACK TO effect")
                 if not exc.recorded:
