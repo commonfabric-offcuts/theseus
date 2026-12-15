@@ -3173,22 +3173,46 @@ function watchListAnchor() {
     },
   });
   let observedFrame = 0, replyOrderRest = null;
+  const headerInView = () => {
+    const viewport = window.visualViewport, top = viewport?.offsetTop ?? 0;
+    const bottom = top + (viewport?.height ?? innerHeight);
+    const bar = desktopTopicBar?.bar;
+    const headerParts = [main.querySelector(':scope > .topic-header'), $('topic-target'),
+      bar?.hasAttribute('data-pinned') ? null : bar];
+    return headerParts.some(node => {
+      if (!node || node.hidden) return false;
+      const box = node.getBoundingClientRect();
+      return box.height > 0 && box.bottom > top && box.top < bottom;
+    });
+  };
   const settleReplyOrder = () => {
     replyOrderRest = null;
     if (retired || topicUnavailable || authorityReviewPending() || list.hidden || list.inert) return;
     if (pressHold.down || anchorDepth || anchorActing) { scheduleReplyOrder(); return; }
+    // The header or cover owns the reading position while it is visible.
+    // Offer the arrivals in their held dossiers without compensating the page.
+    if (headerInView()) {
+      let changed = false;
+      releaseReplyPlaces(list, { offscreen: true, offerAbove: id => {
+        const item = views.messages.get(id);
+        if (!item || item.removal || !messageEntries.get(id)?.isConnected || newAbove.has(id) ||
+            bootstrap.actor_kind === 'human' && !visitNew?.has(id)) return;
+        newAbove.add(id);
+        newBelow.delete(id);
+        changed = true;
+      } });
+      if (changed) { paintNewAbove(); paintNewBelow(); }
+      return;
+    }
     if (!releaseReplyPlaces(list, { offscreen: true })) return;
-    // At Home the topic header owns the viewport. Restoring a dossier’s old
-    // offset from here would scroll the header out of view.
-    const saved = window.scrollY > 0 ? captureListAnchor({ interaction: feedInteraction(list) }) : null;
-    if (saved) saved.baseline = true;
+    const saved = captureListAnchor({ interaction: feedInteraction(list) });
+    saved.baseline = true;
     anchorHold = listEndHold = null;
     anchorDepth++;
     try { feedOf().arrange(); }
     finally {
       anchorDepth--;
-      if (saved) restoreListAnchor(saved, { painted: true });
-      else if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'instant' });
+      restoreListAnchor(saved, { painted: true });
       rememberListAnchor(true);
     }
   };

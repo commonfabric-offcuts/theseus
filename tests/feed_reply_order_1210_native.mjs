@@ -27,7 +27,8 @@ try {
   for (const width of [1280, 390, 320]) {
     const height = width === 1280 ? 960 : 844;
     const scenarios = ['pointer', 'typing', 'first', 'passive', 'offscreen', 'new-above'];
-    if (width === 1280) scenarios.push('dock', 'home');
+    if (width === 1280) scenarios.push('dock');
+    if (width !== 320) scenarios.push('home-above', 'home-scroll', 'top-dossier');
     if (width === 390) scenarios.push('new-line-scroll', 'new-line-above');
     for (const scenario of scenarios) {
       const lineCase = scenario.startsWith('new-line');
@@ -85,6 +86,20 @@ try {
         await page.locator('body[data-ready=true]').waitFor();
         await dossier(high).waitFor();
         await dossier(low).waitFor();
+        if (scenario === 'top-dossier') {
+          const before = observations.before = await measure();
+          const latest = await post('new-dossier', 'A new dossier at the top of the feed.');
+          const offer = page.getByRole('button', { name: 'Read 1 new message above' });
+          await offer.waitFor();
+          const held = observations.held = await measure();
+          assert.equal(held.y, 0);
+          assert.deepEqual(held.order, before.order);
+          near(held.high, before.high, 'a new dossier leaves the first dossier in place');
+          await offer.click();
+          await newAboveLanding(latest);
+          assert.deepEqual(observations.errors, []);
+          continue;
+        }
         if (scenario === 'dock') {
           await page.locator('#open-dossiers-count').click();
           const dock = page.locator('#open-dossiers-popup[open]');
@@ -213,14 +228,42 @@ try {
           await newAboveLanding(latest);
           assert.equal(cleared.padding, 0);
         }
-        if (scenario === 'home') {
+        if (scenario.startsWith('home-')) {
           assert.ok(after.y > 0, 'the held reply arrives partway down the feed');
-          await page.keyboard.press('Home');
+          if (width === 1280) await page.keyboard.press('Home');
+          else await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+          const offer = page.getByRole('button', { name: 'Read 1 new message above' });
           await page.waitForFunction(() => scrollY === 0);
-          // Give the off-screen hold its full settle interval after Home.
-          await page.waitForTimeout(450);
+          await offer.waitFor();
           const atHome = observations.atHome = await measure();
           assert.equal(atHome.y, 0, 'the topic header stays in view after Home');
+          assert.deepEqual(atHome.order, before.order, 'the first dossier stays in place at Home');
+          assert.equal(atHome.padding, 0);
+
+          if (scenario === 'home-above') {
+            await offer.click();
+            assert.equal((await measure()).order[0], low, 'New above advances the held dossier');
+            await newAboveLanding(reply);
+          } else {
+            const header = page.locator('#main > .topic-header');
+            const partial = await header.evaluate(node => Math.floor(node.getBoundingClientRect().bottom / 2));
+            await page.mouse.wheel(0, partial);
+            await page.waitForFunction(y => Math.abs(scrollY - y) <= 1, partial);
+            await page.waitForTimeout(300);
+            const atHeader = observations.atHeader = await measure();
+            near(atHeader.y, partial, 'stopping partway through the header leaves the page there');
+            assert.deepEqual(atHeader.order, before.order);
+            const clearHeader = await page.locator('#messages').evaluate(node => Math.ceil(node.getBoundingClientRect().top));
+            await page.mouse.wheel(0, clearHeader + 90);
+            await page.waitForFunction(id => {
+              const first = document.querySelector('#messages > .reply-stack');
+              return first?.dataset.stack === id;
+            }, low);
+            const settled = observations.afterHeader = await measure();
+            near(settled.high, atHeader.high - clearHeader - 90,
+              'the first dossier under the header stays in the same screen position when order settles');
+            assert.equal(settled.padding, 0);
+          }
         }
         if (scenario === 'passive') {
           // Scroll away and let the scroll settle, with no second message.

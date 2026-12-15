@@ -2847,12 +2847,14 @@ export function repaintStackReading(list, ids, messages) {
 // the dossiers receiving those replies, while their old sections are in place.
 export function holdVisibleReplyPlaces(list, arrivals, messages, entryFor, viewer) {
   if (!arrivals?.size || list.hidden || list.inert) return;
-  const state = stackState(list), roots = new Set();
+  const state = stackState(list), roots = new Map();
   for (const id of arrivals) {
     const item = messages.get(id);
     if (item?.reply_to && item.author_id !== viewer) {
       const root = item.stack_position?.root_id ?? drawnIndexes.get(state)?.get(item.reply_to)?.stack.dossier;
-      if (root) roots.add(root);
+      if (!root) continue;
+      if (!roots.has(root)) roots.set(root, []);
+      roots.get(root).push(id);
     }
   }
   if (!roots.size) return;
@@ -2861,11 +2863,18 @@ export function holdVisibleReplyPlaces(list, arrivals, messages, entryFor, viewe
     state.replyLineHeld = line;
   for (const stack of state.stacks) {
     const root = stack.dossier;
-    if (!roots.has(root) || state.apart.has(stack.id) || state.replyPlaces.has(root) ||
-        !replyPlaceVisible(list, state.sections.get(stack.id) ?? entryFor(stack.id))) continue;
+    const replies = roots.get(root);
+    if (!replies || state.apart.has(stack.id)) continue;
+    const hold = state.replyPlaces.get(root);
+    if (hold) {
+      for (const id of replies) hold.arrivals.add(id);
+      continue;
+    }
+    if (!replyPlaceVisible(list, state.sections.get(stack.id) ?? entryFor(stack.id))) continue;
     const position = positionOf(stack);
     state.replyPlaces.set(root, { orderKey: keyOf(stack), orderTie: stack.orderTie ?? stack.lifted,
-      placeRevision: position?.place_revision ?? 0, asideRevision: position?.aside_revision ?? 0 });
+      placeRevision: position?.place_revision ?? 0, asideRevision: position?.aside_revision ?? 0,
+      arrivals: new Set(replies) });
   }
 }
 
@@ -2878,18 +2887,24 @@ function replyPlaceVisible(list, node) {
 
 // Removing a hold only selects a new feed order. Core and the Dock keep
 // reading the saved keys.
-export function releaseReplyPlaces(list, { offscreen = false } = {}) {
+export function releaseReplyPlaces(list, { offscreen = false, offerAbove = null } = {}) {
   const state = stackState(list);
   const line = state.replyLineHeld;
-  const releaseLine = Boolean(line && (!offscreen || !replyPlaceVisible(list, line)));
+  const releaseLine = Boolean(line && (!offscreen || !offerAbove && !replyPlaceVisible(list, line)));
   if (releaseLine) state.replyLineHeld = null;
   if (!state.replyPlaces.size) return releaseLine;
   if (!offscreen) { state.replyPlaces.clear(); return true; }
   const visible = new Set(state.stacks.filter(stack => state.replyPlaces.has(stack.dossier) &&
     !state.apart.has(stack.id) && replyPlaceVisible(list, state.sections.get(stack.id))).map(stack => stack.dossier));
   let released = releaseLine;
-  for (const root of state.replyPlaces.keys()) {
-    if (!visible.has(root)) { state.replyPlaces.delete(root); released = true; }
+  for (const [root, hold] of state.replyPlaces) {
+    if (visible.has(root)) continue;
+    if (offerAbove) {
+      if (hold.advances) for (const id of hold.arrivals) offerAbove(id);
+      continue;
+    }
+    state.replyPlaces.delete(root);
+    released = true;
   }
   return released;
 }
@@ -2903,6 +2918,8 @@ function heldReplyOrder(state, stacks) {
     const position = positionOf(stack);
     if ((position?.place_revision ?? 0) !== place.placeRevision || (position?.aside_revision ?? 0) !== place.asideRevision) return stack;
     retained.add(stack.dossier);
+    const key = keyOf(stack);
+    place.advances = key > place.orderKey || key === place.orderKey && (stack.orderTie ?? stack.lifted) > place.orderTie;
     return { ...stack, orderKey: place.orderKey, orderTie: place.orderTie };
   });
   for (const root of holds.keys()) if (!retained.has(root)) holds.delete(root);
