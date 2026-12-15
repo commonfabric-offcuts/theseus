@@ -499,6 +499,24 @@ in the Wiki and the current destination in the source page's outcome. It
 returns the destination in the current Wiki when present, then in a Wiki or a
 readable Notebook page in the source outcome.
 
+The Wiki Fields client can pass `fields: {sort, direction, filter}` to
+`knowledge_page`. The object is opt-in. Its defaults are `field`, `asc`, and
+an empty filter. The sort keys are `field` (field then displayed value),
+`source` (the first readable source as displayed), `status` (unchecked,
+validated, disputed), and `updated` (the most recent recorded fact change,
+or creation for older facts without history). Descending order reverses the
+sort. Ties use field, value, and fact ID. A fact with no field uses its
+subject as its heading.
+
+The filter matches a literal, case-insensitive substring of the field,
+displayed value, or any readable citation's label or reference. It applies
+before pagination. `fact_count` and `field_count` count all matching facts
+and distinct headings in the requested scope, including on continuation
+pages. Each item also carries `updated_ms`. Use `sources: true` for the
+first readable source on each item. When changing the filter, order, or
+scope, start again without a cursor. Follow Core's cursor between
+requests of the same query.
+
 With `sources: true`, each item
 also includes its first readable Knowledge `source` in kind and reference
 order, or `null` if it has none. `knowledge_page_sources` takes `page_id` and

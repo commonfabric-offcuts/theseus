@@ -2,16 +2,20 @@ import { wikiReceipt } from './wiki-receipt.mjs';
 
 const dates = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const localDates = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
-const styled = new WeakSet();
+const styled = new WeakMap();
 
-function stylesheet(doc) {
-  if (styled.has(doc)) return;
+export function preparePreview(doc) {
+  if (styled.has(doc)) return styled.get(doc);
   const link = doc.createElement('link');
   link.rel = 'stylesheet';
   link.href = new URL('./wiki-checklist-view.css', import.meta.url).href;
-  link.onerror = () => { link.remove(); styled.delete(doc); };
+  const ready = new Promise(resolve => {
+    link.onload = resolve;
+    link.onerror = () => { link.remove(); styled.delete(doc); resolve(); };
+  });
+  styled.set(doc, ready);
   doc.head.append(link);
-  styled.add(doc);
+  return ready;
 }
 
 function make(doc, tag, className = '', words = '') {
@@ -222,7 +226,7 @@ function heading(items, hasMore) {
 export function renderView({ host, items, hasMore, openFact, openSource, actorName = () => '',
   setDone, addTask, pendingTick, pendingRows, showHeading = true, now = Date.now() }) {
   const doc = host.ownerDocument;
-  stylesheet(doc);
+  void preparePreview(doc);
   const list = make(doc, 'ul', 'wiki-checklist');
   const visible = new Set(items.map(task => task.fact_id));
   const waiting = (pendingRows?.() ?? []).filter(task => !visible.has(task.fact_id));
