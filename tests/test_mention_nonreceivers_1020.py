@@ -15,11 +15,11 @@ class MentionReach1020(test_at_names.AtNamesCase):
         message = self.topic_message(body)
         answer = self.reach(message)
         self.assertNotIn('error', answer, answer)
-        self.assertEqual([(p['actor_id'], p['name']) for p in answer['items']], [('outsider', 'Outside fixture agent'), ('agent-b', self.sql("SELECT name FROM actors WHERE id='agent-b'")[0][0])])
+        self.assertEqual([(p['actor_id'], p['name']) for p in answer['items']], [('outsider', 'Outside fixture agent')])
         self.assertEqual(answer['scope']['kind'], 'topic')
         self.assertTrue(answer['scope']['may_add'])
-        self.assertEqual(self.recorded(message), (body, [], None))
-        self.assertEqual(self.addressed_deliveries(message), [])
+        self.assertEqual(self.recorded(message), (body, ['agent-a', 'agent-b'], 'tell'))
+        self.assertEqual(self.addressed_deliveries(message), ['agent-a', 'agent-b'])
         self.assertFalse(self.sql('SELECT 1 FROM topic_participants WHERE topic_id=? AND actor_id=?', ('t1', 'outsider')))
 
     def test_pages_aliases_ambiguity_id_precedence_and_repeated_names(self):
@@ -44,7 +44,7 @@ class MentionReach1020(test_at_names.AtNamesCase):
         self.assertEqual(self.reach(message, actor='agent-a')['error']['code'], 'FORBIDDEN')
         self.assertEqual(self.store.view('owner', 'submission_mention_reach', {'submission_id':'missing'})['error']['code'], 'FORBIDDEN')
 
-    def test_added_topic_participant_is_reached_but_conversation_team_agent_is_not(self):
+    def test_joined_participant_and_outcome_agent_are_left_out_of_advice(self):
         message = self.topic_message('@outsider hello')
         topic = self.store.view('owner', 'topic', {'topic_id':'t1'})['topic']
         self.committed(self.command('participation.set', {'actor_id':'outsider','present':True},
@@ -60,14 +60,13 @@ class MentionReach1020(test_at_names.AtNamesCase):
         self.committed(self.command('workspace.member_set', {'actor_id':'outsider','present':True},
                                     target={'workspace_id':'w1'}, expected={'workspace_revision':answer['scope']['revision']}))
         answer = self.reach(outcome_message)
-        self.assertEqual([p['actor_id'] for p in answer['items']], ['outsider'])
-        self.assertFalse(answer['items'][0]['may_add'], 'already on the team; adding again cannot subscribe an agent')
+        self.assertEqual(answer['items'], [])
 
-    def send_as(self, body, actor='owner', topic='t1', whisper=False, publish=True, addressees=None):
+    def send_as(self, body, actor='owner', topic='t1', whisper=False, publish=True, addressees=None, **audience):
         key = 'reach-%s' % (self.serial + 1)
         writing = dict(source_ref={'kind':'topic','id':topic},topic_id=topic,generation='g',body=body,
                        attachments=[],quotes=[],addressees=addressees if addressees is not None else (['agent-a'] if whisper else []),
-                       **({'whisper':True} if whisper else {'tell_first':True}))
+                       **({'whisper':True} if whisper else {'tell_first':True}), **audience)
         prior=self.sql("SELECT id,revision,generation FROM drafts WHERE actor_id=? AND topic_id=? AND json_extract(payload,'$.source_ref.kind')='topic'",(actor,topic))
         draft,revision,generation=prior[0] if prior else (key,0,'g')
         writing['generation']=generation
@@ -138,12 +137,12 @@ class MentionReach1020(test_at_names.AtNamesCase):
                                     expected={'topic_revision':self.store.view('owner','topic',{'topic_id':'t1'})['topic']['version']}))
         self.assertEqual(self.store.view('other-reader','submission_mention_reach',{'submission_id':key})['error']['code'],'FORBIDDEN')
 
-    def test_team_agents_are_not_subscription_recipients_but_leading_address_is_a_delivery(self):
+    def test_everyone_choice_omits_visitors_from_deliveries_and_advice(self):
         for topic in ('t1', self.conversation):
-            key = self.send_as('Hello @agent-b and @agent-a', topic=topic)
+            key = self.send_as('Hello @agent-b and @agent-a', topic=topic, mention_exclusions=['agent-a', 'agent-b'])
             message = self.sql('SELECT id FROM messages WHERE operation_id=?', (key+'-send',))[0][0]
             self.assertEqual(self.sql('SELECT recipient_id FROM deliveries WHERE message_id=? ORDER BY recipient_id', (message,)), [('agent-a',)])
-            self.assertEqual([p['actor_id'] for p in self.reach(message)['items']], ['agent-b'])
+            self.assertEqual(self.reach(message)['items'], [])
             key = self.send_as('@agent-b hello', topic=topic)
             message = self.sql('SELECT id FROM messages WHERE operation_id=?', (key+'-send',))[0][0]
             self.assertEqual(self.addressed_deliveries(message), ['agent-b'])
