@@ -175,7 +175,7 @@ export function activeToastScope(doc) {
 }
 
 export function mountToast(doc, notice, { duration, tone = 'done', undo = false, persistent = false,
-  topLayer = false, host = activeToastScope(doc), followClose = true, expire = () => {}, removed = () => {},
+  topLayer = false, host = activeToastScope(doc), followClose = true, expire, removed = () => {},
   whenShown, now = Date.now, timers = clock } = {}) {
   let remaining = duration, began, timer, bucket, active = true, held = false, over = false, focused = false;
   notice.dataset.tone = tone;
@@ -190,7 +190,7 @@ export function mountToast(doc, notice, { duration, tone = 'done', undo = false,
 
   const entry = {
     topLayer,
-    protected: () => undo || persistent || notice.dataset.tone === 'trouble' || held || focused || over,
+    protected: () => persistent || notice.dataset.tone === 'trouble' || held || focused || over,
     show(tray) {
       tray.append(notice);
       over = false;
@@ -201,6 +201,11 @@ export function mountToast(doc, notice, { duration, tone = 'done', undo = false,
       show?.();
     },
     dismiss,
+    evict() {
+      dismiss();
+      // Lifecycle cleanup keeps its own deadline when the button leaves early.
+      if (expire && Number.isFinite(remaining)) timers.setTimeout(expire, remaining);
+    },
   };
   const returnToPage = () => move(doc.body);
   function stopClock() {
@@ -218,7 +223,7 @@ export function mountToast(doc, notice, { duration, tone = 'done', undo = false,
     began = now();
     timer = timers.setTimeout(() => {
       dismiss();
-      expire();
+      expire?.();
     }, remaining);
   }
   function leave() {
@@ -252,10 +257,10 @@ export function mountToast(doc, notice, { duration, tone = 'done', undo = false,
       if (oldest) {
         // Admit this row before dismiss promotes an older queued row.
         bucket.waiting.unshift(entry);
-        oldest.dismiss();
+        oldest.evict();
         return;
       }
-      if (!entry.protected()) { dismiss(); return; }
+      if (!undo && !entry.protected()) { dismiss(); return; }
       bucket.waiting.push(entry);
     } else {
       bucket.shown.push(entry);

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [out, engine = 'chromium'] = process.argv.slice(2);
+const [out, engine = 'chromium', mode] = process.argv.slice(2);
 assert.ok(out && ['chromium', 'webkit'].includes(engine));
 await mkdir(out, { recursive: true });
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
@@ -15,7 +15,8 @@ let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const [width, colorScheme] of [[1280, 'light'], [390, 'dark']]) {
+  const viewports = mode === 'five-closes' ? [[1440, 'dark']] : [[1280, 'light'], [390, 'dark']];
+  for (const [width, colorScheme] of viewports) {
     const phone = width === 390;
     const topic_id = `rail-undo-${width}`;
     const page = await browser.newPage({ viewport: { width, height: 860 }, colorScheme,
@@ -65,6 +66,32 @@ try {
       return after('stack.batch', () => row(trail).press('Meta+ArrowRight'));
     };
     const trash = () => after('stack.batch', () => row(creek).press('Meta+Backspace'));
+
+    if (mode === 'five-closes') {
+      const dossiers = [[creek, 'Creek crossing'], [trail, 'North trail'], [marker, 'Survey marker'],
+        [journal, 'Field journal'], [map, 'Survey map']];
+      const tray = page.locator('.toast-tray');
+      for (const [dossier] of dossiers) {
+        const closed = await after('stack.aside', () => row(dossier).press('Meta+ArrowRight'));
+        assert.equal(closed.receipt.status, 'committed');
+        assert.equal(closed.request.target.message_id, dossier.message_id);
+        assert.equal(closed.request.args.keep, true);
+        await row(dossier).and(rail.locator('[data-kept]')).waitFor();
+      }
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const names = await tray.locator('.kept-dossier-toast > [role=status]').evaluateAll(statuses =>
+        statuses.map(status => status.getAttribute('aria-label')));
+      assert.deepEqual(names, dossiers.slice(-3).map(([, name]) => `Closed “${name}”`), 'the tray shows the latest three closes');
+      await page.screenshot({ path: join(out, `${engine}-five-closes.png`) });
+      for (const [dossier] of dossiers.reverse()) {
+        const reopened = await after('stack.aside', () => page.locator('#open-dossiers-count').press('Meta+z'));
+        assert.equal(reopened.receipt.status, 'committed');
+        assert.equal(reopened.request.target.message_id, dossier.message_id);
+      }
+      await page.close();
+      console.log(`${engine}: the three latest closes show, and keyboard Undo reopens all five newest first.`);
+      continue;
+    }
 
     const filed = await archive();
     assert.equal(filed.receipt.status, 'committed');

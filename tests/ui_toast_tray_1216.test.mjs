@@ -37,27 +37,40 @@ function fixture() {
   };
 }
 
-test('a tray drops the oldest note and lets every active Undo finish its time', () => {
+test('the newest three Undo notices show, and cleanup keeps its original deadline', () => {
   const f = fixture();
-  f.show('Archive', { undo: true });
-  f.show('Already at top', { tone: 'note' });
+  let expired = 0;
+  f.show('Archive', { undo: true, expire: () => expired++ });
   f.show('Trash', { undo: true });
   f.show('Reply cleared', { undo: true });
-  assert.deepEqual(f.shown(), ['Archive', 'Trash', 'Reply cleared']);
   f.advance(40);
-  let presentations = 0;
-  f.show('Done', { undo: true, whenShown: () => presentations++ });
-  f.show('Already at bottom', { tone: 'note' });
-  assert.deepEqual(f.shown(), ['Archive', 'Trash', 'Reply cleared']);
-  assert.equal(presentations, 0);
+  f.show('Fourth', { undo: true });
+  f.show('Fifth', { undo: true });
+  assert.deepEqual(f.shown(), ['Reply cleared', 'Fourth', 'Fifth']);
+  f.advance(99);
+  assert.equal(expired, 0);
   f.advance(100);
-  assert.deepEqual(f.shown(), ['Done']);
-  assert.equal(presentations, 1);
-  f.advance(199);
-  assert.deepEqual(f.shown(), ['Done']);
-  f.advance(200);
+  assert.equal(expired, 1);
+  assert.deepEqual(f.shown(), ['Fourth', 'Fifth']);
+  f.advance(140);
   assert.deepEqual(f.shown(), []);
-  assert.equal(f.doc.body.querySelector('.toast-tray'), null);
+});
+
+test('an Undo waits when failure, hover and focus protect all three slots', () => {
+  const f = fixture();
+  const failure = f.show('Could not archive', { tone: 'trouble' });
+  const hovered = f.show('Trash', { undo: true });
+  const focused = f.show('Reply cleared', { undo: true });
+  hovered.node.listeners.pointerenter();
+  focused.node.listeners.focusin();
+  let presentations = 0;
+  f.show('Waiting Undo', { undo: true, whenShown: () => presentations++ });
+  f.show('Already at top', { tone: 'note' });
+  assert.deepEqual(f.shown(), ['Could not archive', 'Trash', 'Reply cleared']);
+  assert.equal(presentations, 0);
+  failure.dismiss();
+  assert.deepEqual(f.shown(), ['Trash', 'Reply cleared', 'Waiting Undo']);
+  assert.equal(presentations, 1);
 });
 
 test('the time left follows a toast out of a dialog and pauses under pointer and keyboard', () => {
@@ -115,7 +128,7 @@ test('a connection notice can move to the page after its tray was removed', () =
 test('waiting notices are released if a detached tray empties on its own', () => {
   const f = fixture();
   let removed = 0, shown = false;
-  for (const name of ['First', 'Second', 'Third']) f.show(name, { undo: true });
+  for (const name of ['First', 'Second', 'Third']) f.show(name, { tone: 'trouble' });
   f.show('Fourth', { undo: true, removed: () => removed++, whenShown: () => { shown = true; } });
   f.doc.body.querySelector('.toast-tray').remove();
   f.advance(100);
@@ -123,15 +136,13 @@ test('waiting notices are released if a detached tray empties on its own', () =>
   assert.equal(shown, false);
 });
 
-test('a failure waits for a full Undo tray and survives a newer note', () => {
+test('a failure replaces the oldest Undo and survives a newer note', () => {
   const f = fixture();
-  const archive = f.show('Archive', { undo: true });
+  f.show('Archive', { undo: true });
   f.show('Trash', { undo: true });
   f.show('Reply cleared', { undo: true });
   f.show('Could not archive the fourth dossier', { tone: 'trouble' });
-  f.show('Already at top', { tone: 'note' });
-  assert.deepEqual(f.shown(), ['Archive', 'Trash', 'Reply cleared']);
-  archive.dismiss();
-  f.show('Already at bottom', { tone: 'note' });
   assert.deepEqual(f.shown(), ['Trash', 'Reply cleared', 'Could not archive the fourth dossier']);
+  f.show('Already at top', { tone: 'note' });
+  assert.deepEqual(f.shown(), ['Reply cleared', 'Could not archive the fourth dossier', 'Already at top']);
 });

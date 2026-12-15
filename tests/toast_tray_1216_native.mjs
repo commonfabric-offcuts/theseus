@@ -115,11 +115,12 @@ try {
       await page.evaluate(() => {
         const { show } = window.toastFixture;
         show('Kept “☀️”', {}, () => {});
-        show('Moved “Thursday” to Planning', {}, () => {});
+        show('Moved “Thursday” to Planning', {}, () => { window.toastFixture.undone = true; });
       });
       assert.equal(await tray.locator('.release-toast').count(), 3);
       assert.equal(await tray.getByText('Already at top').count(), 0);
-      await undo.first().click();
+      assert.equal(await tray.getByText(/^Archived “Next steps/).count(), 0);
+      await undo.last().click();
       assert.equal(await page.evaluate(() => window.toastFixture.undone), true);
       if (!phone) {
         await heading.click();
@@ -207,18 +208,17 @@ try {
           for (const dismiss of clear.splice(0)) dismiss();
           for (const name of ['One', 'Two', 'Three']) show(`Archived “${name}”`, {}, () => {});
           show(message, { tone: 'trouble' });
-          show('Already at top', { tone: 'note' });
         }, failure);
         const undos = tray.getByRole('button', { name: 'Undo', exact: true });
         const trouble = tray.getByText(failure, { exact: true });
-        assert.equal(await undos.count(), 3);
-        assert.equal(await trouble.count(), 0);
-        await undos.first().tap();
         await trouble.waitFor();
+        assert.equal(await undos.count(), 2);
+        assert.equal(await tray.getByText('Archived “One”', { exact: true }).count(), 0);
         await page.evaluate(() => window.toastFixture.show('Already at bottom', { tone: 'note' }));
         assert.ok(await trouble.isVisible());
-        assert.equal(await tray.getByText('Already at bottom', { exact: true }).count(), 0);
-        await shot('trouble-after-undo');
+        assert.ok(await tray.getByText('Already at bottom', { exact: true }).isVisible());
+        assert.equal(await undos.count(), 1);
+        await shot('trouble-with-latest');
       }
       assert.deepEqual(errors, []);
       console.log(`PASS ${engine} ${width} ${look}`);
