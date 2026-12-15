@@ -468,16 +468,20 @@ class WikiPageCase(ReaderCase):
 
         first = filtered(" PASS ", limit=1)
         self.assertEqual((first["fact_count"], first["field_count"]), (2, 2))
+        self.assertEqual(first["total_fact_count"], 3)
         self.assertEqual(first["items"][0]["fact_id"], list_entry)
         second = filtered("pass", cursor=first["next_cursor"], limit=1)
         found, = second["items"]
         self.assertEqual((found["fact_id"], found["source"]["ref"]), (passport, binder["ref"]))
         self.assertIsNone(second["next_cursor"])
-        self.assertEqual([row["fact_id"] for row in filtered("supplement")["items"]], [passport])
-        self.assertEqual([row["fact_id"] for row in filtered("STRASSE")["items"]], [address])
+        match, = filtered("supplement")["items"]
+        self.assertEqual((match["fact_id"], match["matching_source"]["ref"]), (passport, supplement["ref"]))
+        match, = filtered("STRASSE")["items"]
+        self.assertEqual((match["fact_id"], match["field_match"]["value"]), (address, True))
         self.assertEqual([row["fact_id"] for row in filtered("secret", "owner")["items"]], [passport])
         hidden = filtered("secret")
         self.assertEqual((hidden["fact_count"], hidden["field_count"], hidden["items"]), (0, 0, []))
+        self.assertEqual(hidden["total_fact_count"], 3)
         self.assertEqual([row["fact_id"] for row in filtered("")["items"]], [list_entry, address, passport])
         self.assertEqual([row["fact_id"] for row in filtered("", "owner")["items"]], [list_entry, passport, address])
         self.assertEqual(filtered("AB%")["items"], [])

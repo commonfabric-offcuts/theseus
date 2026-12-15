@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, engine = 'chromium'] = process.argv.slice(2);
+const { [engine]: browserType } = await import(pathToFileURL(join(process.env.AIM_PLAYWRIGHT_CORE, 'index.mjs')));
+await mkdir(output, { recursive: true });
+const report = { engine, cases: [] };
+let browser, stopFixture;
+try {
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const [width, look] of [[1280, 'black'], [390, 'paper']]) {
+    const fixture = spawn('/usr/bin/python3',
+      ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-fields-fixture']);
+    const { control, exit, errors } = fixtureControl(fixture);
+    stopFixture = async () => {
+      fixture.stdin.end();
+      assert.equal((await exit).code, 0, errors());
+    };
+    const { origin } = await control({ method: 'ready' });
+    const seed = await control({ method: 'wiki_fields_setup' });
+    const phone = width === 390;
+    const result = { width, look, reads: [], writes: [], pageErrors: [] };
+    report.cases.push(result);
+    const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: phone, isMobile: phone,
+      colorScheme: look === 'black' ? 'light' : 'dark' });
+    await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+    page.setDefaultTimeout(12000);
+    page.on('pageerror', error => result.pageErrors.push(error.message));
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname;
+      if (path === '/api/view') result.reads.push(request.postDataJSON());
+      if (path === '/api/command' && request.postDataJSON().kind === 'knowledge.field_add') {
+        result.writes.push(request.postDataJSON());
+      }
+    });
+    const press = locator => phone ? locator.tap() : locator.click();
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    assert.ok(!result.reads.some(read => read.name.startsWith('knowledge_')));
+    await press(page.getByRole('tab', { name: /^Knowledge/ }));
+    await press(page.getByRole('button', { name: 'Harbor inspection', exact: true }));
+    const frame = page.locator('.wiki-page-frame');
+    await press(frame.getByRole('link', { name: /^Harbor(?:\s|$)/ }));
+    await press(frame.getByRole('tab', { name: 'Repairs and access', exact: true }));
+    assert.ok(!result.reads.some(read => read.args?.fields));
+    await press(frame.getByRole('button', { name: 'Fields', exact: true }));
+    const fields = frame.locator('.wiki-fields');
+    const count = fields.locator('.wiki-fields-count');
+    const rows = fields.locator('.wiki-fields-row');
+    const waitCount = words => count.filter({ hasText: new RegExp('^' + words + '$') }).waitFor();
+    const find = label => rows.filter({ has: page.locator('.wiki-fields-label').filter({ hasText: label }) });
+    const filter = fields.getByRole('searchbox');
+    await waitCount('7 facts in 6 fields');
+    assert.equal(await rows.count(), 7);
+    assert.equal(await result.reads.filter(read => read.name === 'knowledge_page' && read.args.fields).at(-1).args.section,
+      'Repairs and access');
+    assert.ok(await find('Budget').getByText('Validated', { exact: true }).isVisible());
+    assert.ok(await find('Report').getByText('Disputed', { exact: true }).isVisible());
+    const gates = find('East gates open');
+    assert.ok(await gates.getByText('Not known yet', { exact: true }).isVisible());
+    assert.equal(await fields.getByRole('button', { name: /Add another contact/i }).count(), 1);
+    assert.equal(await fields.getByRole('button', { name: /Add another budget/i }).count(), 0);
+    const long = find('Report').locator('.wiki-value-words');
+    const clamping = await long.evaluate(node => ({ height: node.clientHeight, full: node.scrollHeight,
+      line: parseFloat(getComputedStyle(node).lineHeight) }));
+    assert.ok(clamping.full > clamping.height && clamping.height <= Math.ceil(clamping.line * 3) + 2, JSON.stringify(clamping));
+    const card = frame.getByRole('dialog', { name: 'Fact card' });
+    await press(long);
+    await card.getByText(/End of report$/).waitFor();
+    await press(card.getByRole('button', { name: 'Close', exact: true }));
+    await press(gates.getByRole('button', { name: 'Not known yet', exact: true }));
+    await card.getByRole('button', { name: 'Answer', exact: true }).waitFor();
+    await card.getByRole('button', { name: /^Ask / }).waitFor();
+    await press(card.getByRole('button', { name: 'Close', exact: true }));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    const heading = fields.locator('.wiki-fields-heading');
+    assert.equal(await heading.isVisible(), !phone);
+    if (phone) {
+      const mobile = fields.getByLabel('Sort fields');
+      assert.ok((await mobile.boundingBox()).height >= 44);
+      await mobile.selectOption('source-desc');
+    } else {
+      const source = fields.getByRole('button', { name: 'Source', exact: true });
+      await source.click();
+      await heading.locator('[aria-sort=ascending]').getByRole('button', { name: 'Source', exact: true }).waitFor();
+      await source.click();
+      await heading.locator('[aria-sort=descending]').getByRole('button', { name: 'Source', exact: true }).waitFor();
+    }
+    await rows.first().filter({ hasText: 'Passport records' }).waitFor();
+    assert.equal(await fields.getByRole('button', { name: /Add another/i }).count(), 0);
+    assert.ok(await find('Contact').last().locator('.wiki-fields-label').isVisible());
+    await filter.fill('PASS');
+    await waitCount('2 of 7 facts');
+    await fields.locator('mark').filter({ hasText: /pass/i }).first().waitFor();
+    assert.equal(await rows.count(), 2);
+    await page.screenshot({ path: join(output, `${engine}-${width}-filtered.png`) });
+    await filter.fill('SUPPLEMENT');
+    await waitCount('1 of 7 facts');
+    const url = fields.getByRole('link', { name: 'Permit supplement' });
+    assert.equal(await url.getAttribute('href'), 'https://example.test/permit');
+    await url.locator('mark').getByText('supplement', { exact: true }).waitFor();
+    await filter.press('Escape');
+    await waitCount('7 facts in 6 fields');
+    await filter.fill('nothing matches this');
+    await fields.getByText('No facts match “nothing matches this”', { exact: true }).waitFor();
+    await press(fields.getByRole('button', { name: 'Clear', exact: true }));
+    await waitCount('7 facts in 6 fields');
+    if (phone) await fields.getByLabel('Sort fields').selectOption('field-asc');
+    else await fields.getByRole('button', { name: 'Field · value', exact: true }).click();
+    await fields.getByRole('button', { name: /Add another contact/i }).waitFor();
+    await page.screenshot({ path: join(output, `${engine}-${width}-table.png`) });
+
+    const contact = fields.locator('.wiki-fields-row[data-fact-row="' + seed.contact + '"]');
+    if (!phone) await contact.hover();
+    const comments = contact.getByRole('button', { name: /Discuss Contact/ });
+    assert.equal(await comments.evaluate(node => getComputedStyle(node).opacity), '1');
+    if (phone) assert.ok((await comments.boundingBox()).height >= 44);
+    await press(comments);
+    const thread = contact.getByRole('region', { name: 'Discussion about Contact' });
+    await thread.waitFor();
+    const [outer, inner] = await Promise.all([contact.boundingBox(), thread.boundingBox()]);
+    assert.ok(inner.width >= outer.width - 32 && inner.width <= outer.width, JSON.stringify({ outer, inner }));
+    result.thread = { outer: outer.width, inner: inner.width };
+    await press(comments);
+    await thread.waitFor({ state: 'detached' });
+
+    const lose = async route => {
+      if (route.request().postDataJSON().kind !== 'knowledge.field_add') return route.continue();
+      const response = await route.fetch();
+      assert.equal((await response.json()).status, 'committed');
+      await route.abort();
+    };
+    const unique = 'New contact ' + width;
+    await press(fields.getByRole('button', { name: /Add another contact/i }));
+    const editor = page.getByRole('dialog', { name: 'Add another Contact' });
+    await editor.getByLabel('Value', { exact: true }).fill(unique);
+    await page.route('**/api/command', lose);
+    try {
+      await press(editor.getByRole('button', { name: 'Add', exact: true }));
+      await editor.getByRole('button', { name: 'Retry add', exact: true }).waitFor();
+      await editor.getByRole('button', { name: 'Retry add', exact: true }).evaluate(button => {
+        if (button.disabled) return new Promise(resolve => {
+          const watching = new MutationObserver(() => { if (!button.disabled) { watching.disconnect(); resolve(); } });
+          watching.observe(button, { attributes: true, attributeFilter: ['disabled'] });
+        });
+      });
+    } finally {
+      await page.unroute('**/api/command', lose);
+    }
+    await press(editor.getByRole('button', { name: 'Retry add', exact: true }));
+    await editor.waitFor({ state: 'hidden' });
+    await fields.getByRole('button', { name: unique, exact: true }).waitFor();
+    assert.equal(await fields.getByRole('button', { name: unique, exact: true }).count(), 1);
+    assert.equal(result.writes.length, 2);
+    assert.deepEqual(result.writes[0], result.writes[1]);
+
+    await press(frame.getByRole('tab', { name: 'Crew', exact: true }));
+    await waitCount('12 facts in 1 field');
+    assert.equal(await rows.count(), 12);
+    await press(frame.getByRole('tab', { name: 'Survey', exact: true }));
+    await waitCount('100 facts in 1 field');
+    assert.equal(await rows.count(), 20);
+    await filter.fill('marker 99');
+    await waitCount('1 of 100 facts');
+    await fields.getByRole('button', { name: 'Marker 99', exact: true }).waitFor();
+    assert.equal(await rows.count(), 1);
+    await filter.press('Escape');
+    await waitCount('100 facts in 1 field');
+    await press(frame.getByRole('button', { name: 'More facts', exact: true }));
+    await fields.getByRole('button', { name: 'Marker 20', exact: true }).waitFor();
+    assert.equal(await rows.count(), 40);
+    if (phone && await frame.locator('.wiki-contents-toggle').getAttribute('aria-expanded') === 'false') {
+      await press(frame.locator('.wiki-contents-toggle'));
+    }
+    await press(frame.getByRole('link', { name: /^Unsurveyed pier(?:\s|$)/ }));
+    await press(frame.getByRole('button', { name: 'Fields', exact: true }));
+    await fields.getByText('No facts in this section.', { exact: true }).waitFor();
+    assert.deepEqual(result.pageErrors, []);
+    await page.close();
+    await stopFixture();
+    stopFixture = null;
+  }
+} finally {
+  await writeFile(join(output, `wiki-fields-${engine}.json`), JSON.stringify(report, null, 2));
+  await browser?.close();
+  await stopFixture?.();
+}
