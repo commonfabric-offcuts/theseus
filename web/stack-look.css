@@ -274,6 +274,7 @@
 }
 .reply-stack[data-unframed=true] > .stack-tools > [data-tool=cover],
 .reply-stack[data-unframed=true]:not(:hover,:focus-within,:has(>.lit)) > .stack-tools > :not([data-tool=reply],[data-tool=menu]) { display:none; }
+.reply-stack[data-unframed=true] > .stack-tools > [data-tool=thumb] .reaction-ungiven-emoji { filter:grayscale(1) brightness(.65); }
 .reply-stack[data-unframed=true] > .stack-tools > [data-tool=thumb][aria-pressed=true] .reaction-ungiven-emoji { filter:none; }
 .reply-stack[data-unframed=true] > .stack-rename {
   position:relative;

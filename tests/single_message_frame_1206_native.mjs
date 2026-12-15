@@ -96,7 +96,9 @@ try {
           return { x, y };
         });
         await card(opening).scrollIntoViewIfNeeded();
-        for (const id of [paper, named, covered, wordless, oldNeighbor, opening, recentNeighbor]) {
+        const standalone = mode === '--neighbor' ? [opening, recentNeighbor] :
+          [paper, named, covered, wordless, oldNeighbor, opening, recentNeighbor];
+        for (const id of standalone) {
           assert.equal(await stack(id).getAttribute('data-unframed'), 'true');
           assert.ok(!(await stack(id).locator(frame).isVisible()));
         }

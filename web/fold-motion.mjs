@@ -11,7 +11,7 @@ const FOLD = 260, UNFOLD = 300, EASE = 'cubic-bezier(.3,.7,.2,1)';
 // to the surrounding pieces as they appear, leaving the card at its anchor.
 export function revealDossierFrame(parts) {
   const view = parts.find(part => part?.isConnected)?.ownerDocument.defaultView;
-  if (!view || view.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (!view || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
   for (const part of parts) {
     if (!part?.isConnected || part.hidden) continue;
     part.animate?.([{ clipPath: 'inset(0 0 100% 0 round 10px)', opacity: .25 },

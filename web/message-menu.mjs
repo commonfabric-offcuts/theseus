@@ -538,6 +538,9 @@ export class MessageMenu {
     }
     if (item.preview && !card.hidden) this.expand(card, item);
     this.paintCardTools(card, this.cardToolState(card, item));
+    // The shared menu owns whether Edit exists. Recheck it before deciding
+    // where the controls can appear, including on a pressed stale action.
+    this.buttons.edit.hidden = !this.editChoice?.(item, card);
     if (this.lit?.parentElement?.dataset.unframed === 'true') {
       this.bar.hidden = true;
       if (open?.anchor === this.buttons.more) {
@@ -547,9 +550,6 @@ export class MessageMenu {
       }
       return;
     }
-    // The shared menu owns whether Edit exists. Borrow its pencil only when
-    // offered; the bar and activation do not maintain a second permissions rule.
-    this.buttons.edit.hidden = !this.editChoice?.(item, card);
     this.buttons.reply.hidden = !this.buttons.edit.hidden;
     if (!this.buttons.edit.hidden) showGlyph(this.buttons.edit, 'pencil', this.doc);
     const { thumb, yes, no, update } = this.buttons;
