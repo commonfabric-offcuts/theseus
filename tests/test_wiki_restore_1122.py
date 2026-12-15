@@ -108,12 +108,12 @@ class WikiRestoreCase(ReaderCase):
             }, target, {'fact_revision': current['fact_revision'] if current else 0}, actor=actor, op=op)
 
         self.assertIsNone(header()['description'])
-        self.assertTrue(header('agent-a')['can_edit'])
-        self.assertFalse(self.view('knowledge_wiki_contents', {'wiki_id': wiki}, 'agent-a')['can_manage'])
+        self.assertTrue(header('agent-b')['can_edit'])
+        self.assertFalse(self.view('knowledge_wiki_contents', {'wiki_id': wiki}, 'agent-b')['can_manage'])
         self.rejected(description('Outsider', actor='outsider'), 'FORBIDDEN')
-        first = description('A rocky shoreline', actor='agent-a', op='new-line')
+        first = description('A rocky shoreline', actor='agent-b', op='new-line')
         created = self.committed(first)['description']
-        self.assertEqual(description('A rocky shoreline', actor='agent-a', op='new-line'), first)
+        self.assertEqual(description('A rocky shoreline', actor='agent-b', op='new-line'), first)
         self.rejected(description('Double submit'), 'REVISION_CONFLICT')
         self.assertEqual(header()['description'], created)
         second = self.committed(description('A sandy shoreline', created))['description']
