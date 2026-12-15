@@ -53,8 +53,21 @@ try {
     assert.equal(await feedRow(quiet.message_id).count(), 0);
     const command = (request, kind, id) => new URL(request.url()).pathname === '/api/command' &&
       request.postDataJSON()?.kind === kind && request.postDataJSON().target.message_id === id;
-    const receipt = (kind, id) => page.waitForResponse(res => command(res.request(), kind, id)).then(async res =>
-      ({ sent: res.request().postDataJSON(), result: await res.json() }));
+    const receipt = (kind, id) => {
+      const answer = page.waitForResponse(res => command(res.request(), kind, id)).then(async res =>
+        ({ sent: res.request().postDataJSON(), result: await res.json() }));
+      answer.catch(() => {});
+      return answer;
+    };
+    // The Dock can redraw from the live event before the move's position read
+    // finishes. Wait for its completion announcement before the next gesture.
+    await page.evaluate(() => {
+      const said = document.getElementById('stack-said');
+      window.dockAnswers = [];
+      new MutationObserver(() => window.dockAnswers.push(said.textContent)).observe(said, { childList: true });
+    });
+    const moveSettled = (way, count = 1) => page.waitForFunction(([words, count]) =>
+      window.dockAnswers.filter(answer => answer === words).length >= count, ['Moved ' + way + ', placed here by you', count]);
     const refusalWrites = [];
     const countRefusal = request => { if (command(request, 'stack.place', top)) refusalWrites.push(request); };
     page.on('request', countRefusal);
@@ -88,6 +101,7 @@ try {
     const downward = receipt('stack.place', top);
     await dockRow(top).press('Meta+ArrowDown');
     assert.equal((await downward).result.status, 'committed');
+    await moveSettled('down');
     await dockAt(quiet.message_id, 1);
     await dockAt(top, 2);
     assert.equal(await dockRow(top).evaluate(el => el === document.activeElement), true);
@@ -96,6 +110,7 @@ try {
     await dockRow(quiet.message_id).click({ button: 'right' });
     await page.getByRole('menuitem', { name: /Move down/ }).click();
     assert.equal((await closedDown).result.status, 'committed');
+    await moveSettled('down', 2);
     await dockAt(top, 1);
     await dockAt(quiet.message_id, 2);
 
@@ -107,6 +122,7 @@ try {
       const popupMove = receipt('stack.place', quiet.message_id);
       await row.press('Meta+ArrowUp');
       assert.equal((await popupMove).result.status, 'committed');
+      await moveSettled('up');
       await row.and(popup.locator('.open-dossiers-rows > li:nth-child(1) > button[data-open-dossier]')).waitFor();
       assert.equal(await row.evaluate(el => el === document.activeElement), true);
       const popupUndo = receipt('stack.place', quiet.message_id);
@@ -127,6 +143,7 @@ try {
     await dockRow(quiet.message_id).press('Meta+ArrowUp');
     const movedClosed = (await closedUp).result;
     assert.equal(movedClosed.status, 'committed');
+    await moveSettled('up', phone ? 1 : 2);
     await dockAt(quiet.message_id, 1);
     assert.equal(await dockRow(quiet.message_id).evaluate(el => el === document.activeElement), true);
     assert.equal(await feedRow(quiet.message_id).count(), 0);
