@@ -2605,7 +2605,7 @@ button.ask-choice-chip.for-you-still-needed-aged[data-result=other]{
 button.ask-review-pull{
   display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;
   border:0;background:transparent;color:var(--ink);padding:0 .25rem;min-block-size:1.5rem;
-  text-decoration:underline dotted;text-underline-offset:.2em
+  text-decoration-line:underline;text-decoration-style:dotted;text-underline-offset:.2em
 }
 button.ask-review-trigger{border-style:dashed}
 button.ask-review-trigger:is(.ask-review-fresh,.for-you-still-needed-aged){border-style:solid}

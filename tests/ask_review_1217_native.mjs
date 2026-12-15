@@ -69,10 +69,12 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
           const range = document.createRange();
           range.selectNodeContents(button);
           const words = range.getBoundingClientRect(), target = button.getBoundingClientRect();
+          const style = getComputedStyle(button);
           return { height: target.height, offset: Math.abs(words.top + words.height / 2 - target.top - target.height / 2),
-            decoration: getComputedStyle(button).textDecorationStyle };
+            line: style.textDecorationLine, decoration: style.textDecorationStyle };
         });
         assert.ok(style.height >= 44 && style.offset <= 2.5, JSON.stringify(style));
+        assert.equal(style.line, 'underline');
         assert.equal(style.decoration, 'dotted');
       }
       await screenshot('checking');
