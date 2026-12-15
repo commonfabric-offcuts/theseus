@@ -724,8 +724,12 @@ for (const status of [502, 503, 504, 200, 400, 418]) test(`correction D actual u
 
 test('correction D uncoded 5xx retries but explicit code precedence remains intact', () => {
   assert.equal(fresh.readFailure(new AttemptError('uncoded', 503, { error: { message: 'busy' } })).kind, 'retry');
+  const cause = new DOMException('The read was cancelled.', 'AbortError');
   for (const [code, kind] of [['INVALID_BINDING','authority'], ['FORBIDDEN','forbidden'], ['SESSION_REQUIRED','reconnect'], ['INVALID_ARGUMENT','diagnostic'], ['UNKNOWN_NONRETRYABLE','diagnostic']]) {
-    assert.equal(fresh.readFailure(new AttemptError('refused', 503, { error: { code, retryable: false } })).kind, kind);
+    const refusal = new AttemptError('refused', 503, { error: { code, retryable: false } }, { cause });
+    const failure = fresh.readFailure(refusal);
+    assert.equal(failure.kind, kind);
+    assert.equal(failure.message, 'refused');
   }
 });
 

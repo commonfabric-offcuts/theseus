@@ -21,7 +21,9 @@ export function readFailure(value) {
   // A browser's own AbortError carries code 20, and Chrome's says "signal is aborted without reason".
   // The transport wraps a cancelled response body in an AttemptError.
   // A cancelled read is asked again, and says nothing.
-  const cancelled = value?.name === 'AbortError' || attemptOf(value)?.cause?.name === 'AbortError';
+  const attempt = attemptOf(value);
+  const cancelled = value?.name === 'AbortError' ||
+    (!code && attempt?.details === null && attempt.cause?.name === 'AbortError');
   const result = kind => ({ kind, code: code ?? 'READ_FAILED', ...(unreached(value) ? { unreached: true } : {}), message: cancelled || busyCode(code) ? '' : error?.message ?? value?.message ?? 'The view could not be read.' });
   if (['AUTHORITY_CHANGED', 'INVALID_BINDING'].includes(code)) return result('authority');
   if (code === 'READ_SUPERSEDED') return result('superseded');
