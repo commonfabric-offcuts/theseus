@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ActionTimings, actionReporter, timingCall } from '../web/action-timing.mjs';
+import { ActionTimings, actionReporter, finishPaint, timingCall } from '../web/action-timing.mjs';
 import { Api } from '../web/api.mjs';
 import { RecoveryJournal, openJournal } from '../web/journal.mjs';
 import { Editor } from '../web/editor.mjs';
 import { Reactions } from '../web/reactions.mjs';
 import { healthLines } from '../web/health.mjs';
+import { TeamPage } from '../web/team-page.mjs';
+import { WikiPageFrame } from '../web/wiki-page-frame.mjs';
+import { TopicKnowledge } from '../web/topic-knowledge.mjs';
+import { StackFeed } from '../web/stack-feed.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const flush = async () => { for (let n = 0; n < 12; n++) await Promise.resolve(); };
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
@@ -236,3 +241,169 @@ for (const mode of ['complete', 'failed', 'incomplete', 'frame-settle']) {
     assert.deepEqual(trace.row.long_tasks, overlap, 'a wholly later entry is excluded');
   });
 }
+
+test('Team opening times a shared read even when diagnostics arrive after it started', async () => {
+  const f = fixture(), context = deferred(), calls = [];
+  const api = new Api('secret', async (url, options) => {
+    calls.push(JSON.parse(options.body));
+    if (url.startsWith('/api/command')) return new Response('{}');
+    return context.promise;
+  });
+  const started = api.view('workspace_team', { workspace_id: 'room', directory_count: true });
+  await flush();
+  assert.equal(calls.length, 1, 'the pre-existing view has reached the transport');
+  const timing = f.owner.begin('agents_open');
+  const doc = miniDocument(), host = Object.assign(doc.byId('team'), { ownerDocument: doc });
+  const page = new TeamPage({ host, workspace: 'room', read: (name, args, timing) => api.view(name, args, { timing }) });
+  page.grid.contains = page.additions.grid.contains = () => false;
+  const open = page.load(timing);
+  await api.command({ kind: 'performance.record', operation_id: 'earlier-batch' });
+  const likewise = api.view('workspace_team', { workspace_id: 'room', directory_count: true });
+  context.resolve(new Response(JSON.stringify({
+    workspace_id: 'room', items: [], retired_revision: '0', directory_agents: 0,
+    hosted_seats: { in_use: 0, limit: 8 },
+  }), { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } }));
+  await Promise.all([started, likewise]);
+  assert.equal(await open, true, page.note.textContent);
+  assert.deepEqual(calls.map(call => call.name ?? call.kind), ['workspace_team', 'performance.record']);
+  f.advance(18); f.frame(); f.frame();
+  await f.owner.flush();
+  assertObservation(f, 'agents_open', 'agents_grid_dom', 1);
+});
+
+test('a Wiki page switch times one existing pinned-facts read before painting the empty section', async () => {
+  const f = fixture(), reads = [], urls = [];
+  const pinsRequested = deferred(), releasePins = deferred();
+  const doc = miniDocument(), pageBody = doc.byId('page');
+  const api = new Api('secret', async (url, options) => {
+    const { name, args } = JSON.parse(options.body);
+    reads.push({ name, pinned: Boolean(args.pinned) }); urls.push(url);
+    if (args.pinned) { pinsRequested.resolve(); await releasePins.promise; }
+    const page = { id: args.page_id };
+    return new Response(JSON.stringify({
+      page, page_id: args.page_id, section: args.section,
+      items: name === 'knowledge_wiki_sections' ? [{ name: 'Heading' }] : [],
+      next_cursor: null,
+    }), { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } });
+  });
+  const frame = Object.assign(Object.create(WikiPageFrame.prototype), {
+    abort: new AbortController(), current: () => true, doc, pageBody, wiki: { id: 'wiki' }, contents: new Map(), questionRows: new Map(),
+    search: { query: '' }, card: {}, closePage() {}, paintContents() {}, closeFact() {}, clearSectionView() {},
+    beginTiming: kind => f.owner.begin(kind),
+    read: (name, args, signal, whileBusy, readClass, timing) => api.view(name, args, { signal, whileBusy, readClass, timing }),
+    paintPage() { this.sectionList = doc.byId('section'); this.footer = { read() {} }; },
+    refreshOffer() {},
+    restoreFactOpener() {},
+    recoverQuestionActions() {},
+  });
+  const opening = frame.openPage('page-one');
+  await pinsRequested.promise;
+  try {
+    assert.equal(frame.sectionList.querySelector('.wiki-section-empty'), null);
+    assert.equal(await f.owner.flush(), false);
+  } finally { releasePins.resolve(); }
+  await opening;
+  assert.equal(frame.sectionList.querySelector('.wiki-section-empty').text, 'No facts in this section.');
+  assert.deepEqual(reads, [
+    { name: 'knowledge_wiki_sections', pinned: false },
+    { name: 'knowledge_page_view', pinned: false },
+    { name: 'knowledge_page', pinned: false },
+    { name: 'knowledge_page', pinned: true },
+  ]);
+  assert.deepEqual(urls, reads.map(() => '/api/view'));
+  f.advance(22); f.frame(); f.frame();
+  await f.owner.flush();
+  assertObservation(f, 'wiki_open', 'wiki_content_dom', reads.length);
+});
+
+test('a saved card fold records one command and its paint despite a failed report', async () => {
+  let reporting = 0;
+  const f = fixture({ report: () => { reporting++; throw Error('offline'); } });
+  const operations = [];
+  const api = new Api('secret', async (url, options) => {
+    operations.push({ path: url, payload: JSON.parse(options.body) });
+    return new Response(JSON.stringify({ status: 'committed', result: { folded: true, fold_revision: 1 } }),
+      { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } });
+  });
+  const item = { id: 'message', acts: { folded: false, fold_revision: 0 } };
+  const feed = Object.assign(Object.create(StackFeed.prototype), {
+    viewer: 'reader', instanceId: 'instance', messages: () => new Map([[item.id, item]]),
+    beginTiming: kind => f.owner.begin(kind), commandOf: (envelope, timing) => api.command(envelope, { timing }),
+    pending: new Map(), made: new WeakMap(), notices: new Map(), makes: 0, clock: () => 0, chain: Promise.resolve(),
+    authority: () => ({ authority_id: 'authority', authority_epoch: 'one' }),
+    acted() {}, paintNotice() {}, settled() {},
+  });
+  assert.equal((await feed.act('message.fold', item, { folded: true })).folded, true);
+  assert.equal(item.acts.folded, true);
+  assert.equal(reporting, 0);
+  assert.deepEqual(operations.map(({ path, payload }) => [path, payload.kind]), [['/api/command', 'message.fold']]);
+  f.advance(12); f.frame(); f.frame();
+  assert.equal(await f.owner.flush(), false);
+  assert.equal(reporting, 1);
+  assert.equal(item.acts.folded, true);
+  assertObservation(f, 'fold', 'fold_dom', 1, f.owner.flight.records);
+});
+
+function assertObservation(f, kind, endpoint, requests, rows = f.sent.flatMap(batch => batch.records)) {
+  assert.equal(rows.length, 1);
+  const [row] = rows;
+  assert.equal(row.kind, kind);
+  assert.equal(row.outcome, 'complete');
+  assert.ok(row.elapsed_ms > 0);
+  assert.equal(row.counts.requests, requests);
+  for (const [name, duration] of [['server_admission', 1.5], ['server_store', 3.25]]) {
+    assert.equal(row.phases.filter(phase => phase.name === name && phase.clock === 'server' && phase.duration_ms === duration).length, requests);
+  }
+  for (const name of [endpoint, 'action_end', 'frame1', 'frame2']) {
+    assert.equal(row.phases.filter(phase => phase.name === name).length, 1);
+  }
+}
+
+test('an unfinished opening stays out of another flush and its later paint records once', async () => {
+  const f = fixture();
+  const opened = f.owner.begin('wiki_open');
+  f.owner.begin('send').finish();
+  await f.owner.flush();
+  assert.deepEqual(f.sent.flatMap(batch => batch.records.map(row => row.kind)), ['send']);
+  f.advance(12);
+  finishPaint(opened, 'wiki_content_dom');
+  finishPaint(opened, 'wiki_content_dom');
+  f.frame(); f.frame();
+  assert.equal(await f.owner.flush(), true);
+  assert.equal(await f.owner.flush(), false);
+  const rows = f.sent.flatMap(batch => batch.records).filter(row => row.kind === 'wiki_open');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].phases.filter(phase => phase.name === 'action_end').length, 1);
+});
+
+test('Research Home owns the Wiki opening sample when Contents finishes first', async () => {
+  const f = fixture(), slow = deferred(), reads = [];
+  const timing = f.owner.begin('wiki_open');
+  const api = new Api('secret', async (url, options) => {
+    const { name } = JSON.parse(options.body);
+    reads.push(name);
+    if (name === 'knowledge_research') await slow.promise;
+    return new Response('{}', { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } });
+  });
+  const research = api.view('knowledge_research', { wiki_id: 'wiki' }, { timing }).then(() =>
+    finishPaint(timing, 'wiki_content_dom'));
+  const frame = {
+    researchOpening: { ready: research },
+    loadContents: async (_cursor, _read, timing) => {
+      await api.view('knowledge_wiki_contents', { wiki_id: 'wiki' }, { timing });
+      return true;
+    },
+  };
+  await TopicKnowledge.prototype.loadWikiFrame(frame, null, timing, () => true);
+  assert.equal(timing.hasEndpoint('wiki_content_dom'), false);
+  f.advance(30); f.frame(); f.frame();
+  assert.equal(await f.owner.flush(), false, 'no sample before the Research Home paint');
+  slow.resolve();
+  await research;
+  f.advance(10); f.frame(); f.frame();
+  assert.equal(await f.owner.flush(), true);
+  assert.deepEqual(reads, ['knowledge_research', 'knowledge_wiki_contents']);
+  assertObservation(f, 'wiki_open', 'wiki_content_dom', reads.length);
+  const [row] = f.sent[0].records;
+  assert.equal(row.phases.find(phase => phase.name === 'wiki_content_dom').at_ms, 30);
+});
