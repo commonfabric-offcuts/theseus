@@ -93,7 +93,7 @@ try {
   await start();
   await dialog.getByRole('button', { name: 'Tell Avery again', exact: true }).click();
   await dialog.waitFor({ state: 'detached' });
-  await frame.getByRole('heading', { name: 'South shore migration', exact: true }).waitFor();
+  await frame.locator('.wiki-page-title').filter({ hasText: /^South shore migration$/ }).waitFor();
   await frame.locator('.research-home').getByText(startingQuestion, { exact: true }).waitFor();
   assert.deepEqual(report.writes.slice(-2)[0], report.writes.at(-1));
   assert.equal(report.writes.length, 4);
@@ -130,17 +130,17 @@ try {
   await dialog.getByText("Your wiki is made, but Robin couldn't be told. Robin is unavailable.", { exact: true }).waitFor();
   await page.screenshot({ path: join(output, 'keeper-tell-refused.png') });
   await dialog.getByRole('button', { name: 'Open the wiki anyway', exact: true }).click();
-  await frame.getByRole('heading', { name: 'Harbor observations', exact: true }).waitFor();
+  await frame.locator('.wiki-page-title').filter({ hasText: /^Harbor observations$/ }).waitFor();
 
   await frame.getByRole('button', { name: '‹ Wikis' }).click();
   await page.getByRole('button', { name: 'Fallback research Learns', exact: true }).click();
-  const empty = frame.getByRole('button', { name: 'No one researches this wiki yet · Choose', exact: true });
-  await empty.click();
+  const outcomeResearcher = frame.getByRole('button', { name: 'Researched by Robin', exact: true });
+  await outcomeResearcher.click();
   await page.getByRole('menuitemcheckbox', { name: 'Avery', exact: true }).click();
   await frame.getByRole('button', { name: 'Researched by Avery', exact: true }).waitFor();
   const undo = page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true });
   await undo.click();
-  await empty.waitFor();
+  await outcomeResearcher.waitFor();
   const restored = (await view(actor, 'knowledge_wiki', { wiki_id: fallback })).wiki;
   assert.equal(restored.keeper_id, null);
   assert.equal(restored.keeper_tell.keeper_id, second);

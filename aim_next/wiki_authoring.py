@@ -80,7 +80,11 @@ For a Wiki that learns a subject
 5. Use a date when known. For a known event without a date, use Opens with
    the value "No date yet".
 6. Keep disagreeing sources as two sourced facts and mark the disagreement.
-7. Say what readers can do and by when, including a deadline if known.
+7. Put the comment instructions in a fact in the section where they belong.
+   fact place FACT --page PAGE --section SECTION --field "You can" --date YYYY-MM-DD --expected REVISION
+   Use the fact's words for the details. Leave out --date when you first
+   place an undated fact. In a Wiki that asks before recording, use know propose
+   with the same field, date and a readable source.
 
 Facts for the front page go on Home.
 

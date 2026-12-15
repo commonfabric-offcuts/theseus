@@ -213,6 +213,15 @@ a continuation for that section. Read the next page with
 using the exact JSON array returned for that section. This reads only the
 requested section. Use the same Wiki and section for each continuation.
 
+The full Home response also includes `opening_question`, independently of
+the Open questions limit. A pinned question takes precedence. Otherwise,
+the first saved question wins, using its database row order to break a time
+tie. Rewording a question keeps its original slot. The opening question's
+answer includes `recorded_ms` for when the answer was last added, recorded,
+or linked to the opening question, including before a rewording. Its discussion
+count uses the same batch as Open questions, even when the opening question
+falls outside the list.
+
 `answer.source_count` counts all readable sources for the answer. The
 numbered `answer.sources` preview shows at most three. The header’s
 `digest` is `{id, topic_id}` for the newest readable Ask by the effective
@@ -610,6 +619,10 @@ across Wikis, the result prefers a readable Wiki in the page's topic, then
 the lowest readable Wiki ID. The group uses the standard `more` cursor.
 The count is independent of the query. If the count exceeds the search
 time budget, `wiki_count` is null and `partial` is true.
+An empty `query` with `all_wikis: true` returns this count and an empty
+result group without running the full-text match. Wiki search uses that
+request when the reader opens the search box. The other search scopes
+still require a query.
 
 In this scope, `kinds` can select `knowledge_page`, `knowledge`, or both.
 Set-aside search remains scoped to a single Wiki.

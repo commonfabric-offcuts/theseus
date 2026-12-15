@@ -11599,8 +11599,8 @@ function knowledgeControls(current) {
         inline?.popWikiMessage(wiki, page, options);
       }
     } },
-    read: async (name, args, signal, whileBusy) => checkedView(
-      await api.view(name, args, { readClass: 'foreground', signal, whileBusy }), bootstrap.instance_id),
+    read: async (name, args, signal, whileBusy, readClass = 'foreground') => checkedView(
+      await api.view(name, args, { readClass, signal, whileBusy }), bootstrap.instance_id),
     envelope: command => {
       const { authority_id, authority_epoch } = bootstrap.authority;
       return { v: 1, instance_id: bootstrap.instance_id, ...command,

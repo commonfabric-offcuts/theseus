@@ -14,9 +14,10 @@ const { control, exit, errors } = fixtureControl(fixture);
 let browser;
 try {
   const { origin } = await control({ method: 'ready' });
-  const { name, project_name: projectName, owner, health, page: pageId, file_refs: fileRefs } = await control({
+  const { name, project_name: projectName, owner, health, page: pageId, wiki: wikiId, file_refs: fileRefs } = await control({
     method: 'wiki_frame_setup', discussions: true, paged_discussions: true,
   });
+  const { other_wiki: otherWiki } = await control({ method: 'wiki_frame_search_setup' });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
   page.setDefaultTimeout(10000);
@@ -273,6 +274,23 @@ try {
   await phone.locator('body[data-ready=true]').waitFor();
   await phone.getByRole('tab', { name: /^Knowledge/ }).tap();
   await phone.getByRole('button', { name: 'Harbor Field Guide Learns' }).tap();
+  const phoneRail = phone.getByRole('complementary', { name: 'Wiki Contents' });
+  const phoneSearch = phoneRail.getByRole('button', { name: 'Search this wiki', exact: true });
+  await phoneSearch.tap();
+  const phoneScope = phoneRail.getByRole('combobox', { name: 'Search scope' });
+  await phoneScope.getByRole('option', { name: 'All Knowledge (3 wikis)' }).waitFor({ state: 'attached' });
+  assert.ok((await phoneScope.boundingBox()).height >= 44);
+  assert.ok((await phoneRail.getByRole('searchbox').boundingBox()).height >= 44);
+  assert.ok((await phoneSearch.boundingBox()).height >= 44);
+  await phoneScope.selectOption('all');
+  await phoneRail.getByRole('searchbox', { name: 'Search all wikis' }).fill('West Pier');
+  await phoneRail.getByRole('button', { name: /West Pier Survey.*River Guide/ }).waitFor();
+  assert.equal(await phoneRail.getByRole('heading', { name: 'Results', exact: true }).isVisible(), true);
+  assert.equal(await phoneRail.locator('.wiki-contents-count').textContent(), '2');
+  await phone.screenshot({ path: join(output, 'wiki-search-phone.png') });
+  await phoneSearch.tap();
+  assert.equal(await phoneRail.getByRole('heading', { name: 'Contents', exact: true }).isVisible(), true);
+  assert.equal(await phoneRail.locator('.wiki-contents-count').textContent(), '6');
   await phone.getByRole('button', { name: name + ' New', exact: true }).tap();
   await phone.getByRole('button', { name: 'Harbor health facts' }).tap();
   const sheet = phone.locator('.wiki-fact-card-host[open]');
@@ -354,10 +372,159 @@ try {
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await page.screenshot({ path: join(output, 'wiki-long-title-black.png'), fullPage: true });
 
-  await rail.getByRole('button', { name: 'Search this wiki', exact: true }).click();
-  await rail.getByRole('searchbox', { name: 'Search this wiki', exact: true }).fill('West Pier');
-  await rail.getByRole('button', { name: 'West Pier', exact: true }).waitFor();
+  assert.equal(reads.filter(read => read === 'search').length, 0, 'opening the Wiki does not query search');
+  let releaseCount;
+  const heldCount = new Promise(resolve => { releaseCount = resolve; });
+  const countRead = request => new URL(request.url()).pathname === '/api/view' &&
+    request.postDataJSON()?.name === 'search' && request.postDataJSON().args.query === '';
+  const holdCount = async route => {
+    if (countRead(route.request())) await heldCount;
+    await route.continue().catch(() => {});
+  };
+  const scope = rail.getByRole('combobox', { name: 'Search scope' });
+  await page.route('**/api/view', holdCount);
+  try {
+    const openingCount = page.waitForRequest(countRead);
+    await rail.getByRole('button', { name: 'Search this wiki', exact: true }).click();
+    await openingCount;
+    await rail.getByRole('searchbox', { name: 'Search this wiki', exact: true }).fill('West Pier');
+    await scope.selectOption('all');
+    await scope.selectOption('wiki');
+    await rail.getByRole('button', { name: 'West Pier', exact: true }).waitFor();
+  } finally {
+    releaseCount();
+    await page.unroute('**/api/view', holdCount);
+  }
   assert.equal(await rail.getByRole('button', { name: /Harbor grass/ }).count(), 0);
+  assert.equal(await rail.getByRole('button', { name: /River Guide/ }).count(), 0);
+  await scope.getByRole('option', { name: 'All Knowledge (3 wikis)' }).waitFor({ state: 'attached' });
+  await scope.selectOption('all');
+  const remote = rail.getByRole('button', { name: /West Pier Survey.*River Guide/ });
+  await remote.waitFor();
+  assert.equal(await remote.count(), 1, 'a page with two matching facts has one result');
+  const caption = async () => (await rail.locator('.wiki-contents-caption').innerText()).replace(/\s+/g, ' ').trim().toLowerCase();
+  assert.equal(await caption(), 'results 2', 'the heading counts what the search found');
+  const badge = await remote.locator('.wiki-avatar').boundingBox(), named = await remote.locator('.wiki-contents-name').boundingBox();
+  assert.ok(Math.abs(badge.y + badge.height / 2 - named.y - named.height / 2) < 4, 'the badge sits beside the page name');
+  assert.match(await remote.innerText(), /West Pier tide gauge/);
+  assert.match(await remote.innerText(), /West Pier copper rails/);
+  assert.equal(await rail.getByText(/Private Guide|West Pier Restricted/).count(), 0);
+  await page.screenshot({ path: join(output, 'wiki-search-desktop.png') });
+  let admitWiki;
+  const heldWiki = new Promise(resolve => { admitWiki = resolve; });
+  const foreignRead = request => {
+    if (new URL(request.url()).pathname !== '/api/view') return false;
+    const read = request.postDataJSON();
+    return read?.name === 'knowledge_wiki' && read.args.wiki_id === otherWiki;
+  };
+  const holdWiki = async route => {
+    if (foreignRead(route.request())) await heldWiki;
+    await route.continue().catch(() => {});
+  };
+  await page.route('**/api/view', holdWiki);
+  try {
+    const pending = page.waitForRequest(foreignRead);
+    await remote.click();
+    await pending;
+    await rail.getByRole('button', { name: 'West Pier', exact: true }).click();
+    await frame.getByRole('heading', { name: 'West Pier', exact: true }).waitFor();
+  } finally {
+    admitWiki();
+    await page.unroute('**/api/view', holdWiki);
+  }
+  await page.waitForLoadState('networkidle');
+  assert.equal(await frame.getByRole('heading', { name: 'West Pier', exact: true }).isVisible(), true,
+    'a delayed foreign result cannot displace a newer local search choice');
+  await remote.hover();
+  const readAgain = page.waitForResponse(response => {
+    const request = response.request();
+    if (new URL(request.url()).pathname !== '/api/view') return false;
+    const read = request.postDataJSON();
+    return read?.name === 'search' && read.args.query === 'West Pier' && read.args.all_wikis === true;
+  });
+  const original = await remote.elementHandle();
+  let releaseContents;
+  const heldContents = new Promise(resolve => { releaseContents = resolve; });
+  const remoteContents = request => new URL(request.url()).pathname === '/api/view' &&
+    request.postDataJSON()?.name === 'knowledge_wiki_contents' && request.postDataJSON().args.wiki_id === otherWiki;
+  const holdContents = async route => {
+    if (remoteContents(route.request())) await heldContents;
+    await route.continue().catch(() => {});
+  };
+  await page.route('**/api/view', holdContents);
+  await page.mouse.down();
+  try {
+    await control({ method: 'wiki_frame_search_add', wiki: wikiId });
+    await readAgain;
+    assert.equal(await original.evaluate(button => button.isConnected), true, 'search keeps the pressed row during refresh');
+    const openingContents = page.waitForRequest(remoteContents);
+    await page.mouse.up();
+    await openingContents;
+    assert.equal(await rail.getByRole('button', { name: 'Search this wiki', exact: true }).isDisabled(), true,
+      'destination search waits for its initial Contents');
+  } finally {
+    await page.mouse.up();
+    releaseContents();
+    await page.unroute('**/api/view', holdContents);
+  }
+  await frame.getByRole('heading', { name: 'West Pier Survey', exact: true }).waitFor();
+  const duplicates = page.waitForResponse(response => {
+    const request = response.request();
+    if (new URL(request.url()).pathname !== '/api/view') return false;
+    return request.postDataJSON()?.name === 'knowledge_page_duplicates';
+  });
+  await frame.getByRole('button', { name: '＋ New page', exact: true }).click();
+  const newPage = page.getByRole('dialog', { name: 'New page' });
+  await newPage.getByLabel('Name', { exact: true }).fill('West Pier Survey');
+  const lookup = await duplicates;
+  assert.equal(lookup.request().postDataJSON().args.workspace_id, 'wiki-frame-origin');
+  assert.equal(lookup.ok(), true);
+  await newPage.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await rail.getByRole('button', { name: 'Search this wiki', exact: true }).click();
+  await rail.getByRole('searchbox', { name: 'Search this wiki', exact: true }).fill('Unmatched query');
+  const searchStatus = rail.getByText('No matching pages.', { exact: true });
+  await searchStatus.waitFor();
+  await rail.getByRole('button', { name: /Proposed/ }).click();
+  assert.equal(await searchStatus.count(), 0, 'opening Proposed clears search status');
+  assert.match(await caption(), /^contents \d+$/, 'closing the search brings the Contents heading back');
+  const setupRead = page.waitForResponse(response => {
+    const request = response.request();
+    return new URL(request.url()).pathname === '/api/view' &&
+      request.postDataJSON()?.name === 'knowledge_wiki_setup';
+  });
+  await frame.getByRole('button', { name: 'Start a wiki…', exact: true }).click();
+  const setup = await setupRead;
+  assert.equal(setup.request().postDataJSON().args.topic_id, 'wiki-origin-topic');
+  const suggestedWiki = page.getByRole('dialog', { name: 'New wiki' });
+  const suggestedName = suggestedWiki.getByLabel('Name', { exact: true });
+  assert.equal(await suggestedName.inputValue(), 'Estuary records');
+  await suggestedName.fill('Estuary field records');
+  await suggestedWiki.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const draftNotice = page.locator('.release-toast').filter({ hasText: 'Wiki draft discarded' });
+  await draftNotice.waitFor();
+  await rail.getByRole('button', { name: /^West Pier Survey/ }).click();
+  await frame.getByRole('heading', { name: 'West Pier Survey', exact: true }).waitFor();
+  await draftNotice.getByRole('button', { name: 'Undo', exact: true }).click();
+  await page.getByText('Draft restored. Reopen the sheet to continue.', { exact: true }).waitFor();
+  assert.equal(await suggestedWiki.count(), 0, 'foreign draft undo does not open the originating topic’s sheet');
+  await rail.getByRole('button', { name: /Proposed/ }).click();
+  await frame.getByRole('button', { name: 'Start a wiki…', exact: true }).click();
+  assert.equal(await suggestedName.inputValue(), 'Estuary field records');
+  await suggestedWiki.getByRole('button', { name: 'Create wiki', exact: true }).click();
+  const created = page.locator('.kept-dossier-toast').filter({ hasText: 'Created “Estuary field records”' });
+  await created.getByRole('button', { name: 'Open', exact: true }).click();
+  await frame.getByRole('heading', { name: 'Estuary field records', exact: true }).waitFor();
+  const createdDuplicates = page.waitForResponse(response => {
+    const request = response.request();
+    return new URL(request.url()).pathname === '/api/view' &&
+      request.postDataJSON()?.name === 'knowledge_page_duplicates';
+  });
+  await frame.getByRole('button', { name: '＋ New page', exact: true }).click();
+  await newPage.getByLabel('Name', { exact: true }).fill('Estuary');
+  const createdLookup = await createdDuplicates;
+  assert.equal(createdLookup.request().postDataJSON().args.workspace_id, 'wiki-frame-origin');
+  assert.equal(createdLookup.ok(), true);
+  await newPage.getByRole('button', { name: 'Cancel', exact: true }).click();
   await agents.click();
   await things.waitFor();
   assert.equal(await frame.count(), 0);

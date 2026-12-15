@@ -603,7 +603,7 @@ class Search:
         db.set_progress_handler(expired, 250)
         try:
             answer['wiki_count'] = db.execute(READABLE_WIKI_COUNT, params).fetchone()[0]
-            if answer['wiki_count']:
+            if answer['wiki_count'] and expression is not None:
                 for offset, row in enumerate(db.execute(ALL_WIKI_MATCH, params)):
                     if offset == MAX_MATCH_ROWS or expired():
                         answer['partial'] = True
@@ -653,7 +653,8 @@ class Search:
             if not bare_tag:
                 place = PLACE_NAMES.get(_normalize(tag).casefold())
                 tag, tag_key = (place, place.casefold()) if place else _tag_name(tag)
-        expression = match_expression(words) if tag is None or words else None
+        count_wikis = args.get('all_wikis') is True and query == ''
+        expression = match_expression(words) if not count_wikis and (tag is None or words) else None
         scope = self._search_scope(db, actor, args)
         wiki = scope.get('wiki')
         all_wikis = scope.get('all_wikis', False)
