@@ -5,6 +5,7 @@ import sqlite3
 from unittest.mock import patch
 
 from aim_next import knowledge_pages
+from aim_next.invite import name_key
 from aim_next.knowledge_pages import DUPLICATE_FACTS, PAGE_VALUES
 from reader_fixture import ReaderCase
 from test_agent_verbs import AgentVerbCase
@@ -387,6 +388,139 @@ class WikiPageCase(ReaderCase):
                 [(f"fact-current-{at}", at, page) for at in range(1000)],
             )
             self.assertEqual(read_continuation(), before)
+
+    def test_fields_sort_before_pagination_and_keep_a_stable_tie(self):
+        page = self.committed(self.page())["page_id"]
+        when = 1_800_000_000_000
+
+        def add(field, value, source):
+            fact = self.fact("A recorded value", sources=[{
+                "kind": "url", "ref": "https://example.test/" + source,
+                "label": "\t" + source if source == "Zebra" else source,
+            }])
+            with patch("aim_next.knowledge_pages._now_ms", return_value=when):
+                self.committed(self.place(fact, page, field=field, value=value))
+            return fact
+
+        passports = sorted((add("Passport", "Alpha", "Binder"), add("passport", "ALPHA", "Binder")))
+        address = add("Address", "Bend", "Zebra")
+        medicine = add("Medicine", "Example", "Atlas")
+        with patch("aim_next.knowledge._now_ms", return_value=when + 2000):
+            self.committed(self.command("knowledge.confirm", {}, {"fact_id": address}, {"fact_revision": 2}))
+        with patch("aim_next.knowledge._now_ms", return_value=when + 1000):
+            self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": medicine}, {"fact_revision": 2}))
+
+        expected_orders = {
+            "field": [address, medicine, *passports],
+            "source": [medicine, *passports, address],
+            "status": [*passports, address, medicine],
+            "updated": [*passports, medicine, address],
+        }
+        for sort, ascending in expected_orders.items():
+            for direction, expected in (("asc", ascending), ("desc", ascending[::-1])):
+                with self.subTest(sort=sort, direction=direction):
+                    fields = {"sort": sort, "direction": direction}
+                    answer = self.show(page, fields=fields, disputed=True, sources=True, limit=1)
+                    found = []
+                    for index in range(4):
+                        self.assertEqual((answer["fact_count"], answer["field_count"]), (4, 3))
+                        row, = answer["items"]
+                        found.append(row["fact_id"])
+                        if index < 3:
+                            answer = self.show(page, fields=fields, disputed=True, sources=True,
+                                               cursor=answer["next_cursor"], limit=1)
+                    self.assertEqual(found, expected)
+                    self.assertIsNone(answer["next_cursor"])
+
+        descending = self.show(page, fields={"sort": "updated", "direction": "desc"}, disputed=True)
+        self.assertEqual([(row["validation_status"], row["updated_ms"]) for row in descending["items"]],
+                         [("validated", when + 2000), ("disputed", when + 1000),
+                          ("unchecked", when), ("unchecked", when)])
+        first = self.show(page, fields={}, disputed=True, limit=1)
+        for fields in ({"sort": "source"}, {"direction": "desc"}, {"filter": "pass"}):
+            self.rejected(self.show(page, fields=fields, disputed=True, cursor=first["next_cursor"]),
+                          "INVALID_ARGUMENT")
+
+    def test_fields_filter_counts_and_sort_use_only_readable_citations(self):
+        page = self.committed(self.page())["page_id"]
+        other = self.committed(self.page("Other page"))["page_id"]
+        whisper = self.committed(self.command("message.post", {
+            "body": "A private citation.", "addressees": ["agent-a"], "whisper": True,
+        }, {"topic_id": "t1"}))["message_id"]
+        secret = {"kind": "message", "ref": whisper, "label": "Secret list"}
+        binder = {"kind": "url", "ref": "https://example.test/first", "label": "Travel binder"}
+        supplement = {"kind": "url", "ref": "https://example.test/second", "label": "Pass supplement"}
+
+        passport, address, list_entry = (
+            self.fact("Recorded value", sources=sources)
+            for sources in ([secret, binder, supplement], [binder], [])
+        )
+        self.committed(self.place(passport, page, field="Passport", value="AB123"))
+        self.committed(self.place(address, page, field="Address", value="Straße"))
+        self.committed(self.place(list_entry, page, field="Address", value="Passport office"))
+        self.committed(self.place(self.fact("Elsewhere", sources=[binder]), other, field="Passport"))
+
+        def filtered(words, actor="agent-b", **args):
+            return self.store.view(actor, "knowledge_page", {
+                "page_id": page, "fields": {"filter": words, "sort": "source"},
+                "sources": True, **args,
+            })
+
+        first = filtered(" PASS ", limit=1)
+        self.assertEqual((first["fact_count"], first["field_count"]), (2, 2))
+        self.assertEqual(first["items"][0]["fact_id"], list_entry)
+        second = filtered("pass", cursor=first["next_cursor"], limit=1)
+        found, = second["items"]
+        self.assertEqual((found["fact_id"], found["source"]["ref"]), (passport, binder["ref"]))
+        self.assertIsNone(second["next_cursor"])
+        self.assertEqual([row["fact_id"] for row in filtered("supplement")["items"]], [passport])
+        self.assertEqual([row["fact_id"] for row in filtered("STRASSE")["items"]], [address])
+        self.assertEqual([row["fact_id"] for row in filtered("secret", "owner")["items"]], [passport])
+        hidden = filtered("secret")
+        self.assertEqual((hidden["fact_count"], hidden["field_count"], hidden["items"]), (0, 0, []))
+        self.assertEqual([row["fact_id"] for row in filtered("")["items"]], [list_entry, address, passport])
+        self.assertEqual([row["fact_id"] for row in filtered("", "owner")["items"]], [list_entry, passport, address])
+        self.assertEqual(filtered("AB%")["items"], [])
+        self.rejected(filtered("pass", "outsider"), "FORBIDDEN")
+
+    def test_fields_read_seeks_only_the_requested_page_and_its_citations(self):
+        page = self.committed(self.page())["page_id"]
+        other = self.committed(self.page("Large unrelated page"))["page_id"]
+        fact = self.fact("About the packet", sources=[{
+            "kind": "url", "ref": "https://example.test/travel", "label": "Pass packet",
+        }])
+        self.committed(self.place(fact, page, field="Travel"))
+        with sqlite3.connect(self.path) as db:
+            db.row_factory = sqlite3.Row
+            db.create_function("actor_name_key", 1, name_key, deterministic=True)
+
+            def field_read():
+                traces = []
+                db.set_trace_callback(traces.append)
+                try:
+                    with patch("aim_next.wiki_fields._now_ms", return_value=1000):
+                        result = self.store._view_knowledge_page(db, "owner", {
+                            "page_id": page, "fields": {"sort": "source", "filter": "pass"}, "limit": 1,
+                        })
+                finally:
+                    db.set_trace_callback(None)
+                query, = [sql for sql in traces if "WITH matched AS MATERIALIZED" in sql]
+                return result, traces, [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + query)]
+
+            before, before_traces, plan = field_read()
+            self.assertEqual(before["fact_count"], 1)
+            self.assertEqual([row["fact_id"] for row in before["items"]], [fact])
+            self.assertTrue(any("SEARCH f USING INDEX knowledge_page_facts (about=? AND state=?)" in row
+                                for row in plan), plan)
+            self.assertTrue(any("SEARCH s USING INDEX" in row and "fact_id=?" in row for row in plan), plan)
+            self.assertFalse(any(row.startswith("SCAN f") or row.startswith("SCAN s") for row in plan), plan)
+            db.executemany(
+                "INSERT INTO knowledge_facts(id,workspace_id,topic_id,kind,subject,words,author_id,created_ms,about) "
+                "VALUES (?,'w1','t1','fact','Passport','Unrelated reading','owner',?,?)",
+                [(f"unrelated-{at}", at, other) for at in range(1000)],
+            )
+            after, after_traces, after_plan = field_read()
+            self.assertEqual((after, after_traces, after_plan), (before, before_traces, plan))
 
     def test_one_value_field_is_shared_across_source_topics(self):
         self.topic("w1", "t3")

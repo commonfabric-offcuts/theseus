@@ -355,7 +355,7 @@ VIEWS = {
     "knowledge_subject_counts": {"topic_id", "kind", "refs"},
     "knowledge_subject_destination": {"topic_id", "kind", "ref"},
     "knowledge_page": {"page_id", "wiki_id", "section", "history", "disputed", "sources", "discussions",
-                       "fact_id", "pinned", "page_subject", "cursor", "limit"},
+                       "fact_id", "pinned", "page_subject", "fields", "cursor", "limit"},
     "knowledge_page_discussion_counts": {"wiki_id", "page_id", "refs", "disputed"},
     "knowledge_page_sources": {"page_id", "cursor", "limit", "documents"},
     "knowledge_page_source_facts": {"page_id", "kind", "ref", "cursor", "limit"},
@@ -708,6 +708,9 @@ def _view_arguments(name, args):
         elif name in ("knowledge_wikis", "knowledge_wiki_contents", "knowledge_wiki_sections"):
             from .wiki_frame import frame_cursor
             frame_cursor(name, cursor)
+        elif name == "knowledge_page" and "fields" in args:
+            from .wiki_fields import fields_cursor, fields_options
+            fields_cursor(fields_options(args["fields"]), cursor)
         elif name in ("knowledge_page", "knowledge_page_kinds", "knowledge_page_sources", "knowledge_page_source_facts"):
             from .knowledge_pages import page_cursor
             page_cursor(name, cursor, documents=args.get("documents") is True)
