@@ -1014,7 +1014,7 @@ export class MessageMenu {
 // what can be done to one message, opened from the ⋯ on its bar or the
 // Reader's, or by a right-click on it. Each item is one tap or click and closes the menu. Up and Down move
 // between the items, Escape closes it and gives the focus back to what opened
-// it, and a press outside it or a scroll that moves what opened it closes it.
+// it, and a press outside it or a scroll that moves a desktop anchor closes it.
 // One is open at a time.
 let open = null;
 
@@ -1180,7 +1180,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     target => root.contains(target) || (!restoreOnOutside && at === null && anchor.contains(target)),
     restore => menu.close(restore || restoreOnOutside));
   const scrolled = event => {
-    if (root.contains(event.target)) return;
+    if (root.classList.contains('menu-sheet') || root.contains(event.target)) return;
     if (at && scrollContainer) {
       if (event.target === scrollContainer) menu.close(root.contains(doc.activeElement));
       return;
