@@ -44,7 +44,7 @@ try {
       method: 'wiki_frame_discuss', fact_id: factId, topic_id: topic,
     });
     assert.equal(posted.status, 'committed');
-    await frame.getByRole('button', { name: pageName, exact: true }).click();
+    await frame.getByRole('link', { name: pageName, exact: true }).click();
     await frame.getByRole('tab', { name: 'About', exact: true }).click();
     const prose = frame.locator('.wiki-section-prose');
     const button = prose.locator('[data-subject="fact:' + factId + '"]');

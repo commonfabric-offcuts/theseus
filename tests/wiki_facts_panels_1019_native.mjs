@@ -62,7 +62,7 @@ try {
     };
     await page.route('**/api/view', deferFirstPins);
     try {
-      await press(frame.getByRole('button', { name: /^Main Harbor/ }));
+      await press(frame.getByRole('link', { name: /^Main Harbor/ }));
       await firstSentence.scrollIntoViewIfNeeded();
       const point = await firstSentence.evaluate(node => {
         for (const rect of node.getClientRects()) {
@@ -215,7 +215,7 @@ try {
     const card = frame.getByRole('dialog', { name: 'Fact card' });
     await card.getByText('The pier lantern flashes twice.', { exact: true }).waitFor();
     await press(card.getByRole('button', { name: 'Close', exact: true }));
-    await press(frame.getByRole('button', { name: /^Outer Pier/ }));
+    await press(frame.getByRole('link', { name: /^Outer Pier/ }));
     await frame.getByRole('heading', { name: 'Outer Pier', exact: true }).waitFor();
     await about.getByRole('button', { name: 'Light Two flashes', exact: true }).waitFor();
     const olderField = frame.locator('.wiki-section-fields').getByText('Two flashes', { exact: true });
@@ -257,14 +257,14 @@ try {
         await route.fulfill({ status: 403, json: { error: { code: 'FORBIDDEN', message: 'No access to this Wiki page.' } } });
       };
       await page.route('**/api/view', refusePins);
-      await press(frame.getByRole('button', { name: /^Main Harbor/ }));
+      await press(frame.getByRole('link', { name: /^Main Harbor/ }));
       await frame.locator('.wiki-section-prose').getByRole('button', { name: 'Spare fuel is stored inland.', exact: true }).waitFor();
       denyPins();
       await frame.getByText('This page is no longer available.', { exact: true }).waitFor();
       assert.equal(await frame.getByRole('button', { name: 'Spare fuel is stored inland.', exact: true }).count(), 0);
       await page.unroute('**/api/view', refusePins);
     }
-    await press(frame.getByRole('button', { name: /^Main Harbor/ }));
+    await press(frame.getByRole('link', { name: /^Main Harbor/ }));
     if (look === 'paper') {
       await press(frame.getByRole('tab', { name: 'Operations' }));
       const operations = frame.getByRole('region', { name: 'Operations pinned facts' });
