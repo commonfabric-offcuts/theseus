@@ -1,5 +1,5 @@
 // Scoped read state only. This module owns no editor, operation or delivery.
-import { attemptOf, busyCode, unreached } from './api.mjs';
+import { attemptOf, busyCode, isReadCancellation, unreached } from './api.mjs';
 const copy = structuredClone;
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const integer = x => Number.isSafeInteger(x) && x >= 0;
@@ -18,12 +18,11 @@ export function supportsAdmission(bootstrap) {
 export function readFailure(value) {
   const error = value?.details?.error ?? value?.error ?? value;
   const code = error?.code, status = value?.status ?? 0;
-  // A browser's own AbortError carries code 20, and Chrome's says "signal is aborted without reason".
-  // The transport wraps a cancelled response body in an AttemptError.
-  // A cancelled read is asked again, and says nothing.
+  // A cancelled read is asked again quietly, including a cancellation while
+  // the transport was reading a response body. An explicit Core refusal keeps its words.
   const attempt = attemptOf(value);
-  const cancelled = value?.name === 'AbortError' ||
-    (!code && attempt?.details === null && attempt.cause?.name === 'AbortError');
+  const cancelled = isReadCancellation(value) ||
+    (!code && attempt?.details === null && isReadCancellation(attempt.cause));
   const result = kind => ({ kind, code: code ?? 'READ_FAILED', ...(unreached(value) ? { unreached: true } : {}), message: cancelled || busyCode(code) ? '' : error?.message ?? value?.message ?? 'The view could not be read.' });
   if (['AUTHORITY_CHANGED', 'INVALID_BINDING'].includes(code)) return result('authority');
   if (code === 'READ_SUPERSEDED') return result('superseded');
