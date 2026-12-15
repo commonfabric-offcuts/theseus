@@ -266,6 +266,98 @@ class DataSubjectCase(ReaderCase):
         self.assertEqual(self.about(subject)["unread_count"], 0)
         self.assertEqual(self.about(subject)["message_count"], count)
 
+    def test_for_you_shows_the_newest_unread_answer_to_each_own_data_question(self):
+        wiki = self.committed(self.command("wiki.create", {
+            "name": "Reference", "purpose": "keeps",
+        }, {"topic_id": "t1"}))["wiki_id"]
+        page = self.committed(self.command("knowledge.wiki_page_create", {
+            "name": "Survey", "kind": "Project", "allow_duplicate": False, "instructions": "",
+            "attachments": [], "photo_ref": None,
+        }, {"wiki_id": wiki}))["page_id"]
+        fact = {"kind": "fact", "ref": self.add_fact()}
+        self.committed(self.command("knowledge.place", {"page_id": page, "field": "Lab", "section": "About"},
+                                    {"fact_id": fact["ref"]}, {"fact_revision": 1}))
+        self.attach_file("survey-file")
+        file = {"kind": "file", "ref": "survey-file"}
+
+        def ask(subject, body, **more):
+            return self.committed(self.command("message.post", {"body": body, "subjects": [subject], **more},
+                                               {"topic_id": "t1"}))["message_id"]
+
+        def reply(parent, actor="agent-a", **more):
+            return self.committed(self.post(parent=parent, actor=actor, **more))["message_id"]
+
+        wiki_question = ask(fact, "When is the survey due?", intent="ask", addressees=["agent-a"])
+        file_question = ask(file, "What size is the file?")
+        self.participation("other-reader", True)
+        old = reply(wiki_question, actor="other-reader")
+        new = reply(wiki_question, actor="other-reader")
+        file_answer = reply(file_question)
+        reply(wiki_question, actor="owner")
+        tell = ask(fact, "This is an announcement.", divergence_reason="A separate announcement.")
+        reply(tell)
+        other = self.committed(self.command("message.post", {
+            "body": "When does the session start?", "subjects": [fact], "intent": "ask", "addressees": ["owner"],
+            "divergence_reason": "An unrelated reader's question.",
+            "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [
+                {"actor_id": "owner", "text": "When does the session start?", "options": ["Early", "Late"],
+                 "default": "Early", "reason": None},
+            ]},
+        }, {"topic_id": "t1"}, actor="agent-a"))["message_id"]
+        reply(other, actor="agent-a")
+        self.participation("agent-b", True)
+        hidden = reply(wiki_question, actor="other-reader", whisper=True, addressees=["agent-b"])
+        removed = reply(wiki_question, actor="other-reader")
+        self.committed(self.command("message.retract", target={"message_id": removed}, actor="other-reader"))
+
+        def answers(**args):
+            result = self.store.view("owner", "for_you", {"window": True, **args})
+            self.assertNotIn("error", result, result)
+            return result
+
+        queries = []
+        original = core._connect
+
+        def traced(*args, **kwargs):
+            db, lock = original(*args, **kwargs)
+            db.set_trace_callback(queries.append)
+            return db, lock
+
+        with patch.object(core, "_connect", traced):
+            listed = answers()
+            self.assertEqual({row[0] for row in self.sql(
+                "SELECT message_id FROM message_first_exposures WHERE by='owner' AND message_id IN (?,?)",
+                (old, new),
+            )}, {new})
+            counted = self.store.view("owner", "topic_opening", {"topic_id": "t1"})["feed"]["counts"]
+        self.assertEqual(listed["count"], 1)
+        self.assertEqual(listed["answer_count"], counted["answer_count"])
+        self.assertEqual(listed["answer_count"], 2)
+        self.assertEqual([(item["message_id"], item["question_id"], item["label"]) for item in listed["answers"]],
+                         [(file_answer, file_question, "sample.txt"), (new, wiki_question, "Survey")])
+        self.assertEqual(listed["answers"][0]["excerpt"], "A note about the sample.")
+        self.assertNotIn(hidden, [item["message_id"] for item in listed["answers"]])
+
+        with original(self.path)[0] as db:
+            checked = [query for query in queries if "ranked_answers AS" in query]
+            self.assertGreaterEqual(len(checked), 2)
+            for query in checked:
+                plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + query)]
+                aliases = {"g", "d", "m", "q", "tag", "seed", "f", "p", "w", "k", "t", "i", "carrier", "member", "o"}
+                self.assertEqual([line for line in plan if line.startswith("SCAN ") and line.split()[1] in aliases],
+                                 [], plan)
+
+        self.assertEqual(answers(dismissed_answers={new: 1})["answer_count"], 1)
+        self.assertIn(new, {item["message_id"] for item in self.about(fact)["items"] if item["unread"]})
+        message = self.feed()[new]
+        self.committed(self.command("topic.read_through", {
+            "seq": message["seq"], "from_seq": message["seq"], "seen_revisions": {new: 1},
+        }, {"topic_id": "t1"}))
+        self.assertEqual([item["message_id"] for item in answers()["answers"]], [file_answer, old])
+        self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": file_answer},
+                                    {"thumb_revision": 0, "message_revision": 1}))
+        self.assertEqual([item["message_id"] for item in answers()["answers"]], [old])
+
     def test_a_linked_wiki_counts_the_file_discussion_from_its_facts_topic(self):
         other = "t-wiki-source"
         self.committed(self.command("workspace.create", {
@@ -293,10 +385,18 @@ class DataSubjectCase(ReaderCase):
         }, {"topic_id": other}))
         self.committed(self.command("knowledge.place", {"page_id": page, "field": "Sample", "section": "Lab"},
                                     {"fact_id": fact["fact_id"]}, {"fact_revision": 1}))
-        root = self.committed(self.post([file], topic=other))["message_id"]
-        self.committed(self.post(actor="agent-a", parent=root, topic=other))
+        root = self.committed(self.command("message.post", {
+            "body": "Where are the survey files?",
+            "subjects": [file],
+        }, {"topic_id": other}))["message_id"]
+        reply = self.committed(self.post(actor="agent-a", parent=root, topic=other))["message_id"]
         counts = self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]
         self.assertEqual(counts["knowledge_unread"], 1)
+        self.assertEqual(counts["answer_count"], 1)
+        scope = {"workspace_id": "w1", "window": True}
+        answer = self.store.view("owner", "for_you", {**scope, "answer_topic_id": "t1"})
+        self.assertEqual([(row["message_id"], row["topic_id"]) for row in answer["answers"]], [(reply, other)])
+        self.assertEqual(self.store.view("owner", "for_you", scope)["answers"], [])
         self.assertEqual(self.store.view("owner", "knowledge_wikis", {"topic_id": "t1"})["unread_counts"], {})
 
     def test_untagged_descendants_follow_the_current_join_and_visibility(self):

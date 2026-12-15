@@ -1626,6 +1626,7 @@ export class WikiPageFrame {
     const discussionHost = subject.kind === 'file' ? button.parentElement : row.lastElementChild;
     await this.discussions.open(discussionHost, button, subject);
     if (!current() || !button.isConnected || this.discussions.active?.button !== button) return false;
+    if (subject.messageId) return this.discussions.focusMessage(subject.messageId);
     button.scrollIntoView({ block: 'nearest' });
     button.focus({ preventScroll: true });
     return true;
