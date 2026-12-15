@@ -28,6 +28,7 @@ const day = 24 * 60 * 60 * 1000;
 const styles = new WeakMap();
 const sharedPageTellHint = 'Tell is unavailable for pages from another topic.';
 const viewRenderers = {
+  checklist: () => import('./wiki-checklist-view.mjs'),
   timeline: () => import('./wiki-timeline-view.mjs'),
   table: () => import('./wiki-table-view.mjs'),
 };
@@ -1137,7 +1138,11 @@ export class WikiPageFrame {
           readPage: (args, current) => this.view('knowledge_page', args, this.pageAbort.signal, current),
           unavailable: () => this.pageUnavailable(),
         })),
-        controls: createControls && this.proposals && (slots => createControls({
+        controls: answer.view.kind === 'checklist' ? ({ after }) => createControls({
+          host: after, page, section, actorName: this.card.actorName, writing: this.writing, ...this.proposals,
+          current: () => this.active() && after.isConnected,
+          refresh: () => this.refreshAfterProposalChange(),
+        }) : createControls && this.proposals && (slots => createControls({
           ...this.proposals, ...slots, wiki: this.wiki, page, section, writing: this.writing,
           read: this.read,
           pendingKey: JSON.stringify([this.proposalKey, answer.view.kind, page.id, section]),

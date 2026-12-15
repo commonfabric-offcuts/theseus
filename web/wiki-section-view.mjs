@@ -92,6 +92,7 @@ export class WikiSectionView {
   }
 
   update(answer, append, current, backgroundRead, day) {
+    if (this.controls?.holding?.()) return;
     const paint = () => {
       if (this.pendingPaint !== paint || this.dismissal.signal.aborted || !current()) return;
       if (this.pressHold?.within(this.host)) void this.pressHold.over().then(paint);
@@ -99,7 +100,7 @@ export class WikiSectionView {
     };
     this.pendingPaint = paint;
     paint();
-    this.controls?.update(answer, append);
+    this.controls?.update?.(answer, append);
     return this.sentences?.update(answer, append, backgroundRead);
   }
 
@@ -107,8 +108,10 @@ export class WikiSectionView {
     const { view, items, next_cursor } = answer;
     const changed = this.view?.view_revision !== view.view_revision;
     const rows = append ? [...this.items, ...items] : items;
-    const today = this.timelineDay = view.kind === 'timeline' ? day : null;
-    const snapshot = JSON.stringify([view, rows, next_cursor, today]);
+    this.timelineDay = view.kind === 'timeline' ? day : null;
+    const now = view.kind === 'checklist' ? new Date() : null;
+    const today = now ? Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) : this.timelineDay;
+    const snapshot = JSON.stringify([view, rows, next_cursor, today, this.controls?.snapshot?.()]);
     if (snapshot !== this.snapshot) {
       this.snapshot = snapshot;
       this.view = view;
@@ -120,7 +123,8 @@ export class WikiSectionView {
       const focused = this.body.contains(active) ? active : null;
       const { factId, pageId, recordSubject } = focused?.dataset ?? {};
       this.render({
-        host: this.body, view, items: rows, hasMore: Boolean(next_cursor), today,
+        host: this.body, view, items: rows, hasMore: Boolean(next_cursor), today, now: now?.getTime(),
+        ...this.controls?.renderProps,
         openFact: (id, opener, recordFields) => this.card.showCard(id, opener, false, null, { recordFields }),
         openPage: this.openPage,
         openSource: (source, opener) => this.card.openSource(source, opener),
@@ -135,6 +139,8 @@ export class WikiSectionView {
         [...controls].find(({ dataset }) => dataset.factId === factId && dataset.pageId === pageId
           && dataset.recordSubject === recordSubject)?.focus({ preventScroll: true });
       }
+      const heading = this.controls?.heading?.(rows, Boolean(next_cursor));
+      if (heading && this.heading.textContent !== heading) this.heading.textContent = heading;
     }
     if (changed) this.showSettings();
     this.moreButton.hidden = !next_cursor;
@@ -319,7 +325,7 @@ export class WikiSectionView {
 
   dispose() {
     this.dismissal.abort();
-    this.controls?.dispose();
+    this.controls?.dispose?.();
     this.sentences?.dispose();
   }
 }
