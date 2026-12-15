@@ -60,10 +60,10 @@ class MovedPointersCase(ReaderCase):
         original = Store._move_deliveries
         steps = []
 
-        def count_steps(store, db, ids, destination):
+        def count_steps(store, db, *args):
             db.set_progress_handler(lambda: steps.append(1) or 0, 100)
             try:
-                return original(store, db, ids, destination)
+                return original(store, db, *args)
             finally:
                 db.set_progress_handler(None, 0)
 
