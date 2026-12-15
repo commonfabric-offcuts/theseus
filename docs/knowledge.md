@@ -713,6 +713,12 @@ fact list with `wiki_id` and an optional section. Core checks active
 membership and both outcomes each time the frame reads. Each of these reads
 runs only after entering Knowledge or opening a wiki.
 
+On the first section read for a Project, `project_status` carries the current
+Status fact's `fact_id` and display `words` when present. If a project has more
+than one current Status fact, the newest one supplies the header. Pressing the
+status opens that fact and its sources. The header shows progress when those
+words contain exactly one percentage from 0 to 100.
+
 On a research wiki’s own Home, pass `overview: true` to the section read.
 It excludes Notes and Open questions, preserves page order, and includes
 each section’s configured `kind` (or `sentences`). The first response also

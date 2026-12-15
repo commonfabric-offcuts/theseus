@@ -144,6 +144,44 @@
   overflow-wrap: anywhere;
 }
 .wiki-page-title:focus { outline: none; }
+.wiki-project-status:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .3rem .7rem;
+  margin-block-start: .45rem;
+}
+.wiki-project-status-button {
+  max-inline-size: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--knowledge-muted);
+  font: .95rem / 1.45 system-ui, sans-serif;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.wiki-project-status-button strong { color: var(--knowledge-ink); font-weight: 650; }
+.wiki-project-status-button:hover {
+  background: color-mix(in srgb, var(--knowledge-accent) 9%, var(--knowledge-paper));
+}
+.wiki-project-status-button:focus-visible { outline: 2px solid var(--knowledge-accent); }
+.wiki-project-progress {
+  flex: none;
+  inline-size: min(100%, 160px);
+  block-size: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--knowledge-ink) 14%, var(--knowledge-paper));
+  overflow: hidden;
+}
+.wiki-project-progress span {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--knowledge-accent);
+}
 .wiki-page-subtitle {
   contain: inline-size;
   color: var(--knowledge-muted);
@@ -801,6 +839,8 @@ summary.wiki-notes-mention-by, .wiki-notes-mention-summary { cursor: pointer; }
     border-block-end: 1px solid var(--knowledge-line);
   }
   .wiki-page-frame button, .topic-knowledge .wiki-page-actions button { min-height: 44px; }
+  .wiki-project-status:not([hidden]) { flex-direction: column; align-items: flex-start; }
+  .wiki-project-status-button { padding-block: .7rem; margin-block: -.7rem; }
 }
 
 :is(.wiki-proposal-queue, .wiki-page-offer) {
