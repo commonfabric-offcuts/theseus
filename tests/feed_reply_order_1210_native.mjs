@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
 
@@ -17,6 +18,16 @@ await mkdir(output, { recursive: true });
 
 const paragraphs = count => Array.from({ length: count }, (_, index) =>
   'Dispatch line ' + (index + 1) + ': the night crew checks the board.').join('\n\n');
+
+async function fixtureWrite(request) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await control(request); }
+    catch (error) {
+      if (attempt === 4 || error.message !== 'The selected instance is busy') throw error;
+      await delay(attempt * 200);
+    }
+  }
+}
 
 function near(actual, expected, label) {
   assert.ok(Math.abs(actual - expected) <= 2, `${label}: ${actual} instead of ${expected}`);
@@ -39,10 +50,12 @@ try {
       const topic = `feed-order-${width}-${scenario}`;
       const observations = { width, scenario, errors: [] };
       report.cases.push(observations);
-      await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Station transfer' }] });
+      const participants = [agent];
+      if (scenario === 'first' || scenario === 'header-picture') participants.push('fixture-other-person');
+      await fixtureWrite({ method: 'navigation_topics', topics: [{ id: topic, title: 'Station transfer', participants }] });
       const post = async (tag, body, reply, sender = agent, read = false, attachments) => {
-        const result = await control({ method: 'agent_message', operation_id: `${topic}-${tag}`,
-          topic_id: topic, source: 'topic', join: true, addressees: [actor], body, sender, read, attachments,
+        const result = await fixtureWrite({ method: 'agent_message', operation_id: `${topic}-${tag}`,
+          topic_id: topic, source: 'topic', addressees: [actor], body, sender, read, attachments,
           ...(reply ? { reply_to: reply, reply_without_quote: 'Fixture reply.' } : { divergence_reason: 'Separate dossier.' }) });
         assert.equal(result.status, 'committed', JSON.stringify(result));
         return result.result.message_id;
