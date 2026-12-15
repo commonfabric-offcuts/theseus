@@ -489,10 +489,13 @@ export class Api {
     const receive = operation => {
       if (!background || !signal) return operation();
       signal.throwIfAborted();
-      return waitForRead(Promise.resolve().then(() => {
+      // Dispatch under the session checked by the lane before yielding.
+      const pending = operation();
+      if (signal.aborted) {
+        Promise.resolve(pending).catch(() => {});
         signal.throwIfAborted();
-        return operation();
-      }), signal);
+      }
+      return waitForRead(pending, signal);
     };
     const request = timingCall(timing, 'requestId'), operation = data?.operation_id ?? null;
     timingCall(timing, 'link', operation);
