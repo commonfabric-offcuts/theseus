@@ -2280,6 +2280,7 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
 // to the next card below it. roomy gives back the room holdRoom kept.
 let roomy = null, anchorDepth = 0, anchorWatch = null, anchorActing = false, listActAnchor = null, anchorHold = null;
 let savedDossierHold = null, listEndHold = null, readingGesture = 0, heldReadingCard = null;
+let readerScrolls = 0;
 const newAbove = new Set();
 let newAboveButton = null;
 // A later gesture owns its own place (including More and keyboard navigation).
@@ -2542,10 +2543,26 @@ function releaseTopArrivals(absorb = false, releaseReplyOrder = false) {
     if (saved) { recordListArrivals(saved, released); restoreListAnchor(saved); }
   }
 }
+function noteReaderScroll(event) {
+  if (!event) return;
+  const { type, target, key } = event;
+  if ((type === 'input' || type === 'keydown') && typingField(target)) {
+    if (roomy) roomy.readerScrolls = readerScrolls;
+    return;
+  }
+  if (type === 'wheel' || type === 'touchmove' ||
+      type === 'pointerdown' && target === document.documentElement ||
+      type === 'keydown' && /^(?:PageUp|PageDown|Home|End|ArrowUp|ArrowDown| )$/.test(key)) readerScrolls++;
+}
 function clearScrolledRoom() {
   // The event from a compensation still belongs to its hold. Later scrolls
   // give back that room, even if a live paint runs before the scroll event.
   if (!roomy || roomy.scrollY === window.scrollY) return;
+  // The browser may scroll a focused editor to expose the caret as it types.
+  if (roomy.readerScrolls === readerScrolls && typingField(document.activeElement)) {
+    roomy.scrollY = window.scrollY;
+    return;
+  }
   roomy(); roomy = null;
   anchorHold = listEndHold = null;
   anchorWatch?.interaction.rebase();
@@ -3330,7 +3347,8 @@ function watchListAnchor() {
   // Capture before handlers and accept their final layout before paint.
   // A frame callback also covers handlers that stop the event's bubbling.
   let actionFrame = 0;
-  const acted = () => {
+  const acted = event => {
+    noteReaderScroll(event);
     anchorActing = true;
     // This owner only records the action frame. Each deliberate destination
     // releases its arrivals itself; writing and card acts keep them hidden.
@@ -3399,6 +3417,7 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
       if (previous) { roomy = previous; previous(); }
     };
     release.scrollY = window.scrollY;
+    release.readerScrolls = readerScrolls;
     roomy = release;
   };
   const moved = position() - top, short = -(window.scrollY + moved);

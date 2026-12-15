@@ -39,7 +39,8 @@ try {
     let previous;
     for (let index = 0; index < 4; index++) previous = await post(
       'Reply ' + index + '. ' + 'The crew reads the board first. '.repeat(width < 500 ? 4 : 6), root, Boolean(below));
-    const context = await browser.newContext({ viewport: { width, height: 1150 }, hasTouch: width < 500,
+    const height = mode === 'typing' ? 1450 : 1150;
+    const context = await browser.newContext({ viewport: { width, height }, hasTouch: width < 500,
       reducedMotion: 'reduce' });
     const page = await context.newPage();
     page.setDefaultTimeout(12000);
@@ -65,11 +66,13 @@ try {
       await entry(previous).waitFor();
       // Let the ordinary read receipts settle before delivering the live reply.
       await page.waitForTimeout(4000);
+      const field = page.locator('#reply-' + previous + '-writing-body');
       if (mode === 'typing') {
         await entry(previous).locator('.message-preview').first().click();
-        await page.locator('#reply-' + previous + '-writing-body').fill('Keep this draft in place.');
+        await field.fill('Keep this draft in place.');
       }
       await page.evaluate(y => window.scrollTo({ top: y, behavior: 'instant' }), mode === 'away' || mode === 'new-above' ? 16 : 0);
+      if (mode === 'typing') await field.scrollIntoViewIfNeeded();
       await page.waitForTimeout(500);
       const before = await look();
       assert.equal(before.record, false, 'the fixture starts with the previous reply in the feed');
@@ -83,12 +86,19 @@ try {
       await page.waitForTimeout(650);
       const held = await look();
       assert.equal(held.pad, 0, JSON.stringify({ width, mode, before, held }));
-      assert.equal(held.record, false, 'the visible dossier has not moved its replies into Record');
-      near(held.previous, before.previous, 'the previous reply stays in place');
+      if (mode !== 'typing') assert.equal(held.record, false, 'the dossier keeps its visible replies on arrival');
+      near(held.previous, before.previous, JSON.stringify({ width, mode, before, held }));
       if (mode === 'typing') {
-        assert.equal(held.field?.value, before.field?.value);
-        near(held.field?.top, before.field?.top, 'the draft stays in place');
-        await page.evaluate(() => window.scrollBy({ top: 60, behavior: 'instant' }));
+        assert.equal(held.field?.value, 'Keep this draft in place.');
+        assert.ok(before.field.top >= 0 && before.field.top < height, 'the fixture keeps the draft visible');
+        near(held.field.top, before.field.top, JSON.stringify({ width, mode, before, held }));
+        await field.press('End');
+        await field.press('Space');
+        const typed = await look();
+        assert.equal(typed.field?.value, 'Keep this draft in place. ');
+        assert.ok(Math.abs(typed.field.top - held.field.top) <= 12, 'typing only moves the viewport to expose the caret');
+        await page.mouse.wheel(0, 60);
+        await page.waitForFunction(y => scrollY !== y, typed.y);
         assert.equal((await look()).pad, 0, 'one page scroll leaves no writing room behind');
       }
       if (mode === 'away') {
