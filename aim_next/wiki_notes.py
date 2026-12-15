@@ -339,6 +339,7 @@ class WikiNotes:
         limit = _page_size(args)
         if note is None or note['deleted'] or (note['draft'] and self._actor_kind(db, actor) == 'agent'):
             return dict(answer, items=[], next_cursor=None)
+        answer['note_revision'] = note['revision']
         cursor = args.get('cursor')
         reading = message_edit.reading.get()
         params = dict(page=page['id'], workspace=page['workspace_id'], topic=page['topic_id'],
@@ -347,11 +348,13 @@ class WikiNotes:
                       if reading is not None and reading.agent else None)
         continuation = ' AND s.message_id<:cursor' if cursor is not None else ''
         rows = db.execute(
-            "SELECT m.id AS message_id,m.sent_ms,json_extract(m.addressees,'$[0]') AS recipient, "
+            "SELECT m.id AS message_id,m.sent_ms,a.id AS recipient,a.kind AS recipient_kind, "
             "json_extract(m.quotes,'$[0].source') AS source,substr(json_extract(m.quotes,'$[0].excerpt'),1,1024) AS excerpt, "
-            "instr(:latest,json_extract(m.quotes,'$[0].excerpt'))=0 AS earlier "
+            "instr(:latest,json_extract(m.quotes,'$[0].excerpt')) AS paragraph_position, "
+            "length(json_extract(m.quotes,'$[0].excerpt')) AS paragraph_length "
             "FROM message_data_subjects s INDEXED BY message_data_subject_ref "
             "CROSS JOIN messages m ON m.id=s.message_id AND m.topic_id=:topic "
+            "JOIN actors a ON a.id=json_extract(m.addressees,'$[0]') "
             "WHERE s.workspace_id=:workspace AND s.kind='page' AND s.ref=:page "
             "AND m.operation_id LIKE :prefix AND json_extract(m.quotes,'$[0].source.id')=:item "
             "AND " + whispers.VISIBLE + " AND " + removal.ACTIVE + " AND " + NOT_HELD
@@ -371,7 +374,11 @@ class WikiNotes:
                 dict(message=row['message_id'], recipient=row['recipient'], topic=page['topic_id'],
                      actor=actor, held_after=params['held_after']),
             ).fetchone()
-            return dict(row, source=json.loads(row['source']), earlier=bool(row['earlier']),
+            item = dict(row)
+            start = item.pop('paragraph_position') - 1
+            length = item.pop('paragraph_length')
+            return dict(item, source=json.loads(row['source']), earlier=start < 0,
+                        paragraph={'start': start, 'end': start + length} if start >= 0 else None,
                         answer=dict(reply) if reply else None)
 
         return _bounded_page(answer, rows, limit, project, 'message_id')

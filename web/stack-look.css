@@ -2741,3 +2741,36 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
 }
 [data-answer-status=refused] { color:var(--alert); }
 [data-answer-status=uncertain] { color:var(--warn); }
+
+.for-you-answer-count { color: var(--muted); font-weight: 500; }
+.for-you-chip[data-answer-only] { background: var(--panel); }
+.topic-header-wait[data-answer-only]:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--soft); }
+.for-you-chip[data-answer-only][aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--line); }
+.for-you-chip[data-answer-only] :is(.for-you-chip-mark, .for-you-chip-count, .for-you-chip-label),
+.topic-header-wait[data-answer-only] .topic-header-wait-mark { display: none; }
+.for-you-answers { margin-block-start: .55rem; }
+.for-you-answer {
+  position: relative;
+  display: grid;
+  gap: .35rem;
+  padding: .7rem .85rem;
+  border-block-start: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.for-you-answer :is(p, footer) { margin: 0; }
+/* The ✕ sits in the top corner (44 px under a finger): the lines beside it leave it room. */
+.for-you-answer :is(.for-you-answer-meta, .for-you-answer-question) { padding-inline-end: 3rem; }
+.for-you-answer-question,
+.for-you-answer-source { color: var(--muted); font-size: .85em; }
+.for-you-answer-words {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.for-you-answer-source, .for-you-answer-actions { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.for-you-answer button { min-block-size: 32px; }
+.for-you-answer-dismiss { position: absolute; inset: .35rem .45rem auto auto; }
+.for-you-answer .for-you-result:empty, .for-you-answer .for-you-reply:empty { display: none; }
+
+.for-you-answer [hidden] { display: none; }

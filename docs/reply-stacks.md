@@ -173,8 +173,11 @@ keeps the stars, unread state and waits. A newer message that names the
 reader or replies to one of their messages puts the dossier back in the feed.
 
 A hidden row's root `stack_position` carries `aside_keep: true` while the
-latest aside retains its hide boundary. Back to the feed still sends
-`stack.aside {through: null}` with the observed `aside_revision`. For Undo,
+latest aside retains its hide boundary. Back to the feed sends
+`stack.aside {through: null}` with the observed `aside_revision`. To bring a
+Dock row back at its current rank, provide its observed `order_key` as
+`key` and also its `place_revision` in `expected`. Core checks both fences
+and the current rank. For Undo,
 send the prior `through`, `key` (the saved `order_key`) and `keep: true`,
 fenced by the `aside_revision` in the successful Back to the feed result.
 Core restores that boundary and key and returns `keep: true` with the
@@ -1738,11 +1741,11 @@ section to read its next page.
 
 Both Dock reads include a placement for each available root. It
 carries `observed_through` (the newest visible member's sequence), the saved
-`through` or null, `order_key`, `aside_keep`, `aside_revision`, and
-`trash_revision`. A row quiets with one `stack.aside` through the observed
-boundary and `keep: true`, returns with `through: null` and the row's
-`order_key` as `key`, or trashes with one `stack.trash` through the
-observed boundary. The return uses that key in both the feed projection
+`through` or null, `order_key`, `aside_keep`, `aside_revision`,
+`place_revision`, and `trash_revision`. A row quiets with one `stack.aside`
+through the observed boundary and `keep: true`, returns with `through: null`
+and the row's current `order_key` and `place_revision`, or trashes with one
+`stack.trash` through the observed boundary. The return uses that key in both the feed projection
 and the write, so the row keeps its place after refresh. Each uses the
 row's revision and lets the act event refresh the lists. Quiet and Trash also
 include newer members already loaded in the feed. Quiet preserves unread

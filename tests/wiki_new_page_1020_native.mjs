@@ -384,6 +384,7 @@ try {
     await nameButton.evaluate(button => { button.dataset.beforeRefresh = 'true'; });
     await make.click();
     await sheet.waitFor();
+    assert.equal(await frame.locator('.wiki-fact-card-host[open]').count(), 0);
     committed(await control({ method: 'wiki_frame_refresh_name_row', page: original }));
     await frame.locator('.wiki-fact-name[data-before-refresh]').waitFor({ state: 'detached' });
     await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();

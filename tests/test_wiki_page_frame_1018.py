@@ -119,6 +119,46 @@ class WikiPageFrameCase(ReaderCase):
         for name in ('knowledge_wiki_sections', 'knowledge_page'):
             self.rejected(view('agent-a', name, dict(args, page_id=shared)), 'FORBIDDEN')
 
+    def test_name_destination_stays_in_the_readable_source_pages_outcome(self):
+        wiki = self.make_wiki('Harbor records')
+        self.committed(self.command('workspace.create', {'id': 'w2', 'title': 'River', 'team': ['agent-a']}))
+        self.sql("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('t2','w2','River','owner',1)")
+        river = self.make_wiki('River records', 't2')
+        source = self.make_page('t2', 'River delta')
+        link = self.make_page('t2', 'Poplar Bend')
+        same_name = self.make_page('t1', 'Poplar Bend')
+        self.put_pages(wiki, [source, same_name])
+        self.put_pages(river, [source, link])
+
+        args = {'wiki_id': wiki, 'from_page_id': source, 'page_id': link}
+        view = self.store.view
+        self.assertEqual(view('agent-a', 'knowledge_page_destination', args)['page'],
+                         {'id': link, 'wiki_id': river, 'notes_page_id': None})
+        self.rejected(view('agent-a', 'knowledge_page_destination', dict(args, page_id=same_name)), 'FORBIDDEN')
+        self.put_pages(wiki, [link])
+        self.assertEqual(view('agent-a', 'knowledge_page_destination', args)['page']['wiki_id'], wiki)
+        self.sql("DELETE FROM workspace_members WHERE workspace_id='w2' AND actor_id='agent-a'")
+        self.rejected(view('agent-a', 'knowledge_page_destination', args), 'FORBIDDEN')
+
+    def test_wiki_page_and_pinned_reads_return_the_saved_unchecked_note(self):
+        wiki = self.make_wiki('Harbor records')
+        page = self.make_page('t1', 'Harbor')
+        self.put_pages(wiki, [page])
+        fact = self.committed(self.command('knowledge.add', {
+            'subject': 'Service life', 'words': 'The deck will last about ten more years.',
+            'unchecked': 'Estimate, not checked', 'sources': [],
+        }, {'topic_id': 't1'}))
+        placed = self.place_fact(fact['fact_id'], fact['fact_revision'], page, 'About', 10)
+        view = self.store.view
+        args = {'page_id': page, 'section': 'About'}
+        self.assertNotIn('unchecked', view('agent-a', 'knowledge_page', args)['items'][0])
+        self.assertEqual(view('agent-a', 'knowledge_page', dict(args, wiki_id=wiki))['items'][0]['unchecked'],
+                         'Estimate, not checked')
+        self.committed(self.command('knowledge.pin', {'pinned': True}, {'fact_id': fact['fact_id']},
+                                    {'fact_revision': placed['fact_revision']}))
+        self.assertEqual(view('agent-a', 'knowledge_page', dict(args, pinned=True))['items'][0]['unchecked'],
+                         'Estimate, not checked')
+
     def test_batch_discussion_counts_match_visible_joined_threads_and_resolve_location(self):
         wiki = self.make_wiki('Harbor Field Guide')
         page = self.make_page('t1', 'Harbor')
@@ -243,6 +283,28 @@ class WikiPageFrameCase(ReaderCase):
         rows = view('agent-a', 'knowledge_subject_messages', subject)['items']
         self.assertEqual([(item['message_id'], item['topic_id']) for item in rows],
                          [(mid, 't1') for mid in (later, reply, root)])
+
+    def test_disputed_fact_discussion_refresh_and_feed_destination(self):
+        wiki = self.make_wiki('Harbor Field Guide')
+        page = self.make_page('t1', 'Harbor')
+        self.put_pages(wiki, [page])
+        fact = self.add_fact('t1', page, 'About', 2)
+        self.committed(self.command('knowledge.mark_wrong', target={'fact_id': fact}, expected={'fact_revision': 2}))
+        view = self.store.view
+        args = {'wiki_id': wiki, 'page_id': page}
+        counts = dict(args, refs=[fact])
+        self.assertEqual(view('agent-a', 'knowledge_page_discussion_counts', counts)['counts'], {})
+        self.committed(self.command('message.post', {
+            'body': 'Checking the disputed record', 'subjects': [{'kind': 'fact', 'ref': fact}],
+        }, {'topic_id': 't1'}))
+        page_read = view('agent-a', 'knowledge_page', dict(args, disputed=True, discussions=True))
+        self.assertEqual({item['fact_id']: item['thread_count'] for item in page_read['items']}, {fact: 1})
+        refresh = view('agent-a', 'knowledge_page_discussion_counts', dict(counts, disputed=True))
+        self.assertEqual(refresh.get('counts'), {fact: 1}, refresh)
+        destination = view('agent-a', 'knowledge_subject_destination', {
+            'topic_id': 't1', 'kind': 'fact', 'ref': fact,
+        })['destination']
+        self.assertEqual((destination['page_id'], destination['fact_id']), (page, fact))
 
     def test_sections_page_in_first_use_order_and_filter_current_facts(self):
         wiki = self.make_wiki('Harbor Field Guide')

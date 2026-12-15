@@ -92,7 +92,13 @@ def read(db, message_id):
         "WHERE m.id=?", (message_id,)).fetchone()
     if row is None:
         return None
-    result = json.loads(row[0]).get("result", {})
+    return receipt_basis(row[0], message_id)
+
+
+def receipt_basis(receipt, message_id):
+    if not receipt:
+        return None
+    result = json.loads(receipt).get("result") or {}
     return result.get("reply_basis") if result.get("message_id") == message_id else None
 
 
