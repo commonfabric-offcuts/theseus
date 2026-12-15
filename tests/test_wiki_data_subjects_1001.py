@@ -96,7 +96,7 @@ class DataSubjectCase(ReaderCase):
         root = self.committed(self.post([subject]))["message_id"]
         one = self.committed(self.post([subject], parent=root))["message_id"]
         private = self.committed(self.post([subject], whisper=True, addressees=["agent-b"]))["message_id"]
-        visible = sorted([root, one], reverse=True)
+        visible = [one, root]
         page = self.about(subject, actor="agent-a", limit=1)
         self.assertEqual(page["thread_count"], 1)
         self.assertEqual([item["message_id"] for item in page["items"]], visible[:1])
@@ -113,6 +113,53 @@ class DataSubjectCase(ReaderCase):
         self.committed(self.command("message.retract", target={"message_id": one}))
         self.assertEqual([item["message_id"] for item in self.about(subject, actor="agent-a")["items"]], [root])
         self.assertNotIn("subjects", self.feed()[one])
+
+    def test_cli_reply_without_a_subject_and_its_descendants_appear_once(self):
+        subject = {"kind": "fact", "ref": self.add_fact()}
+        root = self.committed(self.post([subject]))["message_id"]
+        profile = Path(self.temp.name) / "agent-a.json"
+        write_profile(profile, self.path, "test-instance", "agent-a", binding=self.binding)
+        out, err = io.StringIO(), io.StringIO()
+        self.assertEqual(cli.main([
+            "--profile", str(profile), "reply", root, "--without-quote", "Answering the sample question.",
+            "The sample went to the lab.",
+        ], stdout=out, stderr=err), 0, err.getvalue())
+        reply = self.sql("SELECT id FROM messages WHERE reply_to=?", (root,))[0][0]
+        self.assertNotIn("subjects", self.feed()[reply])
+        nested = self.committed(self.post([subject], parent=reply))["message_id"]
+        self.committed(self.post(parent=root, whisper=True, addressees=["agent-b"]))
+        self.committed(self.post())
+
+        first = self.about(subject, actor="agent-a", limit=2)
+        self.assertEqual(first["thread_count"], 1)
+        self.assertEqual([item["message_id"] for item in first["items"]], [nested, reply])
+        older = self.about(subject, actor="agent-a", limit=2, cursor=first["next_cursor"])
+        self.assertEqual([item["message_id"] for item in older["items"]], [root])
+        self.assertIsNone(older["next_cursor"])
+
+    def test_untagged_descendants_follow_the_current_join_and_visibility(self):
+        subject = {"kind": "fact", "ref": self.add_fact()}
+        root = self.committed(self.post([subject]))["message_id"]
+        joined = self.committed(self.post())["message_id"]
+        reply = self.committed(self.post(parent=joined))["message_id"]
+
+        self.committed(self.command("stack.join", {"into": root},
+                                    {"message_id": joined}, {"join_revision": 0}))
+        result = self.about(subject)
+        self.assertEqual(result["thread_count"], 1)
+        self.assertEqual([item["message_id"] for item in result["items"]], [reply, joined, root])
+
+        self.committed(self.command("message.edit_open", {"holder": "h-laptop"}, {"message_id": reply}))
+        self.assertEqual([item["message_id"] for item in self.about(subject, actor="agent-a")["items"]],
+                         [joined, root])
+        self.assertEqual([item["message_id"] for item in self.about(subject)["items"]], [reply, joined, root])
+        self.committed(self.command("message.edit_close", {"holder": "h-laptop"}, {"message_id": reply}))
+        self.committed(self.command("message.retract", target={"message_id": reply}))
+        self.assertEqual([item["message_id"] for item in self.about(subject)["items"]], [joined, root])
+
+        self.committed(self.command("stack.join", {"into": None},
+                                    {"message_id": joined}, {"join_revision": 1}))
+        self.assertEqual([item["message_id"] for item in self.about(subject)["items"]], [root])
 
     def test_keeper_reads_the_page_and_wiki_names_and_ids_in_the_cli(self):
         wiki = self.committed(self.command("wiki.create", {
@@ -148,6 +195,35 @@ class DataSubjectCase(ReaderCase):
             self.rejected(self.about(target, actor="other-reader"), "FORBIDDEN")
             self.rejected(self.post([target], actor="other-reader", parent=root), "FORBIDDEN")
         self.assertEqual(self.public_state(), before)
+
+    def test_prepared_fact_reply_keeps_its_own_draft_and_subject(self):
+        fact = self.add_fact()
+        source = {"kind": "fact", "id": fact}
+        self.committed(self.command("draft.save", {
+            "source_ref": source, "topic_id": "t1", "generation": "data-generation", "body": "About the sample",
+        }, {"draft_id": "data-draft"}, {"draft_revision": 0}))
+        view = self.store.view("owner", "editor_state", {"source_ref": source, "topic_id": "t1"})
+        self.assertEqual(view["draft"]["body"], "About the sample")
+        ordinary = self.store.view("owner", "editor_state", {"source_ref": {"kind": "topic", "id": "t1"}, "topic_id": "t1"})
+        self.assertIsNone(ordinary["draft"])
+        self.committed(self.command("submission.prepare", {
+            "draft_id": "data-draft", "submission_id": "data-frozen", "send_operation_id": "data-send",
+        }, {"topic_id": "t1"}, {"draft_revision": 1}))
+        envelope = self.envelope("message.send", {"topic_id": "t1"}, {"submission_id": "data-frozen"}, op="data-send")
+        result = self.committed(self.store.command("owner", envelope))
+        self.assertEqual(self.committed(self.store.command("owner", envelope)), result)
+        message = self.feed()[result["message_id"]]
+        subject = {"kind": "fact", "ref": fact}
+        self.assertEqual(message["subjects"], [{**subject, "title": "Allergies"}])
+        self.assertEqual(self.about(subject)["thread_count"], 1)
+
+    def test_data_draft_rejects_the_topic_composers_wiki_page_subject(self):
+        fact = self.add_fact()
+        self.rejected(self.command("draft.save", {
+            "source_ref": {"kind": "fact", "id": fact}, "topic_id": "t1",
+            "generation": "data-generation", "body": "About the sample",
+            "wiki_subject": {"wiki_id": "wiki-fixture", "page_id": "page-fixture"},
+        }, {"draft_id": "mixed-data-draft"}, {"draft_revision": 0}), "INVALID_ARGUMENT")
 
     def test_mixed_subjects_use_their_own_indexes_and_share_the_cap(self):
         page = self.committed(self.command("knowledge.page_create", {"name": "Sam Rivera", "kind": "Person"},
@@ -335,7 +411,11 @@ class DataSubjectCase(ReaderCase):
                 steps = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + sql)]
                 self.assertTrue(any("SEARCH s USING COVERING INDEX message_data_subject_ref" in step for step in steps),
                                 steps)
-                if "AND s.message_id<" in sql:
-                    self.assertTrue(any("AND message_id<?)" in step for step in steps), steps)
+                if "WITH RECURSIVE members" in sql:
+                    self.assertTrue(any("SEARCH m USING INDEX stack_replies" in step
+                                        or "SEARCH m USING INDEX message_reply_links" in step for step in steps), steps)
+                    self.assertTrue(any("SEARCH a USING INDEX stack_joins" in step for step in steps), steps)
+                    self.assertFalse(any(step.startswith("SCAN ") and step.split()[1] not in {"p", "member"}
+                                         for step in steps), steps)
         finally:
             db.close()

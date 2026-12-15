@@ -14,15 +14,23 @@
 export class PressHold {
   constructor(doc = document) {
     this.down = false;
+    this.target = null;
     // The waiting repaints by name, so a run of the same one during a press shows once.
     this.waiting = new Map();
     // Those waiting for the press and its click to be over (over()).
     this.overs = [];
-    doc.addEventListener('pointerdown', event => { if (event.isPrimary && event.button === 0) this.down = true; }, true);
+    doc.addEventListener('pointerdown', event => {
+      if (event.isPrimary && event.button === 0) this.down = true;
+      if (this.down) this.target ??= event.target;
+    }, true);
     const end = () => this.end();
     for (const name of ['pointerup', 'pointercancel', 'contextmenu']) doc.addEventListener(name, end, true);
     doc.defaultView.addEventListener('blur', end);
   }
+  within(host) {
+    return this.down && host.contains(this.target);
+  }
+
   // Runs paint now, or once the press held down ends.
   after(name, paint) {
     if (this.down) this.waiting.set(name, paint); else paint();
@@ -40,6 +48,7 @@ export class PressHold {
   }
   end() {
     this.down = false;
+    this.target = null;
     const waiting = [...this.waiting.values()], overs = this.overs;
     this.waiting.clear(); this.overs = [];
     for (const paint of waiting) paint();

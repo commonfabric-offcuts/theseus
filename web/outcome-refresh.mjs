@@ -36,8 +36,8 @@ export function outcomeInvalidation(workspace, actor) {
 }
 
 export class OutcomeChanges {
-  constructor({ api, bootstrap, workspaceId, current = () => true, outcomesKey = null, onMemoryStars = null }) {
-    Object.assign(this, { api, bootstrap, current, onMemoryStars });
+  constructor({ api, bootstrap, workspaceId, current = () => true, outcomesKey = null, onMemoryStars = null, onActorChanges = null }) {
+    Object.assign(this, { api, bootstrap, current, onMemoryStars, onActorChanges });
     this.scopes = [{ kind: 'workspace', id: workspaceId }, { kind: 'actor', id: bootstrap.actor }];
     this.cursors = null; this.listeners = new Set();
     this.outlineReturn = false; this.initialized = false;
@@ -67,7 +67,10 @@ export class OutcomeChanges {
     if (!this.cursors) {
       const reconnecting = this.initialized;
       await this.baseline();
-      if (reconnecting) void this.onMemoryStars?.(null);
+      if (reconnecting) {
+        void this.onMemoryStars?.(null);
+        this.onActorChanges?.(null);
+      }
       return { dirty: outcomeReads(), accept() {} };
     }
     const cursors = [], items = [], outcomesKey = this.outcomesKey;
@@ -88,6 +91,7 @@ export class OutcomeChanges {
     const workspaceItems = (items[0] ?? []).filter(i => i?.resource_kind === 'workspace');
     const memoryStars = memoryStarVersions([...(items[1] ?? []), ...workspaceItems]);
     if (hasActorPageSignals(memoryStars)) void this.onMemoryStars?.(memoryStars);
+    if (items[1]?.length) this.onActorChanges?.(items[1]);
     const dirty = outcomeInvalidation(...items);
     if (outcomesKey !== this.readOutcomesKey) dirty.add('outcomes');
     return { dirty, accept: () => { if (this.current()) { this.cursors = cursors; this.readOutcomesKey = outcomesKey; } } };

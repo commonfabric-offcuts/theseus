@@ -2,11 +2,27 @@ import { attemptOf } from './api.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { routeHref } from './topic-navigation.mjs';
 import { newPageCount, newPageSuffix } from './wiki-proposal-count.mjs';
+import { WikiSuggestions } from './wiki-suggestions.mjs';
 
 const LIMIT = 25;
 const amount = (count, word) => count.toLocaleString() + ' ' + word + (count === 1 ? '' : 's');
 const selection = fact => ({ fact_id: fact.fact_id, fact_revision: fact.fact_revision });
-const queueState = () => ({ groups: new Map(), count: null, cursor: null });
+const queueState = () => ({ groups: new Map(), count: null, cursor: null, loadedPages: 0, requestedPages: 1,
+  loadingMore: false });
+
+export function proposalWords(fact, value = fact.words) {
+  if (fact.kind === 'question') return 'Question · ' + value;
+  if (fact.kind === 'move') {
+    const from = [fact.move?.from?.page_title, fact.move?.from?.section].filter(Boolean).join(' › ');
+    return (from ? 'Move from ' + from + ' · ' : 'Move · ') + value;
+  }
+  return value;
+}
+
+export function proposalNotebookHref({ source, topic_id: topicId }) {
+  if (source?.kind !== 'page' || !source.revision) return null;
+  return routeHref({ kind: 'topic', id: topicId, page: source.ref, revision: String(source.revision) });
+}
 
 export class WikiProposed {
   constructor(options) {
@@ -15,10 +31,26 @@ export class WikiProposed {
     this.selected = new Map();
     this.proposed = queueState();
     this.aside = queueState();
-    this.tonight = !options.showSetAside && !options.offerPage;
+    this.tonight = !options.showSetAside && !options.offerPage && !options.table;
     this.asideOpen = Boolean(options.showSetAside);
 
-    const heading = this.offerPage
+    this.status = this.node('p', 'knowledge-status');
+    this.status.setAttribute('role', 'status');
+    this.list = this.node('div', 'wiki-proposal-list');
+    this.more = this.button('More proposals', () => this.load(this.proposed, false, true));
+    this.retryRead = this.button('Retry proposals', () => this.load(this.proposed));
+    this.retry = this.button('Retry same change', () => this.save());
+    if (this.table) {
+      this.tablePanel = options.tablePanel({
+        host: this.host, status: this.status, list: this.list, more: this.more,
+        retryRead: this.retryRead, retry: this.retry, limit: LIMIT,
+        add: (facts, title) => this.start('record', facts.map(selection), title),
+      });
+      this.updateControls();
+      return;
+    }
+
+    const heading = this.heading = this.offerPage
       ? this.node('h3', 'knowledge-small-caps', this.keeperName ? this.keeperName + '’s offer' : 'Wiki offer')
       : this.node('h2', 'wiki-page-title', 'Proposed');
     heading.tabIndex = -1;
@@ -27,15 +59,9 @@ export class WikiProposed {
     filter.setAttribute('role', 'group');
     filter.setAttribute('aria-label', 'Proposal time');
     filter.append(...this.filters);
-    this.status = this.node('p', 'knowledge-status');
-    this.status.setAttribute('role', 'status');
-    this.list = this.node('div', 'wiki-proposal-list');
-    this.more = this.button('More proposals', () => this.load(this.proposed, false, true));
-    this.retryRead = this.button('Retry proposals', () => this.load(this.proposed));
     this.record = this.button('Record selected', () => this.start('record'));
     this.dismiss = this.button('Dismiss', () => this.start('dismiss'));
-    this.retry = this.button('Retry same change', () => this.save());
-    const actions = this.node('div', 'wiki-proposal-actions');
+    const actions = this.actionBar = this.node('div', 'wiki-proposal-actions');
     if (this.offerPage) {
       this.defer = this.button('Not now', this.notNow);
       this.record.classList.add('wiki-offer-record');
@@ -55,11 +81,12 @@ export class WikiProposed {
     this.asidePanel.append(this.asideStatus, this.asideList, this.moreAside, this.retryAside);
     const root = this.node('section', this.offerPage ? 'wiki-page-offer' : 'wiki-proposal-queue');
     if (this.offerPage) root.append(heading, this.status, this.list, this.more, this.retryRead, actions);
-    else root.append(this.node('p', 'knowledge-small-caps', 'Wiki'), heading,
-      this.node('p', 'wiki-proposal-intro',
-        (this.keeperName ? this.keeperName + ' finds facts in dossiers and in topics they follow.'
-          : 'Facts found in dossiers and followed topics.') + ' Nothing joins a page until you tick it.'),
-      filter, this.status, this.list, this.more, this.retryRead, this.asideToggle, this.asidePanel, actions);
+    else {
+      this.intro = this.node('p', 'wiki-proposal-intro');
+      this.suggestions = new WikiSuggestions(this);
+      root.append(this.node('p', 'knowledge-small-caps', 'Wiki'), heading, this.intro, this.suggestions.root,
+        filter, this.status, this.list, this.more, this.retryRead, this.asideToggle, this.asidePanel, actions);
+    }
     this.host.replaceChildren(root);
     this.updateControls();
     if (!this.offerPage) heading.focus({ preventScroll: true });
@@ -80,6 +107,7 @@ export class WikiProposed {
   }
 
   dispose() {
+    this.suggestions?.dispose();
     this.proposed.controller?.abort();
     this.aside.controller?.abort();
   }
@@ -87,11 +115,17 @@ export class WikiProposed {
   async open() {
     const attempt = this.pendingActions.get(this.pendingKey);
     if (attempt?.flight || attempt?.terminal) void this.save();
+    const suggestion = this.suggestions && this.pendingActions.get(this.suggestions.id);
+    if (suggestion?.flight) void this.suggestions.save(suggestion);
     await this.refresh();
   }
 
   refresh() {
-    return this.offerPage ? this.load(this.proposed) : Promise.all([this.load(this.proposed), this.load(this.aside, true)]);
+    if (this.offerPage || this.table) return this.load(this.proposed);
+    const words = (this.keeperName ? 'Facts ' + this.keeperName + ' found in dossiers and in topics they follow. '
+      : 'Facts offered for this Wiki. ') + 'Nothing joins a page until you tick it.';
+    if (this.intro.textContent !== words) this.intro.textContent = words;
+    return Promise.all([this.load(this.proposed), this.load(this.aside, true), this.suggestions.load()]);
   }
 
   filter(tonight) {
@@ -103,27 +137,52 @@ export class WikiProposed {
     void this.load(this.proposed);
   }
 
+  async readPage(cursor, setAside, signal, current) {
+    const answer = await this.read('knowledge_proposed', {
+      wiki_id: this.wikiId, include_labels: true, limit: LIMIT,
+      ...(this.table ? { table: this.table } : this.offerPage ? { request_page_id: this.offerPage } :
+        setAside ? { set_aside: true } : { tonight: this.tonight }),
+      ...(cursor ? { cursor } : {}),
+    }, signal, current);
+    if (answer.wiki_id !== this.wikiId || answer.partial || this.offerPage && answer.request_page_id !== this.offerPage ||
+        this.table && (answer.table?.page_id !== this.table.page_id || answer.table.section !== this.table.section)) {
+      throw Error('Couldn’t read the Wiki proposals.');
+    }
+    return answer;
+  }
+
   async load(queue, setAside = false, more = false) {
     queue.controller?.abort();
     const controller = queue.controller = new AbortController();
     const current = () => this.current() && !controller.signal.aborted;
-    const cursor = more ? queue.cursor : null;
+    const requested = more ? queue.cursor : null;
+    // A held More press can reach us during a refresh. Keep its requested depth
+    // and replay from the first page so a replaced proposal cannot leave a gap.
+    const cursor = this.table && (queue.loading || queue.error) ? null : requested;
+    let pages = cursor ? queue.loadedPages + 1 : 1;
+    if (this.table && requested) queue.requestedPages = Math.max(queue.requestedPages, queue.loadedPages + 1);
     queue.loading = true;
+    if (this.table) queue.loadingMore ||= more;
     queue.error = null;
-    this.updateControls();
+    if (!this.table || !this.pressHold?.within(this.host)) this.updateControls();
     try {
-      const answer = await this.read('knowledge_proposed', {
-        wiki_id: this.wikiId, include_labels: true, limit: LIMIT,
-        ...(this.offerPage ? { request_page_id: this.offerPage } :
-          setAside ? { set_aside: true } : { tonight: this.tonight }),
-        ...(cursor ? { cursor } : {}),
-      }, controller.signal, current);
+      let answer = await this.readPage(cursor, setAside, controller.signal, current);
       if (!current()) return;
-      if (answer.wiki_id !== this.wikiId || answer.partial || this.offerPage && answer.request_page_id !== this.offerPage) {
-        throw Error('Couldn’t read the Wiki proposals.');
+      const groups = [...answer.groups];
+      if (this.table && !cursor) {
+        // Retain any More press that a refresh interrupted before its read finished.
+        while (pages < queue.requestedPages && answer.next_cursor) {
+          answer = await this.readPage(answer.next_cursor, setAside, controller.signal, current);
+          if (!current()) return;
+          groups.push(...answer.groups);
+          pages += 1;
+        }
       }
+      while (this.table && this.pressHold?.within(this.host)) await this.pressHold.over();
+      if (!current()) return;
+      queue.loadedPages = pages;
       if (!cursor) queue.groups.clear();
-      for (const group of answer.groups) {
+      for (const group of groups) {
         const key = group.notebook ? JSON.stringify([group.notebook.ref, group.notebook.revision]) : group.dossier_id;
         const previous = queue.groups.get(key)?.facts ?? [];
         const facts = new Map(previous.map(fact => [fact.fact_id, fact]));
@@ -131,6 +190,7 @@ export class WikiProposed {
         queue.groups.set(key, { ...group, facts: [...facts.values()] });
       }
       queue.count = answer.count;
+      queue.newPageCount = answer.new_page_count;
       queue.cursor = answer.next_cursor;
       if (setAside && queue.count === 0) this.asideOpen = false;
       if (!setAside) {
@@ -148,10 +208,15 @@ export class WikiProposed {
       }
       this.paint(setAside);
     } catch (error) {
+      const forbidden = error.details?.error?.code === 'FORBIDDEN';
+      // A transient error can shift the button under a press when its text wraps.
+      while (!forbidden && current() && this.table && this.pressHold?.within(this.host)) await this.pressHold.over();
       if (!current()) return;
       queue.error = error.message || 'Couldn’t read the Wiki proposals.';
-      if (error.details?.error?.code === 'FORBIDDEN') {
+      if (forbidden) {
         queue.groups.clear();
+        queue.loadedPages = 0;
+        queue.requestedPages = 1;
         queue.cursor = null;
         if (!setAside) this.selected.clear();
         this.paint(setAside);
@@ -159,6 +224,7 @@ export class WikiProposed {
     } finally {
       if (current()) {
         queue.loading = false;
+        queue.loadingMore = false;
         this.updateControls();
       }
     }
@@ -170,6 +236,10 @@ export class WikiProposed {
     const snapshot = JSON.stringify([...queue.groups.values()]);
     if (queue.snapshot === snapshot) return;
     queue.snapshot = snapshot;
+    if (this.tablePanel) {
+      this.tablePanel.paint(queue.groups);
+      return;
+    }
     const focusKey = list.contains(this.doc.activeElement) && this.doc.activeElement.dataset.proposalFocus;
     const groups = [...queue.groups.values()].flatMap(group => {
       const section = this.node('section', 'wiki-proposal-group');
@@ -200,12 +270,7 @@ export class WikiProposed {
     const newPage = fact.page_id == null ? fact.new_page : null;
     const pageName = newPage ? 'New page · ' + newPage.name : fact.page_title || 'No page yet';
     const destination = [pageName, fact.section].filter(Boolean).join(' › ');
-    const words = this.node('span', 'wiki-proposal-words', fact.words);
-    if (fact.kind === 'question') words.prepend('Question · ');
-    if (fact.kind === 'move') {
-      const from = [fact.move?.from?.page_title, fact.move?.from?.section].filter(Boolean).join(' › ');
-      words.prepend(from ? 'Move from ' + from + ' · ' : 'Move · ');
-    }
+    const words = this.node('span', 'wiki-proposal-words', proposalWords(fact));
     if (this.offerPage) {
       const page = fact.page_title || fact.new_page?.name || 'No page yet';
       const place = [page, fact.field].filter(Boolean).join(' · ');
@@ -214,12 +279,16 @@ export class WikiProposed {
       copy.append(this.node('span', 'knowledge-small-caps wiki-proposal-destination', place), ' ', words);
       if (!fact.page_id && fact.new_page) copy.append(this.node('span', 'knowledge-small-caps', ' · new page'));
     } else copy.append(this.node('span', 'knowledge-small-caps wiki-proposal-destination', destination), ' ', words);
+    if (fact.answers?.words) {
+      copy.append(this.node('span', 'wiki-proposal-answer', 'Answers: ' + fact.answers.words));
+    }
     const evidence = this.node('div', 'wiki-proposal-evidence');
     const why = setAside ? fact.aside_reason : fact.why;
     if (why) evidence.append(this.node('span', 'wiki-proposal-why', why));
-    if (fact.source?.kind === 'page' && fact.source.revision) {
+    const notebookHref = proposalNotebookHref(fact);
+    if (notebookHref) {
       const source = this.node('a', 'knowledge-link', 'from this page ↗');
-      source.href = routeHref({ kind: 'topic', id: fact.topic_id, page: fact.source.ref, revision: String(fact.source.revision) });
+      source.href = notebookHref;
       evidence.append(source);
     } else if (fact.source?.kind === 'message') {
       if (fact.topic_id === this.topicId) {
@@ -264,6 +333,11 @@ export class WikiProposed {
   updateControls() {
     const selected = this.selected.size;
     const pending = this.pendingActions.get(this.pendingKey);
+    const saving = this.saving || Boolean(pending?.flight);
+    if (this.tablePanel) {
+      this.tablePanel.update(this.proposed, pending, saving, this.feedback);
+      return;
+    }
     const locked = Boolean(pending);
     if (this.offerPage) {
       this.host.hidden = !this.proposed.count && !this.proposed.error && !pending;
@@ -276,13 +350,14 @@ export class WikiProposed {
       button.disabled = locked;
     });
     this.record.disabled = this.dismiss.disabled = locked || !selected;
+    // With nothing to tick, the bar would only cover the page on a phone.
+    if (!this.offerPage) this.actionBar.hidden = this.proposed.count === 0 && !locked;
     this.more.hidden = !this.proposed.cursor;
     this.more.disabled = this.proposed.loading;
     this.moreAside.hidden = !this.aside.cursor;
     this.moreAside.disabled = this.aside.loading;
     this.retryRead.hidden = !this.proposed.error;
     this.retryAside.hidden = !this.aside.error;
-    const saving = this.saving || Boolean(pending?.flight);
     this.retry.hidden = !pending || saving;
     const setAside = this.aside.count;
     this.asideToggle.hidden = !setAside && !this.aside.error;
@@ -298,7 +373,9 @@ export class WikiProposed {
       : 'The change was not confirmed. Retry the same request.';
     this.status.textContent = pending ? (saving ? 'Saving…' : unconfirmed)
       : this.feedback || this.proposed.error || (this.proposed.loading && this.proposed.count === null ? 'Reading proposals…'
-        : this.proposed.count === 0 ? (this.tonight ? 'Nothing new tonight.' : 'No proposals.') : '');
+        : this.proposed.count !== 0 ? ''
+          : this.hasSuggestions ? (this.tonight ? 'No facts to review tonight.' : 'No facts to review.')
+            : (this.tonight ? 'Nothing new tonight.' : 'No proposals.'));
     for (const checkbox of this.list.querySelectorAll('input')) {
       checkbox.checked = this.selected.has(checkbox.value);
       checkbox.disabled = locked || (selected >= LIMIT && !checkbox.checked);
@@ -315,12 +392,12 @@ export class WikiProposed {
     });
   }
 
-  start(kind, facts = [...this.selected.values()]) {
+  start(kind, facts = [...this.selected.values()], title) {
     if (!this.current() || !facts.length || this.pendingActions.has(this.pendingKey)) return;
     const requests = kind === 'record' ? [this.command('record_proposed', { facts })] :
       facts.map(fact => kind === 'dismiss' ? this.command('dismiss_proposed', { reason: 'dismissed' }, fact)
         : this.command('keep_set_aside', {}, fact));
-    this.pendingActions.set(this.pendingKey, { requests, kind, completed: 0, results: [] });
+    this.pendingActions.set(this.pendingKey, { requests, kind, title, completed: 0, results: [] });
     void this.save();
   }
 
@@ -364,14 +441,18 @@ export class WikiProposed {
       this.pendingActions.delete(this.pendingKey);
       this.selected.clear();
       if (attempt.terminal.status === 'rejected') {
-        this.feedback = attempt.terminal.error?.message || 'Theseus refused the change.';
+        const error = attempt.terminal.error;
+        this.feedback = this.table && error?.code === 'FIELD_OCCUPIED'
+          ? 'Two values were offered for one field. Choose one in Proposed.'
+          : error?.message || 'Theseus refused the change.';
         if (!this.current() && this.wikiCurrent()) this.notice(this.feedback);
       }
       if (attempt.completed && this.wikiCurrent()) {
         if (attempt.kind === 'record') {
           const result = attempt.results[0];
           const count = (result?.facts?.length ?? 0) + (result?.moved?.length ?? 0);
-          this.undoNotice('Recorded', count, [this.command('record_undo', {}, null, attempt.requests[0].operation_id)]);
+          this.undoNotice('Recorded', count, [this.command('record_undo', {}, null, attempt.requests[0].operation_id)],
+            attempt.title);
         } else if (attempt.kind === 'dismiss') {
           const requests = attempt.results.map(result => this.command('keep_set_aside', {}, result));
           this.undoNotice('Dismissed', attempt.completed, requests);
@@ -384,7 +465,7 @@ export class WikiProposed {
     if (this.current()) this.updateControls();
   }
 
-  undoNotice(verb, count, requests) {
+  undoNotice(verb, count, requests, title) {
     const attempt = { requests, completed: 0, results: [] };
     const undo = async () => {
       const receipt = await this.run(attempt);
@@ -401,12 +482,13 @@ export class WikiProposed {
         }
       }
     };
-    this.notice(verb + ' ' + amount(count, 'fact'), undo);
+    this.notice(verb + ' ' + amount(count, 'fact') + (title ? ' for “' + title + '”' : ''), undo, 'Undo', title);
   }
 
-  notice(words, undo, label = 'Undo') {
-    showDossierUndo(this.doc, words, undo, undefined, label, {
-      ...(this.offerPage ? { duration: 6000 } : {}),
+  notice(words, undo, label = 'Undo', title) {
+    showDossierUndo(this.doc, words, undo, title, label, {
+      ...(this.offerPage || this.table ? { duration: 6000 } : {}),
+      ...(this.table ? { stack: 'card-reply-undo-tray' } : {}),
       onNotice: notice => notice.classList.add('wiki-proposal-notice'),
     });
   }

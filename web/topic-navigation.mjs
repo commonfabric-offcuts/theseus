@@ -8,6 +8,7 @@ import { activeAskFor, paintState, paintWork, stateTitle, waitingQuestion, waits
 import { arrangeItems, book, levelScope, orderOf, placeLevel, rowKey, scopeOf } from './outline-order.mjs';
 import { menuRouteHash, menuRouteRead, menuRouteValid } from './menu-route.mjs';
 import { oldestFirst, presses } from './waiting-questions.mjs';
+import { unreached } from './api.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 
 const validId = id => typeof id === 'string' && id.length > 0 && [...id].length <= 200 && !/[\x00-\x1f]/.test(id);
@@ -699,6 +700,8 @@ export class TopicRail {
       // Exhaust this list before choosing from a later one or falling back
       // to the outcome. The same bounded pages supply the rail's More rows.
       if (!list.pages.started || list.pages.next !== null) return { more: list };
+      if (list.name === 'active' && this.outline && hasUnread(this.pages.conversation))
+        return { topic: this.pages.conversation };
     }
     return {};
   }
@@ -726,7 +729,7 @@ export class TopicRail {
     // where the list read last puts it.
     const owner = new Map();
     for (const list of this.lists) for (const item of list.pages.items) {
-      if (list.moved?.has(item.id)) continue;
+      if (list.moved?.has(item.id) || this.outline && item.kind === 'conversation') continue;
       const held = owner.get(item.id);
       if (!held || list.pages.readAt > held.pages.readAt) owner.set(item.id, list);
     }
@@ -789,7 +792,15 @@ export class TopicRail {
       const items = list.pages.items, held = groups && !list.details.open ? items.filter(item => item.id === this.pages.current?.id).length : items.length;
       const count = Math.max(groups ? groups[list.name] : 0, held);
       list.details.hidden = this.denied || count === 0;
-      list.label.textContent = `${list.name === 'done' ? 'Done' : 'Archived'} (${count})`;
+      const title = list.name === 'done' ? 'Done' : 'Archived';
+      list.label.textContent = `${title} (${count})`;
+      if (list.control) {
+        list.control.hidden = list.details.hidden;
+        list.control.setAttribute('aria-label', `${title}, ${count} ${count === 1 ? 'topic' : 'topics'}`);
+        list.control.setAttribute('aria-expanded', String(list.details.open));
+        list.badge.textContent = count;
+        list.badge.hidden = false;
+      }
       // A local reveal can show the current topic before the first read.
       // More starts that read when the group may hold additional topics.
       const unstarted = list.details.open && !list.pages.started && (!groups || count > held);
@@ -915,8 +926,9 @@ export class TopicRail {
         if (this.isDenied(error)) { this.denied = true; this.paint(asked); }
         this.failedMore = target && !first && !this.denied ? target : false;
         this.message.textContent = this.denied ? 'Workspace topics are unavailable. Retry to check access.' : error.message + ' Retry topics.';
-        this.message.hidden = false; this.retry.hidden = false;
-        if (this.lists.some(list => list.more === focused) && focused.hidden) this.retry.focus();
+        const covered = unreached(error) && this.host.ownerDocument.documentElement.hasAttribute('data-reconnecting');
+        this.message.hidden = this.retry.hidden = covered;
+        if (!covered && this.lists.some(list => list.more === focused) && focused.hidden) this.retry.focus();
         return false;
       }).finally(() => {
         this.loading = null;

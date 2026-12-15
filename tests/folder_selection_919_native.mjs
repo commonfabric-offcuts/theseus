@@ -4,13 +4,14 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
 
-const { chromium } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
+const { chromium, webkit } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
+const engine = process.env.AIM_ENGINE ?? 'chromium';
 const out = process.argv[2];
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
   '--teardown-observations', out + '/teardown.jsonl']);
 const { control, exit, errors } = fixtureControl(fixture);
-const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+const report = { engine, head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
   commands: [], operationReads: [], errors: [] };
 const saved = reply => {
   assert.equal(reply.status, 'committed', JSON.stringify(reply));
@@ -29,10 +30,10 @@ try {
   const dest = (await folder('folder.create', { name: 'Destination' })).folder;
   await folder('folder.place', { topic_ids: [topics[1].id], dest: dest.id, mode: 'alias' });
 
-  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
   page.setDefaultTimeout(9000);
-  page.on('pageerror', error => report.errors.push(error.stack));
+  page.on('pageerror', error => report.errors.push(error.stack ?? error.message));
   page.on('request', request => {
     if (request.url().endsWith('/api/command')) {
       const { kind, args, target, operation_id } = request.postDataJSON();
@@ -76,12 +77,19 @@ try {
   const disclosure = page.locator('#outline .ol-outcome[data-workspace-id=w1] .ol-disclosure');
   if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
   await head(home.id).click();
-  await head(dest.id).click();
+  // Opening a folder moves the one below it.
   await rows(home.id).nth(2).waitFor();
+  await head(dest.id).click();
+  await link(dest.id, 'range-middle').waitFor();
 
-  await rows(home.id).first().click({ modifiers: ['Meta'] });
-  assert.equal(await bar.locator('strong').textContent(), '2 selected');
-  await rows(home.id).last().click({ modifiers: ['Shift'] });
+  const open = link(home.id, 'range-start');
+  const clicked = link(home.id, 'range-end');
+  await open.and(page.locator('[aria-current=page]')).waitFor();
+  await clicked.click({ modifiers: ['Meta'] });
+  assert.equal(await bar.locator('strong').textContent(), '1 selected');
+  assert.equal(await clicked.getAttribute('aria-selected'), 'true');
+  assert.equal(await open.getAttribute('aria-selected'), null);
+  await open.click({ modifiers: ['Shift'] });
   assert.equal(await bar.locator('strong').textContent(), '3 selected');
   assert.equal(await rows(home.id).evaluateAll(nodes => nodes.filter(node => node.getAttribute('aria-selected') === 'true').length), 3);
   assert.equal(await link(dest.id, 'range-middle').getAttribute('aria-selected'), 'true');
@@ -124,7 +132,7 @@ try {
 
   const current = new URL(page.url()).searchParams.get('topic');
   await rows(home.id).first().click({ modifiers: ['Meta'] });
-  assert.equal(await bar.locator('strong').textContent(), '2 selected');
+  assert.equal(await bar.locator('strong').textContent(), '1 selected');
   await link(home.id, 'range-middle').click();
   await bar.waitFor({ state: 'hidden' });
   assert.equal(new URL(page.url()).searchParams.get('topic'), current);
@@ -135,7 +143,7 @@ try {
   await page.locator('body[data-ready=true]').waitFor();
 
   await rows(home.id).first().click({ modifiers: ['Meta'] });
-  assert.equal(await bar.locator('strong').textContent(), '2 selected');
+  assert.equal(await bar.locator('strong').textContent(), '1 selected');
   await rows(home.id).last().click({ modifiers: ['Shift'] });
   await pick('Move', dest.id);
   await undo.waitFor();
@@ -203,6 +211,8 @@ try {
   const clipped = await view('workspace_topics', rootArgs);
   await control({ method: 'read_fault', name: 'workspace_topics', args_match: rootArgs, status: 200,
     body: { ...clipped, folders: undefined, folders_truncated: true }, count: 20 });
+  // Let the outgoing document finish its background reads before reloading.
+  await page.waitForLoadState('networkidle');
   await page.reload();
   await page.locator('body[data-ready=true]').waitFor();
   const flatTopic = page.locator('#outline .ol-topic-list a[data-topic-id="range-middle"]');
