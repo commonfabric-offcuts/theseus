@@ -39,7 +39,7 @@ try {
     let previous;
     for (let index = 0; index < 4; index++) previous = await post(
       'Reply ' + index + '. ' + 'The crew reads the board first. '.repeat(width < 500 ? 4 : 6), root, Boolean(below));
-    const height = mode === 'typing' ? 1450 : 1150;
+    const height = mode === 'typing' || mode === 'batch' ? 1450 : 1150;
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: width < 500,
       reducedMotion: 'reduce' });
     const page = await context.newPage();
@@ -76,7 +76,10 @@ try {
       await page.waitForTimeout(500);
       const before = await look();
       assert.equal(before.record, false, 'the fixture starts with the previous reply in the feed');
-      if (mode === 'batch') await context.setOffline(true);
+      if (mode === 'batch') {
+        assert.ok(before.previous >= 0 && before.previous < height, 'the batch fixture keeps its earlier reply visible');
+        await context.setOffline(true);
+      }
       const arrival = await post('A new reply. ' + 'The plan holds. '.repeat(8), root);
       if (mode === 'batch') {
         await post('A separate report. ' + 'The ferry leaves here. '.repeat(30));
