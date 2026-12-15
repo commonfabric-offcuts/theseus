@@ -978,8 +978,6 @@ def take_backup(config, destination, verify, candidate=None, *, database=None, e
             "try:\n"
             + ''.join('    ' + line for line in copy.splitlines(keepends=True)) +
             "except (ProfileError, StoreError) as error:\n"
-            "    if r is not None:\n"
-            "        backup.discard(r['bundle_path'], r['bundle_identity'])\n"
             "    code = getattr(error, 'code', None)\n"
             "    actual = (getattr(error, 'evidence', None) or {}).get('phase')\n"
             "    if isinstance(error, AuthorityError):\n"
@@ -988,10 +986,16 @@ def take_backup(config, destination, verify, candidate=None, *, database=None, e
             "        phase = actual\n"
             "    elif phase == 'copying' and code == 'DATABASE_BUSY':\n"
             "        phase = 'sqlite_wait_or_copying'\n"  # An older live worker does not report this boundary.
-            "    if code == 'DATABASE_BUSY' and getattr(error, 'retryable', False):\n"
+            "    busy = code == 'DATABASE_BUSY' and getattr(error, 'retryable', False)\n"
+            # A retry can time out during cleanup. Publish any refusal before
+            # cleanup so the parent cannot mistake it for an exhausted busy retry.
+            "    if not busy:\n"
+            "        print(json.dumps({'error': code or 'BACKUP_UNCONFIRMED', 'phase': phase}), flush=True)\n"
+            "    if r is not None:\n"
+            "        backup.discard(r['bundle_path'], r['bundle_identity'])\n"
+            "    if busy:\n"
             "        print(json.dumps({'skip': code, 'phase': phase}))\n"
             "        sys.exit(0)\n"
-            "    print(json.dumps({'error': code or 'BACKUP_UNCONFIRMED', 'phase': phase}), flush=True)\n"
             "    raise\n")
     script += "print(json.dumps(r, default=str))"
     return run([config.python, '-I', '-B', '-c',
@@ -1032,6 +1036,7 @@ def backup_process_detail(output):
 
 def check_online_attempt(config, path, verify, candidate, profile, destination, evidence, attempts, timeout=None):
     started = time.monotonic()
+    timed_out_phase = None
     try:
         options = {'candidate': candidate, 'database': profile.db_path, 'expected_profile': profile}
         if timeout is not None:
@@ -1043,22 +1048,24 @@ def check_online_attempt(config, path, verify, candidate, profile, destination, 
         stderr = error.stderr or ''
         if isinstance(stderr, bytes):
             stderr = stderr.decode(errors='replace')
-        phase = 'copying' if 'online backup phase: copying' in stderr.splitlines() else 'profile_binding'
+        timed_out_phase = ('copying' if 'online backup phase: copying' in stderr.splitlines()
+                           else 'profile_binding')
         detail = backup_process_detail(error.stdout)
         output = error.stdout or ''
         if isinstance(output, bytes):
             output = output.decode(errors='replace')
         probe = subprocess.CompletedProcess(error.cmd, None, output, stderr)
-        if not detail or detail.get('skip') == 'DATABASE_BUSY':
+        if set(detail) in ({'skip'}, {'skip', 'phase'}) and detail.get('skip') == 'DATABASE_BUSY':
             attempts.append(dict(number=len(attempts) + 1, elapsed_seconds=time.monotonic() - started,
-                                 phase=detail.get('phase', phase), result='deadline', exit=None))
+                                 phase=detail.get('phase', timed_out_phase), result='deadline', exit=None))
             return probe, {'skip': 'DATABASE_BUSY'}
     except OSError as error:
         probe = subprocess.CompletedProcess([], 1, '', str(error))
     detail = backup_process_detail(probe.stdout)
+    phase = timed_out_phase or ('profile_binding' if detail.get('skip') in
+                                ('schema_change', 'online_backup_unavailable') else 'copying')
     attempt = dict(number=len(attempts) + 1, elapsed_seconds=time.monotonic() - started,
-                   phase=detail.get('phase', 'profile_binding' if detail.get('skip') in
-                                    ('schema_change', 'online_backup_unavailable') else 'copying'),
+                   phase=detail.get('phase', phase),
                    result=detail.get('error', detail.get('skip', 'unconfirmed')), exit=probe.returncode)
     attempts.append(attempt)
     try:
@@ -1101,14 +1108,17 @@ def retry_online_backup(config, destination, verify, candidate, profile, evidenc
         record(evidence, '04-backup', backup_evidence(destination, probe, 'online', 'DATABASE_BUSY',
                                                      snapshot_to_stop_seconds=None, attempts=attempts))
         require(not os.path.lexists(destination), 'the online backup left an occupied destination; nothing was stopped')
-        if deadline - time.monotonic() <= ONLINE_BACKUP_RETRY_PAUSE:
+        # If another busy result would likely outlast the budget, use the
+        # confirmed result rather than starting an attempt we may have to kill.
+        last_attempt_seconds = attempts[-1]['elapsed_seconds']
+        if deadline - time.monotonic() <= ONLINE_BACKUP_RETRY_PAUSE + last_attempt_seconds:
             break
         time.sleep(ONLINE_BACKUP_RETRY_PAUSE)
         try:
             recheck_backup_volume(config, disk)
             with TemporaryDirectory(prefix='.online-backup-', dir=destination.parent) as staging:
                 remaining = deadline - time.monotonic()
-                if remaining <= 0:
+                if remaining <= last_attempt_seconds:
                     break
                 path = Path(staging) / destination.name
                 probe, receipt = check_online_attempt(config, path, verify, candidate, profile,

@@ -389,6 +389,58 @@ class DeployHost938Case(HostCase):
         self.assertTrue(all(attempt['elapsed_seconds'] > 0 for attempt in backup['attempts']))
         self.assertEqual(list((self.instance/'backups').iterdir()), [Path(backup['path'])])
 
+    def test_retry_verification_refusal_survives_cleanup_crossing_the_deadline(self):
+        self.deploy_config = self.deploy_config._replace(release_branch='release/fixture')
+        target = self.candidate()
+        timeouts = []
+
+        def reject_retry(real, argv, kwargs):
+            if '-c' not in argv or 'recovery.backup' not in argv[-1]:
+                return real(argv, **kwargs)
+            timeouts.append(kwargs.get('timeout'))
+            if len(timeouts) == 1:
+                writer = sqlite3.connect(str(self.db), isolation_level=None)
+                try:
+                    writer.execute('BEGIN EXCLUSIVE')
+                    return real(argv, **kwargs)
+                finally:
+                    writer.close()
+            self.assertEqual(len(timeouts), 2, 'the verification refusal triggered a stopped backup')
+            self.assertGreater(timeouts[-1], 0)
+            before_copy = 'r = None\n'
+            self.assertIn(before_copy, argv[-1])
+            faults = (
+                'from pathlib import Path\n'
+                'import time\n'
+                'inspect_bundle = recovery.inspect\n'
+                'def corrupt_then_inspect(path, **kwargs):\n'
+                "    with (Path(path) / 'data.sqlite3').open('ab') as stream:\n"
+                "        stream.write(b'fixture corruption')\n"
+                '    return inspect_bundle(path, **kwargs)\n'
+                'recovery.inspect = corrupt_then_inspect\n'
+                'def delayed_discard(path, identity):\n'
+                "    print('fixture cleanup started', file=sys.stderr, flush=True)\n"
+                '    time.sleep(%r)\n'
+                'backup.discard = delayed_discard\n'
+            ) % (timeouts[-1] + 1)
+            try:
+                return real([*argv[:-1], argv[-1].replace(before_copy, faults + before_copy, 1)], **kwargs)
+            except subprocess.TimeoutExpired as error:
+                self.assertIn(b'fixture cleanup started', error.stderr or b'')
+                raise
+
+        with self.assertRaisesRegex(deploy.Refused, 'backup failed.*nothing was stopped'):
+            self.perform(target, reject_retry)
+        backup = self.read_record('04-backup')
+        self.assertEqual((backup['mode'], backup['fallback_reason']), ('online', None))
+        self.assertIsNone(backup['exit'])
+        self.assertEqual([attempt['result'] for attempt in backup['attempts']], ['DATABASE_BUSY', 'BUNDLE_INVALID'])
+        self.assertFalse((self.evidence / '03-stopped.json').exists())
+        self.assertEqual(list((self.instance / 'backups').iterdir()), [])
+        self.assertIsNone(self.server.poll())
+        with urllib.request.urlopen('http://127.0.0.1:%d/' % self.deploy_config.port, timeout=5) as response:
+            self.assertEqual(response.status, 200)
+
     def test_older_backup_source_skips_online_before_loading_newer_tools(self):
         recovery = self.repo/'aim_next/recovery.py'
         recovery.write_text(recovery.read_text().replace('SQLITE_COPY_TIMEOUT_SECONDS, ', ''))

@@ -364,19 +364,36 @@ class OnlineBackupRetries(DeployCase):
         self.assertIn('migration failed', reason)
         self.assertEqual((receipt['mode'], receipt['fallback_reason']), ('stopped', 'DATABASE_BUSY'))
         self.assertEqual([(a['number'], a['phase']) for a in receipt['attempts']],
-                         [(1, 'sqlite_wait'), (2, 'sqlite_wait'), (3, 'sqlite_wait')])
-        self.assertEqual([timeout for _, _, timeout in self.calls], [None, .75, .25, None])
+                         [(1, 'sqlite_wait'), (2, 'sqlite_wait')])
+        self.assertEqual([timeout for _, _, timeout in self.calls], [None, .75, None])
         self.assertEqual(self.calls[0][0], self.calls[-1][0])
         self.assertIsNone(self.calls[-1][1])
 
-    def test_budget_cancels_a_retry_copy_and_discards_its_partial_bundle(self):
+    def test_budget_cancels_an_unconfirmed_retry_and_keeps_the_server_up(self):
         reason, receipt = self.backup(iter(['busy', 'deadline']))
-        self.assertIn('migration failed', reason)
-        self.assertEqual(receipt['mode'], 'stopped')
+        self.assertIn('nothing was stopped', reason)
+        self.assertEqual(self.kills, [])
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual((receipt['mode'], receipt['fallback_reason']), ('online', None))
         self.assertEqual(receipt['attempts'][-1],
-                         dict(number=2, elapsed_seconds=.75, phase='copying', result='deadline', exit=None))
+                         dict(number=2, elapsed_seconds=.75, phase='copying', result='unconfirmed', exit=None))
         self.assertFalse(self.calls[1][0].parent.exists())
-        self.assertIsNone(self.calls[-1][1])
+
+    def test_retry_setup_leaves_too_little_time_for_another_worker(self):
+        create_directory = deploy.TemporaryDirectory
+
+        def slow_retry_setup(*args, **kwargs):
+            if kwargs.get('prefix') == '.online-backup-':
+                self.sleep(.625)
+            return create_directory(*args, **kwargs)
+
+        with mock.patch.object(deploy, 'TemporaryDirectory', side_effect=slow_retry_setup):
+            reason, receipt = self.backup(iter(['busy', 'deadline']))
+
+        self.assertIn('migration failed', reason)
+        self.assertEqual((receipt['mode'], receipt['fallback_reason']), ('stopped', 'DATABASE_BUSY'))
+        self.assertEqual([attempt['result'] for attempt in receipt['attempts']], ['DATABASE_BUSY'])
+        self.assertEqual([candidate for _, candidate, _ in self.calls], [SHA, None])
 
     def test_binding_refusal_records_one_attempt_before_any_process_is_stopped(self):
         reason, receipt = self.backup(iter([{'error': 'AUTHORITY_CHANGED', 'phase': 'profile_binding'}]))

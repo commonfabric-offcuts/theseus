@@ -529,8 +529,10 @@ SQLite copies in 64-page steps with a 20-second copy deadline and a 250 ms busy
 cutoff. After a retryable `DATABASE_BUSY`, Deploy pauses briefly and gives
 online retries a total of six more seconds. Each retry uses a private staging
 directory and the same admitted binding. If busy retries run out, Deploy uses the
-stopped backup. A different schema or deployed code that predates the online
-deadline also takes the stopped backup path. After
+stopped backup based on the last confirmed busy result. If a retry hits the deadline
+without reporting its result, the server keeps serving and Deploy refuses.
+A different schema or deployed code that predates the online deadline also
+takes the stopped backup path. After
 the online snapshot, deploy rechecks the checkout, process identities and
 applicable release and runner guards. A refusal before the server stop removes the
 bundle that attempt created.
