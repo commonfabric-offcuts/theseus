@@ -299,6 +299,10 @@ class Fake:
     def on_mcpServerStatus_list(self, request, params):
         name = params['serverName']
         server = self.mcp_servers[params['threadId']].get(name)
+        replies = self.script.get('mcp_status_replies', {})
+        if server is not None and name in replies:
+            self.send({'id': request['id'], 'result': replies[name]})
+            return
         status = []
         missing = self.script.get('missing_mcp_status') or (
             self.script.get('missing_replacement_mcp_status') and len(self.state['threads']) > 1
