@@ -15,6 +15,7 @@ from .agent_roles import AGENT_ROLES, RESOLVED_ROLES
 from .ask_choice_views import ask_rows
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
 from .choice_context import choice_context
+from .data_subjects import answer_dismissals, discussion_answers
 from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
 from .covers import dossier_question_ids
 from .delivery import _now_ms
@@ -719,6 +720,18 @@ class Team(TeamOutputs):
                     or any(type(value) is not int or not 0 <= value < 2**63 for value in check_cursor)):
                 raise Refusal("INVALID_ARGUMENT", "Pass the cursor from Checking")
             check_cursor = tuple(check_cursor)
+        answer_topic = (self._topic(db, actor, args["answer_topic_id"])["id"]
+                        if "answer_topic_id" in args else None)
+        dismissed_answers = answer_dismissals(args)
+        answer_cursor = args.get("answer_cursor")
+        if "answer_cursor" in args and (not window or type(answer_cursor) is not int or not 0 < answer_cursor < 2**63):
+            raise Refusal("INVALID_ARGUMENT", "Pass the cursor from Answers to you")
+        if answer_cursor is not None:
+            if release_only or self._actor_kind(db, actor) != "human":
+                raise Refusal("INVALID_ARGUMENT", "Answers to you belong to the reader's For you window")
+            return dict(discussion_answers(db, actor, workspace=workspace, excluded_workspace=excluded_workspace,
+                                           topic=answer_topic, dismissed=dismissed_answers, before=answer_cursor,
+                                           window=True), instance_id=self.instance_id)
         elsewhere = 0
         rows, checking = [], []
         dossiers = () if release_only else self._waiting_dossiers(db, actor)
@@ -803,6 +816,10 @@ class Team(TeamOutputs):
             if releases:
                 page["elsewhere_releases"] = elsewhere_releases
         page.update(self._for_you_checking_page(db, actor, checking, check_cursor))
+        if (not release_only and "cursor" not in args and "checking_cursor" not in args
+                and self._actor_kind(db, actor) == "human"):
+            page.update(discussion_answers(db, actor, workspace=workspace, excluded_workspace=excluded_workspace,
+                                           topic=answer_topic, dismissed=dismissed_answers, window=window))
         return dict(page, instance_id=self.instance_id)
 
     def _command_for_you_release_ack(self, db, actor, envelope):
