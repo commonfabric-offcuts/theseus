@@ -43,6 +43,7 @@ COMMANDS = {
     "knowledge.page_retire": "_command_knowledge_page_retire",
     "knowledge.page_restore": "_command_knowledge_page_restore",
     "knowledge.page_done": "_command_knowledge_page_done",
+    "knowledge.page_description_set": "_command_knowledge_page_description_set",
     "knowledge.page_link": "_command_knowledge_page_link",
     "knowledge.page_link_undo": "_command_knowledge_page_link_undo",
     "knowledge.page_view_set": "_command_knowledge_page_view_set",
@@ -246,7 +247,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "outcome.end_set": {"workspace_revision"},
             "outline.order_set": {"order_revision"},
             "rail.dimming_set": {"dim_revision"},
-            "message.star": {"star_revision"}, "message.deal": {"deal_revision"}, "message.fold": {"fold_revision"}, "message.fold_through": {"fold_revision"}, "stack.aside": {"aside_revision"},
+            "message.star": {"star_revision"}, "message.deal": {"deal_revision"}, "message.fold": {"fold_revision"}, "message.fold_through": {"fold_revision"}, "stack.aside": {"aside_revision", "place_revision"},
             "stack.archive_for": {"request_revision"},
             "stack.place": {"place_revision"}, "stack.level": {"level_revision"}, "stack.name": {"name_revision"}, "stack.join": {"join_revision"},
             "stack.trash": {"trash_revision"}, "stack.tag": {"tag_revision"}, "stack.batch": set(),
@@ -316,7 +317,10 @@ for kind in ("knowledge.page_create", "knowledge.wiki_page_create", "knowledge.w
              "knowledge.dismiss_wiki_suggestion", "knowledge.undo_wiki_suggestion_dismiss",
              "knowledge.research_agent", "knowledge.task_add", "knowledge.wiki_questions"):
     EXPECTED[kind] = set()
+for kind in ("knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done"):
+    EXPECTED[kind] = {"page_revision"}
 for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link",
+             "knowledge.page_description_set",
              "knowledge.confirm", "knowledge.mark_wrong", "knowledge.place",
              "knowledge.dismiss_proposed", "knowledge.keep_set_aside", "knowledge.task_done_set"):
     EXPECTED[kind] = {"fact_revision"}
@@ -356,7 +360,8 @@ VIEWS = {
     "knowledge_page_sources": {"page_id", "cursor", "limit"},
     "knowledge_page_source_facts": {"page_id", "kind", "ref", "cursor", "limit"},
     "knowledge_question_answers": {"wiki_id", "page_id", "fact_id", "cursor", "limit"},
-    "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit", "settings_only"},
+    "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit", "settings_only", "prefer_list",
+                            "timeline_day_ms"},
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
     "knowledge_page_mentions_in": {"page_id", "cursor", "limit"},
     "knowledge_page_note_mentions": {"page_id", "cursor", "limit"},
@@ -372,11 +377,12 @@ VIEWS = {
     "knowledge_citation": {"fact_id", "dossier_id"},
     "knowledge_recall": {"operation_id"},
     "knowledge_wiki": {"wiki_id"},
+    "knowledge_wiki_check": {"wiki_id"},
     "knowledge_wiki_setup": {"topic_id"},
     "knowledge_wiki_suggestions": {"wiki_id", "cursor"},
     "knowledge_wikis": {"topic_id", "cursor", "limit", "unread_refs"},
     "knowledge_wiki_contents": {"wiki_id", "cursor", "limit", "unread_refs"},
-    "knowledge_wiki_sections": {"wiki_id", "page_id", "disputed", "overview", "cursor", "limit", "unread_refs"},
+    "knowledge_wiki_sections": {"wiki_id", "page_id", "disputed", "overview", "delete_preview", "cursor", "limit", "unread_refs"},
     "knowledge_reading_mode": {"topic_id", "keeper_id"},
     "knowledge_kept": {"section", "cursor", "limit"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
@@ -398,7 +404,7 @@ VIEWS = {
     "pipeline_predictions": {"workspace_id", "piece_ids", "from_ms", "until_ms", "work_class"},
     "pipeline_report": {"workspace_id", "day", "window"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
-    "internal_link": {"kind", "id", "revision"},
+    "internal_link": {"kind", "id", "revision", "topic_id", "wiki_id"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
     "rail_dimming": {"candidate", "version"},
     "hosted_seat": {"workspace_id", "seat_request_id"},
@@ -441,6 +447,7 @@ VIEWS = {
     "workspace_team": {"workspace_id", "card_locations", "directory_count", "topic_id", "workspace_waits"},
     "workspace_team_agent_setup": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
+    "workspace_team_card_messages": {"workspace_id", "actor_ids", "topic_id", "allow_missing", "include_overflow"},
     "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor", "focus_wait", "wait_cards"},
     "for_you": {"workspace_id", "exclude_workspace_id", "cursor", "checking_cursor", "exclude_root", "dismissed", "window", "releases", "release_only",
                 "answer_topic_id", "dismissed_answers", "answer_cursor", "wiki_deadlines", "deadline_time_zone"},

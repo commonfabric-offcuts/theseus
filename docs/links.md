@@ -72,11 +72,29 @@ path.
 
 ## Written query links and topic names
 
-Use `aim-next link MESSAGE`, `aim-next link TOPIC` or `aim-next note link PAGE`
-to copy Markdown with the destination's name. The read-only
+Use `aim-next link ID` to copy Markdown for a message, topic, Notebook page,
+Wiki, or Wiki page. Add `--url-only` to print just the address. The read-only
 `internal_link` view takes `{kind, id, revision?}` and returns `{link, title}`.
-The kinds are `topic`, `message` and `page`. A revision applies to a page.
-It uses the same access rules as opening the destination.
+The kinds are `topic`, `message`, `page`, `wiki` and `wiki_page`. Only a Notebook
+page (`page`) takes a revision. `aim-next note link PAGE` also supports Notebook
+revisions.
+
+Wiki Home uses `?topic=TOPIC&wiki=WIKI`. A Wiki page uses
+`?topic=TOPIC&wiki=WIKI&page=PAGE`. The topic must own the Wiki, and an
+explicit page address must name one of its current pages. For a page with
+multiple Wiki memberships, Core picks a readable current Wiki in the page's
+origin topic first, then its origin outcome, then the lowest Wiki ID among
+the remaining memberships. The reader needs access to the Wiki and the
+page's own outcome. Retired pages and pages with no readable current Wiki
+refuse link generation. Restoring a page makes its existing address usable
+again.
+
+To check an exact Wiki route, pass `topic_id` with kind `wiki`, or both
+`topic_id` and `wiki_id` with kind `wiki_page`. A readable current destination
+returns the canonical address and its title. Core returns `PAGE_RETIRED` only
+for a retired page after confirming access to its origin and its membership
+in the named, readable Wiki. Unknown, unrelated and unreadable destinations
+return `FORBIDDEN`. These refusals carry no page title or facts.
 
 On send and edit, Core checks that the writer can open named links and bare
 web addresses to internal places. People can share such links in a topic with

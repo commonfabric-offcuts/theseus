@@ -317,6 +317,117 @@ class WikiRecordsCase(ReaderCase):
         self.assertEqual(limited['wiki_count'], 2)
         self.assertIsNone(limited['groups'][0]['total'])
 
+    def test_wiki_search_ranks_exact_page_names_before_newer_matches(self):
+        wiki = self.make_wiki(keeper=None)
+        self.committed(self.command('workspace.create', {'id': 'w2', 'title': 'Private'}))
+        self.sql("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('t2','w2','Private','owner',1)")
+        private = self.make_wiki(keeper=None, topic='t2')
+        for page_id, workspace, topic, name, memberships in (
+            ('exact', 'w1', 't1', 'West Pier', [wiki]),
+            ('older', 'w1', 't1', 'West Pier Survey', [wiki]),
+            ('newer', 'w1', 't1', 'West Pier Map', [wiki]),
+            ('fact-page', 'w1', 't1', 'Harbor', [wiki]),
+            ('private-origin', 'w2', 't2', 'West Pier', [wiki, private]),
+            ('private-wiki', 'w1', 't1', 'West Pier', [private]),
+        ):
+            self.sql("INSERT INTO knowledge_pages(id,workspace_id,topic_id,name,name_key,kind,created_ms) "
+                     "VALUES (?,?,?,?,lower(?),'place',1)", (page_id, workspace, topic, name, name))
+            for member in memberships:
+                self.sql("INSERT INTO knowledge_wiki_pages VALUES (?,?,0)", (member, page_id))
+        fact = self.committed(self.command('knowledge.add', {
+            'subject': 'West Pier', 'words': 'A record about the pier.', 'sources': [],
+        }, {'topic_id': 't1'}))['fact_id']
+        self.sql("UPDATE knowledge_facts SET about='fact-page' WHERE id=?", (fact,))
+        query = '  wEsT   pIeR  '
+
+        for scope, expected in (
+            ({'wiki_id': wiki, 'kinds': ['knowledge_page']}, ['exact', 'newer', 'older']),
+            ({'all_wikis': True}, ['exact', 'fact-page', 'newer', 'older']),
+        ):
+            with self.subTest(scope=scope):
+                args = {'query': query, 'limit': 1, **scope}
+                result_ids = []
+                while True:
+                    response = self.store.view('agent-b', 'search', args)
+                    self.assertNotIn('error', response, response)
+                    self.assertFalse(response['partial'])
+                    group, = response['groups']
+                    self.assertEqual(group['total'], len(expected))
+                    page, = group['results']
+                    if not result_ids:
+                        self.rejected(self.store.view('agent-b', 'search', {
+                            **args, 'query': 'wEsT-pIeR', 'more': group['more'],
+                        }), 'INVALID_ARGUMENT')
+                    result_ids.append(page['id'])
+                    self.assertLessEqual(len(result_ids), len(expected))
+                    if not group['more']:
+                        break
+                    args['more'] = group['more']
+                self.assertEqual(result_ids, expected)
+
+                with patch.object(search_core, 'MAX_MATCH_ROWS', 2):
+                    response = self.store.view('agent-b', 'search', {'query': query, **scope})
+                self.assertTrue(response['partial'])
+                group, = response['groups']
+                self.assertEqual(group['results'][0]['id'], 'exact')
+                self.assertIsNone(group['more'])
+
+        other_fact = self.committed(self.command('knowledge.add', {
+            'subject': 'Survey', 'words': 'A view of the West Pier.', 'sources': [],
+        }, {'topic_id': 't1'}))['fact_id']
+        self.sql("UPDATE knowledge_facts SET about='exact' WHERE id=?", (other_fact,))
+        across = self.store.view('agent-b', 'search', {'query': query, 'all_wikis': True})
+        exact = across['groups'][0]['results'][0]
+        self.assertEqual(exact['id'], 'exact')
+        self.assertEqual([match['id'] for match in exact['matches']], [other_fact, 'exact'])
+        facts_only = self.store.view('agent-b', 'search', {'query': query, 'all_wikis': True,
+                                                        'kinds': ['knowledge']})
+        self.assertEqual([page['id'] for page in facts_only['groups'][0]['results']], ['exact', 'fact-page'])
+        self.assertEqual([match['id'] for match in facts_only['groups'][0]['results'][0]['matches']], [other_fact])
+
+    def test_wiki_search_ranks_a_quoted_name_and_keeps_phrase_matching(self):
+        wiki = self.make_wiki(keeper=None)
+        for page_id, name in (('exact', 'West Pier'), ('survey', 'West Pier Survey'), ('reverse', 'Pier West')):
+            self.sql("INSERT INTO knowledge_pages(id,workspace_id,topic_id,name,name_key,kind,created_ms) "
+                     "VALUES (?,'w1','t1',?,lower(?),'place',1)", (page_id, name, name))
+            self.sql("INSERT INTO knowledge_wiki_pages VALUES (?,?,0)", (wiki, page_id))
+
+        for scope in ({'wiki_id': wiki, 'kinds': ['knowledge_page']}, {'all_wikis': True}):
+            with self.subTest(scope=scope):
+                args = {'query': '  " wEsT   pIeR "  ', 'limit': 1, **scope}
+                response = self.store.view('agent-b', 'search', args)
+                self.assertNotIn('error', response, response)
+                first, = response['groups']
+                self.assertEqual(first['total'], 2)
+                self.assertEqual([page['id'] for page in first['results']], ['exact'])
+                self.assertIsNotNone(first['more'])
+                response = self.store.view('agent-b', 'search', {**args, 'more': first['more']})
+                self.assertNotIn('error', response, response)
+                second, = response['groups']
+                self.assertEqual([page['id'] for page in second['results']], ['survey'])
+                self.assertIsNone(second['more'])
+
+    def test_wiki_search_uses_the_name_key_even_when_fts_folds_case_differently(self):
+        wiki = self.make_wiki(keeper=None)
+        for page_id, name, key in (
+            ('exact', 'Straße', 'strasse'), ('exact-newer', 'STRASSE', 'strasse'),
+            ('newer', 'Strasse Survey', 'strasse survey'),
+        ):
+            self.sql("INSERT INTO knowledge_pages(id,workspace_id,topic_id,name,name_key,kind,created_ms) "
+                     "VALUES (?,'w1','t1',?,?,'place',1)", (page_id, name, key))
+            self.sql("INSERT INTO knowledge_wiki_pages VALUES (?,?,0)", (wiki, page_id))
+
+        for scope in ({'wiki_id': wiki, 'kinds': ['knowledge_page']}, {'all_wikis': True}):
+            with self.subTest(scope=scope):
+                response = self.store.view('agent-b', 'search', {'query': 'STRASSE', **scope})
+                self.assertNotIn('error', response, response)
+                group, = response['groups']
+                self.assertEqual([page['id'] for page in group['results']], ['exact-newer', 'exact', 'newer'])
+                exact = group['results'][1]
+                hit = exact['matches'][0] if 'all_wikis' in scope else exact
+                match = hit['match']
+                self.assertEqual(hit['excerpt'][match['start']:match['end']], 'Straße')
+
     def test_all_wikis_search_checks_scope_and_returns_empty_for_a_reader_without_wikis(self):
         wiki = self.make_wiki(keeper=None)
         args = {'query': 'copper', 'all_wikis': True}
@@ -329,15 +440,24 @@ class WikiRecordsCase(ReaderCase):
 
     def test_all_wikis_search_uses_fts_and_actor_membership_indexes(self):
         params = dict(actor='owner', expression='copper', open='[', close=']',
-                      page_kind='knowledge_page', fact_kind='knowledge', matches=10)
+                      wiki=None, page_name_key='copper', page_kind='knowledge_page', fact_kind='knowledge', matches=10)
         count_plan = str(self.sql("EXPLAIN QUERY PLAN " + search_core.READABLE_WIKI_COUNT, params))
-        match_plan = str(self.sql("EXPLAIN QUERY PLAN " + search_core.ALL_WIKI_MATCH, params))
         for index in ('actor_workspaces', 'workspace_topics', 'knowledge_wiki_topic'):
             self.assertIn(index, count_plan)
-        self.assertIn('search_fts VIRTUAL TABLE INDEX', match_plan)
-        self.assertIn('knowledge_wiki_pages_page', match_plan)
         self.assertNotRegex(count_plan, r'\bSCAN (reader|t|k)\b')
-        self.assertNotRegex(match_plan, r'\bSCAN (d|p|f|origin|member|candidate|reader)\b')
+        for exact, other, indexes in (
+            (search_core.WIKI_PAGE_EXACT, search_core.WIKI_PAGE_MATCH, ()),
+            (search_core.ALL_WIKI_EXACT, search_core.ALL_WIKI_MATCH, ('knowledge_wiki_pages_page',)),
+        ):
+            match_plan = str(self.sql('EXPLAIN QUERY PLAN ' + exact, params))
+            for index in ('knowledge_page_name', 'actor_workspaces', 'search_document_source', *indexes):
+                self.assertIn(index, match_plan)
+            self.assertNotRegex(match_plan, r'\b(search_fts|fact|f)\b')
+            other_plan = str(self.sql('EXPLAIN QUERY PLAN ' + other + search_core.WIKI_MATCH_ORDER, params))
+            self.assertIn('search_fts VIRTUAL TABLE INDEX', other_plan)
+            self.assertNotIn('TEMP B-TREE FOR ORDER BY', other_plan)
+            for plan in (match_plan, other_plan):
+                self.assertNotRegex(plan, r'\bSCAN (d|p|f|t|w|k|origin|member|candidate|reader)\b')
 
     def test_cli_records_one_keeper_run_and_reads_back_its_wiki(self):
         wiki = self.make_wiki()

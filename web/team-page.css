@@ -1199,6 +1199,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   font-size: .90625rem;
   font-weight: 650;
 }
+a.topic-header-tab { text-decoration: none; }
 .topic-header-tab[aria-selected="true"] { color: var(--ink); }
 .topic-header-tab[aria-selected="true"]::after {
   position: absolute;
