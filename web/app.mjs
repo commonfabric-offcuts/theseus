@@ -66,7 +66,7 @@ import { captureArchivedNew } from './archive-new.mjs';
 import { resolveTopicLink, topicLinkNeedsLookup } from './topic-link-route.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
 import { readBuildUnread } from './things-rail.mjs';
-import { readTopicList, readOutcomeUnread, TopicPages, WorkspacePages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, paintChanged, changedSince, firstActiveQuestionOf, questionOf as topicQuestionOf } from './topic-navigation.mjs';
+import { readTopicList, readOutcomeUnread, TopicPages, WorkspacePages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, topicWikiTarget, isKnowledgeRoute, paintChanged, changedSince, firstActiveQuestionOf, questionOf as topicQuestionOf } from './topic-navigation.mjs';
 import { ImagePage } from './image-page.mjs';
 import { OnboardingPrompt } from './onboarding.mjs';
 import { OutcomeRail } from './outcomes.mjs';
@@ -210,7 +210,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.things?.links?.hasUnprotectedWriting);
@@ -5856,32 +5856,6 @@ function wikiTonightFollowUp(row, ordinal) {
   };
 }
 
-async function openWikiPageLink(topicId, wikiId, pageId) {
-  const landing = landingSerial, access = listAccessEpoch;
-  const current = () => landingSerial === landing && listAccessEpoch === access &&
-    topic?.id === topicId && !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending();
-  if (!current()) return false;
-  try {
-    const { read } = knowledgeControls(current);
-    const { wiki } = await read('knowledge_wiki', { wiki_id: wikiId });
-    if (!current()) return false;
-    if (wiki?.id !== wikiId || wiki.topic_id !== topicId) throw Error('This Wiki is unavailable here.');
-    // Check the requested page in the named Wiki before replacing a reading surface.
-    const { page } = await read('knowledge_wiki_sections', { wiki_id: wikiId, page_id: pageId, limit: 1 });
-    if (!current()) return false;
-    if (page?.id !== pageId) throw Error('This Wiki page is unavailable here.');
-    if (reader?.dialog.open) await reader.close('parent');
-    if (!current() || reader?.dialog.open) return false;
-    await showTopicKnowledge();
-    if (!current()) return false;
-    const frame = await topicKnowledge?.openWiki(wiki, pageId, false, current);
-    return Boolean(current() && frame?.active());
-  } catch (error) {
-    if (current()) stayedWhy(error.message || 'Couldn’t open the Wiki page.');
-    return false;
-  }
-}
-
 async function openWikiTonight(wiki) {
   const current = () => topic?.id === wiki.topic_id && !retired && !topicUnavailable && !shell.peopleFenced;
   if (!current()) return;
@@ -9159,6 +9133,18 @@ async function initialize() {
   }
   // An outcome's conversation is its one topic of kind conversation (outcome-conversation.mjs).
   let topicId = route.id;
+  const wikiAccess = route.wiki ? await readWikiAddress(route) : null;
+  if (retired) return;
+  if (wikiAccess === 'closed') {
+    const host = topicKnowledgeHost = $('topic-knowledge');
+    await paintClosedWikiAddress(host);
+    if (retired) return;
+    $('topic-title').closest('.topic-header').hidden = true;
+    document.body.dataset.topicKnowledge = '';
+    document.body.dataset.ready = 'true';
+    shell.failed(thisRun);
+    return;
+  }
   // A message's link names the message to open once the page is up (docs/links.md).
   const anchored = route.kind === 'topic' ? route.message ?? null : null;
   const anchoredLand = route.land, anchoredDossier = anchoredLand === 'dossier';
@@ -9416,6 +9402,9 @@ async function initialize() {
   paintWorkspace(workspace);
   teamLink.replaceChildren(glyph('agents', document, 16), node('span', 'Agents'));
   const openAgentsTab = opener => {
+    if (closeTopicKnowledge() === false) return;
+    beginWikiChoice();
+    if (topic) rememberWikiView({ kind: 'topic', id: topic.id }, true);
     if (topicAgents) {
       if (!desktopTopicBar?.active) return closeTopicAgents();
       if (!topicAgents.day && !topicAgents.directMember) return;
@@ -9430,12 +9419,19 @@ async function initialize() {
     pillMenu: openTopicPillMenu,
     feed: () => {
       if (closeTopicKnowledge() === false) return;
+      beginWikiChoice();
+      if (topic) rememberWikiView({ kind: 'topic', id: topic.id }, true);
       const opener = topicAgents?.opener;
       if (opener?.isConnected && opener !== teamLink) closeTopicAgents();
       else if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' });
     },
     agents: openAgentsTab,
-    knowledge: () => run(showTopicKnowledge),
+    knowledge: opener => {
+      if (!topicKnowledge && topic) return openDestination(topicWikiTarget(topic.id), undefined, opener);
+      beginWikiChoice();
+    },
+    knowledgeHref: () => routeHref(isKnowledgeRoute(topicNavigation?.current) && topicNavigation.current.wiki
+      ? topicWikiTarget(topic.id, topicNavigation.current.wiki) : topicWikiTarget(topic.id)),
     refresh: () => { participantsPanel?.paint(); panes.outline?.paintHeader(); if (topic) paintHeader(topic); },
     closePicker: () => { if (participantsPanel && !participantsPanel.row.hidden) participantsPanel.toggle(false, false); },
     forYou: bootstrap.actor_kind === 'human' ? async opener => {
@@ -10426,7 +10422,8 @@ async function initialize() {
   if (!openingMessageLink) recordOpening();
   enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
   shell.finishReady?.(thisRun);
-  const pickTopicAgents = !anchored && !pageAnchor && !atUnread && !atLatest && emptyTopicForFirstMessage() &&
+  if (isKnowledgeRoute(route) && stillArriving()) run(() => openWikiAddress(route, stillArriving, wikiAccess));
+  const pickTopicAgents = !isKnowledgeRoute(route) && !anchored && !pageAnchor && !atUnread && !atLatest && emptyTopicForFirstMessage() &&
     managesTopic(topic, bootstrap.actor) && !views.participants.some(topicWorker);
   restoreTopicAgents(teamAgentArrival ?? (pickTopicAgents ? {} : null));
   // A message's link opens its topic, or its outcome's conversation, with that
@@ -10515,7 +10512,6 @@ async function initialize() {
       .read('knowledge_wiki', { wiki_id: route.choice });
     if (wiki.id === route.choice && wiki.topic_id === route.id && wiki.purpose === 'keeps') await openWikiTonight(wiki);
   });
-  if (route.wikiPage) run(() => openWikiPageLink(route.id, route.wiki, route.wikiPage));
 }
 // One handoff to the shell-owned outline, things rail and phone drawers for
 // both topic and outcome pages. The shell owns their lifetime and read queue.
@@ -10970,8 +10966,22 @@ function navigateDestination(target, still, title, started, opening, depart) {
   return true;
 }
 // from: the link pressed, which takes the focus back when the Reader closes.
-async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false } = {}) {
+async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false } = {}) {
   const landing = ++landingSerial;
+  const wikiRoute = isKnowledgeRoute(target);
+  if (target.kind === 'topic' && target.id === topic?.id && views) {
+    if (wikiRoute) {
+      topicNavigation?.cancelPending();
+      return run(() => openWikiAddress(target, () => landing === landingSerial && !retired && !topicUnavailable, null, !popped));
+    }
+    if (Object.keys(target).length === 2 && (topicKnowledgeHost || isKnowledgeRoute(topicNavigation?.current) ||
+        (!popped && isKnowledgeRoute(shell.route())))) {
+      topicNavigation?.cancelPending();
+      if (closeTopicKnowledge() === false) return false;
+      rememberWikiView(target, !popped);
+      return true;
+    }
+  }
   let noteOpening = null;
   // Here the shared sheet reads the page by id through Core itself. Resolving
   // its label first must not replace this local opening or lose its opener.
@@ -10980,7 +10990,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   const localPage = !writtenQuery && target.page && !target.revision && ((topic && views &&
     (target.kind === 'topic' ? target.id === topic.id : target.kind === 'workspace' && target.id === topic.workspace_id)) ||
     (!topic && pageHere && target.kind === 'workspace' && target.id === pageHereOutcome));
-  if (!localPage && !notebookQuote && (writtenQuery || target.page) && (target.kind === 'topic' || target.page || target.kind === 'cards')) {
+  if (!wikiRoute && !localPage && !notebookQuote && (writtenQuery || target.page) && (target.kind === 'topic' || target.page || target.kind === 'cards')) {
     const original = target;
     topicNavigation?.cancelPending();
     // A Reader preview still loading its editor keeps the ordinary lookup.
@@ -11023,9 +11033,6 @@ async function openDestination(target, title, from = null, writtenQuery = false,
       (target.at === 'waiting' || target.land === 'waiting')) {
     if (closeTopicKnowledge() === false) return false;
     return run(() => landOnTopicWait(target.message, landing));
-  }
-  if (target.kind === 'topic' && target.id === topic?.id && views && target.wikiPage) {
-    return openWikiPageLink(target.id, target.wiki, target.wikiPage);
   }
   // A link to a message in the open topic opens it in the Reader, here.
   if (target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {
@@ -11642,6 +11649,88 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
   document.body.dataset.ready = 'true';
 }
 
+function beginWikiChoice() {
+  const landing = ++landingSerial;
+  topicNavigation?.cancelPending();
+  return () => landing === landingSerial && !retired && !topicUnavailable;
+}
+
+function rememberWikiView(route, explicit = false) {
+  const navigation = topicNavigation, landing = landingSerial;
+  if (!navigation) return;
+  const current = () => !retired && topic?.id === route.id && landingSerial === landing;
+  shell.rememberTopicView(route, {
+    explicit, current, remembered: () => {
+      navigation.current = route;
+      desktopTopicBar?.updateKnowledgeHref();
+    },
+  });
+}
+
+async function readWikiAddress(route) {
+  const { readWikiLink } = await import('./wiki-links.mjs');
+  return readWikiLink(route, async (name, args) => checkedView(
+    await api.view(name, args, { readClass: 'foreground' }), bootstrap.instance_id));
+}
+
+async function paintClosedWikiAddress(host, current = () => !retired) {
+  const [{ loadWikiFrameStyle }, { paintWikiLinkNotice }] = await Promise.all([
+    import('./wiki-page-frame.mjs'), import('./wiki-links.mjs'),
+  ]);
+  await loadWikiFrameStyle(document);
+  if (!current()) return;
+  const frame = node('div', null, 'wiki-page-frame wiki-link-frame');
+  paintWikiLinkNotice(frame);
+  host.replaceChildren(frame);
+  host.hidden = false;
+}
+
+async function openWikiAddress(route, current, access = null, explicit = false) {
+  if (!current() || api.signedOut || shell.peopleFenced || authorityReviewPending() ||
+      topicKnowledge?.wikiFrame?.discussions?.canLeave() === false) return false;
+  const state = route.wiki ? access ?? await readWikiAddress(route) : null;
+  if (!current()) return false;
+  if (reader?.dialog.open) {
+    await reader.close();
+    if (reader.dialog.open || !current()) return false;
+  }
+  await showTopicKnowledge();
+  if (!current()) return false;
+  // An earlier arrival can lose its place while the Knowledge module loads.
+  if (!topicKnowledge && !topicKnowledgeOpening) await showTopicKnowledge();
+  const knowledge = topicKnowledge;
+  const attached = () => current() && topicKnowledge === knowledge && knowledge?.active();
+  if (!attached()) return false;
+  if (state === 'closed') {
+    if (!await knowledge.showClosedWikiAddress(paintClosedWikiAddress, attached)) return false;
+  } else if (!route.wiki) {
+    if (!knowledge.closeWiki(false)) return false;
+  } else {
+    let wiki;
+    try {
+      ({ wiki } = await knowledge.view('knowledge_wiki', { wiki_id: route.wiki }));
+    } catch (error) {
+      if (!attached()) return false;
+      if (error.details?.error?.code !== 'FORBIDDEN') throw error;
+      if (!await knowledge.showClosedWikiAddress(paintClosedWikiAddress, attached)) return false;
+      rememberWikiView(route, explicit);
+      return true;
+    }
+    if (!attached()) return false;
+    if (wiki?.id !== route.wiki || wiki.topic_id !== route.id) throw Error('The wiki link could not be confirmed.');
+    const frame = await knowledge.openWiki(wiki, null, false, attached, false);
+    if (!attached() || !frame?.active()) return false;
+    if (state === 'deleted') {
+      if (!await frame.showLinkNotice(route.wikiPage, attached)) return false;
+    } else if (route.wikiPage) {
+      if (!await frame.openPage(route.wikiPage, true, null, null, true, { current: attached, explicit })) return false;
+    } else if ((frame.pageId || frame.proposalOpening || !frame.overviewDrawn) && !await frame.openOverview({ current: attached, explicit })) return false;
+  }
+  if (!attached()) return false;
+  rememberWikiView(route, explicit);
+  return true;
+}
+
 function closeTopicKnowledge(force = false) {
   if (!force && topicKnowledge?.wikiFrame?.discussions?.canLeave() === false) return false;
   topicKnowledgeOpening = null;
@@ -11743,6 +11832,13 @@ function showTopicKnowledge() {
     const current = () => topicKnowledge === shown && placeCurrent();
     const shown = new TopicKnowledge({
       host, topic, ...knowledgeControls(current), discussion: wikiDiscussionControls(current),
+      beginWikiChoice,
+      rememberWiki: (wiki, page, explicit) => {
+        if (!current()) return;
+        // A foreign Wiki can open in this Knowledge tab, but its link belongs to its own topic.
+        const route = wiki?.topic_id === topicId ? topicWikiTarget(topicId, wiki.id, page) : topicWikiTarget(topicId);
+        rememberWikiView(route, explicit);
+      },
       destinations: async () => (await readPencilOutcomes(current))?.rows ?? [],
       updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
     });

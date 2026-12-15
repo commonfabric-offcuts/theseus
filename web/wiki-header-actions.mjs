@@ -1,6 +1,6 @@
 import { showDossierUndo } from './dossier-undo-notice.mjs';
-import { copyText, openMessageMenu } from './message-menu.mjs';
-import { routeHref } from './topic-navigation.mjs';
+import { openMessageMenu } from './message-menu.mjs';
+import { wikiLinkTools } from './wiki-links.mjs';
 import { wikiKeeperChoices } from './wiki-keeper.mjs';
 import { wikiReceipt } from './wiki-receipt.mjs';
 
@@ -14,7 +14,7 @@ export class WikiHeaderActions {
     this.pending = this.writing?.pendingActions ?? new Map();
     const authority = this.writing?.envelope({}).expected.authority;
     this.binding = [this.writing?.bootstrap.instance_id, authority];
-    this.trigger = frame.button('⋯', () => this.open(), 'wiki-header-more');
+    this.trigger = frame.button('⋯', () => this.open(), 'wiki-link-tool wiki-header-more');
     this.trigger.setAttribute('aria-haspopup', 'menu');
     this.trigger.setAttribute('aria-expanded', 'false');
     this.line = frame.node('p', 'wiki-page-subtitle wiki-description');
@@ -25,6 +25,7 @@ export class WikiHeaderActions {
   }
 
   get wiki() { return this.frame.wiki; }
+  get canEdit() { return Boolean(this.writing && (this.page ? this.page.can_edit : this.canManage)); }
 
   get key() {
     return JSON.stringify([...this.binding, 'wiki-header', this.wiki.id, this.page?.id ?? null]);
@@ -34,8 +35,10 @@ export class WikiHeaderActions {
     this.page = page;
     const action = page ? 'Page actions' : 'Wiki actions';
     this.trigger.setAttribute('aria-label', action);
-    this.trigger.hidden = !this.writing || (page ? !page.can_edit : !this.canManage);
-    header.append(this.trigger, this.status);
+    const { tools, items } = wikiLinkTools(this.frame, this.trigger, page);
+    this.linkItems = items;
+    header.firstElementChild.after(tools);
+    header.append(this.status);
     if (page) {
       const wordsNow = page.description?.words ?? '';
       if (this.line.textContent !== wordsNow) this.line.textContent = wordsNow;
@@ -45,16 +48,13 @@ export class WikiHeaderActions {
     this.promptHome = header;
     (this.formKind === 'description' ? words : header).append(this.prompt);
     if (this.form && this.form !== this.prompt.firstChild) this.prompt.replaceChildren(this.form);
-    if (this.pending.has(this.key) && this.status.hidden) this.retryStatus('There is a change to check.');
+    if (this.canEdit && this.pending.has(this.key) && this.status.hidden) this.retryStatus('There is a change to check.');
   }
 
   manage(canManage, revision) {
     this.canManage = canManage;
     this.wikiRevision = revision;
-    if (!this.page) {
-      this.trigger.hidden = !this.writing || !canManage;
-      if (!canManage) this.reset();
-    }
+    if (!this.page && !canManage) this.reset();
   }
 
   reset() {
@@ -78,12 +78,12 @@ export class WikiHeaderActions {
   }
 
   open() {
-    if (!this.frame.active() || this.trigger.hidden) return;
+    if (!this.frame.active() || !this.trigger.isConnected) return;
     if (this.menu?.root.isConnected) return this.menu.close(true);
-    if (this.pending.has(this.key)) return void this.send(this.pending.get(this.key));
+    if (this.canEdit && this.pending.has(this.key)) return void this.send(this.pending.get(this.key));
     const item = (label, glyph, act) => ({ label, glyph, act });
     const page = this.page;
-    const items = page ? [
+    const editItems = !this.canEdit ? [] : page ? [
       item(page.description ? 'Edit the line…' : 'Add a line…', 'pencil', () => this.editDescription(page)),
       item('Rename…', 'pencil', () => this.rename(page)),
       ...(page.kind.trim().toLowerCase() === 'project' ? [
@@ -91,17 +91,17 @@ export class WikiHeaderActions {
           ? item('Mark done', 'seat-done', () => this.markDone(page))
           : item('Mark open', 'undo', () => this.markDone(page)),
       ] : []),
-      item('Copy link', 'link', () => this.copy(page)),
       item('Delete page…', 'trash', () => this.confirmDelete(page)),
     ] : [
       item('Rename…', 'pencil', () => this.rename()),
       item('Wiki settings…', 'settings', () => this.settings()),
       item('Archive wiki…', 'archive', () => this.confirmArchive()),
     ];
+    const win = this.doc.defaultView;
+    const phone = win.matchMedia('(max-width: 760px), (pointer: coarse)').matches;
     this.menu = openMessageMenu({
-      anchor: this.trigger, items, label: this.trigger.getAttribute('aria-label'), fit: true, selectRow: false,
-      sheet: this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)').matches,
-      doc: this.doc, win: this.doc.defaultView,
+      anchor: this.trigger, items: [...this.linkItems(phone), ...editItems],
+      label: this.trigger.getAttribute('aria-label'), fit: true, selectRow: false, sheet: phone, doc: this.doc, win,
     });
     this.menu?.root.classList.add('wiki-header-menu');
   }
@@ -225,13 +225,6 @@ export class WikiHeaderActions {
     this.change(this.pageRequest('done', page.id, { done }, page.page_revision),
       done ? 'Marked done.' : 'Marked open.',
       receipt => this.pageRequest('done', page.id, { done: !done }, receipt.page_revision));
-  }
-
-  async copy(page) {
-    const href = routeHref({ kind: 'topic', id: this.wiki.topic_id, wiki: this.wiki.id, wikiPage: page.id });
-    const win = this.doc.defaultView;
-    const copied = await copyText(new URL(href, win.location.href).href, win.navigator);
-    if (this.frame.active() && this.page?.id === page.id) this.say(copied ? 'Page link copied.' : 'Could not copy the page link.');
   }
 
   async confirmDelete(page) {
