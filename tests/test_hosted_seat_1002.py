@@ -154,6 +154,15 @@ class HostedSeatCore(unittest.TestCase):
         self.assertEqual(self.sql('SELECT count(*) FROM hosted_seats'), [(0,)])
         self.assertEqual(self.added(name='cf-weaver-builder')['agent']['name'], 'cf-weaver-builder')
 
+    def test_legacy_hosted_name_can_still_recover_its_original_invitation(self):
+        made = self.added()
+        legacy = '`Release scribe`'
+        self.sql("UPDATE actors SET name=? WHERE id=?", (legacy, made['agent']['id']))
+        recovered = self.added(name=legacy)
+        self.assertEqual(recovered['seat_request_id'], made['seat_request_id'])
+        self.assertEqual(recovered['agent'], dict(made['agent'], name=legacy))
+        self.assertEqual(self.sql('SELECT count(*) FROM hosted_seats'), [(1,)])
+
     def test_workspace_scoped_read_cannot_reveal_another_outcomes_role(self):
         result = self.added(role='Private outcome role')
         self.sql("INSERT INTO actors(id,kind,name) VALUES ('outsider','agent','Outside')")

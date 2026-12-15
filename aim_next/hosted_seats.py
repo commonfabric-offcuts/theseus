@@ -364,8 +364,6 @@ class HostedSeats:
         if len(role.encode('utf-8')) > ROLE_BYTES:
             raise Refusal('ROLE_TOO_LONG', 'A seat role is at most 16 KiB of UTF-8 text.')
         name = invite._name(args['name'])
-        if HOSTED_NAME_MARKUP.intersection(name):
-            raise Refusal('NAME_MARKUP', 'Use a plain name without Markdown formatting.')
         existing = db.execute('SELECT s.*,a.name,a.enabled FROM hosted_seats s JOIN actors a ON a.id=s.agent_id '
             'WHERE s.workspace_id=? AND actor_name_key(a.name)=? AND NOT ' + FINALIZED_AGENT,
             (workspace['id'], invite.name_key(name))).fetchone()
@@ -385,6 +383,8 @@ class HostedSeats:
             if any(key in args and args[key] != existing[key] for key in SETTINGS_FIELDS):
                 raise Refusal('SEAT_SETTINGS_MISMATCH', 'This seat already has recorded settings. Keep them or choose another name.')
             return self._seat_invitation(workspace, existing, existing['name']), []
+        if HOSTED_NAME_MARKUP.intersection(name):
+            raise Refusal('NAME_MARKUP', 'Use a plain name without Markdown formatting.')
         # Manual invitations and other outcomes' seats are never adopted.
         holders = invite._holders(db, name, invite.agent_id(name)) if name else ()
         if holders:
