@@ -13,6 +13,7 @@ import { readFailure } from './freshness.mjs';
 import { holdInteraction, interactionTarget, watchReadingIntent } from './interaction-anchor.mjs';
 import { refreshesContent, refreshesReading, reloader } from './live.mjs';
 import { withoutInlineEmphasis } from './message-format.mjs';
+import { attachmentTitle } from './message-preview.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
@@ -1872,9 +1873,21 @@ export class ForYouWindow {
       : JSON.stringify([item.root_id, item.cover_revision, waitSource(item), item.wait.revision, item.wait.confirmed_ms ?? null]);
   }
 
+  repaintPictureTitles() {
+    for (const row of this.rows.values()) {
+      if (!row.item.title_from) continue;
+      const link = row.element.querySelector('.agent-card-wait-dossier');
+      if (!link) continue;
+      link.textContent = attachmentTitle(row.item);
+      const meta = link.closest('.agent-card-wait-meta');
+      if (meta) meta.title = meta.textContent;
+    }
+  }
+
   drawRow(item, checkTier = askCheckTier(item, (this.now ?? Date.now)())) {
     if (item.wiki_deadline) return this.drawDeadline(item);
-    const { doc, reader, nameOf } = this, { wait, release, topic_id: topic, title } = item;
+    const { doc, reader, nameOf } = this, { wait, release, topic_id: topic } = item;
+    const title = attachmentTitle(item) || item.title;
     const place = node(doc, 'span', 'for-you-place');
     const pill = release ? node(doc, 'span', 'for-you-agent for-you-release-badge', `Release ${release.number}`)
       : node(doc, 'span', 'for-you-agent', nameOf(wait.author_id));

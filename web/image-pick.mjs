@@ -141,8 +141,9 @@ function inlineCardImage(row, image, name) {
   showSize(false);
 }
 
-const show = (image, picture, row, inlineName, alt) => {
+const show = (image, picture, row, inlineName, alt, decorative) => {
   picture.images.add(image); image.src = picture.url; image.hidden = false;
+  if (decorative) return;
   image.tabIndex = 0; image.setAttribute('role', 'link');
   image.alt = alt ?? 'Open image in a new tab';
   image.title = row.imageWindowSource ? 'Open image' : 'Open image in a new tab';
@@ -157,7 +158,7 @@ const show = (image, picture, row, inlineName, alt) => {
 // later, behind every read that is not (readInTurn). One that brings none
 // leaves its row, so the row's next paint reads the picture again.
 export function paintThumb(row, key, load, place = image => row.prepend(image), {
-  later = false, inlineName = null, alt, linkModifiers = false, cardControl = false, imageSource, onUnavailable,
+  later = false, inlineName = null, alt, linkModifiers = false, cardControl = false, imageSource, onUnavailable, decorative = false,
 } = {}) {
   letGo();
   if (imageSource?.source_ref?.kind === 'message') row.imageWindowSource = imageSource;
@@ -170,29 +171,31 @@ export function paintThumb(row, key, load, place = image => row.prepend(image), 
   image?.remove();
   image = node(row.ownerDocument, 'img', undefined, 'image-thumb'); image.alt = ''; image.dataset.key = key; image.hidden = true;
   if (cardControl) image.dataset.cardImageControl = '';
-  image.onclick = event => {
-    if (linkModifiers && !row.imageWindowSource && (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey)) return;
-    openThumbnail(image, event);
-  };
-  image.onauxclick = event => { if (event.button === 1) presentImage(event, image, row.imageWindowSource); };
-  // On macOS the browser can turn a primary Ctrl-click into a contextmenu
-  // event. A secondary press still opens the image's context menu.
-  image.oncontextmenu = event => {
-    if (event.ctrlKey && event.button === 0) presentImage(event, image, row.imageWindowSource);
-  };
-  image.onkeydown = event => {
-    if (event.key === 'Enter') openThumbnail(image, event);
-    else if (cardControl && event.key === ' ') openThumbnail(image, event);
-  };
+  if (!decorative) {
+    image.onclick = event => {
+      if (linkModifiers && !row.imageWindowSource && (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey)) return;
+      openThumbnail(image, event);
+    };
+    image.onauxclick = event => { if (event.button === 1) presentImage(event, image, row.imageWindowSource); };
+    // On macOS the browser can turn a primary Ctrl-click into a contextmenu
+    // event. A secondary press still opens the image's context menu.
+    image.oncontextmenu = event => {
+      if (event.ctrlKey && event.button === 0) presentImage(event, image, row.imageWindowSource);
+    };
+    image.onkeydown = event => {
+      if (event.key === 'Enter') openThumbnail(image, event);
+      else if (cardControl && event.key === ' ') openThumbnail(image, event);
+    };
+  }
   place(image);
-  if (pictures.has(key)) { show(image, pictures.get(key), row, inlineName, alt); return; }
+  if (pictures.has(key)) { show(image, pictures.get(key), row, inlineName, alt, decorative); return; }
   const shown = image;
   readInTurn(() => (shown.isConnected ? load() : null), { later }).catch(() => null).then(blob => {
     if (!shown.isConnected) { shown.remove(); return; }
     if (!blob) { shown.remove(); onUnavailable?.(); return; }
     letGo();
     if (!pictures.has(key)) keep(key, blob);
-    placed.add(shown); show(shown, pictures.get(key), row, inlineName, alt);
+    placed.add(shown); show(shown, pictures.get(key), row, inlineName, alt, decorative);
   });
 }
 

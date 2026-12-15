@@ -1,5 +1,5 @@
 import { readNamedMessagePages } from './named-message-reads.mjs';
-import { messagePreview } from './message-preview.mjs';
+import { dossierPreview } from './message-preview.mjs';
 
 // One explicit page at a time. Core supplies canonical roots and visibility;
 // this list never infers a dossier from a partial reply chain.
@@ -25,7 +25,7 @@ export async function dossierPage(read, topicId, cursor = null, current = () => 
   return { next: page.next_cursor, items: roots.map(id => {
     const root = known.get(id), name = root.stack_position?.name;
     if (root.stack_position?.root_id !== id) throw Error('A dossier changed while its name was read. Try again.');
-    return { id, title: name?.text || (typeof name === 'string' ? name : '') || messagePreview(root) || 'Untitled dossier' };
+    return { id, title: name?.text || (typeof name === 'string' ? name : '') || dossierPreview(root) || 'Untitled dossier' };
   }) };
 }
 
