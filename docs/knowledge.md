@@ -499,8 +499,8 @@ still apply to their topics. Restore makes the Wiki and its Contents available
 again if the archived version is still this Wiki’s latest change. Other
 topic activity does not invalidate Undo.
 
-`wiki.tell_keeper` takes `{wiki_id}` and optional `keeper_id` and
-`finish_setup` in its arguments.
+`wiki.tell_keeper` takes `{wiki_id}` and optional `keeper_id`,
+`finish_setup`, and `ask_again` in its arguments.
 The topic manager can use `aim-next wiki tell WIKI` to send it to the Wiki's
 current keeper, including the effective research agent of a Learns Wiki.
 A caller can guard the expected keeper with `keeper_id`. When the New wiki
@@ -521,7 +521,11 @@ its instructions, `aim-next know research WIKI --section open_questions`
 to read its questions, and `aim-next wiki contents WIKI` to list its pages.
 Only the keeper receives pending delivery. Core remembers
 `keeper_tell: {keeper_id, told_ms, message_id}` for the current keeper.
-A repeat returns the existing receipt. `knowledge_wiki`,
+A repeat returns the existing receipt. A manager pressing Ask on Research
+Home can pass `ask_again: true` to send a new Tell after the keeper has
+read the previous one. An unread Tell keeps its existing receipt, so two
+presses cannot stack pending Tells. Ask again applies to Learns Wikis
+after setup. `knowledge_wiki`,
 `knowledge_wiki_contents` and the `knowledge_research` header show
 `keeper_tell: null` when there is no Tell for the current keeper. Otherwise
 they add `read`, which is true once Core has handed the Tell's words to that

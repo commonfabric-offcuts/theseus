@@ -221,6 +221,7 @@ export class WikiPageFrame {
       const previous = this.wiki;
       this.wiki = result.wiki;
       this.keeper.update(result.wiki, result.topic_revision, result.can_manage);
+      this.researchHome?.paintKeeperStatus();
       this.newPageSheet?.setKeeperName(this.keeperName);
       this.notesTab?.setKeeperName(this.keeperName);
       this.paintTell();
