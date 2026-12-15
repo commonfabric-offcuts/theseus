@@ -126,12 +126,12 @@ try {
   if (records) {
     const sites = list.locator('[data-section="Sites"]');
     const sentence = sites.locator('.wiki-table-sentences').getByText('The outer flats are sandy.', { exact: true });
-    const table = sites.getByRole('table');
-    const pier = table.getByRole('rowheader', { name: /^North Pier/ }).getByRole('button');
+    const rows = sites.locator('.wiki-record-list');
+    const pier = rows.getByRole('button', { name: /^North Pier/ });
     await pier.waitFor();
-    await table.getByRole('button', { name: 'Waiting for sample', exact: true }).waitFor();
+    await pier.getByText('Waiting for sample', { exact: true }).waitFor();
     await sentence.waitFor();
-    assert.equal(await table.getByRole('rowheader', { name: /^Home/ }).count(), 0);
+    assert.equal(await rows.getByRole('button', { name: /^Home/ }).count(), 0);
     const prose = reads.filter(call => call.name === 'knowledge_page' && call.args.page_subject);
     assert.deepEqual(prose.map(call => call.args), [
       { wiki_id: seeded.wiki, page_id: seeded.home, section: 'Sites', page_subject: true },
@@ -139,7 +139,6 @@ try {
     checkRecordCard = async () => {
       const card = panel.locator('.wiki-fact-card-host .knowledge-card');
       if (width === 390) {
-        assert.equal(await table.getByRole('button', { name: 'Sheltered', exact: true }).isVisible(), false);
         await pier.tap();
       } else {
         await pier.click();
@@ -147,14 +146,16 @@ try {
       await card.getByRole('button', { name: 'Finding: Sheltered', exact: true }).waitFor();
       const updated = await control({ method: 'wiki_research_sections_update_site', site: seeded.site_status });
       assert.equal(updated.status, 'committed');
-      await table.getByRole('button', { name: 'Ready for survey', exact: true }).waitFor();
+      await pier.getByText('Ready for survey', { exact: true }).waitFor();
       await card.waitFor({ state: 'hidden' });
       await sentence.waitFor();
     };
   }
   let taskInput;
-  if (tables) {
-    await list.locator('.wiki-table-view table').getByRole('columnheader', { name: records ? 'Record' : 'Page' }).waitFor();
+  if (records) {
+    await list.locator('.wiki-record-list').waitFor();
+  } else if (tables) {
+    await list.locator('.wiki-table-view table').getByRole('columnheader', { name: 'Page' }).waitFor();
   } else {
     await list.getByRole('button', { name: 'The outer flats are sandy.', exact: true }).waitFor();
     assert.equal(await list.locator('.wiki-table-view').count(), 0);
