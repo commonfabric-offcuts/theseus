@@ -115,6 +115,33 @@ test('1170 an HTTP 200 body stalled past its caller deadline leaves Freshness re
   }
 });
 
+test('1170 reconnect starts a fresh lag window for the outstanding read', async () => {
+  const notice = [], answer = deferred();
+  const { f, times } = fixture({
+    api: { view: () => answer.promise }, actorCheckpoint: actorCursor(1),
+    lagStatus: visible => notice.push(visible),
+  });
+  const lagTimer = () => [...times.jobs].find(([, job]) => job.ms === 20_000);
+  try {
+    const pass = f.request({ contentChanged: true });
+    const [old, timer] = lagTimer();
+    times.jobs.delete(old);
+    timer.fn();
+    assert.deepEqual(notice, [true]);
+    f.restartLag();
+    assert.deepEqual(notice, [true, false]);
+    const [replacement] = lagTimer();
+    assert.notEqual(replacement, old);
+    answer.resolve(page(1));
+    await pass;
+    assert.equal(lagTimer(), undefined, 'catch-up clears the restarted timer');
+    f.restartLag();
+    assert.equal(lagTimer(), undefined, 'a current page has no lag timer');
+  } finally {
+    f.dispose();
+  }
+});
+
 test('topic change pages accept Knowledge signals for this topic only', () => {
   const key = { seq: 1, resource_kind: 'topic_knowledge', resource_id: 't1', version: 1 };
   assert.deepEqual(fresh.changesPage(page(1, [key]), bootstrap, 't1', cursor(0)).items, [key]);

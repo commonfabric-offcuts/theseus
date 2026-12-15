@@ -181,6 +181,10 @@ export class Freshness {
       this.lagStatus(false);
     }
   }
+  restartLag() {
+    this.clearLag();
+    if (!this.settled && (this.running || this.requested || this.continuation || this.dirty.size)) this.trackLag();
+  }
   schedule(delay = 500) {
     this.clearTimer();
     // While the live stream is up, each new commit asks for a pass, so no timer

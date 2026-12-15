@@ -11048,15 +11048,17 @@ function updatedNotice(reload) {
 function recoverToast() {
   const build = shell.confirmedBuild;
   const newer = shell.build && build !== shell.build && build !== offeredBuild;
-  if (!releaseToasts.gap && !newer || shell.reloadHiddenBuild()) return;
+  const reconnecting = Boolean(releaseToasts.gap);
+  if (!reconnecting && !newer || shell.reloadHiddenBuild()) return;
   if (newer) {
     offeredBuild = build;
     void shell.prefetchBuild(build);
     updatedNotice(() => shell.leave());
   }
-  releaseToasts.recovered();
   // What failed while Theseus was away doesn't count toward a visible delay.
   if (freshness) freshness.failures = 0;
+  if (reconnecting) freshness?.restartLag();
+  releaseToasts.recovered();
   healthLight?.paint();
 }
 // painted hears the outcome rows after each read (the outcome page's "Also waiting on you" line).
