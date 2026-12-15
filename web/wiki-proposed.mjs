@@ -520,7 +520,7 @@ export class WikiProposed {
         this.feedback = this.table && error?.code === 'FIELD_OCCUPIED'
           ? 'Two values were offered for one field. Choose one in Proposed.'
           : error?.message || 'Theseus refused the change.';
-        if (!this.current() && this.wikiCurrent()) this.notice(this.feedback);
+        if (!this.current() && this.wikiCurrent()) this.notice(this.feedback, null, undefined, undefined, 'trouble');
       }
       if (attempt.completed && this.wikiCurrent()) {
         if (attempt.kind === 'record') {
@@ -546,25 +546,24 @@ export class WikiProposed {
       const receipt = await this.run(attempt);
       if (this.wikiCurrent()) await this.changed();
       if (receipt?.status === 'committed') {
-        this.notice('Returned ' + amount(count, 'fact') + ' to Proposed');
+        this.notice('Returned ' + amount(count, 'fact') + ' to Proposed', null, undefined, undefined, 'done');
       } else {
         const progress = requests.length > 1 && attempt.completed
           ? 'Returned ' + amount(attempt.completed, 'fact') + ' to Proposed. ' : '';
         if (receipt) {
-          this.notice(progress + (receipt.error?.message || 'Could not undo that change.'));
+          this.notice(progress + (receipt.error?.message || 'Could not undo that change.'), null, undefined, undefined, 'trouble');
         } else {
-          this.notice(progress + 'Undo was not confirmed.', undo, 'Retry Undo');
+          this.notice(progress + 'Undo was not confirmed.', undo, 'Retry Undo', undefined, 'trouble');
         }
       }
     };
     this.notice(verb + ' ' + amount(count, 'fact') + (title ? ' for “' + title + '”' : ''), undo, 'Undo', title);
   }
 
-  notice(words, undo, label = 'Undo', title) {
+  notice(words, undo, label = 'Undo', title, tone) {
     showDossierUndo(this.doc, words, undo, title, label, {
       ...(this.offerPage || this.table ? { duration: 6000 } : {}),
-      ...(this.table ? { stack: 'card-reply-undo-tray' } : {}),
-      onNotice: notice => notice.classList.add('wiki-proposal-notice'),
+      tone, onNotice: notice => notice.classList.add('wiki-proposal-notice'),
     });
   }
 }

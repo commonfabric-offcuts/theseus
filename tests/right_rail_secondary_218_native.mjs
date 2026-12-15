@@ -472,7 +472,7 @@ try {
     const foldCard = page.locator(`#messages .message-card[data-id="${inFeed.message_id}"]`);
     const readFold = async () => (await view('topic_messages', { message_ids: [inFeed.message_id] })).items[0].acts.folded;
     const selected = rail.locator('a[data-page-id][aria-selected=true]');
-    const notice = rail.locator('.dossier-set-notice');
+    const notice = page.locator('.toast-tray > .dossier-set-notice');
     for (const [index, item_id] of ownPages.entries()) {
       const receipt = await api.command({ v: 1, instance_id, operation_id: '245-own-' + index, kind: 'memory.create',
         target: { item_id, owner_scope: { kind: 'topic', id: topic } },
@@ -697,7 +697,7 @@ try {
     await page.keyboard.press('Escape');
     await picker.waitFor({ state: 'hidden' });
     await expectSelection(3);
-    const undo = page.locator('#things .dossier-set-notice').getByRole('button', { name: 'Undo' });
+    const undo = page.locator('.toast-tray > .dossier-set-notice').getByRole('button', { name: 'Undo' });
     await undo.click();
     await page.getByText('Put back the dossier set.', { exact: true }).waitFor();
     assert.equal((await setView()).tags.find(tag => tag.name === 'Trail').state, 'all');
@@ -954,7 +954,7 @@ try {
     const chosen = rail.locator('a:is([data-rail-image],[data-rail-file])[aria-selected=true]');
     const foldSource = await post('Earlier feed fold for file archive Undo');
     const foldCard = page.locator(`#messages .message-card[data-id="${foldSource.message_id}"]`);
-    const notice = rail.locator('.dossier-set-notice');
+    const notice = page.locator('.toast-tray > .dossier-set-notice');
     const shared = await post('Image in the dossier', {
       attachments: [{ name: '246-snapshot.png', image: 'screen.png' }],
     });
@@ -1068,7 +1068,7 @@ try {
     const rail = page.locator('#things');
     const links = rail.locator('a[data-outcome-link]');
     const selected = rail.locator('a[data-outcome-link][aria-selected=true]');
-    const notice = rail.locator('.dossier-set-notice');
+    const notice = page.locator('.toast-tray > .dossier-set-notice');
     const urls = ['river', 'field', 'trail%5Eguide'].map(path => origin + '/selected-links/' + path);
     const rows = urls.map(url => links.and(rail.locator(`[href="${url}"]`)));
     const { authority_id, authority_epoch } = boot.authority;

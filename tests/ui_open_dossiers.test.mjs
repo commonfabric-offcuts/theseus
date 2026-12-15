@@ -97,6 +97,25 @@ test('a late unstar corrects the row and toast without focusing a neighbor durin
   assert.notEqual(doc.activeElement, next, 'the old fold does not focus the newer swipe’s row');
 });
 
+test('a rail Archive failure stays visible when the next Archive offers Undo', () => {
+  const doc = miniDocument();
+  doc.body = doc.byId('body');
+  const rail = Object.assign(Object.create(OpenDossiers.prototype), {
+    doc, popup: { open: false }, undoNotices: new Map(),
+  });
+  const failure = rail.showUndo('Could not archive “Survey map”.', null, { tone: 'trouble' });
+  const success = rail.showUndo('Archived “Field journal”', () => {});
+  try {
+    const tray = doc.body.querySelector('.toast-tray');
+    assert.ok(tray.children.includes(failure), 'the succeeding Archive retains the failure');
+    assert.equal(tray.children.at(-1), success);
+    assert.ok(success.querySelector('button'));
+  } finally {
+    rail.dismissUndo(failure);
+    rail.dismissUndo(success);
+  }
+});
+
 test('the last dossier can hand focus to the count button before counts arrive', () => {
   const doc = miniDocument(), button = doc.createElement('button');
   button.hidden = true;

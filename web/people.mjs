@@ -2,6 +2,7 @@ import { checkedView } from './freshness.mjs';
 import { closeOnOutsidePress } from './dismiss.mjs';
 import { actorChoice as distinctName, actorId, actorName, nameForId, opaquePersonId, paintActorChoice } from './actor-names.mjs';
 import { glyph } from './glyphs.mjs';
+import { mountToast } from './toast-tray.mjs';
 
 // Who can be named. Two lists feed every input that names someone, as a
 // datalist the browser offers while the person types: the instance's
@@ -668,15 +669,13 @@ export class PeoplePanel {
   }
 
   clearTopicUndo() {
-    clearTimeout(this.topicUndoTimer);
     const undo = this.topicUndo;
-    undo?.notice.remove();
-    undo?.dialog?.removeEventListener('close', undo.onClose);
     this.topicUndo = null;
+    undo?.toast.dismiss();
   }
 
-  showTopicUndo(person, present, dialog, { duration = 5000, words, host = this.host } = {}) {
-    const undo = { person, present, dialog, words, host, deadline: Date.now() + duration };
+  showTopicUndo(person, present, dialog, { duration = 5000, words } = {}) {
+    const undo = { person, present, dialog, words, deadline: Date.now() + duration };
     if (this.requestedTopicUndo) this.requestedTopicUndo.next = undo;
     else this.paintTopicUndo(undo);
   }
@@ -685,7 +684,7 @@ export class PeoplePanel {
     this.clearTopicUndo();
     const remaining = undo.deadline - Date.now();
     if (remaining <= 0) return;
-    const { person, present } = undo;
+    const { person, present, dialog } = undo;
     const label = this.choiceName(person, [...this.people, ...this.candidates()]);
     const words = element('span', { textContent: undo.words ?? (present ? `Added ${label}` : `Removed ${label}`) });
     words.setAttribute('role', 'status');
@@ -693,19 +692,18 @@ export class PeoplePanel {
     button.onclick = () => {
       if (this.requestedTopicUndo || this.topicUndo !== undo) return;
       this.requestedTopicUndo = undo;
-      clearTimeout(this.topicUndoTimer);
+      undo.toast.pause();
       words.textContent = 'Undoing…';
       button.setAttribute('aria-disabled', 'true');
       return this.applyTopicUndo();
     };
-    undo.notice = element('div', { className: 'release-toast topic-participation-undo' }, words, button);
+    const notice = element('div', { className: 'release-toast topic-participation-undo' }, words, button);
     this.topicUndo = undo;
-    if (undo.dialog?.isConnected && undo.dialog.open) {
-      undo.onClose = () => { if (this.topicUndo === undo) undo.host.append(undo.notice); };
-      undo.dialog.addEventListener('close', undo.onClose, { once: true });
-      undo.dialog.append(undo.notice);
-    } else undo.host.append(undo.notice);
-    this.topicUndoTimer = setTimeout(() => this.clearTopicUndo(), remaining);
+    undo.toast = mountToast(this.host.ownerDocument, notice, {
+      host: dialog?.isConnected && dialog.open ? dialog : this.host.ownerDocument.body,
+      duration: remaining, undo: true,
+      expire: () => { if (this.topicUndo === undo) this.topicUndo = null; },
+    });
   }
 
   async applyTopicUndo() {

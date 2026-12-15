@@ -677,6 +677,7 @@ export class StackFeed {
     this.undos.push(entry);
     if (this.undos.length > 50) this.undos.shift();
     const take = () => this.undo(null, entry);
+    entry.dismissNotice = () => take.dismissNotice?.();
     take.discard = () => {
       const index = this.undos.indexOf(entry);
       if (index >= 0) this.undos.splice(index, 1);
@@ -717,6 +718,7 @@ export class StackFeed {
     const { undo, ready } = entry;
     if (ready?.() === false) return false;
     this.undos.splice(index, 1);
+    entry.dismissNotice?.();
     if (undo(at, report) !== false) this.say('Put back');
     return true;
   }
@@ -852,7 +854,7 @@ export class StackFeed {
   // (app.mjs, retired elements). Once none is left, it listens no more.
   dispose() {
     this.gone = true; this.starredFoldFeedback?.clear(); this.cancelSwipe();
-    this.dismissDossierNotice?.();
+    for (const dismiss of this.dossierNotices?.values() ?? []) dismiss();
     this.cancelArchiveFlights();
     this.shelf?.leave(); if (!this.doubts.size) this.deafen();
   }
@@ -1076,7 +1078,7 @@ export class StackFeed {
       if (!latest?.below || latest.trashed || settled?.star_revision !== result.star_revision || stillKept(latest, result.acts_version)) return;
       if (this.dossierInFeed(position.root_id)) return;
       const saved = { ...item, acts: { ...item.acts, starred: false, star_revision: result.star_revision } };
-      this.showUnstarUndo(title, () => {
+      this.showUnstarUndo(title, position.root_id, () => {
         this.confirmedAct('message.star', saved, { starred: true })
           .catch(error => { if (!this.gone && !(error instanceof ActFailure)) this.status(error); });
         return false;
@@ -1087,9 +1089,9 @@ export class StackFeed {
     const state = this.state, view = shownView(state);
     return state.stacks.some(stack => dossierOf(stack) === root && !state.below.has(stack.id) && !view.hidden(stack));
   }
-  showUnstarUndo(title, restore) {
+  showUnstarUndo(title, root, restore) {
     const undo = this.remember(() => { dismiss?.(); return restore(); }, { kind: 'kept-dossier' });
-    const dismiss = this.showDossierUndo(`Unstarred and archived “${title}”`, undo, title);
+    const dismiss = this.showDossierUndo(`Unstarred and archived “${title}”`, undo, title, root);
   }
   // The right rail's Unstar, for a message here or in another place: one this
   // page shows takes the star off its card too.
@@ -1108,7 +1110,7 @@ export class StackFeed {
         const restore = await this.removeDossierStars(source, () => !this.gone);
         if (restore && !this.gone && this.rootOf(stack)?.position.below &&
             !this.state.starred.has(position.root_id) && !this.dossierInFeed(position.root_id)) {
-          this.showUnstarUndo(this.dossierName(position.root_id) || dossierPreview(stack.head) || 'Dossier', restore);
+          this.showUnstarUndo(this.dossierName(position.root_id) || dossierPreview(stack.head) || 'Dossier', position.root_id, restore);
         }
       } else {
         await unstarDossier(source, { instanceId: this.instanceId,
@@ -1951,7 +1953,7 @@ export class StackFeed {
         this.press.after('stacks', () => this.arrange());
         this.say(trashed ? 'Moved to Trash' : 'Moved out of Trash');
         if (result.changed) {
-          if (saved) dismiss = this.showDossierUndo(result.trashed ? `Moved “${title}” to Trash` : `Took “${title}” out of Trash`, undo, title);
+          if (saved) dismiss = this.showDossierUndo(result.trashed ? `Moved “${title}” to Trash` : `Took “${title}” out of Trash`, undo, title, item.id);
           restored?.(result);
         }
       },
@@ -2105,12 +2107,12 @@ export class StackFeed {
       finishReading?.();
 
       const undo = this.remember(() => {
-        this.dismissDossierNotice?.();
+        dismiss?.();
         const at = this.doc.activeElement;
         void this.undoDoneChoice(stack, before, done, archived.aside_revision, at, current);
         return false;
       });
-      this.showDossierUndo(`Marked done “${title}”`, undo, title, root, false, result.wiki_offer);
+      const dismiss = this.showDossierUndo(`Marked done “${title}”`, undo, title, root, false, result.wiki_offer);
     };
   }
 
@@ -2279,8 +2281,8 @@ export class StackFeed {
           if (below && (done ? matchesDone(latest, doneMark) || unconfirmed
                            : archived || unconfirmed && !kept)) {
             dismiss = this.showDossierUndo(`${done ? 'Marked done' : 'Archived'} “${title}”`, undo, title, root, done, result.wiki_offer);
-          } else if (!below && this.dossierNoticeRoot === root) {
-            this.dismissDossierNotice?.();
+          } else if (!below) {
+            this.dossierNotices?.get(root)?.();
           }
         }
         if (done && position.below && !this.gone) this.shelf?.refresh();
@@ -2383,15 +2385,21 @@ export class StackFeed {
     };
     return Object.assign(act, { drag, horizontal: true });
   }
-  showDossierUndo(words, undo, title, root = null, dockNotice = false, wikiOffer = null) {
-    this.dismissDossierNotice?.();
-    const onNotice = wikiOffer && this.doneFiling
+  showDossierUndo(words, undo, title, root, dockNotice = false, wikiOffer = null) {
+    const notices = this.dossierNotices ??= new Map();
+    notices.get(root)?.();
+    const whenShown = wikiOffer && this.doneFiling
       ? notice => this.doneFiling({ notice, root, title, wikiOffer, current: () => !this.gone }) : undefined;
-    const dismiss = this.dossierNotice
-      ? this.dossierNotice(words, undo, title, dockNotice, onNotice)
-      : showDossierUndo(this.doc, words, undo, title, undefined, { onNotice });
-    this.dismissDossierNotice = dismiss;
-    this.dossierNoticeRoot = root;
+    let dismiss;
+    const clear = () => dismiss?.();
+    notices.set(root, clear);
+    const removed = () => {
+      if (notices.get(root) === clear) notices.delete(root);
+    };
+    dismiss = this.dossierNotice
+      ? this.dossierNotice(words, undo, title, dockNotice, whenShown, removed)
+      : showDossierUndo(this.doc, words, undo, title, undefined, { whenShown, removed });
+    if (!dismiss) removed();
     return dismiss;
   }
   // through: Option was held, so a swipe right folds the message and every one before it (foldThrough).
