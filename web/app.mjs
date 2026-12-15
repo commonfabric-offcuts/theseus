@@ -163,7 +163,7 @@ import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintEditAskTo, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
 import { captureRecordFolds, animateRecordFolds } from './fold-motion.mjs';
-import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFloatingFolded, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
+import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFloatingFolded, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply, holdVisibleReplyPlaces, releaseReplyPlaces } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, layoutCardPictures, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './image-pick.mjs';
 import { PencilResearch } from './pencil-research.mjs';
@@ -2467,6 +2467,7 @@ function restoreListAnchor(saved, { painted = false } = {}) {
       // the nearest available pixel so consecutive paints do not add drift.
       const requested = Number.isInteger(y) ? Math.round(wanted) : wanted;
       if (requested !== y) window.scrollBy({ top: requested - y, behavior: 'instant' });
+      if (roomy) roomy.scrollY = window.scrollY;
       // A bounded feed can add its next gap control after the message paint.
       // Reuse the same reading position if that paint restores scroll range.
       if (saved.retryEnd && !section && hold === anchor && wanted - window.scrollY > 1) {
@@ -2515,10 +2516,11 @@ function holdTopArrivals(saved) {
   }
   if (changed) { releaseRetiredAnchorReferences(saved); anchorHold = saved; feedOf().arrange(); }
 }
-function releaseTopArrivals(absorb = false) {
+function releaseTopArrivals(absorb = false, releaseReplyOrder = false) {
   const list = $('messages'), waiting = stackState(list).waiting;
-  if (!waiting?.size || retired || topicUnavailable || authorityReviewPending() ||
-      !list.isConnected || list.hidden) return;
+  if (retired || topicUnavailable || authorityReviewPending() || !list.isConnected || list.hidden) return;
+  if (releaseReplyOrder) releaseReplyPlaces(list);
+  else if (!waiting?.size) return;
   const saved = absorb ? captureListAnchor() : null;
   const released = [...waiting];
   anchorHold = null;
@@ -2534,9 +2536,20 @@ function releaseTopArrivals(absorb = false) {
     if (saved) { recordListArrivals(saved, released); restoreListAnchor(saved); }
   }
 }
+function clearScrolledRoom() {
+  // The event from a compensation still belongs to its hold. Later scrolls
+  // give back that room, even if a live paint runs before the scroll event.
+  if (!roomy || roomy.scrollY === window.scrollY) return;
+  roomy(); roomy = null;
+  anchorHold = listEndHold = null;
+  anchorWatch?.interaction.rebase();
+}
 function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null } = {}) {
   // A refresh can paint after the port moved but before its scroll event.
-  if (!anchorDepth) writingPlaceScrolled();
+  if (!anchorDepth) {
+    writingPlaceScrolled();
+    clearScrolledRoom();
+  }
   const preserveReading = incoming || recordReading !== null;
   const list = $('messages'), sourceViews = views, access = listAccessEpoch;
   const mayHold = !act && !closingWriting && !anchorDepth && (!anchorActing || preserveReading);
@@ -2661,6 +2674,14 @@ function jumpToNewAbove(list, entry) {
   const id = entry.dataset.id, currentTopic = topic, message = views.messages.get(id);
   if (!message || message.topic_id !== currentTopic?.id || messageEntries.get(id) !== entry) return;
   if (topicAgents && !closeTopicAgents(false)) return;
+  if (stackState(list).replyPlaces?.size) {
+    releaseTopArrivals(false, true);
+    roomy?.(); roomy = null;
+    anchorHold = listEndHold = null;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    rememberListAnchor(true);
+    return;
+  }
   if (messageWindows?.isMoved(id)) {
     if (focusWindowArrival(id, card => !retired && topic === currentTopic &&
         views.messages.get(id) === message && list.isConnected && !list.hidden &&
@@ -3100,6 +3121,7 @@ function afterRecordArrival(saved) {
       }
       const delta = holdRoom(list, node, top);
       if (Math.abs(delta) >= .5) window.scrollBy({ top: Math.round(delta), behavior: 'instant' });
+      if (roomy) roomy.scrollY = window.scrollY;
     }, current, interrupted, completed => {
       recordFoldEnd = null;
       if (follow) finishArrival(completed);
@@ -3119,9 +3141,31 @@ function watchListAnchor() {
       const delta = holdRoom(list, place.node, place.top, place.position, true, true);
       const y = window.scrollY, wanted = y + delta;
       window.scrollBy({ top: (Number.isInteger(y) ? Math.round(wanted) : wanted) - y, behavior: 'instant' });
+      if (roomy) roomy.scrollY = window.scrollY;
     },
   });
-  let observedFrame = 0;
+  let observedFrame = 0, replyOrderRest = null;
+  const settleReplyOrder = () => {
+    replyOrderRest = null;
+    if (retired || topicUnavailable || authorityReviewPending() || list.hidden || list.inert) return;
+    if (pressHold.down || anchorDepth || anchorActing) { scheduleReplyOrder(); return; }
+    if (!releaseReplyPlaces(list, { offscreen: true })) return;
+    const saved = captureListAnchor({ interaction: feedInteraction(list) });
+    saved.baseline = true;
+    anchorHold = listEndHold = null;
+    anchorDepth++;
+    try { feedOf().arrange(); }
+    finally {
+      anchorDepth--;
+      restoreListAnchor(saved, { painted: true });
+      rememberListAnchor(true);
+    }
+  };
+  const scheduleReplyOrder = () => {
+    if (!stackState(list).replyPlaces?.size) return;
+    window.clearTimeout(replyOrderRest);
+    replyOrderRest = window.setTimeout(settleReplyOrder, 150);
+  };
   const settle = () => {
     if (retired || anchorDepth || anchorActing) return;
     // A deliberate action or a visible Feed can already have settled this layout.
@@ -3138,6 +3182,7 @@ function watchListAnchor() {
     trimWritingRooms();
     settleWritingPlace();
     paintNewBelow();
+    if (replyOrderRest === null) scheduleReplyOrder();
   };
   const observedLayout = () => {
     if (!topicAgents) return settle();
@@ -3176,6 +3221,10 @@ function watchListAnchor() {
     // page offset or nested scroller invalidates; a scroll handler never restores.
     const nested = event?.target && event.target !== document && event.target !== window;
     writingPlaceScrolled(event?.target);
+    if (!nested) {
+      clearScrolledRoom();
+      scheduleReplyOrder();
+    }
     if (anchorHold?.y !== window.scrollY || nested) anchorHold = null;
     if (listEndHold?.y !== window.scrollY || nested) listEndHold = null;
     if (stackState(list).waiting?.size && list.getBoundingClientRect().top < 0) releaseTopArrivals(true);
@@ -3198,7 +3247,8 @@ function watchListAnchor() {
   for (const kind of acts) document.addEventListener(kind, acted, true);
   window.addEventListener('scroll', scrolled, { passive: true });
   main.addEventListener('scroll', scrolled, { capture: true, passive: true });
-  window.addEventListener('resize', acted);
+  const resized = () => { acted(); scheduleReplyOrder(); };
+  window.addEventListener('resize', resized);
   window.visualViewport?.addEventListener('resize', writingViewportResized);
   document.addEventListener('load', settleWritingPlace, true);
   anchorWatch = { interaction, mutations, observe, stop: () => {
@@ -3217,11 +3267,13 @@ function watchListAnchor() {
     interaction.stop(); stopFlowSizes(); mutations.disconnect(); sizes.disconnect();
     if (actionFrame) cancelAnimationFrame(actionFrame);
     if (observedFrame) cancelAnimationFrame(observedFrame);
+    if (replyOrderRest !== null) window.clearTimeout(replyOrderRest);
+    stackState(list).replyPlaces?.clear();
     anchorActing = false; anchorHold = null; listEndHold = null;
     clearWritingPlace();
     trimWritingRooms(true);
     for (const kind of acts) document.removeEventListener(kind, acted, true);
-    window.removeEventListener('scroll', scrolled); window.removeEventListener('resize', acted);
+    window.removeEventListener('scroll', scrolled); window.removeEventListener('resize', resized);
     window.visualViewport?.removeEventListener('resize', writingViewportResized);
     document.removeEventListener('load', settleWritingPlace, true);
     main.removeEventListener('scroll', scrolled, true);
@@ -3250,6 +3302,7 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
       else room.style.removeProperty(side);
       if (previous) { roomy = previous; previous(); }
     };
+    release.scrollY = window.scrollY;
     roomy = release;
   };
   const moved = position() - top, short = -(window.scrollY + moved);
@@ -3861,7 +3914,10 @@ function paintViews(kind, reactionId = null) {
     noteRead(); return;
   }
   const paint = () => keepListAnchor(() => {
-  if (kind === 'messages') topicAgents?.page?.topicRoster?.paintFirst();
+  if (kind === 'messages') {
+    holdVisibleReplyPlaces($('messages'), arrivalsForFeed, views.messages, id => messageEntries.get(id), bootstrap.actor);
+    topicAgents?.page?.topicRoster?.paintFirst();
+  }
   const reading = kind === 'messages' ? readingLatest($('messages'), id => messageEntries.get(id)) : null;
   if (kind === 'messages' && views.windowOptions) { releaseWindowReferences(); syncDossierHeads(); }
   // Newest first, so where each new card goes is at or after where the one before it went.
@@ -7879,6 +7935,7 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   const anchor = offset === null ? section.querySelector('.stack-head') ?? section : section;
   if (roomy) { roomy(); roomy = null; }
   window.scrollBy({ top: holdRoom(list, anchor, top, undefined, true), behavior: 'instant' });
+  if (roomy) roomy.scrollY = window.scrollY;
   if (keepSaved) savedDossierHold = { root, offset: top, y: window.scrollY, serial: landingSerial };
   rememberListAnchor(true);
   return true;
