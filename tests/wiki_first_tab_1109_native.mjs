@@ -176,21 +176,39 @@ try {
 
         const lastFact = frame.getByRole('button', { name: seed.milestones.at(-1), exact: true });
         const newFact = frame.getByRole('button', { name: 'Tide gauge calibrated', exact: true });
-        await lastFact.scrollIntoViewIfNeeded();
-        const box = await lastFact.boundingBox();
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-        await page.mouse.down();
+        const isTimelinePreview = request => {
+          if (new URL(request.url()).pathname !== '/api/view') return false;
+          const { name, args } = request.postDataJSON();
+          return name === 'knowledge_page_view' && args.preview && args.section === 'Milestones';
+        };
+        const allowRefresh = Promise.withResolvers();
+        const holdRefresh = async route => {
+          if (!isTimelinePreview(route.request())) return route.fallback();
+          await allowRefresh.promise;
+          await route.fallback();
+        };
+        await page.route('**/api/view', holdRefresh);
         try {
-          const refresh = page.waitForResponse(response => {
-            if (new URL(response.url()).pathname !== '/api/view') return false;
-            const { name, args } = response.request().postDataJSON();
-            return name === 'knowledge_page_view' && args.preview && args.section === 'Milestones';
-          });
-          await control({ method: 'wiki_first_tab_add', page: seed.page, day: seed.refresh_day });
-          await (await refresh).finished();
-          assert.equal(await newFact.count(), 0, 'a held press defers repainting the preview');
+          await Promise.all([
+            page.waitForRequest(isTimelinePreview),
+            control({ method: 'wiki_first_tab_add', page: seed.page, day: seed.refresh_day }),
+          ]);
+          await lastFact.scrollIntoViewIfNeeded();
+          const box = await lastFact.boundingBox();
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await page.mouse.down();
+          try {
+            const refresh = page.waitForResponse(response => isTimelinePreview(response.request()));
+            allowRefresh.resolve();
+            await (await refresh).finished();
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            assert.equal(await newFact.count(), 0, 'a held press defers repainting the preview');
+          } finally {
+            await page.mouse.up();
+          }
         } finally {
-          await page.mouse.up();
+          allowRefresh.resolve();
+          await page.unroute('**/api/view', holdRefresh);
         }
         await newFact.waitFor();
         const card = frame.locator('.wiki-fact-card-host .knowledge-card');
