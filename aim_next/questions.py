@@ -168,26 +168,33 @@ class Questions:
         return dict(result, question=self._question_value(db, actor, message['id']), changed=True), affected + [
             {'kind': 'topic', 'id': topic['id'], 'version': version}]
 
-    def _supersede_questions(self, db, actor, topic, message_id):
+    def _supersede_questions(self, db, actor, topic, message_id, label_key):
         message = db.execute("SELECT id,author_id,addressees,intent,private_to FROM messages WHERE id=?", (message_id,)).fetchone()
         if message['intent'] != 'ask' or message['private_to'] is not None:
-            return [], []
+            return [], [], []
         root = StackRoots(db, actor).root(message_id)
         if root == message_id:
-            return [], []
+            return [], [], []
         recipients = set(json.loads(message['addressees'])) - {actor}
-        candidates = db.execute(MEMBERS + " SELECT m.id,m.seq,m.topic_id,m.author_id,m.addressees,m.private_to,m.intent,m.sent_ms "
-            "FROM members p JOIN messages m ON m.id=p.id WHERE m.id<>:new AND m.author_id=:actor AND m.intent='ask' AND m.private_to IS NULL "
+        candidates = db.execute(MEMBERS + " SELECT m.id,m.seq,m.topic_id,m.author_id,m.addressees,m.private_to,m.intent,m.sent_ms,e.label "
+            "FROM members p JOIN messages m ON m.id=p.id "
+            "LEFT JOIN message_exchanges e ON e.id=(SELECT latest.id FROM message_exchanges latest "
+            "WHERE latest.message_id=m.id ORDER BY latest.revision DESC LIMIT 1) "
+            "WHERE m.id<>:new AND m.author_id=:actor AND m.intent='ask' AND m.private_to IS NULL "
+            "AND e.label_key IS :label_key "
             "AND NOT EXISTS (SELECT 1 FROM operations o WHERE o.actor_id=m.author_id AND o.id=m.operation_id "
-            "AND o.kind='for_you.check')",
-            {'root': root, 'actor': actor, 'new': message_id}).fetchall()
-        affected, closed = [], []
+            "AND o.kind='for_you.check') ORDER BY m.seq",
+            {'root': root, 'actor': actor, 'new': message_id, 'label_key': label_key}).fetchall()
+        affected, closed, replaced = [], [], []
         for older in candidates:
             if set(json.loads(older['addressees'])) - {actor} != recipients:
                 continue
             if record_ask(db, older['id'], topic['workspace_id'], topic['id']):
                 continue
             if not self._question_closed(db, older['id']) and not self._withdrawal_value(db, older['id']):
+                question = self._question_value(db, actor, older['id'])
+                if question and question['waiting_on']:
+                    replaced.append({"message_id": older['id'], "seq": older['seq'], "label": older['label']})
                 affected += self._close_question(db, actor, topic, older, 'superseded', message_id)
                 closed.append(older)
-        return affected, closed
+        return affected, closed, replaced
