@@ -353,3 +353,24 @@ test('the first unchanged question refresh leaves an open actions menu in place'
   row.update({ ...question, answer_options: { inline: true, existing: false } }, false);
   assert.equal(closes, 1, 'a changed action closes the old menu');
 });
+
+test('a page picture refresh waits for a press in the Documents below it', async () => {
+  const picture = {};
+  const documents = {};
+  let held = true;
+  let release;
+  const frame = {
+    pagePicture: { root: picture },
+    documents: { root: documents },
+    sectionList: { contains: () => false },
+    proposals: { pressHold: {
+      within: host => held && host === documents,
+      over: () => new Promise(resolve => { release = resolve; }),
+    } },
+  };
+  const painting = WikiPageFrame.prototype.canPaintWikiList.call(frame, picture, () => true);
+  assert.equal(typeof release, 'function');
+  held = false;
+  release();
+  assert.equal(await painting, true);
+});
