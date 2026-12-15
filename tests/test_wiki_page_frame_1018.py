@@ -35,6 +35,34 @@ class WikiPageFrameCase(ReaderCase):
                 'page_id': page, 'field': section, 'section': section,
             }, {'fact_id': fact}, {'fact_revision': revision}))
 
+    def test_first_project_sections_return_current_status_and_its_fact(self):
+        wiki = self.make_wiki('Harbor Field Guide')
+        project = self.committed(self.command('knowledge.page_create', {'name': 'Restore the pier', 'kind': 'Project'},
+                                             {'topic_id': 't1'}))['page_id']
+        place = self.make_page('t1', 'West Pier')
+        self.put_pages(wiki, [project, place])
+
+        def record_status(page, text, made_at):
+            with patch('aim_next.knowledge._now_ms', return_value=made_at):
+                fact = self.committed(self.command('knowledge.add', {'subject': 'Status', 'words': text, 'sources': []},
+                                                   {'topic_id': 't1'}))
+            self.committed(self.command('knowledge.place', {'page_id': page, 'field': 'Status', 'section': 'Milestones'},
+                                        {'fact_id': fact['fact_id']}, {'fact_revision': fact['fact_revision']}))
+            return fact['fact_id']
+
+        self.add_fact('t1', project, 'About', 1)
+        record_status(project, 'Planning', 100)
+        current = record_status(project, 'In progress · about 60% done', 200)
+        record_status(place, 'Open · 20% resurfaced', 300)
+        read = self.store.view
+        args = {'wiki_id': wiki, 'page_id': project, 'limit': 1}
+        first = read('agent-a', 'knowledge_wiki_sections', args)
+        self.assertEqual(first['project_status'], {'fact_id': current, 'words': 'In progress · about 60% done'})
+        second = read('agent-a', 'knowledge_wiki_sections', dict(args, cursor=first['next_cursor']))
+        self.assertNotIn('project_status', second)
+        self.assertNotIn('project_status', read('agent-a', 'knowledge_wiki_sections', dict(args, page_id=place)))
+        self.rejected(read('outsider', 'knowledge_wiki_sections', args), 'FORBIDDEN')
+
     def test_contents_checks_each_origin_and_keeps_counts_and_page_limits(self):
         wiki = self.make_wiki('Harbor Field Guide')
         second = self.make_wiki('Tide tables')

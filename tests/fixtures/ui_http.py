@@ -1509,11 +1509,16 @@ def main():
                         from fixtures.research_home_sections_1153 import add_section_fact, setup
                         answer = setup(command, store, path, actor, sources[0]["id"])
                         home, wiki = answer["home"], answer["wiki"]
+                        if request.get("notice_only", False):
+                            withdrawn = command("message.withdraw", "1155-withdraw-digest", {},
+                                                {"message_id": answer["digest"]}, sender=answer["keeper"])
+                            assert withdrawn["status"] == "committed", withdrawn
                         contents = store().view(actor, "knowledge_wiki_contents", {"wiki_id": wiki})
                         concept = next(row["id"] for row in contents["items"] if row["name"] == "Tidal flow")
                         answer["concept"] = concept
+                        notices = request.get("for_you", False)
                         answer["dated"] = add_section_fact(command, home, "1151-dated", "Dates",
-                            "Send views about the channel to the survey desk.", at=21, field="You can",
+                            "Send views about the channel to the survey desk.", at=None if notices else 21, field="You can",
                             date_ms=request["future"])
                         answer["undated"] = add_section_fact(command, home, "1151-undated", "Findings",
                             "The survey desk welcomes early notes.", at=11, field="You can")
@@ -1521,7 +1526,7 @@ def main():
                             add_section_fact(command, home, "1151-finding-%d" % number, "Findings",
                                              "Field observation %d." % number, at=12 + number)
                         answer["ordinary"] = add_section_fact(command, concept, "1151-page", "Dates",
-                            "Send notes about the tide to the survey desk.", at=25, field="You can",
+                            "Send notes about the tide to the survey desk.", at=None if notices else 25, field="You can",
                             date_ms=request["future"])
                         command("knowledge.page_view_set", "1151-page-timeline", {
                             "section": "Dates", "kind": "timeline",
@@ -1790,6 +1795,8 @@ def main():
                             }, {"fact_id": ambiguous["fact_id"]}, {"fact_revision": ambiguous["fact_revision"]})
                             answer.update(marked=marked, original=pages["Pet"], mention=fact["fact_id"], keeper=keeper,
                                           unplaced_mention=extra["fact_id"])
+                        if request.get("project_status"):
+                            answer.update(project_page=pages["Project"], plant_page=pages["Plant"])
                         if request.get("notes"):
                             agent = on_team("wiki-notes-tab")
                             page = pages["Project"]
@@ -1839,6 +1846,17 @@ def main():
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_pin_match":
                         answer = command("knowledge.pin", "wiki-create-pin-match", {"pinned": True},
                                          {"fact_id": request["fact"]}, {"fact_revision": 1})
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_project_status":
+                        key = request["key"]
+                        topic = {"topic_id": "t1"}
+                        proof = command("message.post", key + "-source", {"body": "Pier progress report"}, topic)
+                        fact = command("knowledge.add", key + "-fact", {
+                            "subject": "Status", "words": request["words"],
+                            "sources": [{"kind": "message", "ref": proof["result"]["message_id"], "label": "Pier progress report"}],
+                        }, topic)["result"]
+                        answer = command("knowledge.place", key + "-place", {
+                            "page_id": request["page"], "field": "Status", "section": "Milestones", "cardinality": "one",
+                        }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_search_setup":
                         private_actor = "fixture-notebook-agent"
                         private_topic = command("workspace.create", "wiki-search-private-workspace", {
