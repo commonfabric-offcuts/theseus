@@ -183,8 +183,14 @@ try {
             await expectHeld(cold);
             if (scenario === 'header-cold-scroll') {
               const delta = await page.locator('#messages').evaluate(node => Math.ceil(node.getBoundingClientRect().top) + 90);
-              await page.mouse.wheel(0, delta);
-              await page.waitForFunction(id => document.querySelector('#messages > .reply-stack')?.dataset.stack === id, tail);
+              await page.evaluate(top => window.scrollTo({ top, behavior: 'instant' }), delta);
+              try {
+                await page.waitForFunction(id => document.querySelector('#messages > .reply-stack')?.dataset.stack === id, tail);
+              } catch (error) {
+                observations.afterScroll = await measure();
+                observations.headerAfterScroll = await header.boundingBox();
+                throw error;
+              }
               const released = observations.released = await measure();
               near(released.high, before.high - delta, 'the cold dossier release keeps the reading position');
             } else {

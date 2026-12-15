@@ -3557,6 +3557,7 @@ const messageCards = {
     }
     entry.replaceWith(next);
     messageEntries.set(item.id, next);
+    if (headerArrivalEntries.has(entry)) headerArrivalEntries.add(next);
     if (show) {
       paintMessageEntry(next, item, messages);
       observeReadEntry(next);
