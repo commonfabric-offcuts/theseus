@@ -1309,7 +1309,7 @@ def main():
                         keeper = on_team("wiki-chart")
                         answer = setup(command, path, keeper)
                         if request.get("paging"):
-                            answer.update(setup_paging(command, path, keeper, answer["page"]))
+                            answer.update(setup_paging(command, path, keeper, answer["page"], answer["wiki"]))
                     elif "--wiki-chart-fixture" in sys.argv and request["method"] == "wiki_chart_add":
                         from fixtures.wiki_chart_1110 import add_point
                         answer = add_point(command, request["page"], "bill-new", "Power bill", "Monthly bill",

@@ -86,9 +86,23 @@ def seed_series(command, path, page, key, section, points):
     }, {"page_id": page}, {"view_revision": 0})
 
 
-def setup_paging(command, path, keeper, page):
+def setup_paging(command, path, keeper, page, wiki):
     points = [(f"{2025 + index // 12}-{index % 12 + 1:02d}-28", f"${200 - 2 * index}") for index in range(24)]
     seed_series(command, path, page, "two-years", "Two years", points)
+    monthly = [(f"{2015 + i // 12}-{i % 12 + 1:02d}-28", f"${130 - i // 3 + i % 5}") for i in range(140)]
+    seed_series(command, path, page, "thirty", "Thirty months", monthly[:30])
+    estimate_date, estimate = monthly.pop(70)
+    seed_series(command, path, page, "long-run", "Long run", monthly)
+    source = command("message.post", "chart-long-run-source", {
+        "body": "An estimate based on the adjacent readings.", "divergence_reason": "Long chart fixture",
+    }, {"topic_id": "t1"})["result"]["message_id"]
+    command("knowledge.propose", "chart-long-run-estimate", {
+        "subject": "Estimated reading", "words": "Estimate from the adjacent readings.",
+        "why": "One monthly reading is missing", "source": {"kind": "message", "ref": source},
+        "placement": {"page_id": page, "field": "Reading", "section": "Long run", "value": estimate},
+        "date_ms": timestamp(estimate_date),
+    }, {"wiki_id": wiki, "topic_id": "t1"}, sender=keeper)
+
     large = [((date(2025, 1, 1) + timedelta(days=index)).isoformat(), f"${202 + index}") for index in range(500)]
     seed_series(command, path, page, "sensor", "Sensor log", large)
     research = command("wiki.create", "chart-research", {

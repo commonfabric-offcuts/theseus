@@ -304,6 +304,11 @@ function renderPlot(doc, points, unit, state, openPoint) {
     dot.toggleAttribute('data-proposed', point.proposed);
     return place(dot, x, y);
   });
+  // Crowded dots would hide the line. Keep the ends, worked-out points and the chosen one.
+  plane.toggleAttribute('data-many', points.length > 24);
+  plane.toggleAttribute('data-crowded', points.length > 48);
+  dots[0].toggleAttribute('data-end', true);
+  dots.at(-1).toggleAttribute('data-end', true);
   plane.append(...dots, endpointLabel(doc, positions, false), endpointLabel(doc, positions, true));
   plane.append(calendarAxis(doc, range, xAt, 5, false), calendarAxis(doc, range, xAt, 4, true));
   const detail = node(doc, 'p', '', 'wiki-chart-point');

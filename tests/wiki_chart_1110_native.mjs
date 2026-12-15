@@ -68,6 +68,58 @@ try {
     assert.equal(await frame.getByRole('button', { name: 'More rows', exact: true }).isVisible(), false);
     assert.ok(reads.some(read => read.name === 'knowledge_page_view' && read.args.section === 'Two years' && read.args.limit === 100));
     await section('Two years').screenshot({ path: join(output, 'whole-series.png'), animations: 'disabled' });
+    const visibleDots = chart.locator('.wiki-chart-dot:visible');
+    await page.setViewportSize({ width: 390, height: 850 });
+    assert.equal(await visibleDots.count(), 24);
+    await tab('Thirty months').click();
+    await plot.waitFor();
+    assert.equal(await dots.count(), 30);
+    assert.equal(await visibleDots.count(), 2);
+    await page.setViewportSize({ width: 1280, height: 920 });
+    assert.equal(await visibleDots.count(), 30);
+
+    await tab('Long run').click();
+    await plot.waitFor();
+    assert.equal(await dots.count(), 140);
+    const line = chart.locator('polyline');
+    assert.equal(await line.evaluate(el => el.points.numberOfItems), 140);
+    for (const width of [1280, 390, 320]) {
+      await page.setViewportSize({ width, height: 850 });
+      assert.equal(await visibleDots.count(), 3, 'a dense series shows its ends and hollow offer');
+      assert.equal(await chart.locator('.wiki-chart-dot[data-proposed]:visible').count(), 1);
+      await section('Long run').screenshot({ path: join(output, 'long-run-' + width + '.png'), animations: 'disabled' });
+    }
+    await page.setViewportSize({ width: 390, height: 850 });
+    await plot.press('ArrowLeft');
+    assert.equal(await plot.evaluate(el => el === document.activeElement && el.matches(':focus-visible')), true);
+    assert.equal(await plot.evaluate(el => getComputedStyle(el).outlineOffset), '-2px');
+    assert.equal(await dots.nth(1).isVisible(), false);
+    await plot.press('ArrowRight');
+    assert.equal(await plot.getAttribute('data-fact-id'), 'k-fixture-long-run-1');
+    assert.equal(await dots.nth(1).isVisible(), true);
+    assert.equal(await visibleDots.count(), 4);
+
+    const plane = chart.locator('.wiki-chart-plane');
+    await plot.scrollIntoViewIfNeeded();
+    const plotBox = await plane.boundingBox();
+    const center = await dots.nth(63).evaluate(dot => {
+      const box = dot.getBoundingClientRect();
+      return box.x + box.width / 2;
+    });
+    const bottom = plotBox.y + plotBox.height - 5;
+    await page.mouse.move(center, bottom);
+    assert.equal(await plot.getAttribute('data-fact-id'), 'k-fixture-long-run-63');
+    assert.equal(await dots.nth(63).isVisible(), true);
+    assert.equal(await dots.nth(1).isVisible(), false);
+    await page.mouse.click(center, bottom);
+    const longRunCard = frame.getByRole('dialog', { name: 'Fact card' });
+    await longRunCard.getByText('Long run reading 64', { exact: true }).waitFor();
+    await longRunCard.getByRole('button', { name: 'Close', exact: true }).click();
+    await chart.getByRole('button', { name: 'See as a table' }).click();
+    assert.equal(await chart.getByRole('row').count(), 141);
+    report.crowded = { points: 140, restingMarkers: 3, selectedByPointer: 64, selectedByKeyboard: 2 };
+    await page.setViewportSize({ width: 1280, height: 920 });
+
     await tab('Sensor log').click();
     await plot.waitFor();
     assert.equal(await dots.count(), 500);
