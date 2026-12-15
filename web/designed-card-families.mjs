@@ -1,4 +1,3 @@
-import { cardImages, paintCardImages } from './card-images.mjs';
 import { timeNode } from './times.mjs';
 
 function element(doc, tag, className, words) {
@@ -13,27 +12,19 @@ function titleTail(title, count) {
     .slice(-count).join(' ').replace(/\p{P}+$/u, '');
 }
 
-function leadPhoto(doc, item, loadImage) {
-  const [attachment] = cardImages(item);
-  if (!attachment) return null;
-  const figure = element(doc, 'figure', 'design-family-photo');
-  paintCardImages(figure, { ...item, attachments: [attachment] }, loadImage);
-  return figure;
-}
-
-function drawPoster(doc, item, { title, loadImage, copy }) {
+function drawPoster(doc, _item, { title, picture, whole, copy }) {
   const poster = element(doc, 'div', 'design-poster');
   const emphasis = titleTail(title, 1);
   if (emphasis) poster.append(element(doc, 'p', 'design-poster-word', `${emphasis}.`));
-  const photo = leadPhoto(doc, item, loadImage);
+  const photo = picture('design-family-photo');
   if (photo) poster.append(photo);
-  poster.append(...copy.words('design-family-copy'), ...copy.links('design-poster-link'));
+  poster.append(...copy.words('design-family-copy', whole && emphasis && `${emphasis}.`), ...copy.links('design-poster-link'));
   return poster;
 }
 
-function drawClipping(doc, item, { title, loadImage, copy }) {
+function drawClipping(doc, _item, { title, picture, copy }) {
   const clipping = element(doc, 'div', 'design-clipping');
-  const photo = leadPhoto(doc, item, loadImage);
+  const photo = picture('design-family-photo');
   if (photo) clipping.append(photo);
   clipping.append(...copy.words('design-family-copy'), ...copy.links('design-clipping-link'));
   const stamp = titleTail(title, 2);
@@ -41,16 +32,16 @@ function drawClipping(doc, item, { title, loadImage, copy }) {
   return clipping;
 }
 
-function drawEditorial(doc, item, { title, author, loadImage, copy }) {
+function drawEditorial(doc, item, { title, author, picture, whole, copy }) {
   const editorial = element(doc, 'div', 'design-editorial');
   const site = copy.site();
   editorial.append(element(doc, 'p', 'design-editorial-kicker', site ? `World · ${site}` : 'World'));
   if (title) editorial.append(element(doc, 'h3', 'design-editorial-headline', title));
 
   const feature = element(doc, 'div', 'design-editorial-feature');
-  const photo = leadPhoto(doc, item, loadImage);
+  const photo = picture('design-family-photo');
   if (photo) feature.append(photo);
-  const words = [...copy.words('design-family-copy'), ...copy.links('design-editorial-link')];
+  const words = [...copy.words('design-family-copy', whole && title), ...copy.links('design-editorial-link')];
   if (words.length) {
     const column = element(doc, 'div', 'design-editorial-text');
     column.append(...words);

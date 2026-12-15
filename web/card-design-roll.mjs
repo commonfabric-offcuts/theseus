@@ -6,6 +6,15 @@ const CROPS = {
   swiss: ['whole', 'headline'],
 };
 
+export function cardDesignCrops(family, photo) {
+  return (photo && CROPS[family]) || ['whole'];
+}
+
+export function photoCanCrop({ content_type, width, height } = {}) {
+  return /^image\/(?:jpeg|hei[cf])$/i.test(content_type ?? '') &&
+    width > 0 && height > 0 && width >= height / 2 && width <= height * 2;
+}
+
 const PALETTES = [
   { colors: { ground: '#f5f0e4', ink: '#282225', accent: '#8b2e3f' }, warm: true, quiet: true },
   { colors: { ground: '#e66c44', ink: '#2b1513', accent: '#64261d' }, red: true, warm: true, loud: true },
@@ -44,7 +53,7 @@ function takeWeighted(remaining, weight, random) {
 
 export const isNewsDraft = body => /(?:https?:\/\/|\b(?:news|headline|report|article)\b)/i.test(body);
 
-export function rollCardDesigns(families, { body, image, steer, loudness, lockedFamily, lockedPalette }, random = Math.random) {
+export function rollCardDesigns(families, { body, image, cropPhoto = image, steer, loudness, lockedFamily, lockedPalette }, random = Math.random) {
   const directive = DESIGN_STEERS.find(option => option.id === steer);
   const available = families.filter(entry => entry.faces.length);
   const locked = available.find(entry => entry.family === lockedFamily);
@@ -59,7 +68,7 @@ export function rollCardDesigns(families, { body, image, steer, loudness, locked
   const paletteFilter = directive?.palette ?? (loudness === 0 ? 'quiet' : loudness === 2 ? 'loud' : null);
   const palettes = paletteFilter ? PALETTES.filter(palette => palette[paletteFilter]) : PALETTES;
   const colors = lockedPalette ? [lockedPalette] : palettes.map(entry => entry.colors);
-  const cropsFor = family => (image && CROPS[family]) || ['whole'];
+  const cropsFor = family => cardDesignCrops(family, cropPhoto);
   const favoredCrop = loudness === 0 ? 'whole' : loudness === 2 ? 'headline' : null;
   const record = (family, face, palette, crop) => ({
     family, palette: { ...palette }, face, crop, loudness, seed: Math.floor(random() * 0x80000000),

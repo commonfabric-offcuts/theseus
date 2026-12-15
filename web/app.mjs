@@ -3429,6 +3429,7 @@ function paintFeedDesign(card, item) {
     author: displayActor(item.author_id),
     mentionPeople: designMentionPeople(item.topic_id),
     loadImage: cardImageBytes(item.id),
+    holdLayout: keepListAnchor,
     loadPlain: () => run(() => {
       const latest = feedMessages().get(item.id);
       if (latest && card.dataset.whole !== 'shown') {
