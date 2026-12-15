@@ -103,8 +103,10 @@ export function parseRoute(url) {
   // A topic opened at its oldest unread message: what its unread count leads to (item 613).
   else if (keys.length===2 && p.has('topic') && p.has('at')) route={kind:'topic',id:p.get('topic'),at:p.get('at')};
   else if (keys.length===2 && p.has('topic') && p.get('view')==='knowledge') route=topicWikiTarget(p.get('topic'));
-  else if (p.has('topic') && p.has('wiki') && keys.every(key => ['topic','wiki','page'].includes(key)))
-    route=topicWikiTarget(p.get('topic'), p.get('wiki'), p.get('page'));
+  else if (p.has('topic') && p.has('wiki') && keys.every(key => ['topic','wiki','page','wiki_page'].includes(key))) {
+    if (p.has('page') && p.has('wiki_page')) badRoute();
+    route=topicWikiTarget(p.get('topic'), p.get('wiki'), p.get('page') ?? p.get('wiki_page'));
+  }
   // A Notebook page's link: its topic's or its outcome's, the page, and perhaps its revision.
   else if ([2,3].includes(keys.length) && (p.has('topic') || p.has('workspace')) && p.has('page') && (keys.length===2 || p.has('revision')) && !(p.has('topic') && p.has('workspace'))) {
     route={kind:p.has('topic')?'topic':'workspace',id:p.get('topic') ?? p.get('workspace'),page:p.get('page'),...(p.has('revision')?{revision:p.get('revision')}:{})};

@@ -89,15 +89,16 @@
   inset-block-start: calc(100% + 6px);
   inset-inline-end: 2.4rem;
   z-index: 3;
-  padding: .3rem .55rem;
-  border-radius: 6px;
   white-space: nowrap;
-  background: var(--knowledge-ink);
   color: var(--knowledge-paper);
   font: 600 .78rem/1.2 system-ui, sans-serif;
+}
+.wiki-copy-notice:not(:empty) {
+  padding: .3rem .55rem;
+  border-radius: 6px;
+  background: var(--knowledge-ink);
   box-shadow: 0 4px 12px rgb(0 0 0 / .25);
 }
-.wiki-copy-notice:empty { display: none; }
 .wiki-link-frame.wiki-page-frame { display: block; padding: .5rem; }
 .wiki-link-notice {
   display: grid;

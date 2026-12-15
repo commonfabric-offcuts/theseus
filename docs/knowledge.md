@@ -394,7 +394,8 @@ act with the before and after page, field, section and value. A repeat with
 the same placement and current revision changes nothing.
 
 Wiki Home uses `?topic=TOPIC&wiki=WIKI`. A page inside it adds
-`&page=PAGE`. Contents links support opening in another tab, and Back and
+`&page=PAGE`. Older links using `&wiki_page=PAGE` open the same page.
+Contents links support opening in another tab, and Back and
 Forward revisit the earlier Wiki or Feed view. Use Copy link at the top of a
 Wiki Home or page to share its address. On a phone, the actions menu offers
 Copy link and Share when the browser supports it.

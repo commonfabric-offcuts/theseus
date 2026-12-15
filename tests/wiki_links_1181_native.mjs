@@ -42,6 +42,7 @@ try {
   const homeUrl = feedUrl + '&wiki=' + ids.wiki;
   const pageUrl = homeUrl + '&page=' + ids.page;
   const nextUrl = homeUrl + '&page=' + ids.next_page;
+  const savedPageUrl = homeUrl + '&wiki_page=' + ids.page;
   const secretUrl = '/?topic=' + ids.private_topic + '&wiki=' + ids.private_wiki + '&page=' + ids.private_page;
 
   for (const width of [1280, 390]) {
@@ -215,6 +216,15 @@ try {
       await location(feedUrl);
       await postedLink.waitFor();
 
+      await page.goto(address(savedPageUrl));
+      await pierTitle.waitFor();
+      if (phone) {
+        await more.click();
+        await page.getByRole('menuitem', { name: 'Copy link' }).click();
+      } else await copy.click();
+      await linkStatus.getByText('Link copied').waitFor();
+      assert.equal(new URL(await page.evaluate(() => window.copiedWikiAddress)).search, pageUrl.slice(1));
+
       const denied = await context.newPage();
       denied.setDefaultTimeout(12000);
       denied.on('pageerror', error => pageErrors.push(error.message));
@@ -224,8 +234,9 @@ try {
       });
       const denial = denied.locator('#topic-knowledge');
       const closed = denial.getByRole('heading', { name: 'This wiki page isn’t open to you' });
-      for (const bad of [secretUrl, feedUrl + '&wiki=' + ids.other_wiki + '&page=' + ids.page,
-        homeUrl + '&page=kp-unknown', feedUrl + '&wiki=wiki-unknown']) {
+      const unrelated = feedUrl + '&wiki=' + ids.other_wiki + '&page=' + ids.page;
+      for (const bad of [secretUrl, secretUrl.replace('&page=', '&wiki_page='), unrelated,
+        unrelated.replace('&page=', '&wiki_page='), homeUrl + '&page=kp-unknown', feedUrl + '&wiki=wiki-unknown']) {
         await denied.goto(address(bad));
         await closed.waitFor();
         assert.deepEqual(deniedReads.filter(name => name.startsWith('knowledge')), [], 'a scope refusal requests no Wiki contents');
@@ -233,9 +244,13 @@ try {
       }
       ratios.closed = await minimum(denial.locator('.wiki-link-notice p'), 'closed reason');
       await denied.screenshot({ path: join(output, sample + '-closed.png') });
+      await denied.goto(address(pageUrl + '&wiki_page=' + ids.page));
+      await denied.getByText(/This destination link is incomplete or ambiguous/).waitFor();
       await denied.close();
 
       const removed = await control({ method: 'wiki_links_delete', page: ids.page, step: sample });
+      await page.goto(address(savedPageUrl));
+      await deleted.waitFor();
       await page.goto(address(pageUrl));
       await deleted.waitFor();
       const words = topic.getByText('Its facts are still in Knowledge. The rest of Harbor records is here.');

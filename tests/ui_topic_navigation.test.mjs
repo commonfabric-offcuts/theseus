@@ -32,7 +32,13 @@ test('Wiki Home and page routes round-trip separately from Notebook and message 
     assert.deepEqual(parseRoute(new URL(query, 'https://example.test/')), route);
     assert.equal(routeHref(route), query);
   }
+  const saved = parseRoute(new URL('?topic=t-kitchen&wiki=wiki-kitchen&wiki_page=kp-supplies', 'https://example.test/'));
+  assert.deepEqual(saved, topicWikiTarget('t-kitchen', 'wiki-kitchen', 'kp-supplies'));
+  assert.equal(routeHref(saved), '?topic=t-kitchen&wiki=wiki-kitchen&page=kp-supplies');
   for (const query of [
+    '?topic=t-kitchen&wiki=wiki-kitchen&page=kp-supplies&wiki_page=kp-supplies',
+    '?topic=t-kitchen&wiki=wiki-kitchen&wiki_page=n-shopping',
+    '?topic=t-kitchen&wiki_page=kp-supplies',
     '?topic=t-kitchen&wiki=',
     '?topic=t-kitchen&wiki=wiki-kitchen&wiki=wiki-other',
     '?topic=t-kitchen&wiki=wiki-kitchen&page=n-shopping',
