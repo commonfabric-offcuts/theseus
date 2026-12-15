@@ -79,7 +79,38 @@ try {
   await badge(2).waitFor();
   assert.equal(reads.filter(name => name === 'knowledge_proposed').length, 0);
   assert.deepEqual(modules, []);
+  const phoneSummary = rail.getByRole('button', { name: /^Contents/ });
+  const proposedCount = phoneSummary.locator('.wiki-contents-toggle-proposed');
+  for (const [width, look] of [[320, 'black'], [390, 'paper']]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(theme => { document.documentElement.dataset.look = theme; }, look);
+    await proposedCount.waitFor();
+    assert.equal(await phoneSummary.getAttribute('aria-expanded'), 'false');
+    assert.equal(await proposedCount.textContent(), '✦ 2');
+    assert.equal(await rail.getByRole('button', { name: /^Contents.*\s2 proposed$/ }).count(), 1,
+      await phoneSummary.ariaSnapshot());
+    assert.equal(await proposedCount.evaluate(mark => {
+      const box = mark.getBoundingClientRect();
+      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === mark.closest('button');
+    }), true);
+    assert.equal(await badge(2).isVisible(), false);
+    const controls = await Promise.all([
+      rail.getByRole('button', { name: '‹ Wikis', exact: true }),
+      phoneSummary,
+      rail.getByRole('button', { name: 'Search this wiki', exact: true }),
+      rail.getByRole('button', { name: '＋ New page', exact: true }),
+    ].map(button => button.boundingBox()));
+    assert.ok(controls.every(box => box.width >= 44 && box.height >= 44 &&
+      Math.abs(box.y - controls[0].y) < 1), JSON.stringify(controls));
+    assert.ok(await phoneSummary.evaluate(node => node.scrollWidth <= node.clientWidth));
+    await page.screenshot({ path: join(output, `closed-contents-${look}-${width}.png`) });
+  }
+  await phoneSummary.click();
+  assert.equal(await phoneSummary.getAttribute('aria-expanded'), 'true');
   await pressThroughRefresh(badge(2), 'knowledge_wiki_contents');
+  assert.equal(await phoneSummary.getAttribute('aria-expanded'), 'false');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.evaluate(() => { document.documentElement.dataset.look = 'black'; });
   const queue = page.locator('.wiki-proposal-queue');
   const undo = words => page.locator('.wiki-proposal-notice').filter({
     has: page.getByText(words, { exact: true }),
@@ -185,6 +216,7 @@ try {
   await queue.getByRole('button', { name: 'Record selected', exact: true }).click();
   const setAsideEntry = rail.getByRole('button', { name: 'Set-aside facts', exact: true });
   await setAsideEntry.waitFor();
+  assert.equal(await rail.locator('.wiki-contents-toggle-proposed').getAttribute('hidden'), '');
   await pageName.click();
   await queue.waitFor({ state: 'detached' });
   const releaseInitialAside = Promise.withResolvers(), releaseRefreshedAside = Promise.withResolvers();
@@ -339,6 +371,7 @@ try {
   await assertSticky(844);
   await page.screenshot({ path: join(output, 'proposed-phone.png') });
 
+  if (await phoneSummary.getAttribute('aria-expanded') === 'false') await phoneSummary.click();
   await selectEarlier.scrollIntoViewIfNeeded();
   const heldOnPhone = await selectEarlier.boundingBox();
   const refreshedContents = page.waitForResponse(async response => {
@@ -405,6 +438,17 @@ try {
     releaseSearch.resolve();
     await page.unroute('**/api/view', holdSearch);
   }
+
+  const refuseContents = route => {
+    const view = readRequest(route.request());
+    if (view?.name !== 'knowledge_wiki_contents' || view.args.wiki_id !== wiki) return route.fallback();
+    return route.fulfill({ status: 403, json: { error: { code: 'FORBIDDEN', message: 'Wiki access ended.' } } });
+  };
+  await page.route('**/api/view', refuseContents);
+  await refreshWiki('knowledge_wiki_contents');
+  await rail.getByText('This wiki is no longer available.', { exact: true }).waitFor();
+  assert.equal(await proposedCount.getAttribute('hidden'), '');
+  await page.unroute('**/api/view', refuseContents);
 
   await page.getByRole('tab', { name: /^Feed/ }).click();
   await queue.waitFor({ state: 'detached' });
