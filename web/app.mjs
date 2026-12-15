@@ -169,7 +169,7 @@ import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './im
 import { PencilResearch } from './pencil-research.mjs';
 import { newestNew, rowFolded } from './stack-order.mjs';
 import { StackFeed } from './stack-feed.mjs';
-import { messagePreview } from './message-preview.mjs';
+import { attachmentTitle, dossierPreview, messagePreview } from './message-preview.mjs';
 import { linkURL } from './workspace-links.mjs';
 import { parseDeck } from './deck.mjs';
 import { cardDetails } from './card-details.mjs';
@@ -3424,7 +3424,7 @@ function paintFeedDesign(card, item) {
     ? { ...item, body: whole, revision: drawnRevision(preview), preview: false } : item;
   const name = item.acts?.name?.text;
   const drawn = paintDesignedCard(card, presented, {
-    title: name || messagePreview(presented) || 'Dossier',
+    title: name || dossierPreview(presented) || 'Dossier',
     titleFromWords: !name,
     author: displayActor(item.author_id),
     mentionPeople: designMentionPeople(item.topic_id),
@@ -3468,7 +3468,7 @@ function paintReaderDesign(host, source) {
   const name = item ? item.stack_position.name?.text : source.dossier?.name?.text;
   return paintDesignedCard(host, { ...source, id, design }, {
     reader: true,
-    title: name || messagePreview(source) || 'Dossier',
+    title: name || dossierPreview(source) || 'Dossier',
     titleFromWords: !name,
     author: displayActor(source.author) ?? '',
     mentionPeople: designMentionPeople(source.topic_id),
@@ -5622,18 +5622,25 @@ async function readReaderDossier(presentation, read, current = () => true) {
   if (!admitted()) return false;
   const position = answer.items.find(item => item.message_id === id)?.stack_position;
   if (answer.topic_id !== source.topic_id || !position?.root_id) throw Error('The dossier identity could not be confirmed.');
-  let name = position.name?.text || null;
-  if (!name && (position.root_id !== id || position.has_other_messages)) {
-    let root = source;
-    if (position.root_id !== id) {
+  let name = position.name?.text || null, titleFrom = null;
+  const grouped = position.root_id !== id || position.has_other_messages;
+  const opening = source.dossier?.root_id === id ? source.dossier.first : null;
+  const attachmentOpening = !source.removal && (attachmentTitle(opening) || source.attachments?.length || opening?.attachments?.length);
+  if (!name && (grouped || attachmentOpening)) {
+    let root = grouped ? source : opening;
+    // A cleared name can expose a fallback which Core omitted when the name
+    // was set. A split can make the displayed message the new singleton root.
+    if (position.root_id !== id || attachmentOpening && !attachmentTitle(root)) {
       const page = checkedView(await read('topic_messages', { topic_id: source.topic_id, message_ids: [position.root_id] }), bootstrap.instance_id);
       if (!admitted()) return false;
       root = page.items.find(item => item.id === position.root_id);
       if (!root) throw Error('The dossier first message could not be confirmed.');
     }
-    name = messagePreview(root);
+    name = attachmentTitle(root) || (grouped ? dossierPreview(root) : null);
+    if (name) titleFrom = root.title_from;
   }
   registry.current.dossierName = name;
+  registry.current.dossierTitleFrom = titleFrom;
   registry.current.dossierPosition = position;
   return true;
 }
@@ -5645,15 +5652,23 @@ function readerDossierName(source) {
   const drawnName = stackFeed && !topicUnavailable ? stackFeed.dossierName(ref.id) : null;
   if (drawnName) return drawnName;
   const p = registry.current, loaded = views.messages.get(ref.id), position = loaded?.stack_position;
+  const confirmed = p?.source === source ? p.dossierPosition : null;
+  if (source.removal && (confirmed?.root_id ?? source.dossier?.root_id) === ref.id) {
+    return (confirmed ?? source.dossier)?.name?.text || null;
+  }
   // A later loaded position must not revive metadata from its former dossier.
   if (!topicUnavailable && p?.source === source && p.dossierPosition) {
     return !loaded || position && position.root_id === p.dossierPosition.root_id &&
       position.name_revision === p.dossierPosition.name_revision &&
-      position.at?.acts <= p.dossierPosition.at?.acts ? p.dossierName : null;
+      position.at?.acts <= p.dossierPosition.at?.acts
+      ? attachmentTitle({ title_from: p.dossierTitleFrom }) || p.dossierName : null;
   }
   const dossier = source.dossier;
   if (!dossier) return null;
-  return dossier.name?.text || (dossier.alone ? '' : messagePreview(dossier.first)) || null;
+  const named = dossier.name?.text || attachmentTitle(dossier.first);
+  if (named) return named;
+  if (dossier.first?.attachments?.length && !dossier.alone) return dossierPreview(dossier.first) || null;
+  return (dossier.alone ? '' : messagePreview(dossier.first)) || null;
 }
 // Search names unnamed dossiers from their roots. Read only the exact roots
 // in the bounded search answer, one topic at a time.
@@ -5679,7 +5694,7 @@ async function searchDossierTitles(rows, current) {
       for (const { batch, page } of pages) for (const item of page.items) {
         const position = item.stack_position;
         if (item.topic_id === topicId && batch.includes(item.id) && position?.root_id === item.id && !item.withheld) {
-          titles.set(item.id, position.name?.text || messagePreview(item));
+          titles.set(item.id, position.name?.text || dossierPreview(item));
         }
       }
     } catch { /* A moved or unavailable root cannot supply its title. */ }
@@ -6472,7 +6487,7 @@ function wikiFilingChoice(item, anchor, title) {
   if (bootstrap.actor_kind !== 'human' || !item || item.whisper || item.withheld || item.removal ||
       item.withdrawal || position?.trashed || (position?.root_id ?? item.dossier?.root_id) !== item.id) return null;
   return { label: 'File to wiki…', glyph: 'dossier', act: () => run(() => openWikiFilingFrom({
-    root: item.id, anchor, title: title || position?.name?.text || item.dossier?.name?.text || messagePreview(item) || 'Dossier',
+    root: item.id, anchor, title: title || position?.name?.text || item.dossier?.name?.text || dossierPreview(item) || 'Dossier',
   })) };
 }
 // The card toolbar needs only Edit. Share its descriptor with the menus
@@ -6526,7 +6541,7 @@ function cardDesignChoices(item, anchor) {
       // Feed freshness can advance its design revision while this picker is open.
       openCardRedesign(anchor, copy, { author: displayActor(shown.author_id), titleFromWords: !name,
         mentionPeople: designMentionPeople(shown.topic_id),
-        title: name || messagePreview(copy) || 'Dossier', loadImage: cardImageBytes(shown.id) },
+        title: name || dossierPreview(copy) || 'Dossier', loadImage: cardImageBytes(shown.id) },
         design => changeCardDesign(copy, design));
     }) },
     { label: 'Remove design', glyph: 'pencil', act: () => run(() => changeCardDesign(removalSource, null)) },
@@ -6642,7 +6657,7 @@ function tagDossierFrom(item, { anchor, trigger = anchor, focusTarget = anchor }
   dossierTags?.close();
   dossierTags = openDossierTagPicker({
     anchor, trigger, focusTarget, ...lifecycle, isCurrent: current, outcomeName: here?.title || 'this outcome',
-    dossierName: feed.dossierName(item.id) || messagePreview(item) || 'Dossier',
+    dossierName: feed.dossierName(item.id) || dossierPreview(item) || 'Dossier',
     async loadTags() {
       const answer = await read('topic_messages', { topic_id: item.topic_id, message_ids: [item.id] });
       const chosen = answer.items?.[0];
@@ -6651,7 +6666,7 @@ function tagDossierFrom(item, { anchor, trigger = anchor, focusTarget = anchor }
         throw Error('This dossier is unavailable or has moved.');
       }
       return { tags: chosen.acts?.tags ?? [],
-        name: chosen.stack_position.name?.text || messagePreview(chosen) || 'Dossier' };
+        name: chosen.stack_position.name?.text || dossierPreview(chosen) || 'Dossier' };
     },
     readNames: prefix => readDossierTagNames(openedTopic.workspace_id, item.id, prefix),
     writeTag: (tag, applied, callbacks) => feed.tagDossier(item, tag, applied, callbacks),
@@ -7202,6 +7217,7 @@ function learnMessageRemoval({ message_id, removal }) {
       for (const editor of Object.values(presentation.editors)) { editor.unavailable = true; registry.cancelSave(editor); }
       revokeMedia(); reader.hideUnavailableSource(); paintReaderMark();
     } else { reader.paintOrigin(source); paintReaderThumb$(); }
+    if (removal.kind !== 'unsent') paintReaderTitle();
   }
   menu?.paint();
 }
@@ -7419,15 +7435,20 @@ function finishEdit(session, state) {
   const currentSource = () => p && source && registry.isSourceCurrent(p) && reader.dialog.open &&
     reader.source === source && !p.sourceUnavailable && !p.availabilityUnconfirmed;
   const previousAttachmentCount = source?.attachments?.length ?? 0;
+  const root = p?.dossierPosition?.root_id ?? source?.dossier?.root_id;
+  // The edit receipt lacks the current attachment title projection. Read
+  // it with the edited opening before advancing this Reader's revision.
+  const saved = state === 'saved' ? w.result : w.base;
+  const refreshTitle = root === session.id && (previousAttachmentCount || saved?.attachments?.length);
   if (state === 'saved') {
     if (session.savePlace?.current()) takeWritingPlace(session.savePlace, { id: session.id });
-    if (currentSource() && (!w.result.imagesAdded || w.result.attachments) && revisionOf(source) < w.result.revision)
+    if (!refreshTitle && currentSource() && (!w.result.imagesAdded || w.result.attachments) && revisionOf(source) < w.result.revision)
       Object.assign(source, { body: w.result.body, revision: w.result.revision, edited_ms: w.result.edited_ms,
         attachments: w.result.attachments ?? source.attachments, added_edit_asks: w.result.added_edit_asks });
     shell.messageEdited(session.id);
     freshness?.invalidate('edit:' + session.id, w.result.revision); freshness?.request();
   } else if (state === 'discarded' && (!source || revisionOf(source) < w.base.revision)) {
-    if (currentSource()) Object.assign(source, { body: w.base.body, revision: w.base.revision,
+    if (!refreshTitle && currentSource()) Object.assign(source, { body: w.base.body, revision: w.base.revision,
       attachments: w.base.attachments ?? source.attachments });
     freshness?.invalidate('edit:' + session.id, w.base.revision); freshness?.request();
   }
@@ -7454,7 +7475,12 @@ async function messageEdited(key, version, read, current) {
   }
   if (attention?.last?.latest_addressed?.some(row => row?.message?.id === id)) attention.refresh();
   const p = registry.current;
-  if (!reader.dialog.open || !p || p.sourceUnavailable || p.source.source_ref.kind !== 'message' || p.source.source_ref.id !== id) return done;
+  if (!reader.dialog.open || !p || p.sourceUnavailable || p.source.source_ref.kind !== 'message') return done;
+  if (p.source.source_ref.id !== id) {
+    const root = p.dossierPosition?.root_id ?? p.source.dossier?.root_id;
+    if (root === id && await readReaderDossier(p, read, current) && current() && registry.isSourceCurrent(p)) paintReaderTitle();
+    return done;
+  }
   if (messageEdit?.id === id || revisionOf(p.source) >= version) return done;
   // A page item may hold only the first words: the Reader reads the whole message.
   const loaded = views.messages.get(id);
@@ -7470,9 +7496,23 @@ async function messageEdited(key, version, read, current) {
     if (deferFencePaint(reader.sourceBody, apply)) return;
     const attachments = latest.attachments ?? p.source.attachments;
     const addedImages = (attachments?.length ?? 0) > (p.source.attachments?.length ?? 0);
+    const position = p.dossierPosition;
+    const root = position?.root_id ?? p.source.dossier?.root_id;
+    const currentRoot = latest.stack_position?.root_id ?? latest.dossier?.root_id ?? root;
+    const refreshTitle = root === id && currentRoot === id && (attachments?.length || p.source.attachments?.length);
     Object.assign(p.source, { body: latest.body, revision: revisionOf(latest), edited_ms: latest.edited_ms ?? null,
       struck: latest.struck ?? null, acts: latest.acts ?? p.source.acts, release_card: latest.release_card,
       question: latest.question, added_edit_asks: latest.added_edit_asks, attachments });
+    if (refreshTitle) {
+      const first = { body: latest.body, attachments, title_from: latest.title_from, attachment_name: latest.attachment_name };
+      Object.assign(p.source, first);
+      if (p.source.dossier?.root_id === id) p.source.dossier.first = first;
+      if (position && !position.name) {
+        p.dossierTitleFrom = first.title_from;
+        p.dossierName = attachmentTitle(first) || (position.has_other_messages ? dossierPreview(first) : null);
+      }
+      paintReaderTitle();
+    }
     reader.redrawSource();
     if (addedImages) sourceAttachments(p);
   };
@@ -12632,7 +12672,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
           });
           if (accepted && still()) void showing.refresh?.refresh().catch(() => {});
         },
-        title: item => item.title || coverOf(item)?.stands?.split('\n')[0] || 'Untitled dossier',
+        title: item => attachmentTitle(item) || item.title || coverOf(item)?.stands?.split('\n')[0] || 'Untitled dossier',
         replyTarget: item => item.reply_to ?? item.root_id,
         draw: (item, previous) => {
           const cover = coverOf(item);
@@ -13755,7 +13795,18 @@ const cancelThumbHold = menuDoor($('main'), target => target.closest('[data-thum
 window.addEventListener('pagehide', cancelThumbHold);
 // Every shown time follows the viewer's day: at midnight today's "4:40 AM"
 // becomes "Yesterday 4:40 AM", with a topic's list held where the reader was.
-const stopDays = watchDays({ doc: document, win: window, repaint: () => registry ? keepListAnchor(() => repaintTimes(document)) : repaintTimes(document) });
+const stopDays = watchDays({ doc: document, win: window, repaint: () => {
+  const paint = () => {
+    repaintTimes(document);
+    stackFeed?.arrange();
+    openDossiers?.paint();
+    panes.outline?.dossiers.repaintPictureTitles();
+    topicAgents?.day?.repaintPictureTitles();
+    forYouWindow?.repaintPictureTitles();
+    if (registry?.current) paintReaderTitle();
+  };
+  return registry ? keepListAnchor(paint) : paint();
+} });
 // A run ends as a page unloads, or as a move in place ends it: its live feed,
 // its watchers and its timers stop with it.
 window.addEventListener('pagehide', () => { anchorWatch?.stop(); live?.stop(); stopReadTracking(); unheard(); stackFeed?.dispose(); stopDays(); });

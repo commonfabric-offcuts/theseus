@@ -4,6 +4,7 @@ from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
 from . import delegation, dossier_exchanges, mail_delivery, message_design
 from . import agent_tldr, reply_passages
 from .dossier_positions import pack_positions
+from .dossier_attachment_titles import AttachmentTitles, IMAGE_TYPES
 from . import data_subjects
 from .wiki_notes import NOTES_PREFIX, visible_notes_quote
 
@@ -218,7 +219,6 @@ WRITTEN_DOWN = (UNANSWERED_SCHEMA[1], "DELETE FROM reply_horizons") + tuple(UNAN
 # pick"): those carried by the newest IMAGE_WINDOW messages the reader may see
 # in the topic and in its outcome's conversation, newest first.
 IMAGE_WINDOW = 200
-IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
 
 
 POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
@@ -1024,6 +1024,10 @@ class Conversation:
         if echo is not None:
             result["edit_echo"] = echo
         self._removal_fields(db, actor, [result])
+        dossier = result["dossier"]
+        if dossier and dossier["root_id"] == message_id:
+            result.update({field: dossier["first"][field] for field in ("title_from", "attachment_name")
+                           if field in dossier["first"]})
         from .message_edit import edit_ask_fields
         edit_ask_fields(db, [result], actor)
         self._answered_in_fields(db, actor, [result])
@@ -1388,6 +1392,7 @@ class Conversation:
             rows = db.execute("SELECT " + columns + " FROM messages m" + parent + " WHERE m.topic_id=:topic AND m.seq" + relation + ":cursor AND " + whispers.VISIBLE + " ORDER BY m.seq " + order + " LIMIT :limit", values).fetchall()
         human = self._actor_kind(db, actor) == "human"
         items, size, last = [], 1024, None
+        wordless = []
         histories = {}
         designs = message_design.latest(db, [row["id"] for row in rows[:limit]]) if human else {}
         for row in rows[:limit]:
@@ -1456,6 +1461,8 @@ class Conversation:
                     raise Refusal("VIEW_TOO_LARGE", "The named messages cannot fit in one bounded response")
                 break
             items.append(item)
+            if item["attachments"] and not whole.strip():
+                wordless.append(item)
             size += encoded
             last = row["seq"]
         if dossier is not None or dossier_preview_ids is not None:
@@ -1494,6 +1501,11 @@ class Conversation:
         writing_fields(db, actor, items)
         # What the reader and the topic recorded about each message in its stack (stacks.py).
         act_fields(db, actor, items, batch_roots=dossier_preview_ids is not None, context=dossier_context)
+        wordless = [item for item in wordless if not item["removal"] and not (
+            item["stack_position"]["root_id"] == item["id"] and item["stack_position"].get("name"))]
+        titles = AttachmentTitles(db, (item["attachments"] for item in wordless))
+        for item in wordless:
+            item.update(titles.fields(topic["workspace_id"], item["author_id"], item["sent_ms"], item["attachments"]))
         for item in items:
             if "design_revision" in item and item["stack_position"]["root_id"] != item["id"]:
                 del item["design_revision"], item["design"]

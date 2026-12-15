@@ -4,6 +4,7 @@ import { routeHref } from './topic-navigation.mjs';
 import { readPlacedProposals } from './wiki-inline-offers.mjs';
 import { newPageCount, newPageSuffix } from './wiki-proposal-count.mjs';
 import { WikiSuggestions } from './wiki-suggestions.mjs';
+import { attachmentTitle } from './message-preview.mjs';
 
 const LIMIT = 25;
 const focusedGroupKey = Symbol();
@@ -304,7 +305,7 @@ export class WikiProposed {
       const previous = queue.drawn.get(key);
       const section = previous?.section ?? this.node('section', 'wiki-proposal-group');
       let header = this.node('header', 'wiki-proposal-group-head');
-      const label = group.dossier_title || group.notebook?.title;
+      const label = attachmentTitle(group) || group.dossier_title || group.notebook?.title;
       const title = label ? 'From ' + label : 'Proposals';
       const counts = ' · ' + group.facts.length.toLocaleString() + newPageSuffix(newPageCount(group.facts));
       const heading = this.node('h3', this.offerPage ? 'wiki-offer-source' : 'knowledge-small-caps',

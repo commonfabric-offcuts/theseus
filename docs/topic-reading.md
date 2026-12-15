@@ -704,6 +704,10 @@ It returns `items`, `next_cursor`,
 `counts`, `topic_id` and `commit_seq`. Each row carries its `root_id`,
 title, reader's unread count, waits-on-you and star flags, and a cover
 kind and stage when present. A waiting row carries its own `wait_counts`. A kept row also carries `kept: true`.
+For an unnamed, wordless picture opening, `title_from` carries the sender
+identity and label, `sent_ms`, and the picture count. The client formats the
+timestamp in the reader's time zone. A wordless file uses its filename as
+`title`. A retracted or held opening supplies no attachment title.
 
 A row in the feed shows an outline open folder. A kept row shows a solid
 folder and starts its detail with “closed”. The accessible name ends with
