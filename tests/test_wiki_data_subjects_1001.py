@@ -246,7 +246,7 @@ class DataSubjectCase(ReaderCase):
             {**subjects[3], "title": "Allergies", "page": "Sam Rivera", "field": "Allergy Notes"},
         ])
 
-    def test_move_keeps_subject_history_and_projects_it_only_in_its_topic(self):
+    def test_move_keeps_fact_discussion_and_projects_its_chip_only_in_the_origin(self):
         other = "t-other"
         opening = {"opening_id": "opening-other"}
         self.committed(self.command("opening.save", {"workspace_id": "w1", "topic_id": other, "title": "Other",
@@ -264,7 +264,10 @@ class DataSubjectCase(ReaderCase):
         move("t1", other, 0)
         row = self.store.view("owner", "topic_messages", {"topic_id": other, "message_ids": [message]})["items"][0]
         self.assertNotIn("subjects", row)
-        self.assertEqual(self.about(subject)["thread_count"], 0)
+        discussion = self.about(subject)
+        self.assertEqual(discussion["thread_count"], 1)
+        self.assertEqual([(item["message_id"], item["topic_id"]) for item in discussion["items"]],
+                         [(message, other)])
         self.assertEqual(self.sql("SELECT ref FROM message_data_subjects WHERE message_id=?", (message,)),
                          [(subject["ref"],)])
         move(other, "t1", 1)

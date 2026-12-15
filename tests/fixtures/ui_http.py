@@ -1186,7 +1186,11 @@ def main():
                         answer = {"count": 13}
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_setup":
                         from fixtures.wiki_timeline_1012 import setup
-                        answer = setup(command, path, request["day"], on_team("wiki-timeline"), actor)
+                        answer = setup(command, path, request["day"], on_team("wiki-timeline"), actor,
+                                       long_rows=request.get("long_rows", False))
+                    elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_question":
+                        from fixtures.wiki_timeline_1012 import add_question
+                        answer = add_question(command, request["wiki"], request["page"], request["keeper"])
                     elif "--wiki-table-fixture" in sys.argv and request["method"] == "wiki_table_setup":
                         from fixtures.wiki_table_1013 import setup
                         answer = setup(command, on_team("wiki-table"))
@@ -1451,7 +1455,8 @@ def main():
                             {"questions": [request["words"]]}, {"wiki_id": request["wiki"]},
                         )["result"]["facts"][0]
                         answer = command("knowledge.place", "1165-place-section-question", {
-                            "page_id": request["page"], "field": "Question", "section": "Findings",
+                            "page_id": request["page"], "field": "Question",
+                            "section": request.get("section", "Findings"),
                         }, {"fact_id": question["fact_id"]}, {"fact_revision": question["fact_revision"]})["result"]
                     elif "--wiki-research-sections-fixture" in sys.argv and request["method"] == "wiki_research_sections_note":
                         from fixtures.research_home_sections_1153 import save_note
