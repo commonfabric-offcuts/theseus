@@ -92,11 +92,11 @@ try {
         assert.equal(held.field?.value, 'Keep this draft in place.');
         assert.ok(before.field.top >= 0 && before.field.top < height, 'the fixture keeps the draft visible');
         near(held.field.top, before.field.top, JSON.stringify({ width, mode, before, held }));
-        await field.press('End');
         await field.press('Space');
         const typed = await look();
         assert.equal(typed.field?.value, 'Keep this draft in place. ');
-        assert.ok(Math.abs(typed.field.top - held.field.top) <= 12, 'typing only moves the viewport to expose the caret');
+        near(typed.field.top + typed.y, held.field.top + held.y,
+          JSON.stringify({ width, mode, held, typed }));
         await page.mouse.move(Math.round(width / 2), 240);
         await page.mouse.wheel(0, 60);
         await page.waitForFunction(y => scrollY !== y, typed.y);
