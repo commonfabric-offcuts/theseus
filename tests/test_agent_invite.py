@@ -291,6 +291,8 @@ class SignIn(InviteCase):
         self.assertEqual((profile.actor_id, profile.instance_id, profile.db_path), ("release-scribe", "test-instance", self.path.resolve()))
         self.assertEqual(profile.store().view("release-scribe", "capabilities", {})["actor_kind"], "agent")
         words = self.sign_in(receipt)["prompt"]
+        self.assertIn("When you need an answer from a person, ask one question and give two to four choices "
+                      "and a default. They can always press Other… and write their own.", words)
         root = Path(__file__).resolve().parents[1]
         for said in ("You are Release scribe", "You run in Claude Code.", "Your Theseus ID is release-scribe; people address you as @release-scribe.",
                      "the outcome “Isolated test”", "Your sign-in file is %s." % path,

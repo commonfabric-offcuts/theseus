@@ -211,7 +211,11 @@ class PostAndOutboxCase(AgentVerbCase):
             with self.subTest(flags=flags, body=body):
                 code, out, _ = self.run_cli("--json", "post", "t1", *flags, body)
                 self.assertEqual(code, 2)
-                self.assertEqual(json.loads(out.splitlines()[-1])["error"]["code"], expected)
+                error = json.loads(out.splitlines()[-1])["error"]
+                self.assertEqual(error["code"], expected)
+                if expected == "DECISION_QUESTION_REQUIRED":
+                    self.assertIn("bold opening, give it one sentence", error["message"])
+                    self.assertIn("question immediately after it", error["message"])
         self.assertEqual(self.saved(), [])
 
     def test_tell_exception_and_saved_retry_leave_outgoing_text_unchanged(self):
