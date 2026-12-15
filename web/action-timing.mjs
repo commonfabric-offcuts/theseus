@@ -7,6 +7,35 @@ const burdenKeys = ['loaded_messages', 'retained_messages', 'rendered_cards', 'w
 const id = () => crypto.randomUUID();
 const endpointPhase = name => name.endsWith('_dom') || ['input', 'reply_focused', 'composer_settled', 'action_end', 'frame1', 'frame2'].includes(name);
 
+// Journal and queue detail can fill a trace before its final request starts.
+// Keep request milestones and paint while either limit still has room for them.
+function phasePriority(name) {
+  if (name.startsWith('journal_')) return 0;
+  switch (name) {
+    case 'api_queue': return 1;
+    case 'response_decoded': return 2;
+    case 'session_queue': return 3;
+    case 'fetch_dispatch':
+    case 'response_headers':
+    case 'server_admission':
+    case 'server_store': return 5;
+    default: return endpointPhase(name) ? 6 : 4;
+  }
+}
+
+function phaseToDrop(phases, below = Infinity) {
+  let drop = -1;
+  for (const [index, phase] of phases.entries()) {
+    const priority = phasePriority(phase.name);
+    if (priority < below) {
+      drop = index;
+      below = priority;
+      if (priority === 0) break;
+    }
+  }
+  return drop;
+}
+
 export function timingCall(timing, method, ...args) {
   try { return timing?.[method]?.(...args); } catch { return undefined; }
 }
@@ -202,8 +231,7 @@ class ActionTrace {
     this.change(() => {
       if (this.row.phases.length >= 32) {
         this.row.dropped_phases++;
-        if (!endpointPhase(name)) return;
-        const index = this.row.phases.findIndex(phase => !endpointPhase(phase.name));
+        const index = phaseToDrop(this.row.phases, phasePriority(name));
         if (index < 0) return;
         this.row.phases.splice(index, 1);
       }
@@ -272,8 +300,8 @@ class ActionTrace {
   snapshot() {
     const row = copy(this.row); row.lost_records = this.owner.localDropped; row.report_failures = this.owner.failedReports;
     while (new TextEncoder().encode(JSON.stringify(row)).length > 4096 && row.phases.length) {
-      const index = row.phases.findIndex(phase => !endpointPhase(phase.name));
-      row.phases.splice(index < 0 ? 0 : index, 1); row.dropped_phases++;
+      row.phases.splice(phaseToDrop(row.phases), 1);
+      row.dropped_phases++;
     }
     return row;
   }

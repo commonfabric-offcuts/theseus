@@ -82,6 +82,75 @@ test('local cap, phase omission and batch cap are explicit and retain endpoints'
   await f.owner.flush(); assert.equal(f.sent[0].records.length, 16);
 });
 
+test('a crowded send keeps each request and its canonical paint in the reported timing', async () => {
+  const f = fixture(), trace = f.owner.begin('send');
+  const requests = [];
+  const api = new Api('fixture-token', async (url, options) => {
+    requests.push({
+      request: new URL(url, 'https://fixture.test').searchParams.get('__aim_timing'),
+      operation: JSON.parse(options.body).operation_id,
+    });
+    f.advance(5);
+    return new Response(JSON.stringify({ recorded: true, status: 'committed' }),
+      { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } });
+  });
+
+  for (const operation of ['save', 'prepare', 'send']) {
+    for (let write = 0; write < 2; write++) {
+      trace.count('journal_writes');
+      for (const name of ['journal_queue', 'journal_put', 'journal_transaction']) trace.mark(name);
+    }
+    await api.command({ operation_id: operation, kind: 'message.send', args: {} }, { timing: trace });
+  }
+  trace.endpoint('send_canonical_dom');
+  trace.mark('composer_settled');
+  trace.finish();
+  f.frame();
+  f.frame();
+  await f.owner.flush();
+
+  const [record] = f.sent[0].records;
+  assert.equal(requests.length, 3);
+  assert.equal(record.counts.journal_writes, 6);
+  for (const name of ['fetch_dispatch', 'response_headers', 'server_admission', 'server_store']) {
+    assert.deepEqual(record.phases.filter(phase => phase.name === name).map(({ request, operation }) => ({
+      request, operation,
+    })), requests, name);
+  }
+  for (const name of ['send_canonical_dom', 'composer_settled', 'action_end', 'frame1', 'frame2']) {
+    assert.ok(record.phases.some(phase => phase.name === name), name);
+  }
+  assert.ok(record.dropped_phases > 0);
+  assert.ok(record.phases.length <= 32);
+  assert.ok(Buffer.byteLength(JSON.stringify(record)) <= 4096);
+});
+
+test('byte trimming drops diagnostic phases before request and paint milestones', () => {
+  const f = fixture(), trace = f.owner.begin('send');
+  const required = ['fetch_dispatch', 'response_headers', 'server_admission', 'server_store'];
+  for (let request = 1; request <= 3; request++) {
+    const fields = { request: 'r'.repeat(60) + request, operation: 'o'.repeat(60) + request };
+    for (const name of required) trace.mark(name, fields);
+    trace.mark('response_decoded', fields);
+    trace.mark('api_queue');
+    trace.mark('journal_transaction');
+    trace.mark('session_queue');
+  }
+  trace.endpoint('send_canonical_dom');
+  trace.finish();
+  f.frame();
+  f.frame();
+
+  assert.ok(trace.row.phases.length < 32, 'the count cap did not trim this record');
+  assert.equal(trace.row.dropped_phases, 0);
+  assert.ok(Buffer.byteLength(JSON.stringify(trace.row)) > 4096);
+  const record = trace.snapshot();
+  for (const name of required) assert.equal(record.phases.filter(phase => phase.name === name).length, 3, name);
+  assert.ok(record.phases.some(phase => phase.name === 'send_canonical_dom'));
+  assert.ok(record.dropped_phases > 0);
+  assert.ok(Buffer.byteLength(JSON.stringify(record)) <= 4096);
+});
+
 test('idle windows and long tasks report support, gaps and overlap without CPU claims', () => {
   let observer;
   class Observer { constructor(callback) { this.callback = callback; observer = this; } observe() {} disconnect() {} }
