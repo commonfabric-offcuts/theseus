@@ -578,12 +578,16 @@
   .wiki-fields-mobile-sort { display: block; padding-inline: 7px; }
   .wiki-fields-heading { display: none; }
   .wiki-fields-table .wiki-fields-row {
-    grid-template-columns: minmax(0, max-content) max-content max-content;
+    grid-template-columns: minmax(0, 1fr) max-content max-content;
     align-items: center;
     gap: 1px 8px;
     padding-block: 10px;
   }
+  .wiki-fields-table .wiki-fields-row:has(> .wiki-fields-source[data-no-source]) {
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
   .wiki-fields-value { grid-column: 1 / -1; padding-inline-end: 44px; }
+  .wiki-fields-value > .wiki-value-words { max-inline-size: 100%; }
   .wiki-fields-source[data-no-source] { display: none; }
   .topic-knowledge .wiki-fields-citation {
     display: block;

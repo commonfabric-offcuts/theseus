@@ -46,15 +46,15 @@ def setup(command, path):
     verify(budget, "knowledge.confirm", "budget-confirm")
     contact = add("contact-1", "Contact", "Pat Lee, site lead", "Harbor work log")
     add("contact-2", "Contact", "Dana Ruiz, city inspector", "City permit")
-    add("gates", "East gates open", "When will the east gates open?", kind="unknown")
-    add("inspection", "Last inspection", "Passed, with two notes about the railing", "Inspection letter")
+    add("gates", "East gates open", "When will the east gates open?", cardinality="one", kind="unknown")
+    add("inspection", "Last inspection", "Passed, with two notes about the railing", "Inspection letter", cardinality="one")
     long_value = ("The survey team checked bolts and joints. " * 12)[:384] + " — End of report"
-    report = add("report", "Report", "Survey results", "Report", cardinality="many", value=long_value)
+    report = add("report", "Report", "Survey results", "Report", cardinality="one", value=long_value)
     verify(report, "knowledge.mark_wrong", "report-disputed")
     add("passport", "Passport records", "The harbor keeps signed records.", [
         {"kind": "message", "ref": source, "label": "Very long signed maintenance and safety records source for the outer passage"},
         {"kind": "url", "ref": "https://example.test/permit", "label": "Permit supplement"},
-    ])
+    ], cardinality="one")
     for i in range(12):
         add(f"crew-{i}", "Contact", f"Crew contact {i:02d}", section="Crew")
     for i in range(100):

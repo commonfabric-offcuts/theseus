@@ -44,7 +44,7 @@ try {
     await press(page.getByRole('tab', { name: /^Knowledge/ }));
     await press(page.getByRole('button', { name: 'Harbor inspection', exact: true }));
     const frame = page.locator('.wiki-page-frame');
-    await press(frame.getByRole('link', { name: /^Harbor(?:\s|$)/ }));
+    await press(frame.locator(`[data-page-key="${seed.page}"]`));
     await press(frame.getByRole('tab', { name: 'Repairs and access', exact: true }));
     assert.ok(!result.reads.some(read => read.args?.fields));
     await press(frame.getByRole('button', { name: 'Fields', exact: true }));
@@ -65,8 +65,14 @@ try {
     assert.equal(await fields.getByRole('button', { name: /Add another contact/i }).count(), 1);
     assert.equal(await fields.getByRole('button', { name: /Add another budget/i }).count(), 0);
     const long = find('Report').locator('.wiki-value-words');
-    const clamping = await long.evaluate(node => ({ height: node.clientHeight, full: node.scrollHeight,
-      line: parseFloat(getComputedStyle(node).lineHeight) }));
+    await long.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(output, `${engine}-${width}-long.png`) });
+    const clamping = await long.evaluate(node => {
+      const style = getComputedStyle(node);
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      return { height: node.clientHeight - padding, full: node.scrollHeight - padding, line: parseFloat(style.lineHeight),
+        width: node.clientWidth, page: innerWidth, valueLength: node.textContent.length };
+    });
     assert.ok(clamping.full > clamping.height && clamping.height <= Math.ceil(clamping.line * 3) + 2, JSON.stringify(clamping));
     const card = frame.getByRole('dialog', { name: 'Fact card' });
     await press(long);
@@ -77,6 +83,50 @@ try {
     await card.getByRole('button', { name: /^Ask / }).waitFor();
     await press(card.getByRole('button', { name: 'Close', exact: true }));
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    assert.ok(await fields.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+    const contrast = async () => fields.evaluate(element => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const paint = canvas.getContext('2d', { willReadFrequently: true });
+      const channels = color => {
+        paint.clearRect(0, 0, 1, 1);
+        paint.fillStyle = color;
+        paint.fillRect(0, 0, 1, 1);
+        return paint.getImageData(0, 0, 1, 1).data;
+      };
+      const light = color => {
+        const linear = [...color].slice(0, 3).map(channel => {
+          const srgb = channel / 255;
+          return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+      };
+      let minimum = Infinity;
+      for (const node of element.querySelectorAll('.wiki-fields-chip, .wiki-fields-citation, .wiki-fields-updated')) {
+        const ink = light(channels(getComputedStyle(node).color));
+        let surface = node, background;
+        while (surface && (!background || background[3] === 0)) {
+          background = channels(getComputedStyle(surface).backgroundColor);
+          surface = surface.parentElement;
+        }
+        const paper = light(background);
+        minimum = Math.min(minimum, (Math.max(ink, paper) + 0.05) / (Math.min(ink, paper) + 0.05));
+      }
+      return Number(minimum.toFixed(2));
+    });
+    result.contrast = [];
+    for (const theme of ['black', 'paper']) {
+      for (const scheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.evaluate(value => { document.documentElement.dataset.look = value; }, theme);
+        const minimum = await contrast();
+        const reportContrast = { theme, scheme, minimum };
+        result.contrast.push(reportContrast);
+        assert.ok(minimum >= 4.5, JSON.stringify(reportContrast));
+      }
+    }
+    await page.evaluate(value => { document.documentElement.dataset.look = value; }, look);
+    await page.emulateMedia({ colorScheme: look === 'black' ? 'light' : 'dark' });
     const heading = fields.locator('.wiki-fields-heading');
     assert.equal(await heading.isVisible(), !phone);
     if (phone) {
@@ -165,6 +215,24 @@ try {
     assert.equal(result.writes.length, 2);
     assert.deepEqual(result.writes[0], result.writes[1]);
 
+    const addField = fields.getByRole('button', { name: '＋ Field', exact: true });
+    await press(addField);
+    const newField = page.getByRole('dialog', { name: 'Add a field' });
+    await newField.getByLabel('Field', { exact: true }).fill('Budget');
+    await newField.getByLabel('Value', { exact: true }).fill('$1');
+    await press(newField.getByRole('button', { name: 'Add', exact: true }));
+    await press(newField.getByRole('button', { name: 'Open existing value', exact: true }));
+    await card.getByText('$18,400', { exact: true }).waitFor();
+    await press(card.getByRole('button', { name: 'Close', exact: true }));
+    await waitCount('8 facts in 6 fields');
+
+    await press(addField);
+    await newField.getByLabel('Field', { exact: true }).fill('Survey plans');
+    await newField.getByLabel('Value', { exact: true }).fill('The next visit is on Friday.');
+    await press(newField.getByRole('button', { name: 'Add', exact: true }));
+    await waitCount('9 facts in 7 fields');
+    await fields.getByRole('button', { name: '＋ Add another survey plans', exact: true }).waitFor();
+
     await press(frame.getByRole('tab', { name: 'Crew', exact: true }));
     await waitCount('12 facts in 1 field');
     assert.equal(await rows.count(), 12);
@@ -183,7 +251,7 @@ try {
     if (phone && await frame.locator('.wiki-contents-toggle').getAttribute('aria-expanded') === 'false') {
       await press(frame.locator('.wiki-contents-toggle'));
     }
-    await press(frame.getByRole('link', { name: /^Unsurveyed pier(?:\s|$)/ }));
+    await press(frame.locator(`[data-page-key="${seed.empty}"]`));
     await press(frame.getByRole('button', { name: 'Fields', exact: true }));
     await fields.getByText('No facts in this section.', { exact: true }).waitFor();
     assert.deepEqual(result.pageErrors, []);
