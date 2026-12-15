@@ -44,7 +44,8 @@ try {
     await page.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
     const frame = page.locator('.wiki-page-frame');
     assert.ok(!reads.includes('knowledge_page_note_mentions'));
-    await frame.getByRole('button', { name: seed.project_name + ' New ✓ done' }).click();
+    await frame.getByRole('link', { name: seed.project_name + ' New ✓ done' }).click();
+    await frame.getByRole('tab', { name: 'Notes', exact: true }).click();
     const editor = frame.locator('.wiki-notes-editor');
     const cards = () => editor.getByRole('button', { name: 'Cards', exact: true }).click();
     const text = () => editor.getByRole('button', { name: 'Text', exact: true }).click();
@@ -88,7 +89,8 @@ try {
       await watcher.locator('body[data-ready=true]').waitFor();
       await watcher.getByRole('tab', { name: /^Knowledge/ }).click();
       await watcher.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
-      await watcher.getByRole('button', { name: seed.project_name + ' New ✓ done' }).click();
+      await watcher.getByRole('link', { name: seed.project_name + ' New ✓ done' }).click();
+      await watcher.getByRole('tab', { name: 'Notes', exact: true }).click();
       await watcher.locator('.wiki-notes-editor .deck-opening').getByText(agentParagraph, { exact: true }).waitFor();
       assert.equal(await watcher.locator('.wiki-notes-mention').count(), 0);
       releasePause();
