@@ -1244,7 +1244,8 @@ Setting and reading a view authorise the page's outcome. A Table also
 authorises its Wiki and checks each member's origin outcome before paging.
 Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
-On a Timeline, `timeline_day_ms` opts into open questions in the section.
+On a Timeline, `timeline_day_ms` opts into open questions and dated disputed
+facts in the section.
 Pass the reader's calendar day as UTC midnight in milliseconds and reuse it
 when continuing a page. Open questions sort at the present boundary before
 facts dated that day in earliest-first order. Date bounds still filter dated

@@ -8,6 +8,7 @@ const count = value => value.toLocaleString();
 const pluralFacts = value => count(value) + (value === 1 ? ' fact' : ' facts');
 const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const states = { current: 'Current', superseded: 'Replaced', retired: 'Retired', wrong: 'Disputed' };
+const sourceLabels = { message: 'Message', page: 'Notebook page', file: 'File' };
 
 function httpUrl(words) {
   try {
@@ -509,7 +510,7 @@ export class TopicKnowledge {
   addSources(host, sources = [], inline = false, topicId = null) {
     for (const source of sources) {
       if (inline && host.childElementCount) this.addSourceSeparator(host);
-      const label = source.label || source.ref;
+      const label = source.label || sourceLabels[source.kind] || source.ref;
       const url = source.kind === 'url' && httpUrl(source.ref);
       let chip;
       if (url) {

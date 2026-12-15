@@ -67,7 +67,8 @@ try {
   const answer = question.getByRole('button', { name: 'Answer', exact: true });
   const askKeeper = question.getByRole('button', { name: 'Ask ' + keeperName, exact: true });
   const surveySource = survey.getByRole('link', { name: 'Survey plans', exact: true });
-  const status = survey.getByText('Not checked', { exact: true });
+  const disputed = rows.filter({ has: page.getByRole('button', { name: 'Open the pier', exact: true }) });
+  const status = disputed.getByText('Disputed', { exact: true });
   await answer.waitFor();
   assert.equal(await rows.count(), 20);
   const firstEvents = ['Site survey', 'When does the bridge open?', 'Collect keys', 'Prepare the pier', 'Open the pier'];
@@ -76,7 +77,14 @@ try {
   assert.equal(await question.getByText('Not known yet', { exact: true }).count(), 1);
   assert.equal(await askKeeper.isEnabled(), true);
   assert.equal(await question.locator('.wiki-timeline-marker').evaluate(dot => getComputedStyle(dot).borderWidth), '2px');
-  assert.equal(await survey.locator('.wiki-timeline-sources').evaluate(node => node.firstElementChild.textContent), 'Not checked');
+  assert.equal(await timeline.getByText('Not checked', { exact: true }).count(), 0);
+  assert.equal(await disputed.locator('.wiki-timeline-sources').evaluate(node => node.firstElementChild.textContent), 'Disputed');
+  assert.equal(await disputed.getByRole('link', { name: 'Opening notes', exact: true }).count(), 1);
+  assert.equal(await disputed.locator('.wiki-timeline-marker').evaluate(dot => getComputedStyle(dot).borderWidth), '2px');
+  assert.equal(await question.getByRole('button', { name: 'Message', exact: true }).count(), 1);
+  const collect = rows.filter({ has: page.getByRole('button', { name: 'Collect keys', exact: true }) });
+  assert.equal((await collect.locator('.wiki-timeline-marker').boundingBox()).width,
+    (await disputed.locator('.wiki-timeline-marker').boundingBox()).width);
   assert.equal(await surveySource.evaluate(node => getComputedStyle(node).textDecorationStyle), 'dotted');
   assert.equal(await surveySource.evaluate(node => getComputedStyle(node).borderWidth), '0px');
   assert.equal(await prepare.evaluate(node => getComputedStyle(node).fontWeight), '700');

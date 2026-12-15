@@ -27,7 +27,11 @@ def setup(command, path, day, keeper, actor, *, long_rows=False):
     add_fact(command, page, "survey", "Site survey", day - DAY,
              [{"kind": "url", "ref": "https://example.com/survey", "label": "Survey plans"}])
     add_fact(command, page, "prepare", "Prepare the pier", day + 2 * DAY)
-    add_fact(command, page, "open", "Open the pier", day + 7 * DAY)
+    opening_sources = [{"kind": "url", "ref": "https://example.com/opening", "label": "Opening notes"}] if long_rows else []
+    opening = add_fact(command, page, "open", "Open the pier", day + 7 * DAY, opening_sources)
+    if long_rows:
+        command("knowledge.mark_wrong", "timeline-dispute-opening", {},
+                {"fact_id": opening["fact_id"]}, {"fact_revision": opening["fact_revision"]})
     for number in range(20):
         words = "Follow-up %02d" % number
         if long_rows:

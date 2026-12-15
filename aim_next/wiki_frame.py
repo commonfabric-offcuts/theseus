@@ -37,7 +37,7 @@ WITH visible AS (
     FROM knowledge_facts f
     WHERE f.about=:page AND f.workspace_id=:workspace AND f.state IN ('current','superseded','retired','wrong')
     GROUP BY coalesce(f.section,'About')
-    HAVING max({visible_state})
+    HAVING {visible}
 ),
 earlier AS (
     SELECT json_extract(h.detail,'$.after.section') AS name,min(h.at_ms) AS first_ms
@@ -50,8 +50,15 @@ earlier AS (
 SELECT v.name,min(v.first_ms,coalesce(e.first_ms,v.first_ms)) AS first_ms
 FROM visible v LEFT JOIN earlier e ON e.name=v.name
 """
-SECTIONS = _SECTION_QUERY.format(visible_state="f.state='current'")
-DISPUTED_SECTIONS = _SECTION_QUERY.format(visible_state="f.state IN ('current','wrong')")
+SECTIONS = _SECTION_QUERY.format(visible="""
+    max(f.state='current') OR (
+        max(f.state='wrong' AND f.date_ms IS NOT NULL AND f.kind<>'question') AND EXISTS (
+            SELECT 1 FROM knowledge_page_views timeline
+            WHERE timeline.page_id=:page AND timeline.section=coalesce(f.section,'About') AND timeline.kind='timeline'
+        )
+    )
+""")
+DISPUTED_SECTIONS = _SECTION_QUERY.format(visible="max(f.state IN ('current','wrong'))")
 
 WIKI_PAGE_CHANGES = """
 WITH outcomes(id) AS (

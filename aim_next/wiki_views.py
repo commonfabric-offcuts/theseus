@@ -20,7 +20,8 @@ DISPUTED_VALUES = 2
 UNDATED = 2**63 - 1
 DAY_MS = 86_400_000
 TIMELINE_QUESTION = (
-    "(f.kind='question' AND (coalesce(f.field,'')<>'' OR NOT EXISTS (SELECT 1 FROM (SELECT 1) seed "
+    "(f.kind='question' AND f.state='current' "
+    "AND (coalesce(f.field,'')<>'' OR NOT EXISTS (SELECT 1 FROM (SELECT 1) seed "
     + WIKI_ANSWER.format(question="f.id") + ")))"
 )
 RECORD_FACTS = """
@@ -340,8 +341,9 @@ class WikiViews:
         timeline = setting["kind"] == "timeline"
         params = {"page": page["id"], "section": section, "workspace": page["workspace_id"]}
         filters = setting["filter"]
+        state_filter = "f.state='current'" if timeline_day is None else "f.state IN ('current','wrong')"
         base = (" FROM knowledge_facts f INDEXED BY knowledge_page_facts "
-                "WHERE f.about=:page AND f.state='current' AND f.section=:section AND f.workspace_id=:workspace")
+                f"WHERE f.about=:page AND {state_filter} AND f.section=:section AND f.workspace_id=:workspace")
         if timeline:
             sort = "f.date_ms"
             dates = "f.date_ms IS NOT NULL"

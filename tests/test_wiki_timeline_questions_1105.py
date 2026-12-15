@@ -93,3 +93,21 @@ class WikiTimelineQuestionCase(ReaderCase):
         self.committed(self.command("knowledge.retire", target={"fact_id": replacement["fact_id"]},
                                     expected={"fact_revision": replacement["fact_revision"]}))
         self.assertEqual([row["fact_id"] for row in self.read()["items"]], [past["fact_id"], question["fact_id"]])
+
+    def test_dated_disputes_are_visible_but_disputed_questions_are_not_open(self):
+        self.setting()
+        unchecked = self.fact("Survey", 10)
+        disputed = self.fact("Opening", DAY * 2)
+        closed = self.question("Has the opening changed?")
+        for fact in (disputed, closed):
+            self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": fact["fact_id"]},
+                                        {"fact_revision": fact["fact_revision"]}))
+        self.assertEqual([(row["fact_id"], row["validation_status"]) for row in self.read()["items"]],
+                         [(unchecked["fact_id"], "unchecked"), (disputed["fact_id"], "disputed")])
+        legacy = self.store.view("owner", "knowledge_page_view", {"page_id": self.page, "section": "Dates"})
+        self.assertEqual([row["fact_id"] for row in legacy["items"]], [unchecked["fact_id"]])
+
+        self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": unchecked["fact_id"]},
+                                    {"fact_revision": unchecked["fact_revision"]}))
+        sections = self.store.view("owner", "knowledge_wiki_sections", {"wiki_id": self.wiki, "page_id": self.page})
+        self.assertEqual([section["name"] for section in sections["items"]], ["Dates"])

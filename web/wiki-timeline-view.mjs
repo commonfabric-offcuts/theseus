@@ -46,8 +46,8 @@ export function renderView({ host, view, items, hasMore, today, openFact, addSou
       task ? 'task' : item === next ? 'next' : 'later';
     row.dataset.timelineStatus = status;
     row.dataset.wikiPictureRow = item.subject;
-    const unchecked = !question && item.validation_status === 'unchecked';
-    row.toggleAttribute('data-timeline-unchecked', unchecked);
+    const disputed = item.validation_status === 'disputed';
+    row.toggleAttribute('data-timeline-disputed', disputed);
 
     const when = doc.createElement('div');
     when.className = 'wiki-timeline-when';
@@ -70,13 +70,13 @@ export function renderView({ host, view, items, hasMore, today, openFact, addSou
       const controls = questionControls?.(item);
       if (controls) event.append(controls);
     }
-    if (unchecked || item.sources?.length) {
+    if (disputed || item.sources?.length) {
       const sources = doc.createElement('div');
       sources.className = 'wiki-timeline-sources';
-      if (unchecked) {
+      if (disputed) {
         const label = doc.createElement('span');
-        label.className = 'wiki-timeline-unchecked';
-        label.textContent = 'Not checked';
+        label.className = 'wiki-timeline-disputed';
+        label.textContent = 'Disputed';
         sources.append(label);
       }
       if (item.sources?.length) addSources(sources, item.sources);
