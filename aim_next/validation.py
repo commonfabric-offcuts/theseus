@@ -463,7 +463,7 @@ VIEWS = {
     "agent_retirement_preview": {"workspace_id", "actor_id", "handoff_to"},
     "workspace_retired_name": {"workspace_id", "name"},
     "topic_author_history": {"topic_id", "message_ids"},
-    "attention": {"workspace_id"}, "actors": {"cursor", "limit", "kind", "with_runtime"},
+    "attention": {"workspace_id"}, "actors": {"cursor", "limit", "kind", "with_runtime", "ids"},
     "marks": {"topic_id", "cursor", "limit"}, "topic_unread": {"topic_id", "agent_attention"},
     "reactions": {"message_id"}, "emoji_suggestions": set(),
     "colors": {"cursor", "limit"},
