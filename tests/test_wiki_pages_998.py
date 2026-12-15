@@ -441,6 +441,20 @@ class WikiPageCase(ReaderCase):
             self.rejected(self.show(page, fields=fields, disputed=True, cursor=first["next_cursor"]),
                           "INVALID_ARGUMENT")
 
+    def test_fields_sort_unknown_values_under_their_displayed_words(self):
+        page = self.committed(self.page())["page_id"]
+        unknown = self.committed(self.command("knowledge.add", {
+            "kind": "unknown", "subject": "Ships", "words": "Anything arrived yet?", "sources": [],
+        }, {"topic_id": "t1"}))["fact_id"]
+        known = self.fact("Mooring is available")
+        self.committed(self.place(unknown, page, field="Arrivals"))
+        self.committed(self.place(known, page, field="Arrivals"))
+        for direction, expected in (("asc", [known, unknown]), ("desc", [unknown, known])):
+            with self.subTest(direction=direction):
+                rows = self.show(page, fields={"direction": direction})["items"]
+                self.assertEqual([row["fact_id"] for row in rows], expected)
+                self.assertTrue(next(row for row in rows if row["fact_id"] == unknown)["field_unknown"])
+
     def test_fields_filter_counts_and_sort_use_only_readable_citations(self):
         page = self.committed(self.page())["page_id"]
         other = self.committed(self.page("Other page"))["page_id"]

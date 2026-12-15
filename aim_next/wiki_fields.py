@@ -9,7 +9,6 @@ from .research_wikis import FILE_SOURCE_CARRIER, SOURCE_VISIBLE
 
 
 FIELD_NAME = "actor_name_key(coalesce(k.name,f.field,f.subject))"
-FIELD_VALUE = "actor_name_key(coalesce(f.value,f.words))"
 FIELD_JOIN = "LEFT JOIN knowledge_fields k ON k.topic_id=:topic AND k.name_key=f.field"
 UPDATED = """coalesce((SELECT h.at_ms FROM knowledge_history h INDEXED BY knowledge_history_target
     WHERE h.target_kind='fact' AND h.target_id=f.id AND h.workspace_id=:workspace
@@ -21,6 +20,7 @@ NOT_KNOWN = """(f.kind='unknown' OR (f.kind='question' AND (
         WHERE link.target_kind='fact' AND link.target_id=f.id AND link.rel='answers'
           AND answer.workspace_id=:workspace AND answer.kind<>'question' AND answer.state IN ('current','wrong')
     ))))"""
+FIELD_VALUE = f"CASE WHEN {NOT_KNOWN} THEN 'not known yet' ELSE actor_name_key(coalesce(f.value,f.words)) END"
 STATUS = f"""CASE WHEN f.state='wrong' OR f.wrong_by IS NOT NULL THEN 2
                  WHEN {NOT_KNOWN} THEN 3
                  WHEN f.confirmed_by IS NOT NULL THEN 1 ELSE 0 END"""
@@ -100,7 +100,7 @@ def read_fields(db, actor, options, cursor, params, scope, value_columns):
         total = f"(SELECT count(*) FROM knowledge_facts f INDEXED BY knowledge_page_facts WHERE f.about=:page {scope})"
         params["query"] = query
         scope += (f" AND (instr({FIELD_NAME},:query)>0"
-                  f" OR instr(CASE WHEN {NOT_KNOWN} THEN 'not known yet' ELSE {FIELD_VALUE} END,:query)>0"
+                  f" OR instr({FIELD_VALUE},:query)>0"
                   f" OR {SOURCE_MATCH})")
     columns = SORT_COLUMNS[sort]
     order = ",".join(f"{column} {direction}" for column in columns)
