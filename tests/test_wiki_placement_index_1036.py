@@ -55,9 +55,12 @@ class WikiPlacementIndexCase(ReaderCase):
         self.assertEqual(everything(self.path), records)
         params = {"workspace": "w1", "page": page, "cutoff": 300}
         self.assertEqual(self.sql(EARLIER_SECTIONS, params), [("Water", 100)])
+        # Core writes require the current schema, even when testing an older step.
+        self.migrate_to(STEPS[-1][1])
         self.place(page, "Weather", 200)
         self.assertEqual(self.sql(EARLIER_SECTIONS, params), [("Water", 100), ("Weather", 200)])
 
+        self.migrate_to(INDEX_VERSION)
         recorded = everything(self.path)
         self.migrate_to(BEFORE_INDEX)
         self.assertEqual(schema(self.path), before)
