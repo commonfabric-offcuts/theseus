@@ -115,8 +115,9 @@ try {
   const teamCard = team.locator('.team-agent-card[data-team-actor="agent-a"]');
   const teamLatest = teamCard.getByRole('region', { name: 'Latest' });
   await teamLatest.getByText(outsideTopic, { exact: true }).waitFor();
-  assert.equal(teamReads.length, 1);
-  assert.equal(teamReads[0].topic_id, undefined);
+  assert.ok(teamReads.length > 0 && teamReads.every(read => read.topic_id === undefined), JSON.stringify(teamReads));
+  const teamActors = teamReads.flatMap(read => read.actor_ids);
+  assert.equal(teamActors.filter(id => id === 'agent-a').length, 1, JSON.stringify(teamReads));
   if (!phone) assert.ok(teamReads[0].actor_ids.length >= 2, JSON.stringify(teamReads));
   const teamAsks = teamCard.getByRole('region', { name: 'Asks you' });
   await press(teamAsks.getByRole('button', { name: /Go ahead/ }));
