@@ -58,9 +58,12 @@ class AgentPostingCarryCase(ReaderCase):
         self.assertIn("--mentions-only NAME,...", advice)
         example = next(line for line in advice.splitlines() if line.startswith("aim-next "))
         output, error = io.StringIO(), io.StringIO()
-        code = cli.main(shlex.split(example)[1:], stdin=io.BytesIO(body.encode()), stdout=output, stderr=error)
+        code = cli.main(["--json", *shlex.split(example)[1:]], stdin=io.BytesIO(body.encode()),
+                        stdout=output, stderr=error)
         self.assertEqual(code, 0, error.getvalue())
-        sent = self.source({"kind": "message", "id": output.getvalue().split()[1]})
+        receipt = next(result for result in map(json.loads, output.getvalue().splitlines())
+                       if result.get("kind") == "message.post")
+        sent = self.source({"kind": "message", "id": receipt["result"]["message_id"]})
         self.assertEqual(sent["addressees"], ["agent-b", "outsider"])
         self.assertEqual(sent["quotes"][0]["excerpt"], "Opening")
 
