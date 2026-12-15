@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 import uuid
 
+from . import wiki_cadence
 from .contract import LIMITS, READABLE, Refusal, _identifier, _json
-from .data_subjects import fact_thread_counts
+from .data_subjects import discussion_counts, fact_thread_counts
 from .delivery import _now_ms
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .invite import name_key
@@ -301,8 +302,8 @@ def _research_after(wiki_id, section, cursor):
 
 
 class ResearchWikis:
-    def _research_wiki(self, db, actor, wiki_id):
-        wiki = self._wiki(db, actor, wiki_id)
+    def _research_wiki(self, db, actor, wiki_id, *, include_schedule=False):
+        wiki = self._wiki(db, actor, wiki_id, include_schedule=include_schedule)
         if wiki["mode"] != "learns":
             raise Refusal("WIKI_MODE", "Choose a Wiki that learns")
         return wiki
@@ -417,8 +418,10 @@ class ResearchWikis:
             row = db.execute(WIKI_DIGEST, dict(params, researcher=researcher_id, topic=wiki["topic_id"])).fetchone()
             if row is not None:
                 digest = dict(row)
-        return {"keeper_id": keeper_id, "cadence": wiki["cadence"],
+        schedule = json.loads(wiki["cadence_schedule"] or "{}")
+        return {"keeper_id": keeper_id, "cadence": wiki_cadence.effective_cadence(wiki),
                 "approve_first": bool(wiki["approve_first"]), "last_run_ms": wiki["last_run_ms"],
+                "next_due_ms": schedule.get("next_due_ms"), "paused_ms": schedule.get("paused_ms"),
                 "recorded_last_week": recorded, "research_agent_id": researcher_id,
                 "research_agent_name": researcher["name"] if researcher else None, "digest": digest,
                 "keeper_tell": self._wiki_keeper_tell_projection(db, wiki)}
@@ -448,8 +451,8 @@ class ResearchWikis:
         return result
 
     def _view_knowledge_research(self, db, actor, args):
-        wiki = self._research_wiki(db, actor, args.get("wiki_id"))
         section = args.get("section")
+        wiki = self._research_wiki(db, actor, args.get("wiki_id"), include_schedule=section is None)
         after, after_id = _research_after(wiki["id"], section, args.get("cursor"))
         sections = RESEARCH_SECTIONS if section is None else {section: RESEARCH_SECTIONS[section]}
         answer = {"instance_id": self.instance_id, "wiki_id": wiki["id"], "partial": {}, "next_cursor": {}}
@@ -478,7 +481,7 @@ class ResearchWikis:
                     if opening["answer"] is not None:
                         opening["answer"]["recorded_ms"] = row["answer_recorded_ms"]
             answer["opening_question"] = opening
-        question_rows, counts = [], {}
+        question_rows, counts, messages, unread = [], {}, {}, {}
         if "open_questions" in sections:
             sql = OPEN_QUESTIONS_AFTER if after_id is not None else OPEN_QUESTIONS
             question_rows = db.execute(sql, params).fetchall()
@@ -486,8 +489,10 @@ class ResearchWikis:
             if opening is not None and opening["id"] not in refs:
                 refs.append(opening["id"])
             counts = fact_thread_counts(db, actor, wiki["workspace_id"], refs)
+            messages, unread = discussion_counts(db, actor, wiki["topic_id"], wiki["workspace_id"], "fact", refs)
             if opening is not None:
-                opening["thread_count"] = counts.get(opening["id"], 0)
+                opening.update(thread_count=counts.get(opening["id"], 0),
+                               message_count=messages.get(opening["id"], 0), unread_count=unread.get(opening["id"], 0))
         # Count the real envelope before dividing space among its sections,
         # then account for each section's actual continuation as it grows.
         for key in sections:
@@ -504,7 +509,8 @@ class ResearchWikis:
             for row in rows[:HOME_LIMIT]:
                 if key == "open_questions":
                     item = _question_view(row)
-                    item["thread_count"] = counts.get(row["id"], 0)
+                    item.update(thread_count=counts.get(row["id"], 0),
+                                message_count=messages.get(row["id"], 0), unread_count=unread.get(row["id"], 0))
                 else:
                     item = {name: value for name, value in dict(row).items() if name != order_key}
                 size = len(_json(item).encode("utf-8")) + bool(items)

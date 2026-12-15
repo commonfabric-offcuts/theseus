@@ -6,7 +6,7 @@ import re
 import sqlite3
 import uuid
 
-from . import codex_quota, day_cover_history, delivery, machine_health, owner_signal, queue_wake
+from . import codex_quota, day_cover_history, delivery, machine_health, owner_signal, queue_wake, wiki_cadence
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
 from . import request_trace
@@ -307,6 +307,7 @@ class Runner:
             day_cover_history.prune(self, db, prune_plan)
             db.execute("UPDATE runner_state SET lease_until_ms=? WHERE id=1", (until,))
             self._tick_audit_handoffs(db, now)
+            wiki_cadence.tick(self, db, now)
             self._tick_day_cover(db, now, refused, runner=state)
             return {"status": "renewed", "lease_until_ms": until}, True
         if getattr(self, "_day_cover_pruning", False):

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { OpenDossiers } from '../web/open-dossiers.mjs';
-import { miniDocument } from './fixtures/mini_dom.mjs';
+import { matches, miniDocument } from './fixtures/mini_dom.mjs';
 
 const rows = Array.from({ length: 53 }, (_, index) => ({ root_id: `m-${index + 1}` }));
 const firstPage = rows.slice(0, 40);
@@ -126,12 +126,17 @@ test('the count button names the Dock and its rows without changing its visible 
 test('the Dock popup heading takes Undo while its editor keeps the key', () => {
   const doc = miniDocument(), popup = doc.createElement('dialog'), heading = doc.createElement('h2');
   const input = doc.createElement('input'), box = doc.createElement('div'), undos = [];
+  const row = doc.createElement('button');
+  row.dataset.openDossier = 'm-dossier';
+  for (const control of [heading, input, row]) control.matches = selector => matches(control, selector);
   popup.root = true;
   popup.open = true;
+  popup.contains = node => popup === node || [...popup.descendants()].includes(node);
+  box.append(row);
   popup.append(heading, input, box);
   const view = Object.assign(Object.create(OpenDossiers.prototype), {
     doc, popup, heading, button: doc.createElement('button'), popList: { box },
-    undo: atHeading => { undos.push(atHeading); return true; },
+    undo: (atHeading, atDockRow) => { undos.push([atHeading, atDockRow]); return true; },
   });
   const press = target => {
     target.focus();
@@ -142,7 +147,8 @@ test('the Dock popup heading takes Undo while its editor keeps the key', () => {
   };
   assert.equal(press(heading), true);
   assert.equal(press(input), false);
-  assert.deepEqual(undos, [true]);
+  assert.equal(press(row), true);
+  assert.deepEqual(undos, [[true, false], [false, true]]);
 });
 
 test('Dock counts kept rows without adding them to the feed total', async () => {

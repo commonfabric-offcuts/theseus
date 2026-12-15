@@ -16,8 +16,13 @@ const portraitPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGO
 let browser, activePage;
 const pageReads = new WeakMap();
 const finishReads = async page => {
-  // Let same-origin reads settle before tearing down the document. WebKit can
-  // report a cancelled startup read as an access-control error during reload.
+  // The driver leaves the document below. Use the app's departure handling so
+  // that its background reads cannot start during WebKit's navigation.
+  await page.evaluate(async () => {
+    const app = document.querySelector('script[type=module][src$="/app.mjs"]');
+    const { depart } = await import(new URL('./api.mjs', app.src).href);
+    depart();
+  });
   const reads = pageReads.get(page);
   const expires = Date.now() + 4000;
   while (reads.size && Date.now() < expires) await new Promise(resolve => setTimeout(resolve, 40));
@@ -26,8 +31,12 @@ const finishReads = async page => {
 };
 try {
   const { origin } = await control({ method: 'ready' });
-  const { wiki, owner } = await control({ method: 'wiki_frame_setup' });
+  const { wiki, owner, marked, original, mention, unplaced_mention: unplaced, keeper } =
+    await control({ method: 'wiki_frame_setup', create_offers: process.env.AIM_CREATE_OFFERS === '1' });
   const view = (name, args) => control({ method: 'agent_view', actor: owner, name, args });
+  const { wiki: currentWiki } = await view('knowledge_wiki_contents', { wiki_id: wiki });
+  const screenshotCaption = 'Screenshot · ' + (currentWiki.keeper?.name || currentWiki.keeper_name || 'the agent')
+    + ' will read its text';
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const wikiUI = async (width, height) => {
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: width < 500, colorScheme: 'dark' });
@@ -41,7 +50,9 @@ try {
       if (frame === page.mainFrame()) pending.clear();
     });
     page.on('request', request => {
-      if (new URL(request.url()).pathname === '/api/view') pending.add(request);
+      if (new URL(request.url()).pathname === '/api/view' && request.postDataJSON().name.startsWith('knowledge_')) {
+        pending.add(request);
+      }
     });
     page.on('requestfinished', request => pending.delete(request));
     page.on('requestfailed', request => pending.delete(request));
@@ -239,7 +250,7 @@ try {
     transfer.items.add(new File([Uint8Array.from(atob(bytes), char => char.charCodeAt(0))], 'field-note.png', { type: 'image/png' }));
     input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
   }, png);
-  await sheet.getByText('Screenshot · the agent will read its text', { exact: true }).waitFor();
+  await sheet.getByText(screenshotCaption, { exact: true }).waitFor();
   await sheet.locator('.wiki-new-photo input[type=file]').setInputFiles({
     name: 'portrait.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
   });
@@ -280,7 +291,7 @@ try {
   await sheet.waitFor();
   assert.equal(await name.inputValue(), 'Sam');
   await sheet.locator('.wiki-new-photo-circle img').waitFor();
-  await sheet.getByText('Screenshot · the agent will read its text', { exact: true }).waitFor();
+  await sheet.getByText(screenshotCaption, { exact: true }).waitFor();
   await sheet.locator('.wiki-new-create:not(:disabled)').waitFor();
 
   const next = receipt('knowledge.wiki_page_create');
@@ -338,6 +349,102 @@ try {
   assert.ok((await view('knowledge_wiki_contents', { wiki_id: wiki })).items.some(item => item.id === titledPage.page_id));
   assert.equal((await view('memory_current', { item_id: titledPage.notes_page_id })).body, citedWords);
   report.verified.push('A recorded Create Undo refused for Notes cited by a fact explains that the page was kept');
+  if (marked) {
+    report.phase = 'create from an unlinked name and undo only the links';
+    const contents = frame.getByRole('complementary', { name: 'Wiki Contents' });
+    await contents.getByRole('button', { name: /^Dr\. Priya Patel\b/ }).waitFor();
+    const milo = contents.getByRole('button', { name: /^Milo\b/ });
+    await milo.press('Enter');
+    await frame.getByRole('heading', { name: 'Milo', exact: true }).waitFor();
+    await frame.getByRole('button', { name: 'Taylor', exact: true }).click();
+    const matches = frame.getByRole('dialog', { name: 'Taylor', exact: true });
+    await matches.getByRole('button', { name: 'Taylor West ›' }).waitFor();
+    await matches.getByRole('button', { name: 'Taylor North ›' }).click();
+    await frame.getByRole('heading', { name: 'Taylor North', exact: true }).waitFor();
+    await milo.press('Enter');
+    const nameButton = frame.getByRole('button', { name: marked, exact: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await nameButton.click();
+    const nameOffer = frame.getByRole('dialog', { name: marked, exact: true });
+    await nameOffer.getByText('No page yet', { exact: true }).waitFor();
+    const make = nameOffer.getByRole('button', { name: 'Make a page for ' + marked });
+    await make.waitFor();
+    assert.deepEqual(await nameButton.evaluate(button => {
+      const style = getComputedStyle(button);
+      return [style.textDecorationLine, style.textDecorationStyle];
+    }), ['underline', 'dotted']);
+    const mobileOffer = await nameOffer.boundingBox();
+    assert.ok(mobileOffer.x >= 0 && mobileOffer.x + mobileOffer.width <= 390, 'name offer fits on the phone');
+    assert.ok((await make.boundingBox()).height >= 44, 'phone name offer has a full-height action');
+    await nameOffer.screenshot({ path: join(output, 'name-offer-phone.png'), animations: 'disabled' });
+    await page.keyboard.press('Escape');
+    await nameOffer.waitFor({ state: 'hidden' });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await nameButton.click();
+    await nameButton.evaluate(button => { button.dataset.beforeRefresh = 'true'; });
+    await make.click();
+    await sheet.waitFor();
+    assert.equal(await frame.locator('.wiki-fact-card-host[open]').count(), 0);
+    committed(await control({ method: 'wiki_frame_refresh_name_row', page: original }));
+    await frame.locator('.wiki-fact-name[data-before-refresh]').waitFor({ state: 'detached' });
+    await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await sheet.waitFor({ state: 'hidden' });
+    assert.equal(await open.evaluate(button => button === document.activeElement), true);
+    await nameButton.click();
+    await make.click();
+    await sheet.waitFor();
+    assert.equal(await name.inputValue(), marked);
+    await note.fill('Office hours are Tuesday mornings.');
+    const creation = receipt('knowledge.wiki_page_create');
+    await create.click();
+    const created = committed(await creation);
+    assert.equal(created.description_requested, true);
+    const { items: delivery } = await control({ method: 'agent_view', actor: keeper, name: 'deliveries', args: {} });
+    assert.ok(delivery.some(row => row.message.body.includes('Please offer facts from its Notes.')));
+    await frame.getByRole('heading', { name: marked, exact: true }).waitFor();
+    await page.getByText('Made page “' + marked + '”', { exact: true }).waitFor();
+    await frame.getByText('Found 2 facts that mention ' + marked + '. Link them to this page?').waitFor();
+    committed(await control({ method: 'wiki_frame_pin_match', fact: unplaced }));
+    const [stale] = await Promise.all([
+      receipt('knowledge.page_link'), frame.getByRole('button', { name: 'Link 2', exact: true }).click(),
+    ]);
+    assert.equal(stale.error?.code, 'REVISION_CONFLICT');
+    await frame.getByText('Couldn’t link these facts because one of them changed.', { exact: true }).waitFor();
+    await frame.getByRole('button', { name: 'Check for mentions', exact: true }).click();
+    const link = receipt('knowledge.page_link');
+    await frame.getByRole('button', { name: 'Link 2', exact: true }).click();
+    const linked = committed(await link);
+    assert.deepEqual(new Set(linked.facts.map(fact => fact.fact_id)), new Set([mention, unplaced]));
+    const notice = page.locator('.kept-dossier-toast').filter({ hasText: 'Linked 2 facts to “' + marked + '”' });
+    await notice.waitFor();
+    assert.equal(await page.getByText('Made page “' + marked + '”', { exact: true }).count(), 0);
+    const linkedFrom = () => view('knowledge_page_linked_from', { page_id: created.page_id });
+    const linkedItems = (await linkedFrom()).items;
+    const [unlink] = await Promise.all([
+      receipt('knowledge.page_link_undo'), notice.getByRole('button', { name: 'Undo', exact: true }).click(),
+    ]);
+    assert.equal(committed(unlink).linked, false);
+    assert.equal(linkedItems.find(fact => fact.fact_id === mention).original_page.page_id, original);
+    assert.equal(linkedItems.find(fact => fact.fact_id === unplaced).original_page, null);
+    assert.deepEqual((await linkedFrom()).items, []);
+    assert.equal((await view('knowledge_page', { page_id: created.page_id })).page.state, 'current');
+    assert.equal((await view('knowledge_page', { page_id: original })).items.some(fact => fact.fact_id === mention), true);
+    const draft = committed(await control({ method: 'wiki_frame_description_offer', wiki, keeper, page: created.page_id,
+      note: created.notes_page_id, revision: created.notes_revision }));
+    const liveWiki = await view('knowledge_wiki_contents', { wiki_id: wiki });
+    const review = frame.getByRole('button', {
+      name: liveWiki.wiki.keeper.name + ' drafted 1 fact from your description · Review', exact: true,
+    });
+    await review.waitFor();
+    await page.screenshot({ path: join(output, 'draft-review.png'), animations: 'disabled' });
+    await review.click();
+    await page.getByRole('dialog').getByText('Tuesday mornings', { exact: true }).waitFor();
+    assert.equal((await view('knowledge_fact', { fact_id: draft.fact_id })).fact.state, 'proposed');
+    await page.keyboard.press('Escape');
+    report.verified.push('The keeper receives the saved description and its facts stay proposed when the reader opens Review');
+    report.verified.push('Cancel restores focus after a refresh, matching pages open, and a stale Link can be checked again');
+    report.verified.push('An unlinked marked name prefills Create, and Link Undo keeps the new page and original placement');
+  }
   await control({ method: 'wiki_frame_unfile', wiki, page: titledPage.page_id });
   await open.click();
   await name.fill('Dr. Priya');
@@ -445,6 +552,7 @@ try {
 } catch (error) {
   report.error = error.stack;
   report.sheetStatus = await activePage?.locator('.wiki-new-status').allTextContents().catch(() => []);
+  report.wikiHeadings = await activePage?.locator('.wiki-page-title').allTextContents().catch(() => []);
   throw error;
 } finally {
   await browser?.close();

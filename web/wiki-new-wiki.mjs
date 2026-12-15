@@ -401,7 +401,7 @@ export class NewWikiSheet {
       this.row.create = this.command('wiki.create', { topic_id: this.topic.id }, {
         name, purpose: form.purpose, keeps: description,
         keeper_id: (learns ? form.researcher : form.keeper) || null,
-        cadence: learns ? form.cadence : null,
+        cadence: learns ? form.cadence : 'nightly',
         approve_first: learns && form.approveFirst,
         ...(learns && form.questions.some(words => words.trim()) && { defer_keeper_tell: true }),
         ...(fromSuggestion ? { from_suggestion: fromSuggestion } : {}),

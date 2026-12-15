@@ -14,7 +14,6 @@ from contextvars import ContextVar
 
 from .standing_conversation import is_conversation
 
-_RECORD_PIECE_LIMIT = 8192
 _RECORD_STAGE_LIMIT = 8192
 _RECORD_TARGET_LIMIT = 1024
 _record_asks_read = ContextVar("record_asks_read", default=None)
@@ -23,14 +22,26 @@ _record_asks_read = ContextVar("record_asks_read", default=None)
 
 def held_ask(db, topic_id, writer):
     """The id of an ask in topic_id to writer that an open record still needs, or None."""
-    # Start from open records so this lookup never walks the topic's messages.
+    selected = _record_asks_read.get()
+    if selected is None or selected.db is not db:
+        return _held_ask(db, topic_id, writer)
+    key = (topic_id, writer)
+    if key not in selected.held:
+        selected.held[key] = _held_ask(db, topic_id, writer)
+    return selected.held[key]
+
+
+def _held_ask(db, topic_id, writer):
+    # Dossiers and their records stay in the same outcome when moved.
     rows = db.execute(
-        "SELECT r.ask_message_id FROM outcome_target_revisions r INDEXED BY held_target_asks "
-        "CROSS JOIN messages m ON m.id=r.ask_message_id WHERE r.outcome IS NULL AND r.ask_message_id IS NOT NULL AND m.topic_id=? "
-        "UNION ALL SELECT e.ask_message_id FROM pipeline_stage_entries e INDEXED BY held_stage_asks "
-        "CROSS JOIN messages m ON m.id=e.ask_message_id WHERE e.ask_message_id IS NOT NULL AND e.left_ms IS NULL AND m.topic_id=?",
-        (topic_id, topic_id)).fetchall()
-    for (message_id,) in rows:
+        "SELECT r.ask_message_id,0 AS priority FROM topics t "
+        "CROSS JOIN outcome_target_revisions r ON r.workspace_id=t.workspace_id "
+        "CROSS JOIN messages m ON m.id=r.ask_message_id WHERE t.id=:topic AND m.topic_id=t.id AND r.outcome IS NULL "
+        "UNION ALL SELECT e.ask_message_id,1 AS priority FROM topics t "
+        "CROSS JOIN pipeline_stage_entries e INDEXED BY open_entries ON e.workspace_id=t.workspace_id "
+        "CROSS JOIN messages m ON m.id=e.ask_message_id WHERE t.id=:topic AND m.topic_id=t.id AND e.left_ms IS NULL "
+        "ORDER BY priority,ask_message_id", {"topic": topic_id}).fetchall()
+    for message_id, _ in rows:
         addressees = db.execute("SELECT addressees FROM messages WHERE id=?", (message_id,)).fetchone()[0]
         if writer in json.loads(addressees) and db.execute(
                 "SELECT 1 FROM message_withdrawals WHERE message_id=? UNION ALL SELECT 1 FROM message_removals WHERE message_id=?", (message_id, message_id)).fetchone() is None:
@@ -38,27 +49,27 @@ def held_ask(db, topic_id, writer):
     return None
 
 
+def _stage_asks(filter_sql=""):
+    # Both existing indexes start with the stage entry's outcome. An entry
+    # keeps the piece's outcome even if the dossier moves away from its Ask.
+    return (
+        "SELECT ask_message_id FROM pipeline_stage_entries INDEXED BY open_entries "
+        "WHERE workspace_id=:workspace AND left_ms IS NULL " + filter_sql +
+        " UNION ALL SELECT ask_message_id FROM pipeline_stage_entries INDEXED BY stage_history "
+        "WHERE workspace_id=:workspace AND left_ms IS NOT NULL " + filter_sql
+    )
+
+
 class _RecordAskRead:
     def __init__(self, db):
         self.db = db
-        self.small_piece_table = None
         self.by_workspace = {}
+        self.held = {}
 
     def receipts(self, workspace_id):
-        if self.small_piece_table is None:
-            # There is no workspace-leading piece index. Bound the table scan
-            # even for a workspace with few or no stage entries.
-            self.small_piece_table = self.db.execute(
-                "SELECT 1 FROM pipeline_pieces LIMIT 1 OFFSET ?", (_RECORD_PIECE_LIMIT,),
-            ).fetchone() is None
-        if not self.small_piece_table:
-            return None
         if workspace_id not in self.by_workspace:
-            stages = self.db.execute(
-                "SELECT e.ask_message_id FROM pipeline_pieces p "
-                "CROSS JOIN pipeline_stage_entries e INDEXED BY piece_entries ON e.piece_id=p.id "
-                "WHERE p.workspace_id=? LIMIT ?", (workspace_id, _RECORD_STAGE_LIMIT + 1),
-            ).fetchall()
+            stages = self.db.execute(_stage_asks() + " LIMIT :limit",
+                                     {"workspace": workspace_id, "limit": _RECORD_STAGE_LIMIT + 1}).fetchall()
             targets = self.db.execute(
                 "SELECT ask_message_id FROM outcome_target_revisions "
                 "WHERE workspace_id=? LIMIT ?", (workspace_id, _RECORD_TARGET_LIMIT + 1),
@@ -92,9 +103,10 @@ def record_ask(db, message_id, workspace_id, topic_id):
         if receipts is not None:
             return message_id in receipts
     return db.execute(
-        "SELECT 1 FROM outcome_target_revisions WHERE workspace_id=? AND ask_message_id=? "
-        "UNION ALL SELECT 1 FROM pipeline_pieces p CROSS JOIN pipeline_stage_entries e INDEXED BY piece_entries ON e.piece_id=p.id "
-        "WHERE p.workspace_id=? AND e.ask_message_id=? LIMIT 1", (workspace_id, message_id, workspace_id, message_id)).fetchone() is not None
+        "SELECT 1 FROM outcome_target_revisions WHERE workspace_id=:workspace AND ask_message_id=:ask "
+        "UNION ALL " + _stage_asks("AND ask_message_id=:ask") + " LIMIT 1",
+        {"workspace": workspace_id, "ask": message_id},
+    ).fetchone() is not None
 
 
 def release_held(store, db, message_id):

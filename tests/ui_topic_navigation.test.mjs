@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TopicPages, TopicNavigation, TopicRail, readTopicList, topicPosition, routeHref, parseRoute, topicTarget } from '../web/topic-navigation.mjs';
+import { TopicPages, TopicNavigation, TopicRail, readTopicList, topicPosition, routeHref, parseRoute, topicTarget, topicWikiTarget } from '../web/topic-navigation.mjs';
+import { readWikiLink } from '../web/wiki-links.mjs';
 
 test('the question badge opens its cover wait even beside an unread count', () => {
   const item = { id: 'topic', unread: 3, wait_counts: { questions: 0, to_accept: 1 } };
@@ -18,6 +19,74 @@ test('the question badge opens its cover wait even beside an unread count', () =
   assert.equal(target.at, 'waiting');
 });
 
+test('Wiki Home and page routes round-trip separately from Notebook and message links', () => {
+  const topic = { kind: 'topic', id: 't-kitchen' };
+  for (const [query, fields] of [
+    ['?topic=t-kitchen&view=knowledge', { knowledge: '1' }],
+    ['?topic=t-kitchen&wiki=wiki-kitchen', { wiki: 'wiki-kitchen' }],
+    ['?topic=t-kitchen&wiki=wiki-kitchen&page=kp-supplies', { wiki: 'wiki-kitchen', wikiPage: 'kp-supplies' }],
+    ['?topic=t-kitchen&page=n-shopping', { page: 'n-shopping' }],
+    ['?topic=t-kitchen&message=m-first', { message: 'm-first' }],
+  ]) {
+    const route = { ...topic, ...fields };
+    assert.deepEqual(parseRoute(new URL(query, 'https://example.test/')), route);
+    assert.equal(routeHref(route), query);
+  }
+  const saved = parseRoute(new URL('?topic=t-kitchen&wiki=wiki-kitchen&wiki_page=kp-supplies', 'https://example.test/'));
+  assert.deepEqual(saved, topicWikiTarget('t-kitchen', 'wiki-kitchen', 'kp-supplies'));
+  assert.equal(routeHref(saved), '?topic=t-kitchen&wiki=wiki-kitchen&page=kp-supplies');
+  for (const query of [
+    '?topic=t-kitchen&wiki=wiki-kitchen&page=kp-supplies&wiki_page=kp-supplies',
+    '?topic=t-kitchen&wiki=wiki-kitchen&wiki_page=n-shopping',
+    '?topic=t-kitchen&wiki_page=kp-supplies',
+    '?topic=t-kitchen&wiki=',
+    '?topic=t-kitchen&wiki=wiki-kitchen&wiki=wiki-other',
+    '?topic=t-kitchen&wiki=wiki-kitchen&page=n-shopping',
+    '?topic=t-kitchen&wiki=wiki-kitchen&page=kp-supplies&revision=2',
+    '?topic=t-kitchen&wiki=wiki-kitchen&message=m-first',
+    '?topic=t-kitchen&wiki=wiki-kitchen&view=knowledge',
+  ]) {
+    assert.throws(() => parseRoute(new URL(query, 'https://example.test/')), /incomplete|ambiguous/, query);
+  }
+  assert.throws(() => routeHref({ ...topic, wikiPage: 'kp-supplies' }), /incomplete|ambiguous/);
+});
+
+test('Wiki links and unread-answer landings keep separate addresses', () => {
+  const topic = { kind: 'topic', id: 't-kitchen' };
+  const wiki = topicWikiTarget(topic.id, 'wiki-kitchen', 'kp-supplies');
+  const address = href => new URL(href, 'https://example.test/');
+  for (const choice of ['fact:fact-inventory', 'file:file-notes']) {
+    const answer = { ...topic, message: 'm-answer', act: 'discussion-answer', choice };
+    const href = routeHref(answer);
+    assert.equal(href, '?topic=t-kitchen&message=m-answer#act=discussion-answer&choice=' + encodeURIComponent(choice));
+    assert.deepEqual(parseRoute(address(href)), answer);
+    assert.throws(() => parseRoute(address(routeHref(wiki) + address(href).hash)), /incomplete|ambiguous/);
+  }
+  assert.deepEqual(parseRoute(address(routeHref(wiki))), wiki);
+});
+
+test('Wiki link reads confirm the exact scope before using a title or retirement result', async () => {
+  const home = topicWikiTarget('t-harbor', 'wiki-harbor');
+  const page = topicWikiTarget('t-harbor', 'wiki-harbor', 'kp-pier');
+  const seen = [];
+  const confirm = route => (name, args) => {
+    seen.push([name, args]);
+    return { link: routeHref(route), title: 'Harbor' };
+  };
+  assert.equal(await readWikiLink(home, confirm(home)), 'current');
+  assert.equal(await readWikiLink(page, confirm(page)), 'current');
+  assert.deepEqual(seen, [
+    ['internal_link', { kind: 'wiki', id: 'wiki-harbor', topic_id: 't-harbor' }],
+    ['internal_link', { kind: 'wiki_page', id: 'kp-pier', topic_id: 't-harbor', wiki_id: 'wiki-harbor' }],
+  ]);
+  await assert.rejects(readWikiLink(page, confirm(home)), /could not be confirmed/);
+  const refuse = code => async () => { throw Object.assign(Error(code), { details: { error: { code } } }); };
+  assert.equal(await readWikiLink(page, refuse('FORBIDDEN')), 'closed');
+  assert.equal(await readWikiLink(page, refuse('PAGE_RETIRED')), 'deleted');
+  await assert.rejects(readWikiLink(home, refuse('PAGE_RETIRED')), /PAGE_RETIRED/);
+  await assert.rejects(readWikiLink(page, refuse('SESSION_REQUIRED')), /SESSION_REQUIRED/);
+});
+
 test('Team links can name one member while retaining the plain Team route', () => {
   const main = { kind: 'team', id: 'w1' };
   const member = { ...main, member: 'agent+a' };
@@ -25,6 +94,15 @@ test('Team links can name one member while retaining the plain Team route', () =
     assert.deepEqual(parseRoute(new URL(routeHref(route), 'https://example.test/')), route);
   assert.throws(() => parseRoute(new URL('https://example.test/?team=w1&member=a&member=b')), /incomplete|ambiguous/);
   assert.throws(() => parseRoute(new URL('https://example.test/?team=w1&member=')), /incomplete|ambiguous/);
+});
+
+test('Wiki page routes open either saved form and write the canonical address', () => {
+  const route = { kind: 'topic', id: 'topic-1', wiki: 'wiki-1', wikiPage: 'kp-1' };
+  const prefix = 'https://example.test/?topic=topic-1&wiki=wiki-1';
+  for (const key of ['page', 'wiki_page'])
+    assert.deepEqual(parseRoute(new URL(prefix + '&' + key + '=kp-1')), route);
+  assert.equal(routeHref(route), '?topic=topic-1&wiki=wiki-1&page=kp-1');
+  assert.throws(() => parseRoute(new URL(prefix + '&page=kp-1&wiki_page=kp-1')), /incomplete|ambiguous/);
 });
 
 test('Conversation links can open a member’s day at a named wait', () => {

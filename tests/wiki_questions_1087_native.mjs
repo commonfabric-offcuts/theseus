@@ -33,7 +33,7 @@ try {
   const openWikiPage = async name => {
     await press(page.getByRole('tab', { name: /^Knowledge/ }));
     await press(page.getByRole('button', { name, exact: true }));
-    await press(page.getByRole('complementary', { name: 'Wiki Contents' }).getByRole('button', { name: /^West Pier/ }));
+    await press(page.getByRole('complementary', { name: 'Wiki Contents' }).getByRole('link', { name: /^West Pier/ }));
     await press(page.getByRole('tab', { name: 'Details' }));
   };
   const responseTo = kind => page.waitForResponse(response => new URL(response.url()).pathname === '/api/command'

@@ -7,12 +7,14 @@ const emptyField = 'No facts in this field yet';
 const undoDuration = 6000;
 
 export class WikiQuestionRow {
-  constructor(frame, question) {
+  constructor(frame, question, timeline = false, page = frame.page) {
     this.frame = frame;
+    this.page = page;
+    this.timeline = timeline;
     this.doc = frame.doc;
     this.key = JSON.stringify([frame.proposalKey, question.fact_id, 'question-action']);
-    this.scope = { wiki: frame.wiki.id, page: frame.pageId };
-    this.pending = frame.proposals.pendingActions;
+    this.scope = { wiki: frame.wiki.id, page: page?.id ?? frame.pageId };
+    this.pending = frame.proposals?.pendingActions ?? new Map();
     this.root = frame.node('div', 'wiki-question-controls');
     this.bar = frame.node('div', 'wiki-question-tools');
     this.status = frame.node('p', 'knowledge-status');
@@ -21,22 +23,24 @@ export class WikiQuestionRow {
     this.update(question, false);
   }
 
-  get hasWriting() { return Boolean(this.editor?.value || this.pending.has(this.key)); }
+  get hasWriting() { return Boolean(this.editor?.value || this.dateField?.value || this.pending.has(this.key)); }
 
-  update(question, unlisted = this.unlisted) {
+  update(question, unlisted = this.unlisted, timeline = this.timeline) {
     this.question = question;
     this.unlisted = unlisted;
+    this.timeline = timeline;
     const { keeper, workspace_id } = this.frame.wiki;
     const available = keeper && keeper.id !== this.frame.writing?.bootstrap.actor;
-    const canAsk = available && workspace_id === this.frame.page?.workspace_id;
+    const canAsk = available && workspace_id === this.page?.workspace_id;
     const pending = this.pending.get(this.key);
-    const snapshot = JSON.stringify([question.fact_revision, question.answer_options, keeper?.id, keeper?.name, canAsk, unlisted,
-      pending?.request.operation_id, pending?.sending]);
+    const snapshot = JSON.stringify([question.fact_revision, question.answer_options, question.answer, keeper?.id, keeper?.name, canAsk, unlisted,
+      timeline, pending?.request.operation_id, pending?.sending]);
     if (snapshot === this.snapshot) return;
     this.snapshot = snapshot;
     this.menu?.close(false);
     this.menu = null;
-    const nodes = [this.frame.node('span', 'wiki-question-unknown', unlisted ? 'Answer for ' + question.words : 'Not known yet')];
+    const nodes = timeline && !unlisted ? []
+      : [this.frame.node('span', 'wiki-question-unknown', unlisted ? 'Answer for ' + question.words : 'Not known yet')];
     if (pending) {
       if (pending.result) {
         this.bar.replaceChildren(...nodes);
@@ -66,6 +70,25 @@ export class WikiQuestionRow {
       this.setEditorLocked(false);
       return;
     }
+    if (question.answer) {
+      const expanded = this.refreshPicker && question.answer.count > 1;
+      if (!this.editor && !expanded) this.closePanel();
+      const answer = this.answerButton(question.answer);
+      const controls = [answer];
+      if (question.answer.count > 1) {
+        const more = expanded ? this.pickerOpener : this.frame.button('', () => {
+          if (this.pickerOpener === more) this.closePanel();
+          else this.openPicker(more);
+        });
+        more.textContent = '+' + (question.answer.count - 1) + ' more';
+        more.setAttribute('aria-expanded', String(Boolean(expanded)));
+        controls.push(more);
+      }
+      this.bar.replaceChildren(...controls);
+      this.setEditorLocked(false);
+      return;
+    }
+    if (this.pickerOpener) this.closePanel();
     const { inline, existing } = question.answer_options;
     const answer = this.frame.button(inline ? 'Answer' : 'Answered by…', () =>
       inline ? this.openEditor() : this.openPicker());
@@ -85,24 +108,29 @@ export class WikiQuestionRow {
       separator.setAttribute('aria-hidden', 'true');
       return separator;
     };
-    this.bar.replaceChildren(...nodes, dot(), answer, dot(), this.ask, more);
+    if (nodes.length) nodes.push(dot());
+    this.bar.replaceChildren(...nodes, answer, dot(), this.ask, more);
     this.setEditorLocked(false);
   }
 
   setEditorLocked(locked) {
     if (!this.editor) return;
     this.editor.readOnly = locked;
+    if (this.dateField) this.dateField.readOnly = locked;
     const stale = this.editorBasis.fact_revision !== this.question.fact_revision;
-    this.save.disabled = locked || stale || this.unlisted || !this.question.answer_options.inline;
+    const editable = this.question.answer_options?.inline;
+    this.save.disabled = locked || stale || this.unlisted || !editable;
     this.cancel.disabled = locked;
-    if (stale || this.unlisted || !this.question.answer_options.inline) {
+    if (stale || this.unlisted || !editable) {
       this.status.textContent = 'This question changed. Copy your answer before closing the editor.';
     }
   }
 
   closePanel() {
+    this.pickerOpener?.setAttribute('aria-expanded', 'false');
+    this.pickerOpener = this.refreshPicker = null;
     this.panel?.remove();
-    this.panel = this.editor = this.editorBasis = this.save = this.cancel = null;
+    this.panel = this.editor = this.dateField = this.editorBasis = this.save = this.cancel = null;
   }
 
   openEditor() {
@@ -124,16 +152,26 @@ export class WikiQuestionRow {
     this.save.type = 'submit';
     const actions = this.frame.node('div', 'wiki-question-save');
     actions.append(this.cancel, this.save);
-    form.append(input, actions);
+    form.append(input);
+    if (this.timeline) {
+      const label = this.frame.node('label', 'wiki-question-date', 'Date');
+      const date = this.dateField = this.frame.node('input');
+      date.type = 'date';
+      date.min = '1970-01-01';
+      label.append(date);
+      form.append(label);
+    }
+    form.append(actions);
     this.root.append(form);
     const basis = this.editorBasis = this.question;
     form.onsubmit = event => {
       event.preventDefault();
       const words = input.value.trim();
       if (!words || this.save.disabled) return;
-      this.start(this.frame.card.command('supersede', basis, {
-        kind: 'fact', subject: basis.subject, words, sources: [],
-      }), 'Retry answer', 'retire');
+      const date = this.dateField?.value;
+      const args = { kind: 'fact', subject: basis.subject, words, sources: [],
+        ...(date && { date_ms: Date.parse(date) }) };
+      this.start(this.frame.card.command('supersede', basis, args), 'Retry answer', 'retire');
     };
     input.focus();
   }
@@ -150,51 +188,108 @@ export class WikiQuestionRow {
     });
   }
 
-  openPicker() {
-    if (this.editor?.value) {
+  answerButton(fact, button = null) {
+    if (!button) {
+      button = this.frame.button('', () => this.frame.card.showCard(fact.fact_id, button),
+        'wiki-control wiki-question-answer');
+      button.dataset.factId = fact.fact_id;
+      button.append(this.frame.node('span', 'wiki-question-answer-words'));
+    }
+    const disputed = fact.validation_status === 'disputed';
+    const label = disputed ? 'Contested' : 'Answered';
+    const answer = ' · ' + (fact.value?.trim() ? fact.value : fact.words);
+    const words = button.firstElementChild;
+    if (words.textContent !== label + answer) words.replaceChildren(this.frame.node('strong', '', label), answer);
+    button.toggleAttribute('data-contested', disputed);
+    return button;
+  }
+
+  openPicker(opener = null) {
+    if (this.editor?.value || this.dateField?.value) {
       this.status.textContent = 'Finish or cancel your answer first.';
       return;
     }
     this.closePanel();
+    this.pickerOpener = opener;
+    opener?.setAttribute('aria-expanded', 'true');
+    const linked = Boolean(this.question.answer);
     const panel = this.panel = this.frame.node('div', 'wiki-question-picker');
-    const heading = this.frame.node('strong', '', 'Answered by…');
+    const heading = this.frame.node('strong', '', linked ? 'Answers' : 'Answered by…');
+    if (linked) {
+      panel.setAttribute('role', 'group');
+      panel.setAttribute('aria-label', 'Linked answers');
+    }
     const values = this.frame.node('div', 'wiki-question-choices');
     const status = this.frame.node('p', 'knowledge-status');
     status.setAttribute('role', 'status');
     panel.append(heading, this.frame.button('Close choices', () => {
       this.closePanel();
-      this.bar.querySelector('[aria-label="Question actions"]')?.focus();
+      (opener ?? this.bar.querySelector('[aria-label="Question actions"]'))?.focus();
     }), values, status);
     this.root.append(panel);
-    const questionId = this.question.fact_id;
-    const load = async cursor => {
-      status.textContent = 'Loading facts…';
+    const args = { wiki_id: this.frame.wiki.id, page_id: this.scope.page, fact_id: this.question.fact_id };
+    let loadedPages = 0, wantedPages = 1, nextCursor, loading;
+    const more = this.frame.button('More facts', () => {
+      wantedPages = loadedPages + 1;
+      if (!loading) void load(nextCursor);
+    });
+    const load = async (cursor, refresh = null) => {
+      const request = loading = Symbol();
+      const current = () => loading === request && this.panel === panel && this.root.isConnected;
+      if (!refresh && !cursor) status.textContent = 'Loading facts…';
+      const read = refresh ?? this.frame.view.bind(this.frame);
       try {
-        const answer = await this.frame.view('knowledge_question_answers', {
-          wiki_id: this.frame.wiki.id, page_id: this.frame.pageId, fact_id: questionId,
-          ...(cursor ? { cursor } : {}),
-        });
-        if (this.panel !== panel || !this.root.isConnected) return;
-        status.textContent = cursor || answer.items.length ? '' : emptyField;
-        for (const fact of answer.items) {
-          values.append(this.frame.button(fact.value ?? fact.words, () => this.start(
-            this.frame.card.command('link', fact, answerLink(questionId)), 'Retry answer link', 'unlink')));
+        const items = new Map();
+        let next = cursor, readPages = 0;
+        do {
+          const answer = await read('knowledge_question_answers', { ...args, ...(next && { cursor: next }) });
+          if (!current()) return;
+          for (const fact of answer.items) items.set(fact.fact_id, fact);
+          next = answer.next_cursor;
+          readPages += 1;
+        } while (next && refresh && readPages < wantedPages);
+        if (refresh) {
+          const focused = values.contains(this.doc.activeElement) ? this.doc.activeElement : null;
+          const oldButtons = new Map([...values.children].map(button => [button.dataset.factId, button]));
+          const buttons = [...items.values()].map(fact => this.answerButton(fact, oldButtons.get(fact.fact_id)));
+          if (buttons.length !== values.children.length || buttons.some((button, index) => button !== values.children[index])) {
+            values.replaceChildren(...buttons);
+            if (focused) (focused.isConnected ? focused : panel.querySelector('button'))?.focus({ preventScroll: true });
+          }
+        } else {
+          for (const fact of items.values()) {
+            values.append(linked ? this.answerButton(fact) : this.frame.button(fact.value ?? fact.words, () => this.start(
+              this.frame.card.command('link', fact, answerLink(args.fact_id)), 'Retry answer link', 'unlink')));
+          }
         }
-        if (answer.next_cursor) status.append(this.frame.button('More facts', () => load(answer.next_cursor)));
+        loadedPages = refresh ? readPages : loadedPages + readPages;
+        wantedPages = loadedPages;
+        nextCursor = next;
+        if (next) {
+          if (more.parentNode !== status) status.replaceChildren(more);
+        } else {
+          if (this.doc.activeElement === more) panel.querySelector('button').focus({ preventScroll: true });
+          status.textContent = cursor || items.size ? '' : linked ? 'No linked answers' : emptyField;
+        }
       } catch (error) {
-        if (this.panel !== panel || !this.root.isConnected) return;
+        if (!current()) return;
+        if (refresh) throw error;
         status.textContent = error.message;
         status.append(this.frame.button('Retry choices', () => load(cursor)));
+      } finally {
+        if (loading === request) loading = null;
       }
     };
+    if (linked) this.refreshPicker = read => load(null, read);
     void load(null);
     panel.querySelector('button').focus();
   }
 
   askKeeper(keeper) {
-    const { id, topic_id } = this.frame.wiki;
+    const { id, topic_id, keeper: currentKeeper } = this.frame.wiki;
+    if (currentKeeper?.id !== keeper.id) return;
     const { fact_id, words, topic_id: questionTopic } = this.question;
-    const page = this.frame.page;
+    const page = this.page;
     const pageContext = page.topic_id === topic_id ? ' for ' + page.name.replace(/\s+/g, ' ').trim() : '';
     // A question from this topic is asked in its own words. One from another topic is named by its ID alone.
     const ask = questionTopic === topic_id
