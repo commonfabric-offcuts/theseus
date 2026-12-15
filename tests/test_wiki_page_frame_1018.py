@@ -162,6 +162,60 @@ class WikiPageFrameCase(ReaderCase):
         self.rejected(view('agent-a', 'knowledge_page_discussion_counts', dict(args, page_id=another)),
                       'FORBIDDEN')
 
+    def test_fact_discussion_follows_dossier_moves_with_paged_messages_and_counts(self):
+        wiki = self.make_wiki('Harbor Field Guide')
+        page = self.make_page('t1', 'Harbor')
+        self.put_pages(wiki, [page])
+        fact = self.add_fact('t1', page, 'About', 2)
+        subject = {'topic_id': 't1', 'kind': 'fact', 'ref': fact}
+        args = {'wiki_id': wiki, 'page_id': page}
+        view = self.store.view
+        root = self.committed(self.command('message.post', {
+            'body': 'Opening a discussion', 'subjects': [{'kind': 'fact', 'ref': fact}],
+        }, {'topic_id': 't1'}))['message_id']
+        reply = self.committed(self.command('message.post', {
+            'body': 'First reply', 'reply_to': root,
+        }, {'topic_id': 't1'}))['message_id']
+        self.committed(self.command('opening.save', {
+            'workspace_id': 'w1', 'topic_id': 'elsewhere', 'title': 'New discussion topic',
+            'body': '', 'participants': [], 'attachments': [],
+        }, {'opening_id': 'elsewhere-opening'}, {'opening_revision': 0}))
+        self.committed(self.command('opening.publish', {}, {'opening_id': 'elsewhere-opening'},
+                                    {'opening_revision': 1}))
+
+        def counts():
+            return (
+                view('agent-a', 'knowledge_subject_messages', subject)['thread_count'],
+                view('agent-a', 'knowledge_page', dict(args, discussions=True))['items'][0]['thread_count'],
+                view('agent-a', 'knowledge_page_discussion_counts', dict(args, refs=[fact]))['counts'][fact],
+            )
+
+        self.assertEqual(counts(), (1, 1, 1))
+        self.committed(self.command('stack.move', {'topic_id': 'elsewhere'}, {'message_id': root},
+                                    {'source_topic_id': 't1', 'move_revision': 0}))
+        self.assertEqual(counts(), (1, 1, 1))
+        later = self.committed(self.command('message.post', {
+            'body': 'Reply after the move', 'reply_to': reply,
+        }, {'topic_id': 'elsewhere'}))['message_id']
+        first = view('agent-a', 'knowledge_subject_messages', dict(subject, limit=1))
+        rest = view('agent-a', 'knowledge_subject_messages', dict(subject, cursor=first['next_cursor']))
+        self.assertEqual([(item['message_id'], item['topic_id']) for item in first['items'] + rest['items']],
+                         [(mid, 'elsewhere') for mid in (later, reply, root)])
+
+        self.participation('other-reader', True)
+        self.rejected(view('other-reader', 'topic_messages', {'topic_id': 'elsewhere', 'message_ids': [root]}),
+                      'FORBIDDEN')
+        self.rejected(view('other-reader', 'knowledge_subject_messages', subject), 'FORBIDDEN')
+        self.rejected(view('other-reader', 'knowledge_page_discussion_counts', dict(args, refs=[fact])), 'FORBIDDEN')
+
+        self.participation('other-reader', False)
+        self.committed(self.command('stack.move', {'topic_id': 't1'}, {'message_id': root},
+                                    {'source_topic_id': 'elsewhere', 'move_revision': 1}))
+        self.assertEqual(counts(), (1, 1, 1))
+        rows = view('agent-a', 'knowledge_subject_messages', subject)['items']
+        self.assertEqual([(item['message_id'], item['topic_id']) for item in rows],
+                         [(mid, 't1') for mid in (later, reply, root)])
+
     def test_sections_page_in_first_use_order_and_filter_current_facts(self):
         wiki = self.make_wiki('Harbor Field Guide')
         page = self.make_page('t1', 'Harbor')

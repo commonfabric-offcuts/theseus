@@ -150,6 +150,24 @@ try {
     await thread.waitFor({ state: 'detached' });
     await inline.filter({ hasText: '💬 1' }).waitFor();
 
+    const movedTopic = `wiki-read-moved-${round}`;
+    await control({ method: 'navigation_topics', topics: [{ id: movedTopic, title: 'Moved Wiki discussion' }] });
+    const source = await control({ method: 'agent_view', actor, name: 'knowledge_subject_messages',
+      args: { topic_id: 't1', kind: 'fact', ref: factId } });
+    const root = source.items[0].message_id;
+    const move = await control({ method: 'stack_act', sender: actor, kind: 'stack.move', message_id: root,
+      operation_id: `wiki-read-move-${round}`, args: { topic_id: movedTopic } });
+    assert.equal(move.status, 'committed', JSON.stringify(move));
+    await press(inline);
+    await thread.getByText('Which pier is this about?', { exact: true }).waitFor();
+    await inline.filter({ hasText: '💬 1' }).waitFor();
+    const afterMove = await control({ method: 'agent_message', sender: actor, topic_id: movedTopic,
+      operation_id: `wiki-read-moved-reply-${round}`, reply_to: root, body: 'This arrived in the new topic.' });
+    assert.equal(afterMove.status, 'committed', JSON.stringify(afterMove));
+    await thread.getByText('This arrived in the new topic.', { exact: true }).waitFor();
+    await press(inline);
+    await thread.waitFor({ state: 'detached' });
+
     const section = 'Draft boundary ' + round;
     const addFact = async index => {
       const words = `Pier marker ${round}.${index}.`;
