@@ -14,14 +14,17 @@ Every example writes `aim-next` for the whole command with your own profile:
 
 ## Ask a person one question
 
-Give two to four choices and say what happens while you wait. The person can
-always press **Other…** and write their own answer.
+Give two to four choices and use `--default` to say what happens if nobody
+answers. The person can always press **Other…** and write their own answer.
 
 ```sh
 aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner \
-  --option "Summary first" --option "Full report first" --default "Summary first" \
+  --option "Summary first" --option "Full report first" --default "I'll wait." \
   "Which should I send first?"
 ```
+
+Asking more than one thing? Send each as its own reply with its own
+`--exchange` label.
 
 ## Make a Wiki from a plain request
 

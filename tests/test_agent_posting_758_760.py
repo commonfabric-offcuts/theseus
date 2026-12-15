@@ -61,12 +61,14 @@ class AgentPostingCarryCase(ReaderCase):
         example = next(line for line in lines if line.startswith("aim-next reply "))
         self.assertEqual(shlex.split(example), [
             "aim-next", "reply", root, "--quote", "PASSAGE", "--asks", "owner",
-            "--option", "", "--option", "", "--default", "", "-",
+            "--option", "", "--option", "", "--default", "I'll wait.", "-",
         ])
         self.assertLess(lines.index(example), next(i for i, line in enumerate(lines) if "Other…" in line))
         self.assertLess(advice.index("Other…"), advice.index('--open-answer "REASON"'))
+        self.assertIn('If you\'ll wait, say "I\'ll wait."', advice)
+        self.assertIn("Send each as its own reply with its own --exchange label.", advice)
         filled = example.replace("PASSAGE", "Opening").replace("--option ''", "--option Summary", 1)
-        filled = filled.replace("--option ''", "--option Report").replace("--default ''", "--default Summary")
+        filled = filled.replace("--option ''", "--option Report")
         stdout, stderr = io.StringIO(), io.StringIO()
         profile = Path(self.temp.name).resolve() / "agent-a.decision.json"
         code = cli.main(["--profile", str(profile), *shlex.split(filled)[1:]],
@@ -76,6 +78,7 @@ class AgentPostingCarryCase(ReaderCase):
         source = self.source({"kind": "message", "id": message})
         self.assertTrue(source["body"].endswith(body))
         self.assertEqual(source["quotes"][0]["excerpt"], "Opening")
+        self.assertEqual(source["question"]["choice_rows"][0]["default"], "I'll wait.")
         self.assertEqual(len(self.public()["messages"]), len(before["messages"]) + 1)
 
     def test_root_ask_example_preserves_the_reason_for_a_new_subject(self):
@@ -85,7 +88,7 @@ class AgentPostingCarryCase(ReaderCase):
         example = next(line for line in advice.splitlines() if line.startswith("aim-next post "))
         self.assertIn("--divergence-reason 'A separate fixture'", example)
         filled = example.replace("--option ''", "--option PDF", 1)
-        filled = filled.replace("--option ''", "--option Text").replace("--default ''", "--default PDF")
+        filled = filled.replace("--option ''", "--option Text")
         code, stdout, stderr = self.run_cli(*shlex.split(filled)[1:-1], "What format?")
         self.assertEqual(code, 0, stderr)
         cover = self.store.view("owner", "dossier_cover", {"message_id": stdout.split()[1]})["cover"]
@@ -128,6 +131,66 @@ class AgentPostingCarryCase(ReaderCase):
         code, _, stderr = self.run_cli(*command, "--open-answer", "A different reason.", body)
         self.assertEqual(code, 2)
         self.assertIn("OPERATION_PAYLOAD_MISMATCH", stderr)
+
+    def test_go_ahead_and_open_answer_refuse_multiple_authored_questions(self):
+        command = ("reply", self.root(), "--asks", "owner", "--quote", "Opening")
+        before = self.public(), self.sql("SELECT * FROM operations")
+        attachment = Path(self.temp.name) / "review.txt"
+        attachment.write_text("A review to share.")
+        for mode in (("--go-ahead",), ("--open-answer", "Only you know this.")):
+            for body in ("Which week?\nWhich colour?", "1. Confirm the week\n2. Confirm the colour"):
+                with self.subTest(mode=mode, body=body), mock.patch.object(Store, "publish_media") as upload:
+                    code, _, advice = self.run_cli(*command, *mode, "--attach", str(attachment), body)
+                    self.assertEqual(code, 2)
+                    self.assertIn("CHOICES_NEEDED", advice)
+                    self.assertIn("2 questions or numbered items", advice)
+                    upload.assert_not_called()
+        self.assertEqual((self.public(), self.sql("SELECT * FROM operations")), before)
+        for mode in (("--go-ahead",), ("--open-answer", "Only you know this.")):
+            code, _, stderr = self.run_cli(*command, *mode, "Which week?\n\n> Quoted question?\n\n~~~\nCode?\n~~~")
+            self.assertEqual(code, 0, stderr)
+
+    def test_unknown_ask_recipients_are_explained_before_a_mode_is_required(self):
+        before = self.public(), self.sql("SELECT * FROM operations")
+        for recipients in ("week,colour,scope", "owner,week,colour,scope"):
+            with self.subTest(recipients=recipients):
+                code, _, advice = self.run_cli("reply", self.root(), "--asks", recipients,
+                                               "--quote", "Opening", "Which week?")
+                self.assertEqual(code, 2)
+                self.assertIn("INVALID_RECIPIENT", advice)
+                self.assertIn("--asks takes person or agent IDs", advice)
+                self.assertIn("week, colour, scope", advice)
+                self.assertNotIn("GO_AHEAD_REQUIRED", advice)
+        self.assertEqual((self.public(), self.sql("SELECT * FROM operations")), before)
+
+    def test_cli_reports_only_the_unanswered_ask_it_replaces_on_send_and_retry(self):
+        root = self.root()
+        command = ("reply", root, "--asks", "owner", "--go-ahead", "--quote", "Opening")
+        code, stdout, stderr = self.run_cli(*command, "--exchange", "Crew  week", "May I book the first week?")
+        self.assertEqual(code, 0, stderr)
+        first = stdout.split()[1]
+        seq = self.source({"kind": "message", "id": first})["seq"]
+        code, stdout, stderr = self.run_cli(*command, "--exchange", "paint-color", "May I buy red paint?")
+        self.assertEqual(code, 0, stderr)
+        self.assertNotIn("Replaced unanswered Ask", stdout)
+        replacement = ("post", "t1", "--reply-to", root, *command[2:], "--exchange", "crew week",
+                       "--operation", "replace-crew-week", "May I book the second week?")
+        code, stdout, stderr = self.run_cli(*replacement)
+        self.assertEqual(code, 0, stderr)
+        second = stdout.split()[1]
+        self.assertIn(f"Replaced unanswered Ask #{seq} {first} (exchange: Crew  week).", stdout)
+        before = self.public()
+        code, stdout, stderr = self.run_cli("--json", *replacement)
+        self.assertEqual((code, stderr), (0, ""))
+        result = json.loads(stdout.splitlines()[-1])["result"]
+        self.assertEqual(result["message_id"], second)
+        self.assertEqual(result["replaced_questions"], [{"message_id": first, "seq": seq, "label": "Crew  week"}])
+        self.assertEqual(self.public(), before)
+        self.committed(self.command("message.answer", {"answer": "yes"}, target={"message_id": second},
+                                    expected={"answer_revision": 0}))
+        code, stdout, stderr = self.run_cli(*command, "--exchange", "crew week", "May I book the third week?")
+        self.assertEqual(code, 0, stderr)
+        self.assertNotIn("Replaced unanswered Ask", stdout)
 
     def test_raw_open_answers_need_a_reason_and_recorded_legacy_waits_still_replay(self):
         root = self.root()

@@ -1098,12 +1098,20 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         kind = args.get("kind")
         if kind is not None and kind not in ("human", "agent"):
             raise Refusal("INVALID_ARGUMENT", "An actor is a human or an agent")
+        directory_filter, filter_values = "", ()
+        if "ids" in args:
+            ids = args["ids"]
+            if not isinstance(ids, list) or len(ids) > LIMITS["recipients"]:
+                raise Refusal("INVALID_ARGUMENT", "Actor IDs must be a list within the recipient limit")
+            directory_filter = " AND id IN (SELECT value FROM json_each(?))"
+            filter_values = (_json([_identifier(value, "actor ID") for value in ids]),)
         runtime = kind == "agent" and args.get("with_runtime") is True
         hosted = ", EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=a.id) AS has_seat" if runtime else ""
         rows = db.execute("SELECT id,kind,substr(CAST(name AS BLOB),1,1025) AS name_prefix, "
                           + ACTOR_SEAT_ENDED + " AS seat_ended" + hosted + " FROM actors AS a "
-                          "WHERE enabled=1 AND id>?" + (" AND kind=?" if kind else "") + " ORDER BY id LIMIT ?",
-                          (args.get("cursor", ""),) + ((kind,) if kind else ()) + (limit + 1,)).fetchall()
+                          "WHERE enabled=1 AND id>?" + (" AND kind=?" if kind else "") +
+                          directory_filter + " ORDER BY id LIMIT ?",
+                          (args.get("cursor", ""),) + ((kind,) if kind else ()) + filter_values + (limit + 1,)).fetchall()
 
         def item(row):
             name, truncated = _prefix(row["name_prefix"])
