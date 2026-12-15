@@ -1,0 +1,237 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, engine = 'chromium', only, mode] = process.argv.slice(2);
+const browserType = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE)[engine];
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, errors, exit } = fixtureControl(fixture);
+const stackFor = id => `#messages > .reply-stack[data-stack="${id}"]`;
+const frame = ':scope .stack-head:not(.stack-tab-details)';
+await mkdir(output, { recursive: true });
+let browser, secondOrigin, secondReader;
+const report = [];
+
+try {
+  const { origin, actor, agent } = await control({ method: 'ready' });
+  const commit = async command => {
+    const receipt = await control(command);
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    return receipt.result;
+  };
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const width of [1280, 390, 320]) for (const look of ['black', 'paper']) for (const scheme of ['dark', 'light']) {
+    for (const author of [true, false]) {
+      const who = author ? 'sender' : 'reader';
+      const label = `${width}-${look}-${scheme}-${who}`;
+      if (only && label !== only) continue;
+      const topic = `single-${engine}-${label}`, phone = width <= 760, reduced = scheme === 'light';
+      await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Harbor schedules' }] });
+      let serial = 0;
+      const post = async (body, { sender = 'person', replyTo, attachments = [], join: participating = false } = {}) => {
+        const result = await commit({ method: 'agent_message', operation_id: `${topic}-${++serial}`,
+          topic_id: topic, sender, source: 'topic', join: participating, body, attachments,
+          ...(replyTo ? { reply_to: replyTo, ...(sender === agent ? { reply_without_quote: 'Fixture reply.' } : {}) }
+            : { divergence_reason: 'A distinct fixture dossier.' }),
+        });
+        return result.message_id;
+      };
+      const name = (id, title) => commit({ method: 'stack_act', kind: 'stack.name', sender: actor,
+        message_id: id, operation_id: `${topic}-name`, args: { name: title } });
+      const cover = id => commit({ method: 'stack_act', kind: 'stack.cover', sender: agent,
+        message_id: id, operation_id: `${topic}-cover`, args: { nature: 'Tracking', stands: 'The ferry is running.' } });
+      const addReader = async () => {
+        secondReader = await control({ method: 'emoji_reactor', topic_id: topic, register: !secondReader });
+        secondOrigin ??= (await control({ method: 'second_reader', actor_id: secondReader, workspace_id: 'w1' })).origin;
+      };
+      if (!author) await addReader();
+      const paper = await post('The berth beside the harbor office remains open.');
+      const named = await post('A separate berth with a title.');
+      const covered = await post('A separate berth with a cover.');
+      const oldNeighbor = await post('The old harbor master keeps a paper schedule.');
+      const opening = await post('The ferry leaves East Harbor at 7:10 AM and runs on the holiday schedule.', {
+        attachments: [{ name: 'ferry.png', image: 'screen.png' }],
+      });
+      const recentNeighbor = await post('Check which dock the next boat uses.');
+      const wordless = await post('', { attachments: [{ name: 'picture.png', image: 'screen.png' }] });
+      const agentRoot = await post('Agent has a full dossier before its first reply.', { sender: agent, join: true });
+
+      const context = await browser.newContext({ viewport: { width, height: 816 }, hasTouch: phone, isMobile: phone,
+        colorScheme: scheme, reducedMotion: reduced ? 'reduce' : 'no-preference' });
+      const page = await context.newPage(), faults = [];
+      try {
+        await context.addInitScript(({ look, opening }) => {
+          localStorage.setItem('theseus-look', look);
+          window.frameAnimations = [];
+          const animate = Element.prototype.animate;
+          Element.prototype.animate = function (frames, options) {
+            const animation = animate.call(this, frames, options);
+            if (this.closest('.reply-stack')?.dataset.stack === opening &&
+                ['stack-head', 'stack-replies', 'stack-toggle'].some(className => this.classList.contains(className))) {
+              animation.pause();
+              animation.currentTime = 120;
+              window.frameAnimations.push(animation);
+            }
+            return animation;
+          };
+        }, { look, opening });
+        page.setDefaultTimeout(8000);
+        page.on('pageerror', error => faults.push(error.message));
+        await page.goto(`${author ? origin : secondOrigin}/?topic=${topic}`);
+        await page.locator('body[data-ready=true]').waitFor();
+        const stack = id => page.locator(stackFor(id));
+        const card = id => stack(id).locator(`.message-card[data-id="${id}"]`);
+        const text = card(opening).locator('.message-preview .md-block').first();
+        const picture = card(opening).locator('.card-image img.image-thumb:not([hidden])').first();
+        await card(opening).scrollIntoViewIfNeeded();
+        for (const id of [paper, named, covered, wordless, oldNeighbor, opening, recentNeighbor]) {
+          assert.equal(await stack(id).getAttribute('data-unframed'), 'true');
+          assert.ok(!(await stack(id).locator(frame).isVisible()));
+        }
+        assert.ok(await stack(agentRoot).locator(frame).isVisible());
+        const badge = card(opening).locator('.no-agent-notified');
+        if (author) {
+          await badge.waitFor();
+          await addReader();
+          await badge.waitFor({ state: 'hidden' });
+        } else assert.equal(await badge.isVisible(), false);
+        assert.equal(await card(opening).locator('.message-card-tools [data-card-tool=pop]').isVisible(), false);
+        const adjacent = await stack(opening).evaluate(node => {
+          const neighbor = node.nextElementSibling;
+          const distance = neighbor?.getBoundingClientRect().top - node.getBoundingClientRect().bottom;
+          return neighbor?.dataset.unframed === 'true' ? distance : null;
+        });
+        if (adjacent !== null) assert.ok(Math.abs(adjacent - 20) <= 1, `Single messages have a 20px gap, saw ${adjacent}`);
+        const reply = stack(opening).locator(':scope > .stack-tools > [data-tool=reply]');
+        const more = stack(opening).locator(':scope > .stack-tools > [data-tool=menu]');
+        const thumb = stack(opening).locator(':scope > .stack-tools > [data-tool=thumb]');
+        const press = target => phone ? target.tap() : target.click();
+        for (const button of author ? [reply, more] : [thumb, reply, more]) {
+          const rect = await button.boundingBox();
+          assert.ok(rect && (!phone || rect.width >= 44 && rect.height >= 44), JSON.stringify(rect));
+        }
+        assert.equal(await stack(opening).locator(':scope > .stack-tools > [data-tool=dossier-reply]').isVisible(), false);
+        const checkPhoneMenu = async (id, capture = false) => {
+          const more = stack(id).locator(':scope > .stack-tools > [data-tool=menu]');
+          await press(more);
+          const menu = page.getByRole('menu', { name: 'This message' });
+          await menu.getByRole('menuitemcheckbox', { name: 'Star for me', exact: true }).waitFor();
+          for (const label of ['Rename', 'Pop out dossier', 'Ask for a cover', 'Close']) {
+            await menu.getByRole('menuitem', { name: label, exact: true }).waitFor();
+          }
+          if (capture) {
+            await menu.evaluate(node => { node.scrollTop = 0; });
+            await page.screenshot({ path: join(output, `${label}-menu.png`) });
+          }
+          const [popout] = await Promise.all([context.waitForEvent('page'), press(menu.getByRole('menuitem', { name: 'Pop out dossier' }))]);
+          await popout.waitForLoadState();
+          assert.equal(new URL(popout.url()).searchParams.get('message'), id);
+          await popout.close();
+        };
+        if (mode === '--controls') {
+          await card(opening).focus();
+          await text.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+          assert.equal(await page.locator('.message-bar:visible').count(), 0);
+          await page.screenshot({ path: join(output, `${label}-single.png`) });
+          if (phone) await checkPhoneMenu(opening, true);
+          if (!author) {
+            await press(thumb);
+            await stack(opening).locator(':scope > .stack-tools > [data-tool=thumb][aria-pressed=true]').waitFor();
+          }
+          await press(reply);
+          await card(opening).locator('.card-reply-composer:visible').waitFor();
+          assert.deepEqual(faults, []);
+          report.push({ label, adjacent, controls: true });
+          console.log(label, 'single byline and menu passed');
+          continue;
+        }
+        await name(named, 'The East Dock');
+        await stack(named).locator(frame).getByText('The East Dock').waitFor();
+        assert.equal(await stack(named).getAttribute('data-unframed'), 'false');
+        await cover(covered);
+        await stack(covered).locator(':scope > .dossier-cover').waitFor();
+        assert.equal(await stack(covered).getAttribute('data-unframed'), 'false');
+
+        await text.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        await picture.waitFor();
+        const openingPicture = await picture.evaluate(async image => {
+          await image.decode();
+          return image.naturalWidth;
+        });
+        const position = () => text.evaluate(node => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const { x, y } = range.getClientRects()[0];
+          return { x, y };
+        });
+        const layout = () => stack(opening).evaluate(node => {
+          const list = node.parentElement;
+          const order = [...list.querySelectorAll(':scope > .reply-stack')].map(row => row.dataset.stack);
+          const room = parseFloat(getComputedStyle(list).paddingTop);
+          return { order, room };
+        });
+        const held = !author && !phone;
+        if (held) {
+          const at = await position();
+          await page.mouse.move(at.x + 1, at.y + 1);
+          await page.mouse.down();
+        }
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const before = await position();
+        const initial = await layout();
+        const evidence = only || label === '1280-black-dark-reader' || label === '390-paper-light-sender';
+        if (evidence) await page.screenshot({ path: join(output, `${label}-before.png`) });
+        const adding = post('The last ferry returns before five.', { sender: author ? secondReader : 'person', replyTo: opening });
+        if (held) {
+          await adding;
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.equal(await stack(opening).getAttribute('data-unframed'), 'true', 'Hold a frame change until the press ends.');
+          assert.deepEqual(await position(), before);
+          await page.evaluate(() => document.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }, { capture: true, once: true }));
+          await page.mouse.up();
+        }
+        const replyId = await adding;
+        await page.locator(`${stackFor(opening)}[data-unframed=false]`).waitFor();
+        const during = await position();
+        assert.equal(await picture.evaluate(image => image.naturalWidth), openingPicture,
+          'Keep the decoded opening picture in the same card.');
+        const animated = await page.evaluate(() => window.frameAnimations.length);
+        assert.equal(animated > 0, !reduced, 'Reveal the frame with the fold motion only when motion is allowed.');
+        if (evidence) await page.screenshot({ path: join(output, `${label}-during.png`) });
+        await page.evaluate(() => { for (const animation of window.frameAnimations) animation.finish(); });
+        await stack(opening).locator(`.message-card[data-id="${replyId}"]`).waitFor();
+        const after = await position();
+        assert.deepEqual(await layout(), initial, 'A visible dossier keeps its order without extra room above it.');
+        for (const actual of [during, after]) {
+          assert.ok(Math.abs(actual.y - before.y) <= 1 && Math.abs(actual.x - before.x) <= 1,
+            `Reading place moved. ${JSON.stringify({ before, actual })}`);
+        }
+        if (evidence) await page.screenshot({ path: join(output, `${label}-after.png`) });
+        if (phone) await checkPhoneMenu(paper);
+        await press(stack(paper).locator(':scope > .stack-tools > [data-tool=reply]'));
+        await card(paper).locator('.card-reply-composer:visible').waitFor();
+        assert.deepEqual(faults, []);
+        report.push({ label, animated, held, adjacent, before, during, after });
+        console.log(label, JSON.stringify(report.at(-1)));
+      } catch (error) {
+        console.error(label, faults);
+        await page.screenshot({ path: join(output, `${label}-failure.png`) });
+        console.error(await page.getByRole('menu').allTextContents());
+        throw error;
+      } finally {
+        await context.close();
+      }
+    }
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  assert.deepEqual(await exit, { code: 0, signal: null }, errors());
+  await writeFile(join(output, 'native.json'), JSON.stringify({ engine, cases: report }, null, 2));
+}

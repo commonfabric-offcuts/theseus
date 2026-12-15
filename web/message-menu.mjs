@@ -442,10 +442,17 @@ export class MessageMenu {
     return navigationStops(this.host);
   }
   // Whether the bar's ⋯ menu is open.
-  menuOpen() { return this.buttons.more.getAttribute('aria-expanded') === 'true'; }
-  // The ⋯ that shows the entry's menu and says "Link copied": the bar's, while
-  // the entry is lit; else none.
-  moreFor(entry) { return entry && entry === this.lit && !this.bar.hidden && this.bar.style.visibility !== 'hidden' ? this.buttons.more : null; }
+  menuOpen() { return this.moreFor(this.lit)?.getAttribute('aria-expanded') === 'true'; }
+  // The lit entry's menu and "Link copied" anchor live on its byline or bar.
+  moreFor(entry) {
+    if (!entry || entry !== this.lit) return null;
+    return this.bylineTools(entry)?.querySelector('[data-tool=menu]') ??
+      (!this.bar.hidden && this.bar.style.visibility !== 'hidden' ? this.buttons.more : null);
+  }
+  bylineTools(entry) {
+    const section = entry?.parentElement;
+    return section?.dataset?.unframed === 'true' ? section.querySelector(':scope > .stack-tools') : null;
+  }
   tagTarget(event) {
     if (event.code !== 'KeyT' || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
         event.defaultPrevented || event.isComposing || event.repeat || open) return null;
@@ -531,6 +538,15 @@ export class MessageMenu {
     }
     if (item.preview && !card.hidden) this.expand(card, item);
     this.paintCardTools(card, this.cardToolState(card, item));
+    if (this.lit?.parentElement?.dataset.unframed === 'true') {
+      this.bar.hidden = true;
+      if (open?.anchor === this.buttons.more) {
+        const focused = open.root.contains(this.doc.activeElement);
+        open.close(false);
+        if (focused) this.claim(this.lit);
+      }
+      return;
+    }
     // The shared menu owns whether Edit exists. Borrow its pencil only when
     // offered; the bar and activation do not maintain a second permissions rule.
     this.buttons.edit.hidden = !this.editChoice?.(item, card);
@@ -567,16 +583,7 @@ export class MessageMenu {
       update.setAttribute('aria-label', windowState?.label ?? choice.label);
       update.setAttribute('aria-disabled', String(state.pending || state.busy || Boolean(windowState?.until)));
     }
-    thumb.hidden = !mayThumb(item, this.viewer);
-    const count = currentThumbs(item).length, ownThumb = thumbed(item, this.viewer);
-    const label = count ? `👍 ${count}` : '👍';
-    if (thumb.textContent !== label) thumb.textContent = label;
-    thumb.setAttribute('aria-pressed', String(ownThumb));
-    const pending = this.pending?.(item.id) ?? null;
-    thumb.disabled = pending !== null;
-    thumb.title = ownThumb ? 'Remove thumbs up' : 'Thumbs up';
-    thumb.setAttribute('aria-label', count ? `${thumb.title}, ${count} total` : thumb.title);
-    paintThumbPending(thumb, pending);
+    this.paintThumbAction(thumb, item);
     const answerable = mayAnswer(item, this.viewer, this.kind), mine = answerOf(item, this.viewer);
     yes.hidden = no.hidden = !answerable;
     yes.setAttribute('aria-pressed', String(mine === 'yes')); no.setAttribute('aria-pressed', String(mine === 'no'));
@@ -708,6 +715,21 @@ export class MessageMenu {
   }
   paintCardReactions(card, item) {
     paintReactions(card, item, this.viewer, this.kind, this.doc, this.pending?.(item.id) ?? null, { nameOf: this.nameOf });
+    const byline = card.closest('.reply-stack[data-unframed=true]')?.querySelector(':scope > .stack-tools');
+    if (byline) {
+      let thumb = byline.querySelector('[data-tool=thumb]');
+      if (mayThumb(item, this.viewer)) {
+        if (!thumb) {
+          thumb = this.doc.createElement('button');
+          thumb.type = 'button';
+          thumb.className = 'stack-tool';
+          thumb.dataset.tool = 'thumb';
+          thumb.onclick = () => this.act('thumb', this.entryOf(card));
+          byline.prepend(thumb);
+        }
+        this.paintThumbAction(thumb, item);
+      } else thumb?.remove();
+    }
     if (this.emoji) paintMessageEmoji(card, item, this.viewer, this.emoji);
     const line = card.querySelector(':scope > .message-reactions');
     if (!line) return;
@@ -722,6 +744,18 @@ export class MessageMenu {
     const label = 'Reply to ' + (this.nameOf?.(item.author_id) ?? item.author_id);
     if (reply.title !== label) { reply.title = label; reply.setAttribute('aria-label', label); }
     if (reply !== line.lastElementChild) line.append(reply);
+  }
+  paintThumbAction(button, item) {
+    button.hidden = !mayThumb(item, this.viewer);
+    const count = currentThumbs(item).length, ownThumb = thumbed(item, this.viewer);
+    const label = count ? `👍 ${count}` : '👍';
+    if (button.textContent !== label) button.textContent = label;
+    button.setAttribute('aria-pressed', String(ownThumb));
+    const pending = this.pending?.(item.id) ?? null;
+    button.disabled = pending !== null;
+    button.title = ownThumb ? 'Remove thumbs up' : 'Thumbs up';
+    button.setAttribute('aria-label', count ? `${button.title}, ${count} total` : button.title);
+    paintThumbPending(button, pending);
   }
   cardToolState(card, item) {
     const full = !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
@@ -808,7 +842,10 @@ export class MessageMenu {
       this.light(null);
       return;
     }
-    if (name === 'more') return this.more(item, this.buttons.more);
+    if (name === 'more') {
+      const byline = this.bylineTools(entry)?.querySelector('[data-tool=menu]');
+      return byline ? byline.click() : this.more(item, this.buttons.more);
+    }
     if (name === 'full') return Promise.resolve(this.showFull(card, item)).then(() => {
       this.paintCardTools(card, this.cardToolState(card, item));
       if (this.lit === entry) this.paintBar();
@@ -985,11 +1022,14 @@ export class MessageMenu {
   // (StackFeed.paintStar), the bar through ⋯, and the message's inline
   // controls, including the reaction row. Shift-Tab comes back the same way.
   tab(event) {
-    if (!this.lit?.isConnected || this.bar.style.visibility === 'hidden') return;
+    if (!this.lit?.isConnected) return;
+    const byline = this.bylineTools(this.lit);
+    if (!byline && this.bar.style.visibility === 'hidden') return;
     const card = cardIn(this.lit), at = this.doc.activeElement;
     const star = card.querySelector(':scope > .message-author > .card-star, :scope > .message-author > .message-header-tail > .card-star');
     const folded = card.querySelector(':scope > .message-folded > .folded-thumb');
-    const order = [folded, star, ...(this.bar.hidden ? [] : Object.values(this.buttons))].filter(each => each && !each.hidden && each.getClientRects().length);
+    const tools = byline ? [...byline.querySelectorAll('button')] : this.bar.hidden ? [] : Object.values(this.buttons);
+    const order = [folded, star, ...tools].filter(each => each && !each.hidden && each.getClientRects().length);
     if (!order.length) return;
     const inline = inlineStops(card);
     const index = order.indexOf(at), position = inline.indexOf(at);
@@ -1108,7 +1148,8 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     bindAction(button, item);
     return button;
   };
-  const palette=label==='This message'?renderMessagePalette({doc,root,items,makeButton,glyphFor:item=>glyphs[items.indexOf(item)]}):null;
+  const palette = label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton,
+    glyphFor: item => glyphs[items.indexOf(item)], showRename: Boolean(anchor.closest?.('.reply-stack[data-unframed=true]')) }) : null;
   const swatches = new Map();
   const buttons = palette?.buttons ?? items.map((item, index) => {
     if (!item.swatches) return makeButton(item, index);

@@ -34,7 +34,8 @@ export function feedDossierSwipe(section, kept, current) {
     if (previous && previous !== finish) previous();
     if (distance <= 0) { clear(); return; }
     if (!band.isConnected) {
-      const tab = section.querySelector('.stack-head-card > .stack-head');
+      const unframed = section.dataset.unframed === 'true';
+      const tab = section.querySelector(unframed ? ':scope > [data-id]' : '.stack-head-card > .stack-head');
       if (!tab) return;
       const rect = section.getBoundingClientRect(), tabRect = tab.getBoundingClientRect();
       Object.assign(band.style, {

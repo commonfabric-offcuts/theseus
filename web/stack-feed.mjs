@@ -27,7 +27,7 @@ import { dismissMenuIn } from './message-menu.mjs';
 // stacks are drawn again whenever an answer changes what they show. Explicit
 // dossier levels and individual message folds are separate personal Core acts.
 import { cardIn } from './fold.mjs';
-import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, paintRecordEmoji, toggleDossierArchive } from './reply-stacks.mjs';
+import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, paintRecordEmoji, toggleDossierArchive, dossierHandle } from './reply-stacks.mjs';
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf, laterPosition, compareDossierMembers } from './stack-order.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
@@ -199,7 +199,7 @@ export class StackFeed {
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, dockShortcuts = false, unsent = () => false, dossierNotice = null, doneFiling = null, archiveFiling = null,
     focusOpenHeading = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
-    openCover = null, canOpenLoadedDossier = null, openLoadedDossier = null, coverSlot = null, floatingEntry = null,
+    openCover = null, canOpenLoadedDossier = null, openLoadedDossier = null, popUnframed = null, coverSlot = null, floatingEntry = null,
     writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
@@ -224,6 +224,7 @@ export class StackFeed {
     this.openCover = openCover;
     this.canOpenLoadedDossier = canOpenLoadedDossier;
     this.openLoadedDossier = openLoadedDossier;
+    this.popUnframed = popUnframed;
     this.coverSlot = coverSlot;
     this.writingSource = writingSource;
     this.heldReply = heldReply;
@@ -270,8 +271,8 @@ export class StackFeed {
     this.cancelSwipe = touchSwipe(list, target => {
       if (scrollsSideways(target, list)) return null;
       const gesture = this.gestureTarget(target);
-      const title = target?.closest?.('.stack-head');
-      if (title) {
+      const title = dossierHandle(gesture?.found.section);
+      if (title?.contains(target) && !title.matches('.fold-line')) {
         const control = target.closest('a,button,input,textarea,select,[contenteditable],[role=button]');
         if (control && title.contains(control) && !control.matches('.stack-name')) return null;
         if (!gesture?.whole || !positionOf(gesture.found.stack)?.below) return this.prepareDossierSwipe(gesture);
@@ -452,7 +453,7 @@ export class StackFeed {
       exchangeEntry: this.exchangeEntry, entryFor: id => this.entryFor(id),
       floatingEntry: this.floatingEntry,
       openCover: this.openCover, canOpenLoadedDossier: this.canOpenLoadedDossier,
-      openLoadedDossier: this.openLoadedDossier, coverSlot: this.coverSlot,
+      openLoadedDossier: this.openLoadedDossier, popUnframed: this.popUnframed, coverSlot: this.coverSlot,
       earlierReplies: this.earlierReplies,
       readCoverRevisions: this.readCoverRevisions,
       readCoverRevision: this.readCoverRevision,
@@ -2338,7 +2339,10 @@ export class StackFeed {
     const section = target?.closest?.('.reply-stack');
     const found = stackOf(this.list, entry ?? (section && this.entryFor(section.dataset.stack)));
     if (!found) return null;
-    const chrome = !entry || target.closest('.stack-head') || target.closest('.stack-toggle');
+    const byline = section?.dataset.unframed === 'true' ? dossierHandle(section) : null;
+    const control = byline && target.closest('a,button,input,textarea,select,[contenteditable],[role=button]');
+    const chrome = !entry || target.closest('.stack-head,.stack-toggle') ||
+      byline?.contains(target) && !byline.matches('.fold-line') && !byline.contains(control);
     return { found, item: entry && this.messages().get(entry.dataset.id), whole: Boolean(found.section && chrome) };
   }
   starredDossierSwipe(gesture) {
@@ -2438,7 +2442,8 @@ export class StackFeed {
     if (extend) {
       const section = at.closest('.reply-stack');
       if (event.target !== at || section?.parentElement !== this.list ||
-          !(at === section || at.matches('.stack-head')) || at.closest('[inert]') || !at.getClientRects().length) return;
+          !(at === section || at.matches('.stack-head') || section.dataset.unframed === 'true' && at === cardIn(this.entryFor(section.dataset.stack))) ||
+          at.closest('[inert]') || !at.getClientRects().length) return;
       const stack = this.state.stacks.find(each => each.id === section.dataset.stack);
       const position = stack && positionOf(stack);
       if (position && panes.things?.extendDossierFromFeed(position.root_id)) event.preventDefault();

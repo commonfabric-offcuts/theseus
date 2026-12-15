@@ -175,7 +175,7 @@ import { parseDeck } from './deck.mjs';
 import { cardDetails } from './card-details.mjs';
 import { PressHold } from './press-hold.mjs';
 import { readerSteps } from './stack-order.mjs';
-import { headerClick, refreshFoldCue } from './reply-stacks.mjs';
+import { headerClick, refreshFoldCue, dossierHandle } from './reply-stacks.mjs';
 import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
@@ -2546,7 +2546,8 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
       anchorHold = null;
       const entry = entries(list).find(node => node.dataset.id === act.id);
       listActAnchor = entry ? { list, views, id: act.id,
-        title: Boolean(act.anchor?.closest?.('.stack-tools, .stack-head')) || entry.getBoundingClientRect().height === 0,
+        title: Boolean(act.anchor?.closest?.('.reply-stack:not([data-unframed=true]) > .stack-tools, .stack-head')) ||
+          entry.getBoundingClientRect().height === 0,
         dossier: stackState(list).stacks.find(stack => stack.id === entry.closest('.reply-stack')?.dataset.stack)?.dossier } : null;
       const captured = actedListCard(listActAnchor);
       if (captured && inView(captured.node)) listActAnchor.top = captured.node.getBoundingClientRect().top;
@@ -4402,6 +4403,7 @@ function feedOf() {
     openCover: topic?.kind === 'topic' ? (sheet, opener) => messageWindows?.openCover(sheet, { opener }) : null,
     canOpenLoadedDossier: root => messageWindows?.canOpenLoadedDossier(root),
     openLoadedDossier: (root, opener) => messageWindows?.openLoadedDossier(root, { opener }),
+    popUnframed: item => window.open(routeHref(topicTarget(item.topic_id, item.id)), '_blank', 'noopener,noreferrer'),
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
     floatingEntry: id => messageWindows?.entryOf(id) ?? null,
     heldReply: () => {
@@ -7869,7 +7871,7 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
     const entry = messageEntries.get(wanted);
     if (entry) opened(reveal(entry, { full: true, open: true, landing: true }));
   }
-  const anchor = offset === null ? section.querySelector('.stack-head') ?? section : section;
+  const anchor = offset === null ? dossierHandle(section) ?? section : section;
   if (roomy) { roomy(); roomy = null; }
   window.scrollBy({ top: holdRoom(list, anchor, top, undefined, true), behavior: 'instant' });
   if (keepSaved) savedDossierHold = { root, offset: top, y: window.scrollY, serial: landingSerial };
@@ -7883,7 +7885,7 @@ function feedViewportTop() {
 function dossierHeaderVisible(root) {
   if (!stackFeed?.dossierInFeed(root) || (panes.things?.isOpen() && !panes.things.wide?.matches)) return false;
   if (openDossiers?.popup.open && !panes.things?.wide?.matches) return false;
-  const header = dossierSection(root)?.querySelector('.stack-head');
+  const header = dossierHandle(dossierSection(root));
   const rect = header?.getBoundingClientRect(), viewport = window.visualViewport;
   const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
   if (!rect?.height || rect.top < feedViewportTop() || rect.bottom > bottom) return false;
@@ -7913,7 +7915,8 @@ async function jumpOpenDossier(root, still = () => true) {
     return;
   }
   const section = dossierSection(root);
-  const header = section.querySelector('.stack-head') ?? section;
+  const card = section.dataset.unframed === 'true' && cardIn(messageEntries.get(root));
+  const header = card && !card.hidden ? card : dossierHandle(section) ?? section;
   if (!header.hasAttribute('tabindex')) header.tabIndex = -1;
   header.focus({ preventScroll: true });
   openDossiers?.setCurrent(root);
@@ -10738,6 +10741,8 @@ function openSent(item) {
 // add participants. The topic creator and outcome organisers may remove them.
 function paintParticipants(current, participants) {
   const people = participants.map(person => !person.seat_ended && actorSeatEnded(person.actor_id) ? { ...person, seat_ended: true } : person);
+  const otherHuman = people.some(person => person.kind === 'human' && person.enabled && person.actor_id !== bootstrap.actor);
+  $('messages').toggleAttribute('data-hide-unwatched', bootstrap.actor_kind !== 'human' || otherHuman);
   const mayAdd = canAddTopicParticipants(current);
   participantsPanel?.paint(people, mayAdd && managesTopic(current, bootstrap.actor), current.version, mayAdd);
   topicAgents?.page?.paint();

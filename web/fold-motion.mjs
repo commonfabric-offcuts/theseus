@@ -7,6 +7,18 @@
 const box = node => node?.isConnected && typeof node.getClientRects === 'function' && node.getClientRects().length ? node.getBoundingClientRect() : null;
 const FOLD = 260, UNFOLD = 300, EASE = 'cubic-bezier(.3,.7,.2,1)';
 
+// The opening card is already being read. Apply the unfolding motion only
+// to the surrounding pieces as they appear, leaving the card at its anchor.
+export function revealDossierFrame(parts) {
+  const view = parts.find(part => part?.isConnected)?.ownerDocument.defaultView;
+  if (!view || view.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  for (const part of parts) {
+    if (!part?.isConnected || part.hidden) continue;
+    part.animate?.([{ clipPath: 'inset(0 0 100% 0 round 10px)', opacity: .25 },
+      { clipPath: 'inset(0 0 0 0 round 10px)', opacity: 1 }], { duration: UNFOLD, easing: EASE });
+  }
+}
+
 // What stands under an entry, on the screen: the entries after it in its dossier, then the dossiers after its
 // dossier, as far as the window's foot.
 const under = (entry, view) => {
