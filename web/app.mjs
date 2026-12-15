@@ -3028,21 +3028,28 @@ function followRecordArrival(entry, { current, interrupted, offerBelow }) {
   requestAnimationFrame(follow);
 }
 
-function adjacentDossier(section, side) {
-  let neighbor = section[side];
-  while (neighbor && !neighbor.matches('.reply-stack')) neighbor = neighbor[side];
-  return neighbor;
+function neighboringDossiers(section, side) {
+  const neighbors = [];
+  for (let row = section[side]; row; row = row[side]) {
+    if (row.matches('.reply-stack')) neighbors.push(row);
+  }
+  return neighbors;
 }
 
 function captureOpeningFrame(roots, interaction) {
   const landing = savedDossierHold;
   if (actedListCard(listActAnchor) || landing && landing.serial === landingSerial &&
       Math.abs(landing.y - window.scrollY) <= 1 && dossierSection(landing.root)) return null;
-  const top = feedViewportTop();
+  const top = feedViewportTop(), middle = (top + innerHeight) / 2;
   let nearest = null;
   for (const id of roots) {
-    const card = cardIn(messageEntries.get(id)), section = card?.closest('.reply-stack[data-unframed=true]');
+    const entry = messageEntries.get(id), card = cardIn(entry), section = card?.closest('.reply-stack[data-unframed=true]');
     if (!section || card.hidden || interaction && (interaction.node !== card || interaction.selection)) continue;
+    if (!interaction) {
+      const rect = card.getBoundingClientRect();
+      const crossesMiddle = rect.top <= middle && rect.bottom >= middle;
+      if (!crossesMiddle && !(rect.top >= top && rect.bottom <= innerHeight && firstInView() === entry)) continue;
+    }
     const parts = card.querySelectorAll(':scope > .message-preview .md-block, :scope > .card-images .card-image');
     for (const part of parts) {
       const box = part.getBoundingClientRect();
@@ -3051,23 +3058,29 @@ function captureOpeningFrame(roots, interaction) {
       if (!nearest || distance < nearest.distance) nearest = { section, part, distance, top: box.top };
     }
   }
-  return nearest && { ...nearest, before: adjacentDossier(nearest.section, 'previousElementSibling'),
-    after: adjacentDossier(nearest.section, 'nextElementSibling') };
+  return nearest && { ...nearest, list: nearest.section.parentElement,
+    before: neighboringDossiers(nearest.section, 'previousElementSibling'),
+    after: neighboringDossiers(nearest.section, 'nextElementSibling') };
 }
 
 function restoreOpeningFrame(frame) {
   // A dossier whose order changed is still owned by the feed. Keep only the
   // reading point displaced by drawing a new frame in its existing place.
   const box = frame?.part.getClientRects()[0];
-  if (!box?.height || frame.scroll !== undefined && frame.scroll !== window.scrollY ||
-      frame.section.dataset.unframed !== 'false' ||
-      adjacentDossier(frame.section, 'previousElementSibling') !== frame.before ||
-      adjacentDossier(frame.section, 'nextElementSibling') !== frame.after) return false;
+  if (!box?.height || frame.section.parentElement !== frame.list ||
+      frame.scroll !== undefined && frame.scroll !== window.scrollY ||
+      frame.section.dataset.unframed !== 'false') return false;
+  if (frame.scroll === undefined) {
+    const present = row => row.parentElement === frame.list;
+    const earlier = frame.before.find(present), later = frame.after.find(present);
+    if (earlier && !(earlier.compareDocumentPosition(frame.section) & Node.DOCUMENT_POSITION_FOLLOWING) ||
+        later && !(frame.section.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+  }
   const delta = box.top - frame.top;
   if (Math.abs(delta) >= .5) {
     const port = document.scrollingElement;
     if (delta > 0 && window.scrollY + Math.round(delta) > port.scrollHeight - port.clientHeight) {
-      holdRoom(frame.section.parentElement, frame.part, frame.top, undefined, true, true);
+      holdRoom(frame.list, frame.part, frame.top, undefined, true, true);
     }
     window.scrollBy({ top: Math.round(delta), behavior: 'instant' });
   }

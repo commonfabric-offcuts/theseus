@@ -260,9 +260,6 @@
 .reply-stack[data-unframed=true] .message-card > .message-author {
   padding-inline-end:calc(2 * var(--stack-tool-size) + .35rem);
 }
-.reply-stack[data-unframed=true]:has(> .stack-tools > [data-tool=thumb]) .message-card > .message-author {
-  padding-inline-end:calc(3 * var(--stack-tool-size) + .5rem);
-}
 .reply-stack[data-unframed=true] .message-card > .message-reactions > .message-card-tools > [data-card-tool=pop] { display:none; }
 .reply-stack[data-unframed=true] .message-card > .message-reactions > [data-react=thumb][data-thumb-chip] { display:none; }
 #messages[data-hide-unwatched] .reply-wait[data-unwatched=true] { display:none; }
@@ -276,18 +273,24 @@
   gap:.15rem;
 }
 .reply-stack[data-unframed=true] > .stack-tools > [data-tool=cover],
-.reply-stack[data-unframed=true]:not(:hover,:focus-within) > .stack-tools > :not([data-tool=thumb],[data-tool=reply],[data-tool=menu]) { display:none; }
+.reply-stack[data-unframed=true]:not(:hover,:focus-within,:has(>.lit)) > .stack-tools > :not([data-tool=reply],[data-tool=menu]) { display:none; }
+.reply-stack[data-unframed=true] > .stack-tools > [data-tool=thumb][aria-pressed=true] .reaction-ungiven-emoji { filter:none; }
 .reply-stack[data-unframed=true] > .stack-rename {
   position:relative;
   inset:0;
   order:-1;
   margin-bottom:.4rem;
 }
+@media (min-width:761px) and (pointer:fine) {
+  .reply-stack[data-unframed=true]:has(> .stack-tools > [data-tool=thumb]) .message-card > .message-author {
+    padding-inline-end:calc(3 * var(--stack-tool-size) + .5rem);
+  }
+}
 @media (max-width:760px), (pointer:coarse) {
   .reply-stack[data-unframed=true] { --stack-tool-size:2.75rem; }
   .reply-stack[data-unframed=true] > .stack-tools { inset-block-start:.2rem; height:2.75rem; }
   .reply-stack[data-unframed=true] > .stack-tools > .stack-tool[data-tool=reply] { display:grid; }
-  .reply-stack[data-unframed=true] > .stack-tools > .stack-tool:not([data-tool=thumb],[data-tool=reply],[data-tool=menu]) { display:none; }
+  .reply-stack[data-unframed=true] > .stack-tools > .stack-tool:not([data-tool=reply],[data-tool=menu]) { display:none; }
 }
 
 /* A folder an agent began wears that agent's colour, body and tab alike (item 477): a step deeper than its cards,

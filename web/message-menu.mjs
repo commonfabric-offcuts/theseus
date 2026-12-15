@@ -31,7 +31,7 @@ import { dismissPopoverOnPress } from './dismiss.mjs';
 import { pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection } from './pane-keys.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
-import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, answerOf, ANSWER_WORDS } from './reactions.mjs';
+import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, ungivenThumb, answerOf, ANSWER_WORDS } from './reactions.mjs';
 import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow } from './reply-stacks.mjs';
 import { revealSelection } from './reveal.mjs';
 import { showGlyph } from './glyphs.mjs';
@@ -749,7 +749,13 @@ export class MessageMenu {
     button.hidden = !mayThumb(item, this.viewer);
     const count = currentThumbs(item).length, ownThumb = thumbed(item, this.viewer);
     const label = count ? `👍 ${count}` : '👍';
-    if (button.textContent !== label) button.textContent = label;
+    if (button.textContent !== label) {
+      if (button.dataset.tool === 'thumb') {
+        const mark = ungivenThumb(this.doc);
+        if (count) mark.append(' ' + count);
+        button.replaceChildren(mark);
+      } else button.textContent = label;
+    }
     button.setAttribute('aria-pressed', String(ownThumb));
     const pending = this.pending?.(item.id) ?? null;
     button.disabled = pending !== null;

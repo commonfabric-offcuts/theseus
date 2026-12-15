@@ -56,6 +56,9 @@ try {
         attachments: [{ name: 'ferry.png', image: 'screen.png' }],
       });
       const recentNeighbor = await post('Check which dock the next boat uses.');
+      if (mode === '--neighbor') {
+        for (const time of ['7:00', '7:20', '7:40', '8:00']) await post(`Dock office check at ${time}.`);
+      }
       const wordless = await post('', { attachments: [{ name: 'picture.png', image: 'screen.png' }] });
       const agentRoot = await post('Agent has a full dossier before its first reply.', { sender: agent, join: true });
 
@@ -86,6 +89,12 @@ try {
         const card = id => stack(id).locator(`.message-card[data-id="${id}"]`);
         const text = card(opening).locator('.message-preview .md-block').first();
         const picture = card(opening).locator('.card-image img.image-thumb:not([hidden])').first();
+        const position = (block = text) => block.evaluate(node => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const { x, y } = range.getClientRects()[0];
+          return { x, y };
+        });
         await card(opening).scrollIntoViewIfNeeded();
         for (const id of [paper, named, covered, wordless, oldNeighbor, opening, recentNeighbor]) {
           assert.equal(await stack(id).getAttribute('data-unframed'), 'true');
@@ -109,7 +118,7 @@ try {
         const more = stack(opening).locator(':scope > .stack-tools > [data-tool=menu]');
         const thumb = stack(opening).locator(':scope > .stack-tools > [data-tool=thumb]');
         const press = target => phone ? target.tap() : target.click();
-        for (const button of author ? [reply, more] : [thumb, reply, more]) {
+        for (const button of [reply, more]) {
           const rect = await button.boundingBox();
           assert.ok(rect && (!phone || rect.width >= 44 && rect.height >= 44), JSON.stringify(rect));
         }
@@ -132,20 +141,54 @@ try {
           await popout.close();
         };
         if (mode === '--controls') {
+          assert.equal(await thumb.isVisible(), false, 'The unopened byline has no thumbs-up.');
           await card(opening).focus();
           await text.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
           assert.equal(await page.locator('.message-bar:visible').count(), 0);
+          const thumbMark = thumb.locator('.reaction-ungiven-emoji');
+          const thumbFilter = () => thumbMark.evaluate(node => getComputedStyle(node).filter);
+          if (phone) assert.equal(await thumb.isVisible(), false, 'A focused phone byline has no thumbs-up.');
+          else if (!author) {
+            await thumb.waitFor();
+            assert.match(await thumbFilter(), /grayscale\(1\)/);
+          }
           await page.screenshot({ path: join(output, `${label}-single.png`) });
           if (phone) await checkPhoneMenu(opening, true);
-          if (!author) {
+          if (phone && !author) {
+            await press(card(opening).getByRole('button', { name: 'Add emoji reaction' }));
+            const picker = page.getByRole('dialog', { name: 'Add emoji reaction' });
+            await picker.getByRole('textbox', { name: 'Any emoji' }).fill('👍');
+            await press(picker.getByRole('button', { name: 'Add', exact: true }));
+            await card(opening).locator('.message-emoji [data-emoji="👍"][aria-pressed=true]').waitFor();
+          } else if (!author) {
             await press(thumb);
-            await stack(opening).locator(':scope > .stack-tools > [data-tool=thumb][aria-pressed=true]').waitFor();
+            await thumb.and(stack(opening).locator('[aria-pressed=true]')).waitFor();
+            assert.equal(await thumbFilter(), 'none');
           }
           await press(reply);
           await card(opening).locator('.card-reply-composer:visible').waitFor();
           assert.deepEqual(faults, []);
           report.push({ label, adjacent, controls: true });
           console.log(label, 'single byline and menu passed');
+          continue;
+        }
+        if (mode === '--neighbor') {
+          const neighborText = card(recentNeighbor).locator('.message-preview .md-block').first();
+          await text.evaluate(node => window.scrollBy({
+            top: node.getBoundingClientRect().top - innerHeight + 18, behavior: 'instant',
+          }));
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+          const edge = await page.evaluate(() => innerHeight);
+          const peeking = await position();
+          assert.ok(peeking.y > edge - 24 && peeking.y < edge, JSON.stringify(peeking));
+          const before = await position(neighborText);
+          await post('The last ferry returns before five.', { sender: author ? secondReader : 'person', replyTo: opening });
+          await page.locator(`${stackFor(opening)}[data-unframed=false]`).waitFor({ state: 'attached' });
+          const after = await position(neighborText);
+          assert.ok(Math.abs(after.y - before.y) <= 1, `Reading the nearby message moved. ${JSON.stringify({ before, after })}`);
+          assert.deepEqual(faults, []);
+          report.push({ label, neighbor: true, before, after });
+          console.log(label, 'peeking dossier left the neighboring message still');
           continue;
         }
         const checkFrame = async (id, arrive, shown) => {
@@ -168,12 +211,6 @@ try {
         const openingPicture = await picture.evaluate(async image => {
           await image.decode();
           return image.naturalWidth;
-        });
-        const position = () => text.evaluate(node => {
-          const range = document.createRange();
-          range.selectNodeContents(node);
-          const { x, y } = range.getClientRects()[0];
-          return { x, y };
         });
         const layout = () => stack(opening).evaluate(node => {
           const list = node.parentElement;
