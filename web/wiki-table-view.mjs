@@ -67,6 +67,7 @@ function renderRow(doc, columns, item, records, openFact, openPage) {
   link.type = 'button';
   const cells = new Map(item.cells.map(cell => [cell.column, cell]));
   if (records) {
+    row.dataset.wikiPictureRow = item.name;
     link.append(node(doc, 'span', item.name, 'wiki-record-name'));
     const detailColumn = columns.find(column => column.toLowerCase() !== 'status');
     const detail = cells.get(detailColumn)?.values.map(({ value }) => value).join(' · ');
@@ -165,7 +166,10 @@ function listRow(doc, item, openFact, openPage) {
   if (details.length) button.append(node(doc, 'span', details.join(' · '), 'wiki-record-list-detail'));
   for (const dispute of (item.disputed ?? []).slice(0, 2)) {
     const words = dispute.words?.trim() || dispute.value;
-    if (words) button.append(node(doc, 'span', words, 'wiki-record-list-disputed'));
+    if (!words) continue;
+    const line = node(doc, 'span', '', 'wiki-record-list-disputed');
+    line.append(node(doc, 'span', 'Disputed: ', 'sr-only'), node(doc, 'span', words));
+    button.append(line);
   }
   if (item.subject_key !== undefined) button.dataset.recordSubject = item.subject_key;
   if (item.page_id) {

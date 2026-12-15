@@ -5,6 +5,32 @@ import { WikiPageFrame } from '../web/wiki-page-frame.mjs';
 import { WikiQuestionRow } from '../web/wiki-question-row.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
+test('discussion defaults use readable answering agents and stay public for files, agents, or shared pages', () => {
+  const wiki = { keeper: { id: 'keeper' }, workspace_id: 'wiki-outcome' };
+  const discussions = new WikiDiscussions({ wiki }, {});
+  const topic = { id: 'topic', workspace_id: wiki.workspace_id };
+  const person = { actor: 'person', actor_kind: 'human' };
+  const opening = { subject: { kind: 'fact' } };
+  assert.equal(discussions.startingRecipient(opening, topic, person, {}), 'keeper');
+  opening.messages = new Map([
+    ['newer', { seq: 3, author_kind: 'agent', author_id: 'unreachable', reply_to: 'question' }],
+    ['notice', { seq: 2, author_kind: 'agent', author_id: 'other' }],
+    ['answer', { seq: 1, author_kind: 'agent', author_id: 'answerer', reply_to: 'question' }],
+  ]);
+  assert.equal(discussions.startingRecipient(opening, topic, person, {
+    reach: id => ({ reachable: id !== 'unreachable' }),
+  }), 'answerer');
+  assert.equal(discussions.startingRecipient(opening, topic, { actor: 'agent', actor_kind: 'agent' }, {}), null);
+  assert.equal(discussions.startingRecipient(opening, { ...topic, workspace_id: 'other-outcome' }, person, {}), null);
+  assert.equal(discussions.startingRecipient({ subject: { kind: 'fact', workspaceId: 'other-outcome' } }, topic, person, {}), null);
+  assert.equal(discussions.startingRecipient({ subject: { kind: 'file' } }, topic, person, {}), null);
+  wiki.keeper = null;
+  assert.equal(discussions.startingRecipient(opening, topic, person, {
+    reach: id => ({ reachable: id !== 'unreachable' }),
+  }), 'answerer');
+  assert.equal(discussions.startingRecipient({ subject: opening.subject }, topic, person, {}), null);
+});
+
 test('fold keeps the discussion if sending starts while the draft is being saved', async () => {
   const discussion = new WikiDiscussions({}, {});
   let allowKeep;
@@ -96,6 +122,7 @@ test('waiting for file badges follows a read superseded by a refresh', async () 
 test('opening Proposed preserves a discussion whose draft cannot be saved', async () => {
   const frame = {
     proposals: {},
+    search: { cancelOpen() {} },
     discussions: { fold: async () => false },
     closePage: () => assert.fail('Proposed must not close an unprotected discussion'),
   };

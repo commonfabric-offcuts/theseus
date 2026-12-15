@@ -56,7 +56,7 @@ try {
     const selected = sheet.getByRole('checkbox');
     await selected.waitFor();
     assert.equal(await selected.count(), 1);
-    assert.ok(await sheet.getByText('Archivist found 1 new fact in these notes.').isVisible());
+    assert.ok(await sheet.getByText('The agent found 1 new fact in these notes.').isVisible());
     await page.screenshot({ path: join(output, `checklist-${width}-${look}.png`) });
     await sheet.getByRole('button', { name: 'from this line' }).click();
     const lit = editor.locator('[data-wiki-source-line]');
@@ -154,7 +154,7 @@ try {
       await frame.getByRole('tab', { name: 'Notes', exact: true }).click();
       await frame.getByText('The harbor notes were filed', { exact: true }).waitFor();
       await frame.getByRole('button', { name: 'Start Notes', exact: true }).click();
-      await frame.getByText('Archivist will offer records as you write', { exact: true }).waitFor();
+      await frame.getByText('The agent will offer records as you write', { exact: true }).waitFor();
       await frame.getByText('The harbor notes were filed', { exact: true }).waitFor();
       await frame.getByLabel('Notebook writing', { exact: true }).waitFor();
     }

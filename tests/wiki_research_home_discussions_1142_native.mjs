@@ -16,13 +16,14 @@ try {
   const remote = await control({ method: 'wiki_research_home_other_topic', wiki: seeded.wiki, keeper: seeded.keeper });
   const view = (name, args) => control({ method: 'agent_view', actor, name, args });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  const question = 'Why did the eelgrass return?';
-  let expectedCount = 0;
+  const counts = new Map();
   for (const width of [1280, 390]) {
     for (const look of ['black', 'paper']) {
       const touch = width === 390;
       const paged = touch && look === 'paper';
       const heldPress = width === 1280 && look === 'black';
+      const question = paged ? 'Did the inlet change?' : 'Why did the eelgrass return?';
+      let expectedCount = counts.get(question) ?? 0;
       if (paged) {
         for (const count of [100, 96]) {
           const added = await control({ method: 'wiki_research_home_questions', wiki: seeded.wiki, batch: count, count });
@@ -44,7 +45,8 @@ try {
       await page.getByRole('tab', { name: /^Knowledge/ }).click();
       await page.getByRole('button', { name: 'Tidal ecology Learns' }).click();
       const home = page.locator('.research-home');
-      const card = home.locator('[data-question-id]').filter({ has: page.getByRole('heading', { name: question }) });
+      const discussion = page.getByRole('button', { name: 'Discuss ' + question, exact: true });
+      const card = home.locator('[data-fact-row]').filter({ has: discussion });
       if (paged) {
         const more = home.getByRole('button', { name: 'More open questions', exact: true });
         const rows = home.locator('[data-fact-row]');
@@ -102,11 +104,14 @@ try {
 
       const ref = await card.getAttribute('data-question-id');
       let homeRead = await view('knowledge_research', { wiki_id: seeded.wiki });
-      while (!homeRead.open_questions.some(item => item.id === ref) && homeRead.next_cursor.open_questions) {
+      while (homeRead.opening_question?.id !== ref &&
+          !homeRead.open_questions.some(item => item.id === ref) && homeRead.next_cursor.open_questions) {
         homeRead = await view('knowledge_research', { wiki_id: seeded.wiki, section: 'open_questions',
           cursor: homeRead.next_cursor.open_questions });
       }
-      assert.equal(homeRead.open_questions.find(item => item.id === ref).thread_count, expectedCount);
+      const currentQuestion = homeRead.opening_question?.id === ref
+        ? homeRead.opening_question : homeRead.open_questions.find(item => item.id === ref);
+      assert.equal(currentQuestion.thread_count, expectedCount);
       const subject = { topic_id: 't1', kind: 'fact', ref };
       const messages = await view('knowledge_subject_messages', subject);
       const parent = messages.items.find(item => item.excerpt === questionWords);
@@ -134,7 +139,7 @@ try {
         const name = 'Tidal ecology, revised';
         const renamed = await control({ method: 'wiki_research_home_rename', wiki: seeded.wiki, name });
         assert.equal(renamed.status, 'committed');
-        await page.getByRole('heading', { name, exact: true }).waitFor();
+        await page.locator('.wiki-page-title').filter({ hasText: name }).waitFor();
         await thread.getByText(tagged, { exact: true }).waitFor();
       }
       assert.equal(await button.textContent(), '💬 ' + expectedCount);
@@ -166,6 +171,7 @@ try {
         await remoteThread.waitFor({ state: 'detached' });
       }
       assert.deepEqual(pageErrors, []);
+      counts.set(question, expectedCount);
       await context.close();
       console.log(engine + ' ' + width + ' ' + look + (withCli ? ' with CLI reply' : '') + ' passed');
     }
