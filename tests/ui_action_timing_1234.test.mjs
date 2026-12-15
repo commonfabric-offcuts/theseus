@@ -8,6 +8,7 @@ import { Reactions } from '../web/reactions.mjs';
 import { healthLines } from '../web/health.mjs';
 import { TeamPage } from '../web/team-page.mjs';
 import { WikiPageFrame } from '../web/wiki-page-frame.mjs';
+import { WikiPageDocuments } from '../web/wiki-page-documents.mjs';
 import { TopicKnowledge } from '../web/topic-knowledge.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
@@ -283,6 +284,7 @@ test('a Wiki page switch times one existing pinned-facts read before painting th
     return new Response(JSON.stringify({
       page, page_id: args.page_id, section: args.section,
       items: name === 'knowledge_wiki_sections' ? [{ name: 'Heading' }] : [],
+      document_count: 0,
       next_cursor: null,
     }), { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } });
   });
@@ -291,7 +293,11 @@ test('a Wiki page switch times one existing pinned-facts read before painting th
     search: { query: '' }, card: {}, closePage() {}, paintContents() {}, closeFact() {}, clearSectionView() {},
     beginTiming: kind => f.owner.begin(kind),
     read: (name, args, signal, whileBusy, readClass, timing) => api.view(name, args, { signal, whileBusy, readClass, timing }),
-    paintPage() { this.sectionList = doc.byId('section'); this.footer = { read() {} }; },
+    paintPage() {
+      this.sectionList = doc.byId('section');
+      this.footer = { read() {} };
+      this.documents = new WikiPageDocuments(this, this.page, this.current, this.pageAbort.signal);
+    },
     refreshOffer() {},
     restoreFactOpener() {},
     recoverQuestionActions() {},
@@ -302,18 +308,19 @@ test('a Wiki page switch times one existing pinned-facts read before painting th
     assert.equal(frame.sectionList.querySelector('.wiki-section-empty'), null);
     assert.equal(await f.owner.flush(), false);
   } finally { releasePins.resolve(); }
-  await opening;
+  assert.equal(await opening, true);
   assert.equal(frame.sectionList.querySelector('.wiki-section-empty').text, 'No facts in this section.');
   assert.deepEqual(reads, [
     { name: 'knowledge_wiki_sections', pinned: false },
     { name: 'knowledge_page_view', pinned: false },
+    { name: 'knowledge_page_sources', pinned: false },
     { name: 'knowledge_page', pinned: false },
     { name: 'knowledge_page', pinned: true },
   ]);
   assert.deepEqual(urls, reads.map(() => '/api/view'));
   f.advance(22); f.frame(); f.frame();
   await f.owner.flush();
-  assertObservation(f, 'wiki_open', 'wiki_content_dom', reads.length);
+  assertObservation(f, 'wiki_open', 'wiki_content_dom', 4);
 });
 
 test('a saved card fold records one command and its paint despite a failed report', async () => {
@@ -403,7 +410,7 @@ test('Research Home owns the Wiki opening sample when Contents finishes first', 
   f.advance(10); f.frame(); f.frame();
   assert.equal(await f.owner.flush(), true);
   assert.deepEqual(reads, ['knowledge_research', 'knowledge_wiki_contents']);
-  assertObservation(f, 'wiki_open', 'wiki_content_dom', reads.length);
+  assertObservation(f, 'wiki_open', 'wiki_content_dom', 4);
   const [row] = f.sent[0].records;
   assert.equal(row.phases.find(phase => phase.name === 'wiki_content_dom').at_ms, 30);
 });
