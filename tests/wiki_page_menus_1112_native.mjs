@@ -51,9 +51,26 @@ try {
   const pageActions = frame.getByRole('button', { name: 'Page actions', exact: true });
   const wikiActions = frame.getByRole('button', { name: 'Wiki actions', exact: true });
   const menu = page.getByRole('menu');
+  const contrast = locator => locator.evaluate(node => {
+    const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const computed = getComputedStyle(node);
+    const luma = color => {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map(value => {
+        const scalar = value / 255;
+        return scalar <= 0.04045 ? scalar / 12.92 : ((scalar + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const ink = luma(computed.color), paper = luma(computed.getPropertyValue('--knowledge-paper'));
+    return (Math.max(ink, paper) + 0.05) / (Math.min(ink, paper) + 0.05);
+  });
   const choose = async (button, option) => {
     await press(button);
     await menu.waitFor();
+    assert.ok(await contrast(button) >= 4.5);
     if (touch) assert.equal(await menu.evaluate(node => node.classList.contains('menu-sheet')), true);
     if (option) await press(menu.getByRole('menuitem', { name: option, exact: true }));
   };
@@ -72,9 +89,13 @@ try {
   const subtitle = frame.locator('.wiki-description');
   assert.equal(await subtitle.count(), 1);
   assert.equal(await subtitle.isVisible(), false);
-  if (touch) {
-    const box = await pageActions.boundingBox();
-    assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
+  const box = await pageActions.boundingBox();
+  const minimum = touch ? 44 : 36;
+  assert.ok(box.width >= minimum && box.height >= minimum, JSON.stringify(box));
+  assert.ok(await contrast(pageActions) >= 4.5);
+  if (!touch) {
+    await pageActions.hover();
+    assert.ok(await contrast(pageActions) >= 4.5);
   }
   await choose(pageActions, 'Add a line…');
   await frame.getByRole('textbox', { name: 'The line about this page' }).fill(line);
@@ -83,9 +104,12 @@ try {
   const description = async () => (await view('knowledge_wiki_sections', linkArgs)).page.description;
   assert.equal((await description()).words, line);
   if (touch) assert.ok(await subtitle.evaluate(node => node.offsetHeight > parseFloat(getComputedStyle(node).fontSize) * 2));
+  assert.ok(await contrast(subtitle) >= 4.5);
   await page.screenshot({ path: join(output, 'page-line.png') });
-
-  await choose(pageActions, 'Edit the line…');
+  await choose(pageActions);
+  await page.screenshot({ path: join(output, 'page-menu.png') });
+  await press(menu.getByRole('menuitem', { name: 'Edit the line…', exact: true }));
+  await page.screenshot({ path: join(output, 'edit-line.png') });
   await frame.getByRole('textbox', { name: 'The line about this page' }).fill(edited);
   await save();
   await subtitle.and(page.getByText(edited, { exact: true })).waitFor();
@@ -148,7 +172,9 @@ try {
   assert.equal((await description()).words, line);
 
   await press(contentsRail.getByRole('button', { name: 'Harbor Field Guide', exact: true }));
-  await choose(wikiActions, 'Rename…');
+  await choose(wikiActions);
+  await page.screenshot({ path: join(output, 'wiki-home-menu.png') });
+  await press(menu.getByRole('menuitem', { name: 'Rename…', exact: true }));
   await frame.getByLabel('Wiki name').fill('Harbor Survey Guide');
   await save();
   await page.getByText('Harbor Survey Guide', { exact: true }).and(frame.locator('.wiki-overview-header .wiki-page-title')).waitFor();

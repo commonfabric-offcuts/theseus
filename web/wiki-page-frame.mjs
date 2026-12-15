@@ -247,13 +247,16 @@ export class WikiPageFrame {
       this.paintOverviewKeeper?.(this.wiki.keeper?.name);
       if (!this.pageId && !this.proposalOpening && !this.pageBody.querySelector('.wiki-keeps[data-editing=true]') &&
           (!this.overviewDrawn || previous.name !== this.wiki.name ||
-            this.overviewKeeps !== (this.wiki.keeps ?? ''))) {
+            this.overviewKeeps !== (this.wiki.keeps ?? '')) &&
+          await this.canPaintWikiList(this.pageBody, current) && !this.pageId && !this.proposalOpening &&
+          !this.pageBody.querySelector('.wiki-keeps[data-editing=true]')) {
         if (this.researchOpening || this.headerActions.form) {
           const heading = this.pageBody.querySelector('.wiki-page-title');
           if (heading.textContent !== this.wiki.name) heading.textContent = this.wiki.name;
           this.overviewKeeps = this.wiki.keeps ?? '';
         } else this.showOverview();
       }
+      if (!current()) return;
       this.search.toggleButton.disabled = false;
       if (!this.search.query) {
         this.contentsStatus.textContent = pageCount ? '' : 'No pages in this wiki yet.';
