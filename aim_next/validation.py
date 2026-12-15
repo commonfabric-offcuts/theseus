@@ -397,7 +397,7 @@ VIEWS = {
     "pipeline_predictions": {"workspace_id", "piece_ids", "from_ms", "until_ms", "work_class"},
     "pipeline_report": {"workspace_id", "day", "window"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
-    "internal_link": {"kind", "id", "revision"},
+    "internal_link": {"kind", "id", "revision", "topic_id", "wiki_id"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
     "rail_dimming": {"candidate", "version"},
     "hosted_seat": {"workspace_id", "seat_request_id"},
