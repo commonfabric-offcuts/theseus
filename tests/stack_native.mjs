@@ -3873,6 +3873,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await p.close();
     p = await open('stack-move-activity-order', 'laptop', topic, ids.a);
     await becomes(() => order(all), ['d', 'a', 'c', 'b'], 'reopening reads the latest saved order');
+    const beforeMoves = (await positionIn(topic, ids.a)).place_revision;
     await keyTo(p, ids.a);
     await p.key('ArrowDown', 4);
     await becomes(() => order(all), ['d', 'c', 'a', 'b'], '⌘↓ moves A down');
@@ -3880,6 +3881,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await becomes(() => order(all), ['d', 'a', 'c', 'b'], '⌘Z puts it back');
     await p.key('ArrowDown', 4);
     await becomes(() => order(all), ['d', 'c', 'a', 'b'], 'A moves down once more before its position is reset');
+    await until(async () => (await positionIn(topic, ids.a)).place_revision >= beforeMoves + 3,
+      'Core has recorded both moves and the undo before the reset');
     const cleared = await control({ method: 'stack_act', sender: facts.actor, kind: 'stack.place',
       message_id: ids.a, operation_id: 'stack-move-reset', args: { key: null } });
     assert.equal(cleared.status, 'committed', JSON.stringify(cleared));
