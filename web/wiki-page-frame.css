@@ -364,6 +364,23 @@
 .wiki-section-facts:not([data-fields]) .wiki-section-fields {
   display: none;
 }
+.wiki-concept-evidence { margin-block-start: .85rem; }
+.wiki-concept-strength { font-size: .8125rem; white-space: nowrap; }
+.wiki-concept-strength:not([data-tone=none]) { display: inline-block; padding: .05rem .55rem; border: 1px solid var(--knowledge-line); border-radius: 1em; line-height: 1.5; }
+.wiki-concept-strength[data-tone=strong] { color: var(--knowledge-accent); border-color: currentColor; }
+.wiki-concept-strength[data-tone=disputed] { color: color-mix(in srgb, var(--knowledge-amber) 70%, var(--knowledge-ink)); border-color: currentColor; }
+.wiki-concept-strength[data-tone=none] { color: var(--knowledge-muted); }
+@media (min-width: 481px) { .wiki-concept-evidence .wiki-concept-source { min-width: 9.5rem; } }
+.wiki-concept-sources { margin: 0; padding: 0; list-style: none; }
+.wiki-concept-sources li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .3rem .7rem;
+  padding-block: .6rem;
+  border-block-end: 1px solid var(--knowledge-line);
+  overflow-wrap: anywhere;
+}
 .wiki-pinned-facts {
   box-sizing: border-box;
   max-inline-size: 610px;
@@ -393,6 +410,8 @@
   border-block-start: 1px solid var(--knowledge-line);
   padding-block: .4rem;
 }
+/* Keep wrapped values within their row, including WebKit's multiline buttons. */
+.wiki-field-row { align-items: start; }
 .wiki-field-row:first-child { border-block-start: 0; }
 .wiki-pinned-row dt, .wiki-field-row dt { color: var(--knowledge-muted); overflow-wrap: anywhere; }
 .wiki-pinned-row dd, .wiki-field-row dd { min-width: 0; margin: 0; }

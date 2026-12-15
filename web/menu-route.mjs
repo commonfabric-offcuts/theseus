@@ -9,9 +9,21 @@ export function menuRouteValid(route) {
     (route.act === 'wiki-page' ? /^[^:]+:[^:]+$/u.test(route.choice ?? '') : Boolean(route.choice));
   if (route.act === 'discussion-answer') return route.kind === 'topic' && Boolean(route.message) &&
     /^(fact|file):.+$/u.test(route.choice ?? '') && !route.land && !route.at && !route.page;
+  if (route.act === 'wiki-contested') return route.kind === 'topic' && !route.message && !route.page &&
+    !route.at && !route.land && Boolean(contestedWikiTarget(route.choice));
   if (['onboarding', 'outcome-rename'].includes(route.act)) return route.kind === 'workspace' && !route.page && !route.choice;
   if (route.kind !== 'topic' || !route.message || route.land !== true) return false;
   return route.act === 'rename' && !route.choice || route.act === 'ui' && UI_MENU_KEYS.has(route.choice) || route.act === 'menu' && typeof route.choice === 'string' && route.choice.length > 0 && route.choice.length <= 200;
+}
+
+export function contestedWikiTarget(choice) {
+  if (!choice) return null;
+  try {
+    const ids = JSON.parse(choice);
+    const valid = value => typeof value === 'string' && /^[-a-zA-Z0-9_]+$/.test(value);
+    if (Array.isArray(ids) && ids.length === 2 && valid(ids[0]) && (ids[1] === null || valid(ids[1]))) return ids;
+  } catch { /* The generated route must carry both slots. */ }
+  return null;
 }
 export function menuRouteHash(route) {
   return route.act ? '#' + new URLSearchParams({ act: route.act, ...(route.choice ? { choice: route.choice } : {}) }) : '';
