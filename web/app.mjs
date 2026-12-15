@@ -2672,7 +2672,8 @@ function jumpToNewAbove(list, entry) {
   const id = entry.dataset.id, currentTopic = topic, message = views.messages.get(id);
   if (!message || message.topic_id !== currentTopic?.id || messageEntries.get(id) !== entry) return;
   if (topicAgents && !closeTopicAgents(false)) return;
-  if (stackState(list).replyPlaces?.size) {
+  const state = stackState(list);
+  if (state.replyPlaces?.size || state.replyLineHeld) {
     releaseTopArrivals(false, true);
     roomy?.(); roomy = null;
     anchorHold = listEndHold = null;
@@ -3160,7 +3161,8 @@ function watchListAnchor() {
     }
   };
   const scheduleReplyOrder = () => {
-    if (!stackState(list).replyPlaces?.size) return;
+    const state = stackState(list);
+    if (!state.replyPlaces?.size && !state.replyLineHeld) return;
     window.clearTimeout(replyOrderRest);
     replyOrderRest = window.setTimeout(settleReplyOrder, 150);
   };
@@ -3266,7 +3268,7 @@ function watchListAnchor() {
     if (actionFrame) cancelAnimationFrame(actionFrame);
     if (observedFrame) cancelAnimationFrame(observedFrame);
     if (replyOrderRest !== null) window.clearTimeout(replyOrderRest);
-    stackState(list).replyPlaces?.clear();
+    releaseReplyPlaces(list);
     anchorActing = false; anchorHold = null; listEndHold = null;
     clearWritingPlace();
     trimWritingRooms(true);
@@ -3347,9 +3349,13 @@ function loadedAfter(list, before, last) {
 // topic opened, or further back as more became unread (TopicViews.line); faded
 // where it is once nothing holds it (TopicViews.held).
 function placeLine() {
-  placeNewLine($('messages'), lineSeq($('messages'), views.line?.seq ?? null), document,
-    (views.dossierPaging || views.olderCursor !== null) ? () => run(loadToUnread) : null, views.line?.sent_ms ?? null, views.held);
-  paintFoldedNames($('messages'), views.messages);
+  const list = $('messages'), state = stackState(list);
+  if (!state.replyLineHeld || !views.held || !views.line) {
+    state.replyLineHeld = null;
+    state.newLine = placeNewLine(list, lineSeq(list, views.line?.seq ?? null), document,
+      (views.dossierPaging || views.olderCursor !== null) ? () => run(loadToUnread) : null, views.line?.sent_ms ?? null, views.held);
+  }
+  paintFoldedNames(list, views.messages);
 }
 const messageCards = {
   create(item) {

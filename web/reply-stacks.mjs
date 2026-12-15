@@ -2835,6 +2835,9 @@ export function holdVisibleReplyPlaces(list, arrivals, messages, entryFor, viewe
     }
   }
   if (!roots.size) return;
+  const line = state.newLine;
+  if (line?.dataset.line === 'new' && !line.inert && !state.replyLineHeld && replyPlaceVisible(list, line))
+    state.replyLineHeld = line;
   for (const stack of state.stacks) {
     const root = stack.dossier;
     if (!roots.has(root) || state.apart.has(stack.id) || state.replyPlaces.has(root) ||
@@ -2856,11 +2859,14 @@ function replyPlaceVisible(list, node) {
 // reading the saved keys.
 export function releaseReplyPlaces(list, { offscreen = false } = {}) {
   const state = stackState(list);
-  if (!state.replyPlaces.size) return false;
+  const line = state.replyLineHeld;
+  const releaseLine = Boolean(line && (!offscreen || !replyPlaceVisible(list, line)));
+  if (releaseLine) state.replyLineHeld = null;
+  if (!state.replyPlaces.size) return releaseLine;
   if (!offscreen) { state.replyPlaces.clear(); return true; }
   const visible = new Set(state.stacks.filter(stack => state.replyPlaces.has(stack.dossier) &&
     !state.apart.has(stack.id) && replyPlaceVisible(list, state.sections.get(stack.id))).map(stack => stack.dossier));
-  let released = false;
+  let released = releaseLine;
   for (const root of state.replyPlaces.keys()) {
     if (!visible.has(root)) { state.replyPlaces.delete(root); released = true; }
   }

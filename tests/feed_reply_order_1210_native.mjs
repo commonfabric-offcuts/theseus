@@ -28,21 +28,23 @@ try {
     const height = width === 1280 ? 960 : 844;
     const scenarios = ['pointer', 'typing', 'first', 'passive', 'offscreen', 'new-above'];
     if (width === 1280) scenarios.push('dock');
+    if (width === 390) scenarios.push('new-line-scroll', 'new-line-above');
     for (const scenario of scenarios) {
+      const lineCase = scenario.startsWith('new-line');
       const topic = `feed-order-${width}-${scenario}`;
       const observations = { width, scenario, errors: [] };
       report.cases.push(observations);
       await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Station transfer' }] });
-      const post = async (tag, body, reply, sender = agent) => {
+      const post = async (tag, body, reply, sender = agent, read = false) => {
         const result = await control({ method: 'agent_message', operation_id: `${topic}-${tag}`,
-          topic_id: topic, source: 'topic', join: true, addressees: [actor], body, sender,
+          topic_id: topic, source: 'topic', join: true, addressees: [actor], body, sender, read,
           ...(reply ? { reply_to: reply, reply_without_quote: 'Fixture reply.' } : { divergence_reason: 'Separate dossier.' }) });
         assert.equal(result.status, 'committed', JSON.stringify(result));
         return result.result.message_id;
       };
       const tail = await post('tail', paragraphs(16));
       const low = await post('low', 'Night crew routine', null, scenario === 'first' ? 'fixture-other-person' : agent);
-      if (scenario !== 'first') await post('low-reply', 'The crew reads the board first.', low);
+      if (scenario !== 'first') await post('low-reply', 'The crew reads the board first.', low, agent, lineCase);
       const high = await post('high', 'Overnight debrief');
       await post('high-reply', paragraphs(15), high);
       const page = await browser.newPage({ viewport: { width, height }, hasTouch: width < 761,
@@ -78,11 +80,17 @@ try {
           await row(low).waitFor();
           assert.equal(await firstRow(), high);
           await row(low).hover();
+          await page.waitForFunction(id => document.querySelector(`#open-dossiers-popup button[data-open-dossier="${id}"]`)?.matches(':hover'), low);
+          const dockTop = (await dock.boundingBox()).y;
           const hoverRefresh = refresh(low);
           await post('hover-reply', 'The Dock hovered over this row.', low);
           await hoverRefresh;
           await row(low).evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           assert.equal(await firstRow(), high, 'the Dock does not move a row under the pointer');
+          near((await dock.boundingBox()).y, dockTop, 'the Dock keeps its screen position under the pointer');
+          await dock.getByRole('heading', { name: 'Dock' }).hover();
+          await row(low).evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.equal(await firstRow(), high, 'the Dock also holds while the pointer is over its heading');
           await page.mouse.move(3, 3);
           await dock.locator('button[data-open-dossier]').first().and(row(low)).waitFor();
           const rowFocused = () => page.evaluate(() =>
@@ -100,6 +108,40 @@ try {
           await dock.getByRole('heading', { name: 'Dock' }).focus();
           assert.equal(await rowFocused(), false, 'keyboard focus left the Dock rows');
           await dock.locator('button[data-open-dossier]').first().and(row(high)).waitFor();
+          assert.deepEqual(observations.errors, []);
+          continue;
+        }
+        if (lineCase) {
+          const line = page.locator('#messages > [data-line="new"]:not([inert])');
+          const linePlace = () => line.evaluate(node => ({
+            top: node.getBoundingClientRect().top, after: node.previousElementSibling?.dataset.stack,
+          }));
+          await line.waitFor();
+          await line.evaluate(node => window.scrollBy({ top: node.getBoundingClientRect().top - 120, behavior: 'instant' }));
+          const before = observations.beforeLine = await linePlace();
+          assert.equal(before.after, high, 'the visible New line starts below the one unread dossier');
+          near(before.top, 120, 'the New line starts inside the screen');
+          const beforeReading = await measure();
+          assert.ok(beforeReading.low < height, 'the dossier below the New line is also visible');
+          const reply = await post('arrival', 'The reply has its own unread mark.', low);
+          await dossier(low).locator(`[data-id="${reply}"]`).first().waitFor({ state: 'attached' });
+          const held = observations.heldLine = await linePlace();
+          near(held.top, before.top, 'a live reply does not move the visible New line');
+          assert.equal(held.after, high, 'the New line remains above the held dossier');
+          near((await measure()).low, beforeReading.low, 'the text beneath the visible New line holds');
+          if (scenario === 'new-line-scroll') {
+            await line.evaluate(node => window.scrollBy({ top: node.getBoundingClientRect().bottom + 18, behavior: 'instant' }));
+            await page.waitForFunction(id => document.querySelector('#messages > [data-line="new"]')?.previousElementSibling?.dataset.stack === id, low);
+          } else {
+            await post('more-news', 'A reply to another dossier.', tail);
+            const offer = page.getByRole('button', { name: /new messages? above/i });
+            await offer.waitFor();
+            await offer.click();
+            const released = await measure();
+            assert.deepEqual(released.order.slice(0, 3), [tail, low, high], 'New above releases the feed and line together');
+            assert.equal(released.y, 0);
+            assert.equal((await linePlace()).after, high, 'the New line follows the lowest unread dossier in saved order');
+          }
           assert.deepEqual(observations.errors, []);
           continue;
         }

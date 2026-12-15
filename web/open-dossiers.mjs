@@ -194,7 +194,7 @@ export class OpenDossiers {
       if (inList) this.markRailFocus();
       else this.ringRailDossier(null);
     };
-    this.onResize = () => { this.watchSections(); if (this.popup.open && !this.media.matches) this.position(); };
+    this.onResize = () => { this.watchSections(); if (this.popup.open && !this.media.matches) this.position({ force: true }); };
     this.onMedia = () => {
       this.cancelPointerSwipe();
       if (this.popup.open) this.close(true);
@@ -284,12 +284,15 @@ export class OpenDossiers {
       (row, at) => this.openMenu(row, at), { clearSecondarySelection: true });
     const view = { box, list, note, more, rows: new Map(), cancelMenu, cancelSwipe, pointerOver: false, orderDeferred: false };
     const applyOrder = () => queueMicrotask(() => {
-      if (view.orderDeferred && box.isConnected && this.readCurrent() && !this.holdsRowOrder(view)) this.paint();
+      if (!box.isConnected || !this.readCurrent() || this.holdsRowOrder(view)) return;
+      if (view.orderDeferred) this.paint();
+      else if (!rail && this.popup.open && !this.media.matches) this.position();
     });
-    box.addEventListener('pointerenter', event => {
+    const pointerArea = rail ? box : this.popup;
+    pointerArea.addEventListener('pointerenter', event => {
       view.pointerOver = event.pointerType !== 'touch';
     });
-    box.addEventListener('pointerleave', () => { view.pointerOver = false; applyOrder(); });
+    pointerArea.addEventListener('pointerleave', () => { view.pointerOver = false; applyOrder(); });
     list.addEventListener('focusout', applyOrder);
     return view;
   }
@@ -403,16 +406,19 @@ export class OpenDossiers {
       this.popupSaid.before(below.button);
     }
     if (this.media.matches) this.popup.showModal();
-    else { this.popup.show(); this.position(); }
+    else { this.popup.show(); this.position({ force: true }); }
     this.button.setAttribute('aria-expanded', 'true');
     heading.focus({ preventScroll: true });
     this.shown();
   }
 
-  position() {
+  position({ force = false } = {}) {
+    // The feed can scroll to preserve what the reader is looking at. Keep the
+    // Dock at the same screen position while the reader is using its rows.
+    if (!force && this.holdsRowOrder(this.popList)) return;
     const box = this.button.getBoundingClientRect();
     const width = this.popup.offsetWidth;
-    this.popup.style.top = `${Math.min(box.bottom + 6, Math.max(8, this.win.innerHeight - this.popup.offsetHeight - 8))}px`;
+    this.popup.style.top = `${Math.max(8, Math.min(box.bottom + 6, this.win.innerHeight - this.popup.offsetHeight - 8))}px`;
     this.popup.style.left = `${Math.max(8, Math.min(box.left, this.win.innerWidth - width - 8))}px`;
   }
 

@@ -3701,6 +3701,17 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       return box.height>0 && box.bottom>0 && box.top<innerHeight})()`), 'dossier is visible before the reply arrives');
   };
 
+  const openLatestOrderReply = async (p, input, id) => {
+    const target = words(id);
+    for (let attempt = 0; attempt < 3 && await readerOn(p) === null; attempt++) {
+      await centre(p, target);
+      await twoFrames(p);
+      await press(p, input, target);
+      await twoFrames(p);
+    }
+    await until(async () => (await readerOn(p))?.startsWith('Item 731 b4'), 'the latest reply opens in the Reader');
+  };
+
   // A reply changes the saved order. The current feed holds a visible dossier
   // in place, and reopening reads the saved order.
   for (const device of ['laptop', 'phone', 'phone-375', 'phone-320']) for (const theme of ['light', 'dark']) {
@@ -3798,7 +3809,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await p.close(); p = await open(key + '-returned-order', device, topic, ids.b, '', query);
         await dossierTheme(p, theme);
         await becomes(order, [ids.b, ids.a, ids.c], 'reopening reads the saved order of both replies');
-        await openReader(p, input, ids.b4, 'Item 731 b4');
+        await openLatestOrderReply(p, input, ids.b4);
         await centre(p, '#reader-star'); await press(p, input, '#reader-star');
         await until(async () => (await actsOf(topic, ids.b4))?.starred === true, 'native star is recorded');
         for (const selector of ['#reader-star', '#reader-aside']) {
@@ -3819,8 +3830,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
             'the join sheet names the destination');
           await p.point(confirm);
           await until(async () => (await positionIn(topic,ids.a)).root_id===ids.c, 'native join records the actual destination dossier');
+          await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card(ids.a2))})?.closest('.reply-stack')?.dataset.stack === ${JSON.stringify(ids.c)}`),
+            'the latest joined message is drawn under C');
+          if (!await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.a1))}))`)) await dossierOpen(p, input, ids.c);
           await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card(ids.a1))})?.closest('.reply-stack')?.dataset.stack === ${JSON.stringify(ids.c)}`),
             'joined messages are drawn under C');
+          await keyTo(p, ids.a2);
           await p.key('z',4);
           await until(async () => (await positionIn(topic,ids.a)).root_id===ids.a,'native Undo splits back to A');
           await becomes(order,[ids.b,ids.a,ids.c],'split back restores the source position');
@@ -3896,7 +3911,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await becomes(order, ['c', 'b', 'a'], 'newest activity on top');
     // The reader answers B's reply as a person does: Reply on its bar, the words, Send.
     const text = 'My own reply to B.';
-    await p.point(card(ids.b1) + ' > .message-preview');
+    await centre(p, words(ids.b1));
+    await twoFrames(p);
+    await p.point(words(ids.b1));
     const composer = '[id="reply-' + ids.b1 + '-composer"]';
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(composer)}))`), 'the inline reply opens');
     await p.point(composer + ' [id$="-writing-body"]');
