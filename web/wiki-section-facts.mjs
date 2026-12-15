@@ -28,13 +28,16 @@ export function wikiFactNames(frame, fact, opener, { className, end, prose }) {
     if (matches.length) {
       const line = frame.node('span', 'wiki-fact-words ' + className);
       const parts = [];
+      const actions = new Set([opener]);
       let start = 0;
       let linked = false;
       for (const match of matches) {
         parts.push(fact.words.slice(start, match.index));
         const name = names[match.slice(1).findIndex(part => part !== undefined)];
         linked ||= Boolean(name.page_id);
-        parts.push(wikiNameControl(frame, name, match[0]));
+        const control = wikiNameControl(frame, name, match[0]);
+        actions.add(control);
+        parts.push(control);
         start = match.index + match[0].length;
       }
       parts.push(fact.words.slice(start));
@@ -49,7 +52,8 @@ export function wikiFactNames(frame, fact, opener, { className, end, prose }) {
       }
       line.append(...parts.flat());
       line.onclick = event => {
-        if (!event.target.closest('[data-fact-id], [data-named-page], .wiki-fact-name-anchor') &&
+        // The offer action may remove its popup before this handler sees the click.
+        if (!event.composedPath().some(element => actions.has(element)) &&
             frame.doc.getSelection()?.isCollapsed !== false) opener.click();
       };
       words = line;
