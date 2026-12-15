@@ -83,6 +83,49 @@ class WikiNewPageCase(ReaderCase):
         self.assertEqual(self.sql('SELECT position FROM knowledge_wiki_pages WHERE wiki_id=? ORDER BY position',
                                   (self.wiki,)), [(1,), (2,)])
 
+    def test_description_tells_the_research_keeper_once_and_only_proposes_facts(self):
+        self.wiki = self.committed(self.command('wiki.create', {
+            'name': 'Field Guide', 'purpose': 'learns',
+        }, {'topic_id': 't1'}))['wiki_id']
+        self.committed(self.command('knowledge.research_agent', {'agent_id': 'agent-b'}, {'workspace_id': 'w1'}))
+        instructions = 'The ferry boards at the east dock. @agent-a has been there.'
+        first = self.create('Ferry', 'wiki-description', instructions=instructions)
+        page = self.committed(first)
+        self.assertTrue(page['description_requested'])
+        self.assertEqual(self.create('Ferry', 'wiki-description', instructions=instructions), first)
+        key = f"wiki-notes-pause:{page['notes_page_id']}:{page['notes_revision']}"
+        notice, = self.sql("SELECT id FROM messages WHERE operation_id=?", (key,))
+        notice_id = notice[0]
+        saved = self.source({'kind': 'message', 'id': notice_id}, 'agent-b')
+        self.assertEqual(saved['intent'], 'tell')
+        self.assertEqual(saved['addressees'], ['agent-b'])
+        self.assertEqual(set(self.sql('SELECT kind,ref FROM message_data_subjects WHERE message_id=?', (notice_id,))),
+                         {('page', page['page_id']), ('wiki', self.wiki)})
+        self.assertEqual(self.sql("SELECT id FROM messages WHERE operation_id LIKE 'wiki-notes-mention:%'"), [])
+
+        topic = self.store.view('owner', 'topic', {'topic_id': 't1'})['topic']
+        self.committed(self.command('wiki.reading_mode_set', {'keeper_id': 'agent-b', 'mode': 'live'},
+                                    {'topic_id': 't1'}, {'topic_revision': topic['version']}))
+        paused = self.committed(self.command('knowledge.page_notes_pause', target={'page_id': page['page_id']},
+                                             expected={'item_revision': page['notes_revision']}))
+        self.assertEqual(len(paused['message_ids']), 1)
+        mention = self.source({'kind': 'message', 'id': paused['message_ids'][0]})
+        self.assertEqual(mention['addressees'], ['agent-a'])
+        self.assertEqual(self.sql("SELECT id FROM messages WHERE operation_id=?", (key,)), [(notice_id,)])
+
+        proposed = self.committed(self.command('knowledge.propose', {
+            'subject': 'Boarding', 'words': 'The ferry boards at the east dock.', 'why': 'From the description',
+            'source': {'kind': 'page', 'ref': page['notes_page_id'], 'revision': page['notes_revision'],
+                       'line_start': 1, 'line_end': 1},
+        }, {'wiki_id': self.wiki, 'topic_id': 't1'}, actor='agent-b'))
+        result = self.store.view('owner', 'knowledge_proposed', {
+            'wiki_id': self.wiki, 'notes_page_id': page['page_id'], 'task': False,
+        })
+        self.assertEqual(result['count'], 1)
+        self.assertEqual(self.store.view('owner', 'knowledge_fact', {'fact_id': proposed['fact_id']})['fact']['state'],
+                         'proposed')
+        self.assertFalse(self.committed(self.create('Empty ferry page', 'wiki-description-empty'))['description_requested'])
+
     def test_current_link_keeps_the_page_and_an_old_link_does_not(self):
         made = self.committed(self.create('Field notebook', 'wiki-create-linked'))
         target = {'item_id': 'other-notebook', 'owner_scope': {'kind': 'workspace', 'id': 'w1'}}

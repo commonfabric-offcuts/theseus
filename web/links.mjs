@@ -160,7 +160,7 @@ export function webLinks(text, { partial = false, meter } = {}) {
 const shown = (route, name) => route.message ? `Message in ${name}` : route.page ? `Notebook page in ${name}` : name;
 // Whether a link shows its topic's name: a topic's id or address, or a
 // message's, unless its author wrote its words.
-const named = link => !link.written && link.route?.kind === 'topic';
+const named = link => !link.written && link.route?.kind === 'topic' && !link.route.wiki;
 
 function anchor(doc, words, link) {
   const a = doc.createElement('a');

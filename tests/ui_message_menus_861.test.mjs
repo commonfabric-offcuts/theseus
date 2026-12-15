@@ -284,3 +284,15 @@ test('move-to-topic uses the chosen dossier glyph on feed, dossier and Reader me
     assert.deepEqual(f.calls, [['move', 'm-first'], ['move', 'm-first'], ['move', 'm-first']], 'all surfaces retain the exact existing move owner');
   }
 });
+
+test('1167 the shared menu exposes lift only on a public, movable dossier', () => {
+  const f = fixture();
+  const hasLift = (item, methods = f.methods) => labels(methods.sharedMessageMenuItems(item, { anchor: f.anchor }))
+    .includes('Move dossier to a new topic');
+  assert.equal(hasLift(f.item), true);
+  assert.equal(hasLift({ ...f.item, whisper: true }), false);
+  assert.equal(hasLift({ ...f.item, stack_position: { ...f.item.stack_position, can_move: false } }), false);
+  assert.equal(hasLift(f.item, f.make({ topic: { id: 't-fixture', archived: true } })), false);
+  assert.equal(hasLift(f.item, f.make({ outcomeReached: true })), false);
+  assert.equal(hasLift(f.item, f.make({ topicUnavailable: true })), false);
+});

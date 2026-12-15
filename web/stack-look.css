@@ -307,6 +307,17 @@
 .stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta){margin-left:calc(.3em - .5rem)}
 .stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta)::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400;font-style:normal}
 .stack-new{flex:none;color:var(--highlight-text);font-size:.72rem;font-weight:700}
+.discussion-unread {
+  flex: none;
+  padding: 0 .3em;
+  border-radius: .2em;
+  background: var(--highlight-soft);
+  color: var(--highlight-text);
+  font-size: .72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.discussion-unread[hidden] { display: none; }
 /*646: familiar star, transparent natural glyph box; keep the live title padding. */
 .stack-star{flex:none;color:var(--stack-meta-ink);cursor:pointer;background:transparent;white-space:nowrap;-webkit-tap-highlight-color:transparent}
 .stack-star[data-starred=true]{color:var(--stack-star)}
@@ -2469,6 +2480,8 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
   border-radius:1rem;padding:.12rem .35rem;
   background:var(--agent-tag,var(--row-hover));color:var(--ink);font-weight:600}
 .for-you-release-badge{flex:none;background:var(--soft)}
+.for-you-deadline .for-you-place{grid-template-columns:max-content minmax(1em,1fr);max-width:100%}
+.for-you-deadline .cover-answer{display:inline-grid;place-items:center;min-block-size:44px;min-inline-size:44px;text-decoration:none}
 .for-you-dot{flex:0 0 .38rem;height:.38rem;border-radius:50%;background:var(--agent-tag,var(--muted))}
 :is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-source{font-size:.93rem;overflow-wrap:anywhere}
 .for-you-context{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
@@ -2518,7 +2531,7 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 .for-you-link:focus-visible .for-you-link-label{outline:2px solid var(--focus);outline-offset:-2px}
 .for-you-sheet .for-you-link{min-inline-size:2.75rem;min-block-size:2.75rem}
 .for-you-footer,:is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-actions{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
-.for-you-window .for-you-list-row:not([data-release-item]) .agent-card-wait-meta{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.for-you-window .for-you-list-row:not([data-release-item],[data-notice-id]) .agent-card-wait-meta{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
 .for-you-sheet .for-you-pop{display:none}
 .for-you-footer{flex-wrap:nowrap}
 .for-you-dossier{display:flex;align-items:baseline;gap:.22rem;flex:1;min-width:0;color:var(--muted);text-decoration:none}
@@ -2730,3 +2743,36 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
 }
 [data-answer-status=refused] { color:var(--alert); }
 [data-answer-status=uncertain] { color:var(--warn); }
+
+.for-you-answer-count { color: var(--muted); font-weight: 500; }
+.for-you-chip[data-answer-only] { background: var(--panel); }
+.topic-header-wait[data-answer-only]:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--soft); }
+.for-you-chip[data-answer-only][aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--line); }
+.for-you-chip[data-answer-only] :is(.for-you-chip-mark, .for-you-chip-count, .for-you-chip-label),
+.topic-header-wait[data-answer-only] .topic-header-wait-mark { display: none; }
+.for-you-answers { margin-block-start: .55rem; }
+.for-you-answer {
+  position: relative;
+  display: grid;
+  gap: .35rem;
+  padding: .7rem .85rem;
+  border-block-start: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.for-you-answer :is(p, footer) { margin: 0; }
+/* The ✕ sits in the top corner (44 px under a finger): the lines beside it leave it room. */
+.for-you-answer :is(.for-you-answer-meta, .for-you-answer-question) { padding-inline-end: 3rem; }
+.for-you-answer-question,
+.for-you-answer-source { color: var(--muted); font-size: .85em; }
+.for-you-answer-words {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.for-you-answer-source, .for-you-answer-actions { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.for-you-answer button { min-block-size: 32px; }
+.for-you-answer-dismiss { position: absolute; inset: .35rem .45rem auto auto; }
+.for-you-answer .for-you-result:empty, .for-you-answer .for-you-reply:empty { display: none; }
+
+.for-you-answer [hidden] { display: none; }

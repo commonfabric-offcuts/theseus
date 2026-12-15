@@ -30,7 +30,7 @@ function fixture(count = 3) {
     laidOut: true, desktopTopicBar: null, messageWindows: null, innerWidth: 1200, innerHeight: 800, listAccessEpoch: 0, halfShown: new Set(), atMiddle: new Set(), seenEntries: new Map(),
     coverReadEntries: new Map(),
     bootstrap: { instance_id: 'fixture1263', actor: 'viewer', authority: { authority_id: 'a', authority_epoch: 'e' } },
-    topic: { id: 't' }, registry: { disposed: false, cards: new Map(), current: null }, review: { open: false },
+    topic: { id: 't' }, topicKnowledge: null, freshness: null, registry: { disposed: false, cards: new Map(), current: null }, review: { open: false },
     authorityReviewPending: () => context.denied, document,
     $: () => list, entries: () => { walks++; return { *[Symbol.iterator]() { for (const entry of nodes) { visits++; yield entry; } } }; },
     messageEntries: entries, views: { messages: records, runOf: id => records.get(id)?.run ?? 'run',
