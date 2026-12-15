@@ -11,7 +11,7 @@ function actual(name) {
 }
 function fixture({y=0, height=1400, cardTop=730, before='', priority=''}={}) {
   let docTop=cardTop+y, active;
-  const writes=[],scrolls=[],values=new Map(),priorities=new Map();
+  const writes=[],scrolls=[],values=new Map(),priorities=new Map(),events=new Map(),gestures=new Map();
   const style={
     getPropertyValue:k=>values.get(k)??'',getPropertyPriority:k=>priorities.get(k)??'',
     setProperty(k,v,p=''){values.set(k,String(v));priorities.set(k,p);writes.push(['set',k,String(v),p]);},
@@ -19,7 +19,7 @@ function fixture({y=0, height=1400, cardTop=730, before='', priority=''}={}) {
   };
   if(before)style.setProperty('padding-top',before,priority);
   const padding=side=>parseFloat(style.getPropertyValue(side))||0;
-  const win={scrollY:y,innerHeight:900,addEventListener(){},removeEventListener(){},
+  const win={scrollY:y,innerHeight:900,addEventListener(name,fn){events.set(name,fn);},removeEventListener(name){events.delete(name);},
     scrollBy({top}){scrolls.push(top);this.scrollY=Math.max(0,Math.min(Math.max(0,height+padding('padding-top')+padding('padding-bottom')-900),this.scrollY+top));}};
   const list={style,isConnected:true,hidden:false,contains:n=>n===card||n===link,
     compareDocumentPosition:()=>4,getBoundingClientRect:()=>({top:padding('padding-top')-win.scrollY})};
@@ -32,7 +32,7 @@ function fixture({y=0, height=1400, cardTop=730, before='', priority=''}={}) {
   const outside={tagName:'BUTTON',closest:()=>null,focus(){active=outside;}};
   const body={};
   const doc={body,get activeElement(){return active;},set activeElement(v){active=v;},defaultView:win,
-    getSelection:()=>({isCollapsed:true}),addEventListener(){},removeEventListener(){},querySelectorAll:()=>[card],
+    getSelection:()=>({isCollapsed:true}),addEventListener(name,fn){gestures.set(name,fn);},removeEventListener(name){gestures.delete(name);},querySelectorAll:()=>[card],
     documentElement:{get scrollHeight(){return height+padding('padding-top')+padding('padding-bottom');}}};
   list.ownerDocument=doc;list.querySelectorAll=()=>card.dataset.pendingSend?[card]:[];
   const home={style,open:false,parentElement:list,contains:()=>false};
@@ -42,8 +42,8 @@ function fixture({y=0, height=1400, cardTop=730, before='', priority=''}={}) {
   const c=vm.createContext({desktopTopicBar:null,document:doc,window:win,innerHeight:900,innerWidth:1512,
     $:id=>({messages:list,main,'new-message-sheet':home})[id],
     getComputedStyle:n=>({getPropertyValue:k=>n.style.getPropertyValue(k)}),Node:{DOCUMENT_POSITION_FOLLOWING:4},
-    roomy:null,anchorHold:null,listActAnchor:null,retired:false,topicUnavailable:false,anchorDepth:0,anchorActing:false,anchorWatch:null,
-    inline:null,registry:{},views:{},typingField:()=>false,actedListCard:()=>null,firstInView:()=>card,
+    roomy:null,readerScrolls:0,anchorHold:null,listEndHold:null,listActAnchor:null,retired:false,topicUnavailable:false,anchorDepth:0,anchorActing:false,anchorWatch:null,
+    inline:null,registry:{},views:{},typingField:node=>node?.tagName==='TEXTAREA',actedListCard:()=>null,firstInView:()=>card,
     entries:()=>[card],drawn:()=>true,loadedAfter:()=>null,retainArrivalAnchor:()=>{},newAbove:new Set(),newAboveButton:null,
     ResizeObserver:Observer,MutationObserver:Observer,stackState:()=>({waiting:new Set()}),
     trackInteractionLayout:()=>({rebase(){},settle(){},stop(){}}),observeFlowChildren:()=>()=>{},
@@ -53,10 +53,10 @@ function fixture({y=0, height=1400, cardTop=730, before='', priority=''}={}) {
   const recordEnd=source.indexOf('function watchListAnchor(',recordStart);
   assert.ok(recordStart>=0&&recordEnd>recordStart,'Record arrival state used by the anchor watcher');
   vm.runInContext(source.slice(recordStart,recordEnd),c,{filename:'actual-app:record-arrivals'});
-  for(const n of ['restorePendingSendPlace','holdRoom','captureListAnchor','restoreListAnchor','watchListAnchor'])
+  for(const n of ['restorePendingSendPlace','holdRoom','captureListAnchor','restoreListAnchor','noteReaderScroll','clearScrolledRoom','watchListAnchor'])
     vm.runInContext(actual(n),c,{filename:'actual-app:'+n});
   active=card;
-  return {c,doc,win,list,card,link,outside,style,writes,scrolls,home,observers,
+  return {c,doc,win,list,card,link,outside,style,writes,scrolls,home,observers,events,gestures,
     move:n=>{docTop+=n;},top:()=>card.getBoundingClientRect().top,call:(name,...args)=>c[name](...args),
     release:()=>{c.roomy?.();c.roomy=null;}};
 }
@@ -133,6 +133,33 @@ test('1275 stopping page anchor watcher releases room and observers',()=>{
   assert.equal(f.style.getPropertyValue('padding-top'),'');assert.equal(f.c.roomy,null);assert.ok(f.observers.every(o=>o.stopped));
   assert.ok(vm.runInContext('finishedFold && removedPill && !newBelow.size && !recordFoldEnd && !newBelowButton',f.c),
     'stopping also finishes the fold and removes the catch-up control');
+});
+
+test('1211 a caret scroll keeps writing room and one wheel scroll clears it', () => {
+  const f = fixture();
+  f.move(-100);
+  f.call('holdRoom', f.list, f.card, 730);
+  f.call('watchListAnchor');
+  f.card.tagName = 'TEXTAREA';
+  f.events.get('scroll')({ target: f.doc });
+  assert.equal(f.style.getPropertyValue('padding-top'), '100px', 'the original writing position retains its room');
+
+  f.gestures.get('keydown')({ type: 'keydown', key: ' ', target: f.card });
+  f.win.scrollBy({ top: 6 });
+  f.events.get('scroll')({ target: f.doc });
+  assert.equal(f.style.getPropertyValue('padding-top'), '100px', 'the browser scrolls a typing caret into view');
+
+  f.gestures.get('wheel')({ type: 'wheel', target: f.card });
+  f.win.scrollBy({ top: 1 });
+  f.events.get('scroll')({ target: f.doc });
+  assert.equal(f.style.getPropertyValue('padding-top'), '');
+  f.card.tagName = 'DIV';
+  const saved = f.call('captureListAnchor');
+  saved.baseline = true;
+  f.call('restoreListAnchor', saved);
+  assert.equal(f.win.scrollY, 7);
+  assert.equal(f.style.getPropertyValue('padding-top'), '');
+  f.c.anchorWatch.stop();
 });
 
 test('1275 writing composer retains its separate hold-room value and releases it',()=>{
