@@ -50,7 +50,7 @@ try {
   const checkDiscussion = async () => {
     await press(modes.getByRole('button', { name: 'Fields', exact: true }));
     const field = frame.locator(`.wiki-field-row[data-fact-row="${ids.single}"]`);
-    await field.getByRole('button', { name: /^Discuss / }).and(field.locator('[title="1 discussion"]')).waitFor();
+    await field.getByRole('button', { name: /^Discuss / }).and(field.locator('[title="1 message"]')).waitFor();
     await field.getByRole('button', { name: /^Answered · The east gate is open/ }).waitFor();
     await press(modes.getByRole('button', { name: 'Read', exact: true }));
     await answer.waitFor();
@@ -175,6 +175,16 @@ try {
   await field.getByRole('button', { name: /^Contested · The east gate is open/ }).waitFor();
   assert.equal(await discuss.getAttribute('aria-expanded'), 'true');
   await originalDiscussion.waitFor();
+  const unanswered = frame.locator(`.wiki-field-row[data-fact-row="${ids.pending}"]`);
+  const pendingDiscussion = unanswered.getByRole('button', { name: /^Discuss / });
+  await press(pendingDiscussion);
+  const pendingWords = unanswered.getByText('The estimate is still open.');
+  await pendingWords.waitFor();
+  const linked = await control({ method: 'wiki_answered_first_link', question: ids.pending });
+  assert.equal(linked.status, 'committed', JSON.stringify(linked));
+  await unanswered.getByRole('button', { name: 'Answered · The estimate is 20 meters.' }).waitFor();
+  assert.equal(await pendingDiscussion.getAttribute('aria-expanded'), 'true');
+  assert.ok(await pendingWords.isVisible());
   assert.deepEqual(faults, []);
   console.log(JSON.stringify({ engine, look, contrast, clamped, linkedReadsBeforeRefresh: 2, factCardsOpened: 3, stableQuestions: true }));
 } finally {

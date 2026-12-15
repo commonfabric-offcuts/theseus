@@ -74,6 +74,9 @@ class MentionReach:
             addressed = set(json.loads(db.execute('SELECT addressees FROM messages WHERE id=?', (message_id,)).fetchone()[0]))
             members = {p[0] for p in db.execute('SELECT actor_id FROM topic_participants WHERE topic_id=? AND active=1', (topic['id'],))}
             members.add(actor)
+            members.update(a[0] for a in db.execute(
+                "SELECT a.id FROM workspace_members m JOIN actors a ON a.id=m.actor_id "
+                "WHERE m.workspace_id=? AND a.kind='agent'", (workspace['id'],)))
             seen, examined = set(), 0
             for match in MENTION.finditer(body, at):
                 if examined == limit:

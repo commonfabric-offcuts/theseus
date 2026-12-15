@@ -161,8 +161,14 @@ class WikiViewsCase(ReaderCase):
             {"column": "Lead", "values": [], "more": False},
         ])
         self.assertEqual(rows[1]["cells"][0]["values"], [{"fact_id": birch, "value": "Ready"}])
-        page = self.store.view("owner", "knowledge_page", {"page_id": self.page, "section": "Quotes"})
-        self.assertIn(sentence, [item["fact_id"] for item in page["items"]])
+        self.assertIn(rows[0]["fact_id"], {acme, price})
+        self.assertEqual(rows[1]["fact_id"], birch)
+        prose_args = {"wiki_id": self.wiki, "page_id": self.page, "section": "Quotes",
+                      "page_subject": True, "limit": 1}
+        page = self.store.view("owner", "knowledge_page", prose_args)
+        self.assertEqual([item["fact_id"] for item in page["items"]], [sentence])
+        self.assertIsNone(page["next_cursor"])
+        self.rejected(self.store.view("outsider", "knowledge_page", prose_args), "FORBIDDEN")
         self.rejected(self.read_view("Quotes", wiki_id=self.wiki, actor="outsider"), "FORBIDDEN")
 
         db, _ = _connect(self.path)
@@ -339,6 +345,19 @@ class WikiViewsCase(ReaderCase):
         self.assertIn('"rows":"records"', body)
         self.assertIn("option's name as args.subject", body)
         self.assertIn("placement={page_id, section, field, value}", body)
+        table = {"page_id": self.page, "section": "Quotes"}
+        for subject in ("Atlas Supply", "ATLAS   SUPPLY", "Brook Supply"):
+            self.committed(self.command("knowledge.propose", {
+                "subject": subject, "words": "Quoted $140.", "why": "Fits the budget",
+                "source": {"kind": "message", "ref": self.opening["id"]},
+                "placement": {**table, "field": "Status"},
+                "offered_for": table,
+            }, {"wiki_id": self.wiki, "topic_id": "t1"}, actor="agent-b"))
+        queue = self.store.view("owner", "knowledge_proposed", {"wiki_id": self.wiki, "table": table})
+        self.assertEqual({fact["subject"]: fact["subject_key"]
+                          for group in queue["groups"] for fact in group["facts"]},
+                         {"Atlas Supply": "atlas supply", "ATLAS   SUPPLY": "atlas supply",
+                          "Brook Supply": "brook supply"})
 
     def test_learns_table_uses_its_keeper_with_or_without_an_outcome_research_agent(self):
         records = self.wiki

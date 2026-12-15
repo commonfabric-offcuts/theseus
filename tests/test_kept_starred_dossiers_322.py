@@ -40,7 +40,7 @@ class KeptStarredDossiersCase(StackCase):
         self.assertGreater(before["unread"], 0)
         self.assertEqual(before["placement"], {"observed_through": seq, "through": None,
                                               "aside_revision": 0, "aside_keep": False, "trash_revision": 0,
-                                              "order_key": self.position(root)["order_key"]})
+                                              "place_revision": 0, "order_key": self.position(root)["order_key"]})
         self.committed(place(before, through=seq, keep=True))
         quiet = row()
         self.assertTrue(quiet["kept"])

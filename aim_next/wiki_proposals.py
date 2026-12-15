@@ -831,6 +831,7 @@ class WikiProposals:
         params = {"actor": actor, "wiki": wiki["id"], "workspace": wiki["workspace_id"], "limit": limit + 1,
                   "state": "set_aside" if set_aside else "proposed"}
         notes_scope, dossier_scope, table_scope = ("notes_page_id" in args, "dossier_id" in args, "table" in args)
+        record_rows = False
         request_scope = "request_page_id" in args
         if sum((notes_scope, dossier_scope, table_scope, request_scope)) > 1:
             raise Refusal("INVALID_ARGUMENT", "Choose one proposal scope")
@@ -859,7 +860,8 @@ class WikiProposals:
             cte = MEMBERS
             source += DOSSIER_PROPOSALS
         if table_scope:
-            page, section, _ = self._wiki_table_scope(db, actor, wiki, args["table"])
+            page, section, setting = self._wiki_table_scope(db, actor, wiki, args["table"])
+            record_rows = setting.get("rows") == "records"
             answer["table"] = {"page_id": page["id"], "section": section}
             params["table"] = _json([page["id"], section])
             source += TABLE_PROPOSALS
@@ -942,12 +944,18 @@ class WikiProposals:
                                                [row["fact_id"] for row in rows[:limit] if row["kind"] == "task"])
         labels = {} if include_labels else None
         notebook_titles = {} if include_labels else None
-        return _bounded_page(
-            answer,
-            rows, limit, lambda row: self._proposal_item(
+
+        def project(row):
+            fact = self._proposal_item(
                 db, actor, actor_kind, row, task_owners,
                 excerpts=excerpts, labels=labels, notebook_titles=notebook_titles,
-            ),
+            )
+            if record_rows:
+                fact["subject_key"] = knowledge_pages.wiki_record_key(fact["subject"])
+            return fact
+
+        return _bounded_page(
+            answer, rows, limit, project,
             lambda fact: [fact["created_ms"], fact["fact_id"]],
             pack=lambda page: self._group_proposals(page, labels),
         )
