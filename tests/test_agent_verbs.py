@@ -48,6 +48,20 @@ class AgentVerbCase(test_agent_cli.AgentCLIBase):
 
 
 class PostAndOutboxCase(AgentVerbCase):
+    def test_addressed_agent_reads_check_guidance_in_the_cli(self):
+        code, out, err = self.run_cli("--json", "post", "t1", "--asks", "owner", "--option", "Yes", "--option", "Later",
+                                      "--default", "I'll wait.", "--divergence-reason", "An independent question.",
+                                      "Can the crew start on Monday?")
+        self.assertEqual((code, err), (0, ""), out)
+        ask = json.loads(out.splitlines()[-1])["result"]["message_id"]
+        check = self.committed(self.command("for_you.check", target={"ask_id": ask}))
+        code, out, err = self.run_cli("read", "t1")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("Is this still needed?", out)
+        self.assertIn("from less than an hour ago", out)
+        self.assertIn("aim-next reply " + check["question_id"] + " --tells owner --quote 'Is this still needed?'", out)
+        self.assertIn("aim-next withdraw " + ask, out)
+
     def test_day_old_ask_review_preserves_sent_time_and_replays_saved_posts(self):
         choices = ("--option", "Yes", "--option", "Later", "--default", "I'll wait.")
         post = ("--json", "post", "t1", "--asks", "owner", "--divergence-reason", "Separate decisions.", *choices)
