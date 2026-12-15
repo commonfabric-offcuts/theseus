@@ -22,9 +22,16 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
     const observer = await context.newPage();
     const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py', '--ask-review-1217']);
     const { control, exit, errors } = fixtureControl(child);
-    const record = { name, commands: [], pageErrors: [], console: [] };
+    const record = { name, commands: [], pageErrors: [], console: [], reloadReadCancellations: [] };
     results.push(record);
-    page.on('pageerror', error => record.pageErrors.push(error.message));
+    let origin, reloading = false;
+    page.on('pageerror', error => {
+      const firstLine = (error.stack ?? error.message).split('\n')[0];
+      if (engine === 'webkit' && reloading &&
+          firstLine === `Fetch API cannot load ${origin}/api/view due to access control checks.`) {
+        record.reloadReadCancellations.push(firstLine);
+      } else record.pageErrors.push(firstLine);
+    });
     observer.on('pageerror', error => record.pageErrors.push(error.message));
     page.on('console', message => { if (message.type() === 'error') record.console.push(message.text()); });
     page.setDefaultTimeout(12_000);
@@ -35,12 +42,19 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
     const screenshot = state => page.screenshot({ path: join(output, name + '-' + state + '.png') });
     try {
       const ready = await control({ method: 'ready' });
+      origin = ready.origin;
       const { ask } = await control({ method: 'ask-review-1217' });
       const path = '/?topic=t1';
       await page.goto(ready.origin + path);
       await observer.goto(ready.observer + path);
       await page.locator('body[data-ready=true]').waitFor();
       await observer.locator('body[data-ready=true]').waitFor();
+      const reload = async () => {
+        reloading = true;
+        try { await page.reload(); }
+        finally { reloading = false; }
+        await page.locator('body[data-ready=true]').waitFor();
+      };
       const press = locator => phone ? locator.tap() : locator.click();
       const pressCheck = async button => {
         const [response] = await Promise.all([
@@ -96,9 +110,9 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
       await press(pull);
       await check.waitFor();
       await noWaitingDots(firstCheck);
-      await page.reload();
-      await page.locator('body[data-ready=true]').waitFor();
+      await reload();
       await noWaitingDots(firstCheck);
+      await firstCheck.screenshot({ path: join(output, name + '-pulled-back-check.png') });
       await check.waitFor();
       await pressCheck(check);
       await pull.waitFor();
@@ -123,9 +137,9 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
       assert.equal(await otherCover.getByRole('button', { name: 'Answer anyway' }).count(), 0);
       await noWaitingDots(silentCheck);
       await screenshot('closed');
-      await page.reload();
-      await page.locator('body[data-ready=true]').waitFor();
+      await reload();
       await noWaitingDots(silentCheck);
+      await silentCheck.screenshot({ path: join(output, name + '-closed-check.png') });
       await press(closed.getByRole('button', { name: 'Answer anyway' }));
       const [sent] = await Promise.all([
         page.waitForResponse(response => response.url().endsWith('/api/command') &&
