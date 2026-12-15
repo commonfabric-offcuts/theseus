@@ -699,7 +699,12 @@ class ForYouCase(ReaderCase):
                     self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["state"], "resolved")
 
     def test_ask_deadline_crossed_during_restart_or_sleep_gets_a_fresh_hour(self):
+        from aim_next import delivery
         from aim_next.server import health_due
+
+        def serving_clock(store_factory):
+            started_ms = delivery._now_ms()
+            return health_due(store_factory, lambda event: None, lambda: started_ms)
 
         for interruption in ("restart", "sleep"):
             with self.subTest(interruption=interruption):
@@ -711,10 +716,10 @@ class ForYouCase(ReaderCase):
                 def reopen():
                     return storage.Store(self.path, "test-instance", expected_binding=self.binding)
 
-                clock = health_due(reopen, lambda event: None)
+                clock = serving_clock(reopen)
                 with patch("time.time", return_value=(resumed + 0.25) / 1000):
                     if interruption == "restart":
-                        clock = health_due(reopen, lambda event: None)
+                        clock = serving_clock(reopen)
                     with patch("aim_next.stale_asks._host_wake_ms",
                                return_value=resumed if interruption == "sleep" else 0, create=True):
                         self.assertEqual(clock(deadline), "settled")
@@ -749,29 +754,50 @@ class ForYouCase(ReaderCase):
         def reopen():
             return storage.Store(self.path, "test-instance", expected_binding=self.binding)
 
-        web_root = Path(__file__).resolve().parents[1] / "web"
-        with patch("aim_next.live.NativeWatch", side_effect=WatchError("no watch")):
-            server = create_server(reopen, "test-instance", "owner", web_root, token="ask-review",
-                                   live=(self.path, ()))
-        thread = Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(thread.join, 5)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        self.assertIsNone(server.live_feed)
-
-        ask = self.ask("Can we use the earlier gate?")
-        marker = self.committed(self.check_ask(ask))
-        deadline = marker["checked_ms"] + stale_asks.HOUR_MS
-        envelope = self.envelope("message.star", {"message_id": ask}, {"starred": True},
-                                 expected={"star_revision": 0})
-        with patch("time.time", return_value=(deadline + 60_000.25) / 1000):
+        def request(server, path, envelope=None):
+            headers = {"Origin": server.origin, "Authorization": "Bearer ask-review"}
+            if envelope is not None:
+                headers["Content-Type"] = "application/json"
             with closing(HTTPConnection("127.0.0.1", server.server_port, timeout=5)) as client:
-                client.request("POST", "/api/command", body=_json(envelope),
-                               headers={"Content-Type": "application/json", "Origin": server.origin,
-                                        "Authorization": "Bearer ask-review"})
-                self.committed(json.loads(client.getresponse().read()))
-        self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["state"], "resolved")
+                client.request("POST" if envelope is not None else "GET", path,
+                               body=None if envelope is None else _json(envelope), headers=headers)
+                response = client.getresponse()
+                self.assertEqual(response.status, 200)
+                return json.loads(response.read())
+
+        web_root = Path(__file__).resolve().parents[1] / "web"
+        for startup_crosses_deadline in (False, True):
+            with self.subTest(startup_crosses_deadline=startup_crosses_deadline):
+                ask = self.ask(f"Gate check with delayed startup {startup_crosses_deadline}")
+                marker = self.committed(self.check_ask(ask))
+                deadline = marker["checked_ms"] + stale_asks.HOUR_MS
+                resumed = deadline + 60_000
+                with patch("aim_next.live.NativeWatch", side_effect=WatchError("no watch")):
+                    server = create_server(reopen, "test-instance", "owner", web_root, token="ask-review",
+                                           live=(self.path, ()))
+                self.assertIsNone(server.live_feed)
+                thread = Thread(target=server.serve_forever, daemon=True)
+                envelope = self.envelope("message.star", {"message_id": ask}, {"starred": True},
+                                         expected={"star_revision": 0})
+                try:
+                    if not startup_crosses_deadline:
+                        thread.start()
+                        request(server, "/api/bootstrap")
+                    with patch("time.time", return_value=(resumed + 0.25) / 1000):
+                        if startup_crosses_deadline:
+                            thread.start()
+                        self.committed(request(server, "/api/command", envelope))
+                finally:
+                    if thread.ident is not None:
+                        server.shutdown()
+                        thread.join(5)
+                    server.server_close()
+                reference = {"kind": "message", "id": ask}
+                expected = "waiting" if startup_crosses_deadline else "resolved"
+                self.assertEqual(self.source(reference)["question"]["state"], expected)
+                if startup_crosses_deadline:
+                    with closing(storage._connect(self.path)[0]) as db:
+                        self.assertEqual(stale_asks.next_due(db), resumed + stale_asks.HOUR_MS)
 
     def test_late_clock_grants_a_new_hour_and_legacy_markers_keep_waiting(self):
         legacy = self.ask("An older check")
