@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
-const [output, filter = ''] = process.argv.slice(2);
+const [output, filter = ''] = process.argv.slice(2).filter(arg => arg !== '--layout-only');
+const layoutOnly = process.argv.includes('--layout-only');
 await mkdir(output, { recursive: true });
 const report = [];
 
@@ -167,6 +168,12 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         }
         assert.ok(restingContrast >= 4.5, 'agent action text meets 4.5:1 across card colors');
         if (hoverContrast !== null) assert.ok(hoverContrast >= 4.5, 'agent action hover text meets 4.5:1 across card colors');
+        const actionChecks = { actionHeight: height, restingContrast, hoverContrast };
+        if (layoutOnly) {
+          report.push({ engine, width, theme, ...actionChecks });
+          console.log(id);
+          continue;
+        }
         let cardColor = await builder.evaluate(node => getComputedStyle(node).backgroundColor);
         if (width === 390) {
           const controls = builder.locator('.agent-card-topic-link, .agent-card-location, [data-team-action=card-outputs]');
@@ -268,7 +275,7 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
           await page.waitForURL(url => url.searchParams.get('team') === 'w1');
         }
         assert.deepEqual(errors, []);
-        report.push({ engine, width, theme, columns, conversation, focusedOldestWait: true, actionHeight: height, restingContrast, hoverContrast });
+        report.push({ engine, width, theme, columns, conversation, focusedOldestWait: true, ...actionChecks });
         console.log(id);
       } catch (error) {
         await context.pages()[0]?.screenshot({ path: join(output, `${id}-failure.png`), fullPage: true }).catch(() => {});
