@@ -349,3 +349,24 @@ class CoverTrialTest(AgentVerbCase):
         code, _, err = self.run_cli(*retry[3:])
         self.assertEqual(code, 0, err)
         self.assertEqual(self.current()["cover"]["waiting"][0]["options"], wait["questions"][0]["options"])
+
+    def test_mention_retry_preserves_the_observed_cover_and_requested_action(self):
+        self.cover()
+        self.committed(self.setting())
+        body = "@agent-b can review the draft."
+        command = ("reply", self.root, "--without-quote", "Status fixture.", "--cover-root", self.root)
+        for revision, flags in ((1, ("--stands", "Ready for review.", "--next", "Review.")), (2, ("--cover-ok",))):
+            with self.subTest(flags=flags):
+                code, _, error = self.run_cli(*command, "--cover-revision", str(revision), *flags, body)
+                self.assertEqual(code, 2, error)
+                self.assertIn("UNADDRESSED_MENTION", error)
+                retry = shlex.split(next(line for line in error.splitlines() if line.startswith("aim-next ")))
+                self.assertEqual(retry[retry.index("--tells") + 1], "agent-b")
+                self.assertEqual(retry[retry.index("--cover-root") + 1], self.root)
+                self.assertEqual(retry[retry.index("--cover-revision") + 1], str(revision))
+                self.assertTrue(all(flag in retry for flag in flags), retry)
+                code, _, error = self.run_cli(*retry[3:], stdin=body.encode())
+                self.assertEqual(code, 0, error)
+                self.assertEqual(self.current()["cover_revision"], 2)
+        self.assertEqual(self.current()["cover"]["stands"], "Ready for review.")
+        self.assertEqual(self.counts(), {"stopped": 0, "given_up": 0, "updated": 1, "ok": 1})

@@ -32,15 +32,134 @@ class AgentPostingCarryCase(ReaderCase):
             "actor_id": "owner", "text": "Proceed with this separate investigation?",
             "options": ["Proceed", "Hold"], "default": "Hold", "reason": None}]}
 
-    def run_cli(self, *args, actor="agent-a", transcript=None):
+    def run_cli(self, *args, actor="agent-a", transcript=None, stdin=b""):
         profile = Path(self.temp.name).resolve() / (actor + ".decision.json")
         if not profile.exists():
             write_profile(profile, self.path.resolve(), "test-instance", actor, binding=self.binding)
         stdout, stderr = io.StringIO(), io.StringIO()
         if transcript is not None:
             stdout = stderr = transcript
-        code = cli.main(["--profile", str(profile), *args], stdin=io.BytesIO(), stdout=stdout, stderr=stderr)
+        code = cli.main(["--profile", str(profile), *args], stdin=io.BytesIO(stdin), stdout=stdout, stderr=stderr)
         return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_mention_guard_refuses_before_upload_and_the_corrected_reply_addresses_both_agents(self):
+        self.participation("outsider", True)
+        body = "For @outsider, could you check the notes?"
+        command = ("reply", self.root(), "--quote", "Opening", "--asks", "agent-b", "--no-go-ahead")
+        before = self.public(), self.sql("SELECT * FROM operations")
+        attachment = Path(self.temp.name) / "notes.txt"
+        attachment.write_text("Test notes")
+        with mock.patch.object(Store, "publish_media") as upload:
+            code, output, advice = self.run_cli(*command, "--attach", str(attachment), body)
+        self.assertEqual((code, output), (2, ""))
+        upload.assert_not_called()
+        self.assertEqual((self.public(), self.sql("SELECT * FROM operations")), before)
+        self.assertIn("UNADDRESSED_MENTION", advice)
+        self.assertIn("--mentions-only NAME,...", advice)
+        example = next(line for line in advice.splitlines() if line.startswith("aim-next "))
+        output, error = io.StringIO(), io.StringIO()
+        code = cli.main(["--json", *shlex.split(example)[1:]], stdin=io.BytesIO(body.encode()),
+                        stdout=output, stderr=error)
+        self.assertEqual(code, 0, error.getvalue())
+        receipt = next(result for result in map(json.loads, output.getvalue().splitlines())
+                       if result.get("kind") == "message.post")
+        sent = self.source({"kind": "message", "id": receipt["result"]["message_id"]})
+        self.assertEqual(sent["addressees"], ["agent-b", "outsider"])
+        self.assertEqual(sent["quotes"][0]["excerpt"], "Opening")
+
+    def test_mention_only_override_keeps_recipients_explicit_in_an_outcome_member_post(self):
+        body = "For @owner, as context. The result is ready."
+        post = ("post", "t1", "--divergence-reason", "Test the send guard", "--tells", "agent-b")
+        code, stdout, error = self.run_cli("--json", *post, "--operation", "mention-refusal", body)
+        self.assertEqual((code, error), (2, ""))
+        refused = json.loads(stdout)
+        self.assertFalse(refused["recorded"])
+        self.assertEqual(refused["error"]["code"], "UNADDRESSED_MENTION")
+        self.assertIn("--tells agent-b,owner", refused["error"]["message"])
+        self.assertFalse((Path(self.temp.name) / "agent-a.outbox" / "mention-refusal.request.json").exists())
+        code, output, error = self.run_cli(*post, "--mentions-only", "owner", body)
+        self.assertEqual(code, 0, error)
+        sent = self.source({"kind": "message", "id": output.split()[1]})
+        self.assertEqual(sent["addressees"], ["agent-b"])
+        self.assertEqual(sent["body"], body)
+
+    def test_mention_scan_ignores_quotes_code_email_self_and_unknown_names(self):
+        body = ("For @agent-a, document `@owner` and user@owner. Unknown @new-handle.\n"
+                "> @owner in a quote\n\n"
+                "```text\n@owner in code\n```\n\n"
+                "~~~\n@owner in tilde code\n~~~")
+        reply = ("reply", self.root(), "--quote", "Opening", "--tells", "agent-b")
+        code, output, error = self.run_cli(*reply, body)
+        self.assertEqual(code, 0, error)
+        self.assertTrue(self.source({"kind": "message", "id": output.split()[1]})["body"].endswith(body))
+
+    def test_known_actor_without_a_reply_path_is_explained_and_can_be_a_reference(self):
+        body = "@outsider has an example we can use."
+        reply = ("reply", self.root(), "--quote", "Opening", "--tells", "agent-b")
+        code, _, error = self.run_cli(*reply, body)
+        self.assertEqual(code, 2)
+        self.assertIn("@outsider cannot be reached in this topic.", error)
+        self.assertIn("--tells agent-b --mentions-only outsider", error)
+        code, output, error = self.run_cli(*reply, "--mentions-only", "outsider", body)
+        self.assertEqual(code, 0, error)
+        self.assertEqual(self.source({"kind": "message", "id": output.split()[1]})["addressees"], ["agent-b"])
+
+    def test_corrected_ask_to_a_person_preserves_the_binding_and_prompts_for_choices(self):
+        body = "Could @owner review the notes?"
+        reply = ("reply", self.root(), "--without-quote=--generated", "--asks", "agent-b", "--no-go-ahead")
+        code, _, advice = self.run_cli(*reply, body)
+        self.assertEqual(code, 2)
+        self.assertIn("Fill in the two --option values", advice)
+        example = next(line for line in advice.splitlines() if line.startswith("aim-next "))
+        self.assertIn("--asks agent-b,owner", example)
+        self.assertIn("--without-quote=--generated", example)
+        suggested = example.replace("--option '' --option '' --default ''",
+                                    "--option Review --option Wait --default Wait")
+        output, error = io.StringIO(), io.StringIO()
+        code = cli.main(shlex.split(suggested)[1:], stdin=io.BytesIO(body.encode()), stdout=output, stderr=error)
+        self.assertEqual(code, 0, error.getvalue())
+        sent = self.source({"kind": "message", "id": output.getvalue().split()[1]})
+        self.assertEqual(sent["addressees"], ["agent-b", "owner"])
+
+    def test_markdown_after_a_leading_mention_does_not_hide_the_name(self):
+        reply = ("reply", self.root(), "--quote", "Opening", "--tells", "agent-b")
+        code, _, advice = self.run_cli(*reply, "@owner > The notes are ready.")
+        self.assertEqual(code, 2)
+        self.assertIn("--tells agent-b,owner", advice)
+
+    def test_adding_a_person_to_a_decision_like_tell_explains_the_intent_choice(self):
+        reply = ("reply", self.root(), "--quote", "Opening", "--tells", "agent-b")
+        code, _, advice = self.run_cli(*reply, "@owner, it is your call.")
+        self.assertEqual(code, 2)
+        self.assertIn("UNADDRESSED_MENTION", advice)
+        self.assertIn("Use --decide for a decision, or add --no-decision REASON", advice)
+
+    def test_multiline_mention_advice_preserves_argument_bytes(self):
+        self.assertEqual(cli._advice_arg("One\nTwo'\x80"), "$'One\\012Two\\'\\302\\200'")
+
+    def test_topic_name_can_match_when_an_outside_actor_uses_the_same_name(self):
+        import sqlite3
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE actors SET name='Reviewer' WHERE id IN ('agent-b','outsider')")
+        reply = ("reply", self.root(), "--quote", "Opening", "--tells", "owner")
+        code, _, advice = self.run_cli(*reply, "This is for @Reviewer.")
+        self.assertEqual(code, 2)
+        self.assertIn("--tells owner,agent-b", advice)
+        self.assertNotIn("@outsider", advice)
+
+    def test_saved_send_with_an_unaddressed_mention_replays_at_the_original_identity(self):
+        command = ("reply", self.root(), "--quote", "Opening", "--tells", "agent-b", "--operation", "before-mentions")
+        body = "We used @owner's notes. The example is @owner."
+        with mock.patch.object(cli.Agent, "check_post_mentions"):
+            code, output, error = self.run_cli(*command, body)
+        self.assertEqual(code, 0, error)
+        message = output.split()[1]
+        before = self.public(), self.sql("SELECT * FROM operations")
+        for invoke in ((*command, body), ("retry", "before-mentions")):
+            code, output, error = self.run_cli("--json", *invoke)
+            self.assertEqual(code, 0, error)
+            self.assertEqual(json.loads(output.splitlines()[-1])["result"]["message_id"], message)
+        self.assertEqual((self.public(), self.sql("SELECT * FROM operations")), before)
 
     def test_first_ask_refuses_before_upload_or_write_and_the_example_sends_once(self):
         body = "What should we send first?"

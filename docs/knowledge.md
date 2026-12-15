@@ -550,6 +550,19 @@ message stays one source even when it carries several files. It includes an
 `name`, `content_type`, and `size_bytes` for each available file. Pending
 and removed files are excluded.
 
+`knowledge_page_photos` takes `wiki_id`, `page_id`, and optional `cursor` and
+`limit`. It returns the available pictures cited by current facts on that
+page, in media ID order. A picture appears once even when several facts or
+sources cite it. Each item includes an attachment descriptor, a caption, and a
+supporting `fact_id`. When the image needs a carrier, `source_ref` identifies
+the readable message or exact Notebook revision.
+The first response also includes `hero`, the page’s photo if it is
+still attached to the current Notes revision, or `null`. Removing the
+attachment from Notes leaves the page's photo slot available for its initials.
+Pass `overview: true` for only `hero` and the `has_photos` tab indicator.
+The cursor is the last media ID from the preceding page. The Wiki reader
+requests this view when it opens the corresponding page.
+
 Pass `documents: true` to list the page’s readable files, Notebook
 citations, and cited messages with available files. A cited message
 with multiple files remains one document. Documents are ordered by

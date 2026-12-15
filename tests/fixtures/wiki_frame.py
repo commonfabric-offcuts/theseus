@@ -102,6 +102,17 @@ def setup(request, *, command, store, path, actor, published, on_team, wiki_docu
             "name": "Harbor Archive", "purpose": "keeps",
         }, topic)["result"]
         answer["second_wiki"] = second["wiki_id"]
+    if request.get("records_contents"):
+        for count in (8, 9):
+            records = command("wiki.create", f"wiki-phone-records-{count}", {
+                "name": f"Records with {count} pages", "purpose": "keeps",
+            }, topic)["result"]["wiki_id"]
+            for index in range(1, count + 1):
+                result = command("knowledge.wiki_page_create", f"wiki-phone-records-{count}-{index}", {
+                    "name": f"Record {index} in {count}", "kind": "Project", "allow_duplicate": False,
+                    "instructions": "", "attachments": [], "photo_ref": None,
+                }, {"wiki_id": records})
+                assert result["status"] == "committed", result
     if request.get("create_offers"):
         keeper = on_team("wiki-create-offers")
         command("knowledge.research_agent", "wiki-create-researcher", {"agent_id": keeper},
