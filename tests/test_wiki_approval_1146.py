@@ -75,7 +75,7 @@ class WikiApprovalCase(ReaderCase):
         for protected in (False, True):
             with self.subTest(protected=protected):
                 wiki = self.wiki(f"Descriptions {protected}", protected=protected)
-                page = self.committed(self.command("knowledge.wiki_page_create", self.page_args("Station"),
+                page = self.committed(self.command("knowledge.wiki_page_create", self.page_args(f"Station description {protected}"),
                                                   {"wiki_id": wiki}))["page_id"]
                 target = {"wiki_id": wiki, "page_id": page}
                 original = self.checked_write("knowledge.page_description_set",
