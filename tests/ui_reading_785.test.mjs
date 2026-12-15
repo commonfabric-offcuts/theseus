@@ -281,7 +281,9 @@ function retirementControl785(s=source, fault=null) {
  m.api.offers.add(e.dataset.id);m.api.offers.add(other.dataset.id);
  m.api.paintNewAbove();
  m.context.feedViewportTop=()=>0;
+ m.context.readingFeedTop=()=>0;
  m.win.scrollTo=({top})=>{assert.equal(top,0,'the arrival fits when the feed is at the top');m.win.scrollY=top;e.y=top-0.015625;
+  other.y=top-200;
   if(fault==='out-of-sight')e.y=top-8;};
  e.focus=()=>{m.document.activeElement=e;
   if(fault==='focus')m.document.activeElement=null;
@@ -315,7 +317,7 @@ test('item 785 fallback translation is scoped to supported anchor layout',()=>cs
 
 test('item 785 applied retirement and fallback product regressions fail and byte restore',()=>{
  const css=readFileSync(new URL('../web/aim.css',import.meta.url),'utf8'),dir=mkdtempSync(join(tmpdir(),'reading785-product-')),path=join(dir,'source');
- const variants=[['retirement',source,'rect.top >= -1','rect.top >= 0',retirementControl785],['all-offers',source,'newAbove.delete(id);\n  rememberListAnchor();','newAbove.clear();\n  rememberListAnchor();',retirementControl785],['focus-guard',source,'entry.isConnected && drawn(list, id) && card.contains(document.activeElement)','entry.isConnected && drawn(list, id) && true',s=>retirementControl785(s,'focus')],['fallback',css,'@supports (left:anchor(--message-column center)){.new-above{left:anchor(--message-column center)!important;transform:translateX(-50%);}}','.new-above{left:anchor(--message-column center)!important;transform:translateX(-50%);}',cssControl785]];
+ const variants=[['retirement',source,'rect.top >= -1','rect.top >= 0',retirementControl785],['all-offers',source,'newAbove.delete(id);\n    moveReleasedArrivalsBelow(list);','newAbove.clear();\n    moveReleasedArrivalsBelow(list);',retirementControl785],['focus-guard',source,'entry.isConnected && drawn(list, id) && card.contains(document.activeElement)','entry.isConnected && drawn(list, id) && true',s=>retirementControl785(s,'focus')],['fallback',css,'@supports (left:anchor(--message-column center)){.new-above{left:anchor(--message-column center)!important;transform:translateX(-50%);}}','.new-above{left:anchor(--message-column center)!important;transform:translateX(-50%);}',cssControl785]];
  try{for(const [name,original,target,replacement,control] of variants){assert.equal(original.split(target).length,2);const changed=original.replace(target,replacement);writeFileSync(path,changed);assert.notEqual(sha(readFileSync(path)),sha(original));assert.throws(()=>control(readFileSync(path,'utf8')),{name:'AssertionError'});writeFileSync(path,original);assert.equal(sha(readFileSync(path)),sha(original));control(readFileSync(path,'utf8'));console.log(JSON.stringify({edgeProduct785:{name,applied:sha(changed),caught:true,restored:sha(original),control:true}}));}}finally{rmSync(dir,{recursive:true,force:true});}
 });
 async function wheelControl785(expression, mode) {
