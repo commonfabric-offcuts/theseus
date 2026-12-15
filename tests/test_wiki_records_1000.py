@@ -286,6 +286,10 @@ class WikiRecordsCase(ReaderCase):
         self.assertCountEqual([match['id'] for match in pages['p-harbor']['matches']], ['p-harbor', *harbor_facts])
         self.assertEqual([match['id'] for match in pages['p-river']['matches']], [river_fact])
         self.assertEqual(search(query='quartz')['wiki_count'], 3)
+        count = search(query='')
+        self.assertEqual(count['wiki_count'], 3)
+        self.assertEqual(count['groups'], [dict(kind='knowledge_page', results=[], total=0, more=None)])
+        self.assertFalse(count['partial'])
         self.assertEqual([page['id'] for page in search(kinds=['knowledge_page'])['groups'][0]['results']],
                          ['p-harbor'])
         self.assertNotIn('Private Wiki', json.dumps(result))
@@ -298,6 +302,7 @@ class WikiRecordsCase(ReaderCase):
         self.assertEqual(single['scope'], {'wiki': primary})
         self.assertEqual([group['kind'] for group in single['groups']], ['knowledge', 'knowledge_page'])
         self.assertNotIn('wiki_count', single)
+        self.rejected(self.store.view('agent-b', 'search', {'query': '', 'wiki_id': primary}), 'INVALID_ARGUMENT')
         self.rejected(self.store.view('agent-b', 'knowledge_wiki', {'wiki_id': hidden}), 'FORBIDDEN')
         self.rejected(self.store.view('agent-b', 'search', {
             'query': 'copper', 'wiki_id': primary, 'more': first['more'],
