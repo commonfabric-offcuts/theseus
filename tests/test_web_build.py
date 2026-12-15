@@ -364,6 +364,17 @@ class ServedBuildTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_open_page_renews_its_session_without_building_the_cold_html(self):
+        for mode in ("active", "passive"):
+            status, headers, body = self.get("/", {"X-AIM-Session-Check": mode})
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertIn(b'<meta name="aim-next-session" content="test-session">', body)
+            self.assertNotIn(b"app.mjs", body)
+            self.assertFalse(self.server.build._index_cache)
+        self.assertIn(b"app.mjs", self.get("/")[2])
+        self.assertTrue(self.server.build._index_cache)
+
     def test_static_gzip_negotiates_without_changing_immutable_assets(self):
         path = "/b/%s/large.mjs" % self.server.build.stamp
         for accept in ("gzip", "br, GZip;q=0.5", "*;q=0.4"):

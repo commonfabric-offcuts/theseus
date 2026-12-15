@@ -33,7 +33,7 @@ export class ForYouArrivals {
     }
     for (const item of items) {
       const { root_id: root, topic_id: topic, wait } = item;
-      if (item.release || !Number.isFinite(wait.sent_ms)) continue;
+      if (item.release || item.wiki_deadline || !Number.isFinite(wait.sent_ms)) continue;
       const seenAtEdge = previousRoots.has(root);
       if (wait.sent_ms > this.newest) {
         this.newest = wait.sent_ms;

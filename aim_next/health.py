@@ -946,7 +946,8 @@ class Health:
         author = self._health_author(db)
         for row in ready:
             agents = sorted(row["agents"])
-            db.execute("UPDATE health_watches SET noticed=1 WHERE source_id=?", (row["source_id"],))
+            db.executemany("UPDATE health_watches SET noticed=1 WHERE source_id=? AND agent_id=?",
+                           [(row["source_id"], agent) for agent in agents])
             if not author:
                 continue
             topic = db.execute("SELECT * FROM topics WHERE id=?", (row["topic_id"],)).fetchone()
@@ -1071,6 +1072,7 @@ class Health:
             (source["id"], actor, answer["id"]),
         )
         db.execute("UPDATE health_watches SET closed=1 WHERE source_id=? AND agent_id=?", (source["id"], actor))
+        health_watchers.edit_answered(db, source["id"], actor)
         self._announce_answer_link(db, source, actor)
         return dict(result, changed=True), []
 

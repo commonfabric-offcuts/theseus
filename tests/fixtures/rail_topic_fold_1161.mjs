@@ -1,6 +1,7 @@
 // Modeled geometry/event adapter only. Constructors do no Core/HTTP/browser
 // work and import no test bodies. Pixel layout and native input stay separate.
 import { Element, matches } from './mini_dom.mjs';
+import { withReaderArchive } from './reader_archive.mjs';
 import { TopicRail, TopicPages } from '../../web/topic-navigation.mjs';
 import { OutlineRail } from '../../web/outline-rail.mjs';
 import { book } from '../../web/outline-order.mjs';
@@ -25,6 +26,7 @@ class Row extends Element {
   }
   dispatch(type, event) { for (const fn of [...(this.listenerMap.get(type) ?? [])]) fn(event); }
   get ownerDocument() { return this.document; }
+  get parentElement() { return this.parent; }
   get firstChild() { return this.children[0] ?? null; }
   get nextElementSibling() { return this.parent?.children[this.parent.children.indexOf(this)+1] ?? null; }
   get textContent() { return (this.words ?? '') + this.children.map(c => typeof c === 'string' ? c : c.textContent).join(''); }
@@ -67,6 +69,7 @@ export function foldFixture({ count = 10, phone = false, view = 'full', storage 
   }
   doc.getElementById = id => id === 'new-message' ? newMessage : null;
   doc.createElementNS = (_ns,tag) => doc.createElement(tag);
+  withReaderArchive(doc);
   doc.defaultView = { localStorage: store, matchMedia: () => ({matches:phone}), MutationObserver: Observer, ResizeObserver: Observer,
     requestAnimationFrame: callback => { const id = ++serial; frames.set(id,callback); return id; }, cancelAnimationFrame: id => frames.delete(id) };
   if (view === 'none') delete doc.defaultView;

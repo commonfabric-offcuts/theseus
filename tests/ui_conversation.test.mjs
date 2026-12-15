@@ -90,7 +90,8 @@ const switched = async (left, there) => {
 const QUOTE = { source_ref: { kind: 'message', id: 'm-1' }, excerpt: 'the launch' };
 // One value for each field the editor takes as writing; a field added to the
 // editor fails here until this list, and so the switch, knows it.
-const WRITTEN = { body: 'Which build is it?', quotes: [QUOTE], addressees: ['fixture-planning-agent'], intent: 'ask', whisper: false, attachments: [{ id: 'media-1' }] };
+const WRITTEN = { body: 'Which build is it?', quotes: [QUOTE], addressees: ['fixture-planning-agent'], intent: 'ask',
+  whisper: false, mention_exclusions: ['fixture-other-agent'], attachments: [{ id: 'media-1' }] };
 // An image chosen for the writing, in every state the editor holds one.
 const entry = (selected, kind) => ({ selected, owner: { kind, id: 'c-1' } });
 const IMAGES = { attached: [{ attachments: [{ id: 'media-1' }] }, {}], 'chosen, uploading or failed': [{}, { uploadState: { entries: [entry(true, 'cycle')] } }],

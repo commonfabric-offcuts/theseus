@@ -28,13 +28,13 @@ try {
   await page.getByRole('button', { name: 'Harbor Plan', exact: true }).click();
 
   const frame = page.locator('.wiki-page-frame');
-  await frame.getByRole('button', { name: /^Pier renovation/ }).click();
+  await frame.getByRole('link', { name: /^Pier renovation/ }).click();
   const factCard = frame.locator('.wiki-fact-card-host .knowledge-card');
-  for (const { section, button, rowSelector, wordSelector, readName } of [
+  for (const { section, button, rowSelector, wordSelector, readName, labelSuffix = '' } of [
     { section: 'Milestones', button: 'More rows', rowSelector: '.wiki-timeline > li',
       wordSelector: '.wiki-timeline-fact', readName: 'knowledge_page_view' },
-    { section: 'Inspections', button: 'More facts', rowSelector: '.wiki-section-fact',
-      wordSelector: '.wiki-reading-fact', readName: 'knowledge_page' },
+    { section: 'Inspections', labelSuffix: '.', button: 'More facts', rowSelector: '.wiki-section-prose .wiki-prose-sentence',
+      wordSelector: '.wiki-section-prose .wiki-prose-sentence', readName: 'knowledge_page' },
   ]) {
     const result = report.cases[section] = {};
     const rows = frame.locator(rowSelector);
@@ -50,7 +50,7 @@ try {
 
     const latest = section + ' logged';
     await control({ method: 'wiki_timeline_add', page: wikiPage, section, key: section + '-more', words: latest, day });
-    await frame.getByRole('button', { name: latest, exact: true }).waitFor();
+    await frame.getByRole('button', { name: latest + labelSuffix, exact: true }).waitFor();
     result.rowsAfterRefresh = await rows.count();
 
     const held = words.nth(2);
@@ -59,7 +59,7 @@ try {
     const label = await original.textContent();
     const box = await held.boundingBox();
     const arrival = section + ' added during press';
-    const newRow = frame.getByRole('button', { name: arrival, exact: true });
+    const newRow = frame.getByRole('button', { name: arrival + labelSuffix, exact: true });
     const pendingRefresh = page.waitForResponse(async response => {
       if (!response.url().endsWith('/api/view')) return false;
       const request = response.request().postDataJSON();

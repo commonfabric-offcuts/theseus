@@ -19,14 +19,23 @@ NOTE_SOURCES = (
 )
 NOTE_SCOPE = "note.kind='page' AND note.ref=:note AND f.workspace_id=:workspace"
 NOTE_PASSAGE_FIELDS = "note.revision AS note_revision,note.line_start,note.line_end"
-AVAILABLE_AGENTS = """
-    JOIN actors a ON a.id={recipient} AND a.kind='agent' AND a.enabled=1
-    LEFT JOIN hosted_seats h ON h.agent_id=a.id
+AVAILABLE_RECIPIENTS = """
+    JOIN actors a ON a.id={recipient} AND a.kind IN ({kinds}) AND a.enabled=1
+    LEFT JOIN hosted_seats h ON h.agent_id=a.id AND a.kind='agent'
     JOIN workspaces w ON w.id=:workspace
     WHERE (h.id IS NULL OR (h.state='ready' AND h.end_state IS NULL))
       AND (w.owner_id=a.id OR EXISTS (SELECT 1 FROM workspace_members m
            WHERE m.workspace_id=w.id AND m.actor_id=a.id))
 """
+
+NOT_HELD = (
+    "(:held_after IS NULL OR NOT EXISTS (SELECT 1 FROM message_edit_sessions h "
+    "WHERE h.message_id=m.id AND h.state='open' AND h.released_ms IS NULL AND h.renewed_ms>:held_after))"
+)
+
+
+def _notes_pause_key(note_id, revision):
+    return f'wiki-notes-pause:{note_id}:{revision}'
 
 
 def write_page_links(db, actor, item_id, revision, body):
@@ -130,7 +139,8 @@ class WikiNotes:
 
     def _wiki_notes_revision(self, db, page):
         return db.execute(
-            'SELECT i.id,r.revision,r.author_id,r.operation_id,r.body,r.draft,r.deleted FROM memory_items i '
+            'SELECT i.id,r.revision,r.author_id,r.operation_id,r.body,r.draft,r.deleted,'
+            'json_array_length(r.attachments) AS attachment_count FROM memory_items i '
             'JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision '
             "WHERE i.id=? AND i.scope_kind='workspace' AND i.scope_id=?",
             (page['notes_page_id'], page['workspace_id']),
@@ -194,13 +204,13 @@ class WikiNotes:
         recipients = [row['id'] for row in db.execute(
             'SELECT a.id FROM knowledge_reading_modes r '
             'JOIN topic_participants p ON p.topic_id=r.topic_id AND p.actor_id=r.keeper_id AND p.active=1 '
-            + AVAILABLE_AGENTS.format(recipient='r.keeper_id')
+            + AVAILABLE_RECIPIENTS.format(recipient='r.keeper_id', kinds="'agent'")
             + " AND r.topic_id=:topic AND r.mode='live' ORDER BY a.id LIMIT :limit",
             dict(workspace=page['workspace_id'], topic=topic['id'], limit=LIMITS['topic_participants']),
         )]
         affected = []
         if recipients:
-            key = 'wiki-notes-pause:' + note['id'] + ':' + str(note['revision'])
+            key = _notes_pause_key(note['id'], note['revision'])
             messages, affected = self._wiki_notes_notice(
                 db, actor, topic, page['id'], key, 'Writing paused on a Wiki Notes page.', recipients, [],
             )
@@ -224,13 +234,37 @@ class WikiNotes:
             db.execute('RELEASE wiki_notes_mentions')
         return result, affected
 
-    def _wiki_notes_notice(self, db, actor, topic, page_id, key, body, recipients, quotes):
+    def _tell_keeper_of_description(self, db, actor, wiki, topic, page_id, notes_id, revision):
+        if topic['archived'] or self._actor_kind(db, actor) != 'human':
+            return [], []
+        keeper = self._wiki_message_keeper(db, wiki)
+        if keeper is None or keeper['id'] == actor:
+            return [], []
+        db.execute('SAVEPOINT wiki_page_description')
+        try:
+            return self._wiki_notes_notice(
+                db, actor, topic, page_id, _notes_pause_key(notes_id, revision),
+                'Made this page from a description. Please offer facts from its Notes.',
+                [keeper['id']], [], wiki_id=wiki['id'],
+            )
+        except Refusal as error:
+            if error.code not in ('REPLY_PATH_UNAVAILABLE', 'INVALID_RECIPIENT'):
+                raise
+            db.execute('ROLLBACK TO wiki_page_description')
+            return [], []
+        finally:
+            db.execute('RELEASE wiki_page_description')
+
+    def _wiki_notes_notice(self, db, actor, topic, page_id, key, body, recipients, quotes, *, wiki_id=None):
         identity = 'm-' + hashlib.sha256(key.encode('utf-8')).hexdigest()[:32]
         if db.execute('SELECT 1 FROM messages WHERE id=?', (identity,)).fetchone():
             return [], []
         snapshot = self._writing(dict(body=body, addressees=recipients, intent='tell', quotes=quotes))
         message, affected = self._publish(db, actor, key, topic['id'], snapshot, record_only=True, message_id=identity)
-        self._record_subjects(db, actor, topic, message['message_id'], [{'kind': 'page', 'ref': page_id}])
+        subjects = [{'kind': 'page', 'ref': page_id}]
+        if wiki_id is not None:
+            subjects.append({'kind': 'wiki', 'ref': wiki_id})
+        self._record_subjects(db, actor, topic, message['message_id'], subjects)
         return [message['message_id']], affected
 
     def _publish_wiki_notes_mentions(self, db, actor, topic, page, note):
@@ -257,16 +291,17 @@ class WikiNotes:
             raise Refusal('TOO_MANY_RECIPIENTS', 'Use fewer distinct mentions in one Notebook pause')
         mentions = {}
         for token, paragraphs in sorted(candidates.items()):
-            agent = resolve(db, token)
-            if agent is None or agent['kind'] != 'agent' or agent['id'] == actor:
+            recipient = resolve(db, token)
+            if recipient is None or recipient['id'] == actor:
                 continue
             if db.execute(
-                'SELECT a.id FROM (SELECT :agent AS id) candidate ' + AVAILABLE_AGENTS.format(recipient='candidate.id'),
-                dict(agent=agent['id'], workspace=page['workspace_id']),
+                'SELECT a.id FROM (SELECT :recipient AS id) candidate '
+                + AVAILABLE_RECIPIENTS.format(recipient='candidate.id', kinds="'agent','human'"),
+                dict(recipient=recipient['id'], workspace=page['workspace_id']),
             ).fetchone() is None:
                 continue
             for paragraph in paragraphs:
-                mentions[agent['id'], paragraph] = None
+                mentions[recipient['id'], paragraph] = None
                 if len(mentions) > LIMITS['recipients']:
                     raise Refusal('TOO_MANY_RECIPIENTS', 'Use fewer addressed paragraphs in one Notebook pause')
         return mentions
@@ -279,7 +314,7 @@ class WikiNotes:
         params = dict(page=page['id'], actor=actor, cursor=cursor, limit=limit + 1,
                       agent=self._actor_kind(db, actor) == 'agent')
         rows = db.execute(
-            'SELECT l.item_id,l.revision,substr(r.title,1,256) AS title '
+            'SELECT l.item_id,l.revision,substr(r.title,1,256) AS title,i.scope_kind,i.scope_id '
             'FROM page_links l INDEXED BY page_links_page CROSS JOIN memory_items i ON i.id=l.item_id '
             'CROSS JOIN memory_revisions r ON r.item_id=i.id AND r.revision=l.revision '
             "LEFT JOIN topics t ON i.scope_kind='topic' AND t.id=i.scope_id "
@@ -292,6 +327,7 @@ class WikiNotes:
         ).fetchall()
         return _bounded_page({'instance_id': self.instance_id, 'page_id': page['id']}, rows, limit,
                              lambda row: {'item_id': row['item_id'], 'title': row['title'],
+                                          'owner_scope': {'kind': row['scope_kind'], 'id': row['scope_id']},
                                           'source': {'kind': 'memory', 'id': row['item_id'],
                                                      'revision': row['revision']}},
                              'item_id')
@@ -303,6 +339,7 @@ class WikiNotes:
         limit = _page_size(args)
         if note is None or note['deleted'] or (note['draft'] and self._actor_kind(db, actor) == 'agent'):
             return dict(answer, items=[], next_cursor=None)
+        answer['note_revision'] = note['revision']
         cursor = args.get('cursor')
         reading = message_edit.reading.get()
         params = dict(page=page['id'], workspace=page['workspace_id'], topic=page['topic_id'],
@@ -311,19 +348,37 @@ class WikiNotes:
                       if reading is not None and reading.agent else None)
         continuation = ' AND s.message_id<:cursor' if cursor is not None else ''
         rows = db.execute(
-            "SELECT m.id AS message_id,m.sent_ms,json_extract(m.addressees,'$[0]') AS recipient, "
+            "SELECT m.id AS message_id,m.sent_ms,a.id AS recipient,a.kind AS recipient_kind, "
             "json_extract(m.quotes,'$[0].source') AS source,substr(json_extract(m.quotes,'$[0].excerpt'),1,1024) AS excerpt, "
-            "instr(:latest,json_extract(m.quotes,'$[0].excerpt'))=0 AS earlier "
+            "instr(:latest,json_extract(m.quotes,'$[0].excerpt')) AS paragraph_position, "
+            "length(json_extract(m.quotes,'$[0].excerpt')) AS paragraph_length "
             "FROM message_data_subjects s INDEXED BY message_data_subject_ref "
             "CROSS JOIN messages m ON m.id=s.message_id AND m.topic_id=:topic "
+            "JOIN actors a ON a.id=json_extract(m.addressees,'$[0]') "
             "WHERE s.workspace_id=:workspace AND s.kind='page' AND s.ref=:page "
             "AND m.operation_id LIKE :prefix AND json_extract(m.quotes,'$[0].source.id')=:item "
-            "AND " + whispers.VISIBLE + " AND " + removal.ACTIVE
-            + " AND (:held_after IS NULL OR NOT EXISTS (SELECT 1 FROM message_edit_sessions h "
-              "WHERE h.message_id=m.id AND h.state='open' AND h.released_ms IS NULL AND h.renewed_ms>:held_after))"
+            "AND " + whispers.VISIBLE + " AND " + removal.ACTIVE + " AND " + NOT_HELD
             + continuation + " ORDER BY s.message_id DESC LIMIT :limit",
             params,
         ).fetchall()
-        return _bounded_page(answer, rows, limit,
-                             lambda row: dict(row, source=json.loads(row['source']), earlier=bool(row['earlier'])),
-                             'message_id')
+
+        def project(row):
+            reply = db.execute(
+                'SELECT m.id AS message_id,m.author_id,m.sent_ms,' + message_edit.revision() + ' AS revision,'
+                + message_edit.words(chars=1024) + ' AS body '
+                'FROM messages m INDEXED BY message_reply_links '
+                "JOIN actors a ON a.id=m.author_id AND a.kind='agent' "
+                'WHERE m.reply_to=:message AND m.topic_id=:topic AND m.author_id=:recipient '
+                'AND ' + whispers.VISIBLE + ' AND ' + removal.ACTIVE + ' AND ' + NOT_HELD
+                + ' ORDER BY m.seq DESC LIMIT 1',
+                dict(message=row['message_id'], recipient=row['recipient'], topic=page['topic_id'],
+                     actor=actor, held_after=params['held_after']),
+            ).fetchone()
+            item = dict(row)
+            start = item.pop('paragraph_position') - 1
+            length = item.pop('paragraph_length')
+            return dict(item, source=json.loads(row['source']), earlier=start < 0,
+                        paragraph={'start': start, 'end': start + length} if start >= 0 else None,
+                        answer=dict(reply) if reply else None)
+
+        return _bounded_page(answer, rows, limit, project, 'message_id')
