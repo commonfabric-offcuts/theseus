@@ -124,6 +124,13 @@ class AgentPostingCarryCase(ReaderCase):
         self.assertEqual(code, 2)
         self.assertIn("--tells agent-b,owner", advice)
 
+    def test_adding_a_person_to_a_decision_like_tell_explains_the_intent_choice(self):
+        reply = ("reply", self.root(), "--quote", "Opening", "--tells", "agent-b")
+        code, _, advice = self.run_cli(*reply, "@owner, it is your call.")
+        self.assertEqual(code, 2)
+        self.assertIn("UNADDRESSED_MENTION", advice)
+        self.assertIn("Use --decide for a decision, or add --no-decision REASON", advice)
+
     def test_topic_name_can_match_when_an_outside_actor_uses_the_same_name(self):
         import sqlite3
         with sqlite3.connect(self.path) as db:

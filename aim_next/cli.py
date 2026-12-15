@@ -844,6 +844,15 @@ def _shown(text):
     return CONTROL.sub(lambda match: "\\x%02x" % ord(match.group()), text)
 
 
+def _advice_arg(value):
+    if not CONTROL.search(value):
+        return shlex.quote(value)
+    # Keep a pasted argument intact while the terminal displays one command line.
+    escaped = CONTROL.sub(lambda match: "\\u%04x" % ord(match.group()),
+                          value.replace("\\", "\\\\").replace("'", "\\'"))
+    return "$'" + escaped + "'"
+
+
 class OutputFailed(Exception):
     pass
 
@@ -2110,7 +2119,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         if options.asks is not None and options.go_ahead is None:
             self.refuse("GO_AHEAD_REQUIRED", "An Ask explicitly chooses --go-ahead or --no-go-ahead; nothing was sent")
         if not saved_request and not options.mail_delivery and not getattr(options, "for_actor", None):
-            self.check_post_mentions(args["body"], addressees)
+            self.check_post_mentions(args["body"], addressees, people or ())
         self.reply_choice(args)
         if options.attach and options.reply_to and self.view("capabilities", {})["actor_kind"] == "agent":
             # Refuse invalid passage requests before publishing attachment bytes.
@@ -2179,7 +2188,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         self.post_cover_hint(result["message_id"], args["body"], sending_at)
         self.post_edit_hint({"message_id": result["message_id"]})
 
-    def check_post_mentions(self, body, addressees):
+    def check_post_mentions(self, body, addressees, people):
         if "@" not in body:
             return
         exceptions = _names(self.options.mentions_only or "")
@@ -2207,14 +2216,19 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 reachable.append(identity)
                 continue
             references.append(identity)
-        adds_human = flag == "--asks" and any(missing[identity]["kind"] == "human" for identity in reachable)
-        update_wait = adds_human and options.ask_wait is not None
-        add_choices = adds_human and options.ask_wait is None and not (
+        added_people = {identity for identity in reachable if missing[identity]["kind"] == "human"}
+        adds_human_to_ask = flag == "--asks" and bool(added_people)
+        update_wait = adds_human_to_ask and options.ask_wait is not None
+        add_choices = adds_human_to_ask and options.ask_wait is None and not (
             options.option or options.go_ahead or options.open_answer is not None)
         if update_wait:
             notes.append("Replace UPDATED_JSON with your wait and a question row for each added person.")
         if add_choices:
             notes.append("Fill in the two --option values and the --default for the people you are adding.")
+        if flag == "--tells" and added_people and options.no_decision is None and decision_in_tell(body, added_people):
+            notes.append("Use --decide for a decision, or add --no-decision REASON if this is an informational Tell.")
+        if flag != "--tells" and len(added_people.union(people)) > 4:
+            notes.append("Split the Ask. It can go to at most four people.")
         if lookup["more"] or len(addressees) + len(reachable) > LIMITS["recipients"]:
             notes.append("Split the writing into messages within the recipient limit before sending.")
         command = self.mention_example(flag, addressees + reachable, exceptions + references,
@@ -2278,7 +2292,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             command.append("--go-ahead" if options.go_ahead else "--no-go-ahead")
         if options.part:
             command.append("--part")
-        return shlex.join(command + ["-"])
+        return " ".join(_advice_arg(argument) for argument in command + ["-"])
 
     def refuse_ask_choices(self, people, body):
         starts_with = "Not sent. Give %s something to press." % ", ".join(people)
