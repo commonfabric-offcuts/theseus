@@ -77,10 +77,15 @@ try {
   await evidence.scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(output, 'concept-evidence.png') });
   await press(frame.getByRole('button', { name: 'Fields', exact: true }));
-  await panel.locator('.wiki-section-fields').getByText('The western inlet always floods at noon.').waitFor();
-  const sources = sectionTab('Sources');
-  await sources.evaluate(element => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
-  await press(sources);
+  const fields = panel.locator('.wiki-section-fields');
+  await fields.getByText('The western inlet always floods at noon.').waitFor();
+  const firstField = fields.getByRole('button', { name: 'The flats drain within two hours.', exact: true });
+  const fieldBox = await firstField.boundingBox();
+  const tabBox = await tablist.boundingBox();
+  assert.ok(fieldBox && tabBox && fieldBox.y >= tabBox.y + tabBox.height,
+    'the first Fields value stays below the section tabs');
+  await page.screenshot({ path: join(output, 'concept-fields.png') });
+  await press(sectionTab('Sources'));
   await panel.getByText('Cited by 4 claims').waitFor();
   assert.equal(await panel.getByRole('link', { name: 'Tide survey' }).count(), 1);
   await panel.getByText('Cited by 4 claims').scrollIntoViewIfNeeded();
